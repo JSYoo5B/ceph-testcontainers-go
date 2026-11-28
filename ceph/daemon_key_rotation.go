@@ -526,8 +526,10 @@ func parseAuthKeys(out []byte, verb, daemon string) (struct{ Key, PendingKey str
 	return result, nil
 }
 
-func daemonKeyring(daemon, key string) []byte {
-	return []byte("[" + daemon + "]\n\tkey = " + strings.TrimSpace(key) + "\n")
+// keyringEntry is the keyring of entity with key, the one form every keyring
+// the fixture writes has.
+func keyringEntry(entity, key string) []byte {
+	return []byte("[" + entity + "]\n\tkey = " + strings.TrimSpace(key) + "\n")
 }
 
 func (l authLedger) writeDaemonKeyrings(ctx context.Context, ctr testcontainers.Container, daemon, key string, paths []string) error {
@@ -546,7 +548,7 @@ func (l authLedger) writeDaemonKeyrings(ctx context.Context, ctr testcontainers.
 // is recorded in the daemon's fence.
 func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) error {
 	staged := path + ".tc-" + uuid.NewString()
-	if err := ctr.CopyToContainer(ctx, daemonKeyring(daemon, key), staged, 0o600); err != nil {
+	if err := ctr.CopyToContainer(ctx, keyringEntry(daemon, key), staged, 0o600); err != nil {
 		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
 	}
 	code, err := l.daemonExec(ctx, ctr, daemon, "mv", "-f", staged, path)

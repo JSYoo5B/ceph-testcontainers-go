@@ -222,7 +222,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 		return client, clientOperationError(ctx, "generate fresh Cephx key: command failed", err)
 	}
 	l.authRecords.addSecret(string(bytes.TrimSpace(secret)))
-	client.keyring = []byte("[" + entity + "]\nkey = " + string(bytes.TrimSpace(secret)) + "\n")
+	client.keyring = keyringEntry(entity, string(secret))
 	keyringPath := "/tmp/tc-client-" + uuid.NewString() + ".keyring"
 	// A keyring that this call cannot remove for sure stays recorded, and
 	// later auth calls remove it again.

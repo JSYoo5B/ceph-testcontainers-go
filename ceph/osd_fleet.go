@@ -282,7 +282,7 @@ func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image strin
 		}
 		buckets[config.Host] = true
 	}
-	keyring := []byte(fmt.Sprintf("[osd.%d]\n\tkey = %s\n", id, strings.TrimSpace(string(secret))))
+	keyring := keyringEntry(fmt.Sprintf("osd.%d", id), string(secret))
 	if err := f.stores.requireFresh(ctx, id); err != nil {
 		return launch, err
 	}

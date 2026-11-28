@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // clientRecord is the auth entry of a client identity as the MONs hold it.
@@ -70,22 +72,12 @@ func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord
 
 // withKey returns the keyring of record with key in place of its key.
 func (r clientRecord) withKey(entity, key string) ([]byte, error) {
-	var lines []string
-	section, replaced := "", 0
-	for _, line := range strings.Split(string(r.keyring), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			section = trimmed
-		}
-		if name, _, ok := strings.Cut(trimmed, "="); ok && section == "["+entity+"]" && strings.TrimSpace(name) == "key" {
-			line = "\tkey = " + key
-			replaced++
-		}
-		lines = append(lines, line)
+	keys := clusterutil.KeyringKeys(r.keyring, entity)
+	if len(keys) != 1 {
+		return nil, fmt.Errorf("the keyring of %s has %d keys", entity, len(keys))
 	}
-	if replaced != 1 {
-		return nil, fmt.Errorf("the keyring of %s has %d keys", entity, replaced)
-	}
+	lines := strings.Split(string(r.keyring), "\n")
+	lines[keys[0].Line] = "\tkey = " + key
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
@@ -240,7 +232,7 @@ func (l authLedger) replaceClientKey(ctx context.Context, client *ClientConfig, 
 		// The attempted key, which ConnectionConfig does not return, and
 		// which no operation accepts.
 		return &ClientConfig{owner: client.owner, name: client.name, config: bytes.Clone(client.config),
-			keyring: []byte("[" + client.name + "]\nkey = " + key + "\n")}, err
+			keyring: keyringEntry(client.name, key)}, err
 	}
 	return nil, err
 }

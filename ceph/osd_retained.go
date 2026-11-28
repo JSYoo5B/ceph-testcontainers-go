@@ -10,6 +10,7 @@ import (
 
 	"github.com/containerd/errdefs"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
@@ -136,25 +137,14 @@ func (s osdStoreIdentity) matches(id int, osdUUID, fsid string) error {
 
 // osdKeyringSecret returns the key of the [osd.id] section of keyring.
 func osdKeyringSecret(keyring string, id int) (string, error) {
-	section, secret := "", ""
-	for _, line := range strings.Split(keyring, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		name, value, ok := strings.Cut(line, "=")
-		if ok && section == fmt.Sprintf("osd.%d", id) && strings.TrimSpace(name) == "key" {
-			if secret != "" {
-				return "", fmt.Errorf("retained osd.%d keyring has more than one key", id)
-			}
-			secret = strings.TrimSpace(value)
-		}
-	}
-	if secret == "" {
+	keys := clusterutil.KeyringKeys([]byte(keyring), fmt.Sprintf("osd.%d", id))
+	switch {
+	case len(keys) > 1:
+		return "", fmt.Errorf("retained osd.%d keyring has more than one key", id)
+	case len(keys) == 0 || keys[0].Value == "":
 		return "", fmt.Errorf("retained osd.%d keyring has no key for osd.%d", id, id)
 	}
-	return secret, nil
+	return keys[0].Value, nil
 }
 
 // fsid reads the FSID that the MONs serve.
