@@ -64,7 +64,7 @@ func decodeHealthDetails(data []byte, fsid string) (HealthSnapshot, error) {
 	failure := func() (HealthSnapshot, error) {
 		return HealthSnapshot{}, errors.New("incomplete or invalid native health details")
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.Status == nil || native.Checks == nil || native.Mutes == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native.Status == nil || native.Checks == nil || native.Mutes == nil {
 		return failure()
 	}
 	if _, valid := healthDetailsSeverity(*native.Status); !valid {
@@ -152,9 +152,13 @@ func healthDetailsExpiry(value string) bool {
 	return err == nil
 }
 
-// healthDetailsJSON decodes the native health, PG and full-ratio reports. Known
-// fields may not be null; map keys are case-sensitive native health codes whose
-// values still receive the full nested validation.
-func healthDetailsJSON(data []byte, value any) error {
+// decodeNativeReport is the strict decoder of the native JSON reports that an
+// observation pins identities or numbers from: health, PG, OSD map, full-ratio
+// and pool usage reports. It refuses duplicate fields, keys that match a known
+// field only when case is ignored, nulls of known fields and trailing
+// documents, none of which may silently change an assertion's native identity
+// or value; unrelated unknown fields are allowed. Map keys, such as health
+// codes, are case-sensitive and their values get the full nested validation.
+func decodeNativeReport(data []byte, value any) error {
 	return strictjson.Decode(data, value, strictjson.Options{MaxBytes: 4 << 20, RejectNull: true})
 }

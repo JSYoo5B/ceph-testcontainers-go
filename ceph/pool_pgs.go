@@ -81,7 +81,7 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 	}
 	// The existing decoder bounds size/depth, rejects duplicate and aliased
 	// known keys (including Unicode folds), and permits unrelated future fields.
-	if err := healthDetailsJSON(data, &native); err != nil || native.FSID == nil || native.Epoch == nil || native.Pools == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || native.Epoch == nil || native.Pools == nil {
 		return failure()
 	}
 	foreign := *native.FSID != fsid
@@ -157,7 +157,7 @@ func decodePoolPGReports(data []byte, poolID int64) (bool, []PGState, error) {
 	failure := func() (bool, []PGState, error) {
 		return false, nil, errors.New("incomplete or invalid native pool PG reports")
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.Ready == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native.Ready == nil {
 		return failure()
 	}
 	// A successful native query omits pg_stats when the filtered PG set is

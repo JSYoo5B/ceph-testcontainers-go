@@ -667,7 +667,7 @@ func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
 		PrimaryTemp *[]any `json:"primary_temp"`
 	}
 	failure := errors.New("incomplete or invalid native OSDMap for a PG primary override")
-	if err := healthDetailsJSON(data, &native); err != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
+	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
 		native.Pools == nil || native.OSDs == nil || native.Entries == nil || native.PrimaryTemp == nil {
 		return pgPrimaryMap{}, "", failure
 	}
@@ -724,7 +724,7 @@ func (c *Container) pgMapActing(ctx context.Context, pg PGID) ([]int, error) {
 		PGID   *string `json:"pgid"`
 		Acting *[]int  `json:"acting"`
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.PGID == nil || *native.PGID != string(pg) || native.Acting == nil || len(*native.Acting) == 0 {
+	if err := decodeNativeReport(data, &native); err != nil || native.PGID == nil || *native.PGID != string(pg) || native.Acting == nil || len(*native.Acting) == 0 {
 		return nil, errors.New("incomplete or invalid native PG mapping")
 	}
 	return *native.Acting, nil
@@ -746,7 +746,7 @@ func (c *Container) pgServingPrimary(ctx context.Context, pg PGID) (int, string,
 			} `json:"stats"`
 		} `json:"info"`
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.State == nil || native.Info == nil || native.Info.PGID == nil ||
+	if err := decodeNativeReport(data, &native); err != nil || native.State == nil || native.Info == nil || native.Info.PGID == nil ||
 		*native.Info.PGID != string(pg) || native.Info.Stats == nil || native.Info.Stats.ActingPrimary == nil {
 		return 0, "", errors.New("incomplete or invalid native PG query")
 	}

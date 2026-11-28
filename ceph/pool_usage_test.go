@@ -242,7 +242,7 @@ func TestPoolUsageJSONRejectsUnicodeKnownFieldAliases(t *testing.T) {
 				Key    *uint64 `json:"key"`
 				Stored *uint64 `json:"stored"`
 			}
-			if err := poolUsageJSON([]byte(data), &native); err == nil {
+			if err := decodeNativeReport([]byte(data), &native); err == nil {
 				t.Fatalf("Unicode field alias was adopted: key=%v stored=%v", native.Key, native.Stored)
 			}
 		})

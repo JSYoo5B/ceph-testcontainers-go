@@ -13,13 +13,13 @@ func TestPoolUsageJSONHasTheSharedGuards(t *testing.T) {
 		ID   *int64 `json:"pool_id"`
 		Name string `json:"pool_name"`
 	}
-	if err := poolUsageJSON([]byte(`[{"pool_id":7,"pool_name":"fixture","future":`+deep+`}]`), &ids); err == nil {
+	if err := decodeNativeReport([]byte(`[{"pool_id":7,"pool_name":"fixture","future":`+deep+`}]`), &ids); err == nil {
 		t.Fatal("pool usage accepted nesting beyond the shared limit")
 	}
-	if err := poolUsageJSON([]byte(`[{"pool_id":null,"pool_name":"fixture"}]`), &ids); err == nil {
+	if err := decodeNativeReport([]byte(`[{"pool_id":null,"pool_name":"fixture"}]`), &ids); err == nil {
 		t.Fatal("pool usage accepted null for a known field")
 	}
-	if err := poolUsageJSON([]byte(`[{"pool_id":7,"pool_name":"fixture","future":null}]`), &ids); err != nil {
+	if err := decodeNativeReport([]byte(`[{"pool_id":7,"pool_name":"fixture","future":null}]`), &ids); err != nil {
 		t.Fatalf("pool usage refused null in an unknown field: %v", err)
 	}
 }

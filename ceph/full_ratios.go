@@ -85,7 +85,7 @@ func decodeFullRatios(data []byte, fsid string) (FullRatioSnapshot, error) {
 		BackfillFull *float64 `json:"backfillfull_ratio"`
 		Full         *float64 `json:"full_ratio"`
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
 		return FullRatioSnapshot{}, errors.New("incomplete native full ratios")
 	}
 	ratios := FullRatios{NearFull: *native.NearFull, BackfillFull: *native.BackfillFull, Full: *native.Full}
