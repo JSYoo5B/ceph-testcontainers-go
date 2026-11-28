@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/network"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // DefaultImage is the published official Tentacle aggregate, which supplies
@@ -344,41 +342,6 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 	return c, nil
 }
 
-// bootstrapFirstMonitor starts the first MON as the cluster's embedded
-// container and records what it bootstraps: the configuration, the Ceph
-// version, the key-type option, the image and the admin keyring. Each
-// record is written even with an error, so that a partial cluster reports
-// what it got. Run is its only caller, before the cluster is returned.
-func (c *Container) bootstrapFirstMonitor(ctx context.Context, opts []testcontainers.ContainerCustomizer) error {
-	mon, err := c.runMonitor(ctx, c.settings.essentialImage, uuid.NewString(), opts...)
-	if mon != nil {
-		c.Container = mon
-	}
-	if err != nil {
-		return fmt.Errorf("run ceph monitor: %w", err)
-	}
-	config, err := readFile(ctx, mon, "/etc/ceph/ceph.conf")
-	c.bootstrap.recordConfig(config)
-	if err != nil {
-		return err
-	}
-	if err := c.recordCephVersion(ctx); err != nil {
-		return err
-	}
-	keyTypeOption, err := detectKeyTypeOption(ctx, mon)
-	c.startup.recordKeyTypeOption(keyTypeOption)
-	if err != nil {
-		return err
-	}
-	c.startup.recordFirstMonitorImage(containerImageID(ctx, mon))
-	keyring, err := readFile(ctx, mon, "/etc/ceph/ceph.client.admin.keyring")
-	c.bootstrap.recordKeyring(keyring)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
 // startInitialTopology brings a cluster whose first MON is configured to the
 // composition Run was asked for: the other MONs, the MGRs and OSDs, their
 // readiness, the requested pools and the registered services, in that order.
@@ -462,120 +425,6 @@ func runContainer(ctx context.Context, image string, opts ...testcontainers.Cont
 		return nil, err
 	}
 	return created, err
-}
-
-// runMonitor starts the first MON. It holds c.mu throughout, as every MON
-// start does, so that its host-port leases and store record are published
-// under the lock that Terminate takes.
-func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if c.settings.monitorVolume {
-		// The first generation of the store starts the MON.
-		gens := c.monitorGenerations("a", func(ports []int) []testcontainers.ContainerCustomizer {
-			return c.firstMonitorOptions(fsid, ports, opts)
-		}, firstMonitorReady)
-		mon, err := c.startMonitorStore(ctx, "a", image, gens)
-		if err != nil {
-			if refusal := bootstrapRefusal(ctx, mon); refusal != nil {
-				return mon, refusal.with(ctx, err)
-			}
-			return mon, err
-		}
-		if c.settings.hostNetwork {
-			// As below: validate the environment before MGR/OSD creation.
-			return mon, verifyHostMonitor(ctx, c.settings.publicAddress, c.monStores.Store("a").Endpoint.Ports[0])
-		}
-		return mon, nil
-	}
-	create := func(ctx context.Context, ports []int) (testcontainers.Container, error) {
-		return runContainer(ctx, image, append(c.firstMonitorOptions(fsid, ports, opts), c.startup.ownedLabel())...)
-	}
-	return c.startMonitorRetryingPorts(ctx, monitorPortStart{
-		host: c.settings.hostNetwork,
-		attempt: func(ctx context.Context) (testcontainers.Container, bool, error) {
-			if !c.settings.hostNetwork {
-				mon, err := create(ctx, nil)
-				if err != nil {
-					if refusal := bootstrapRefusal(ctx, mon); refusal != nil {
-						return mon, false, refusal.with(ctx, err)
-					}
-				}
-				return mon, false, err
-			}
-			mon, ports, started, err := c.startOnLeasedPorts(ctx, image, c.settings.publicAddress, create)
-			if !started {
-				return mon, false, err
-			}
-			if err == nil {
-				// Validate the environment before MGR/OSD creation. A probe
-				// failure is not a port conflict, so it is not retried.
-				return mon, false, verifyHostMonitor(ctx, c.settings.publicAddress, ports[0])
-			}
-			if refusal := bootstrapRefusal(ctx, mon); refusal != nil {
-				return mon, false, refusal.with(ctx, err)
-			}
-			return mon, true, err
-		},
-		discard: terminateLostPortsMonitor,
-	})
-}
-
-// firstMonitorReady is the ready check of the first MON.
-var firstMonitorReady = []string{"ceph", "--connect-timeout", "5", "status", "--format", "json"}
-
-// firstMonitorOptions is the container recipe of the first MON: mon.sh with
-// the bootstrap environment, its ready wait, the run directory, and either the
-// reserved host ports (created, not started) or the kept bridge address, then
-// the caller's options, the Messenger mode and the user configuration. ports is
-// nil on a bridge.
-func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcontainers.ContainerCustomizer) []testcontainers.ContainerCustomizer {
-	moduleOpts := []testcontainers.ContainerCustomizer{
-		testcontainers.WithEntrypoint("/bin/sh", "/tc/mon.sh"),
-		testcontainers.WithCmd(),
-		testcontainers.WithEnv(c.monitorEnvironment(fsid)),
-		testcontainers.WithFiles(scriptFile("mon")),
-		testcontainers.WithWaitStrategy(wait.ForExec(firstMonitorReady).WithStartupTimeout(c.settings.startupTimeout)),
-	}
-	moduleOpts = append(moduleOpts, c.runDir.mounts()...)
-	if ports == nil {
-		moduleOpts = append(moduleOpts, testcontainers.WithExposedPorts(c.settings.monitorExposedPorts()...), network.WithNetwork([]string{"ceph-mon"}, c.nets.public),
-			keepMonitorAddress(c.nets.public.Name))
-	} else {
-		monEnv := c.settings.monitorPortEnvironment(ports)
-		monEnv["CEPH_PUBLIC_ADDRESS"] = c.settings.publicAddress
-		moduleOpts = append(moduleOpts, hostContainerCustomizer(c.settings.publicAddress), testcontainers.WithNoStart(),
-			testcontainers.WithEnv(monEnv))
-	}
-	moduleOpts = append(moduleOpts, opts...)
-	if env := c.settings.messengerEnvironment(); env != nil {
-		moduleOpts = append(moduleOpts, testcontainers.WithEnv(env))
-	}
-	if len(c.settings.userConfig) > 0 {
-		moduleOpts = append(moduleOpts, testcontainers.WithFiles(textFile(userConfigPath, renderUserConfig(c.settings.userConfig), 0o644)))
-	}
-	moduleOpts = append(moduleOpts, c.clockFiles("a", false)...)
-	if ports != nil {
-		moduleOpts = append(moduleOpts, hostContainerCustomizer(c.settings.publicAddress), testcontainers.WithNoStart())
-	}
-	return append(moduleOpts, c.quorumMember("mon.a"))
-}
-
-// monitorEnvironment returns the mon.sh variables of the first MON:
-// bootstrap settings, address family, networks and Cephx. Run adds the
-// Messenger mode's variables after the caller's options.
-func (c *Container) monitorEnvironment(fsid string) map[string]string {
-	env := map[string]string{
-		"CEPH_FSID": fsid, "CEPH_OSD_BLOCK_SIZE": strconv.FormatInt(c.settings.blockSize, 10),
-		"CEPH_OSD_OBJECTSTORE": string(c.settings.objectStore()),
-		"CEPH_POOL_SIZE":       strconv.Itoa(c.settings.poolReplicas), "CEPH_POOL_MIN_SIZE": strconv.Itoa(c.settings.poolMinSize),
-		"CEPH_PUBLIC_NETWORK": c.nets.publicSubnet, "CEPH_CLUSTER_NETWORK": c.nets.clusterSubnet,
-		addressFamilyEnvironment: c.settings.addressFamily.String(),
-	}
-	maps.Copy(env, c.settings.auth.environment())
-	return env
 }
 
 // monitorJoinEnvironment returns the mon-join.sh variables of a later MON.
