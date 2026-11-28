@@ -194,6 +194,22 @@ func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name stri
 	if err != nil {
 		return nil, err
 	}
+	// The reservation is settled once: handOver gives it to the handle, and
+	// every return that did not hand it over releases it here.
+	settled := false
+	handOver := func(handle *PGPrimaryOverrideHandle) {
+		if settled {
+			return
+		}
+		settled = true
+		if handle == nil {
+			// A typed nil handle would count as an owner.
+			c.faults.settle(token, "", nil, nil, nil)
+			return
+		}
+		c.faults.settle(token, "", handle, nil, nil)
+	}
+	defer handOver(nil)
 	prior := noUpmapPrimary
 	if entry, ok := dump.entries[string(primary.PG)]; ok {
 		prior = entry
@@ -203,50 +219,45 @@ func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name stri
 	if acting[0] == osd {
 		// The OSD already is the primary: own the unchanged entry.
 		state.entryRestored = true
-		c.faults.settle(token, "", handle, nil, nil)
+		handOver(handle)
 		return handle, nil
 	}
 	state.applied = osd
 	lease := c.minCompatLease()
 	if lease != nil {
 		if err := lease.command.Wait(ctx); err != nil {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, err
 		}
 	}
 	setErr := state.command.Record(c.upmapPrimary(ctx, primary.PG, osd))
 	if need, have, refused := compatRefusal(setErr); refused {
 		if lease != nil || !primary.RaiseMinCompatClient {
-			c.faults.settle(token, "", nil, nil, nil)
 			if lease != nil {
 				return nil, invalidRequest("Pool.OverridePGPrimary: require_min_compat_client changed outside the raise that another PG primary override holds")
 			}
 			return nil, invalidRequest("Pool.OverridePGPrimary: require_min_compat_client %s is below %s, which pg-upmap-primary requires; set PGPrimary.RaiseMinCompatClient to raise it for this override", have, need)
 		}
 		if have != dump.requireMinCompat {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, errors.New("Pool.OverridePGPrimary: the native compatibility refusal names another require_min_compat_client than the OSDMap")
 		}
 		lease, err = c.raiseMinCompat(ctx, have, need)
 		if lease == nil {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, err
 		}
 		state.join(lease)
-		c.faults.settle(token, "", handle, nil, nil)
+		handOver(handle)
 		if err != nil {
 			return handle, err
 		}
 		setErr = state.command.Record(c.upmapPrimary(ctx, primary.PG, osd))
 	} else {
 		if definiteRefusal(setErr) {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, setErr
 		}
 		if lease != nil {
 			state.join(lease)
 		}
-		c.faults.settle(token, "", handle, nil, nil)
+		handOver(handle)
 	}
 	if definiteRefusal(setErr) {
 		// Only the raised level remains to restore.
