@@ -22,7 +22,7 @@ type clientRevocationState struct {
 	// original is the auth entry that Restore puts back.
 	original clientRecord
 	// restored means that the identity holds original again, and deleted that
-	// ClientConfig.Delete removed it for good.
+	// ClientConfig.Remove removed it for good.
 	restored, deleted bool
 }
 
@@ -60,7 +60,7 @@ func (r ClientRevocationHandle) GoString() string { return r.String() }
 // Restore puts back the identity's original key and capabilities and makes
 // its descriptor usable again. It succeeds again once restored, as long as
 // the identity still holds them. It refuses an identity that was created
-// again with another key or other capabilities, and one that ClientConfig.Delete
+// again with another key or other capabilities, and one that ClientConfig.Remove
 // removed for good. The restoration is fenced like the removal: when its
 // outcome stays uncertain, the next Restore settles first.
 //

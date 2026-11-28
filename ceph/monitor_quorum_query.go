@@ -35,7 +35,8 @@ func decodeMonitorQuorum(ctx context.Context, data []byte) (QuorumStatus, error)
 	var shape struct {
 		QuorumNames *[]string `json:"quorum_names"`
 		MonMap      *struct {
-			Mons *[]struct {
+			Epoch *uint64 `json:"epoch"`
+			Mons  *[]struct {
 				Name *string `json:"name"`
 			} `json:"mons"`
 		} `json:"monmap"`
@@ -59,6 +60,9 @@ func decodeMonitorQuorum(ctx context.Context, data []byte) (QuorumStatus, error)
 	}
 	if err := json.Unmarshal(data, &status); err != nil {
 		return QuorumStatus{}, fmt.Errorf("decode native monitor quorum: %w", err)
+	}
+	if shape.MonMap.Epoch != nil {
+		status.MonMapEpoch = *shape.MonMap.Epoch
 	}
 	if err := ctx.Err(); err != nil {
 		return QuorumStatus{}, err

@@ -108,7 +108,7 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("at least one service capability is required; use ClientConfig.Delete for revocation")
+		return errors.New("at least one service capability is required; use ClientConfig.Remove to remove the identity")
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return err
@@ -265,16 +265,32 @@ func (client *ClientConfig) Revoke(ctx context.Context) (*ClientRevocationHandle
 	return &ClientRevocationHandle{owner: c, state: state}, err
 }
 
-// Delete revokes this identity, which the cluster created, without deleting data.
-// It checks for an externally replaced key before deleting; external auth edits
-// must not race this operation. A repeat call after success is a no-op; existing
-// sessions may retain issued tickets. The removal is fenced like the import of
-// ReplaceKey: a failed call reports what the MONs hold once settled, and
-// an uncertain one is resolved by the next operation on the identity.
+// Remove removes this identity, which the cluster created, from the MONs
+// for good; unlike Revoke it cannot be restored. Data the identity wrote is
+// kept. It checks for an externally replaced key before removing; external
+// auth edits must not race this operation. A repeat call after success is a
+// no-op; existing sessions may retain issued tickets. The removal is fenced
+// like the import of ReplaceKey: a failed call reports what the MONs hold
+// once settled, and an uncertain one is resolved by the next operation on
+// the identity.
+//
+//purpose:condition,lifetime
+func (client *ClientConfig) Remove(ctx context.Context) error {
+	return client.remove(ctx, "ClientConfig.Remove")
+}
+
+// Delete removes this identity as Remove does.
+//
+// Deprecated: Use ClientConfig.Remove, which has the same contract.
 //
 //purpose:condition,lifetime
 func (client *ClientConfig) Delete(ctx context.Context) error {
-	c, err := client.cluster("ClientConfig.Delete")
+	return client.remove(ctx, "ClientConfig.Delete")
+}
+
+// remove implements Remove and Delete; op names the method in errors.
+func (client *ClientConfig) remove(ctx context.Context, op string) error {
+	c, err := client.cluster(op)
 	if err != nil {
 		return err
 	}

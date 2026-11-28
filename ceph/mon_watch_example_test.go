@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 )
 
 // The baseline is buffered before WatchMonitors returns, so the MON stops
@@ -46,9 +47,13 @@ func ExampleObserver_WatchMonitors() {
 		if event.Kind == ceph.WatchGap {
 			continue // an election in progress, not an empty quorum
 		}
-		member := slices.ContainsFunc(event.Members, func(m ceph.DaemonAddress) bool { return m.Name == stopped.DaemonName })
-		if member && !slices.Contains(event.Quorum, stopped.DaemonName) {
-			fmt.Printf("mon.%s left quorum %v at election epoch %d (baseline %d)\n", stopped.DaemonName, event.Quorum, event.ElectionEpoch, baseline.ElectionEpoch)
+		evaluation, err := expect.Monitors{Quorum: []string{stopped.DaemonName}}.Evaluate(event.Status)
+		if err != nil {
+			panic(err)
+		}
+		// The MON is still a member and is out of the quorum.
+		if slices.ContainsFunc(evaluation.Mismatches, func(m expect.MonitorMismatch) bool { return m.Reason == expect.MonitorMismatchOutOfQuorum }) {
+			fmt.Printf("mon.%s left quorum %v at election epoch %d (baseline %d)\n", stopped.DaemonName, event.Status.QuorumNames, event.Status.ElectionEpoch, baseline.Status.ElectionEpoch)
 			return
 		}
 	}

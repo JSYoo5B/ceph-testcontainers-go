@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 332,
+  "count": 336,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -219,7 +219,8 @@
       "MonitorWatchEvent.MonMapEpoch field uint64",
       "MonitorWatchEvent.Quorum field []string",
       "MonitorWatchEvent.Sequence field uint64",
-      "MonitorWatchEvent.Started field time.Time"
+      "MonitorWatchEvent.Started field time.Time",
+      "MonitorWatchEvent.Status field QuorumStatus"
     ],
     "ceph.NativeCommand": [
       "NativeCommand.Argv field []string",
@@ -399,6 +400,8 @@
       "PoolUsageSnapshot.UsedRatio field float64"
     ],
     "ceph.QuorumStatus": [
+      "QuorumStatus.ElectionEpoch field uint64 `json:\"election_epoch\"`",
+      "QuorumStatus.Leader field string `json:\"quorum_leader_name\"`",
       "QuorumStatus.MonMap field struct {\n\tFSID string `json:\"fsid\"`\n\tMons []struct {\n\t\tName        string `json:\"name\"`\n\t\tPublicAddrs struct {\n\t\t\tAddrvec []struct {\n\t\t\t\tType string `json:\"type\"`\n\t\t\t\tAddr string `json:\"addr\"`\n\t\t\t} `json:\"addrvec\"`\n\t\t} `json:\"public_addrs\"`\n\t} `json:\"mons\"`\n} `json:\"monmap\"`",
       "QuorumStatus.MonMap.FSID field string `json:\"fsid\"`",
       "QuorumStatus.MonMap.Mons field []struct {\n\tName        string `json:\"name\"`\n\tPublicAddrs struct {\n\t\tAddrvec []struct {\n\t\t\tType string `json:\"type\"`\n\t\t\tAddr string `json:\"addr\"`\n\t\t} `json:\"addrvec\"`\n\t} `json:\"public_addrs\"`\n} `json:\"mons\"`",
@@ -407,6 +410,7 @@
       "QuorumStatus.MonMap.Mons[].PublicAddrs.Addrvec field []struct {\n\tType string `json:\"type\"`\n\tAddr string `json:\"addr\"`\n} `json:\"addrvec\"`",
       "QuorumStatus.MonMap.Mons[].PublicAddrs.Addrvec[].Addr field string `json:\"addr\"`",
       "QuorumStatus.MonMap.Mons[].PublicAddrs.Addrvec[].Type field string `json:\"type\"`",
+      "QuorumStatus.MonMapEpoch field uint64 `json:\"-\"`",
       "QuorumStatus.QuorumNames field []string `json:\"quorum_names\"`"
     ],
     "ceph.Status": [

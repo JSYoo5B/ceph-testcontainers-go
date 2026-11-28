@@ -315,7 +315,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 		return nil
 	}
 	// The revocation belongs to the identity, whichever descriptor of the
-	// revoked key ClientConfig.Delete gets.
+	// revoked key ClientConfig.Remove gets.
 	if revocation := l.authRecords.revocation(client.name); revocation != nil && client.replacedBy == nil && clientKey(client.keyring, client.name) == revocation.original.key {
 		// A temporary revocation becomes permanent.
 		deleted := func() {

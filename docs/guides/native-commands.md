@@ -813,7 +813,7 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 | `osd blocklist add`/`rm` of an entry a handle owns | `override.AddBlocklist` | `override.AddBlocklist` |
 | Deleting, renaming or changing owned pools, their CRUSH rules or EC profiles | `CreatePool` descriptors, `Pool.Remove`, `Pool.Set*`, which check the native pool ID | `Pool.SetReplication`, `Pool.SetQuota`, `Pool.SetPGCount`, `Pool.SetPlacement`, `Pool.Remove` |
 | `osd out`/`in`/`destroy`/`purge`, CRUSH edits for owned OSDs | `OSDContainer.SetIn`, `OSDContainer.Remove`, which check the OSD's UUID | `OSDContainer.SetIn`, `OSDContainer.Remove` |
-| `auth` changes to identities created by `CreateClient`, or to daemon identities | `ClientConfig.UpdateCaps`, `ClientConfig.Delete`, daemon restarts | `ClientConfig.UpdateCaps`, `ClientConfig.Delete` |
+| `auth` changes to identities created by `CreateClient`, or to daemon identities | `ClientConfig.UpdateCaps`, `ClientConfig.Remove`, daemon restarts | `ClientConfig.UpdateCaps`, `ClientConfig.Remove` |
 | `mon add`/`mon remove`, editing `/etc/ceph/ceph.conf` in any container | MON membership and the `mon_host` bookkeeping | `AddMonitor`, `MonitorContainer.Remove`, `RefreshMonitorConfig` |
 | `fs set max_mds`, `fs fail`, `fs rm` | `ScaleMDS`, `WaitReady`, `Filesystem.Remove` | `ScaleMDS`, `Filesystem.Remove` |
 | `fs set session_timeout`/`session_autoclose` | `session.OverrideTimeouts` | `session.OverrideTimeouts` |

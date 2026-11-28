@@ -15,10 +15,16 @@ type quorumMember = struct {
 	} `json:"public_addrs"`
 }
 
-// QuorumStatus contains the actual quorum and advertised monitor addresses.
+// QuorumStatus contains the actual quorum and advertised monitor addresses
+// of one quorum_status read. MonMapEpoch and ElectionEpoch are the native
+// monmap and election epochs of that read, and Leader is the quorum leader it
+// names, empty without a quorum.
 type QuorumStatus struct {
-	QuorumNames []string `json:"quorum_names"`
-	MonMap      struct {
+	MonMapEpoch   uint64   `json:"-"`
+	ElectionEpoch uint64   `json:"election_epoch"`
+	Leader        string   `json:"quorum_leader_name"`
+	QuorumNames   []string `json:"quorum_names"`
+	MonMap        struct {
 		FSID string `json:"fsid"`
 		Mons []struct {
 			Name        string `json:"name"`
