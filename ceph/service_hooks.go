@@ -67,6 +67,9 @@ func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.k
 // ClientRevoked reports a client identity known to be deleted.
 func (serviceHooks) ClientRevoked(client *ClientConfig) bool { return client.revoked }
 
+// ClonePool returns a copy of config that shares no storage with it.
+func (serviceHooks) ClonePool(config PoolConfig) PoolConfig { return clonePoolConfig(config) }
+
 // Closed reports a terminated cluster.
 func (serviceHooks) Closed(c *Container) bool { return c.closed }
 

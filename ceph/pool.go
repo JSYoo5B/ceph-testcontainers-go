@@ -310,8 +310,8 @@ func normalizePoolConfig(config PoolConfig) (PoolConfig, error) {
 		}
 		return config, nil
 	}
+	config = clonePoolConfig(config)
 	ec := *config.ErasureCode
-	config.ErasureCode = &ec
 	if config.Replicas != 0 {
 		return config, invalid(errors.New("erasure-coded pool cannot set replicas; use K and M"))
 	}

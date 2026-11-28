@@ -179,19 +179,11 @@ func resolveFilesystemPools(resolve func(ceph.PoolConfig) ceph.PoolConfig, confi
 }
 
 func cloneCephFSConfig(config Config) Config {
-	config.MetadataPool = clonePoolConfig(config.MetadataPool)
-	config.DataPool = clonePoolConfig(config.DataPool)
+	config.MetadataPool = servicehook.ClonePool(config.MetadataPool)
+	config.DataPool = servicehook.ClonePool(config.DataPool)
 	config.AdditionalDataPools = slices.Clone(config.AdditionalDataPools)
 	for i := range config.AdditionalDataPools {
-		config.AdditionalDataPools[i] = clonePoolConfig(config.AdditionalDataPools[i])
-	}
-	return config
-}
-
-func clonePoolConfig(config ceph.PoolConfig) ceph.PoolConfig {
-	if config.ErasureCode != nil {
-		ec := *config.ErasureCode
-		config.ErasureCode = &ec
+		config.AdditionalDataPools[i] = servicehook.ClonePool(config.AdditionalDataPools[i])
 	}
 	return config
 }

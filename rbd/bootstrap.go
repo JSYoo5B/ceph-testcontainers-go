@@ -24,7 +24,7 @@ func newPoolsBootstrap(configs []ceph.PoolConfig) (*poolsBootstrap, error) {
 		if config.ErasureCode != nil {
 			return nil, fmt.Errorf("RBD pool %q must be replicated; create EC data pools with ceph.ClusterConfig.WithPools", config.Name)
 		}
-		config = clonePool(config)
+		config = servicehook.ClonePool(config)
 		config.Application = "rbd"
 		pools[i] = config
 	}
@@ -72,12 +72,4 @@ func defaultPool() ceph.Option {
 	return servicehook.WithBootstrap(bootstrapKind, true, func() (servicehook.Bootstrap, error) {
 		return newPoolsBootstrap([]ceph.PoolConfig{{Name: "rbd", Application: "rbd"}})
 	})
-}
-
-func clonePool(config ceph.PoolConfig) ceph.PoolConfig {
-	if config.ErasureCode != nil {
-		ec := *config.ErasureCode
-		config.ErasureCode = &ec
-	}
-	return config
 }
