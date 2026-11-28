@@ -239,7 +239,7 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 
 // monitorSocketReady is the ready check of a joining MON: its admin socket.
 func monitorSocketReady(name string) []string {
-	return []string{"test", "-S", "/var/run/ceph/ceph-mon." + name + ".asok"}
+	return []string{"test", "-S", adminSocketPath("mon." + name)}
 }
 
 // monitorJoinOptions is the container recipe of a joining MON: the join

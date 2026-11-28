@@ -269,7 +269,7 @@ func (t *debugTarget) incarnationLocked(ctx context.Context) (string, uint64, er
 	if err != nil {
 		return "", 0, err
 	}
-	socket, err := command(ctx, control, "stat", "-c", "%i@%z", adminSocketDir+"/ceph-"+t.daemon+".asok")
+	socket, err := command(ctx, control, "stat", "-c", "%i@%z", adminSocketPath(t.daemon))
 	if err != nil {
 		return "", 0, fmt.Errorf("stat the admin socket of %s: %w", t.daemon, err)
 	}
@@ -359,19 +359,16 @@ func (t *debugTarget) set(ctx context.Context, identity, name, value string) (fu
 	defer cancel(nil)
 	// The invocation may run in control but addresses the daemon instance,
 	// which its fence names.
-	inv := &nativeInvocation{owner: c, target: exec, targetID: t.container().GetContainerID(), label: "admin socket",
-		cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
-	switch c.native.calls.admit(inv, nil) {
-	case nativeRefusedClosed:
-		return nil, &debugLevelRefusal{changed: true, err: errClusterTerminated}
-	case nativeRefusedFenced:
-		return nil, &debugLevelRefusal{changed: true, err: fmt.Errorf("%s is fenced for removal", t.daemon)}
+	inv := newNativeInvocation(c, exec, t.container().GetContainerID(), "admin socket", cancel)
+	if err := c.admitAdminSocketInvocation(inv, t.daemon); err != nil {
+		return nil, &debugLevelRefusal{changed: true, err: err}
 	}
 
+	// Unlike runAdminSocketInvocation, an unconfirmed end is not stopped
+	// here: the returned settle stops it under the caller's next context.
 	_, err = c.adminSocketCommand(runCtx, exec, t.daemon, "config", "set", name, value)
 	marker, unconfirmed := supervised.Unconfirmed(err)
-	c.native.calls.finish(inv, marker, unconfirmed)
-	close(inv.done)
+	c.finishInvocation(inv, marker, unconfirmed)
 	if !unconfirmed {
 		return nil, err
 	}

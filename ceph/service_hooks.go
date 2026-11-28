@@ -197,7 +197,7 @@ func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, targe
 		runCtx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)
 	}
-	inv := &nativeInvocation{owner: c, target: target, label: label, cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
+	inv := newNativeInvocation(c, target, "", label, cancel)
 	// An owned role command has no target instance, which no fence can name, so the
 	// fence check of admit never refuses it.
 	if c != nil && c.native.calls.admit(inv, nil) == nativeRefusedClosed {
@@ -206,11 +206,11 @@ func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, targe
 	report, err := supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
 	unstopped, _ := supervised.Unconfirmed(err)
 	if c != nil {
-		c.native.calls.finish(inv, unstopped, unstopped != "")
+		c.finishInvocation(inv, unstopped, unstopped != "")
 	} else {
 		inv.marker = unstopped
+		close(inv.done)
 	}
-	close(inv.done)
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(runCtx), errNativeTerminated) {
 		err = fmt.Errorf("%s: %w: %w", label, errNativeTerminated, err)
 	}

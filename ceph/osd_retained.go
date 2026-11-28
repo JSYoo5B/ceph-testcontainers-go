@@ -369,7 +369,7 @@ func (f osdFleet) clearStaleOSDSocket(ctx context.Context, detached *DetachedOSD
 		return errors.New("ceph control container is unavailable")
 	}
 	result, err := supervised.Command(ctx, control, "stale admin socket cleanup", f.settings.startupTimeout, adminSocketStdoutLimit, adminSocketStderrLimit,
-		"rm", "-f", adminSocketDir+"/ceph-"+daemon+".asok")
+		"rm", "-f", adminSocketPath(daemon))
 	if err != nil {
 		if marker, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
 			detached.staleCleanups = append(detached.staleCleanups, rotationRun{ctr: control, marker: marker})

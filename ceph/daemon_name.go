@@ -10,7 +10,7 @@ import (
 // path, adminSocketDir/ceph-<kind>.<name>.asok, fits the 107 bytes that Ceph
 // allows for a UNIX socket path. A longer name never binds its admin socket,
 // so the daemon never becomes ready.
-const maxDaemonNameBytes = 107 - len(adminSocketDir+"/ceph-mon.") - len(".asok")
+const maxDaemonNameBytes = 107 - len(adminSocketDir+"/ceph-mon.") - len(adminSocketSuffix)
 
 // validateDaemonName is the one name rule of MON, MGR and MDS names: creation
 // and every reader of a daemon by name use it, so a reader accepts every name

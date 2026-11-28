@@ -81,7 +81,7 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 			"CEPH_OSD_STARTUP_BENCHMARK": string(r.benchmark),
 		}),
 		testcontainers.WithFiles(scriptFile("osd"), textFile("/etc/ceph/osd.keyring", []byte(r.osdKeyring), 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", fmt.Sprintf("/var/run/ceph/ceph-osd.%d.asok", r.id)}).WithStartupTimeout(r.timeout)),
+		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", adminSocketPath(fmt.Sprintf("osd.%d", r.id))}).WithStartupTimeout(r.timeout)),
 	}
 	if r.memoryVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.memoryVolume, "/var/lib/ceph/osd", true))

@@ -251,6 +251,21 @@ type nativeInvocation struct {
 	stopped bool
 }
 
+// newNativeInvocation is the invocation of one command in target, stopped by
+// supervised.Cancel. targetID is the container instance the command
+// addresses, which a fence names, or empty when no fence can name it.
+func newNativeInvocation(owner *Container, target testcontainers.Container, targetID, label string, cancel context.CancelCauseFunc) *nativeInvocation {
+	return &nativeInvocation{owner: owner, target: target, targetID: targetID, label: label,
+		cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
+}
+
+// finishInvocation records how the registered inv ended, with marker set when
+// its stop is unconfirmed, and releases what waits for its return.
+func (c *Container) finishInvocation(inv *nativeInvocation, marker string, unconfirmed bool) {
+	c.native.calls.finish(inv, marker, unconfirmed)
+	close(inv.done)
+}
+
 // stop returns once the command can no longer run. The canceler confirms
 // that inside the container, also for a command of an earlier instance of a
 // restarted container. Only a removed container is confirmed from outside: an
@@ -445,7 +460,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	inv := &nativeInvocation{owner: c, target: target, targetID: target.GetContainerID(), label: label, cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
+	inv := newNativeInvocation(c, target, target.GetContainerID(), label, cancel)
 	var claim func() bool
 	if command.Input != nil {
 		claim = func() bool { return command.Input.claimed.CompareAndSwap(false, true) }
@@ -479,8 +494,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 		}
 	}
 	var exit *supervised.ExitError
-	c.native.calls.finish(inv, unstopped, unstopped != "")
-	close(inv.done)
+	c.finishInvocation(inv, unstopped, unstopped != "")
 	if cause := context.Cause(runCtx); err != nil && ctx.Err() == nil &&
 		(errors.Is(cause, errNativeTerminated) || errors.Is(cause, errNativeTargetRemoved)) {
 		err = fmt.Errorf("%s: %w: %w", label, cause, err)
