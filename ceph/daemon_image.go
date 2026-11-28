@@ -174,10 +174,25 @@ func (d *DetachedOSD) Image() string {
 	return d.image
 }
 
-// validateImageReference is the one validation of an image reference that a
-// caller passes for one container: DaemonOptions.WithImage,
-// OSDOptions.WithImage and ClockConfig.WithHelperImage. Each caller names the
-// image in its error.
+// validateImageField validates the image reference of one option field
+// named field. A blank value keeps the refusal it always had; any other
+// value passes validateImageReference.
+func validateImageField(field, image string) error {
+	if strings.TrimSpace(image) == "" {
+		return fmt.Errorf("%s must not be blank", field)
+	}
+	if err := validateImageReference(image); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	return nil
+}
+
+// validateImageReference is the one validation of an image reference: every
+// image field of ImageSet, ImageOptions, ZoneConfig, ClockConfig,
+// DaemonOptions and OSDOptions passes it before Run or the operation creates
+// anything. A reference with whitespace or a control character is not a
+// valid Docker reference and would fail only after networks exist. Each
+// caller names the image in its error.
 func validateImageReference(image string) error {
 	if image == "" {
 		return fmt.Errorf("image reference must not be empty")

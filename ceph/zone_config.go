@@ -3,7 +3,6 @@ package ceph
 import (
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // zoneField names one setting of ZoneConfig.
@@ -141,8 +140,10 @@ func (z ZoneConfig) apply(o *options) error {
 			return fmt.Errorf("quorum %w", err)
 		}
 	}
-	if z.set&zoneHelperImage != 0 && strings.TrimSpace(z.helperImage) == "" {
-		return fmt.Errorf("zone helper image must not be empty")
+	if z.set&zoneHelperImage != 0 {
+		if err := validateImageField("zone helper image", z.helperImage); err != nil {
+			return err
+		}
 	}
 	if z.set&zoneNames != 0 {
 		o.zones.names = slices.Clone(z.zones)

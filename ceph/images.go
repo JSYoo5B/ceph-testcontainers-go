@@ -3,7 +3,6 @@ package ceph
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -36,9 +35,15 @@ type ImageSet struct {
 }
 
 func (s ImageSet) normalized() (ImageSet, error) {
-	for _, image := range []string{s.Essential, s.Client, s.CephFS, s.RBDAux, s.RGW, s.MGR, s.All} {
-		if image != strings.TrimSpace(image) {
-			return s, fmt.Errorf("image references must not contain surrounding whitespace")
+	for _, role := range []struct{ name, image string }{
+		{"essential", s.Essential}, {"client", s.Client}, {"CephFS", s.CephFS}, {"RBD auxiliary", s.RBDAux},
+		{"RGW", s.RGW}, {"MGR", s.MGR}, {"all", s.All},
+	} {
+		if role.image == "" {
+			continue
+		}
+		if err := validateImageReference(role.image); err != nil {
+			return s, fmt.Errorf("%s image: %w", role.name, err)
 		}
 	}
 	if s.All != "" {
@@ -145,11 +150,15 @@ func (o ImageOptions) apply(settings *options) error {
 	if o.rgwSet && settings.rgwOverride != "" {
 		return fmt.Errorf("RGW image selected twice")
 	}
-	if o.cephfsSet && strings.TrimSpace(o.cephfs) == "" {
-		return fmt.Errorf("CephFS image must not be blank")
+	if o.cephfsSet {
+		if err := validateImageField("CephFS image", o.cephfs); err != nil {
+			return err
+		}
 	}
-	if o.rgwSet && strings.TrimSpace(o.rgw) == "" {
-		return fmt.Errorf("RGW image must not be blank")
+	if o.rgwSet {
+		if err := validateImageField("RGW image", o.rgw); err != nil {
+			return err
+		}
 	}
 	var normalized ImageSet
 	if o.imagesSet {
