@@ -55,6 +55,12 @@ func (serviceHooks) ClientConfirmed(client *ClientConfig, c *Container) bool {
 	return client.owner == c && client.created && client.ready
 }
 
+// ClientDeleted records through the auth ledger that a service deleted the
+// client identity. The caller holds the cluster mutex.
+func (serviceHooks) ClientDeleted(client *ClientConfig) {
+	client.owner.authLedger().clientDeleted(client)
+}
+
 // ClientKeyring returns the keyring retrieved when the client was created.
 func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.keyring }
 
@@ -245,16 +251,6 @@ func (serviceHooks) ServiceImage(c *Container, role string) string {
 		return c.staticFacts().Images.CephFS
 	}
 	return ""
-}
-
-// SetClientRevoked records whether a service deleted the client identity.
-// The caller holds the cluster mutex.
-func (serviceHooks) SetClientRevoked(client *ClientConfig, revoked bool) {
-	if revoked {
-		client.owner.authLedger().clientDeleted(client)
-		return
-	}
-	client.revoked = false
 }
 
 // SettleClient settles the client's identity and refuses a descriptor that is

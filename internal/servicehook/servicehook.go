@@ -37,6 +37,7 @@ type hooks interface {
 	ClassifyExec(ctx context.Context, err error) error
 	ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]byte, error)
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
+	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
 	ClientRevoked(client *ceph.ClientConfig) bool
 	Closed(c *ceph.Container) bool
@@ -67,7 +68,6 @@ type hooks interface {
 	Service(c *ceph.Container, name string) testcontainers.Container
 	ServiceBootstrap(kind string, fallback bool, build func() (Bootstrap, error)) ceph.Option
 	ServiceImage(c *ceph.Container, role string) string
-	SetClientRevoked(client *ceph.ClientConfig, revoked bool)
 	SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientConfig) error
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupTimeout(c *ceph.Container) time.Duration
@@ -109,6 +109,10 @@ func ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]by
 func ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool {
 	return get().ClientConfirmed(client, c)
 }
+
+// ClientDeleted records that a service deleted the client identity. The
+// caller holds the cluster mutex.
+func ClientDeleted(client *ceph.ClientConfig) { get().ClientDeleted(client) }
 
 // ClientKeyring returns the keyring retrieved when the client was created.
 func ClientKeyring(client *ceph.ClientConfig) []byte { return get().ClientKeyring(client) }
@@ -243,12 +247,6 @@ func Service(c *ceph.Container, name string) testcontainers.Container { return g
 
 // ServiceImage returns the image selected for an image role: rgw or cephfs.
 func ServiceImage(c *ceph.Container, role string) string { return get().ServiceImage(c, role) }
-
-// SetClientRevoked records whether a service deleted the client identity.
-// The caller holds the cluster mutex.
-func SetClientRevoked(client *ceph.ClientConfig, revoked bool) {
-	get().SetClientRevoked(client, revoked)
-}
 
 // SettleClient makes sure that no earlier auth command of the module for the
 // client's identity can still change it, and refuses a descriptor whose key
