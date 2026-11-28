@@ -1,0 +1,55 @@
+package ceph
+
+import "slices"
+
+// quorumMember is the element type of QuorumStatus.MonMap.Mons. The alias
+// names the anonymous struct for the helpers without changing the public
+// type.
+type quorumMember = struct {
+	Name        string `json:"name"`
+	PublicAddrs struct {
+		Addrvec []struct {
+			Type string `json:"type"`
+			Addr string `json:"addr"`
+		} `json:"addrvec"`
+	} `json:"public_addrs"`
+}
+
+// QuorumStatus contains the actual quorum and advertised monitor addresses.
+type QuorumStatus struct {
+	QuorumNames []string `json:"quorum_names"`
+	MonMap      struct {
+		FSID string `json:"fsid"`
+		Mons []struct {
+			Name        string `json:"name"`
+			PublicAddrs struct {
+				Addrvec []struct {
+					Type string `json:"type"`
+					Addr string `json:"addr"`
+				} `json:"addrvec"`
+			} `json:"public_addrs"`
+		} `json:"mons"`
+	} `json:"monmap"`
+}
+
+// hasMonitor reports whether the monmap names name.
+func (s QuorumStatus) hasMonitor(name string) bool {
+	return slices.ContainsFunc(s.MonMap.Mons, func(member quorumMember) bool { return member.Name == name })
+}
+
+// withoutMonitor returns s without name in its monmap and quorum.
+func (s QuorumStatus) withoutMonitor(name string) QuorumStatus {
+	s.MonMap.Mons = slices.DeleteFunc(slices.Clone(s.MonMap.Mons), func(member quorumMember) bool { return member.Name == name })
+	s.QuorumNames = slices.DeleteFunc(slices.Clone(s.QuorumNames), func(member string) bool { return member == name })
+	return s
+}
+
+// hasMajority reports a non-empty monmap whose quorum holds more than half
+// of its members.
+func (s QuorumStatus) hasMajority() bool {
+	return monitorMajority(len(s.QuorumNames), len(s.MonMap.Mons))
+}
+
+// monitorMajority reports whether quorum members out of members is a
+// majority of a non-empty membership.
+func monitorMajority(quorum, members int) bool { return members > 0 && quorum > members/2 }

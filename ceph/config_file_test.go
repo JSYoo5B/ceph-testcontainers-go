@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 )
 
 func writeUserConfig(t *testing.T, content string) string {
@@ -156,7 +158,7 @@ func TestMonitorBootstrapMergesUserConfig(t *testing.T) {
 			continue
 		}
 		if key, value, ok := strings.Cut(line, "="); ok {
-			sections[current] = append(sections[current], normalizeConfigKey(key)+"="+strings.TrimSpace(value))
+			sections[current] = append(sections[current], cephconf.NormalizeKey(key)+"="+strings.TrimSpace(value))
 		}
 	}
 	for section, want := range map[string]string{
@@ -184,13 +186,13 @@ func TestMonitorBootstrapMergesUserConfig(t *testing.T) {
 	if !strings.Contains(config, "osd pool default pg num = 8\n") || !strings.Contains(config, "bluestore cache autotune = false\n") {
 		t.Fatalf("generated settings without user overrides were lost:\n%s", config)
 	}
-	if fsid, err := monitorConfigClusterIdentity([]byte(config)); err != nil || fsid != "6f1b2c50-8b39-4c39-a0b1-6d4f55e1a3c2" {
+	if fsid, err := cephconf.ClusterFSID([]byte(config)); err != nil || fsid != "6f1b2c50-8b39-4c39-a0b1-6d4f55e1a3c2" {
 		t.Fatalf("merged config identity = %q, %v", fsid, err)
 	}
-	if _, err := replaceGlobalMonitorHost([]byte(config), "[v2:192.0.2.13:3300]"); err != nil {
+	if _, err := cephconf.ReplaceGlobalMonitorHost([]byte(config), "[v2:192.0.2.13:3300]"); err != nil {
 		t.Fatalf("merged config cannot refresh MON host: %v", err)
 	}
-	if _, err := defaultCRUSHRuleConfig([]byte(config), "1"); err != nil {
+	if _, err := cephconf.SetGlobal([]byte(config), "osd pool default crush rule", "1"); err != nil {
 		t.Fatalf("merged config cannot select CRUSH rule: %v", err)
 	}
 }

@@ -72,6 +72,12 @@ func (n cephConn) ceph(ctx context.Context, args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("select Ceph CLI container: %w", err)
 	}
+	return controlCLI(ctx, control, args...)
+}
+
+// controlCLI runs the Ceph CLI with args in control. A MON connection that
+// times out before the command is sent is reconnected, as in Container.Ceph.
+func controlCLI(ctx context.Context, control testcontainers.Container, args ...string) ([]byte, error) {
 	return command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
 }
 

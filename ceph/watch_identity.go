@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
-	"github.com/google/uuid"
 )
 
 // watchOriginalFSID returns the FSID of this fixture's original bootstrap
@@ -20,7 +20,7 @@ func (c *Container) watchOriginalFSID(ctx context.Context, operation string) (st
 	if identity.err != nil || !identity.confirmed {
 		return "", clientOperationError(ctx, operation+": the original bootstrap identity is unavailable", identity.err)
 	}
-	if _, ok := canonicalFSID(identity.fsid); !ok {
+	if !naming.ValidUUID(identity.fsid, naming.AnyNonNilUUID) {
 		return "", errors.New(operation + ": the original bootstrap FSID is invalid")
 	}
 	return identity.fsid, nil
@@ -31,11 +31,11 @@ func (c *Container) watchOriginalFSID(ctx context.Context, operation string) (st
 // another cluster is marked with endObservation, with the cause every
 // cluster watch ends with on a foreign FSID.
 func checkWatchFSID(operation, what, native, original string) error {
-	id, ok := canonicalFSID(native)
-	if !ok || native != id.String() {
+	id, ok := naming.ParseUUID(native, naming.CanonicalUUID)
+	if !ok {
 		return fmt.Errorf("%s: the %s FSID is not a canonical UUID", operation, what)
 	}
-	if pinned, _ := canonicalFSID(original); id != pinned {
+	if pinned, _ := naming.ParseUUID(original, naming.AnyNonNilUUID); id != pinned {
 		return endObservation(fmt.Errorf("%s: the %s FSID differs from the original cluster", operation, what), invalid(errForeignFSID))
 	}
 	return nil
@@ -99,9 +99,4 @@ func watchQuery[R any](c *Container, ctx context.Context, query func(context.Con
 		return zero, errClusterTerminated
 	}
 	return report, err
-}
-
-func canonicalFSID(s string) (uuid.UUID, bool) {
-	id, err := uuid.Parse(s)
-	return id, err == nil && id != uuid.Nil
 }

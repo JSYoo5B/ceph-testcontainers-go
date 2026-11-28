@@ -2,10 +2,6 @@ package ceph
 
 import (
 	"context"
-	"errors"
-	"strings"
-
-	"github.com/google/uuid"
 )
 
 // Observer groups read-only observations and readiness waits of one cluster.
@@ -284,9 +280,6 @@ func (o *Observer) MonitorBootstrapAddresses(ctx context.Context) (string, error
 	if err != nil {
 		return "", err
 	}
-	if c == nil {
-		return "", errors.New("ceph cluster is unavailable")
-	}
 	ctx, cancel := c.monitorClientRefreshContext(ctx)
 	defer cancel()
 	if err := c.lockTopology(ctx); err != nil {
@@ -331,69 +324,26 @@ func (c *Container) healthDetails(ctx context.Context) (HealthSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return HealthSnapshot{}, err
 	}
-	if c == nil {
-		return HealthSnapshot{}, errors.New("ceph cluster is unavailable")
-	}
 	if err := c.lockTopology(ctx); err != nil {
 		return HealthSnapshot{}, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return HealthSnapshot{}, endObservation(errClusterTerminated, errClusterTerminated)
-	}
-	control, err := c.conn().controlContainer(ctx)
+	session, err := c.observationSession(ctx, "Ceph health")
 	if err != nil {
 		return HealthSnapshot{}, err
 	}
-	if control == nil {
-		return HealthSnapshot{}, errors.New("ceph control container is unavailable")
+	if err := session.checkFSID(ctx); err != nil {
+		return HealthSnapshot{}, err
 	}
-	identity, err := c.bootstrap.identity(ctx)
+	data, err := session.query(ctx, "health", "detail", "--format", "json")
 	if err != nil {
 		return HealthSnapshot{}, err
 	}
-	fsid, identityErr := identity.fsid, identity.err
-	if identityErr != nil || !identity.confirmed {
-		return HealthSnapshot{}, clientOperationError(ctx, "ceph original bootstrap identity is unavailable", identityErr)
-	}
-	query := func(args ...string) ([]byte, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, err := command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
-		if err != nil || ctx.Err() != nil {
-			return nil, clientOperationError(ctx, "observe Ceph health: native query failed", err)
-		}
-		return data, nil
-	}
-	checkFSID := func() error {
-		data, err := query("fsid")
-		if err != nil {
-			return err
-		}
-		native := strings.TrimSpace(string(data))
-		parsed, err := uuid.Parse(native)
-		if err != nil || parsed == uuid.Nil || parsed.String() != native || native != fsid {
-			failure := clientOperationError(ctx, "native health FSID differs from the original cluster", err)
-			if foreignFSID(native, fsid) {
-				return endObservation(failure, invalid(errForeignFSID))
-			}
-			return failure
-		}
-		return ctx.Err()
-	}
-	if err := checkFSID(); err != nil {
-		return HealthSnapshot{}, err
-	}
-	data, err := query("health", "detail", "--format", "json")
-	if err != nil {
-		return HealthSnapshot{}, err
-	}
-	snapshot, err := decodeHealthDetails(data, fsid)
+	snapshot, err := decodeHealthDetails(data, session.fsid)
 	if err != nil || ctx.Err() != nil {
 		return HealthSnapshot{}, clientOperationError(ctx, "decode native Ceph health details failed", err)
 	}
-	if err := checkFSID(); err != nil {
+	if err := session.checkFSID(ctx); err != nil {
 		return HealthSnapshot{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -424,18 +374,16 @@ func (o *Observer) FullRatios(ctx context.Context) (FullRatioSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return FullRatioSnapshot{}, err
 	}
-	if c == nil {
-		return FullRatioSnapshot{}, errors.New("ceph cluster is unavailable")
-	}
 	if err := c.lockTopology(ctx); err != nil {
 		return FullRatioSnapshot{}, err
 	}
 	defer c.mu.Unlock()
 	session, err := c.fullRatiosSession(ctx)
 	if err != nil {
-		return FullRatioSnapshot{}, err
+		return FullRatioSnapshot{}, oneShotError(err)
 	}
-	return session.read(ctx)
+	snapshot, err := session.Read(ctx)
+	return snapshot, oneShotError(err)
 }
 
 // The queries below run `rados` in the client container or a supervised scrape

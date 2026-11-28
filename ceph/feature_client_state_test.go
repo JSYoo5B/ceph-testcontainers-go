@@ -221,7 +221,8 @@ func isTopologyAcquire(call *ast.CallExpr) bool {
 	if !ok {
 		return false
 	}
-	if sel.Sel.Name == "lockTopology" {
+	// Pool.lockOperation and lockTopologyStep take the topology lock.
+	if sel.Sel.Name == "lockTopology" || sel.Sel.Name == "lockOperation" || sel.Sel.Name == "lockTopologyStep" {
 		return true
 	}
 	inner, ok := sel.X.(*ast.SelectorExpr)

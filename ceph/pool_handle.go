@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // errStalePool marks an operation through a Pool handle that no longer
@@ -84,9 +81,88 @@ func (c *Container) poolOf(state PoolState) *Pool {
 // cluster returns the cluster that owns this handle.
 func (p *Pool) cluster(op string) (*Container, error) {
 	if p == nil || p.owner == nil || p.ident == nil {
-		return nil, invalidRequest("%s: the pool does not come from a cluster; obtain it from Container.CreatePool or Container.Pool", op)
+		return nil, invalidRequest("%s: the pool does not come from a cluster; obtain it from Container.CreatePool, Container.Pool or Observer.Pools", op)
 	}
 	return p.owner, nil
+}
+
+// poolAdmission is how one Pool handle operation is admitted. The order is
+// composition rule 6: the handle's cluster, the context, the pool name and
+// the operation's own input, then the topology lock, the pool policy, the
+// startup timeout and the native state the handle identifies.
+type poolAdmission struct {
+	op string
+	// check validates the operation's input before the lock; nil checks
+	// nothing more.
+	check func(*Container) error
+	// boundLock bounds the lock wait by the startup timeout as well.
+	boundLock bool
+	// untimed leaves the operation bounded by the caller's context only.
+	untimed bool
+	// state reads the native state; otherwise only that the handle did not
+	// remove its pool is checked.
+	state bool
+}
+
+// admittedPool is an admitted operation: the cluster, the bounded context
+// and the native state when it was read. The caller owns unlock and cancel;
+// release does both.
+type admittedPool struct {
+	c      *Container
+	ctx    context.Context
+	state  PoolState
+	unlock func()
+	cancel context.CancelFunc
+}
+
+func (a admittedPool) release() { a.unlock(); a.cancel() }
+
+// lockOperation admits one operation of the handle as rule describes. On error
+// nothing is held.
+func (p *Pool) lockOperation(ctx context.Context, rule poolAdmission) (admittedPool, error) {
+	c, err := p.cluster(rule.op)
+	if err != nil {
+		return admittedPool{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return admittedPool{}, err
+	}
+	name := p.Name
+	if err := validateExistingPoolName(name); err != nil {
+		return admittedPool{}, err
+	}
+	if rule.check != nil {
+		if err := rule.check(c); err != nil {
+			return admittedPool{}, err
+		}
+	}
+	cancel := context.CancelFunc(func() {})
+	if rule.boundLock {
+		ctx, cancel = context.WithTimeout(ctx, c.settings.startupTimeout)
+	}
+	if err := c.lockTopology(ctx); err != nil {
+		cancel()
+		return admittedPool{}, err
+	}
+	admitted := admittedPool{c: c, unlock: c.mu.Unlock, cancel: cancel}
+	if err := c.poolPolicyReady(); err != nil {
+		admitted.release()
+		return admittedPool{}, err
+	}
+	if !rule.boundLock && !rule.untimed {
+		ctx, admitted.cancel = context.WithTimeout(ctx, c.settings.startupTimeout)
+	}
+	admitted.ctx = ctx
+	if !rule.state {
+		err = p.matchLocked(name, -1)
+	} else {
+		admitted.state, err = poolCatalog{c.conn()}.handleState(ctx, name, p)
+	}
+	if err != nil {
+		admitted.release()
+		return admittedPool{}, err
+	}
+	return admitted, nil
 }
 
 // matchLocked checks, with the cluster's c.mu held, that the handle still
@@ -132,36 +208,25 @@ func (pc poolCatalog) handleState(ctx context.Context, name string, handle *Pool
 //
 //purpose:observation
 func (p *Pool) Status(ctx context.Context) (PoolState, error) {
-	c, err := p.cluster("Pool.Status")
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.Status", untimed: true, state: true})
 	if err != nil {
 		return PoolState{}, err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return PoolState{}, err
-	}
-	if err := c.lockTopology(ctx); err != nil {
-		return PoolState{}, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return PoolState{}, err
-	}
-	return poolCatalog{c.conn()}.handleState(ctx, name, p)
+	defer admitted.release()
+	return admitted.state, nil
 }
 
 // Usage reports the pool's stored bytes and objects with the original
 // bootstrap FSID and the exact native pool ID/name before and after the
-// observation. A pool without a statistics row is unavailable, not empty.
-// All failures, including cancellation after a query, return a zero snapshot.
+// observation. A pool without a statistics row is an error, not an empty
+// result, and AllocatedBytes need not equal StoredBytes times the replica
+// count. All failures, including cancellation after a query, return a zero
+// snapshot and static errors that omit native output.
 // This method makes no writes, command retries or background workers (a MON
 // connection that times out before a command is sent is reconnected, as in
-// Container.Ceph). External pool or
-// control configuration writers must not race it; the native reads are not an
-// atomic transaction. Poll with a caller deadline for eventual assertions.
-//
-// A pool without a statistics row is an error, not an empty result, and
-// AllocatedBytes need not equal StoredBytes times the replica count.
+// Container.Ceph). External pool or control configuration writers must not
+// race it; the native reads are not an atomic transaction. Poll with a caller
+// deadline for eventual assertions.
 //
 //purpose:observation
 func (p *Pool) Usage(ctx context.Context) (PoolUsageSnapshot, error) {
@@ -169,19 +234,17 @@ func (p *Pool) Usage(ctx context.Context) (PoolUsageSnapshot, error) {
 	if err != nil {
 		return PoolUsageSnapshot{}, err
 	}
-	// It reads ceph df detail through the fixture's control CLI. It checks
-	// the original bootstrap FSID and exact native pool ID/name before and after
-	// the observation. A pool without a statistics row is unavailable, not empty.
-	// All failures, including cancellation after a query, return a zero snapshot.
-	// This method makes no writes, command retries or background workers. External pool or
-	// control configuration writers must not race it; the native reads are not an
-	// atomic transaction. Poll with a caller deadline for eventual assertions.
+	snapshot, err := p.observeUsage(ctx, c)
+	return snapshot, oneShotError(err)
+}
+
+// observeUsage is one Usage read of c under the topology lock, released
+// before it returns. A terminated cluster and a foreign native FSID are
+// marked with endObservation, which Usage removes.
+func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapshot, error) {
 	name, handle := p.Name, p
 	if err := ctx.Err(); err != nil {
 		return PoolUsageSnapshot{}, err
-	}
-	if c == nil {
-		return PoolUsageSnapshot{}, errors.New("ceph cluster is unavailable")
 	}
 	if err := validateExistingPoolName(name); err != nil {
 		return PoolUsageSnapshot{}, err
@@ -191,57 +254,24 @@ func (p *Pool) Usage(ctx context.Context) (PoolUsageSnapshot, error) {
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return PoolUsageSnapshot{}, errClusterTerminated
+		return PoolUsageSnapshot{}, endObservation(errClusterTerminated, errClusterTerminated)
 	}
 	if err := handle.matchLocked(name, -1); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
-	control, err := c.conn().controlContainer(ctx)
+	session, err := c.observationSession(ctx, "pool usage")
 	if err != nil {
 		return PoolUsageSnapshot{}, err
-	}
-	if control == nil {
-		return PoolUsageSnapshot{}, errors.New("ceph control container is unavailable")
-	}
-	identity, err := c.bootstrap.identity(ctx)
-	if err != nil {
-		return PoolUsageSnapshot{}, err
-	}
-	fsid, identityErr := identity.fsid, identity.err
-	if identityErr != nil || !identity.confirmed {
-		return PoolUsageSnapshot{}, errors.New("ceph original bootstrap identity is unavailable")
-	}
-	query := func(args ...string) ([]byte, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, err := command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
-		if err = errors.Join(err, ctx.Err()); err != nil {
-			return nil, fmt.Errorf("observe pool usage: %w", err)
-		}
-		return data, nil
-	}
-	checkFSID := func() error {
-		data, err := query("fsid")
-		if err != nil {
-			return err
-		}
-		native := strings.TrimSpace(string(data))
-		parsed, err := uuid.Parse(native)
-		if err != nil || parsed == uuid.Nil || parsed.String() != native || native != fsid {
-			return errors.New("native pool usage FSID differs from the original cluster")
-		}
-		return ctx.Err()
 	}
 	readID := func() (int64, error) {
-		data, err := query("osd", "pool", "ls", "detail", "--format", "json")
+		data, err := session.query(ctx, "osd", "pool", "ls", "detail", "--format", "json")
 		if err != nil {
 			return 0, err
 		}
 		id, err := poolUsageID(data, name)
 		return id, errors.Join(err, ctx.Err())
 	}
-	if err := checkFSID(); err != nil {
+	if err := session.checkFSID(ctx); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
 	id, err := readID()
@@ -251,11 +281,11 @@ func (p *Pool) Usage(ctx context.Context) (PoolUsageSnapshot, error) {
 	if err := handle.matchLocked(name, id); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
-	data, err := query("df", "detail", "--format", "json")
+	data, err := session.query(ctx, "df", "detail", "--format", "json")
 	if err != nil {
 		return PoolUsageSnapshot{}, err
 	}
-	usage, err := decodePoolUsage(data, fsid, name, id)
+	usage, err := decodePoolUsage(data, session.fsid, name, id)
 	if err = errors.Join(err, ctx.Err()); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
@@ -266,7 +296,7 @@ func (p *Pool) Usage(ctx context.Context) (PoolUsageSnapshot, error) {
 	if afterID != id {
 		return PoolUsageSnapshot{}, fmt.Errorf("pool %q was replaced during usage observation", name)
 	}
-	if err := checkFSID(); err != nil {
+	if err := session.checkFSID(ctx); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
 	return usage, nil
@@ -299,24 +329,16 @@ func (p *Pool) PGs(ctx context.Context) (PoolPGSnapshot, error) {
 // marked with endObservation, which PGs removes and WatchPGs uses to end the
 // watch.
 func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, error) {
-	// It observes one existing pool through one captured control CLI handle.
-	// It checks the original bootstrap FSID and the exact pool name/ID before and
-	// after pg ls-by-pool, using five CLI reads and no per-PG mapping fanout. It
-	// works before any OSD is started when a native pool has been prepared through
-	// Ceph. Successful empty/unready/unknown reports are retained as observations;
-	// no clean, health, owned-OSD membership or expected PG-count predicate applies.
-	//
-	// All failures, including post-query cancellation, return a zero snapshot and
-	// static errors that omit native output. There are no writes, command retries or
-	// workers. External native/configuration writers must not race these separate
-	// reads. Compare original fixture identities and data when asserting movement;
-	// these reported PGs are not current mappings or read-after-write evidence.
+	// It observes one existing pool through one observation session, checking
+	// the original bootstrap FSID and the exact pool name/ID before and after
+	// pg ls-by-pool, with five CLI reads and no per-PG mapping fanout. It
+	// works before any OSD is started when a native pool has been prepared
+	// through Ceph. Successful empty, unready or unknown reports are retained
+	// as observations; no clean, health, owned-OSD membership or expected
+	// PG-count predicate applies.
 	name, handle := p.Name, p
 	if err := ctx.Err(); err != nil {
 		return PoolPGSnapshot{}, err
-	}
-	if c == nil {
-		return PoolPGSnapshot{}, errors.New("ceph cluster is unavailable")
 	}
 	if err := validateExistingPoolName(name); err != nil {
 		return PoolPGSnapshot{}, err
@@ -326,58 +348,21 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return PoolPGSnapshot{}, endObservation(clientOperationError(ctx, "ceph cluster is terminated", nil), errClusterTerminated)
+		return PoolPGSnapshot{}, endObservation(errClusterTerminated, errClusterTerminated)
 	}
 	if err := handle.matchLocked(name, -1); err != nil {
 		return PoolPGSnapshot{}, endObservation(err, err)
 	}
-	control, err := c.conn().controlContainer(ctx)
+	session, err := c.observationSession(ctx, "pool PGs")
 	if err != nil {
 		return PoolPGSnapshot{}, err
-	}
-	if control == nil {
-		return PoolPGSnapshot{}, clientOperationError(ctx, "ceph control container is unavailable", nil)
-	}
-	identity, err := c.bootstrap.identity(ctx)
-	if err != nil {
-		return PoolPGSnapshot{}, err
-	}
-	fsid, identityErr := identity.fsid, identity.err
-	if identityErr != nil || !identity.confirmed {
-		return PoolPGSnapshot{}, clientOperationError(ctx, "ceph original bootstrap identity is unavailable", identityErr)
-	}
-	query := func(args ...string) ([]byte, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, err := command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
-		if err != nil || ctx.Err() != nil {
-			return nil, clientOperationError(ctx, "observe pool PGs: native query failed", err)
-		}
-		return data, nil
-	}
-	checkFSID := func() error {
-		data, err := query("fsid")
-		if err != nil {
-			return err
-		}
-		native := strings.TrimSpace(string(data))
-		parsed, err := uuid.Parse(native)
-		if err != nil || parsed == uuid.Nil || parsed.String() != native || native != fsid {
-			failure := clientOperationError(ctx, "native pool PG FSID differs from the original cluster", err)
-			if foreignFSID(native, fsid) {
-				return endObservation(failure, invalid(errForeignFSID))
-			}
-			return failure
-		}
-		return ctx.Err()
 	}
 	readPool := func() (PoolState, uint32, error) {
-		data, err := query("osd", "dump", "--format", "json")
+		data, err := session.query(ctx, "osd", "dump", "--format", "json")
 		if err != nil {
 			return PoolState{}, 0, err
 		}
-		pool, epoch, err := decodePoolPGOSDMap(data, fsid, name)
+		pool, epoch, err := decodePoolPGOSDMap(data, session.fsid, name)
 		if err != nil || ctx.Err() != nil {
 			failure := clientOperationError(ctx, "decode native pool PG identity failed", err)
 			if errors.Is(err, errPoolPGForeignMap) || errors.Is(err, errPoolPGAbsent) {
@@ -387,7 +372,7 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 		}
 		return pool, epoch, nil
 	}
-	if err := checkFSID(); err != nil {
+	if err := session.checkFSID(ctx); err != nil {
 		return PoolPGSnapshot{}, err
 	}
 	before, beforeEpoch, err := readPool()
@@ -397,7 +382,7 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 	if err := handle.matchLocked(name, before.ID); err != nil {
 		return PoolPGSnapshot{}, endObservation(err, err)
 	}
-	data, err := query("pg", "ls-by-pool", name, "--format", "json")
+	data, err := session.query(ctx, "pg", "ls-by-pool", name, "--format", "json")
 	if err != nil {
 		return PoolPGSnapshot{}, err
 	}
@@ -413,13 +398,13 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 		failure := clientOperationError(ctx, "native pool was replaced during PG observation", nil)
 		return PoolPGSnapshot{}, endObservation(failure, invalid(fmt.Errorf("%w: pool %q was replaced by another pool (native ID %d, then %d)", errStalePool, name, before.ID, after.ID)))
 	}
-	if err := checkFSID(); err != nil {
+	if err := session.checkFSID(ctx); err != nil {
 		return PoolPGSnapshot{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return PoolPGSnapshot{}, err
 	}
-	return PoolPGSnapshot{FSID: fsid, PoolBefore: before, PoolAfter: after,
+	return PoolPGSnapshot{FSID: session.fsid, PoolBefore: before, PoolAfter: after,
 		OSDMapEpochBefore: beforeEpoch, OSDMapEpochAfter: afterEpoch, PGReady: ready, PGs: pgs}, nil
 }
 
@@ -434,30 +419,13 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 //
 //purpose:construction,condition
 func (p *Pool) SetPGCount(ctx context.Context, pgNum int) error {
-	c, err := p.cluster("Pool.SetPGCount")
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetPGCount", state: true,
+		check: func(*Container) error { return validatePoolPGCount(pgNum) }})
 	if err != nil {
 		return err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return err
-	}
-	if err := validatePoolPGCount(pgNum); err != nil {
-		return err
-	}
-	if err := c.lockTopology(ctx); err != nil {
-		return err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	pool, err := poolCatalog{c.conn()}.handleState(ctx, name, p)
-	if err != nil {
-		return err
-	}
+	defer admitted.release()
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
 	if pool.AutoscaleMode == "on" {
 		return fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name)
 	}
@@ -568,31 +536,17 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 //
 //purpose:construction,condition
 func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error {
-	c, err := p.cluster("Pool.SetPlacement")
+	var desired PoolConfig
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetPlacement", state: true,
+		check: func(c *Container) (err error) {
+			desired, err = normalizePoolPlacement(p.Name, placement, clusterCRUSHRoot(c.settings))
+			return err
+		}})
 	if err != nil {
 		return err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return err
-	}
-	desired, err := normalizePoolPlacement(name, placement, clusterCRUSHRoot(c.settings))
-	if err != nil {
-		return err
-	}
-	if err := c.lockTopology(ctx); err != nil {
-		return err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	pool, err := poolCatalog{c.conn()}.handleState(ctx, name, p)
-	if err != nil {
-		return err
-	}
+	defer admitted.release()
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
 	if pool.Type != "replicated" {
 		return errors.New("placement changes require a replicated pool")
 	}
@@ -638,27 +592,12 @@ func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error 
 //
 //purpose:construction,condition
 func (p *Pool) SetQuota(ctx context.Context, quota PoolQuota) error {
-	c, err := p.cluster("Pool.SetQuota")
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetQuota", state: true})
 	if err != nil {
 		return err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return err
-	}
-	if err := c.lockTopology(ctx); err != nil {
-		return err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	pool, err := poolCatalog{c.conn()}.handleState(ctx, name, p)
-	if err != nil {
-		return err
-	}
+	defer admitted.release()
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
 	for _, setting := range []struct {
 		name             string
 		current, desired uint64
@@ -688,30 +627,18 @@ func (p *Pool) SetQuota(ctx context.Context, quota PoolQuota) error {
 //
 //purpose:construction,condition
 func (p *Pool) SetReplication(ctx context.Context, replicas, minSize int) error {
-	c, err := p.cluster("Pool.SetReplication")
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetReplication", state: true,
+		check: func(*Container) error {
+			if replicas < 1 || replicas > 10 || minSize < 1 || minSize > replicas {
+				return errors.New("pool replicas must be 1..10 and min size must be 1..replicas")
+			}
+			return nil
+		}})
 	if err != nil {
 		return err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return err
-	}
-	if replicas < 1 || replicas > 10 || minSize < 1 || minSize > replicas {
-		return errors.New("pool replicas must be 1..10 and min size must be 1..replicas")
-	}
-	if err := c.lockTopology(ctx); err != nil {
-		return err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	pool, err := poolCatalog{c.conn()}.handleState(ctx, name, p)
-	if err != nil {
-		return err
-	}
+	defer admitted.release()
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
 	if pool.Type != "replicated" {
 		return errors.New("replication policy requires a replicated pool")
 	}
@@ -774,27 +701,12 @@ func (p *Pool) SetReplication(ctx context.Context, replicas, minSize int) error 
 //
 //purpose:lifetime
 func (p *Pool) Remove(ctx context.Context) error {
-	c, err := p.cluster("Pool.Remove")
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.Remove"})
 	if err != nil {
 		return err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return err
-	}
-	if err := c.lockTopology(ctx); err != nil {
-		return err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	if err := p.matchLocked(name, -1); err != nil {
-		return err
-	}
-	if err := c.removePool(ctx, name, false, p); err != nil {
+	defer admitted.release()
+	if err := admitted.c.removePool(admitted.ctx, p.Name, false, p); err != nil {
 		return err
 	}
 	p.ident.removed = true

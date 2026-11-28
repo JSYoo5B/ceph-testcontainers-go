@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
-	"strings"
 )
 
 // OSDConfig places a container's OSD in the logical CRUSH hierarchy
@@ -145,31 +144,6 @@ func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 		return err
 	}
 	return c.Container.CopyToContainer(ctx, bytes.Clone(configBytes), "/etc/ceph/ceph.conf", 0o644)
-}
-
-func defaultCRUSHRuleConfig(config []byte, value string) ([]byte, error) {
-	lines := strings.Split(string(config), "\n")
-	global, found := false, false
-	var result []string
-	for _, line := range lines {
-		section := strings.TrimSpace(line)
-		if strings.HasPrefix(section, "[") && strings.HasSuffix(section, "]") {
-			global = section == "[global]"
-			if global && !found {
-				result = append(result, line, "osd pool default crush rule = "+value)
-				found = true
-				continue
-			}
-		}
-		if key, _, ok := strings.Cut(line, "="); global && ok && strings.ReplaceAll(strings.TrimSpace(key), " ", "_") == "osd_pool_default_crush_rule" {
-			continue
-		}
-		result = append(result, line)
-	}
-	if !found {
-		return nil, fmt.Errorf("bootstrap config has no global section")
-	}
-	return []byte(strings.Join(result, "\n")), nil
 }
 
 func normalizeOSDConfig(config OSDConfig) (OSDConfig, error) {

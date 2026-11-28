@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
-	"github.com/google/uuid"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
@@ -163,8 +163,8 @@ func (om osdMap) fsid(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read cluster FSID: %w", err)
 	}
-	fsid, err := uuid.Parse(strings.TrimSpace(string(data)))
-	if err != nil || fsid == uuid.Nil {
+	fsid, ok := naming.ParseUUID(strings.TrimSpace(string(data)), naming.AnyNonNilUUID)
+	if !ok {
 		return "", fmt.Errorf("cluster FSID %q is not a UUID", strings.TrimSpace(string(data)))
 	}
 	return fsid.String(), nil
@@ -195,16 +195,10 @@ func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, contai
 // checks the handle under the topology lock.
 func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*DetachedOSD, error) {
 	id := handle.ID
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if !c.settings.osdVolumeStorage || !c.fleet.stores.hasVolume() {
 		return nil, invalidRequest("OSDContainer.Detach retains stores only with OSDStorage.WithVolume")
 	}
@@ -281,16 +275,10 @@ func (f osdFleet) parkDetached(ctx context.Context, osd *OSDContainer, fsid stri
 // reopenOSD implements DetachedOSD.Reopen, which documents the behavior. The caller
 // checks the handle under the topology lock.
 func (c *Container) reopenOSD(ctx context.Context, detached *DetachedOSD, plan osdPlan) (*OSDContainer, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if detached.cluster != c {
 		return nil, invalidRequest("the detached OSD belongs to another cluster")
 	}
@@ -430,7 +418,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 	if !exists {
 		return fmt.Errorf("retained osd.%d is no longer registered", id)
 	}
-	if actual, err := uuid.Parse(state.UUID); err != nil || actual.String() != detached.osdUUID {
+	if actual, ok := naming.ParseUUID(state.UUID, naming.UUIDRule{AnySpelling: true, AdmitNil: true}); !ok || detached.osdUUID != actual.String() {
 		return fmt.Errorf("native osd.%d UUID no longer matches its retained registration", id)
 	}
 	if state.Up {

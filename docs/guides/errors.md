@@ -144,8 +144,10 @@ argument`. Keys and the secrets that `diagnostics.Redact` recognizes are replace
 and control characters are removed.
 It can name resources of the request, such as a pool. Some operations hide
 native output entirely, such as Cephx identity changes, configuration
-overrides and RGW administration; their errors keep a `*NativeFailure`
-without `Reason`. For example, a missing RGW bucket can produce exit code 2
+overrides, RGW administration and the FSID-pinned observations
+(`Pool.Usage`, `Pool.PGs`, `Observer.HealthDetails` and
+`Observer.FullRatios`); their errors keep a `*NativeFailure` without
+`Reason`. For example, a missing RGW bucket can produce exit code 2
 with an empty `Errno`. A missing notification topic whose diagnostic identifies
 `ENOENT` produces an error that matches `fs.ErrNotExist`.
 

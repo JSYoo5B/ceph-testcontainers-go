@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/network"
 )
 
 // cluster returns the cluster that created the identity.
@@ -53,11 +52,7 @@ func (client *ClientConfig) WithIdentity(opts ...ClientContainerOptions) testcon
 		if err := c.authLedger().checkCurrentClient(client); err != nil {
 			return err
 		}
-		if c.settings.hostNetwork {
-			if err := hostContainerCustomizer(c.settings.publicAddress).Customize(req); err != nil {
-				return err
-			}
-		} else if err := network.WithNetworkName(nil, c.staticFacts().NetworkName)(req); err != nil {
+		if err := c.attachClientNetwork(req); err != nil {
 			return err
 		}
 		config, err := clientContainerConfig(clientConfigBytes(c.bootstrap.rawConfig(), client), opts)

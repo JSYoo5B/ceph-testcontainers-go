@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
 // Observer.OSDStates and the OSD watch compare the native OSDMap with the
@@ -43,16 +43,16 @@ func resolveOwnedOSDState(dump osdPolicySnapshot, id int, reg *osdRegistration) 
 	if reg == nil || reg.purged {
 		return OSDState{}, fmt.Errorf("osd.%d is not an active owned OSD", id)
 	}
-	expected, err := uuid.Parse(reg.nativeUUID)
-	if err != nil || expected == uuid.Nil {
+	expected, ok := naming.ParseUUID(reg.nativeUUID, naming.AnyNonNilUUID)
+	if !ok {
 		return OSDState{}, fmt.Errorf("osd.%d registration UUID is unavailable", id)
 	}
 	state, exists := dump.osds[id]
 	if !exists {
 		return OSDState{}, fmt.Errorf("owned osd.%d is missing from native OSDMap", id)
 	}
-	actual, err := uuid.Parse(state.UUID)
-	if err != nil || actual == uuid.Nil {
+	actual, ok := naming.ParseUUID(state.UUID, naming.AnyNonNilUUID)
+	if !ok {
 		return OSDState{}, fmt.Errorf("native osd.%d: %w", id, errUnreadableOSDUUID)
 	}
 	if actual != expected {

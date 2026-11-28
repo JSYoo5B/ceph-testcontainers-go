@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/google/uuid"
@@ -128,7 +129,7 @@ func clientCapArgs(caps ClientCaps) ([]string, error) {
 // Existing identities are rejected before mutation; their keys and caps are
 // never updated. A non-nil result with an error identifies an attempted or partial
 // creation; inspect auth state or terminate the cluster rather than retrying with
-// broader caps. ClientConfig.Delete can revoke a confirmed successful creation.
+// broader caps. ClientConfig.Remove can revoke a confirmed successful creation.
 // The key has the cluster's AuthConfig.KeyType, the release default without
 // one, or the type that ClientOptions.WithKeyType selects.
 //
@@ -261,9 +262,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 }
 
 func clientConfigBytes(base []byte, client *ClientConfig) []byte {
-	config := bytes.Clone(base)
-	config = append(config, []byte("\n["+client.name+"]\nkeyring = "+client.KeyringPath()+"\n")...)
-	return config
+	return cephconf.AppendSection(base, client.name, "keyring = "+client.KeyringPath())
 }
 
 // Auth command output can contain keys, including on failure. Never include it

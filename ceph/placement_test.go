@@ -8,19 +8,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestDefaultCRUSHRuleConfigPreservesSectionsAndReplacesAliases(t *testing.T) {
-	original := []byte("[global]\nfsid = fixture\nosd_pool_default_crush_rule = 0\n[osd]\ncache = retained\n[global]\nosd pool default crush rule = 9\n")
-	config, err := defaultCRUSHRuleConfig(original, "4")
+	original := []byte("[global]\nfsid = fixture\nosd_pool_default_crush_rule = 0\nosd-pool-default crush rule = 9\n[osd]\ncache = retained\n")
+	config, err := cephconf.SetGlobal(original, "osd pool default crush rule", "4")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(string(config), "osd pool default crush rule = 4") != 1 || bytes.Contains(config, []byte("rule = 0")) || bytes.Contains(config, []byte("rule = 9")) || !bytes.Contains(config, []byte("[osd]\ncache = retained")) || !bytes.Contains(original, []byte("rule = 0")) {
 		t.Fatalf("global default update damaged config or preserved stale overrides: %s", config)
 	}
-	if _, err := defaultCRUSHRuleConfig([]byte("[osd]\n"), "4"); err == nil {
+	if _, err := cephconf.SetGlobal([]byte("[osd]\n"), "osd pool default crush rule", "4"); err == nil {
 		t.Fatal("missing bootstrap global section was silently accepted")
 	}
 }

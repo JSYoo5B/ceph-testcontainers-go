@@ -3,7 +3,10 @@ package ceph
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 )
 
 // bootstrapRecord is the bootstrap record of one cluster: the first MON's
@@ -71,12 +74,17 @@ func (r *bootstrapRecord) clones() (config, keyring []byte) {
 	return bytes.Clone(r.config), bytes.Clone(r.keyring)
 }
 
-// templateAndConfirmed returns a copy of the configuration and whether a
-// keyring was recorded, under the read lock.
-func (r *bootstrapRecord) templateAndConfirmed() (config []byte, confirmed bool) {
+// confirmedTemplate returns a copy of the configuration and its FSID under
+// the read lock. Without a recorded keyring or one canonical FSID there is
+// no confirmed original identity, and it never adopts another.
+func (r *bootstrapRecord) confirmedTemplate() ([]byte, string, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return bytes.Clone(r.config), len(r.keyring) != 0
+	fsid, err := cephconf.ClusterFSID(r.config)
+	if err != nil || len(r.keyring) == 0 {
+		return nil, "", errors.New("ceph original bootstrap identity is unavailable")
+	}
+	return bytes.Clone(r.config), fsid, nil
 }
 
 // template returns a copy of the configuration under the read lock.
@@ -112,7 +120,7 @@ func (r *bootstrapRecord) identity(ctx context.Context) (bootstrapIdentity, erro
 		return bootstrapIdentity{}, err
 	}
 	defer r.mu.RUnlock()
-	fsid, err := monitorConfigClusterIdentity(r.config)
+	fsid, err := cephconf.ClusterFSID(r.config)
 	return bootstrapIdentity{fsid: fsid, err: err, confirmed: len(r.keyring) != 0}, nil
 }
 
@@ -142,7 +150,7 @@ func (r *bootstrapRecord) diagnosticKeyring(ctx context.Context) ([]byte, error)
 func (r *bootstrapRecord) applyDefaultCRUSHRule(value string) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	updated, err := defaultCRUSHRuleConfig(r.config, value)
+	updated, err := cephconf.SetGlobal(r.config, "osd pool default crush rule", value)
 	if err != nil {
 		return nil, err
 	}

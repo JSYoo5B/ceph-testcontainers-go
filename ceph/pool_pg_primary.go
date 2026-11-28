@@ -129,27 +129,23 @@ var upmapPrimaryCompatRefusal = regexp.MustCompile(`min_compat_client ([a-z]+) <
 //purpose:condition
 func (p *Pool) OverridePGPrimary(ctx context.Context, primary PGPrimary) (*PGPrimaryOverrideHandle, error) {
 	const op = "Pool.OverridePGPrimary"
-	c, err := p.cluster(op)
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: op, boundLock: true,
+		check: func(c *Container) (err error) {
+			if primary.PG, err = canonicalPGID(primary.PG); err != nil {
+				return err
+			}
+			if primary.OSD == nil || primary.OSD.owner != c {
+				return invalidRequest("%s: the OSD must be an owned OSD handle of this pool's cluster", op)
+			}
+			return nil
+		}})
 	if err != nil {
 		return nil, err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return nil, err
-	}
-	if primary.PG, err = canonicalPGID(primary.PG); err != nil {
-		return nil, err
-	}
-	if primary.OSD == nil || primary.OSD.owner != c {
-		return nil, invalidRequest("%s: the OSD must be an owned OSD handle of this pool's cluster", op)
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	handle, err := p.applyPGPrimaryLocked(ctx, c, name, primary)
-	c.mu.Unlock()
+	defer admitted.cancel()
+	c, ctx := admitted.c, admitted.ctx
+	handle, err := p.applyPGPrimaryLocked(ctx, c, p.Name, primary)
+	admitted.unlock()
 	if handle == nil || err != nil {
 		return handle, err
 	}
@@ -159,16 +155,10 @@ func (p *Pool) OverridePGPrimary(ctx context.Context, primary PGPrimary) (*PGPri
 // applyPGPrimaryLocked validates, reserves and applies the override with
 // c.mu held. It returns a nil handle only when nothing was changed.
 func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name string, primary PGPrimary) (*PGPrimaryOverrideHandle, error) {
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	if err := p.matchLocked(name, -1); err != nil {
-		return nil, err
-	}
 	if err := c.fleet.osdHandles.current(primary.OSD); err != nil {
 		return nil, err
 	}
-	fsid, err := c.pgPrimaryFSID(ctx)
+	fsid, err := c.originalFSID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +350,7 @@ func (h *PGPrimaryOverrideHandle) ready(ctx context.Context) (bool, error) {
 	if c.closed {
 		return false, &pgPrimaryFinal{err: errClusterTerminated}
 	}
-	fsid, err := c.pgPrimaryFSID(ctx)
+	fsid, err := c.originalFSID(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -439,7 +429,7 @@ func (h *PGPrimaryOverrideHandle) Restore(ctx context.Context) error {
 	if !c.faults.tracks(s.token) {
 		return errors.New("PG primary override is not tracked by this cluster")
 	}
-	fsid, err := c.pgPrimaryFSID(ctx)
+	fsid, err := c.originalFSID(ctx)
 	if err != nil {
 		return err
 	}
@@ -607,18 +597,6 @@ func checkPGOfPool(pg PGID, pool pgPrimaryPool) error {
 		return invalidRequest("Pool.OverridePGPrimary: pool %q is not replicated; pg-upmap-primary supports replicated pools only", pool.name)
 	}
 	return nil
-}
-
-// pgPrimaryFSID returns the original bootstrap FSID. The caller holds c.mu.
-func (c *Container) pgPrimaryFSID(ctx context.Context) (string, error) {
-	identity, err := c.bootstrap.identity(ctx)
-	if err != nil {
-		return "", err
-	}
-	if identity.err != nil || !identity.confirmed {
-		return "", clientOperationError(ctx, "ceph original bootstrap identity is unavailable", identity.err)
-	}
-	return identity.fsid, nil
 }
 
 // pgPrimaryMap is the part of an osd dump that a PG primary override needs.

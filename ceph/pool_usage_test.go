@@ -330,8 +330,8 @@ func TestPoolUsageCancellationAndQueryFailureDoNotPublishPartialSuccess(t *testi
 				return nil
 			}
 			err := assertPoolUsageFailure(t, cluster, t.Context(), "")
-			if !errors.Is(err, cause) || len(ctr.Calls) != call-1 {
-				t.Fatalf("native error hidden or observation continued: %v calls=%v", err, ctr.Calls)
+			if err == nil || err.Error() != "observe pool usage: native query failed" || len(ctr.Calls) != call-1 {
+				t.Fatalf("native output leaked or observation continued: %v calls=%v", err, ctr.Calls)
 			}
 		})
 	}
@@ -347,8 +347,8 @@ func TestPoolUsageCancellationAndQueryFailureDoNotPublishPartialSuccess(t *testi
 		return nil
 	}
 	err := assertPoolUsageFailure(t, cluster, ctx, "")
-	if !errors.Is(err, cause) || !errors.Is(err, context.Canceled) {
-		t.Fatalf("query/context causes not both retained: %v", err)
+	if errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("native output leaked or context cause lost: %v", err)
 	}
 }
 
