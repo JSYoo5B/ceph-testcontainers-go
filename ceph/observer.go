@@ -142,14 +142,9 @@ func (o *Observer) Configuration(ctx context.Context) ([]ConfigEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	return readConfiguration(ctx, c.conn().ceph)
+	return lockedRead(ctx, c, func(ctx context.Context) ([]ConfigEntry, error) {
+		return readConfiguration(ctx, c.conn().ceph)
+	})
 }
 
 // BlocklistEntries lists exact entries and CIDR ranges without mutating them.
@@ -165,14 +160,9 @@ func (o *Observer) BlocklistEntries(ctx context.Context) ([]BlocklistEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	return readBlocklistEntries(ctx, c.conn().ceph)
+	return lockedRead(ctx, c, func(ctx context.Context) ([]BlocklistEntry, error) {
+		return readBlocklistEntries(ctx, c.conn().ceph)
+	})
 }
 
 // MGRModules lists configured and available modules, sorted by name. Enabled
@@ -185,14 +175,9 @@ func (o *Observer) MGRModules(ctx context.Context) ([]MGRModuleState, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	return readMGRModules(ctx, c.conn().ceph)
+	return lockedRead(ctx, c, func(ctx context.Context) ([]MGRModuleState, error) {
+		return readMGRModules(ctx, c.conn().ceph)
+	})
 }
 
 // OSDFlags lists exact global OSDMap flag tokens, including native compatibility
@@ -205,14 +190,9 @@ func (o *Observer) OSDFlags(ctx context.Context) ([]OSDFlag, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	return readOSDFlags(ctx, c.conn().ceph)
+	return lockedRead(ctx, c, func(ctx context.Context) ([]OSDFlag, error) {
+		return readOSDFlags(ctx, c.conn().ceph)
+	})
 }
 
 // OSDStates returns owned OSD states sorted by native ID. It refuses an owned
@@ -407,14 +387,9 @@ func (o *Observer) PGInconsistencies(ctx context.Context, pgid PGID) ([]Inconsis
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	return readPGInconsistencies(ctx, c.featureClient().radosLookup(), pgid)
+	return lockedRead(ctx, c, func(ctx context.Context) ([]InconsistentObject, error) {
+		return readPGInconsistencies(ctx, c.featureClient().radosLookup(), pgid)
+	})
 }
 
 // ObjectWatchers lists the clients watching one object, including clients
@@ -441,16 +416,9 @@ func (o *Observer) ObjectWatchers(ctx context.Context, pool, namespace, object s
 	if err := validateRADOSArgument("object", object, false); err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	return readObjectWatchers(ctx, c.featureClient().radosLookup(), pool, namespace, object)
+	return lockedRead(ctx, c, func(ctx context.Context) ([]ObjectWatcher, error) {
+		return readObjectWatchers(ctx, c.featureClient().radosLookup(), pool, namespace, object)
+	})
 }
 
 // ManagerMetrics scrapes the active manager's prometheus module once and

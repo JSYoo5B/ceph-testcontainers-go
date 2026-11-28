@@ -123,11 +123,8 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
-	if c.Container == nil {
-		return nil, errors.New("ceph control container is unavailable")
+	if err := c.poolPolicyReady(); err != nil {
+		return nil, err
 	}
 	domains := c.fleet.osdHandles.placementDomains(config)
 	needed := config.Replicas

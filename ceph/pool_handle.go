@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 )
 
 // errStalePool marks an operation through a Pool handle that no longer
@@ -28,39 +27,29 @@ func (c *Container) Pool(ctx context.Context, name string) (*Pool, error) {
 	if err := validateExistingPoolName(name); err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	state, err := poolCatalog{c.conn()}.state(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return c.poolOf(state), nil
+	return lockedRead(ctx, c, func(ctx context.Context) (*Pool, error) {
+		state, err := poolCatalog{c.conn()}.state(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		return c.poolOf(state), nil
+	})
 }
 
 // pools lists the native pools as handles, as Container.Pool returns one. It
 // implements Observer.Pools.
 func (c *Container) pools(ctx context.Context) ([]*Pool, error) {
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	states, err := poolCatalog{c.conn()}.states(ctx)
-	if err != nil {
-		return nil, err
-	}
-	pools := make([]*Pool, len(states))
-	for i, state := range states {
-		pools[i] = c.poolOf(state)
-	}
-	return pools, nil
+	return lockedRead(ctx, c, func(ctx context.Context) ([]*Pool, error) {
+		states, err := poolCatalog{c.conn()}.states(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pools := make([]*Pool, len(states))
+		for i, state := range states {
+			pools[i] = c.poolOf(state)
+		}
+		return pools, nil
+	})
 }
 
 // poolOf returns a handle that identifies the native pool that state
@@ -329,12 +318,9 @@ func (p *Pool) PGs(ctx context.Context) (PoolPGSnapshot, error) {
 // marked with endObservation, which PGs removes and WatchPGs uses to end the
 // watch.
 func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, error) {
-	// It observes one existing pool through one observation session, checking
-	// the original bootstrap FSID and the exact pool name/ID before and after
-	// pg ls-by-pool, with five CLI reads and no per-PG mapping fanout. It
-	// works before any OSD is started when a native pool has been prepared
-	// through Ceph. Successful empty, unready or unknown reports are retained
-	// as observations; no clean, health, owned-OSD membership or expected
+	// Five CLI reads and no per-PG mapping fanout: the FSID and the pool's
+	// name and ID are checked before and after pg ls-by-pool. Empty, unready
+	// or unknown reports are observations; no clean, health, owned-OSD or
 	// PG-count predicate applies.
 	name, handle := p.Name, p
 	if err := ctx.Err(); err != nil {
@@ -462,63 +448,34 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 	if err := validatePoolPGCount(pgNum); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	var last error
 	poolID := int64(-1)
-	for {
-		if err := c.lockTopology(ctx); err != nil {
-			return errors.Join(err, last)
-		}
-		if err := c.waitPolicyReady(ctx); err != nil {
-			c.mu.Unlock()
-			if ctx.Err() != nil {
-				return errors.Join(ctx.Err(), last, err)
-			}
-			return err
-		}
+	return c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		pool, err := poolCatalog{c.conn()}.handleState(ctx, name, p)
 		if p != nil && err != nil && errors.Is(err, errStalePool) {
-			c.mu.Unlock()
-			return err
+			return false, nil, err
 		}
-		replaced := err == nil && poolID >= 0 && pool.ID != poolID
+		if err == nil && poolID >= 0 && pool.ID != poolID {
+			return false, nil, fmt.Errorf("pool %q was replaced while waiting for its PG count", name)
+		}
 		reported := 0
-		if err == nil && !replaced && poolPGCountReached(pool, pgNum) {
+		if err == nil && poolPGCountReached(pool, pgNum) {
 			reported, err = poolCatalog{c.conn()}.reportedPGs(ctx, pool)
 		}
-		c.mu.Unlock()
-		if replaced {
-			return fmt.Errorf("pool %q was replaced while waiting for its PG count", name)
+		if err != nil {
+			return false, err, nil
 		}
-		if err == nil {
-			poolID = pool.ID
-			switch {
-			case pool.PGNumTarget == 0 || pool.PGPlacementNumTarget == 0 || pool.PGNumPending == 0:
-				err = fmt.Errorf("pool %q does not report native PG targets", name)
-			case !poolPGCountReached(pool, pgNum):
-				err = fmt.Errorf("pool %q PG count is %d/%d (pgp %d/%d, pending %d); waiting for %d",
-					name, pool.PGNum, pool.PGNumTarget, pool.PGPlacementNum, pool.PGPlacementNumTarget, pool.PGNumPending, pgNum)
-			case reported != pgNum:
-				err = fmt.Errorf("pool %q reports %d PGs; waiting for %d", name, reported, pgNum)
-			default:
-				return nil
-			}
+		poolID = pool.ID
+		switch {
+		case pool.PGNumTarget == 0 || pool.PGPlacementNumTarget == 0 || pool.PGNumPending == 0:
+			return false, fmt.Errorf("pool %q does not report native PG targets", name), nil
+		case !poolPGCountReached(pool, pgNum):
+			return false, fmt.Errorf("pool %q PG count is %d/%d (pgp %d/%d, pending %d); waiting for %d",
+				name, pool.PGNum, pool.PGNumTarget, pool.PGPlacementNum, pool.PGPlacementNumTarget, pool.PGNumPending, pgNum), nil
+		case reported != pgNum:
+			return false, fmt.Errorf("pool %q reports %d PGs; waiting for %d", name, reported, pgNum), nil
 		}
-		// Keep the last observation made before the deadline; a canceled
-		// command error would hide why the count was not reached.
-		if err := ctx.Err(); err != nil {
-			return errors.Join(err, last)
-		}
-		last = err
-		select {
-		case <-ctx.Done():
-			return errors.Join(ctx.Err(), last)
-		case <-ticker.C:
-		}
-	}
+		return true, nil, nil
+	})
 }
 
 // SetPlacement moves a replicated pool to a simple osd/host/rack/zone CRUSH rule.

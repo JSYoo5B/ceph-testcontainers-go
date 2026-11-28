@@ -90,20 +90,20 @@ func (c *Container) osdStates(ctx context.Context) ([]OSDState, error) {
 // registry describe one serialized observation. The lock is released before it
 // returns; the caller resolves the copies without it.
 func (c *Container) ownedOSDSample(ctx context.Context) (osdPolicySnapshot, map[int]*osdRegistration, error) {
-	if err := c.lockTopology(ctx); err != nil {
-		return osdPolicySnapshot{}, nil, err
+	type sample struct {
+		dump  osdPolicySnapshot
+		owned map[int]*osdRegistration
 	}
-	defer c.mu.Unlock()
-	if err := c.poolPolicyReady(); err != nil {
-		return osdPolicySnapshot{}, nil, err
-	}
-	owned := make(map[int]*osdRegistration, c.fleet.osdHandles.count())
-	for id, osd := range c.fleet.osdHandles.each() {
-		owned[id] = registrationOf(osd)
-	}
-	dump, err := readOSDPolicyDump(ctx, c.conn().ceph)
+	s, err := lockedRead(ctx, c, func(ctx context.Context) (sample, error) {
+		owned := make(map[int]*osdRegistration, c.fleet.osdHandles.count())
+		for id, osd := range c.fleet.osdHandles.each() {
+			owned[id] = registrationOf(osd)
+		}
+		dump, err := readOSDPolicyDump(ctx, c.conn().ceph)
+		return sample{dump: dump, owned: owned}, err
+	})
 	if err != nil {
 		return osdPolicySnapshot{}, nil, err
 	}
-	return dump, owned, nil
+	return s.dump, s.owned, nil
 }
