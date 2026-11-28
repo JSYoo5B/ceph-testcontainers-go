@@ -36,8 +36,9 @@ const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4
 //go:embed internal/scripts/*.sh
 var scripts embed.FS
 
-// Container embeds the MON/control container and owns the MGR, OSDs, optional
-// RGW/MDS services and network.
+// Container embeds the container of MON a and owns the other MONs, the
+// separate control container of a cluster with more than one MON, the MGRs,
+// the OSDs, the optional RGW and MDS services and the network.
 // Use Terminate to clean up the entire cluster. Generic Run options customize
 // the MON; module options configure the cluster. Use WithHostNetwork to change
 // cluster networking, rather than changing only the MON's network mode.
@@ -700,8 +701,9 @@ func (c *Container) startService(ctx context.Context, name, image string, opts .
 // then fails, Terminate refuses new native commands and cancels the running
 // ones, including the command of an rgw.Gateway.Admin call.
 //
-// It first restores network delays and interruptions and resumes paused
-// containers, then
+// It first undoes the faults the cluster tracks, in this order: network
+// shaping (delays, loss and rate limits), owned block I/O faults, network
+// interruptions, container pauses, clock offsets and CPU limits. It then
 // releases host port reservations, stops services (RGW, MDS) before OSDs,
 // removes every owned daemon and helper container, the OSD storage volumes and
 // the shared admin-socket run volume, and finally the owned networks. Every
@@ -730,14 +732,15 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	}
 	defer c.mu.Unlock()
 	c.closed = true
-	// Undo faults in their fixed phases: network delays first, with c.mu
-	// released around each Restore, while their helpers and targets still
+	// Undo faults in the phases of faultPhases: network shaping first, with
+	// c.mu released around each Restore, while its helpers and targets still
 	// run; then owned block I/O faults, also with c.mu released, before a
-	// daemon is stopped or its device released; then interruptions of caller-owned clients and owned daemons
-	// before any network is removed; then pauses, because a frozen process
-	// cannot handle the stop signal until it is thawed; then CPU limits,
-	// whose restoration reads the thawed target's cgroup. A failed undo
-	// remains retryable through its handle.
+	// daemon is stopped or its device released; then interruptions of
+	// caller-owned clients and owned daemons before any network is removed;
+	// then pauses, because a frozen process cannot handle the stop signal
+	// until it is thawed; then clock offsets, whose restoration measures the
+	// thawed daemon; then CPU limits, whose restoration reads the thawed
+	// target's cgroup. A failed undo remains retryable through its handle.
 	errs, blockedNetworks := c.faults.undo(ctx, &c.mu)
 	// Stop native commands while their containers still run. Those that
 	// stay unconfirmed are retried after the teardown, which ends the ones in

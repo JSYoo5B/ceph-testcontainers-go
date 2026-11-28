@@ -67,8 +67,8 @@ type ErasureCodeConfig struct {
 // the native pool that it was created for or looked up as, by name and native
 // pool ID, so a later pool that reuses the name is not reached through it.
 // Copies of a Pool share that identity. A Pool that does not come from
-// Container.CreatePool or Container.Pool has no cluster and its operations
-// return an error.
+// Container.CreatePool, Container.Pool or Observer.Pools has no cluster and
+// its operations return an error.
 type Pool struct {
 	PoolConfig
 	CRUSHRule          string

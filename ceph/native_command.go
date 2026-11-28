@@ -454,7 +454,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 	case nativeRefusedClosed:
 		return NativeCommandResult{}, fmt.Errorf("%s: %w", label, errClusterTerminated)
 	case nativeRefusedFenced:
-		return NativeCommandResult{}, invalidRequest("%s target is fenced for OSD removal", label)
+		return NativeCommandResult{}, invalidRequest("%s target is fenced for its removal or replacement", label)
 	case nativeRefusedClaim:
 		return NativeCommandResult{}, invalidRequest("%s input serves another command", label)
 	}
@@ -612,13 +612,14 @@ func (n *nativeCommands) stopAll(ctx context.Context) []error {
 	return n.waitStopped(ctx, n.cancelAll())
 }
 
-// fence closes admission and drains exactly one Docker instance.
-// It never closes native admission: unrelated targets and later distinct instances
-// remain usable. An unconfirmed stop stays tracked and the fence remains for
-// retry. The caller serializes the removal under the cluster topology lock.
+// fence closes admission and drains exactly one Docker instance before an OSD,
+// MON or MGR removal or a MON replacement. It never closes native admission:
+// unrelated targets and later distinct instances remain usable. An
+// unconfirmed stop stays tracked and the fence remains for retry. The caller
+// serializes the step under the cluster topology lock.
 func (n *nativeCommands) fence(ctx context.Context, id string) error {
 	if id == "" {
-		return invalidRequest("OSD removal needs an identified container")
+		return invalidRequest("fencing native commands needs an identified container")
 	}
 	if err := ctx.Err(); err != nil {
 		return err

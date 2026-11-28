@@ -133,8 +133,9 @@ func (c *Container) zoneAttachment() testcontainers.CustomizeRequestOption {
 }
 
 // zoneHooks enrolls on start and withdraws before a stop and before the
-// removal. A failed withdrawal does not fail the stop: the boundary keeps the
-// error for Terminate, and the next start or close releases the rest.
+// removal. A failed withdrawal does not fail the stop: its error is dropped,
+// the boundary keeps the member recorded, and the next start or close
+// releases the rest.
 func (c *Container) zoneHooks() testcontainers.CustomizeRequestOption {
 	b := c.boundary
 	withdraw := func(ctx context.Context, ctr testcontainers.Container) error {

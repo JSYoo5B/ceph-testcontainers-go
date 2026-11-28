@@ -32,35 +32,36 @@ const (
 // faultPhase is when, and under which lock mode, terminate undoes a kind.
 type faultPhase int
 
+// The phases are declared in terminate's undo order, which faultPhases
+// fixes.
 const (
 	// faultTracked entries are only bookkeeping for overlap and identity:
 	// their state ends with the cluster, so terminate leaves them alone.
 	faultTracked faultPhase = iota
-	// faultShaping entries are undone first, each with c.mu released,
-	// because their undo takes c.mu inside its own mutex.
+	// faultShaping entries are undone with c.mu released, because their undo
+	// takes c.mu inside its own mutex.
 	faultShaping
-	// faultEndpoint entries are undone third, after faultStorage, under
-	// c.mu. A failure keeps the entry's network, which the undo still needs.
-	faultEndpoint
-	// faultFreeze entries are undone fourth, under c.mu, before native
-	// commands are stopped: a frozen process cannot handle a stop signal.
-	faultFreeze
-	// faultStorage entries are undone second, after faultShaping: they
-	// restore owned block tables with c.mu released, before a daemon is
-	// stopped or its device claim can be released.
+	// faultStorage entries restore owned block tables with c.mu released,
+	// before a daemon is stopped or its device claim can be released.
 	faultStorage
-	// faultThrottle entries are undone last, under c.mu, after faultClock:
-	// restoring a CPU limit reads the target's cgroup from inside it, which a
-	// frozen container cannot answer.
-	faultThrottle
-	// faultClock entries are undone fifth, under c.mu, after faultFreeze and
-	// before daemons are stopped: restoring a clock offset rewrites the
-	// daemon's timestamp file and measures the daemon, which a frozen or
-	// stopped container cannot answer.
+	// faultEndpoint entries are undone under c.mu. A failure keeps the
+	// entry's network, which the undo still needs.
+	faultEndpoint
+	// faultFreeze entries are undone under c.mu before native commands are
+	// stopped: a frozen process cannot handle a stop signal.
+	faultFreeze
+	// faultClock entries are undone under c.mu before daemons are stopped:
+	// restoring a clock offset rewrites the daemon's timestamp file and
+	// measures the daemon, which a frozen or stopped container cannot
+	// answer.
 	faultClock
+	// faultThrottle entries are undone under c.mu: restoring a CPU limit
+	// reads the target's cgroup from inside it, which a frozen container
+	// cannot answer.
+	faultThrottle
 )
 
-// faultPhases is terminate's order.
+// faultPhases is terminate's undo order.
 var faultPhases = []faultPhase{faultShaping, faultStorage, faultEndpoint, faultFreeze, faultClock, faultThrottle}
 
 type faultKindSpec struct {
@@ -150,9 +151,8 @@ type faultEntry struct {
 // faultRegistry holds the faults of one cluster. It is guarded by Container.mu: it has no mutex and takes none. The
 // one lock operation it performs is the release of the caller's lock around
 // a network-shaping undo, through the sync.Locker that undo receives. It
-// calls into no Container method and reads no Container field; the closed
-// flag that settle used to return stays with the callers, which hold the lock
-// that guards it. The guards in fault_registry_state_test.go enforce this.
+// calls into no Container method and reads no Container field; the callers,
+// which hold the lock, read the closed flag themselves. The guards in fault_registry_state_test.go enforce this.
 type faultRegistry struct {
 	entries map[faultID]*faultEntry
 }
@@ -251,7 +251,7 @@ func (r *faultRegistry) handles(kind faultKind) map[string]any {
 // It returns the kind's name for the refusal, and found false when every
 // matching entry is complete or none matches. A failed completion check
 // returns its error. The caller holds Container.mu, which the check runs
-// under as it always has.
+// under.
 func (r *faultRegistry) openInstanceFault(ctx context.Context, containerID string) (name string, found bool, err error) {
 	for fid, entry := range r.entries {
 		kindName, ok := instanceFaultNames[fid.kind]

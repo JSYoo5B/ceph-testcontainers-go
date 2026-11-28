@@ -22,15 +22,16 @@ import (
 // without it. No method of the type takes another lock or calls into Container,
 // so a holder of mu never waits for Container.mu or any other lock.
 //
-// Each reader and writer keeps the guard it always had. The locked methods
-// take mu and return clones, so a caller never aliases the stored bytes. The
-// raw methods (rawConfig, rawVersion, hasConfig, isComplete) and
-// the record methods take no lock: their callers hold Container.mu or run
-// during Run, before the cluster value is shared, . cephVersion has no lock of its own; it is written once during Run
-// and only read afterwards. The guards in bootstrap_record_test.go enforce that
+// The locked readers take mu and return clones, so a caller never aliases the
+// stored bytes; applyDefaultCRUSHRule returns the bytes it stored, which the
+// caller only copies into a container. The raw methods (rawConfig,
+// rawVersion, hasConfig, isComplete) and the record methods take no lock:
+// their callers hold Container.mu or run during Run, before the cluster value
+// is shared. cephVersion has no lock of its own; it is written once during
+// Run and only read afterwards. The guards in bootstrap_record_test.go enforce that
 // the fields and the lock are used only by this type and the published lock
 // identity, that the fields have the audited production writers, that the
-// methods call only their pinned collaborators, and that the split adds no
+// methods call only their pinned collaborators, and that the type adds no
 // mutex.
 type bootstrapRecord struct {
 	mu          sync.RWMutex

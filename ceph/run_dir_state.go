@@ -28,7 +28,7 @@ import (
 // outside this type, that the methods call only their pinned collaborators,
 // that create has a single caller, that the callers of the mu-guarded methods
 // take the topology lock, that terminate removes the volume after the storage
-// retry and before the bridges, and that the split adds no mutex.
+// retry and before the bridges, and that the type adds no mutex.
 type runDirState struct {
 	// volume is nil for a cluster value that was not made by Run, and is
 	// published before the Docker create so that a lost create reply stays

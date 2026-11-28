@@ -372,9 +372,8 @@ func (m *ManagerContainer) RotateKey(ctx context.Context) error {
 	return c.rotateDaemonKey(ctx, m)
 }
 
-// Remove deletes this owned monitor. It preserves a working quorum: add a
-// replacement first when a stop would leave fewer than a majority of the
-// current map running. A handle of a removed monitor returns an error.
+// Remove deletes this owned monitor. A handle of a removed monitor returns an
+// error.
 //
 // It refuses a removal that would leave fewer than a majority of the current
 // map running; add a replacement first. As in Ceph's manual procedure, the

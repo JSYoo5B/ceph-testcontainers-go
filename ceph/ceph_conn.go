@@ -20,7 +20,7 @@ import (
 // the control-plane read lock inside controlPlaneState, so it may be used with
 // or without Container.mu held (the order is mu, then the control lock). It
 // does not check the cluster lifetime: callers decide whether a terminated
-// cluster refuses the operation, as they did before the transport existed.
+// cluster refuses the operation.
 // Domain queries and their decoding belong to the types that hold a cephConn,
 // not here.
 type cephConn struct {

@@ -12,7 +12,7 @@ import (
 // poolCatalog is the cluster's native pool, CRUSH rule and erasure-code
 // profile view: it runs the pool queries and the checks built on them through
 // the transport. It holds no state and takes no lock; the mutations that use it
-// run under the caller's topology lock as before.
+// run under the caller's topology lock.
 type poolCatalog struct {
 	conn cephConn
 }

@@ -11,7 +11,7 @@ import (
 // MGR is the one role with a default: the image of every manager the cluster
 // starts, the initial active and standby candidates of Run as well as those
 // that AddManager adds later. Left empty it is Essential (with All, the All
-// image), so a set without MGR runs managers as before. All may be combined
+// image), so a set without MGR runs managers from Essential. All may be combined
 // with MGR, which then replaces only the MGR role. The image is a whole MGR
 // container image, not a sidecar, and must ship the ceph-mgr daemon and its
 // modules of the cluster's Ceph release: when MGR is not Essential, each
