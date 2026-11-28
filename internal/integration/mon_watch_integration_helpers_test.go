@@ -39,19 +39,26 @@ func awaitMonitorWatchEvent(t *testing.T, w *ceph.MonitorWatch, last *uint64, ga
 			if match(event) {
 				return event
 			}
-			t.Logf("%s: event %d %s monmap epoch %d election epoch %d leader %q quorum %v", what, event.Sequence, event.Kind, event.MonMapEpoch, event.ElectionEpoch, event.Leader, event.Quorum)
+			t.Logf("%s: event %d %s monmap epoch %d election epoch %d leader %q quorum %v", what, event.Sequence, event.Kind, event.Status.MonMapEpoch, event.Status.ElectionEpoch, event.Status.Leader, monitorWatchQuorum(event))
 		case <-timeout:
 			t.Fatalf("%s: no matching event within %v", what, limit)
 		}
 	}
 }
 
+// monitorWatchNames are the monmap members of event, sorted.
 func monitorWatchNames(event ceph.MonitorWatchEvent) []string {
-	names := make([]string, 0, len(event.Members))
-	for _, member := range event.Members {
+	names := make([]string, 0, len(event.Status.MonMap.Mons))
+	for _, member := range event.Status.MonMap.Mons {
 		names = append(names, member.Name)
 	}
+	slices.Sort(names)
 	return names
+}
+
+// monitorWatchQuorum is the quorum of event, sorted.
+func monitorWatchQuorum(event ceph.MonitorWatchEvent) []string {
+	return slices.Sorted(slices.Values(event.Status.QuorumNames))
 }
 
 // monitorDaemonState reads the state that one MON reports about itself
@@ -109,15 +116,15 @@ func testMonitorWatch(t *testing.T) {
 	var last uint64
 	gaps := 0
 	baseline := awaitMonitorWatchEvent(t, w, &last, &gaps, time.Second, "baseline", func(e ceph.MonitorWatchEvent) bool { return e.Kind == ceph.WatchBaseline })
-	if names := monitorWatchNames(baseline); !slices.Equal(names, []string{"a", "b", "c"}) || !slices.Equal(baseline.Quorum, names) || baseline.Leader == "" || baseline.MonMapEpoch == 0 {
+	if names := monitorWatchNames(baseline); !slices.Equal(names, []string{"a", "b", "c"}) || !slices.Equal(monitorWatchQuorum(baseline), names) || baseline.Status.Leader == "" || baseline.Status.MonMapEpoch == 0 {
 		t.Fatalf("baseline = %+v", baseline)
 	}
-	for _, member := range baseline.Members {
-		if len(member.Addrs) == 0 {
+	for _, member := range baseline.Status.MonMap.Mons {
+		if len(member.PublicAddrs.Addrvec) == 0 {
 			t.Fatalf("baseline member without an advertised address: %+v", member)
 		}
 	}
-	t.Logf("baseline: monmap epoch %d, election epoch %d, leader %s, read %v", baseline.MonMapEpoch, baseline.ElectionEpoch, baseline.Leader, baseline.Finished.Sub(baseline.Started))
+	t.Logf("baseline: monmap epoch %d, election epoch %d, leader %s, read %v", baseline.Status.MonMapEpoch, baseline.Status.ElectionEpoch, baseline.Status.Leader, baseline.Finished.Sub(baseline.Started))
 
 	workCtx, stopWork := context.WithCancel(ctx)
 	defer stopWork()
@@ -138,14 +145,14 @@ func testMonitorWatch(t *testing.T) {
 	})
 	stoppedAt := time.Now()
 	lost := awaitMonitorWatchEvent(t, w, &last, &gaps, 3*time.Minute, "quorum without c", func(e ceph.MonitorWatchEvent) bool {
-		return slices.Equal(monitorWatchNames(e), []string{"a", "b", "c"}) && slices.Equal(e.Quorum, []string{"a", "b"})
+		return slices.Equal(monitorWatchNames(e), []string{"a", "b", "c"}) && slices.Equal(monitorWatchQuorum(e), []string{"a", "b"})
 	})
 	// A stopped MON leaves the quorum, not the monmap; the new quorum comes
 	// from a later election.
-	if lost.ElectionEpoch <= baseline.ElectionEpoch {
+	if lost.Status.ElectionEpoch <= baseline.Status.ElectionEpoch {
 		t.Fatalf("quorum loss event = %+v", lost)
 	}
-	t.Logf("quorum without c: event %d %s monmap epoch %d election epoch %d leader %s, observed %v after the stop returned", lost.Sequence, lost.Kind, lost.MonMapEpoch, lost.ElectionEpoch, lost.Leader, lost.Finished.Sub(stoppedAt))
+	t.Logf("quorum without c: event %d %s monmap epoch %d election epoch %d leader %s, observed %v after the stop returned", lost.Sequence, lost.Kind, lost.Status.MonMapEpoch, lost.Status.ElectionEpoch, lost.Status.Leader, lost.Finished.Sub(stoppedAt))
 
 	// The event advances the test: the workload must keep completing
 	// operations while the remaining majority serves the cluster.
@@ -161,15 +168,15 @@ func testMonitorWatch(t *testing.T) {
 	restored = true
 	startedAt := time.Now()
 	rejoined := awaitMonitorWatchEvent(t, w, &last, &gaps, 3*time.Minute, "quorum with c", func(e ceph.MonitorWatchEvent) bool {
-		return slices.Equal(e.Quorum, []string{"a", "b", "c"})
+		return slices.Equal(monitorWatchQuorum(e), []string{"a", "b", "c"})
 	})
-	if rejoined.ElectionEpoch <= lost.ElectionEpoch || !slices.Equal(monitorWatchNames(rejoined), []string{"a", "b", "c"}) {
+	if rejoined.Status.ElectionEpoch <= lost.Status.ElectionEpoch || !slices.Equal(monitorWatchNames(rejoined), []string{"a", "b", "c"}) {
 		t.Fatalf("rejoin event = %+v", rejoined)
 	}
 	if state := monitorDaemonState(t, ctx, cluster, "c"); state != "leader" && state != "peon" {
 		t.Fatalf("mon.c reports state %q after the watch saw it rejoin", state)
 	}
-	t.Logf("quorum with c: event %d %s election epoch %d leader %s, observed %v after the start returned", rejoined.Sequence, rejoined.Kind, rejoined.ElectionEpoch, rejoined.Leader, rejoined.Finished.Sub(startedAt))
+	t.Logf("quorum with c: event %d %s election epoch %d leader %s, observed %v after the start returned", rejoined.Sequence, rejoined.Kind, rejoined.Status.ElectionEpoch, rejoined.Status.Leader, rejoined.Finished.Sub(startedAt))
 
 	stopWork()
 	<-work.done

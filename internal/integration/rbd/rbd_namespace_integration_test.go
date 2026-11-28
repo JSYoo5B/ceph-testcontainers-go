@@ -88,7 +88,7 @@ func TestRBDNamespaces(t *testing.T) {
 				cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 				defer stop()
 				for _, identity := range ownedIdentities {
-					if err := identity.Delete(cleanup); err != nil {
+					if err := identity.Remove(cleanup); err != nil {
 						t.Errorf("remove owned RBD client: %v", err)
 					}
 				}
@@ -229,7 +229,7 @@ subprocess.run([sys.executable, "-c", sys.argv[1], *sys.argv[2:]], timeout=40, c
 			harness.ExecCommand(t, ctx, admin, "rbd", "namespace", "remove", "--pool", pool, "--namespace", "foreign")
 			assertNamespaces()
 			for _, identity := range ownedIdentities {
-				if err := identity.Delete(ctx); err != nil {
+				if err := identity.Remove(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}
