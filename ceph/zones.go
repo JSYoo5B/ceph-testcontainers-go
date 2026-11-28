@@ -210,20 +210,11 @@ func reporterSubtrees(zone, level string, osds []osdZonePlacement) int {
 		if osd.placement.Zone != zone {
 			continue
 		}
-		switch level {
-		case "osd":
-			buckets[strconv.Itoa(osd.id)] = true
-		case "host":
-			buckets[osd.placement.Host] = true
-		case "rack":
-			buckets[osd.placement.Rack] = true
-		case "zone":
-			buckets[osd.placement.Zone] = true
-		case "root":
-			buckets[osd.placement.Root] = true
-		default:
+		bucket, ok := crushBucket(level, osd.id, osd.placement)
+		if !ok {
 			return 0
 		}
+		buckets[bucket] = true
 	}
 	delete(buckets, "")
 	return len(buckets)

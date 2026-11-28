@@ -136,7 +136,7 @@ var osdRegistryMethods = map[string][]string{
 	// as for every other method.
 	"current":          {"r.get", "r.detachedOf", "invalid", "invalid", "invalid", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf"},
 	"ownedState":       {"resolveOwnedOSDState", "registrationOf", "r.get"},
-	"placementDomains": {"make", "r.each", "osd.Placement", "strconv.Itoa", "len"},
+	"placementDomains": {"make", "r.each", "osd.Placement", "crushBucket", "len"},
 }
 
 // osdRegistryFieldWriters pins which methods assign each field.

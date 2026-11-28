@@ -242,23 +242,14 @@ func (r *osdRegistry) placementDomains(config PoolConfig) int {
 		placement := osd.Placement()
 		root := placement.Root
 		if root == "" {
-			root = "default"
+			root = cephDefaultRoot
 		}
 		if root != config.CRUSHRoot || (config.DeviceClass != "" && placement.DeviceClass != config.DeviceClass) {
 			continue
 		}
-		var domain string
-		switch config.FailureDomain {
-		case "osd":
-			domain = strconv.Itoa(osd.ID)
-		case "host":
-			domain = placement.Host
-		case "rack":
-			domain = placement.Rack
-		case "zone":
-			domain = placement.Zone
-		}
-		if domain != "" {
+		// A pool spreads over osd, host, rack or zone buckets; a root is not a
+		// failure domain.
+		if domain, ok := crushBucket(config.FailureDomain, osd.ID, placement); ok && config.FailureDomain != "root" && domain != "" {
 			domains[domain] = struct{}{}
 		}
 	}
@@ -281,7 +272,7 @@ func normalizePoolConfig(config PoolConfig) (PoolConfig, error) {
 		return config, invalid(errors.New("pool failure domain must be osd, host, rack or zone"))
 	}
 	if config.CRUSHRoot == "" {
-		config.CRUSHRoot = "default"
+		config.CRUSHRoot = cephDefaultRoot
 	}
 	if len(config.CRUSHRoot) > 128 || !poolResourceName.MatchString(config.CRUSHRoot) {
 		return config, invalid(errors.New("pool CRUSH root must use letters, digits, underscores, dots or dashes"))

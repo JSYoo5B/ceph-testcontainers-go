@@ -51,7 +51,7 @@ func validateCRUSHHierarchy(defaultRoot string, locations []OSDConfig) error {
 	}
 	// The initial map always contains default; the selected root may also have
 	// been created before any OSD joined it.
-	for _, root := range []string{"default", defaultRoot} {
+	for _, root := range []string{cephDefaultRoot, defaultRoot} {
 		if err := declare(root, "root"); err != nil {
 			return err
 		}
@@ -96,9 +96,32 @@ func (f osdFleet) validateOSDPlacement(candidate OSDConfig) error {
 	return validateCRUSHHierarchy(clusterCRUSHRoot(f.settings), locations)
 }
 
+// cephDefaultRoot is the root bucket of Ceph's initial CRUSH map, the CRUSH
+// root of a cluster without ClusterConfig.WithDefaultCRUSHRoot.
+const cephDefaultRoot = "default"
+
+// crushBucket is the bucket of level (osd, host, rack, zone or root) that
+// the OSD with id and placement belongs to, or false for another level. The
+// bucket is empty when the placement leaves the level unset.
+func crushBucket(level string, id int, placement OSDConfig) (string, bool) {
+	switch level {
+	case "osd":
+		return strconv.Itoa(id), true
+	case "host":
+		return placement.Host, true
+	case "rack":
+		return placement.Rack, true
+	case "zone":
+		return placement.Zone, true
+	case "root":
+		return placement.Root, true
+	}
+	return "", false
+}
+
 func clusterCRUSHRoot(settings options) string {
 	if settings.defaultCRUSHRoot == "" {
-		return "default"
+		return cephDefaultRoot
 	}
 	return settings.defaultCRUSHRoot
 }
@@ -115,7 +138,7 @@ func resolveOSDDefaults(settings options, config OSDConfig) OSDConfig {
 // whose root may have no OSDs in a custom initial layout.
 func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 	root := clusterCRUSHRoot(c.settings)
-	if root == "default" {
+	if root == cephDefaultRoot {
 		return nil
 	}
 	if _, err := c.conn().ceph(ctx, "osd", "crush", "add-bucket", root, "root"); err != nil {
@@ -148,7 +171,7 @@ func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 
 func normalizeOSDConfig(config OSDConfig) (OSDConfig, error) {
 	if config.Root == "" {
-		config.Root = "default"
+		config.Root = cephDefaultRoot
 	}
 	for _, field := range []struct{ name, value string }{
 		{"host", config.Host}, {"rack", config.Rack}, {"zone", config.Zone}, {"root", config.Root}, {"device class", config.DeviceClass},
