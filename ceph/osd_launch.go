@@ -1,7 +1,6 @@
 package ceph
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -92,10 +91,9 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 	if r.runVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.runVolume, adminSocketDir, false))
 	}
+	// attachBlockDevice refused a device with MemStore or volume storage,
+	// fields that do not change after the recipe is built.
 	if device := r.blockDevice.Load(); device != nil {
-		if r.memstore || r.memoryVolume != "" || r.dataVolume != "" {
-			return errors.New("a block device cannot be combined with MemStore or OSD volume storage")
-		}
 		opts = append(opts, device.customizer())
 	}
 	if r.clusterNetwork != "" {

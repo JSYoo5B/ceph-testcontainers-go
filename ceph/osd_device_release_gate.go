@@ -112,7 +112,7 @@ func (s *osdDeviceClaims) exclusionOf(lease string, device osdBlockDevice) osdCl
 	ex := osdClusterExclusion{lease: lease, device: device}
 	for _, id := range s.osds() {
 		other := s.records[id]
-		if other.lease == lease || other.device.hostPath == device.hostPath || other.device.number() == device.number() {
+		if other.conflict(lease, device) != osdClaimFree {
 			ex.held, ex.osd = true, id
 			return ex
 		}
