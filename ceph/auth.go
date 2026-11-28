@@ -141,10 +141,6 @@ func clientCapArgs(caps ClientCaps) ([]string, error) {
 //
 //purpose:construction,handoff
 func (c *Container) CreateClient(ctx context.Context, name string, caps ClientCaps, opts ...ClientOptions) (*ClientConfig, error) {
-	return c.createClient(ctx, name, caps, opts...)
-}
-
-func (c *Container) createClient(ctx context.Context, name string, caps ClientCaps, opts ...ClientOptions) (*ClientConfig, error) {
 	entity, err := clientEntity(name)
 	if err != nil {
 		return nil, err

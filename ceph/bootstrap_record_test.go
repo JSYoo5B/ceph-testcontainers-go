@@ -245,7 +245,7 @@ var bootstrapRecordWriters = map[string]string{
 //	           startup (see TestClusterFactsRecordedSourcesAreNotRewrittenOutsideStartup)
 //	"identity" returns the lock identity for the test state view
 var bootstrapRecordCallers = map[string]stateCaller{
-	"createClient":                     {"takes", []string{"hasConfig", "rawConfig"}},
+	"CreateClient":                     {"takes", []string{"hasConfig", "rawConfig"}},
 	"WithIdentity":                     {"takes", []string{"rawConfig"}},
 	"startService":                     {"takes", []string{"isComplete"}},
 	"AddMonitor":                       {"takes", []string{"rawConfig"}},

@@ -176,24 +176,25 @@ func (client *ClientConfig) ReplaceKey(ctx context.Context, opts ...ClientOption
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if c.closed {
-		return nil, errClusterTerminated
+	if err := c.admitActiveClient(client); err != nil {
+		return nil, err
 	}
-	if client == nil || client.owner != c || !client.created || !client.ready || client.revoked {
-		return nil, errors.New("cephx client must be an active identity created by this cluster")
-	}
-	if err := c.authLedger().settleClient(ctx, client.name); err != nil {
+	ledger := c.authLedger()
+	if err := ledger.settleClient(ctx, client.name); err != nil {
 		return nil, err
 	}
 	if next := client.replacedBy; next != nil {
 		// This or an earlier call's import has given the identity the new
 		// key, which must still be the identity's.
-		if _, err := c.ownedClientRecord(ctx, next, "key replacement"); err != nil {
+		if err := c.admitActiveClient(next); err != nil {
+			return nil, fmt.Errorf("the key that replaced the key of %s is no longer current: %w", client.name, err)
+		}
+		if _, err := ledger.settledClientRecord(ctx, next, "key replacement"); err != nil {
 			return nil, fmt.Errorf("the key that replaced the key of %s is no longer current: %w", client.name, err)
 		}
 		return next, nil
 	}
-	current, err := c.ownedClientRecord(ctx, client, "key replacement")
+	current, err := ledger.settledClientRecord(ctx, client, "key replacement")
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +302,7 @@ func (client *ClientConfig) remove(ctx context.Context, op string) error {
 	if c.closed {
 		return errClusterTerminated
 	}
-	if client == nil || client.owner != c || !client.created {
+	if !client.created {
 		return errors.New("cephx client was not created successfully by this cluster")
 	}
 	if client.revoked {

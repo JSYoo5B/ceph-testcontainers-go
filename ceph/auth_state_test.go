@@ -236,6 +236,7 @@ var authOwnerHeld = map[string]string{
 	"authLedger.changeClient":             "client_key.go: changeClient",
 	"Container.ownedClientRecord":         "client_key.go: ownedClientRecord",
 	"authLedger.currentClientRecord":      "client_key.go: currentClientRecord",
+	"authLedger.settledClientRecord":      "client_key.go: settledClientRecord",
 	"authLedger.replaceClientKey":         "client_key.go: replaceClientKey",
 	"authLedger.revokeClient":             "client_key.go: revokeClient",
 	"authLedger.restoreClient":            "client_key.go: restoreClient",
