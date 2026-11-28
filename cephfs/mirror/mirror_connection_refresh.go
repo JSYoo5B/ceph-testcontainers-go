@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/google/uuid"
@@ -221,8 +222,7 @@ func (mirror *Container) readCephFSRemoteMonitorIdentity(ctx context.Context, ad
 		return result, cephFSObserveQuery("read CephFS destination cluster identity", err)
 	}
 	fsid := strings.TrimSpace(string(data))
-	parsed, err := uuid.Parse(fsid)
-	if err != nil || parsed.String() != fsid {
+	if !naming.ValidUUID(fsid, naming.CanonicalOrNilUUID) {
 		return result, cephFSObserveGuard("decode CephFS destination cluster identity")
 	}
 	return cephFSRemoteMonitorIdentity{FSID: fsid, Addresses: current}, ctx.Err()
@@ -272,8 +272,7 @@ func decodeCephFSBootstrapFields(data []byte, expectedFSID string, token bool) (
 	}
 	var fsid string
 	_ = json.Unmarshal(fields["fsid"], &fsid)
-	parsed, err := uuid.Parse(fsid)
-	if err != nil || parsed.String() != fsid || fsid != expectedFSID {
+	if !naming.ValidUUID(fsid, naming.CanonicalOrNilUUID) || fsid != expectedFSID {
 		return nil, cephFSObserveGuard("CephFS peer bootstrap cluster identity differs")
 	}
 	return fields, nil

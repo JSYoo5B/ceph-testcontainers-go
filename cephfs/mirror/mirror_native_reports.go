@@ -9,7 +9,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -112,8 +112,7 @@ func decodeCephFSPeers(peers map[string]json.RawMessage, remote bool) (map[strin
 		keys[1] = "cluster_name"
 	}
 	for key, entry := range peers {
-		parsed, err := uuid.Parse(key)
-		if err != nil || parsed.String() != key || parsed == uuid.Nil {
+		if !naming.ValidUUID(key, naming.CanonicalUUID) {
 			return nil, cephFSObserveGuard("decode CephFS peer UUID")
 		}
 		if remote {

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
 // cephFSOriginalScope is the original identity that a directory addition, a
@@ -203,8 +203,7 @@ func validCephFSOriginalClusters(values [2]string) bool {
 		return false
 	}
 	for _, value := range values {
-		parsed, err := uuid.Parse(value)
-		if err != nil || parsed.String() != value || parsed == uuid.Nil {
+		if !naming.ValidUUID(value, naming.CanonicalUUID) {
 			return false
 		}
 	}
@@ -275,8 +274,7 @@ func readCephFSOriginalClusterIdentity(ctx context.Context, site string, bootstr
 		}
 		return "", errors.Join(cephFSObserveGuard("original CephFS monmap identity is not confirmed"), cause)
 	}
-	parsed, err := uuid.Parse(original)
-	if err != nil || parsed.String() != original || parsed == uuid.Nil {
+	if !naming.ValidUUID(original, naming.CanonicalUUID) {
 		return "", cephFSObserveGuard("decode original CephFS monmap FSID")
 	}
 	current, err := native(ctx)
