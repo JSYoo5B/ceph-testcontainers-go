@@ -51,8 +51,9 @@ func (c *Container) startMonitorRetryingPorts(ctx context.Context, s monitorPort
 // the reservation, the creation and the release succeeded, so that a failure
 // is the start's, which a lost port race can explain. The caller holds c.mu.
 func (c *Container) startOnLeasedPorts(ctx context.Context, image, address string, create func(ctx context.Context, ports []int) (testcontainers.Container, error)) (ctr testcontainers.Container, ports []int, started bool, err error) {
-	lease, err := reserveHostPorts(ctx, image, address, c.settings.monitorPortCount(), c.settings.startupTimeout, c.startup.ownedLabel())
-	c.portLeases.track(lease)
+	lease, err := reserveAndTrack(func(lease *hostPortLease) { c.portLeases.track(lease) }, func() (*hostPortLease, error) {
+		return reserveHostPorts(ctx, image, address, c.settings.monitorPortCount(), c.settings.startupTimeout, c.startup.ownedLabel())
+	})
 	if err != nil {
 		return nil, nil, false, err
 	}
