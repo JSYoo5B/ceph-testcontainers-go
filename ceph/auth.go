@@ -100,11 +100,9 @@ type ConnectionConfig struct {
 	Keyring []byte
 }
 
-var clientIDPattern = naming.ClientID
-
 func clientEntity(name string) (string, error) {
 	id := strings.TrimPrefix(name, "client.")
-	if !clientIDPattern.MatchString(id) {
+	if !naming.ClientID.MatchString(id) {
 		return "", errors.New("client name must be an ID or client.ID using letters, digits, dots, underscores or hyphens")
 	}
 	return "client." + id, nil

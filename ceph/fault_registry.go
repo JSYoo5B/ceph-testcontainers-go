@@ -315,3 +315,24 @@ func (r *faultRegistry) undo(ctx context.Context, mu sync.Locker) ([]error, map[
 	}
 	return errs, blockedNetworks
 }
+
+// instanceFaultNames are the fault kinds keyed by a container ID, alone or
+// after its network name, by the name a detach refusal gives them.
+var instanceFaultNames = map[faultKind]string{
+	faultNetworkProfile: "network profile", faultNetworkInterruption: "network interruption", faultContainerPause: "container pause",
+	faultCPULimit: "CPU limit",
+}
+
+// refuseInstanceFaults refuses an OSD container that a held network or
+// pause fault still targets: its undo needs the container OSDContainer.Detach removes.
+// The caller holds c.mu.
+func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, containerID string) error {
+	name, found, err := r.openInstanceFault(ctx, containerID)
+	if err != nil {
+		return err
+	}
+	if found {
+		return fmt.Errorf("restore the %s of osd.%d before detaching it", name, id)
+	}
+	return nil
+}

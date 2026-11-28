@@ -9,10 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -335,12 +335,13 @@ var clockHelperFiles = func(ctx context.Context, image, owner string) (manifest,
 			return nil, classify(ErrImageCapability, fmt.Errorf("clock helper %s has no %s: %w", image, path, err))
 		}
 		defer func() { _ = r.Close() }()
-		data, err := io.ReadAll(io.LimitReader(r, clockHelperFileLimit+1))
-		if err != nil {
-			return nil, classifyDocker(ctx, fmt.Errorf("read %s from clock helper %s: %w", path, image, err))
-		}
-		if len(data) > clockHelperFileLimit {
+		data, err := clusterutil.ReadLimited(r, clockHelperFileLimit)
+		var tooLarge *clusterutil.LimitError
+		switch {
+		case errors.As(err, &tooLarge):
 			return nil, invalidRequest("clock helper %s: %s is larger than %d bytes", image, path, clockHelperFileLimit)
+		case err != nil:
+			return nil, classifyDocker(ctx, fmt.Errorf("read %s from clock helper %s: %w", path, image, err))
 		}
 		return data, nil
 	}

@@ -27,8 +27,7 @@ const userConfigMaxBytes = 64 << 10
 const userConfigPath = "/tc/ceph-user.conf"
 
 var (
-	userConfigSectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-	userConfigKeyName     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_]{0,127}$`)
+	userConfigKeyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_]{0,127}$`)
 )
 
 type userConfigEntry struct {
@@ -109,7 +108,7 @@ func parseUserConfig(data []byte) ([]userConfigSection, error) {
 		if strings.HasPrefix(trimmed, "[") {
 			name, ok := strings.CutSuffix(trimmed[1:], "]")
 			name = strings.TrimSpace(name)
-			if !ok || !userConfigSectionName.MatchString(name) {
+			if !ok || !configIDPattern.MatchString(name) {
 				return nil, fmt.Errorf("line %d: invalid section header %q", number, trimmed)
 			}
 			current = slices.IndexFunc(sections, func(section userConfigSection) bool { return section.name == name })

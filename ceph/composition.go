@@ -67,7 +67,7 @@ func prepareInitialComposition(settings *options) error {
 		settings.managers = 0
 	}
 	settings.defaultCRUSHRoot = clusterCRUSHRoot(*settings)
-	planned := &Container{}
+	var planned osdRegistry
 	for i := range settings.osds {
 		var config OSDConfig
 		if len(settings.initialOSDs) != 0 {
@@ -80,26 +80,24 @@ func prepareInitialComposition(settings *options) error {
 		if config.Host == "" {
 			config.Host = fmt.Sprintf("osd-%d", i)
 		}
-		planned.fleet.osdHandles.register(i, &OSDContainer{ID: i, placement: config, placementReady: true})
+		planned.register(i, &OSDContainer{ID: i, placement: config, placementReady: true})
 		if len(settings.initialOSDs) != 0 {
 			// Keep host omission until a real OSD ID is assigned at startup.
 			config.Host = settings.initialOSDs[i].Host
 			settings.initialOSDs[i] = config
 		}
 	}
-	locations := make([]OSDConfig, 0, planned.fleet.osdHandles.count())
-	for _, osd := range planned.fleet.osdHandles.each() {
+	locations := make([]OSDConfig, 0, planned.count())
+	for _, osd := range planned.each() {
 		locations = append(locations, osd.Placement())
 	}
 	if err := validateCRUSHHierarchy(settings.defaultCRUSHRoot, locations); err != nil {
 		return err
 	}
 	defaults := PoolConfig{CRUSHRoot: settings.defaultCRUSHRoot, FailureDomain: "osd"}
-	eligible := planned.fleet.osdHandles.placementDomains(defaults)
+	eligible := planned.placementDomains(defaults)
+	// resolveOptions sets the pool defaults first, so poolReplicas is set.
 	needed := settings.poolReplicas
-	if needed == 0 {
-		needed = min(2, settings.osds)
-	}
 	if !settings.noInitialOSDs && (eligible < needed || eligible == 0) {
 		return fmt.Errorf("default CRUSH root %q needs %d initial OSDs for automatically created pools, requested layout has %d; select a populated root with ClusterConfig.WithDefaultCRUSHRoot", settings.defaultCRUSHRoot, needed, eligible)
 	}
@@ -113,7 +111,7 @@ func prepareInitialComposition(settings *options) error {
 		if ec := config.ErasureCode; ec != nil {
 			needed = ec.K + ec.M
 		}
-		if domains := planned.fleet.osdHandles.placementDomains(config); domains < needed {
+		if domains := planned.placementDomains(config); domains < needed {
 			return fmt.Errorf("initial pool %q needs %d distinct %s domains, requested layout has %d", config.Name, needed, config.FailureDomain, domains)
 		}
 		return nil
