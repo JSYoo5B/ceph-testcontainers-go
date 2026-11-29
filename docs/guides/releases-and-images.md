@@ -74,8 +74,9 @@ only what has been run on it is known:
 - Other patches, such as Tentacle 20.2.5 and Squid 19.2.7, appear as fixed or
   affected releases in the known issues and the experiment cases, and
   Periodic `discovery` can sample a few core tests on them (see
-  [Periodic runs](../contributing/ci.md#periodic-runs)). A sample is not
-  support.
+  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.7 it also
+  runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
+  sample is not support.
 
 Native defects of particular releases, and limits shared across releases
 such as a daemon stranded without a MON session after its ticket expired, are
