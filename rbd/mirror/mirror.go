@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
@@ -835,7 +837,7 @@ func (p *rbdMirrorPair) reconcileImportedPeer(ctx context.Context, bootstrap rbd
 
 // EnableImage enables the configured snapshot or journal mode on an existing
 // source image in this link's Pool and SourceNamespace. imageName is a name, without pool, namespace
-// or snapshot syntax. A matching enabled image is left unchanged; a different
+// or snapshot syntax, under the rule of ImageStatus. A matching enabled image is left unchanged; a different
 // enabled mode is rejected before any mutation. A successful enable is
 // confirmed on the same native image ID in the configured mode.
 //
@@ -856,7 +858,7 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 	if m.closed || m.pair.sourceClient == nil {
 		return servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable or terminated"))
 	}
-	if imageName == "" || strings.TrimSpace(imageName) != imageName || strings.HasPrefix(imageName, "-") || strings.ContainsAny(imageName, "/@\x00\t\r\n") {
+	if !resourcename.Valid(imageName, resourcename.Name) {
 		return servicehook.Invalid(errors.New("RBD image must be a name without pool, namespace, snapshot or option syntax"))
 	}
 	if m.pair.config.Scope == ScopePool {

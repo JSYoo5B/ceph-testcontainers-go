@@ -2,17 +2,20 @@ package expect
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
-	"strings"
 )
 
 // MirrorImage states what a test expects of one mirrored image in one
 // mirror.ImageStatus observation.
 //
 // Select names the image and pins its identities, usually from an earlier
-// observation of the same image. Name is required, and SourceNamespace and
+// observation of the same image. Name is required and follows the image name
+// rule of mirror.Container.ImageStatus, and SourceNamespace and
 // DestinationNamespace are always compared ("" is the default namespace).
 // Pool and Mode are compared when set. A non-empty GlobalID, SourceImageID or
 // DestinationImageID pins that native identity, so a re-created image of the
@@ -155,7 +158,7 @@ func (e MirrorImage) Evaluate(observed mirror.ImageStatus) (MirrorImageEvaluatio
 
 func (e MirrorImage) validate() error {
 	name := e.Select.Name
-	if name == "" || strings.TrimSpace(name) != name || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "/@\x00\t\r\n") {
+	if !resourcename.Valid(name, resourcename.Name) {
 		return fmt.Errorf("%w: image expectation needs an image name without pool, namespace, snapshot or option syntax", ceph.ErrInvalidRequest)
 	}
 	switch e.Select.Mode {

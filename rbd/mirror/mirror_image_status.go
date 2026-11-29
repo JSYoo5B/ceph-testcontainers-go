@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdobservation"
@@ -41,7 +43,9 @@ type ImageStatus struct {
 	ReplayReady                                       bool
 }
 
-// ImageStatus observes one image name without pool/namespace/snapshot syntax.
+// ImageStatus observes one image name without pool/namespace/snapshot syntax:
+// a non-empty name without /, @, a tab, NUL, CR or LF, a leading - or leading
+// or trailing white space.
 // It never enables mirroring, creates checkpoints, resyncs, changes primary
 // ownership or restarts a process. Original pool and namespace policy identities
 // are checked before and after reading the image. Source/destination global IDs
@@ -486,8 +490,10 @@ func rbdImageQueryError(operation string, cause error) error {
 	return &rbdImageObservationError{message: operation + " failed", cause: cause}
 }
 
+// validateRBDMirrorObservedImage is the image name rule of the observations:
+// resourcename.Name, the rule of EnableImage and expect.MirrorImage too.
 func validateRBDMirrorObservedImage(name string) error {
-	if name == "" || strings.TrimSpace(name) != name || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "/@\x00\t\r\n") {
+	if !resourcename.Valid(name, resourcename.Name) {
 		return rbdImageGuardError("RBD image must be a name without pool, namespace, snapshot or option syntax")
 	}
 	return nil

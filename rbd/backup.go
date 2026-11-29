@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"io"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
@@ -22,7 +24,8 @@ import (
 // client is any container that has the rbd CLI and credentials for its own
 // cluster, such as ceph.Container.ClientContainer or a container attached
 // with WithClient, and image is an image spec such as volumes/disk or
-// volumes/tenant-a/disk. The archive is written to a temporary file under
+// volumes/tenant-a/disk; it must not be empty, start with - or contain NUL,
+// CR or LF. The archive is written to a temporary file under
 // /tmp in the client container and removed afterwards. The backup functions
 // never close the caller's reader or writer, and they check cancellation
 // between reads, so a reader or writer that can block indefinitely must
@@ -81,7 +84,7 @@ func validateRBDArchiveClient(client testcontainers.Container, image string) err
 	if client == nil {
 		return servicehook.Invalid(errors.New("RBD archive operation requires a client container"))
 	}
-	if image == "" || strings.HasPrefix(image, "-") || strings.ContainsAny(image, "\x00\r\n") {
+	if !resourcename.Valid(image, resourcename.Spec) {
 		return servicehook.Invalid(errors.New("RBD archive operation requires a valid image specification"))
 	}
 	return nil
