@@ -69,3 +69,23 @@ func TestDefaultPoolAppliesOnlyWithoutExplicitPools(t *testing.T) {
 		})
 	}
 }
+
+// TestWithPoolsCopiesItsConfigsAtCreation edits the caller's configs after
+// WithPools and before Run applies the option: Run uses the values at option
+// creation.
+func TestWithPoolsCopiesItsConfigsAtCreation(t *testing.T) {
+	configs := []ceph.PoolConfig{{Name: "volumes", PGNum: 16}, {Name: "images"}}
+	option := WithPools(configs...)
+	configs[0].Name, configs[0].PGNum = "edited", 32
+	configs[1].Application = "cephfs"
+	configs[1].ErasureCode = &ceph.ErasureCodeConfig{K: 2, M: 1}
+	pools, services, err := testhelper.TestPrepare(3, false, nil, option)
+	if err != nil || len(services) != 1 {
+		t.Fatalf("bootstraps: %v %v", services, err)
+	}
+	for _, selected := range [][]ceph.PoolConfig{pools, services[0].InitialPools()} {
+		if len(selected) != 2 || selected[0].Name != "volumes" || selected[0].PGNum != 16 || selected[1].Name != "images" || selected[1].Application != "rbd" || selected[1].ErasureCode != nil {
+			t.Fatalf("Run used edited configs: %+v", selected)
+		}
+	}
+}

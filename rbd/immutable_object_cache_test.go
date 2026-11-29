@@ -658,3 +658,54 @@ func TestImmutableObjectCacheReportsRetainedDirectory(t *testing.T) {
 		})
 	}
 }
+
+// TestImmutableObjectCacheRefusalCoversEachArm runs one inspected state per
+// arm of the refusal mapping, with the arms before it satisfied, and an
+// admissible state for each path that startup claims.
+func TestImmutableObjectCacheRefusalCoversEachArm(t *testing.T) {
+	config := ImmutableObjectCache{Path: "/var/cache/ioc", Socket: "/run/ceph/ioc.sock"}
+	ready := immutableObjectCacheInspection{binary: true, plugin: true, flock: true, rename: true, path: "none", claim: "/tmp/tc-ioc-path-x"}
+	for _, c := range []struct {
+		name       string
+		edit       func(*immutableObjectCacheInspection)
+		kind       error
+		capability string
+		message    string
+	}{
+		{"absent path", func(*immutableObjectCacheInspection) {}, nil, "", ""},
+		{"empty path", func(s *immutableObjectCacheInspection) { s.path = "empty" }, nil, "", ""},
+		{"no renameat2", func(s *immutableObjectCacheInspection) { s.rename, s.flock = false, false }, ceph.ErrImageCapability, "renameat2", "renameat2"},
+		{"no flock", func(s *immutableObjectCacheInspection) { s.flock, s.binary = false, false }, ceph.ErrImageCapability, "flock", "flock"},
+		{"no daemon binary", func(s *immutableObjectCacheInspection) { s.binary, s.plugin = false, false }, ceph.ErrImageCapability, "ceph-immutable-object-cache", "executable"},
+		{"no parent_cache plugin", func(s *immutableObjectCacheInspection) { s.plugin, s.socket = false, true }, ceph.ErrImageCapability, "librbd parent_cache plugin", "plugin"},
+		{"socket exists", func(s *immutableObjectCacheInspection) { s.socket, s.path = true, "full" }, ceph.ErrInvalidRequest, "", "socket /run/ceph/ioc.sock already exists"},
+		{"socket ancestor", func(s *immutableObjectCacheInspection) { s.invalidSocketParent = true }, ceph.ErrInvalidRequest, "", "ancestor of the immutable object cache socket"},
+		{"full path", func(s *immutableObjectCacheInspection) { s.path = "full" }, ceph.ErrInvalidRequest, "", "is not an absent or empty directory"},
+		{"other path", func(s *immutableObjectCacheInspection) { s.path = "other" }, ceph.ErrInvalidRequest, "", "is not an absent or empty directory"},
+		{"claimed path", func(s *immutableObjectCacheInspection) { s.path = "claimed" }, ceph.ErrInvalidRequest, "", "already has a lease claim at /tmp/tc-ioc-path-x"},
+		{"path ancestor", func(s *immutableObjectCacheInspection) { s.path = "invalid-parent" }, ceph.ErrInvalidRequest, "", "ancestor of the immutable object cache path"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			state := ready
+			c.edit(&state)
+			err := immutableObjectCacheRefusal(state, config)
+			if c.kind == nil {
+				if err != nil {
+					t.Fatalf("admissible state refused: %v", err)
+				}
+				return
+			}
+			var op *ceph.OperationError
+			if !errors.Is(err, c.kind) || !errors.As(err, &op) || op.Capability != c.capability || !strings.Contains(err.Error(), c.message) {
+				t.Fatalf("refusal %v (capability %q), want %v with capability %q and %q", err, capabilityOf(op), c.kind, c.capability, c.message)
+			}
+		})
+	}
+}
+
+func capabilityOf(op *ceph.OperationError) string {
+	if op == nil {
+		return ""
+	}
+	return op.Capability
+}

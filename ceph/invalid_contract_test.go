@@ -60,7 +60,9 @@ import (
 // and a cache path or public socket claimed by a competing setup. RGW
 // placement refuses an unavailable gateway generation before restart and a
 // committed period outside the expected lineage. Subvolume and group removal
-// share one refusal for a directory with an outstanding pin override.
+// share one refusal for a directory with an outstanding pin override. RBD
+// namespace removal classifies its refusal of a foreign, unconfirmed or nil
+// namespace, which Namespace.Remove and RemoveNamespace share.
 // The CephFS admissions classify their refusals in fsbase: Admit classifies a
 // nil core, a refused handle and an identity refusal, and the shared override
 // restore its unavailable-handle, already-active, untracked and
@@ -80,7 +82,7 @@ import (
 // an unstarted watch are classified once in servicehook.WatchSettings and
 // WatchNotStarted, so the service packages no longer call Invalid for them.
 var invalidCallSites = map[string]int{
-	"rbd": 30, "cephfs": 31, "rgw": 49,
+	"rbd": 31, "cephfs": 31, "rgw": 49,
 	"cephfs/subvolume": 32, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
 	"cephfs/session": 9, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 5, "rgw/internal/gwbase": 21,

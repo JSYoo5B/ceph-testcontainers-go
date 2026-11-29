@@ -151,7 +151,7 @@ func removeNamespace(ctx context.Context, c *ceph.Container, ns *Namespace) erro
 		return err
 	}
 	if ns == nil || ns.owner != c || ns.state == nil || !ns.state.created {
-		return errors.New("RBD namespace must be a confirmed creation owned by this cluster")
+		return errUnownedNamespace
 	}
 	if ns.state.removed {
 		return nil
@@ -313,13 +313,30 @@ func ListNamespaces(ctx context.Context, c *ceph.Container, pool string) ([]stri
 	return listNamespaces(ctx, c, pool)
 }
 
-// RemoveNamespace removes a confirmed namespace owned by this cluster. Ceph
+// Remove removes this namespace from the cluster that created it. Ceph
 // refuses nonempty namespaces, including images in trash. No image purge or
-// force option is used. Successful removal is idempotent; failed CLI removal
-// can be retried with the same descriptor and a new context. Replacing its
-// underlying pool is rejected. Do not delete and recreate the same named
-// namespace through another client while its descriptor is in use: native RBD
-// namespaces have no separate generation identity to distinguish replacements.
+// force option is used. A namespace whose creation was not confirmed, or a
+// nil one, is refused with ceph.ErrInvalidRequest. Successful removal is
+// idempotent; failed CLI removal can be retried with the same descriptor and
+// a new context. Replacing its underlying pool is rejected. Do not delete and
+// recreate the same named namespace through another client while its
+// descriptor is in use: native RBD namespaces have no separate generation
+// identity to distinguish replacements.
+//
+//purpose:lifetime
+func (ns *Namespace) Remove(ctx context.Context) error {
+	if ns == nil || ns.owner == nil {
+		return errUnownedNamespace
+	}
+	return removeNamespace(ctx, ns.owner, ns)
+}
+
+// RemoveNamespace removes a confirmed namespace owned by c as Namespace.Remove
+// does. A namespace that c did not create is refused with
+// ceph.ErrInvalidRequest.
+//
+// Deprecated: Use Namespace.Remove, which has the same contract and takes
+// the cluster from the namespace.
 //
 //purpose:lifetime
 func RemoveNamespace(ctx context.Context, c *ceph.Container, ns *Namespace) error {
@@ -329,4 +346,7 @@ func RemoveNamespace(ctx context.Context, c *ceph.Container, ns *Namespace) erro
 	return removeNamespace(ctx, c, ns)
 }
 
-var errNilCluster = servicehook.Invalid(errors.New("ceph cluster is unavailable"))
+var (
+	errNilCluster       = servicehook.Invalid(errors.New("ceph cluster is unavailable"))
+	errUnownedNamespace = servicehook.Invalid(errors.New("RBD namespace must be a confirmed creation owned by this cluster"))
+)

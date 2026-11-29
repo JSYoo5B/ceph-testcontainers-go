@@ -64,7 +64,8 @@ func (status *ImageClientStatus) ExclusiveOwner() *ImageLock {
 
 // ImageClients reads which clients watch an image and which hold its
 // locks, including clients outside this fixture. Namespace is empty for the
-// default namespace. It reads native state only and grants no ownership.
+// default namespace. Pool, namespace and image names follow the rules of
+// InitPool's pool names. It reads native state only and grants no ownership.
 //
 //purpose:observation
 func ImageClients(ctx context.Context, c *ceph.Container, pool, namespace, image string) (*ImageClientStatus, error) {

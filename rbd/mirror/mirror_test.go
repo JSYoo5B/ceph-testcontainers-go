@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -252,7 +253,7 @@ func TestEnableRBDImageRequiresSourceAndReadbackEvidence(t *testing.T) {
 
 func TestMatchingRBDMirrorPeerRestrictsDirectionChangesToSourceIdentity(t *testing.T) {
 	for _, site := range []string{"source", "source-fsid"} {
-		info := []byte(`{"peers":[{"uuid":"unrelated","direction":"tx-only","site_name":"other","mirror_uuid":"other-mirror"},{"uuid":"matching","direction":"tx-only","site_name":"` + site + `","mirror_uuid":"source-mirror"}]}`)
+		info := []byte(`[{"uuid":"unrelated","direction":"tx-only","site_name":"other","mirror_uuid":"other-mirror"},{"uuid":"matching","direction":"tx-only","site_name":"` + site + `","mirror_uuid":"source-mirror"}]`)
 		peer, err := matchingRBDMirrorPeer(info, "source", "source-fsid", "source-mirror")
 		if err != nil || peer.UUID != "matching" || peer.Direction != "tx-only" {
 			t.Fatalf("site=%q: peer=%+v error=%v", site, peer, err)
@@ -260,7 +261,7 @@ func TestMatchingRBDMirrorPeerRestrictsDirectionChangesToSourceIdentity(t *testi
 	}
 	// A newly imported receiving peer has not necessarily learned the remote
 	// mirror UUID yet. Its site identity was verified by bootstrap import.
-	peer, err := matchingRBDMirrorPeer([]byte(`{"peers":[{"uuid":"new-peer","direction":"rx-only","site_name":"source"}]}`), "source", "source-fsid", "source-mirror")
+	peer, err := matchingRBDMirrorPeer([]byte(`[{"uuid":"new-peer","direction":"rx-only","site_name":"source"}]`), "source", "source-fsid", "source-mirror")
 	if err != nil || peer.UUID != "new-peer" || peer.Direction != "rx-only" {
 		t.Fatalf("new peer=%+v error=%v", peer, err)
 	}
@@ -269,12 +270,13 @@ func TestMatchingRBDMirrorPeerRestrictsDirectionChangesToSourceIdentity(t *testi
 func TestMatchingRBDMirrorPeerRejectsAmbiguousOrConflictingIdentity(t *testing.T) {
 	for name, info := range map[string]string{
 		"invalid JSON":      `{`,
-		"missing peer":      `{"peers":[]}`,
-		"unrelated site":    `{"peers":[{"uuid":"peer","direction":"tx-only","site_name":"other"}]}`,
-		"missing UUID":      `{"peers":[{"direction":"tx-only","site_name":"source"}]}`,
-		"conflicting UUID":  `{"peers":[{"uuid":"peer","direction":"tx-only","site_name":"source","mirror_uuid":"different"}]}`,
-		"multiple matches":  `{"peers":[{"uuid":"peer-a","direction":"tx-only","site_name":"source"},{"uuid":"peer-b","direction":"tx-only","site_name":"source-fsid"}]}`,
-		"unknown direction": `{"peers":[{"uuid":"peer","direction":"unknown","site_name":"source"}]}`,
+		"no peers":          ``,
+		"missing peer":      `[]`,
+		"unrelated site":    `[{"uuid":"peer","direction":"tx-only","site_name":"other"}]`,
+		"missing UUID":      `[{"direction":"tx-only","site_name":"source"}]`,
+		"conflicting UUID":  `[{"uuid":"peer","direction":"tx-only","site_name":"source","mirror_uuid":"different"}]`,
+		"multiple matches":  `[{"uuid":"peer-a","direction":"tx-only","site_name":"source"},{"uuid":"peer-b","direction":"tx-only","site_name":"source-fsid"}]`,
+		"unknown direction": `[{"uuid":"peer","direction":"unknown","site_name":"source"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := matchingRBDMirrorPeer([]byte(info), "source", "source-fsid", "source-mirror"); err == nil {
@@ -325,5 +327,51 @@ func TestAddDaemonRefusesDotsAndALeadingHyphen(t *testing.T) {
 				t.Fatalf("AddDaemon(%q): %v", name, err)
 			}
 		})
+	}
+}
+
+// TestSetupPoolInfoReadsAreStrict runs the two setup reads of rbd mirror pool
+// info, the source mirror UUID and the destination peers, on documents that
+// the policy reader refuses: setup must refuse them too.
+func TestSetupPoolInfoReadsAreStrict(t *testing.T) {
+	const fsid = "58a9bc9a-dca0-4737-9844-a3289edfca81"
+	uuid := testMirrorUUID("source")
+	peers := `"peers":[{"uuid":"` + testMirrorUUID("peer") + `","direction":"rx-only","site_name":"source"}]`
+	valid := `{"mode":"image","mirror_uuid":"` + uuid + `","remote_namespace":"","site_name":"source",` + peers + `}`
+	for name, info := range map[string]string{
+		"duplicate key":           `{"mode":"image","mode":"image","mirror_uuid":"` + uuid + `","remote_namespace":"","site_name":"source",` + peers + `}`,
+		"non-canonical UUID":      strings.Replace(valid, uuid, strings.ToUpper(uuid), 1),
+		"nil UUID":                strings.Replace(valid, uuid, "00000000-0000-0000-0000-000000000000", 1),
+		"duplicate key in a peer": strings.Replace(valid, `"direction":"rx-only"`, `"direction":"rx-only","direction":"rx-only"`, 1),
+		"trailing data":           valid + `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newRBDNamespacePolicyFixture()
+			client.fsid, client.infoOverride = fsid, info
+			pair := &rbdMirrorPair{sourceClient: client, destinationClient: client, config: Config{Pool: "images", SourceSite: "source"}}
+			if _, _, err := pair.sourceIdentity(t.Context(), rbdBootstrapIdentity{FSID: fsid}); err == nil || !strings.Contains(err.Error(), "read source RBD mirror identity") {
+				t.Errorf("source identity accepted the document or failed elsewhere: %v", err)
+			}
+			if err := pair.reconcileImportedPeer(t.Context(), rbdBootstrapIdentity{FSID: fsid, ClientName: "client.peer"}, fsid, uuid); err == nil || !strings.Contains(err.Error(), "read destination RBD mirror peer") {
+				t.Errorf("imported peer accepted the document or failed elsewhere: %v", err)
+			}
+			if len(client.mutations) != 0 {
+				t.Errorf("setup wrote after a refused read: %v", client.mutations)
+			}
+		})
+	}
+	// The same document, well formed, passes both reads.
+	client := newRBDNamespacePolicyFixture()
+	client.fsid, client.infoOverride = fsid, valid
+	pair := &rbdMirrorPair{sourceClient: client, destinationClient: client, config: Config{Pool: "images", SourceSite: "source"}}
+	if _, got, err := pair.sourceIdentity(t.Context(), rbdBootstrapIdentity{FSID: fsid}); err != nil || got != uuid {
+		t.Fatalf("source identity: %q, %v", got, err)
+	}
+	if err := pair.reconcileImportedPeer(t.Context(), rbdBootstrapIdentity{FSID: fsid, ClientName: "client.peer"}, fsid, uuid); err == nil || !strings.Contains(err.Error(), "configure imported RBD mirror peer client") {
+		t.Fatalf("a valid document did not reach the peer update: %v", err)
+	}
+	peer, err := matchingRBDMirrorPeer(json.RawMessage(`[{"uuid":"`+testMirrorUUID("peer")+`","direction":"rx-only","site_name":"source"}]`), "source", fsid, uuid)
+	if err != nil || peer.UUID != testMirrorUUID("peer") {
+		t.Fatalf("peer: %+v, %v", peer, err)
 	}
 }

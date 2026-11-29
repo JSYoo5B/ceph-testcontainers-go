@@ -53,6 +53,7 @@ const defaultManifest = "internal/tools/testsupportcheck/manifest.json"
 var classes = []string{
 	"shared-double", "shared-assertion", "unit-seam", "unit-seam-client",
 	"dependency-port", "nil-default-hook", "wired-operation", "test-mutator",
+	"context-recorder",
 }
 
 var (

@@ -138,7 +138,7 @@ cache_paths() {
 # The expected token comes from the Go lease, outside all container paths.
 owned_dir() {
     test -d "$1" && test ! -L "$1" && test -f "$1/.identity" && test ! -L "$1/.identity" &&
-        test ! -L "$1/.identity" && test ! -L "$2" && test "$1/.identity" -ef "$2" &&
+        test ! -L "$2" && test "$1/.identity" -ef "$2" &&
         test "$(head -n 1 "$2")" = "$0:$(stat -c '%d:%i:%w' "$1")"
 }
 pin_control() {
@@ -711,32 +711,8 @@ func StartImmutableObjectCache(ctx context.Context, client testcontainers.Contai
 	if err != nil {
 		return nil, fmt.Errorf("inspect the immutable object cache container: %w", err)
 	}
-	switch {
-	case !state.rename:
-		return nil, &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "renameat2", Err: errors.New("the immutable cache requires python3 with ctypes and libc renameat2")}
-	case !state.flock:
-		return nil, &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "flock", Err: errors.New("the immutable cache requires util-linux flock")}
-	case !state.binary:
-		return nil, &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "ceph-immutable-object-cache",
-			Err: errors.New("the client container has no ceph-immutable-object-cache executable")}
-	case !state.plugin:
-		return nil, &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "librbd parent_cache plugin",
-			Err: errors.New("the client container has no librbd parent_cache plugin")}
-	case state.socket || state.invalidSocketParent:
-		err := fmt.Errorf("the immutable object cache socket %s already exists", config.Socket)
-		if state.invalidSocketParent {
-			err = fmt.Errorf("an ancestor of the immutable object cache socket %s is not a directory", config.Socket)
-		}
-		return nil, servicehook.Invalid(err)
-	case state.path != "none" && state.path != "empty":
-		err := fmt.Errorf("the immutable object cache path %s is not an absent or empty directory", config.Path)
-		if state.path == "claimed" {
-			err = fmt.Errorf("the immutable object cache path %s already has a lease claim at %s", config.Path, state.claim)
-		}
-		if state.path == "invalid-parent" {
-			err = fmt.Errorf("an ancestor of the immutable object cache path %s is not a directory", config.Path)
-		}
-		return nil, servicehook.Invalid(err)
+	if err := immutableObjectCacheRefusal(state, config); err != nil {
+		return nil, err
 	}
 	token := uuid.NewString()
 	lease := &ImmutableObjectCacheLease{
@@ -839,6 +815,42 @@ func StartImmutableObjectCache(ctx context.Context, client testcontainers.Contai
 		failure = immutableCacheConflict()
 	}
 	return lease.rollbackStart(ctx, failure)
+}
+
+// immutableObjectCacheRefusal maps the inspected client state to the refusal
+// of StartImmutableObjectCache, or nil when startup may claim the path: a
+// missing prerequisite is ceph.ErrImageCapability, an existing socket, a
+// path that is not an absent or empty directory, a claimed path and an
+// ancestor that is not a directory are ceph.ErrInvalidRequest.
+func immutableObjectCacheRefusal(state immutableObjectCacheInspection, config ImmutableObjectCache) error {
+	switch {
+	case !state.rename:
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "renameat2", Err: errors.New("the immutable cache requires python3 with ctypes and libc renameat2")}
+	case !state.flock:
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "flock", Err: errors.New("the immutable cache requires util-linux flock")}
+	case !state.binary:
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "ceph-immutable-object-cache",
+			Err: errors.New("the client container has no ceph-immutable-object-cache executable")}
+	case !state.plugin:
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "librbd parent_cache plugin",
+			Err: errors.New("the client container has no librbd parent_cache plugin")}
+	case state.socket || state.invalidSocketParent:
+		err := fmt.Errorf("the immutable object cache socket %s already exists", config.Socket)
+		if state.invalidSocketParent {
+			err = fmt.Errorf("an ancestor of the immutable object cache socket %s is not a directory", config.Socket)
+		}
+		return servicehook.Invalid(err)
+	case state.path != "none" && state.path != "empty":
+		err := fmt.Errorf("the immutable object cache path %s is not an absent or empty directory", config.Path)
+		if state.path == "claimed" {
+			err = fmt.Errorf("the immutable object cache path %s already has a lease claim at %s", config.Path, state.claim)
+		}
+		if state.path == "invalid-parent" {
+			err = fmt.Errorf("an ancestor of the immutable object cache path %s is not a directory", config.Path)
+		}
+		return servicehook.Invalid(err)
+	}
+	return nil
 }
 
 func (l *ImmutableObjectCacheLease) rollbackStart(ctx context.Context, cause error) (*ImmutableObjectCacheLease, error) {
@@ -1172,4 +1184,33 @@ func immutableObjectCacheOp(ctx context.Context, client testcontainers.Container
 		return immutableObjectCacheOutput{}, err
 	}
 	return immutableObjectCacheOutput{op: op, out: out}, nil
+}
+
+// immutableCacheInspectKey is the $0 of the inspect operation. Every other
+// operation passes its lease's owner, a UUID, as the key that ownership
+// marks carry; inspect runs before a lease exists, so it passes sh, the
+// usual $0 of sh -c, which no owner equals.
+const immutableCacheInspectKey = "sh"
+
+// inspectImmutableObjectCache reports the prerequisites of the client
+// container and the state of the configured socket and cache path.
+func inspectImmutableObjectCache(ctx context.Context, client testcontainers.Container, config ImmutableObjectCache) (immutableObjectCacheInspection, error) {
+	out, err := immutableObjectCacheOp(ctx, client, immutableCacheInspectKey, "inspect", config.Path, config.Socket)
+	if err != nil {
+		return immutableObjectCacheInspection{}, err
+	}
+	return parseImmutableObjectCacheInspection(out)
+}
+
+// start launches the daemon with the lease's paths and the inspected state.
+func (l *ImmutableObjectCacheLease) start(ctx context.Context, state immutableObjectCacheInspection) (immutableObjectCacheStart, error) {
+	c := l.config
+	out, err := immutableObjectCacheOp(ctx, l.client, l.owner, "start", c.ID, c.Path, c.Socket,
+		strconv.FormatInt(c.MaxSize, 10), l.adminSocket, l.pidFile, state.path, state.identity, state.claim)
+	if err != nil {
+		return immutableObjectCacheStart{}, err
+	}
+	started, err := parseImmutableObjectCacheStart(out)
+	started.replied = true
+	return started, err
 }
