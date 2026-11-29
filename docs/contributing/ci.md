@@ -996,7 +996,15 @@ one removal path. It asserts the refusal with a schedule present and preserves
 native exit codes and unchanged-state controls in the durable receipt:
 characterizing an old success on invalid input is not claiming that behavior is
 correct. Discovery also samples the existing RGW multisite bootstrap contract on
-19.2.5/19.2.6/19.2.7, preserving the documented 19.2.6 failure as a control.
+19.2.5/19.2.6/19.2.7. On 19.2.6 the test fails on a documented release
+limitation
+([known release issues](../guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)),
+and the failure is kept as a control rather than classified away: the receipt
+records an ordinary `native-test-failure` and the Periodic run fails. A 19.2.6
+failure that shows the documented symptom (`radosgw-admin` exit 13 on the
+secondary and a 403 for `GET /admin/realm` in the master gateway log) needs no
+new issue; a pass there, a different failure, or a failure on 19.2.5 or 19.2.7
+is a meaningful difference.
 
 Investigate meaningful differences with scoped issues. Preserve the first
 failure, then compare the same test at the recorded source with an adjacent
