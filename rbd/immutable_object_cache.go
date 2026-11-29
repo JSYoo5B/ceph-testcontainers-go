@@ -138,7 +138,7 @@ cache_paths() {
 # The expected token comes from the Go lease, outside all container paths.
 owned_dir() {
     test -d "$1" && test ! -L "$1" && test -f "$1/.identity" && test ! -L "$1/.identity" &&
-        test ! -L "$1/.identity" && test ! -L "$2" && test "$1/.identity" -ef "$2" &&
+        test ! -L "$2" && test "$1/.identity" -ef "$2" &&
         test "$(head -n 1 "$2")" = "$0:$(stat -c '%d:%i:%w' "$1")"
 }
 pin_control() {
@@ -1172,4 +1172,33 @@ func immutableObjectCacheOp(ctx context.Context, client testcontainers.Container
 		return immutableObjectCacheOutput{}, err
 	}
 	return immutableObjectCacheOutput{op: op, out: out}, nil
+}
+
+// immutableCacheInspectKey is the $0 of the inspect operation. Every other
+// operation passes its lease's owner, a UUID, as the key that ownership
+// marks carry; inspect runs before a lease exists, so it passes sh, the
+// usual $0 of sh -c, which no owner equals.
+const immutableCacheInspectKey = "sh"
+
+// inspectImmutableObjectCache reports the prerequisites of the client
+// container and the state of the configured socket and cache path.
+func inspectImmutableObjectCache(ctx context.Context, client testcontainers.Container, config ImmutableObjectCache) (immutableObjectCacheInspection, error) {
+	out, err := immutableObjectCacheOp(ctx, client, immutableCacheInspectKey, "inspect", config.Path, config.Socket)
+	if err != nil {
+		return immutableObjectCacheInspection{}, err
+	}
+	return parseImmutableObjectCacheInspection(out)
+}
+
+// start launches the daemon with the lease's paths and the inspected state.
+func (l *ImmutableObjectCacheLease) start(ctx context.Context, state immutableObjectCacheInspection) (immutableObjectCacheStart, error) {
+	c := l.config
+	out, err := immutableObjectCacheOp(ctx, l.client, l.owner, "start", c.ID, c.Path, c.Socket,
+		strconv.FormatInt(c.MaxSize, 10), l.adminSocket, l.pidFile, state.path, state.identity, state.claim)
+	if err != nil {
+		return immutableObjectCacheStart{}, err
+	}
+	started, err := parseImmutableObjectCacheStart(out)
+	started.replied = true
+	return started, err
 }
