@@ -1,6 +1,8 @@
 // Package rbd prepares RBD server fixtures in disposable Ceph clusters:
-// initialized image pools, namespaces and full or incremental backup transport.
-// Mirroring between two clusters is in the rbd/mirror package.
+// initialized image pools, namespaces, full or incremental backup transport
+// and the immutable object cache daemon in a client container. ImageClients
+// observes which clients watch an image and hold its locks. Mirroring
+// between two clusters is in the rbd/mirror package.
 //
 // Run creates one initialized RBD pool named rbd by default. WithPools
 // replaces that selection, and an explicitly empty selection starts the

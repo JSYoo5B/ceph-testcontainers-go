@@ -392,7 +392,7 @@ func (m *Container) Daemons() []*Daemon {
 // name is 1 to 63 ASCII letters, digits, _ or -, not starting with -, and
 // unique within the fixture. Startup waits up to one minute for the daemon's
 // admin socket. After NoInitialDaemons, the first AddDaemon that returns a
-// non-nil daemon becomes the embedded compatibility handle.
+// non-nil daemon becomes the embedded initial-daemon handle.
 //
 //purpose:construction,condition
 func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcontainers.ContainerCustomizer) (*Daemon, error) {
@@ -501,8 +501,8 @@ func (r *rbdDaemonRoster) remove(d *Daemon) bool {
 // Remove terminates this daemon and removes it from its fixture's membership.
 // Removing the last process deliberately pauses replication while retaining
 // peer and image state; AddDaemon can resume it. Failed cleanup retains
-// membership for a retry. The legacy embedded handle is cleared when the
-// initial daemon is removed.
+// membership for a retry. The embedded initial-daemon handle is cleared when
+// the initial daemon is removed.
 //
 //purpose:condition,lifetime
 func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOption) error {
