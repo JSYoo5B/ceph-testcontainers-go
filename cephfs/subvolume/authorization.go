@@ -463,7 +463,9 @@ func (grant *Authorization) Deauthorize(ctx context.Context) error {
 	}
 	if identity.deauthAttempted && equalAuthorizationCaps(current, identity.remainingCaps) && !present {
 		identity.deauthorized = true
-		servicehook.SetClientRevoked(identity.client, current == nil)
+		if current == nil {
+			servicehook.ClientDeleted(identity.client)
+		}
 		return nil
 	}
 	if identity.authorized && !identity.deauthAttempted && !present {
@@ -489,7 +491,9 @@ func (grant *Authorization) Deauthorize(ctx context.Context) error {
 		return err
 	}
 	identity.deauthorized = true
-	servicehook.SetClientRevoked(identity.client, current == nil)
+	if current == nil {
+		servicehook.ClientDeleted(identity.client)
+	}
 	return nil
 }
 

@@ -14,8 +14,7 @@ import (
 // mu is a leaf: no method of the
 // type takes another lock or calls into Container, so a holder of mu never
 // waits for Container.mu or any other lock. The one callback it runs is the
-// create function of getOrCreate, which runs with mu held exactly as it did
-// when the method body lived in serviceHooks.Extension; the two callbacks in
+// create function of getOrCreate, which runs with mu held; the two callbacks in
 // the module (cephfs.filesystems and rgw.gatewaysFrom) only allocate a registry.
 // Callers may or may not hold Container.mu, which is why the lock is
 // separate: the order, where both are held, is Container.mu then mu.
@@ -27,7 +26,7 @@ import (
 // Secrets or ConfigTargets never runs under mu. The guards in
 // extension_store_test.go enforce that the map and the lock are used only by
 // this type, that the methods call only their pinned collaborators, and that
-// the split adds no mutex.
+// the type adds no mutex.
 type extensionStore struct {
 	mu     sync.Mutex
 	states map[string]any

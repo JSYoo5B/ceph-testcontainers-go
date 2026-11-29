@@ -196,7 +196,7 @@ func (c *Container) queryManagerMapReport(ctx context.Context) (managerMapReport
 		return managerMapReport{}, fmt.Errorf("select Ceph CLI container: %w", err)
 	}
 	run := func(args ...string) ([]byte, error) {
-		return command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
+		return controlCLI(ctx, control, args...)
 	}
 	before, err := watchNativeFSID(run)
 	if err != nil {

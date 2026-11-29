@@ -14,14 +14,15 @@ import (
 var osdDeviceLease = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // osdDeviceClaims is the cluster-wide claim table of the host block devices
-// that OSDs of one cluster are launched on: the table that the pre-mkfs launch
-// seam (osd_block_device.go) left to its first production caller. It is a
-// primitive in the shape of osdStorageState and monstore.State. Only the
-// unexported wiring step registerBlockDeviceOSD (osd_device_wiring.go) calls
-// claim, and its one production caller is addBlockDeviceOSD
-// (osd_device_launch.go), which only internal/faulthook reaches. A cluster that
-// never adds a device-backed OSD holds no claim, and the two Terminate stages
-// and the removal hook that use the table return without effect.
+// that OSDs of one cluster are launched on through the pre-mkfs launch seam
+// (osd_block_device.go). It is a primitive in the shape of osdStorageState and
+// monstore.State. Only the unexported wiring step registerBlockDeviceOSD
+// (osd_device_wiring.go) calls claim, and its one production caller is
+// addBlockDeviceOSD (osd_device_launch.go), which the public
+// fault/blockio.Container.AttachOSD reaches through internal/faulthook. A
+// cluster that never adds a device-backed OSD holds no claim, and the two
+// Terminate stages and the removal hook that use the table return without
+// effect.
 //
 // A claim is exclusion bookkeeping inside the Go cluster and nothing more. It
 // is not the device lease: the caller still owns the file, loop and
@@ -72,6 +73,32 @@ type osdDeviceClaim struct {
 // claim admits the device of osd under lease before the OSD's container is
 // created. creation must be the one-shot of the recipe that will start the OSD,
 // and must not be spent yet.
+// osdClaimConflict is what a held claim shares with a lease and a device.
+type osdClaimConflict uint8
+
+const (
+	osdClaimFree osdClaimConflict = iota
+	osdClaimLease
+	osdClaimNode
+	osdClaimNumber
+)
+
+// conflict is the one device conflict rule: a claim excludes the same lease,
+// the same /dev/mapper node and the same major:minor. Admission refuses a
+// conflict and the release gate retains on one, so the gate is the negation
+// of admission.
+func (c *osdDeviceClaim) conflict(lease string, device osdBlockDevice) osdClaimConflict {
+	switch {
+	case c.lease == lease:
+		return osdClaimLease
+	case c.device.hostPath == device.hostPath:
+		return osdClaimNode
+	case c.device.number() == device.number():
+		return osdClaimNumber
+	}
+	return osdClaimFree
+}
+
 func (s *osdDeviceClaims) claim(osd int, lease string, device osdBlockDevice, creation *atomic.Bool) error {
 	switch {
 	case osd < 0:
@@ -88,14 +115,15 @@ func (s *osdDeviceClaims) claim(osd int, lease string, device osdBlockDevice, cr
 	}
 	for _, id := range s.osds() {
 		other := s.records[id]
-		switch {
-		case other.osd == osd:
+		if other.osd == osd {
 			return fmt.Errorf("osd.%d already holds a device claim; a second one is never admitted", osd)
-		case other.lease == lease:
+		}
+		switch other.conflict(lease, device) {
+		case osdClaimLease:
 			return fmt.Errorf("device lease %s is already claimed by osd.%d", lease, other.osd)
-		case other.device.hostPath == device.hostPath:
+		case osdClaimNode:
 			return fmt.Errorf("device %s is already claimed by osd.%d", device.hostPath, other.osd)
-		case other.device.number() == device.number():
+		case osdClaimNumber:
 			return fmt.Errorf("device number %s is already claimed by osd.%d", device.number(), other.osd)
 		}
 	}

@@ -9,7 +9,8 @@ import (
 
 // featureClientState is the cache of the lazily started feature client of one
 // cluster, the container that ClientContainer returns when the client image
-// differs from the essential image.//
+// differs from the essential image.
+//
 //   - mu serializes the startup and the termination of the client. It is held
 //     across the whole startup, which starts a container, and it is the only
 //     lock that guards attempted and ready. A caller that holds mu may also
@@ -19,7 +20,7 @@ import (
 //     admission) and the diagnostics read. It is a leaf lock, held only around
 //     a pointer read or write.
 //
-// Order, unchanged by the move: Container.mu, then mu (ClientContainer and
+// Order: Container.mu, then mu (ClientContainer and
 // terminate take them in that order), then publishMu and nativeState.mu, which
 // are leaves. Nothing that holds mu takes Container.mu; service callers that
 // reach clientContainerContext may already hold Container.mu.
@@ -27,7 +28,7 @@ import (
 // The methods marked "mu held" require the caller to hold mu from a successful
 // lock until unlock. The guards in feature_client_state_test.go enforce that,
 // that no field is touched outside this type, that publishMu stays a leaf, and
-// that the split adds no mutex.
+// that the type adds no mutex.
 type featureClientState struct {
 	mu        sync.Mutex
 	publishMu sync.RWMutex

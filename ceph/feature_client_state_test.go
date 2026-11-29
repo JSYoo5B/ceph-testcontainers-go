@@ -217,11 +217,23 @@ func join(items []string) string {
 
 // isTopologyAcquire reports whether call takes Container.mu.
 func isTopologyAcquire(call *ast.CallExpr) bool {
+	// lockedRead takes the topology lock around its read.
+	if ident, ok := call.Fun.(*ast.IndexListExpr); ok {
+		call = &ast.CallExpr{Fun: ident.X}
+	}
+	if ident, ok := call.Fun.(*ast.IndexExpr); ok {
+		call = &ast.CallExpr{Fun: ident.X}
+	}
+	if ident, ok := call.Fun.(*ast.Ident); ok {
+		return ident.Name == "lockedRead"
+	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
-	if sel.Sel.Name == "lockTopology" {
+	// Pool.lockOperation, lockTopologyStep and lockedPoll take the topology
+	// lock.
+	if sel.Sel.Name == "lockTopology" || sel.Sel.Name == "lockOperation" || sel.Sel.Name == "lockTopologyStep" || sel.Sel.Name == "lockedPoll" {
 		return true
 	}
 	inner, ok := sel.X.(*ast.SelectorExpr)

@@ -161,7 +161,7 @@ func testIsolationFilesystemCaps(t *testing.T, ctx context.Context, cluster *cep
 		t.Fatalf("a principal without an %s clause mounted it: %v", harness.CephFSIsolationFSB, result)
 	}
 	for _, c := range []*ceph.ClientConfig{identity, only} {
-		if err := c.Delete(ctx); err != nil {
+		if err := c.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +198,7 @@ func testIsolationDeletedDirectorySnapshot(t *testing.T, ctx context.Context, cl
 		*symptoms = append(*symptoms, fmt.Sprintf("after the deletion the snapshot read is %v and its size %v", after["snapshot read"], after["snapshot size"]))
 	}
 	harness.CephFSIsolationJSON(t, ctx, admin, isolationSnapshotCleanup, harness.CephFSIsolationFSB)
-	if err := identity.Delete(ctx); err != nil {
+	if err := identity.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -271,7 +271,7 @@ func testIsolationSameNamedSubvolumes(t *testing.T, ctx context.Context, fs *cep
 		if err := tenant.reader.Deauthorize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := tenant.reader.Client.Delete(ctx); err != nil {
+		if err := tenant.reader.Client.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if err := tenant.volume.Remove(ctx); err != nil {

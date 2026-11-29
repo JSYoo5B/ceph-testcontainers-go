@@ -3,8 +3,10 @@
 //
 // Run starts the MON, MGR and OSD topology with cluster-wide options: daemon
 // counts, OSD storage and placement, networks, pools and Messenger mode. Pool
-// policies, Cephx identities, configuration overrides, fault injection and
-// health observations operate on the returned Container.
+// policies, Cephx identities and topology changes are methods of the returned
+// Container and its handles. Health and other observations are methods of the
+// Observer that Observe returns; configuration overrides and fault injection
+// are functions of the override and fault packages.
 //
 // Client services live in their own packages, which add their options to the
 // same Run and declare their own service types:
@@ -36,7 +38,15 @@
 //   - github.com/JSYoo5B/ceph-testcontainers-go/override: reversible
 //     overrides of cluster policy.
 //   - github.com/JSYoo5B/ceph-testcontainers-go/fault: fault injection.
+//   - github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio: block I/O
+//     faults of an OSD on disposable device-mapper storage.
 //   - github.com/JSYoo5B/ceph-testcontainers-go/capture: packet capture.
+//   - github.com/JSYoo5B/ceph-testcontainers-go/dashboard: the Ceph Dashboard
+//     as a collaborator of an application that consumes its REST API.
+//   - github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect: evaluation of
+//     captured observations against the conditions a test states.
+//   - github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight: a check,
+//     before a fixture starts, that the Docker engine meets its prerequisites.
 //   - github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics: read-only
 //     diagnostics reports, crash metadata and redaction.
 //   - github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize: the ordered
@@ -72,5 +82,6 @@
 //     fault.InjectObjectDataError; keep a non-nil handle even with an error. Their shared contract is in
 //     docs/guides/contexts-and-cleanup.md.
 //
-// This is an experimental module for application integration tests.
+// The module is a fixture for the integration tests of applications that use
+// Ceph.
 package ceph

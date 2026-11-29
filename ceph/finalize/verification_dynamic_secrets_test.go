@@ -102,7 +102,7 @@ func TestVerificationRefreshesTrackedCredentialRedaction(t *testing.T) {
 	if err != nil || !slices.Contains(inventory.Secrets, fresh) {
 		t.Fatal("new public client credential missing from inventory", err)
 	}
-	if err := client.Delete(t.Context()); err != nil {
+	if err := client.Remove(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	inventory, err = evidencehook.Inventory(t.Context(), cluster)

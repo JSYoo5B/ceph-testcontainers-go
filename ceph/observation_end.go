@@ -3,7 +3,7 @@ package ceph
 import (
 	"errors"
 
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
 // observationEnd marks the failure of an observation that no later read of
@@ -49,6 +49,5 @@ var errForeignFSID = errors.New("the native FSID differs from the original clust
 // other than original. An unreadable or malformed FSID is a failed read
 // instead, which a later read can repair.
 func foreignFSID(native, original string) bool {
-	parsed, err := uuid.Parse(native)
-	return err == nil && parsed != uuid.Nil && parsed.String() == native && native != original
+	return naming.ValidUUID(native, naming.CanonicalUUID) && native != original
 }

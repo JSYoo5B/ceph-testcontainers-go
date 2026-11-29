@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/volume"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -88,12 +86,7 @@ func (s *osdMemoryStorage) createVolume(ctx context.Context) (err error) {
 }
 
 func (s *osdMemoryStorage) mount(target string) testcontainers.CustomizeRequestOption {
-	return testcontainers.WithMounts(testcontainers.ContainerMount{
-		Source: testcontainers.DockerVolumeMountSource{Name: s.name, VolumeOptions: &mount.VolumeOptions{
-			NoCopy: true, Labels: maps.Clone(testcontainers.GenericLabels()),
-		}},
-		Target: testcontainers.ContainerMountTarget(target),
-	})
+	return osdLaunchVolume(s.name, target, true)
 }
 
 // ensureOSDMemory publishes the cluster's OSD memory storage on first use.

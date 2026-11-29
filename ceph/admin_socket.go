@@ -22,10 +22,18 @@ const (
 	runVolumeOwnerLabel = "org.testcontainers.ceph.run-owner"
 	// adminSocketDir is the run directory that every MON, MGR, OSD and control
 	// container shares through the run volume.
-	adminSocketDir         = "/var/run/ceph"
+	adminSocketDir = "/var/run/ceph"
+	// adminSocketSuffix ends the file name of every admin socket.
+	adminSocketSuffix      = ".asok"
 	adminSocketStdoutLimit = 16 << 20
 	adminSocketStderrLimit = 64 << 10
 )
+
+// adminSocketPath is the admin socket of daemon (mon.a, mgr.x, osd.0) in the
+// shared run directory.
+func adminSocketPath(daemon string) string {
+	return adminSocketDir + "/ceph-" + daemon + adminSocketSuffix
+}
 
 // runVolume is the Docker volume mounted at /var/run/ceph in every MON, MGR,
 // OSD and control-plane container of one cluster. Daemons create their admin
@@ -149,8 +157,7 @@ func (c *Container) runAdminSocketInvocation(ctx context.Context, inv *nativeInv
 			unconfirmed = false
 		}
 	}
-	c.native.calls.finish(inv, marker, unconfirmed)
-	close(inv.done)
+	c.finishInvocation(inv, marker, unconfirmed)
 	if unconfirmed {
 		return output, &NativeCommandUnstoppedError{invocation: inv, err: safeNativeError(err)}
 	}
@@ -184,22 +191,30 @@ func (c *Container) admitAdminSocketLocked(ctx context.Context, handle daemonHan
 	if err != nil {
 		return nil, fmt.Errorf("select admin socket control: %w", err)
 	}
-	inv := &nativeInvocation{owner: c, target: control, targetID: handle.GetContainerID(), label: "admin socket",
-		cancel: cancelCommand, stopCommand: supervised.Cancel, done: make(chan struct{})}
-	switch c.native.calls.admit(inv, nil) {
-	case nativeRefusedClosed:
-		return nil, errClusterTerminated
-	case nativeRefusedFenced:
-		return nil, invalidRequest("daemon %s is fenced for removal", daemon)
+	inv := newNativeInvocation(c, control, handle.GetContainerID(), "admin socket", cancelCommand)
+	if err := c.admitAdminSocketInvocation(inv, daemon); err != nil {
+		return nil, err
 	}
 	return inv, nil
+}
+
+// admitAdminSocketInvocation registers inv, an admin socket command of
+// daemon, unless Terminate closed admission or daemon's instance is fenced.
+func (c *Container) admitAdminSocketInvocation(inv *nativeInvocation, daemon string) error {
+	switch c.native.calls.admit(inv, nil) {
+	case nativeRefusedClosed:
+		return errClusterTerminated
+	case nativeRefusedFenced:
+		return invalidRequest("daemon %s is fenced for its removal or replacement", daemon)
+	}
+	return nil
 }
 
 // adminSocketCommand runs args on the admin socket of daemon, which the
 // caller checked, in control: an error that supervised.Unconfirmed reports
 // leaves the command possibly running there.
 func (c *Container) adminSocketCommand(ctx context.Context, control testcontainers.Container, daemon string, args ...string) ([]byte, error) {
-	socket := adminSocketDir + "/ceph-" + daemon + ".asok"
+	socket := adminSocketPath(daemon)
 	result, err := supervised.Command(ctx, control, "admin socket", c.settings.startupTimeout, adminSocketStdoutLimit, adminSocketStderrLimit,
 		append([]string{"ceph", "--admin-daemon", socket}, args...)...)
 	if err != nil {
@@ -241,7 +256,7 @@ func (c *Container) clearAdminSocket(ctx context.Context, daemon string) error {
 	if control == nil {
 		return errors.New("ceph control container is unavailable")
 	}
-	if _, err := command(ctx, control, "rm", "-f", adminSocketDir+"/ceph-"+daemon+".asok"); err != nil {
+	if _, err := command(ctx, control, "rm", "-f", adminSocketPath(daemon)); err != nil {
 		return fmt.Errorf("clear admin socket of %s: %w", daemon, err)
 	}
 	return nil

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 )
 
 // MessengerConnectionMode is one Messenger v2 connection mode.
@@ -175,5 +177,5 @@ func clientContainerConfig(config []byte, configs []ClientContainerOptions) ([]b
 		}
 		set = true
 	}
-	return withConfigSectionValues(config, "client", lines), nil
+	return cephconf.WithSectionValues(config, "client", lines), nil
 }

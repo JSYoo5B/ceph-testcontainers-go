@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
 // PeerRemoval retains one explicit removal, its original scope and its
@@ -84,8 +84,7 @@ func (mirror *Container) beginPeerRemoval(ctx context.Context, id string, readCl
 	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
 		return nil, err
 	}
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed.String() != id || parsed == uuid.Nil || id != mirror.peer.id {
+	if !naming.ValidUUID(id, naming.CanonicalUUID) || id != mirror.peer.id {
 		return nil, cephFSObserveGuard("CephFS mirror does not own this original peer")
 	}
 	if len(mirror.roster.daemons) == 0 {

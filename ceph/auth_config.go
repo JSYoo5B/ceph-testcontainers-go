@@ -1,17 +1,12 @@
 package ceph
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // CephxCipher names a Cephx key type, which is also the cipher of the
@@ -220,96 +215,4 @@ func (c *Container) generateKeyArgs(keyType CephxCipher) ([]string, error) {
 		return args, nil
 	}
 	return append(args, "--key-type", string(keyType)), nil
-}
-
-// detectKeyTypeOption reports whether ctr's ceph-authtool accepts --key-type.
-// Its usage text lists the option when it does.
-func detectKeyTypeOption(ctx context.Context, ctr testcontainers.Container) (bool, error) {
-	_, reader, err := ctr.Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
-	if err != nil {
-		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
-	}
-	usage, err := io.ReadAll(io.LimitReader(reader, 1<<20))
-	if err != nil {
-		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
-	}
-	return strings.Contains(string(usage), "--key-type"), nil
-}
-
-// containerImageID returns the ID of the image that ctr runs, or "" when it
-// cannot be read; it only details errors.
-func containerImageID(ctx context.Context, ctr testcontainers.Container) string {
-	inspect, err := ctr.Inspect(ctx)
-	if err != nil || inspect == nil {
-		return ""
-	}
-	return inspect.Image
-}
-
-// bootstrapRefused is what a bootstrap script printed before it refused to
-// start, in lines "tc-ceph: KIND: REASON": an "unsupported" Cephx cipher that
-// the image's tools cannot generate, an "image" without a tool that the
-// bootstrap needs, or an "environment" without an address of the requested
-// family.
-type bootstrapRefused struct {
-	kind    error
-	reasons []string
-}
-
-// with returns the refusal of the first MON with the error of its start. A
-// start that ctx ended keeps the reasons but no category.
-func (r *bootstrapRefused) with(ctx context.Context, err error) error {
-	text := fmt.Errorf("%s: %w", strings.Join(r.reasons, "; "), err)
-	if r.kind == nil || ctx.Err() != nil {
-		return text
-	}
-	return &OperationError{Kind: r.kind, Target: "mon." + daemonName(0), Err: text}
-}
-
-// bootstrapRefusal returns the refusal that ctr's bootstrap script printed,
-// or nil when it printed none.
-func bootstrapRefusal(ctx context.Context, ctr testcontainers.Container) *bootstrapRefused {
-	if ctr == nil {
-		return nil
-	}
-	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	reader, err := ctr.Logs(logCtx)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = reader.Close() }()
-	data, err := io.ReadAll(io.LimitReader(reader, 1<<20))
-	if err != nil {
-		return nil
-	}
-	return parseBootstrapRefusal(data)
-}
-
-// parseBootstrapRefusal reads the refusal lines of a bootstrap script's log.
-func parseBootstrapRefusal(data []byte) *bootstrapRefused {
-	refused := &bootstrapRefused{}
-	kinds := map[string]error{"unsupported": ErrUnsupported, "image": ErrImageCapability, "environment": ErrEnvironmentUnavailable}
-	for _, line := range strings.Split(string(data), "\n") {
-		_, reason, ok := strings.Cut(line, "tc-ceph: ")
-		if !ok {
-			continue
-		}
-		name, text, tagged := strings.Cut(strings.TrimSpace(reason), ": ")
-		kind, known := kinds[name]
-		if !tagged || !known {
-			kind, text = nil, strings.TrimSpace(reason)
-		}
-		// Lines of different kinds leave the refusal unclassified.
-		if len(refused.reasons) == 0 {
-			refused.kind = kind
-		} else if refused.kind != kind {
-			refused.kind = nil
-		}
-		refused.reasons = append(refused.reasons, text)
-	}
-	if len(refused.reasons) == 0 {
-		return nil
-	}
-	return refused
 }

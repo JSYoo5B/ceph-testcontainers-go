@@ -10,8 +10,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
-	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -213,8 +213,7 @@ func readColdFSID(ctx context.Context, v fsbase.VolumeCommands, cap *cephFSColdM
 // empty, one that is not want.
 func checkClusterFSID(ctx context.Context, data []byte, want string) (string, error) {
 	value := strings.TrimSpace(string(data))
-	id, err := uuid.Parse(value)
-	if err != nil || id == uuid.Nil || id.String() != value || want != "" && want != value {
+	if !naming.ValidUUID(value, naming.CanonicalUUID) || want != "" && want != value {
 		return "", errors.New("original cluster identity is invalid or changed")
 	}
 	if err := ctx.Err(); err != nil {

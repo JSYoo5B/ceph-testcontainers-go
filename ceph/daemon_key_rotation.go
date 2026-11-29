@@ -157,10 +157,10 @@ func (l authLedger) removeStrayAuthInputs(ctx context.Context) {
 }
 
 // keys runs auth get-or-create-pending and returns the key and pending key.
-func (call *authCall) keys(ctx context.Context) (struct{ Key, PendingKey string }, error) {
+func (call *authCall) keys(ctx context.Context) (authKeys, error) {
 	out, err := call.mutate(ctx, "get-or-create-pending")
 	if err != nil {
-		return struct{ Key, PendingKey string }{}, err
+		return authKeys{}, err
 	}
 	return parseAuthKeys(out, "get-or-create-pending", call.entity)
 }
@@ -176,8 +176,7 @@ func (call *authCall) settle(ctx context.Context) error {
 	var err error
 	if call.unstopped {
 		err = errors.New("a MON command of this call may still run; the next call stops it and settles the MONs first")
-	} else if err = call.l.monitorSettling().settle(ctx, clients); err == nil {
-		_, _ = call.l.conn.rotationCommand(ctx, append([]string{"rm", "-f"}, clients...)...)
+	} else if err = call.l.settleClients(ctx, clients); err == nil {
 		return nil
 	} else {
 		err = fmt.Errorf("a MON command of this call may still apply, so the next call settles the MONs first: %w", err)
@@ -296,7 +295,7 @@ type daemonRotation struct {
 // It refuses a rotation while an earlier handoff may still reach the running
 // daemon with another key. A pending key from an earlier call may already be
 // in the daemon or its keyring files, so a resumed rotation keeps it.
-func (r daemonRotation) finishEarlierHandoff(ctx context.Context, before struct{ Key, PendingKey string }) (done bool, err error) {
+func (r daemonRotation) finishEarlierHandoff(ctx context.Context, before authKeys) (done bool, err error) {
 	fence := r.l.authRecords.fence(r.daemon)
 	if fence == nil || fence.handedKey == "" || before.PendingKey == fence.handedKey {
 		return false, nil
@@ -315,7 +314,7 @@ func (r daemonRotation) finishEarlierHandoff(ctx context.Context, before struct{
 
 // pendingKey makes the MONs hold a pending key next beside the current key
 // and returns both. A rotation that resumes an earlier pending key keeps it.
-func (r daemonRotation) pendingKey(ctx context.Context, before struct{ Key, PendingKey string }) (current, next string, err error) {
+func (r daemonRotation) pendingKey(ctx context.Context, before authKeys) (current, next string, err error) {
 	resumed := before.PendingKey != ""
 	keys, err := r.call.keys(ctx)
 	if err != nil {
@@ -442,13 +441,13 @@ func daemonIdentity(ctr testcontainers.Container, state *container.State) string
 }
 
 // stopEarlierAuthCommands makes sure that no command of an earlier call on
-// the auth entity still runs.
-func (l authLedger) stopEarlierAuthCommands(ctx context.Context, daemon string) error {
-	fence := l.authRecords.fence(daemon)
+// the auth entity, a daemon or a client, still runs.
+func (l authLedger) stopEarlierAuthCommands(ctx context.Context, entity string) error {
+	fence := l.authRecords.fence(entity)
 	for fence != nil && len(fence.running) > 0 {
 		run := fence.running[0]
 		if err := l.stopRotationRun(ctx, run); err != nil {
-			return fmt.Errorf("a command of an earlier call on %s may still run and cannot be stopped yet: %w", daemon, err)
+			return fmt.Errorf("a command of an earlier call on %s may still run and cannot be stopped yet: %w", entity, err)
 		}
 		fence.running = fence.running[1:]
 	}
@@ -472,16 +471,35 @@ func (l authLedger) settleEarlierRotation(ctx context.Context, daemon, identity 
 	case identity != "" && identity != fence.handedTo:
 		fence.handedKey, fence.handedTo, fence.handedDone = "", "", false
 	}
-	if len(fence.clients) > 0 {
-		if err := l.monitorSettling().settle(ctx, fence.clients); err != nil {
-			return fmt.Errorf("an earlier rotation of %s left a MON command that may still apply, and the MONs cannot be settled yet: %w", daemon, err)
-		}
-		_, _ = l.conn.rotationCommand(ctx, append([]string{"rm", "-f"}, fence.clients...)...)
-		fence.clients = nil
+	if err := l.settleFenceClients(ctx, daemon, fence); err != nil {
+		return err
 	}
 	if fence.handedKey == "" && len(fence.clients) == 0 && len(fence.running) == 0 {
 		l.authRecords.dropFence(daemon)
 	}
+	return nil
+}
+
+// settleClients settles the MONs for the MON commands that the control
+// container's client files clients may still apply, then removes the files.
+func (l authLedger) settleClients(ctx context.Context, clients []string) error {
+	if err := l.monitorSettling().settle(ctx, clients); err != nil {
+		return err
+	}
+	_, _ = l.conn.rotationCommand(ctx, append([]string{"rm", "-f"}, clients...)...)
+	return nil
+}
+
+// settleFenceClients settles what earlier calls on entity left in fence's
+// client files and clears them; an error keeps them for the next call.
+func (l authLedger) settleFenceClients(ctx context.Context, entity string, fence *authFence) error {
+	if len(fence.clients) == 0 {
+		return nil
+	}
+	if err := l.settleClients(ctx, fence.clients); err != nil {
+		return fmt.Errorf("an earlier call on %s left a MON command that may still apply, and the MONs cannot be settled yet: %w", entity, err)
+	}
+	fence.clients = nil
 	return nil
 }
 
@@ -505,16 +523,19 @@ func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error 
 
 // keys runs ceph auth <verb> daemon, which must not change anything, and
 // returns its key and pending key.
-func (as authStore) keys(ctx context.Context, verb, daemon string) (struct{ Key, PendingKey string }, error) {
+func (as authStore) keys(ctx context.Context, verb, daemon string) (authKeys, error) {
 	out, err := as.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "auth", verb, daemon, "--format", "json")
 	if err != nil {
-		return struct{ Key, PendingKey string }{}, fmt.Errorf("auth %s %s: %w", verb, daemon, err)
+		return authKeys{}, fmt.Errorf("auth %s %s: %w", verb, daemon, err)
 	}
 	return parseAuthKeys(out, verb, daemon)
 }
 
-func parseAuthKeys(out []byte, verb, daemon string) (struct{ Key, PendingKey string }, error) {
-	var result struct{ Key, PendingKey string }
+// authKeys is the current and the pending key of an auth entry.
+type authKeys struct{ Key, PendingKey string }
+
+func parseAuthKeys(out []byte, verb, daemon string) (authKeys, error) {
+	var result authKeys
 	var entries []struct {
 		Key        string `json:"key"`
 		PendingKey string `json:"pending_key"`
@@ -526,8 +547,10 @@ func parseAuthKeys(out []byte, verb, daemon string) (struct{ Key, PendingKey str
 	return result, nil
 }
 
-func daemonKeyring(daemon, key string) []byte {
-	return []byte("[" + daemon + "]\n\tkey = " + strings.TrimSpace(key) + "\n")
+// keyringEntry is the keyring of entity with key, the one form every keyring
+// the fixture writes has.
+func keyringEntry(entity, key string) []byte {
+	return []byte("[" + entity + "]\n\tkey = " + strings.TrimSpace(key) + "\n")
 }
 
 func (l authLedger) writeDaemonKeyrings(ctx context.Context, ctr testcontainers.Container, daemon, key string, paths []string) error {
@@ -546,7 +569,7 @@ func (l authLedger) writeDaemonKeyrings(ctx context.Context, ctr testcontainers.
 // is recorded in the daemon's fence.
 func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) error {
 	staged := path + ".tc-" + uuid.NewString()
-	if err := ctr.CopyToContainer(ctx, daemonKeyring(daemon, key), staged, 0o600); err != nil {
+	if err := ctr.CopyToContainer(ctx, keyringEntry(daemon, key), staged, 0o600); err != nil {
 		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
 	}
 	code, err := l.daemonExec(ctx, ctr, daemon, "mv", "-f", staged, path)

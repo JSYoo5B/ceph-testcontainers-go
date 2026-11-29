@@ -129,27 +129,23 @@ var upmapPrimaryCompatRefusal = regexp.MustCompile(`min_compat_client ([a-z]+) <
 //purpose:condition
 func (p *Pool) OverridePGPrimary(ctx context.Context, primary PGPrimary) (*PGPrimaryOverrideHandle, error) {
 	const op = "Pool.OverridePGPrimary"
-	c, err := p.cluster(op)
+	admitted, err := p.lockOperation(ctx, poolAdmission{op: op, boundLock: true,
+		check: func(c *Container) (err error) {
+			if primary.PG, err = canonicalPGID(primary.PG); err != nil {
+				return err
+			}
+			if primary.OSD == nil || primary.OSD.owner != c {
+				return invalidRequest("%s: the OSD must be an owned OSD handle of this pool's cluster", op)
+			}
+			return nil
+		}})
 	if err != nil {
 		return nil, err
 	}
-	name := p.Name
-	if err := validateExistingPoolName(name); err != nil {
-		return nil, err
-	}
-	if primary.PG, err = canonicalPGID(primary.PG); err != nil {
-		return nil, err
-	}
-	if primary.OSD == nil || primary.OSD.owner != c {
-		return nil, invalidRequest("%s: the OSD must be an owned OSD handle of this pool's cluster", op)
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
-	}
-	handle, err := p.applyPGPrimaryLocked(ctx, c, name, primary)
-	c.mu.Unlock()
+	defer admitted.cancel()
+	c, ctx := admitted.c, admitted.ctx
+	handle, err := p.applyPGPrimaryLocked(ctx, c, p.Name, primary)
+	admitted.unlock()
 	if handle == nil || err != nil {
 		return handle, err
 	}
@@ -159,16 +155,10 @@ func (p *Pool) OverridePGPrimary(ctx context.Context, primary PGPrimary) (*PGPri
 // applyPGPrimaryLocked validates, reserves and applies the override with
 // c.mu held. It returns a nil handle only when nothing was changed.
 func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name string, primary PGPrimary) (*PGPrimaryOverrideHandle, error) {
-	if err := c.poolPolicyReady(); err != nil {
-		return nil, err
-	}
-	if err := p.matchLocked(name, -1); err != nil {
-		return nil, err
-	}
 	if err := c.fleet.osdHandles.current(primary.OSD); err != nil {
 		return nil, err
 	}
-	fsid, err := c.pgPrimaryFSID(ctx)
+	fsid, err := c.originalFSID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +194,22 @@ func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name stri
 	if err != nil {
 		return nil, err
 	}
+	// The reservation is settled once: handOver gives it to the handle, and
+	// every return that did not hand it over releases it here.
+	settled := false
+	handOver := func(handle *PGPrimaryOverrideHandle) {
+		if settled {
+			return
+		}
+		settled = true
+		if handle == nil {
+			// A typed nil handle would count as an owner.
+			c.faults.settle(token, "", nil, nil, nil)
+			return
+		}
+		c.faults.settle(token, "", handle, nil, nil)
+	}
+	defer handOver(nil)
 	prior := noUpmapPrimary
 	if entry, ok := dump.entries[string(primary.PG)]; ok {
 		prior = entry
@@ -213,50 +219,45 @@ func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name stri
 	if acting[0] == osd {
 		// The OSD already is the primary: own the unchanged entry.
 		state.entryRestored = true
-		c.faults.settle(token, "", handle, nil, nil)
+		handOver(handle)
 		return handle, nil
 	}
 	state.applied = osd
 	lease := c.minCompatLease()
 	if lease != nil {
 		if err := lease.command.Wait(ctx); err != nil {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, err
 		}
 	}
 	setErr := state.command.Record(c.upmapPrimary(ctx, primary.PG, osd))
 	if need, have, refused := compatRefusal(setErr); refused {
 		if lease != nil || !primary.RaiseMinCompatClient {
-			c.faults.settle(token, "", nil, nil, nil)
 			if lease != nil {
 				return nil, invalidRequest("Pool.OverridePGPrimary: require_min_compat_client changed outside the raise that another PG primary override holds")
 			}
 			return nil, invalidRequest("Pool.OverridePGPrimary: require_min_compat_client %s is below %s, which pg-upmap-primary requires; set PGPrimary.RaiseMinCompatClient to raise it for this override", have, need)
 		}
 		if have != dump.requireMinCompat {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, errors.New("Pool.OverridePGPrimary: the native compatibility refusal names another require_min_compat_client than the OSDMap")
 		}
 		lease, err = c.raiseMinCompat(ctx, have, need)
 		if lease == nil {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, err
 		}
 		state.join(lease)
-		c.faults.settle(token, "", handle, nil, nil)
+		handOver(handle)
 		if err != nil {
 			return handle, err
 		}
 		setErr = state.command.Record(c.upmapPrimary(ctx, primary.PG, osd))
 	} else {
 		if definiteRefusal(setErr) {
-			c.faults.settle(token, "", nil, nil, nil)
 			return nil, setErr
 		}
 		if lease != nil {
 			state.join(lease)
 		}
-		c.faults.settle(token, "", handle, nil, nil)
+		handOver(handle)
 	}
 	if definiteRefusal(setErr) {
 		// Only the raised level remains to restore.
@@ -360,7 +361,7 @@ func (h *PGPrimaryOverrideHandle) ready(ctx context.Context) (bool, error) {
 	if c.closed {
 		return false, &pgPrimaryFinal{err: errClusterTerminated}
 	}
-	fsid, err := c.pgPrimaryFSID(ctx)
+	fsid, err := c.originalFSID(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -439,7 +440,7 @@ func (h *PGPrimaryOverrideHandle) Restore(ctx context.Context) error {
 	if !c.faults.tracks(s.token) {
 		return errors.New("PG primary override is not tracked by this cluster")
 	}
-	fsid, err := c.pgPrimaryFSID(ctx)
+	fsid, err := c.originalFSID(ctx)
 	if err != nil {
 		return err
 	}
@@ -609,18 +610,6 @@ func checkPGOfPool(pg PGID, pool pgPrimaryPool) error {
 	return nil
 }
 
-// pgPrimaryFSID returns the original bootstrap FSID. The caller holds c.mu.
-func (c *Container) pgPrimaryFSID(ctx context.Context) (string, error) {
-	identity, err := c.bootstrap.identity(ctx)
-	if err != nil {
-		return "", err
-	}
-	if identity.err != nil || !identity.confirmed {
-		return "", clientOperationError(ctx, "ceph original bootstrap identity is unavailable", identity.err)
-	}
-	return identity.fsid, nil
-}
-
 // pgPrimaryMap is the part of an osd dump that a PG primary override needs.
 type pgPrimaryMap struct {
 	requireMinCompat string
@@ -689,7 +678,7 @@ func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
 		PrimaryTemp *[]any `json:"primary_temp"`
 	}
 	failure := errors.New("incomplete or invalid native OSDMap for a PG primary override")
-	if err := healthDetailsJSON(data, &native); err != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
+	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
 		native.Pools == nil || native.OSDs == nil || native.Entries == nil || native.PrimaryTemp == nil {
 		return pgPrimaryMap{}, "", failure
 	}
@@ -746,7 +735,7 @@ func (c *Container) pgMapActing(ctx context.Context, pg PGID) ([]int, error) {
 		PGID   *string `json:"pgid"`
 		Acting *[]int  `json:"acting"`
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.PGID == nil || *native.PGID != string(pg) || native.Acting == nil || len(*native.Acting) == 0 {
+	if err := decodeNativeReport(data, &native); err != nil || native.PGID == nil || *native.PGID != string(pg) || native.Acting == nil || len(*native.Acting) == 0 {
 		return nil, errors.New("incomplete or invalid native PG mapping")
 	}
 	return *native.Acting, nil
@@ -768,7 +757,7 @@ func (c *Container) pgServingPrimary(ctx context.Context, pg PGID) (int, string,
 			} `json:"stats"`
 		} `json:"info"`
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.State == nil || native.Info == nil || native.Info.PGID == nil ||
+	if err := decodeNativeReport(data, &native); err != nil || native.State == nil || native.Info == nil || native.Info.PGID == nil ||
 		*native.Info.PGID != string(pg) || native.Info.Stats == nil || native.Info.Stats.ActingPrimary == nil {
 		return 0, "", errors.New("incomplete or invalid native PG query")
 	}

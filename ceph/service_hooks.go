@@ -55,11 +55,20 @@ func (serviceHooks) ClientConfirmed(client *ClientConfig, c *Container) bool {
 	return client.owner == c && client.created && client.ready
 }
 
+// ClientDeleted records through the auth ledger that a service deleted the
+// client identity. The caller holds the cluster mutex.
+func (serviceHooks) ClientDeleted(client *ClientConfig) {
+	client.owner.authLedger().clientDeleted(client)
+}
+
 // ClientKeyring returns the keyring retrieved when the client was created.
 func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.keyring }
 
 // ClientRevoked reports a client identity known to be deleted.
 func (serviceHooks) ClientRevoked(client *ClientConfig) bool { return client.revoked }
+
+// ClonePool returns a copy of config that shares no storage with it.
+func (serviceHooks) ClonePool(config PoolConfig) PoolConfig { return clonePoolConfig(config) }
 
 // Closed reports a terminated cluster.
 func (serviceHooks) Closed(c *Container) bool { return c.closed }
@@ -188,7 +197,7 @@ func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, targe
 		runCtx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)
 	}
-	inv := &nativeInvocation{owner: c, target: target, label: label, cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
+	inv := newNativeInvocation(c, target, "", label, cancel)
 	// An owned role command has no target instance, which no fence can name, so the
 	// fence check of admit never refuses it.
 	if c != nil && c.native.calls.admit(inv, nil) == nativeRefusedClosed {
@@ -197,11 +206,11 @@ func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, targe
 	report, err := supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
 	unstopped, _ := supervised.Unconfirmed(err)
 	if c != nil {
-		c.native.calls.finish(inv, unstopped, unstopped != "")
+		c.finishInvocation(inv, unstopped, unstopped != "")
 	} else {
 		inv.marker = unstopped
+		close(inv.done)
 	}
-	close(inv.done)
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(runCtx), errNativeTerminated) {
 		err = fmt.Errorf("%s: %w: %w", label, errNativeTerminated, err)
 	}
@@ -245,16 +254,6 @@ func (serviceHooks) ServiceImage(c *Container, role string) string {
 		return c.staticFacts().Images.CephFS
 	}
 	return ""
-}
-
-// SetClientRevoked records whether a service deleted the client identity.
-// The caller holds the cluster mutex.
-func (serviceHooks) SetClientRevoked(client *ClientConfig, revoked bool) {
-	if revoked {
-		client.owner.authLedger().clientDeleted(client)
-		return
-	}
-	client.revoked = false
 }
 
 // SettleClient settles the client's identity and refuses a descriptor that is

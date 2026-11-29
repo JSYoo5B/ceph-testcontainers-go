@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -36,11 +37,11 @@ func TestMonitorConfigReplacementPreservesPrivateEntriesAndComments(t *testing.T
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			before := []byte(example.before)
-			updated, err := replaceGlobalMonitorHost(before, monitorConfigAddresses)
+			updated, err := cephconf.ReplaceGlobalMonitorHost(before, monitorConfigAddresses)
 			if err != nil || string(updated) != example.after || string(before) != example.before {
 				t.Fatalf("global-only replacement changed private syntax or input: %v\n%s", err, updated)
 			}
-			second, err := replaceGlobalMonitorHost(updated, monitorConfigAddresses)
+			second, err := cephconf.ReplaceGlobalMonitorHost(updated, monitorConfigAddresses)
 			if err != nil || !bytes.Equal(second, updated) {
 				t.Fatal("repeated replacement changed an already updated file", err)
 			}
@@ -57,15 +58,15 @@ func TestMonitorConfigReplacementRejectsAmbiguousOrMalformedInput(t *testing.T) 
 		"[global]\nmon host = old\ninclude = /other/ceph.conf\n",
 		"[global]\nmon host = old\ninvalid standalone entry\n", "[global]\nmon host = old\n=unnamed entry\n",
 		"[global]\nmon host = old\x00\n", "[global]\nmon host = old\xff\n",
-		monitorConfigOld + strings.Repeat("#", monitorConfigMaxBytes),
+		monitorConfigOld + strings.Repeat("#", cephconf.MaxBytes),
 	} {
-		updated, err := replaceGlobalMonitorHost([]byte(raw), monitorConfigAddresses)
+		updated, err := cephconf.ReplaceGlobalMonitorHost([]byte(raw), monitorConfigAddresses)
 		if err == nil || updated != nil {
 			t.Fatalf("ambiguous/malformed file was rewritten: input length=%d", len(raw))
 		}
 	}
 	for _, addresses := range []string{"", "\n", "[v2:127.0.0.1:3300]\nother = injected", "[v2:127.0.0.1:3300] # injected", "x\x00y"} {
-		if updated, err := replaceGlobalMonitorHost([]byte(monitorConfigOld), addresses); err == nil || updated != nil {
+		if updated, err := cephconf.ReplaceGlobalMonitorHost([]byte(monitorConfigOld), addresses); err == nil || updated != nil {
 			t.Fatal("invalid bootstrap value could change configuration syntax")
 		}
 	}
@@ -313,7 +314,7 @@ func TestRefreshMonitorConfigArchiveReadCloseAndSizeErrorsArePreserved(t *testin
 			case "close":
 				control.closeErr = failed
 			case "size":
-				control.config = []byte(monitorConfigOld + strings.Repeat("#", monitorConfigMaxBytes))
+				control.config = []byte(monitorConfigOld + strings.Repeat("#", cephconf.MaxBytes))
 			}
 			err := cluster.RefreshMonitorConfig(t.Context())
 			if err == nil || (phase != "size" && !errors.Is(err, failed)) || control.writes != 0 || !bytes.Equal(cluster.bootstrap.config, before) {

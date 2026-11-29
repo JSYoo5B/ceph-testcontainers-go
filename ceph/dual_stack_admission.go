@@ -43,10 +43,11 @@ func (c *Container) checkDualStackAddresses(ctx context.Context) error {
 	return nil
 }
 
-// dualStackAddressProblem reports the first daemon whose advertised vector
-// lacks a concrete IPv4 or IPv6 address for one of its protocols or holds an
-// unspecified address. It checks every MON, the active MGR when it is
-// available, and the four vectors of every up OSD.
+// dualStackAddressProblem reports, joined, the problem of every daemon whose
+// advertised vector lacks a concrete IPv4 or IPv6 address for one of its
+// protocols or holds an address no other container can reach. It checks
+// every MON, the active MGR when it is available, and the four vectors of
+// every up OSD.
 func dualStackAddressProblem(addresses DaemonAddresses) error {
 	var problems []error
 	for _, mon := range addresses.Monitors {
@@ -71,7 +72,7 @@ func dualStackAddressProblem(addresses DaemonAddresses) error {
 
 // dualStackVectorProblem checks that vector has, for each protocol it
 // lists, exactly one concrete IPv4 and one concrete IPv6 address, and no
-// unspecified, IPv4-mapped or link-local address.
+// unspecified, IPv4-mapped, link-local, multicast or loopback address.
 func dualStackVectorProblem(daemon string, vector []EntityAddress) error {
 	if len(vector) == 0 {
 		return fmt.Errorf("%s advertises no address", daemon)

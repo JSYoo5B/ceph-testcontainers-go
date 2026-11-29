@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
 // PoolUsageSnapshot is one monitor-reported pool usage observation. StoredBytes
@@ -33,7 +31,7 @@ func poolUsageID(data []byte, name string) (int64, error) {
 		ID   *int64 `json:"pool_id"`
 		Name string `json:"pool_name"`
 	}
-	if err := poolUsageJSON(data, &native); err != nil || native == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native == nil {
 		return 0, errors.New("decode native pool usage identities")
 	}
 	seenIDs, seenNames := map[int64]bool{}, map[string]bool{}
@@ -72,7 +70,7 @@ func decodePoolUsage(data []byte, fsid, name string, id int64) (PoolUsageSnapsho
 			} `json:"stats"`
 		} `json:"pools"`
 	}
-	if err := poolUsageJSON(data, &native); err != nil || native.Pools == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native.Pools == nil {
 		return PoolUsageSnapshot{}, errors.New("decode native pool usage")
 	}
 	seenIDs, seenNames := map[int64]bool{}, map[string]bool{}
@@ -103,14 +101,4 @@ func decodePoolUsage(data []byte, fsid, name string, id int64) (PoolUsageSnapsho
 		return PoolUsageSnapshot{}, fmt.Errorf("pool %q usage statistics are not reported", name)
 	}
 	return result, nil
-}
-
-// Reject duplicate fields, aliases of known fields, nulls of known fields and
-// trailing documents; none may silently change an assertion's native identity
-// or numeric value. Unrelated unknown fields are allowed.
-func poolUsageJSON(data []byte, value any) error {
-	if strictjson.Decode(data, value, strictjson.Options{MaxBytes: 4 << 20, RejectNull: true}) != nil {
-		return errors.New("invalid pool usage JSON")
-	}
-	return nil
 }

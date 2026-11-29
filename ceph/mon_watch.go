@@ -24,26 +24,41 @@ const monitorWatchDefaultInterval = time.Second
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state.
 //
-// MonMapEpoch and ElectionEpoch are the native monmap and election epochs of
-// that read, and Leader is the quorum leader it names. Members are the monmap
-// members, sorted by name, each with the public address vector the monmap
-// advertises in native order; Quorum are the names of the members in quorum,
-// sorted. Membership and quorum participation are separate facts: a stopped
-// MON stays a member and leaves Quorum. Members, Quorum and Leader are
-// compared; an epoch change that leaves them equal produces no event. Each
-// event has its own slices, which the consumer may keep or change. Two events
-// separated by a gap, or simply by the polling interval, do not establish the
-// transitions in between.
+// Status is the quorum status of that read, as Observer.QuorumStatus returns
+// it, so expect.Monitors evaluates an event directly. Membership and quorum
+// participation are separate facts: a stopped MON stays a member and leaves
+// the quorum. The leader, the quorum and the monmap members with their
+// advertised addresses are compared; an epoch change that leaves them equal
+// produces no event. Each event has its own slices, which the consumer may
+// keep or change. Two events separated by a gap, or simply by the polling
+// interval, do not establish the transitions in between.
 type MonitorWatchEvent struct {
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	MonMapEpoch       uint64
-	ElectionEpoch     uint64
-	Leader            string
-	Members           []DaemonAddress
-	Quorum            []string
-	Err               error
+	Status            QuorumStatus
+	// MonMapEpoch is Status.MonMapEpoch.
+	//
+	// Deprecated: Use Status.MonMapEpoch.
+	MonMapEpoch uint64
+	// ElectionEpoch is Status.ElectionEpoch.
+	//
+	// Deprecated: Use Status.ElectionEpoch.
+	ElectionEpoch uint64
+	// Leader is Status.Leader.
+	//
+	// Deprecated: Use Status.Leader.
+	Leader string
+	// Members are the monmap members, sorted by name, each with the public
+	// address vector the monmap advertises in native order.
+	//
+	// Deprecated: Use Status.MonMap.Mons.
+	Members []DaemonAddress
+	// Quorum are the names of the members in quorum, sorted.
+	//
+	// Deprecated: Use Status.QuorumNames.
+	Quorum []string
+	Err    error
 }
 
 // MonitorWatch is a running watch of the MON quorum and monmap membership.
@@ -131,6 +146,7 @@ func (o *Observer) WatchMonitors(ctx context.Context, cfg WatchConfig) (*Monitor
 
 // monitorSample is one successful read of the quorum status.
 type monitorSample struct {
+	status                     QuorumStatus
 	monMapEpoch, electionEpoch uint64
 	leader                     string
 	monmap                     []DaemonAddress
@@ -168,6 +184,7 @@ func startMonitorWatch(ctx context.Context, settings watch.Settings, original or
 			e := MonitorWatchEvent{Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
+				e.Status = cloneQuorumStatus(s.status)
 				e.MonMapEpoch, e.ElectionEpoch, e.Leader = s.monMapEpoch, s.electionEpoch, s.leader
 				e.Members, e.Quorum = cloneDaemonAddresses(s.monmap), slices.Clone(s.quorum)
 			}
@@ -178,6 +195,17 @@ func startMonitorWatch(ctx context.Context, settings watch.Settings, original or
 		return nil, err
 	}
 	return &MonitorWatch{stream: stream}, nil
+}
+
+// cloneQuorumStatus returns status with its own slices.
+func cloneQuorumStatus(status QuorumStatus) QuorumStatus {
+	clone := status
+	clone.QuorumNames = slices.Clone(status.QuorumNames)
+	clone.MonMap.Mons = slices.Clone(status.MonMap.Mons)
+	for i := range clone.MonMap.Mons {
+		clone.MonMap.Mons[i].PublicAddrs.Addrvec = slices.Clone(status.MonMap.Mons[i].PublicAddrs.Addrvec)
+	}
+	return clone
 }
 
 func sameDaemonAddress(a, b DaemonAddress) bool {
@@ -263,6 +291,7 @@ func decodeMonitorQuorumReport(data []byte, status QuorumStatus) (monitorQuorumR
 	}
 	slices.SortFunc(monmap, func(a, b DaemonAddress) int { return strings.Compare(a.Name, b.Name) })
 	return monitorQuorumReport{fsid: status.MonMap.FSID, sample: monitorSample{
+		status:      status,
 		monMapEpoch: *native.MonMap.Epoch, electionEpoch: *native.ElectionEpoch, leader: *native.Leader,
 		monmap: monmap, quorum: quorum,
 	}}, nil

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -58,13 +57,10 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	if !c.settings.monitorVolume {
 		return nil, invalidRequest("MonitorContainer.Replace needs MonitorStorage.WithVolume")
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	t := c.monitorTopology()
 	cur, err := t.currentMonitor(handle)
 	if err != nil {
@@ -85,7 +81,11 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	if err != nil {
 		return nil, err
 	}
-	join := monitorJoin{name: name, config: []byte(strings.ReplaceAll(string(c.bootstrap.rawConfig()), "mon initial members = a\n", "")), key: key, monmap: monmap}
+	config, err := monitorJoinConfig(c.bootstrap.rawConfig())
+	if err != nil {
+		return nil, err
+	}
+	join := monitorJoin{name: name, config: config, key: key, monmap: monmap}
 	image := cur.image
 	if daemon.imageSet {
 		image = daemon.image

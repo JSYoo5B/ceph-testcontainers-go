@@ -1,11 +1,7 @@
 package ceph
 
 import (
-	"context"
 	"fmt"
-	"strings"
-
-	"github.com/testcontainers/testcontainers-go"
 )
 
 // ImageSet selects the roles runtime contract. All explicitly supplies every
@@ -15,7 +11,7 @@ import (
 // MGR is the one role with a default: the image of every manager the cluster
 // starts, the initial active and standby candidates of Run as well as those
 // that AddManager adds later. Left empty it is Essential (with All, the All
-// image), so a set without MGR runs managers as before. All may be combined
+// image), so a set without MGR runs managers from Essential. All may be combined
 // with MGR, which then replaces only the MGR role. The image is a whole MGR
 // container image, not a sidecar, and must ship the ceph-mgr daemon and its
 // modules of the cluster's Ceph release: when MGR is not Essential, each
@@ -36,9 +32,15 @@ type ImageSet struct {
 }
 
 func (s ImageSet) normalized() (ImageSet, error) {
-	for _, image := range []string{s.Essential, s.Client, s.CephFS, s.RBDAux, s.RGW, s.MGR, s.All} {
-		if image != strings.TrimSpace(image) {
-			return s, fmt.Errorf("image references must not contain surrounding whitespace")
+	for _, role := range []struct{ name, image string }{
+		{"essential", s.Essential}, {"client", s.Client}, {"CephFS", s.CephFS}, {"RBD auxiliary", s.RBDAux},
+		{"RGW", s.RGW}, {"MGR", s.MGR}, {"all", s.All},
+	} {
+		if role.image == "" {
+			continue
+		}
+		if err := validateImageReference(role.image); err != nil {
+			return s, fmt.Errorf("%s image: %w", role.name, err)
 		}
 	}
 	if s.All != "" {
@@ -145,11 +147,15 @@ func (o ImageOptions) apply(settings *options) error {
 	if o.rgwSet && settings.rgwOverride != "" {
 		return fmt.Errorf("RGW image selected twice")
 	}
-	if o.cephfsSet && strings.TrimSpace(o.cephfs) == "" {
-		return fmt.Errorf("CephFS image must not be blank")
+	if o.cephfsSet {
+		if err := validateImageField("CephFS image", o.cephfs); err != nil {
+			return err
+		}
 	}
-	if o.rgwSet && strings.TrimSpace(o.rgw) == "" {
-		return fmt.Errorf("RGW image must not be blank")
+	if o.rgwSet {
+		if err := validateImageField("RGW image", o.rgw); err != nil {
+			return err
+		}
 	}
 	var normalized ImageSet
 	if o.imagesSet {
@@ -206,30 +212,4 @@ func configureImages(o *options) error {
 		}
 	}
 	return nil
-}
-
-// ClientContainer returns the owned userspace toolkit executor. It starts
-// lazily for a separate client image; aggregate images reuse the control-plane executor.
-//
-// Run rados, rbd and the Python client bindings there. The first attachment is
-// serialized with MON topology changes and honours cancellation, and the
-// cluster owns the container's partial or successful teardown. RBD and CephFS
-// operations, ObjectWatchers and PGInconsistencies use it, while daemon-local
-// sockets and process observations stay on their daemon.
-//
-//purpose:handoff,native
-func (c *Container) ClientContainer(ctx context.Context) (testcontainers.Container, error) {
-	if c == nil {
-		return nil, fmt.Errorf("ceph cluster is unavailable")
-	}
-
-	// Initial attachment must observe one MON configuration: a concurrent
-	// topology refresh cannot inventory a toolkit that has not been created yet.
-	if images := c.staticFacts().Images; images.Client != "" && images.Client != images.Essential {
-		if err := c.lockTopology(ctx); err != nil {
-			return nil, err
-		}
-		defer c.mu.Unlock()
-	}
-	return c.featureClient().startedContainer(ctx)
 }

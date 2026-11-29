@@ -8,10 +8,10 @@ import (
 // addBlockDeviceOSD is the one production caller of registerBlockDeviceOSD. It
 // adds an OSD whose BlueStore main device is the caller's device-mapper node,
 // in the cluster's default placement and essential image, and waits for it as
-// AddOSD does. It is internal: internal/faulthook reaches it for the
-// block-device fault tests, and no public option or exported name leads to it.
+// AddOSD does. The public fault/blockio.Container.AttachOSD reaches it through
+// internal/faulthook.
 //
-// Lock. It takes the topology lock with lockTopology and keeps it through
+// Lock. It takes the topology lock with lockTopologyStep and keeps it through
 // registerBlockDeviceOSD, startOSD and the up/in wait, exactly as AddOSD does.
 //
 // Lease. The caller owns the file, loop and device-mapper chain behind the
@@ -30,13 +30,10 @@ func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

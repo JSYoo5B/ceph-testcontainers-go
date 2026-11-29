@@ -136,7 +136,7 @@ var osdRegistryMethods = map[string][]string{
 	// as for every other method.
 	"current":          {"r.get", "r.detachedOf", "invalid", "invalid", "invalid", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf"},
 	"ownedState":       {"resolveOwnedOSDState", "registrationOf", "r.get"},
-	"placementDomains": {"make", "r.each", "osd.Placement", "strconv.Itoa", "len"},
+	"placementDomains": {"make", "r.each", "osd.Placement", "crushBucket", "len"},
 }
 
 // osdRegistryFieldWriters pins which methods assign each field.
@@ -171,11 +171,10 @@ func TestOSDRegistryMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 // cluster builder.
 var osdRegistryCallers = map[string]stateCaller{
 	// Run's composition planner: a throwaway Container no one else sees.
-	"prepareInitialComposition": {"init", []string{"count", "each", "placementDomains", "register"}},
-	"UnitCluster":               {"init", []string{"register"}},
-	"UnitReplaceOSDs":           {"hook", []string{"replace"}},
-	"UnitOSDCount":              {"hook", []string{"count"}},
-	"OwnedOSD":                  {"hook", []string{"get"}},
+	"UnitCluster":     {"init", []string{"register"}},
+	"UnitReplaceOSDs": {"hook", []string{"replace"}},
+	"UnitOSDCount":    {"hook", []string{"count"}},
+	"OwnedOSD":        {"hook", []string{"get"}},
 
 	"registerOSD":                      {"holds", []string{"each", "register"}},
 	"registerBlockDeviceOSD":           {"holds", nil},
@@ -293,7 +292,7 @@ func calleeName(call *ast.CallExpr) string {
 // "hook" or "init" row of the table. This is the lock domain written on the
 // type: Container.mu, with no lock of the registry's own.
 func TestOSDRegistryCallersAreAudited(t *testing.T) {
-	callerAudit{label: "the OSD registry", use: osdRegistryUse, own: isOSDRegistryReceiver, callers: osdRegistryCallers, only: map[string][]string{"init": {"prepareInitialComposition", "UnitCluster"}}}.check(t)
+	callerAudit{label: "the OSD registry", use: osdRegistryUse, own: isOSDRegistryReceiver, callers: osdRegistryCallers, only: map[string][]string{"init": {"UnitCluster"}}}.check(t)
 }
 
 // TestOSDRegistryHasNoAddressTakenAndTestHooksExposeNoMap guards the finding

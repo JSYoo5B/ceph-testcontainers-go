@@ -19,7 +19,7 @@ import "context"
 // field outside this type, that the methods call only their pinned
 // collaborators, that every caller takes Container.mu first, that terminate
 // releases the leases after the faults and native commands and before the
-// services, and that the split adds no mutex.
+// services, and that the type adds no mutex.
 type portLeaseState struct {
 	leases []*hostPortLease
 }

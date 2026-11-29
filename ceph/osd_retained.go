@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
-	"github.com/google/uuid"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
@@ -136,25 +137,14 @@ func (s osdStoreIdentity) matches(id int, osdUUID, fsid string) error {
 
 // osdKeyringSecret returns the key of the [osd.id] section of keyring.
 func osdKeyringSecret(keyring string, id int) (string, error) {
-	section, secret := "", ""
-	for _, line := range strings.Split(keyring, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		name, value, ok := strings.Cut(line, "=")
-		if ok && section == fmt.Sprintf("osd.%d", id) && strings.TrimSpace(name) == "key" {
-			if secret != "" {
-				return "", fmt.Errorf("retained osd.%d keyring has more than one key", id)
-			}
-			secret = strings.TrimSpace(value)
-		}
-	}
-	if secret == "" {
+	keys := clusterutil.KeyringKeys([]byte(keyring), fmt.Sprintf("osd.%d", id))
+	switch {
+	case len(keys) > 1:
+		return "", fmt.Errorf("retained osd.%d keyring has more than one key", id)
+	case len(keys) == 0 || keys[0].Value == "":
 		return "", fmt.Errorf("retained osd.%d keyring has no key for osd.%d", id, id)
 	}
-	return secret, nil
+	return keys[0].Value, nil
 }
 
 // fsid reads the FSID that the MONs serve.
@@ -163,48 +153,21 @@ func (om osdMap) fsid(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read cluster FSID: %w", err)
 	}
-	fsid, err := uuid.Parse(strings.TrimSpace(string(data)))
-	if err != nil || fsid == uuid.Nil {
+	fsid, ok := naming.ParseUUID(strings.TrimSpace(string(data)), naming.AnyNonNilUUID)
+	if !ok {
 		return "", fmt.Errorf("cluster FSID %q is not a UUID", strings.TrimSpace(string(data)))
 	}
 	return fsid.String(), nil
-}
-
-// instanceFaultNames are the fault kinds keyed by a container ID, alone or
-// after its network name, by the name a detach refusal gives them.
-var instanceFaultNames = map[faultKind]string{
-	faultNetworkProfile: "network profile", faultNetworkInterruption: "network interruption", faultContainerPause: "container pause",
-	faultCPULimit: "CPU limit",
-}
-
-// refuseInstanceFaults refuses an OSD container that a held network or
-// pause fault still targets: its undo needs the container OSDContainer.Detach removes.
-// The caller holds c.mu.
-func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, containerID string) error {
-	name, found, err := r.openInstanceFault(ctx, containerID)
-	if err != nil {
-		return err
-	}
-	if found {
-		return fmt.Errorf("restore the %s of osd.%d before detaching it", name, id)
-	}
-	return nil
 }
 
 // detachOSD implements OSDContainer.Detach, which documents the behavior. The caller
 // checks the handle under the topology lock.
 func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*DetachedOSD, error) {
 	id := handle.ID
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if !c.settings.osdVolumeStorage || !c.fleet.stores.hasVolume() {
 		return nil, invalidRequest("OSDContainer.Detach retains stores only with OSDStorage.WithVolume")
 	}
@@ -281,16 +244,10 @@ func (f osdFleet) parkDetached(ctx context.Context, osd *OSDContainer, fsid stri
 // reopenOSD implements DetachedOSD.Reopen, which documents the behavior. The caller
 // checks the handle under the topology lock.
 func (c *Container) reopenOSD(ctx context.Context, detached *DetachedOSD, plan osdPlan) (*OSDContainer, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if detached.cluster != c {
 		return nil, invalidRequest("the detached OSD belongs to another cluster")
 	}
@@ -391,7 +348,7 @@ func (f osdFleet) clearStaleOSDSocket(ctx context.Context, detached *DetachedOSD
 		return errors.New("ceph control container is unavailable")
 	}
 	result, err := supervised.Command(ctx, control, "stale admin socket cleanup", f.settings.startupTimeout, adminSocketStdoutLimit, adminSocketStderrLimit,
-		"rm", "-f", adminSocketDir+"/ceph-"+daemon+".asok")
+		"rm", "-f", adminSocketPath(daemon))
 	if err != nil {
 		if marker, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
 			detached.staleCleanups = append(detached.staleCleanups, rotationRun{ctr: control, marker: marker})
@@ -430,7 +387,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 	if !exists {
 		return fmt.Errorf("retained osd.%d is no longer registered", id)
 	}
-	if actual, err := uuid.Parse(state.UUID); err != nil || actual.String() != detached.osdUUID {
+	if actual, ok := naming.ParseUUID(state.UUID, naming.UUIDRule{AnySpelling: true, AdmitNil: true}); !ok || detached.osdUUID != actual.String() {
 		return fmt.Errorf("native osd.%d UUID no longer matches its retained registration", id)
 	}
 	if state.Up {

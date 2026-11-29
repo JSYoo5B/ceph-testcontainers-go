@@ -236,6 +236,7 @@ var authOwnerHeld = map[string]string{
 	"authLedger.changeClient":             "client_key.go: changeClient",
 	"Container.ownedClientRecord":         "client_key.go: ownedClientRecord",
 	"authLedger.currentClientRecord":      "client_key.go: currentClientRecord",
+	"authLedger.settledClientRecord":      "client_key.go: settledClientRecord",
 	"authLedger.replaceClientKey":         "client_key.go: replaceClientKey",
 	"authLedger.revokeClient":             "client_key.go: revokeClient",
 	"authLedger.restoreClient":            "client_key.go: restoreClient",
@@ -260,7 +261,7 @@ var authOwnerHeld = map[string]string{
 	"authCall.keys":                       "daemon_key_rotation.go: authCall",
 	"authCall.settle":                     "daemon_key_rotation.go: authCall",
 	"authCall.removeInput":                "daemon_key_rotation.go: authCall",
-	"serviceHooks.SetClientRevoked":       "service_hooks.go: SetClientRevoked; its callers are in the cephfs package, guarded by TestAuthHookCallersInCephFSHoldTheClusterMutex",
+	"serviceHooks.ClientDeleted":          "service_hooks.go: ClientDeleted; its callers are in the cephfs package, guarded by TestAuthHookCallersInCephFSHoldTheClusterMutex",
 	"serviceHooks.SettleClient":           "service_hooks.go: SettleClient; same callers",
 }
 
@@ -476,7 +477,7 @@ func TestAuthHookCallersInCephFSHoldTheClusterMutex(t *testing.T) {
 						if pkg, ok := f.X.(*ast.Ident); ok && pkg.Name == "servicehook" && lockAt == token.NoPos {
 							lockAt = call.Pos()
 						}
-					case "SettleClient", "SetClientRevoked", "authorizationClientCaps":
+					case "SettleClient", "ClientDeleted", "authorizationClientCaps":
 						calls = append(calls, call.Pos())
 					}
 				case *ast.Ident:

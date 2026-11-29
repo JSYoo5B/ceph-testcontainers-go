@@ -682,3 +682,66 @@ func TestPGPrimaryWaitNamesAReasonWhenReadyNeverMatches(t *testing.T) {
 		})
 	}
 }
+
+// Every refusal after the reservation releases it: the same PG can be
+// overridden again once the cause is gone.
+func TestOverridePGPrimaryRefusalsReleaseTheReservation(t *testing.T) {
+	compatRefusal := func(have string) func(string) (int, string, error, bool) {
+		return func(command string) (int, string, error, bool) {
+			if strings.HasPrefix(command, "osd pg-upmap-primary 7.a") {
+				return 1, "Error EPERM: min_compat_client " + have + " < reef, which is required for pg-upmap-primary.\n", nil, true
+			}
+			return 0, "", nil, false
+		}
+	}
+	for name, branch := range map[string]struct {
+		require   string
+		raise     bool
+		intercept func(string) (int, string, error, bool)
+		// held raises the compatibility level for PG 7.b first, so the
+		// override of 7.a meets a lease.
+		held bool
+	}{
+		"low level without opt-in":    {require: "luminous"},
+		"refused under a held raise":  {require: "luminous", raise: true, held: true, intercept: compatRefusal("luminous")},
+		"refusal names another level": {require: "luminous", raise: true, intercept: compatRefusal("mimic")},
+		"raise refused": {require: "luminous", raise: true, intercept: func(command string) (int, string, error, bool) {
+			if strings.HasPrefix(command, "osd set-require-min-compat-client") {
+				return 1, "Error EINVAL: refused\n", nil, true
+			}
+			return 0, "", nil, false
+		}},
+		"definite refusal": {require: "reef", intercept: func(command string) (int, string, error, bool) {
+			if strings.HasPrefix(command, "osd pg-upmap-primary 7.a") {
+				return 1, "Error EINVAL: refused\n", nil, true
+			}
+			return 0, "", nil, false
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, cli, _, osd1 := newPGPrimaryCLI(branch.require)
+			pool := poolHandle(t, t.Context(), c, "fixture")
+			if branch.held {
+				if _, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.b", OSD: osd1, RaiseMinCompatClient: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cli.mu.Lock()
+			cli.intercept = branch.intercept
+			cli.mu.Unlock()
+			handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd1, RaiseMinCompatClient: branch.raise})
+			if handle != nil || err == nil {
+				t.Fatalf("OverridePGPrimary = %v, %v; want a refusal", handle, err)
+			}
+			if c.faults.holds(faultPGPrimary, "7.a") {
+				t.Fatal("a refused override kept its reservation")
+			}
+			cli.mu.Lock()
+			cli.intercept, cli.require = nil, "reef"
+			cli.mu.Unlock()
+			if handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd1}); handle == nil || err != nil {
+				t.Fatalf("the PG cannot be overridden again: %v, %v", handle, err)
+			}
+		})
+	}
+}

@@ -15,7 +15,8 @@ const (
 	nativeAdmitted nativeAdmission = iota
 	// nativeRefusedClosed: Terminate has closed native admission.
 	nativeRefusedClosed
-	// nativeRefusedFenced: the target instance is fenced for OSD removal.
+	// nativeRefusedFenced: the target instance is fenced for its removal or
+	// replacement.
 	nativeRefusedFenced
 	// nativeRefusedClaim: the claim hook refused the invocation.
 	nativeRefusedClaim
@@ -23,25 +24,27 @@ const (
 
 // nativeState is the native-command state of one cluster: the invocations that
 // run or whose command is not confirmed as stopped, whether Terminate refuses
-// new ones, the OSD instances fenced against new ones, and the cancel function
-// of a client-image startup.//
+// new ones, the daemon instances fenced against new ones, and the cancel
+// function of a client-image startup.
+//
 // mu is a leaf lock: no method here calls
 // out or takes another lock while holding it, and every caller invokes
 // cancellations and stops after the method returned. Terminate therefore
 // calls native.cancelAll before it waits for Container.mu, and
 // featureClientState.mu is held around the short
-// critical sections of the client startup (ceph/images.go), never the other
-// way round.
+// critical sections of the client startup (feature_client_state.go), never
+// the other way round.
 //
 // Every field is read and written only by the methods of this type, which take
 // mu and call nothing else while they hold it. The guards in
-// native_state_test.go enforce that, and that the split adds no mutex.
+// native_state_test.go enforce that, and that the type adds no mutex.
 type nativeState struct {
 	mu          sync.Mutex
 	invocations map[*nativeInvocation]bool
 	closed      bool
-	// fenced permanently refuses commands for an OSD instance once removal
-	// starts; a failed removal retains its fence until cleanup is retried.
+	// fenced permanently refuses commands for a daemon instance once its
+	// removal or replacement starts; a failed step retains its fence until
+	// cleanup is retried.
 	fenced map[string]bool
 	// clientStartupCancel cancels a running client-image startup.
 	clientStartupCancel context.CancelFunc

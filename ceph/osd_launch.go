@@ -1,7 +1,6 @@
 package ceph
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -81,7 +80,7 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 			"CEPH_OSD_STARTUP_BENCHMARK": string(r.benchmark),
 		}),
 		testcontainers.WithFiles(scriptFile("osd"), textFile("/etc/ceph/osd.keyring", []byte(r.osdKeyring), 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", fmt.Sprintf("/var/run/ceph/ceph-osd.%d.asok", r.id)}).WithStartupTimeout(r.timeout)),
+		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", adminSocketPath(fmt.Sprintf("osd.%d", r.id))}).WithStartupTimeout(r.timeout)),
 	}
 	if r.memoryVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.memoryVolume, "/var/lib/ceph/osd", true))
@@ -92,10 +91,9 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 	if r.runVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.runVolume, adminSocketDir, false))
 	}
+	// attachBlockDevice refused a device with MemStore or volume storage,
+	// fields that do not change after the recipe is built.
 	if device := r.blockDevice.Load(); device != nil {
-		if r.memstore || r.memoryVolume != "" || r.dataVolume != "" {
-			return errors.New("a block device cannot be combined with MemStore or OSD volume storage")
-		}
 		opts = append(opts, device.customizer())
 	}
 	if r.clusterNetwork != "" {

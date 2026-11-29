@@ -306,11 +306,11 @@ func TestTerminateReleasesDeviceClaimsByContainerEvidence(t *testing.T) {
 // receiver included, ignoring message construction. None takes a lock or calls
 // into Container.
 var osdDeviceClaimMethods = map[string][]string{
-	"claim": {"creation.Load()", "device.validate()", "osdDeviceLease.MatchString(lease)", "other.device.number()", "device.number()", "device.number()", "s.osds()"},
+	"claim": {"creation.Load()", "device.validate()", "osdDeviceLease.MatchString(lease)", "other.conflict(lease, device)", "device.number()", "s.osds()"},
 	"count": nil,
 	// exclusionOf is the read-only receipt of the chain-release gate
 	// (osd_device_release_gate.go); its caller table is osdChainReleaseCallers.
-	"exclusionOf": {"s.osds()", "other.device.number()", "device.number()"},
+	"exclusionOf": {"s.osds()", "other.conflict(lease, device)"},
 	"osds":        nil,
 	"release":     {"r.creation.CompareAndSwap(false, true)", "delete(s.records, osd)"},
 	"settle":      {"s.osds()", "s.release(id, scanRemoved)"},

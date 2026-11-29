@@ -9,6 +9,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/google/uuid"
 )
 
@@ -434,8 +435,7 @@ func fsidDiffers(want, observed string) (bool, error) {
 // spelling the uuid package parses, except the nil UUID, which no native identity
 // is. Equal identities compare equal whatever their spelling.
 func nativeUUID(s string) (uuid.UUID, bool) {
-	parsed, err := uuid.Parse(s)
-	return parsed, err == nil && parsed != uuid.Nil
+	return naming.ParseUUID(s, naming.AnyNonNilUUID)
 }
 
 func healthRank(value string) (int, bool) {

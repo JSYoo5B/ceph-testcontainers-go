@@ -17,7 +17,7 @@ import (
 // only by tests, before a cluster is used; startOSD, which runs without
 // Container.mu so that Run can start several OSDs at once, only reads runner.
 //
-// Terminate order, unchanged by the move: releaseMemory and releaseVolume run
+// Terminate order: releaseMemory and releaseVolume run
 // after the OSD containers are removed and before the manager, the monitors and
 // the control container; retryMemory and retryVolume run once more after the
 // labeled containers are removed, because one of those can be a storage user
@@ -25,7 +25,7 @@ import (
 // that no field is touched outside this type, that the methods call only
 // their pinned collaborators, that callers hold Container.mu, that a seam has
 // no production writer, that the release stages keep their order, and that the
-// split adds no mutex.
+// type adds no mutex.
 //
 //testdouble:nil-default-hook
 type osdStorageState struct {

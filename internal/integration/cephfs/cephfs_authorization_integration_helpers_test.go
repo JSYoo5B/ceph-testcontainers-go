@@ -185,7 +185,7 @@ finally:
 	}) {
 		t.Fatalf("crashed owned client's mounted session remains after explicit eviction: %+v error=%v", sessions, err)
 	}
-	if err := crashed.Client.Delete(ctx); err != nil {
+	if err := crashed.Client.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -293,7 +293,7 @@ finally:
 		t.Fatalf("native deauthorization metadata remains: %+v error=%v", listing, err)
 	}
 	for _, grant := range []*subvolume.Authorization{writer, reader} {
-		if err := grant.Client.Delete(ctx); err != nil {
+		if err := grant.Client.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

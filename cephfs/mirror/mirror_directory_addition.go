@@ -7,7 +7,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
 // DirectoryAddition retains one explicit addition intent and its original
@@ -95,8 +95,7 @@ func (mirror *Container) beginDirectoryAddition(ctx context.Context, directory s
 	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
 		return nil, err
 	}
-	parsed, err := uuid.Parse(mirror.peer.id)
-	if err != nil || parsed.String() != mirror.peer.id || parsed == uuid.Nil || mirror.ops.peerGeneration == 0 {
+	if !naming.ValidUUID(mirror.peer.id, naming.CanonicalUUID) || mirror.ops.peerGeneration == 0 {
 		return nil, cephFSObserveGuard("CephFS directory addition original identity is unavailable")
 	}
 	if mirror.directories.hasIntent(directory) {

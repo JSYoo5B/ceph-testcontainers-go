@@ -122,7 +122,7 @@ subprocess.run([sys.executable, "-c", sys.argv[1], *sys.argv[2:]], timeout=35, c
 			if err != nil || !bytes.Equal(keyBefore, keyAfter) {
 				t.Fatal("capability change replaced client credentials")
 			}
-			if err := writer.Delete(ctx); err != nil {
+			if err := writer.Remove(ctx); err != nil {
 				t.Fatal(err)
 			}
 			probe(writerClient, writer, "bad-auth", writer.KeyringPath())

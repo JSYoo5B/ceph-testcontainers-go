@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // poolCatalog is the cluster's native pool, CRUSH rule and erasure-code
 // profile view: it runs the pool queries and the checks built on them through
 // the transport. It holds no state and takes no lock; the mutations that use it
-// run under the caller's topology lock as before.
+// run under the caller's topology lock.
 type poolCatalog struct {
 	conn cephConn
 }
@@ -56,13 +58,102 @@ func validateExistingPoolName(name string) error {
 }
 
 func (c *Container) poolPolicyReady() error {
+	return c.policyReady(func() (testcontainers.Container, error) { return c.conn().cliContainer(), nil })
+}
+
+// waitPolicyReady is poolPolicyReady for a wait: selecting the control
+// container honours ctx. The caller holds c.mu.
+func (c *Container) waitPolicyReady(ctx context.Context) error {
+	return c.policyReady(func() (testcontainers.Container, error) { return c.conn().controlContainer(ctx) })
+}
+
+// policyReady is the one readiness rule of pool and policy operations: the
+// cluster is not terminated and control selects a control container.
+func (c *Container) policyReady(control func() (testcontainers.Container, error)) error {
 	if c.closed {
 		return errClusterTerminated
 	}
-	if c.conn().cliContainer() == nil {
+	ctr, err := control()
+	if err != nil {
+		return err
+	}
+	if ctr == nil {
 		return errors.New("ceph control container is unavailable")
 	}
 	return nil
+}
+
+// lockedRead runs read under the topology lock once the pool policy is
+// ready, bounded by the startup timeout, when the cluster has one, as well as
+// ctx.
+func lockedRead[T any](ctx context.Context, c *Container, read func(context.Context) (T, error)) (T, error) {
+	var zero T
+	if err := c.lockTopology(ctx); err != nil {
+		return zero, err
+	}
+	defer c.mu.Unlock()
+	if err := c.poolPolicyReady(); err != nil {
+		return zero, err
+	}
+	if c.settings.startupTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.settings.startupTimeout)
+		defer cancel()
+	}
+	return read(ctx)
+}
+
+// lockedPoll calls attempt every half second, bounded by the startup timeout
+// as well as ctx, each time under the topology lock once waitPolicyReady
+// admits it; the lock is released before the wait. attempt reports done, a
+// retry error that the next attempt may clear, or a fatal error that ends
+// the poll. A policy refusal ends it too unless ctx has ended; the retry
+// errors of the last attempts join the context's error.
+func (c *Container) lockedPoll(ctx context.Context, attempt func(context.Context) (done bool, retry, fatal error)) error {
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	var last error
+	for {
+		if err := c.lockTopology(ctx); err != nil {
+			return errors.Join(err, last)
+		}
+		if err := c.waitPolicyReady(ctx); err != nil {
+			c.mu.Unlock()
+			if ctx.Err() != nil {
+				return errors.Join(ctx.Err(), last, err)
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			c.mu.Unlock()
+			return errors.Join(err, last)
+		}
+		done, retry, fatal := attempt(ctx)
+		c.mu.Unlock()
+		if fatal != nil {
+			return fatal
+		}
+		// An attempt that ended with ctx reports no success, also with a
+		// valid late reply. Its error joins the one of the attempt before,
+		// because a command that the ending context canceled can hide why
+		// the poll failed, and the native cause it kept can explain it.
+		if err := ctx.Err(); err != nil {
+			return errors.Join(err, last, retry)
+		}
+		if done && retry == nil {
+			return nil
+		}
+		if retry != nil {
+			last = retry
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), last)
+		case <-ticker.C:
+		}
+	}
 }
 
 func (pc poolCatalog) states(ctx context.Context) ([]PoolState, error) {

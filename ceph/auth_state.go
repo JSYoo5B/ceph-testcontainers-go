@@ -13,7 +13,7 @@ import (
 // Container.mu itself or is a helper whose doc comment names that contract.
 // The set of those helpers is pinned by the guards in auth_state_test.go, which
 // also check that no field is used outside this type, that the methods call
-// nothing that locks, and that the split adds no mutex.
+// nothing that locks, and that the type adds no mutex.
 //
 // authFence values and clientRevocationState values are handed out as
 // pointers, and the caller changes them in place under the same lock.
