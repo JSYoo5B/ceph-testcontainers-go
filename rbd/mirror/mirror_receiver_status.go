@@ -223,7 +223,7 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 		observation.Releasing()
 		m.mu.Unlock()
 	}()
-	observation.Acquired()
+	observation.Acquired("validate-fixture")
 	ctx, cancel = rbdGateContext(ctx)
 	observation.Stage("capture-receiver-witness")
 	if scope == nil {

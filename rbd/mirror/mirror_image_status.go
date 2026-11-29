@@ -80,7 +80,7 @@ func (m *Container) ImageStatus(ctx context.Context, imageName string) (ImageSta
 		observation.Releasing()
 		m.mu.Unlock()
 	}()
-	observation.Acquired()
+	observation.Acquired("validate-fixture")
 	ctx, cancel = rbdGateContext(ctx)
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.config.Source == nil || m.pair.config.Destination == nil {
 		observationErr = rbdImageGuardError("RBD mirror fixture is unavailable or terminated")

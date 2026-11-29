@@ -40,7 +40,7 @@ func (m *Container) checkWatchOpen(ctx context.Context, operation string) error 
 		observation.Finish(ctx, err)
 		return rbdReceiverQuery(ctx, "admit "+operation, err)
 	}
-	observation.Acquired()
+	observation.Acquired("validate-fixture")
 	closed := m.closed
 	sites := [2]*ceph.Container{m.pair.config.Source, m.pair.config.Destination}
 	observation.Releasing()
