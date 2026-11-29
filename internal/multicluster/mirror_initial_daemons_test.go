@@ -3,6 +3,8 @@ package multicluster
 import (
 	"fmt"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
 func TestInitialMirrorDaemonNameSequence(t *testing.T) {
@@ -25,6 +27,13 @@ func TestInitialMirrorDaemonNameSequence(t *testing.T) {
 		}
 		if name != legacy {
 			t.Fatalf("index %d diverged from the published sequence: %q vs %q", index, name, legacy)
+		}
+		// Both mirror packages name their initial daemons with this
+		// sequence and check AddDaemon names with their own rule.
+		for _, rule := range []naming.MirrorDaemonRule{naming.RBDMirrorDaemons, naming.CephFSMirrorDaemons} {
+			if !naming.ValidMirrorDaemonName(name, rule) {
+				t.Fatalf("initial daemon name %q is refused by the rule %+v", name, rule)
+			}
 		}
 	}
 }

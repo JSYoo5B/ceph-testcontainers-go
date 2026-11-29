@@ -60,7 +60,8 @@ func WithConfig(config Config) Option { return Option{config: config} }
 // SourceSite and DestinationSite default to "source" and "destination".
 //
 // Pool is the same pool name on both clusters, replicated and initialized for
-// RBD on both, without namespace or option syntax. Site names must differ, must
+// RBD on both, without namespace or option syntax: it must not start with -
+// or contain /, a space, a tab, CR or LF. Site names must differ, must
 // not start with -, and are cluster-wide: every fixture that touches a cluster
 // uses the same name for it. Namespace names use letters, digits, _, . and -
 // and must not start with . or -. A negative DaemonCount, and NoInitialDaemons
@@ -531,7 +532,7 @@ func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOpt
 // validateRBDMirrorDaemonName is the daemon name rule of AddDaemon: 1 to 63
 // ASCII letters, digits, underscores or hyphens, not starting with a hyphen.
 func validateRBDMirrorDaemonName(name string) error {
-	if !naming.ValidMirrorDaemonName(name, naming.MirrorDaemonRule{}) {
+	if !naming.ValidMirrorDaemonName(name, naming.RBDMirrorDaemons) {
 		return servicehook.Invalid(errors.New("RBD mirror daemon name must contain 1 to 63 ASCII letters, digits, underscores or hyphens, without a leading hyphen"))
 	}
 	return nil
@@ -960,7 +961,7 @@ func normalizeRBDMirrorConfig(config Config) (Config, error) {
 	if config.Pool == "" {
 		return config, errors.New("RBD pool is required")
 	}
-	if strings.HasPrefix(config.Pool, "-") || strings.ContainsAny(config.Pool, "/ \t\r\n") {
+	if !naming.ValidPoolReference(config.Pool, rbdMirrorPoolRule) {
 		return config, errors.New("RBD pool must be a pool name without namespace or option syntax")
 	}
 	if strings.HasPrefix(config.SourceSite, "-") || strings.HasPrefix(config.DestinationSite, "-") {
@@ -971,6 +972,10 @@ func normalizeRBDMirrorConfig(config Config) (Config, error) {
 	}
 	return config, nil
 }
+
+// rbdMirrorPoolRule is the pool name rule of Config.Pool: a name that the
+// rbd CLI takes as one pool argument.
+var rbdMirrorPoolRule = naming.PoolReferenceRule{CLIArgument: true}
 
 func normalizeRBDMirrorMode(mode Mode) (Mode, error) {
 	if mode == "" {

@@ -155,7 +155,7 @@ func (r *cephFSDaemonRoster) bindProcessObserver(ctx context.Context, daemon *Da
 // validateCephFSMirrorDaemonName is the daemon name rule of AddDaemon: 1 to
 // 63 ASCII letters, digits, dots, underscores or hyphens, in any position.
 func validateCephFSMirrorDaemonName(name string) error {
-	if !naming.ValidMirrorDaemonName(name, naming.MirrorDaemonRule{Dots: true, LeadingHyphen: true}) {
+	if !naming.ValidMirrorDaemonName(name, naming.CephFSMirrorDaemons) {
 		return servicehook.Invalid(errors.New("CephFS mirror daemon name must contain 1 to 63 ASCII letters, digits, dots, underscores or hyphens"))
 	}
 	return nil
