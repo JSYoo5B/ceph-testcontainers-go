@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -57,7 +58,7 @@ func (m *Container) PolicyStatus(ctx context.Context) (Policies, error) {
 	if m == nil {
 		return status, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable"))
 	}
-	if err := multicluster.LockObservation(ctx, &m.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return Policies{}, err
 	}
 	defer m.mu.Unlock()
