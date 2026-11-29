@@ -659,18 +659,20 @@ func decodeRBDBootstrapIdentity(token []byte) (rbdBootstrapIdentity, error) {
 	return rbdBootstrapIdentity{FSID: identity.FSID, ClientName: "client." + identity.ClientID}, nil
 }
 
-func matchingRBDMirrorPeer(info []byte, site, fsid, mirrorUUID string) (rbdMirrorPeer, error) {
-	var pool struct {
-		Peers []rbdMirrorPeer `json:"peers"`
-	}
+// matchingRBDMirrorPeer finds the one peer of the source identity among the
+// peers that rbdNativeRead.policy returned from a strict pool info read.
+func matchingRBDMirrorPeer(peers json.RawMessage, site, fsid, mirrorUUID string) (rbdMirrorPeer, error) {
 	if site == "" || fsid == "" || mirrorUUID == "" {
 		return rbdMirrorPeer{}, errors.New("source site, FSID and mirror UUID are required")
 	}
-	if err := json.Unmarshal(info, &pool); err != nil {
-		return rbdMirrorPeer{}, fmt.Errorf("decode RBD pool info: %w", err)
+	var decoded []rbdMirrorPeer
+	if len(peers) != 0 {
+		if err := json.Unmarshal(peers, &decoded); err != nil {
+			return rbdMirrorPeer{}, fmt.Errorf("decode RBD pool info peers: %w", err)
+		}
 	}
 	var match rbdMirrorPeer
-	for _, peer := range pool.Peers {
+	for _, peer := range decoded {
 		if peer.SiteName != site && peer.SiteName != fsid {
 			continue
 		}
@@ -784,23 +786,17 @@ func (p *rbdMirrorPair) sourceIdentity(ctx context.Context, bootstrap rbdBootstr
 	if bootstrap.FSID != fsid {
 		return "", "", errors.New("source RBD bootstrap token has a conflicting cluster identity")
 	}
-	sourceInfo, err := p.sourceRBD(ctx, "mirror", "pool", "info", p.config.Pool, "--format", "json")
+	// The policy reader refuses a malformed or duplicate-key document and a
+	// non-canonical mirror UUID, and reads the UUID that an rbd without
+	// remote namespaces, as in Ceph 19, does not print.
+	policy, _, err := rbdSetupRead.policy(ctx, p.sourceClient, p.config.Pool, "", p.legacyClient(p.sourceClient))
 	if err != nil {
 		return "", "", fmt.Errorf("read source RBD mirror identity: %w", err)
 	}
-	var sourcePool struct {
-		MirrorUUID string `json:"mirror_uuid"`
+	if policy.MirrorUUID == "" {
+		return "", "", errors.New("read source RBD mirror identity: the source pool has no mirror UUID")
 	}
-	err = json.Unmarshal(sourceInfo, &sourcePool)
-	// An rbd without remote namespaces, as in Ceph 19, does not print the
-	// UUID, whatever release the cluster runs.
-	if err == nil && sourcePool.MirrorUUID == "" && p.legacyClient(p.sourceClient) {
-		sourcePool.MirrorUUID, err = readLegacyRBDMirrorUUID(ctx, p.sourceClient, p.config.Pool, "")
-	}
-	if err != nil || sourcePool.MirrorUUID == "" {
-		return "", "", fmt.Errorf("read source RBD mirror identity: invalid pool info (decode error: %v)", err)
-	}
-	return fsid, sourcePool.MirrorUUID, nil
+	return fsid, policy.MirrorUUID, nil
 }
 
 // reconcileImportedPeer completes the imported peer. Bootstrap import reuses
@@ -809,11 +805,11 @@ func (p *rbdMirrorPair) sourceIdentity(ctx context.Context, bootstrap rbdBootstr
 // have registered this site as tx-only, so the peer is matched by both its
 // site identity and the source mirror UUID and only this link is updated.
 func (p *rbdMirrorPair) reconcileImportedPeer(ctx context.Context, bootstrap rbdBootstrapIdentity, fsid, sourceMirrorUUID string) error {
-	destinationInfo, err := p.destinationRBD(ctx, "mirror", "pool", "info", p.config.Pool, "--format", "json")
+	_, peers, err := rbdSetupRead.policy(ctx, p.destinationClient, p.config.Pool, "", p.legacyClient(p.destinationClient))
 	if err != nil {
 		return fmt.Errorf("read destination RBD mirror peer: %w", err)
 	}
-	peer, err := matchingRBDMirrorPeer(destinationInfo, p.config.SourceSite, fsid, sourceMirrorUUID)
+	peer, err := matchingRBDMirrorPeer(peers, p.config.SourceSite, fsid, sourceMirrorUUID)
 	if err != nil {
 		return fmt.Errorf("identify imported RBD mirror peer: %w", err)
 	}

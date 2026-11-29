@@ -406,7 +406,7 @@ func (c *rbdNamespacePolicyFixture) Exec(ctx context.Context, args []string, opt
 	}
 	var data []byte
 	switch {
-	case c.fsid != "" && slices.Equal(args, []string{"ceph", "--connect-timeout", "5", "fsid"}):
+	case c.fsid != "" && (slices.Equal(args, []string{"ceph", "--connect-timeout", "5", "fsid"}) || slices.Equal(args, []string{"ceph", "fsid"})):
 		data = []byte(c.fsid)
 	case slices.Equal(args, []string{"rbd", "help", "mirror", "pool", "enable"}):
 		data = []byte("usage: rbd mirror pool enable [--pool <pool>] [--namespace <namespace>] \n  [--site-name <site-name>] \n")
