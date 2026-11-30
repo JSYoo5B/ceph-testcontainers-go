@@ -184,14 +184,7 @@ func (b *zoneBoundary) addRouter(ctx context.Context, zone string) error {
 		WithIdleEntrypoint(),
 		testcontainers.WithLabels(b.labels()),
 		testcontainers.WithLabels(map[string]string{zoneLabel: zone}),
-		testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
-			host.CapDrop = []string{"ALL"}
-			host.Sysctls = map[string]string{
-				"net.ipv4.ip_forward":                  "1",
-				"net.ipv4.conf.all.send_redirects":     "0",
-				"net.ipv4.conf.default.send_redirects": "0",
-			}
-		}))
+		zoneRouterConfinement())
 	if ctr == nil {
 		return fmt.Errorf("start the router of zone %s: %w", zone, err)
 	}
@@ -234,6 +227,42 @@ func (b *zoneBoundary) addRouter(ctx context.Context, zone string) error {
 		return fmt.Errorf("the router of zone %s has forwarding sysctls %v = %v, want 1 and then 0", zone, checks, got)
 	}
 	return nil
+}
+
+// zoneRouterConfinement runs a router with no capability and the namespaced
+// sysctls of forwarding without redirects. An engine or runtime that refuses
+// these sysctls fails the router's start. ceph/preflight starts its router
+// probe with it.
+func zoneRouterConfinement() testcontainers.CustomizeRequestOption {
+	return testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
+		host.CapDrop = []string{"ALL"}
+		host.Sysctls = map[string]string{
+			"net.ipv4.ip_forward":                  "1",
+			"net.ipv4.conf.all.send_redirects":     "0",
+			"net.ipv4.conf.default.send_redirects": "0",
+		}
+	})
+}
+
+// zoneAgentConfinement runs a route agent as root in networkMode, with
+// NET_ADMIN as its only capability. ceph/preflight starts its agent probe
+// with it.
+func zoneAgentConfinement(networkMode container.NetworkMode) testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		for _, option := range []testcontainers.CustomizeRequestOption{
+			testcontainers.WithConfigModifier(func(config *container.Config) { config.User = "0:0" }),
+			testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
+				host.NetworkMode = networkMode
+				host.CapDrop = []string{"ALL"}
+				host.CapAdd = []string{"NET_ADMIN"}
+			}),
+		} {
+			if err := option(req); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // inspectEndpoint returns a container's IPv4 address on each plane it is
@@ -349,12 +378,7 @@ func (b *zoneBoundary) enroll(ctx context.Context, ctr testcontainers.Container)
 		agent, err := runContainer(ctx, b.settings.helperImage,
 			WithIdleEntrypoint(),
 			testcontainers.WithLabels(b.labels()),
-			testcontainers.WithConfigModifier(func(config *container.Config) { config.User = "0:0" }),
-			testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
-				host.NetworkMode = container.NetworkMode("container:" + id)
-				host.CapDrop = []string{"ALL"}
-				host.CapAdd = []string{"NET_ADMIN"}
-			}))
+			zoneAgentConfinement(container.NetworkMode("container:"+id)))
 		if agent != nil {
 			member.agent = agent
 		}

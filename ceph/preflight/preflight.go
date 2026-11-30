@@ -18,7 +18,9 @@ const SchemaVersion = 1
 const operationTimeout = 2 * time.Minute
 
 // Capability names one fixture capability that Observe checks the
-// prerequisites of.
+// prerequisites of. A capability answers one question a test has, such as
+// "can I apply a network profile with a Rate on this engine?": its verdict
+// covers every check that operation needs, the shared ones included.
 type Capability string
 
 const (
@@ -32,7 +34,54 @@ const (
 	// CapabilityBlockIOEIO is a blockio.Profile with EIO: the prerequisites of
 	// blockio.Run and of applying the device-mapper error target.
 	CapabilityBlockIOEIO Capability = "blockio.eio"
+	// CapabilityNetworkNetem is any fault.NetworkProfile, as
+	// fault.ApplyNetworkProfile, ApplyLinkProfile and ApplyZoneProfile apply
+	// it: NET_ADMIN and a netem qdisc, which a Delay, Jitter or Loss needs.
+	CapabilityNetworkNetem Capability = "network.netem"
+	// CapabilityNetworkRate is a fault.NetworkProfile with a Rate: netem's
+	// rate and queue limit in addition to CapabilityNetworkNetem.
+	CapabilityNetworkRate Capability = "network.rate"
+	// CapabilityNetworkPacketFaults is a fault.NetworkProfile with Reorder,
+	// Duplicate or Corrupt: those netem packet faults in addition to
+	// CapabilityNetworkNetem.
+	CapabilityNetworkPacketFaults Capability = "network.packet-faults"
+	// CapabilityNetworkPeers is a fault.NetworkProfile with a Peer or Peers:
+	// the prio qdisc and the u32 classifier in addition to
+	// CapabilityNetworkNetem.
+	CapabilityNetworkPeers Capability = "network.peers"
+	// CapabilityZoneBoundary is ceph.WithZoneConfig: the zone routers, which
+	// run with namespaced forwarding sysctls, and the route agents, which run
+	// ip with NET_ADMIN.
+	CapabilityZoneBoundary Capability = "zone.boundary"
+	// CapabilityCPULimit is fault.ApplyCPULimit: cgroup v2, CFS bandwidth
+	// control and a cgroup namespace of the container's own with the cpu
+	// controller.
+	CapabilityCPULimit Capability = "cpu.limit"
+	// CapabilityHostNetwork is ceph.WithHostNetwork: an address
+	// on the Docker host that a host-network container binds and that this
+	// process reaches.
+	CapabilityHostNetwork Capability = "host-network"
+	// CapabilityPacketCapture is capture.Start: a helper that opens a capture
+	// with NET_RAW as the image's non-root user.
+	CapabilityPacketCapture Capability = "capture"
+	// CapabilityIPv6 is ceph.AddressIPv6 and ceph.AddressDualStack: a
+	// dual-stack bridge whose containers get a global IPv6 address.
+	// ceph.AddressIPv4MappedIPv6 keeps an IPv4 bridge and does not need it.
+	CapabilityIPv6 Capability = "ipv6"
+	// CapabilityImmutableObjectCache is rbd.StartImmutableObjectCache with its
+	// default paths: an atomic RENAME_NOREPLACE on the container filesystem
+	// at the cache path and at the socket directory.
+	CapabilityImmutableObjectCache Capability = "immutable-object-cache"
 )
+
+// capabilities are the capabilities of a Request other than
+// CapabilityEngine, in report order.
+var capabilities = []Capability{
+	CapabilityBlockIODelay, CapabilityBlockIOEIO,
+	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
+	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork, CapabilityPacketCapture,
+	CapabilityIPv6, CapabilityImmutableObjectCache,
+}
 
 // Level selects how far Observe looks.
 type Level string
@@ -42,22 +91,81 @@ const (
 	// pulls no image and changes nothing; the checks that need a helper
 	// container are StateNotRun. The zero Level is LevelInspect.
 	LevelInspect Level = "inspect"
-	// LevelHelper also starts one owned temporary container from
-	// Request.HelperImage, pulling it when the engine lacks it, with the
-	// privileges and device access of the operation it checks, runs a
-	// read-only probe in it and removes it.
+	// LevelHelper also starts owned temporary containers, and for
+	// CapabilityIPv6 a bridge, from the images of Request.Images, pulling
+	// them when the engine lacks them, with the configuration of the
+	// operation each checks, runs a probe in them and removes them.
 	LevelHelper Level = "helper"
 )
 
+// Images are the images that a LevelHelper call runs. Each field is the
+// image that the checked operation itself takes, and is used as given. A
+// LevelHelper call needs the field of every requested capability that has
+// one, and Observe refuses a field that no requested capability uses or
+// that a LevelInspect call passes.
+type Images struct {
+	// BlockIO is the image of blockio.Run, such as blockio.HelperImage, for
+	// CapabilityBlockIODelay and CapabilityBlockIOEIO.
+	BlockIO string
+	// Netem is fault.NetworkProfile.HelperImage, such as
+	// fault.NetemHelperImage, for the network capabilities.
+	Netem string
+	// Zone is the image of ceph.ZoneConfig.WithHelperImage, for
+	// CapabilityZoneBoundary. fault.NetemHelperImage qualifies.
+	Zone string
+	// Capture is capture.Request.HelperImage, an image that meets contract 1
+	// of the packet-capture extension, for CapabilityPacketCapture.
+	Capture string
+	// Ceph is the Ceph image of the fixture, such as ceph.DefaultImage or a
+	// role image that carries python3, for CapabilityCPULimit,
+	// CapabilityHostNetwork, CapabilityIPv6 and
+	// CapabilityImmutableObjectCache, whose operations run in a Ceph
+	// container.
+	Ceph string
+}
+
+// imageFields are the fields of Images, in order.
+var imageFields = []string{"BlockIO", "Netem", "Zone", "Capture", "Ceph"}
+
+// imageField names the field of Images that capability runs, or "" for a
+// capability without a helper image.
+func imageField(capability Capability) string {
+	switch capability {
+	case CapabilityBlockIODelay, CapabilityBlockIOEIO:
+		return "BlockIO"
+	case CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers:
+		return "Netem"
+	case CapabilityZoneBoundary:
+		return "Zone"
+	case CapabilityPacketCapture:
+		return "Capture"
+	case CapabilityCPULimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
+		return "Ceph"
+	}
+	return ""
+}
+
+// field returns the field of images named name.
+func (images Images) field(name string) string {
+	return map[string]string{"BlockIO": images.BlockIO, "Netem": images.Netem, "Zone": images.Zone,
+		"Capture": images.Capture, "Ceph": images.Ceph}[name]
+}
+
+// DefaultHostAddress is the Request.HostAddress that an empty one means, the
+// default of ceph.NetworkConfig.WithHostAddress.
+const DefaultHostAddress = "127.0.0.1"
+
 // Request selects what Observe checks. Capabilities lists the capabilities
-// to check, each at most once; CapabilityEngine is always checked.
-// HelperImage is the image a LevelHelper call runs, such as
-// blockio.HelperImage; it is used as given, and is required at LevelHelper
-// with a block I/O capability and refused otherwise.
+// to check, each at most once; CapabilityEngine is always checked. Images
+// are the images of a LevelHelper call. HostAddress is the address of
+// ceph.NetworkConfig.WithHostAddress that CapabilityHostNetwork checks,
+// validated by the same rule; empty means DefaultHostAddress, and it is
+// refused without CapabilityHostNetwork. The report never holds it.
 type Request struct {
 	Capabilities []Capability
 	Level        Level
-	HelperImage  string
+	Images       Images
+	HostAddress  string
 }
 
 // State is the conclusion of one check or one capability.
@@ -86,16 +194,18 @@ const (
 	// KindEnvironment is a missing engine, kernel or privilege prerequisite,
 	// which an operation reports as ceph.ErrEnvironmentUnavailable.
 	KindEnvironment Kind = "environment"
-	// KindImage is a missing prerequisite of the helper image, which an
-	// operation reports as ceph.ErrImageCapability.
+	// KindImage is a missing prerequisite of the block I/O helper image,
+	// which an operation reports as ceph.ErrImageCapability. The other
+	// capabilities judge the engine only: an image that cannot run their
+	// probe leaves their checks StateUnknown.
 	KindImage Kind = "image"
 )
 
 // CheckKey names one check. A key is stable across releases of the same
-// SchemaVersion. The engine check belongs to every capability; the other
-// checks belong to the block I/O capabilities, the delay target to
-// CapabilityBlockIODelay only and the error target to CapabilityBlockIOEIO
-// only.
+// SchemaVersion. The engine check belongs to every capability, the engine
+// operating system to every capability but CapabilityEngine and
+// CapabilityCPULimit, and each other check to the capabilities that its
+// constant names.
 type CheckKey string
 
 // The checks of a report, in report order.
@@ -103,12 +213,13 @@ const (
 	// CheckKeyEngineInfo is the selection of the engine and the read of its
 	// information.
 	CheckKeyEngineInfo CheckKey = "engine.info"
-	// CheckKeyBlockIOEngineOS is a Linux engine.
-	CheckKeyBlockIOEngineOS CheckKey = "blockio.engine-os"
-	// CheckKeyBlockIOHelperStart is the start of the helper with the
-	// keeper's privileged configuration.
+	// CheckKeyEngineOS is a Linux engine.
+	CheckKeyEngineOS CheckKey = "engine.os"
+
+	// CheckKeyBlockIOHelperStart is the start of the block I/O helper with
+	// the keeper's privileged configuration.
 	CheckKeyBlockIOHelperStart CheckKey = "blockio.helper-start"
-	// CheckKeyBlockIOImageTools is the tools of the helper image.
+	// CheckKeyBlockIOImageTools is the tools of the block I/O helper image.
 	CheckKeyBlockIOImageTools CheckKey = "blockio.image-tools"
 	// CheckKeyBlockIODrivers is the device-mapper and loop drivers of the
 	// engine kernel.
@@ -120,11 +231,76 @@ const (
 	// target.
 	CheckKeyBlockIOTargetLinear CheckKey = "blockio.target.linear"
 	// CheckKeyBlockIOTargetDelay is the registered device-mapper delay
-	// target.
+	// target, of CapabilityBlockIODelay only.
 	CheckKeyBlockIOTargetDelay CheckKey = "blockio.target.delay"
 	// CheckKeyBlockIOTargetError is the registered device-mapper error
-	// target.
+	// target, of CapabilityBlockIOEIO only.
 	CheckKeyBlockIOTargetError CheckKey = "blockio.target.error"
+
+	// CheckKeyNetworkHelperStart is the start of the netem helper in a
+	// network namespace of its own with NET_ADMIN as its only capability, of
+	// every network capability.
+	CheckKeyNetworkHelperStart CheckKey = "network.helper-start"
+	// CheckKeyNetworkNetAdmin is NET_ADMIN in the helper, of every network
+	// capability.
+	CheckKeyNetworkNetAdmin CheckKey = "network.net-admin"
+	// CheckKeyNetworkNetem is a netem qdisc that tc adds, shows and removes
+	// on the helper's loopback, of every network capability.
+	CheckKeyNetworkNetem CheckKey = "network.netem"
+	// CheckKeyNetworkRate is netem's rate and limit, of
+	// CapabilityNetworkRate.
+	CheckKeyNetworkRate CheckKey = "network.rate"
+	// CheckKeyNetworkPacketFaults is netem's reorder, duplicate and corrupt
+	// with their correlations, of CapabilityNetworkPacketFaults.
+	CheckKeyNetworkPacketFaults CheckKey = "network.packet-faults"
+	// CheckKeyNetworkPeers is the prio qdisc and a u32 filter, of
+	// CapabilityNetworkPeers.
+	CheckKeyNetworkPeers CheckKey = "network.peers"
+
+	// CheckKeyZoneRouterStart is the start of a router-shaped helper with
+	// the zone router's sysctls and no capability.
+	CheckKeyZoneRouterStart CheckKey = "zone.router-start"
+	// CheckKeyZoneRouteAgent is a route agent with NET_ADMIN only that runs
+	// ip and changes a route in the router's namespace.
+	CheckKeyZoneRouteAgent CheckKey = "zone.route-agent"
+
+	// CheckKeyCPUCgroupV2 is the engine's cgroup v2.
+	CheckKeyCPUCgroupV2 CheckKey = "cpu.cgroup-v2"
+	// CheckKeyCPUCFSQuota is the engine's CFS bandwidth control.
+	CheckKeyCPUCFSQuota CheckKey = "cpu.cfs-quota"
+	// CheckKeyCPUController is a CPU-limited container's own cgroup v2
+	// namespace with the cpu controller, its cpu.max and cpu.stat.
+	CheckKeyCPUController CheckKey = "cpu.controller"
+
+	// CheckKeyHostNetworkAddress is a host-network container's bind of the
+	// host address on the Docker host.
+	CheckKeyHostNetworkAddress CheckKey = "host-network.address"
+	// CheckKeyHostNetworkReach is this process's connection to that
+	// listener.
+	CheckKeyHostNetworkReach CheckKey = "host-network.reach"
+
+	// CheckKeyCaptureHelperStart is the start of the capture helper in a
+	// network namespace of its own, as the image's user with NET_RAW only.
+	CheckKeyCaptureHelperStart CheckKey = "capture.helper-start"
+	// CheckKeyCaptureNetRaw is a capture that tcpdump opens on the helper's
+	// loopback with NET_RAW.
+	CheckKeyCaptureNetRaw CheckKey = "capture.net-raw"
+
+	// CheckKeyIPv6Bridge is the creation of a dual-stack bridge.
+	CheckKeyIPv6Bridge CheckKey = "ipv6.bridge"
+	// CheckKeyIPv6Address is a global IPv6 address of a container on that
+	// bridge, by the rule of the MON bootstrap.
+	CheckKeyIPv6Address CheckKey = "ipv6.address"
+
+	// CheckKeyImmutableObjectCacheHelperStart is the start of the helper
+	// that probes the container filesystem.
+	CheckKeyImmutableObjectCacheHelperStart CheckKey = "immutable-object-cache.helper-start"
+	// CheckKeyImmutableObjectCacheCachePath is RENAME_NOREPLACE at the
+	// default cache path.
+	CheckKeyImmutableObjectCacheCachePath CheckKey = "immutable-object-cache.cache-path"
+	// CheckKeyImmutableObjectCacheSocketDirectory is RENAME_NOREPLACE in the
+	// directory of the default socket.
+	CheckKeyImmutableObjectCacheSocketDirectory CheckKey = "immutable-object-cache.socket-directory"
 )
 
 // Source names the observation that concluded a check.
@@ -133,9 +309,10 @@ type Source string
 const (
 	// SourceEngineInfo is the engine's information.
 	SourceEngineInfo Source = "engine-info"
-	// SourceHelperStart is the start of the helper container.
+	// SourceHelperStart is the start of a helper container or bridge.
 	SourceHelperStart Source = "helper-start"
-	// SourceHelperProbe is the probe run in the helper container.
+	// SourceHelperProbe is a probe run in a helper container, or from this
+	// process to a helper.
 	SourceHelperProbe Source = "helper-probe"
 )
 
@@ -164,7 +341,8 @@ type Platform struct {
 // Desktop is set once the engine information was read: true when the engine
 // reports Docker Desktop, false otherwise. Backend is wsl2 when the kernel
 // reports a WSL 2 kernel. Rootless and UserNamespaces come from the engine's
-// security options.
+// security options. CPUCFSQuota is whether the engine reports CFS bandwidth
+// control, and StorageDriver the name of its storage driver.
 type EngineFacts struct {
 	Transport       string `json:"transport,omitempty"`
 	ServerVersion   string `json:"server_version,omitempty"`
@@ -173,18 +351,25 @@ type EngineFacts struct {
 	KernelVersion   string `json:"kernel_version,omitempty"`
 	OperatingSystem string `json:"operating_system,omitempty"`
 	CgroupVersion   string `json:"cgroup_version,omitempty"`
+	CPUCFSQuota     *bool  `json:"cpu_cfs_quota,omitempty"`
+	StorageDriver   string `json:"storage_driver,omitempty"`
 	Desktop         *bool  `json:"desktop,omitempty"`
 	Backend         string `json:"backend,omitempty"`
 	Rootless        *bool  `json:"rootless,omitempty"`
 	UserNamespaces  *bool  `json:"user_namespaces,omitempty"`
 }
 
-// HelperRun records the helper container of a LevelHelper call.
-// ContainerID is set once the engine created it. Released means that its
-// removal was confirmed; Cleanup is a fixed reason when it was not.
+// HelperRun records one temporary resource of a LevelHelper call: a
+// container, identified by ContainerID once the engine created it, or the
+// bridge of CapabilityIPv6, identified by NetworkID. Name is the fixed name
+// of the resource, such as blockio.helper or ipv6.bridge. Started means
+// that it started, or for a bridge that it was created. Released means that
+// its removal was confirmed; Cleanup is a fixed reason when it was not.
 type HelperRun struct {
+	Name        string `json:"name"`
 	Started     bool   `json:"started"`
 	ContainerID string `json:"container_id,omitempty"`
+	NetworkID   string `json:"network_id,omitempty"`
 	Released    bool   `json:"released"`
 	Cleanup     string `json:"cleanup,omitempty"`
 }
@@ -192,8 +377,10 @@ type HelperRun struct {
 // Report is one JSON-serializable snapshot of an Observe call. Process is the
 // platform of the calling Go process, which can differ from the engine's.
 // Checks hold every check of the requested capabilities, in a stable order.
-// A Report holds no endpoint, host name, path, credential, environment or
-// raw engine response, so it can be shared as it is.
+// Helpers hold the temporary resources of a LevelHelper call in the order
+// they were created. A Report holds no endpoint, host name, address, port,
+// path, credential, environment or raw engine or probe output, so it can be
+// shared as it is.
 type Report struct {
 	SchemaVersion int          `json:"schema_version"`
 	Level         Level        `json:"level"`
@@ -201,7 +388,7 @@ type Report struct {
 	Process       Platform     `json:"process"`
 	Engine        EngineFacts  `json:"engine"`
 	Checks        []Check      `json:"checks"`
-	Helper        *HelperRun   `json:"helper,omitempty"`
+	Helpers       []HelperRun  `json:"helpers,omitempty"`
 }
 
 // Verdict is the conclusion for capability: StateUnavailable when a check it
@@ -252,12 +439,14 @@ func failure(kind error, format string, args ...any) error {
 // engine that testcontainers selects for this process, the one a fixture
 // started next would use, before any fixture starts. It returns a report,
 // also a partial one, with an error when an observation could not be made
-// or the helper could not be removed. Every StateUnknown check that a failed
+// or a helper could not be removed. Every StateUnknown check that a failed
 // observation left comes with such an error; a StateUnavailable or
-// StateNotRun check does not. A cancelled or expired ctx is kept in the error, which holds no
-// engine detail. Observe gives its work a two-minute deadline; an earlier
-// caller deadline takes precedence. Each call observes again: the effective
-// environment can change between calls.
+// StateNotRun check does not, nor does the CheckKeyHostNetworkReach that a
+// LevelInspect call leaves StateUnknown by design. A cancelled or expired
+// ctx is kept in the error, which holds no engine detail. Observe gives its
+// work a two-minute deadline; an earlier caller deadline takes precedence.
+// Each call observes again: the effective environment can change between
+// calls.
 //
 // The caller decides from Report.Verdict whether to fail, skip or go on, and
 // owns logging, files and uploads of the report.
@@ -267,20 +456,32 @@ func Observe(ctx context.Context, request Request) (*Report, error) {
 	return checker{}.check(ctx, request)
 }
 
-// checker holds the substitutes of Observe's engine and helper.
+// checker holds the substitutes of Observe's engine and helpers.
 type checker struct {
 	// engine replaces the engine client in tests; nil uses testcontainers.
 	//
 	//testdouble:nil-default-hook
 	engine func(context.Context) (engineClient, error)
-	// helper replaces the helper container in tests; nil uses testcontainers.
+	// helper replaces the block I/O helper container in tests; nil uses
+	// testcontainers.
 	//
 	//testdouble:nil-default-hook
 	helper func(engineClient) helperRunner
+	// probes replaces the containers and bridges of the other helper level
+	// checks in tests; nil uses testcontainers.
+	//
+	//testdouble:nil-default-hook
+	probes func() prober
+	// run replaces the checks of Run that ceph registers in tests; nil uses
+	// ceph's.
+	//
+	//testdouble:nil-default-hook
+	run func() runChecks
 }
 
 func (c checker) check(ctx context.Context, request Request) (*Report, error) {
-	if err := validate(&request); err != nil {
+	hooks := c.runChecks()
+	if err := validate(&request, hooks); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
@@ -291,8 +492,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 		Capabilities:  append([]Capability{CapabilityEngine}, request.Capabilities...),
 		Process:       Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH},
 	}
-	blockIO := blockIOCapabilities(request.Capabilities)
-	report.Checks = plan(blockIO)
+	report.Checks = plan(request.Capabilities)
 	var errs []error
 	engine, info, err := c.inspect(ctx, report)
 	if engine != nil {
@@ -301,19 +501,17 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if err != nil {
 		errs = append(errs, err)
 	}
-	if info && len(blockIO) > 0 {
-		if err := engineOS(report); err != nil {
-			errs = append(errs, err)
-		}
-		if request.Level == LevelHelper && report.state(CheckKeyBlockIOEngineOS) == StateObserved {
-			errs = append(errs, c.runHelper(ctx, engine, request.HelperImage, report)...)
+	if info {
+		errs = append(errs, inspectLevel(report, request)...)
+		if request.Level == LevelHelper {
+			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report)...)
 		}
 	}
 	notRun(report)
 	return report, errors.Join(errs...)
 }
 
-func validate(request *Request) error {
+func validate(request *Request, hooks runChecks) error {
 	if request.Level == "" {
 		request.Level = LevelInspect
 	}
@@ -321,27 +519,55 @@ func validate(request *Request) error {
 		return failure(ceph.ErrInvalidRequest, "unknown level %q", request.Level)
 	}
 	seen := map[Capability]bool{}
-	var capabilities []Capability
+	var requested []Capability
 	for _, capability := range request.Capabilities {
 		if capability == CapabilityEngine {
 			continue
 		}
-		if capability != CapabilityBlockIODelay && capability != CapabilityBlockIOEIO {
+		if !slices.Contains(capabilities, capability) {
 			return failure(ceph.ErrInvalidRequest, "unknown capability %q", capability)
 		}
 		if seen[capability] {
 			return failure(ceph.ErrInvalidRequest, "capability %q is requested twice", capability)
 		}
 		seen[capability] = true
-		capabilities = append(capabilities, capability)
+		requested = append(requested, capability)
 	}
-	request.Capabilities = capabilities
-	needsImage := request.Level == LevelHelper && len(blockIOCapabilities(request.Capabilities)) > 0
-	switch {
-	case needsImage && request.HelperImage == "":
-		return failure(ceph.ErrInvalidRequest, "a helper level block I/O call needs a helper image")
-	case !needsImage && request.HelperImage != "":
-		return failure(ceph.ErrInvalidRequest, "a helper image is used only by a helper level block I/O call")
+	request.Capabilities = requested
+	if err := validateImages(*request); err != nil {
+		return err
+	}
+	if !seen[CapabilityHostNetwork] {
+		if request.HostAddress != "" {
+			return failure(ceph.ErrInvalidRequest, "a host address is used only by %s", CapabilityHostNetwork)
+		}
+		return nil
+	}
+	if request.HostAddress == "" {
+		request.HostAddress = DefaultHostAddress
+	}
+	address, err := hooks.HostAddress(request.HostAddress)
+	if err != nil {
+		return failure(ceph.ErrInvalidRequest, "%w", err)
+	}
+	request.HostAddress = address
+	return nil
+}
+
+// validateImages requires, at LevelHelper, the image of every requested
+// capability that has one, and refuses an image that no requested
+// capability uses at the request's level.
+func validateImages(request Request) error {
+	for _, name := range imageFields {
+		used := request.Level == LevelHelper && slices.ContainsFunc(request.Capabilities, func(capability Capability) bool {
+			return imageField(capability) == name
+		})
+		switch value := request.Images.field(name); {
+		case used && value == "":
+			return failure(ceph.ErrInvalidRequest, "a helper level call of these capabilities needs Images.%s", name)
+		case !used && value != "":
+			return failure(ceph.ErrInvalidRequest, "Images.%s is used only by a helper level call of a capability that runs it", name)
+		}
 	}
 	return nil
 }
@@ -361,6 +587,9 @@ func (r *Report) state(key CheckKey) State {
 	return check.State
 }
 
+// inspectKeys are the checks that LevelInspect observes.
+var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyHostNetworkReach}
+
 // notRun gives every check that no observation reached its reason.
 func notRun(r *Report) {
 	for i := range r.Checks {
@@ -370,7 +599,7 @@ func notRun(r *Report) {
 		}
 		check.State = StateNotRun
 		switch {
-		case r.Level == LevelInspect && check.Key != CheckKeyEngineInfo && check.Key != CheckKeyBlockIOEngineOS:
+		case r.Level == LevelInspect && !slices.Contains(inspectKeys, check.Key):
 			check.Reason = "needs a helper level check"
 		default:
 			check.Reason = "a gate it depends on was not observed"

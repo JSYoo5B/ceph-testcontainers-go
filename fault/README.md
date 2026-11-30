@@ -93,13 +93,17 @@ if err != nil {
   (`fault.NetemHelperImage` is the published one) and an engine that grants it
   `NET_ADMIN`. The preflight refuses an unsuitable image, a missing capability
   or a kernel without the needed netem options before the target changes.
+  [`ceph/preflight`](../ceph/preflight/README.md) runs the same preflight
+  before the cluster starts.
 - Host networking: `InterruptNetwork` and network profiles refuse host-network
   clusters; `Pause` and `ApplyCPULimit` work there.
 - CPU limits need cgroup v2 with the cpu controller enabled for the target and
   a cgroup namespace of its own (Docker's default), and `cat` in its image:
   the evidence is the kernel's `cpu.max` and `cpu.stat`, read inside the
   target. Engines without that, such as cgroup v1 hosts or rootless engines
-  without CPU delegation, are refused before anything changes. `Restore` puts
+  without CPU delegation, are refused before anything changes;
+  [`ceph/preflight`](../ceph/preflight/README.md) observes the same before the
+  cluster starts. `Restore` puts
   back the baseline in its own encoding; an unset quota comes back as Docker's
   unlimited value -1. See
   [Limiting a container's CPU](../docs/guides/fault-injection.md#limiting-a-containers-cpu).

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
 	"github.com/containerd/errdefs"
@@ -53,11 +54,11 @@ var (
 	// capture contract: a missing sh, sleep, tcpdump or python3, a tcpdump
 	// that does not run or compile a filter, or a helper that runs as root.
 	// It belongs to ceph.ErrImageCapability.
-	ErrImageUnsupported error = nshelper.Category("the capture helper image does not meet the capture contract", ceph.ErrImageCapability)
+	ErrImageUnsupported error = captureprobe.ErrImageUnsupported
 	// ErrPermissionDenied reports an engine that did not let the helper's
 	// tcpdump run or open its device with NET_RAW. It belongs to
 	// ceph.ErrEnvironmentUnavailable.
-	ErrPermissionDenied error = nshelper.Category("the capture helper was not permitted to capture packets", ceph.ErrEnvironmentUnavailable)
+	ErrPermissionDenied error = captureprobe.ErrPermissionDenied
 	// ErrFailed reports a capture that did not start, end or deliver as the
 	// contract says: tcpdump exited before readiness or with a nonzero
 	// status, did not end within the stop grace, the target's network
@@ -510,11 +511,11 @@ func (s *Session) preflight(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := report.check(s.request, s.target.MAC); err != nil {
+	if err := report.Check(s.request.Interface, s.request.Network, s.target.MAC); err != nil {
 		return err
 	}
-	s.report.HelperImageID, s.report.Namespace, s.report.ToolVersion = result.imageID, report.Namespace, report.toolVersion()
-	platform, err := s.backend.platform(ctx, result.imageID)
+	s.report.HelperImageID, s.report.Namespace, s.report.ToolVersion = result.ImageID, report.Namespace, report.ToolVersion()
+	platform, err := s.backend.platform(ctx, result.ImageID)
 	if err != nil {
 		return classifyDocker(ctx, fmt.Errorf("inspect the capture helper image: %w", err))
 	}
@@ -931,14 +932,6 @@ func parseStatistics(stderr []byte) Statistics {
 		}
 	}
 	return stats
-}
-
-// permissionDenied matches the runtime's refusal to exec a tcpdump whose
-// file capability the bounding set lacks, and tcpdump's own refusals.
-func permissionDenied(text string) bool {
-	lower := strings.ToLower(text)
-	return strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied") ||
-		strings.Contains(lower, "don't have permission")
 }
 
 // classifyCaptureExit classifies tcpdump ending before readiness.

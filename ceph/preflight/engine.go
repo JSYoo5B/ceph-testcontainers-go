@@ -35,32 +35,59 @@ func (e clientEngine) DaemonHost() string { return e.docker.DaemonHost() }
 
 func (e clientEngine) Close() error { return e.docker.Close() }
 
-func blockIOCapabilities(capabilities []Capability) []Capability {
+// pick returns the capabilities of requested that are among of, in report
+// order.
+func pick(requested []Capability, of ...Capability) []Capability {
 	var selected []Capability
-	for _, capability := range []Capability{CapabilityBlockIODelay, CapabilityBlockIOEIO} {
-		if slices.Contains(capabilities, capability) {
+	for _, capability := range capabilities {
+		if slices.Contains(of, capability) && slices.Contains(requested, capability) {
 			selected = append(selected, capability)
 		}
 	}
 	return selected
 }
 
-// plan lists the checks of the requested capabilities. Engine reachability
-// is a gate of every capability.
-func plan(blockIO []Capability) []Check {
-	all := append([]Capability{CapabilityEngine}, blockIO...)
-	checks := []Check{{Key: CheckKeyEngineInfo, Capabilities: all}}
-	if len(blockIO) == 0 {
-		return checks
+var networkCapabilities = []Capability{CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers}
+
+// plan lists the checks of the requested capabilities, each with the
+// capabilities that depend on it. Engine reachability is a gate of every
+// capability, a Linux engine of every capability but CapabilityCPULimit,
+// whose operation judges the engine by its cgroup alone.
+func plan(requested []Capability) []Check {
+	checks := []Check{{Key: CheckKeyEngineInfo, Capabilities: append([]Capability{CapabilityEngine}, requested...)}}
+	add := func(key CheckKey, of []Capability) {
+		if len(of) > 0 {
+			checks = append(checks, Check{Key: key, Capabilities: slices.Clone(of)})
+		}
 	}
-	for _, key := range []CheckKey{CheckKeyBlockIOEngineOS, CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools, CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear} {
-		checks = append(checks, Check{Key: key, Capabilities: slices.Clone(blockIO)})
+	add(CheckKeyEngineOS, slices.DeleteFunc(slices.Clone(requested), func(c Capability) bool { return c == CapabilityCPULimit }))
+	blockIO := pick(requested, CapabilityBlockIODelay, CapabilityBlockIOEIO)
+	for _, key := range []CheckKey{CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools, CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear} {
+		add(key, blockIO)
 	}
-	if slices.Contains(blockIO, CapabilityBlockIODelay) {
-		checks = append(checks, Check{Key: CheckKeyBlockIOTargetDelay, Capabilities: []Capability{CapabilityBlockIODelay}})
+	add(CheckKeyBlockIOTargetDelay, pick(requested, CapabilityBlockIODelay))
+	add(CheckKeyBlockIOTargetError, pick(requested, CapabilityBlockIOEIO))
+	network := pick(requested, networkCapabilities...)
+	for _, key := range []CheckKey{CheckKeyNetworkHelperStart, CheckKeyNetworkNetAdmin, CheckKeyNetworkNetem} {
+		add(key, network)
 	}
-	if slices.Contains(blockIO, CapabilityBlockIOEIO) {
-		checks = append(checks, Check{Key: CheckKeyBlockIOTargetError, Capabilities: []Capability{CapabilityBlockIOEIO}})
+	add(CheckKeyNetworkRate, pick(requested, CapabilityNetworkRate))
+	add(CheckKeyNetworkPacketFaults, pick(requested, CapabilityNetworkPacketFaults))
+	add(CheckKeyNetworkPeers, pick(requested, CapabilityNetworkPeers))
+	for _, group := range []struct {
+		capability Capability
+		keys       []CheckKey
+	}{
+		{CapabilityZoneBoundary, []CheckKey{CheckKeyZoneRouterStart, CheckKeyZoneRouteAgent}},
+		{CapabilityCPULimit, []CheckKey{CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyCPUController}},
+		{CapabilityHostNetwork, []CheckKey{CheckKeyHostNetworkAddress, CheckKeyHostNetworkReach}},
+		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureNetRaw}},
+		{CapabilityIPv6, []CheckKey{CheckKeyIPv6Bridge, CheckKeyIPv6Address}},
+		{CapabilityImmutableObjectCache, []CheckKey{CheckKeyImmutableObjectCacheHelperStart, CheckKeyImmutableObjectCacheCachePath, CheckKeyImmutableObjectCacheSocketDirectory}},
+	} {
+		for _, key := range group.keys {
+			add(key, pick(requested, group.capability))
+		}
 	}
 	return checks
 }
@@ -172,7 +199,10 @@ func facts(info system.Info, transport string) EngineFacts {
 		KernelVersion:   info.KernelVersion,
 		OperatingSystem: info.OperatingSystem,
 		CgroupVersion:   info.CgroupVersion,
+		StorageDriver:   info.Driver,
 	}
+	cfsQuota := info.CPUCfsQuota
+	f.CPUCFSQuota = &cfsQuota
 	desktop := strings.Contains(info.OperatingSystem, "Docker Desktop")
 	f.Desktop = &desktop
 	if strings.Contains(strings.ToLower(info.KernelVersion), "microsoft-standard-wsl2") {
@@ -195,17 +225,35 @@ func facts(info system.Info, transport string) EngineFacts {
 	return f
 }
 
-// engineOS is the common gate that block I/O needs a Linux engine. An
-// engine that answered without its operating system returns an error.
+// inspectLevel runs the checks that the engine information concludes.
+func inspectLevel(report *Report, request Request) []error {
+	var errs []error
+	if _, planned := report.Lookup(CheckKeyEngineOS); planned {
+		if err := engineOS(report); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if slices.Contains(request.Capabilities, CapabilityCPULimit) {
+		cpuEngine(report)
+	}
+	if slices.Contains(request.Capabilities, CapabilityHostNetwork) && request.Level == LevelInspect && report.state(CheckKeyEngineOS) == StateObserved {
+		report.set(CheckKeyHostNetworkReach, StateUnknown, "", SourceEngineInfo, "the engine information cannot prove that host-network ports reach this process", hostGuidance(report.Engine, request.HostAddress))
+	}
+	return errs
+}
+
+// engineOS is the gate that every capability but CapabilityCPULimit needs a
+// Linux engine. An engine that answered without its operating system returns
+// an error.
 func engineOS(report *Report) error {
 	switch report.Engine.OSType {
 	case "linux":
-		report.set(CheckKeyBlockIOEngineOS, StateObserved, "", SourceEngineInfo, "", "")
+		report.set(CheckKeyEngineOS, StateObserved, "", SourceEngineInfo, "", "")
 	case "":
-		report.set(CheckKeyBlockIOEngineOS, StateUnknown, "", SourceEngineInfo, "the engine did not report its operating system", "")
+		report.set(CheckKeyEngineOS, StateUnknown, "", SourceEngineInfo, "the engine did not report its operating system", "")
 		return failure(ceph.ErrEnvironmentUnavailable, "the engine did not report its operating system")
 	default:
-		report.set(CheckKeyBlockIOEngineOS, StateUnavailable, KindEnvironment, SourceEngineInfo, "block I/O faults need a Linux engine", "select a Linux engine; on Docker Desktop for Windows, switch to Linux containers")
+		report.set(CheckKeyEngineOS, StateUnavailable, KindEnvironment, SourceEngineInfo, "these capabilities need a Linux engine", "select a Linux engine; on Docker Desktop for Windows, switch to Linux containers")
 	}
 	return nil
 }

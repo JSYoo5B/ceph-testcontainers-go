@@ -140,7 +140,7 @@ func (f *fakeBackend) probe(_ context.Context, image, networkMode string, argv [
 		data, _ := json.Marshal(f.probeReport)
 		stdout = string(data) + "\n"
 	}
-	return probeResult{imageID: imageID, stdout: []byte(stdout), stderr: []byte(f.probeStderr)}, probeID, nil
+	return probeResult{ImageID: imageID, Stdout: []byte(stdout), Stderr: []byte(f.probeStderr)}, probeID, nil
 }
 
 func (f *fakeBackend) platform(context.Context, string) (string, error) { return "linux/amd64", nil }

@@ -187,6 +187,14 @@ Common causes:
 Docker Desktop does not expose its host networking setting through the engine
 API, so the module tests the actual path instead of reading the setting.
 
+To learn before `Run` whether this path works, call
+[`ceph/preflight`](../../ceph/preflight/README.md) with
+`CapabilityHostNetwork`, the same host address as `Request.HostAddress` and
+the cluster's image at the helper level. It reserves a port on that address
+with `Run`'s reservation, makes it answer with a fixed banner and connects to
+it with `Run`'s probe and window, so it judges the address and the path as
+`Run` does without starting a MON. `Run`'s own checks stay authoritative.
+
 Only the first MON's v2 endpoint is probed. MONs and gateways added later, and
 the ports Ceph picks for MGR, OSD and MDS daemons, are not probed. Later MON
 and RGW port reservations can also return `ErrHostNetworkUnavailable`.

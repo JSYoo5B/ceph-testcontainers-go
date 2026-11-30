@@ -112,13 +112,13 @@ func testPreflightBlockIOMatchesOperation(t *testing.T) {
 	if !slices.Equal(beforeContainers, afterContainers) || !slices.Equal(beforeImages, afterImages) {
 		t.Fatalf("inspect changed the engine: containers %v -> %v, images %v -> %v", beforeContainers, afterContainers, beforeImages, afterImages)
 	}
-	if inspected.Helper != nil || inspected.Verdict(preflight.CapabilityEngine) != preflight.StateObserved || inspected.Verdict(preflight.CapabilityBlockIODelay) != preflight.StateUnknown {
+	if len(inspected.Helpers) != 0 || inspected.Verdict(preflight.CapabilityEngine) != preflight.StateObserved || inspected.Verdict(preflight.CapabilityBlockIODelay) != preflight.StateUnknown {
 		t.Fatalf("inspect verdicts:\n%s", inspected)
 	}
 
 	// The negative control: the operation refuses the image the helper
 	// probe found lacking.
-	negative, err := preflight.Observe(ctx, preflight.Request{Capabilities: bothBlockIO, Level: preflight.LevelHelper, HelperImage: preflightNegativeImage})
+	negative, err := preflight.Observe(ctx, preflight.Request{Capabilities: bothBlockIO, Level: preflight.LevelHelper, Images: preflight.Images{BlockIO: preflightNegativeImage}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func testPreflightBlockIOMatchesOperation(t *testing.T) {
 	if check, _ := negative.Lookup("blockio.image-tools"); check.State != preflight.StateUnavailable || check.Kind != preflight.KindImage {
 		t.Fatalf("negative control tools check: %+v", check)
 	}
-	if negative.Verdict(preflight.CapabilityBlockIODelay) != preflight.StateUnavailable || negative.Verdict(preflight.CapabilityBlockIOEIO) != preflight.StateUnavailable || !negative.Helper.Released {
+	if negative.Verdict(preflight.CapabilityBlockIODelay) != preflight.StateUnavailable || negative.Verdict(preflight.CapabilityBlockIOEIO) != preflight.StateUnavailable || !negative.Helpers[0].Released {
 		t.Fatalf("negative control verdicts:\n%s", negative)
 	}
 	refused, err := blockio.Run(ctx, preflightNegativeImage, blockio.WithConfig(blockio.Config{Size: blockio.MinSize}))
@@ -140,13 +140,13 @@ func testPreflightBlockIOMatchesOperation(t *testing.T) {
 	}
 
 	// The helper level report agrees with the operations on this engine.
-	report, err := preflight.Observe(ctx, preflight.Request{Capabilities: bothBlockIO, Level: preflight.LevelHelper, HelperImage: helperImage})
+	report, err := preflight.Observe(ctx, preflight.Request{Capabilities: bothBlockIO, Level: preflight.LevelHelper, Images: preflight.Images{BlockIO: helperImage}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	logPreflight(t, "helper", report)
-	if !report.Helper.Started || !report.Helper.Released {
-		t.Fatalf("helper run: %+v", report.Helper)
+	if len(report.Helpers) != 1 || !report.Helpers[0].Started || !report.Helpers[0].Released {
+		t.Fatalf("helper run: %+v", report.Helpers)
 	}
 	requireNoPreflightHelpers(ctx, t, docker)
 	delay, eio := report.Verdict(preflight.CapabilityBlockIODelay), report.Verdict(preflight.CapabilityBlockIOEIO)

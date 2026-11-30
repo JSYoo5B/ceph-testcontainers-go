@@ -3,10 +3,13 @@
 Import `github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight` to check,
 before a fixture starts, whether the Docker engine that the fixture would use
 meets its prerequisites. The report is safe to share: keep it in the test
-output, a CI artifact or an issue. It covers the engine itself and the block
-I/O faults of [`fault/blockio`](../../fault/blockio/README.md). Preflight is
-something the test asks for: no fixture runs it, and a fixture's own
-operation-time checks still decide.
+output, a CI artifact or an issue. It covers the engine itself and every
+fixture feature whose success depends on the engine: the block I/O faults of
+[`fault/blockio`](../../fault/blockio/README.md), the network profiles and
+CPU limits of [`fault`](../../fault/README.md), zone boundaries, host
+networking, packet capture, the IPv6 address families and the RBD immutable
+object cache. Preflight is something the test asks for: no fixture runs it,
+and a fixture's own operation-time checks still decide.
 
 ## Order of use
 
@@ -17,27 +20,77 @@ operation-time checks still decide.
    encoding of `Report` is the same snapshot.
 4. **Start the fixtures.**
 
-The [compiled example](example_test.go) does all four for the delay and EIO
-profiles of `fault/blockio`.
+The [compiled example](example_test.go) does all four for the block I/O
+delay and EIO profiles and a network profile with selected peers.
+
+## Capabilities
+
+A capability answers one question a test has, and its verdict covers every
+check that the operation needs, the shared ones included: a test that applies
+a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
+
+| Capability | Constant | Operation | Image field |
+| --- | --- | --- | --- |
+| `engine` | `CapabilityEngine` | Every fixture; always checked. | none |
+| `blockio.delay` | `CapabilityBlockIODelay` | `blockio.Run` and a `blockio.Profile` with a `Delay`. | `BlockIO` |
+| `blockio.eio` | `CapabilityBlockIOEIO` | `blockio.Run` and a `blockio.Profile` with `EIO`. | `BlockIO` |
+| `network.netem` | `CapabilityNetworkNetem` | Any `fault.NetworkProfile` of `ApplyNetworkProfile`, `ApplyLinkProfile` or `ApplyZoneProfile`. | `Netem` |
+| `network.rate` | `CapabilityNetworkRate` | A profile with a `Rate`. | `Netem` |
+| `network.packet-faults` | `CapabilityNetworkPacketFaults` | A profile with `Reorder`, `Duplicate` or `Corrupt`. | `Netem` |
+| `network.peers` | `CapabilityNetworkPeers` | A profile with a `Peer` or `Peers`. | `Netem` |
+| `zone.boundary` | `CapabilityZoneBoundary` | `ceph.WithZoneConfig`: its routers and route agents. | `Zone` |
+| `cpu.limit` | `CapabilityCPULimit` | `fault.ApplyCPULimit`. | `Ceph` |
+| `host-network` | `CapabilityHostNetwork` | `ceph.WithHostNetwork` with `Request.HostAddress`. | `Ceph` |
+| `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
+| `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
+| `immutable-object-cache` | `CapabilityImmutableObjectCache` | `rbd.StartImmutableObjectCache` with its default paths. | `Ceph` |
 
 ## Levels
 
 | Level | What it does | What stays unknown |
 | --- | --- | --- |
-| `LevelInspect` (the default) | Reads the engine's information. Starts no container, pulls no image, changes nothing. | Every check that needs the helper: image tools, drivers, control devices and targets are `not-run`, so a block I/O verdict is at most `unknown`. |
-| `LevelHelper` | Also starts one temporary container from `Request.HelperImage`, pulling it when the engine lacks it, with the block I/O keeper's privileges (root, privileged, the engine host's `/dev`, no network). It runs a read-only probe in it and removes it. | Whatever the probe could not read. |
+| `LevelInspect` (the default) | Reads the engine's information. Starts no container, pulls no image and changes nothing. | Every check that needs a helper is `not-run`, so most verdicts are at most `unknown`. The engine information concludes a non-Linux engine for every capability but the CPU limit, and the cgroup version and CFS bandwidth control of the CPU limit. |
+| `LevelHelper` | Also starts owned temporary containers, and for `ipv6` a bridge, from `Request.Images`, pulling the images when the engine lacks them. Each runs with the configuration of the operation it checks and runs that operation's probe. | Whatever a probe could not read. |
 
-The helper probe is the one `blockio.Run` and `Container.Apply` run in their
-keeper: the image tools, the loop and device-mapper drivers, read and write
-access to their control devices, and the targets `dmsetup targets` lists.
-Neither level applies a fault, creates a loop device or mapping, or loads a
-kernel module. testcontainers can start its reaper for the helper, as it does
-for any fixture.
+`Request.Images` names, per field, the image that the checked operation itself
+takes: `BlockIO` is `blockio.Run`'s image (`blockio.HelperImage`), `Netem` is
+`NetworkProfile.HelperImage` (`fault.NetemHelperImage`), `Zone` is the image
+of `ZoneConfig.WithHelperImage` (`fault.NetemHelperImage` qualifies),
+`Capture` is `capture.Request.HelperImage` (an image of contract 1 of the
+packet-capture extension, such as `extension-capture-v1`), and `Ceph` is the
+Ceph image of the fixture, such as `ceph.DefaultImage` or a role image with
+`python3`. A helper level call needs the field of every requested capability
+and refuses a field that no requested capability uses; an inspect call
+refuses every field. One call can therefore observe block I/O and network
+faults together, each with its own image.
 
-The helper is removed on success, failure, timeout and cancellation, with a
-fresh 30-second context when the caller's has ended. `Report.Helper` says
-whether its removal was confirmed; when it was not, it names the container
-and `Observe` returns an error along with the report.
+What each capability's helper does:
+
+| Capability | Helper | Probe |
+| --- | --- | --- |
+| block I/O | The keeper's privileges: root, privileged, the engine host's `/dev`, no network. | The keeper's probe: image tools, the loop and device-mapper drivers, their control devices and the targets `dmsetup targets` lists. |
+| network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, a network namespace of its own. | The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
+| `zone.boundary` | A router-shaped container with the router's sysctls (`net.ipv4.ip_forward=1`, `send_redirects=0`) and no capability, and a route agent with `NET_ADMIN` only in the router's namespace. | The agent runs `ip` and adds and removes a route on the router's loopback. |
+| `cpu.limit` | An idle container of the Ceph image with a limit of half a CPU. | `fault.ApplyCPULimit`'s read of `/proc/1/cgroup`, `cpu.max` and `cpu.stat`, which must show a cgroup namespace of its own and the limit. |
+| `host-network` | A host-network container of the Ceph image that binds the host address on a port the kernel chooses: `ceph.Run`'s host port reservation, answering each connection with a fixed banner. | This process connects to it with `ceph.Run`'s banner probe and its five-second window. |
+| `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
+| `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
+| `immutable-object-cache` | An idle container of the Ceph image without extra mounts, which is the engine's container filesystem. | `rbd.StartImmutableObjectCache`'s reservation of the directories for the default cache path and socket, with its atomic `RENAME_NOREPLACE` probe. |
+
+Neither level applies a fault, installs anything in a fixture container,
+creates a loop device or mapping, or loads a kernel module; the netem, zone
+and capture probes change only their helpers' own namespaces.
+testcontainers can start its reaper for the helpers, as it does for any
+fixture.
+
+Each helper is removed on success, failure, timeout and cancellation, with a
+fresh 30-second context when the caller's has ended. `Report.Helpers` records
+each temporary resource by a fixed name (`blockio.helper`, `network.helper`,
+`zone.router`, `zone.agent`, `cpu.helper`, `host-network.listener`,
+`capture.helper`, `ipv6.bridge`, `ipv6.helper`,
+`immutable-object-cache.helper`) and whether its removal was confirmed; when
+it was not, it names the container or bridge and `Observe` returns an error
+along with the report.
 
 ## Reading a report
 
@@ -45,17 +98,37 @@ Each check has a stable key, a state, the source that observed it, and for an
 unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 `CheckKey` constant:
 
-| Key | Constant | Prerequisite |
+| Key | Capabilities | Prerequisite |
 | --- | --- | --- |
-| `engine.info` | `CheckKeyEngineInfo` | The selected engine answered with its information. |
-| `blockio.engine-os` | `CheckKeyBlockIOEngineOS` | A Linux engine. |
-| `blockio.helper-start` | `CheckKeyBlockIOHelperStart` | The helper started with the keeper's privileged configuration. |
-| `blockio.image-tools` | `CheckKeyBlockIOImageTools` | The helper image has the probe's tools. |
-| `blockio.drivers` | `CheckKeyBlockIODrivers` | The engine kernel registers the loop and device-mapper drivers. |
-| `blockio.control-access` | `CheckKeyBlockIOControlAccess` | Their control devices can be read and written. |
-| `blockio.target.linear` | `CheckKeyBlockIOTargetLinear` | `dmsetup targets` lists `linear`. |
-| `blockio.target.delay` | `CheckKeyBlockIOTargetDelay` | `dmsetup targets` lists `delay`. |
-| `blockio.target.error` | `CheckKeyBlockIOTargetError` | `dmsetup targets` lists `error`. |
+| `engine.info` | all | The selected engine answered with its information. |
+| `engine.os` | all but `engine` and `cpu.limit` | A Linux engine. |
+| `blockio.helper-start` | block I/O | The helper started with the keeper's privileged configuration. |
+| `blockio.image-tools` | block I/O | The helper image has the probe's tools. |
+| `blockio.drivers` | block I/O | The engine kernel registers the loop and device-mapper drivers. |
+| `blockio.control-access` | block I/O | Their control devices can be read and written. |
+| `blockio.target.linear` | block I/O | `dmsetup targets` lists `linear`. |
+| `blockio.target.delay` | `blockio.delay` | `dmsetup targets` lists `delay`. |
+| `blockio.target.error` | `blockio.eio` | `dmsetup targets` lists `error`. |
+| `network.helper-start` | network | The netem helper started with `NET_ADMIN`. |
+| `network.net-admin` | network | The helper holds `NET_ADMIN` and tc may use it. |
+| `network.netem` | network | tc adds, shows and removes a netem qdisc. |
+| `network.rate` | `network.rate` | netem keeps a rate and a queue limit. |
+| `network.packet-faults` | `network.packet-faults` | netem keeps reorder, duplicate and corrupt with their correlations. |
+| `network.peers` | `network.peers` | The kernel has the `prio` qdisc and the `u32` classifier. |
+| `zone.router-start` | `zone.boundary` | The engine starts a container with the router's sysctls. |
+| `zone.route-agent` | `zone.boundary` | A `NET_ADMIN` agent changes a route with `ip`. |
+| `cpu.cgroup-v2` | `cpu.limit` | The engine reports cgroup v2. |
+| `cpu.cfs-quota` | `cpu.limit` | The engine reports CFS bandwidth control. |
+| `cpu.controller` | `cpu.limit` | A limited container has a cgroup namespace of its own whose `cpu.max` shows the limit. |
+| `host-network.address` | `host-network` | A host-network container binds the host address on the Docker host. |
+| `host-network.reach` | `host-network` | This process reaches that listener and reads its banner. |
+| `capture.helper-start` | `capture` | The capture helper started with `NET_RAW`. |
+| `capture.net-raw` | `capture` | tcpdump opens a capture with `NET_RAW`. |
+| `ipv6.bridge` | `ipv6` | The engine creates a dual-stack bridge. |
+| `ipv6.address` | `ipv6` | A container on it has a global IPv6 address. |
+| `immutable-object-cache.helper-start` | `immutable-object-cache` | The probe's container started. |
+| `immutable-object-cache.cache-path` | `immutable-object-cache` | `RENAME_NOREPLACE` works where the default cache path is staged. |
+| `immutable-object-cache.socket-directory` | `immutable-object-cache` | `RENAME_NOREPLACE` works in the default socket's directory. |
 
 The source is `SourceEngineInfo` (`engine-info`), `SourceHelperStart`
 (`helper-start`) or `SourceHelperProbe` (`helper-probe`). The states and
@@ -64,47 +137,70 @@ kinds are the `State` and `Kind` constants:
 | State | Meaning |
 | --- | --- |
 | `observed` (`StateObserved`) | The prerequisite was observed. |
-| `unavailable` (`StateUnavailable`) | An observation proved it missing. Kind `environment` (`KindEnvironment`) is an engine, kernel or privilege limit, which operations report as `ceph.ErrEnvironmentUnavailable`; kind `image` (`KindImage`) is the helper image, reported as `ceph.ErrImageCapability`. |
+| `unavailable` (`StateUnavailable`) | An observation proved it missing. Kind `environment` (`KindEnvironment`) is an engine, kernel or privilege limit, which operations report as `ceph.ErrEnvironmentUnavailable`; kind `image` (`KindImage`) is the block I/O helper image, reported as `ceph.ErrImageCapability`. |
 | `unknown` (`StateUnknown`) | The observation failed or was inconclusive. It proves nothing either way. |
 | `not-run` (`StateNotRun`) | The check was not run at this level, or a gate before it was not observed. |
 
+Each probe is the operation's own, and so is the classification of what it
+saw: a check is `unavailable` exactly where the operation would return
+`ceph.ErrEnvironmentUnavailable` for the same observation. The capabilities
+other than block I/O judge the engine only. An image that does not meet the
+contract of its helper (missing tools, a capture helper that runs as root)
+leaves their checks `unknown`, with guidance to use an image that does; the
+operation refuses such an image with `ceph.ErrImageCapability`. Where a
+probe would read an image's failure as the engine's, the helper first
+establishes that the image runs it: the CPU limit probe runs `cat`, and the
+IPv6 probe requires `hostname -i` to list addresses before it applies the
+bootstrap's refusal.
+
 `Observe` returns an error with the report for every `unknown` check that a
 failed observation left, and for a helper whose removal was not confirmed.
-`unavailable` and `not-run` checks come without an error.
+`unavailable` and `not-run` checks come without an error, and so does
+`host-network.reach` at `LevelInspect`, which is `unknown` by design with
+guidance for the engine at hand.
 
 `Report.Verdict` is `unavailable` when any check of a capability is,
 otherwise `unknown` when one is unknown or not run, otherwise `observed`.
-The common gates (engine, Linux engine, helper start, tools, drivers,
-control devices, `linear`) belong to both block I/O capabilities; the `delay`
-target belongs to `CapabilityBlockIODelay` and the `error` target to
-`CapabilityBlockIOEIO`, so
-a missing delay target leaves EIO eligible.
+Cases that are easy to read wrongly:
 
-Two cases are easy to read wrongly:
+- A successful `dmsetup targets` without `delay` proves the target missing,
+  so `blockio.delay` is unavailable while `blockio.eio` stays eligible. A
+  `dmsetup targets` that fails proves nothing: the targets are `unknown`.
+- An engine that refuses a helper's configuration makes its start check
+  unavailable, because the operation needs the same configuration, and leaves
+  the checks after it `not-run`. The helper's image is provided before the
+  container is created, so a registry that refuses the pull is the image's:
+  the check is `unknown` with an error, never a refused configuration. An engine that refuses a network helper's
+  `tc` with "Operation not permitted" makes `network.net-admin` unavailable.
+- At `LevelInspect`, `host-network.reach` stays `unknown` on any Linux
+  engine: Docker Desktop does not expose its host networking setting, and
+  only the path itself proves it. The guidance names the usual cause for the
+  engine (Desktop, a remote engine with a loopback address, or a process
+  inside a bridge-networked container).
+- `immutable-object-cache` observes the engine's container filesystem. A path
+  that the caller mounts into the client is another filesystem, which
+  preflight does not observe and `rbd.StartImmutableObjectCache` still checks.
 
-- A successful `dmsetup targets` without `delay` proves the target missing.
-  A `dmsetup targets` that fails proves nothing: the targets are `unknown`.
-- An engine that refuses the helper's privileged configuration makes
-  `blockio.helper-start` unavailable, because the keeper needs the same
-  configuration, and leaves the kernel checks `not-run`.
-
-`observed` never certifies that a device can be created, that I/O is delayed,
-that a client sees EIO or that Ceph recovers. The native block I/O scenarios
-prove those effects; see [`fault/blockio`](../../fault/blockio/README.md).
+`observed` never certifies that a device can be created, that a fault takes
+effect, that a client sees EIO or that Ceph recovers. The native scenarios of
+each feature prove those effects.
 
 ## Engine facts
 
 `Report.Process` is the platform of the Go test process and
 `Report.Engine` that of the engine, which differ for Docker Desktop and for
 a remote engine. The engine facts are an allowlist: server version, OS type,
-architecture, kernel version, operating system, cgroup version, whether it is
-Docker Desktop, a WSL 2 backend when the engine reports one, rootless and user
-namespace security options, and the transport scheme of the endpoint (`unix`,
-`npipe`, `tcp`, `ssh`, `http`, `https`). A fact the engine did not report is
-unknown, and so is every fact of an engine whose information was not read.
-The report never holds the endpoint, a host name, a path, a credential, the
-environment or a raw engine response, and `Observe`'s errors carry fixed texts
-and the context error only.
+architecture, kernel version, operating system, cgroup version, CFS bandwidth
+control, the storage driver's name, whether it is Docker Desktop, a WSL 2
+backend when the engine reports one, rootless and user namespace security
+options, and the transport scheme of the endpoint (`unix`, `npipe`, `tcp`,
+`ssh`, `http`, `https`). A fact the engine did not report is unknown, and so
+is every fact of an engine whose information was not read. The storage
+driver is a hint for the immutable object cache, not a verdict. The report
+never holds the endpoint, a host name, an address, a port, a path, a MAC
+address, a namespace identifier, a credential, the environment or a raw
+engine or probe response, and `Observe`'s errors carry fixed texts and the
+context error only. `Request.HostAddress` stays with the caller.
 
 The engine is the one testcontainers selects for this process, through the
 testcontainers configuration, `DOCKER_HOST` or the Docker context.
@@ -122,13 +218,18 @@ what a report finds missing:
 
 - On Docker Desktop, [Prepare the engine kernel](../../docs/guides/desktop-setup.md#prepare-the-engine-kernel)
   inspects and prepares the `loop`, `dm` and `dm-delay` features of the
-  engine VM; the same guide covers WSL 2.
+  engine VM; the same guide covers WSL 2. Host networking is a Desktop
+  setting (Settings > Resources > Network).
 - On a Linux engine, the host administrator loads `loop`, `dm_mod` and
-  `dm_delay`.
-- A rootless engine or an authorization plugin can refuse privileged
-  containers with the host's `/dev`; use an engine that allows them.
+  `dm_delay` for block I/O, and `sch_netem`, `sch_prio` and `cls_u32` for
+  network profiles.
+- A rootless engine, user-namespace remapping, an authorization plugin or a
+  restricted runtime can refuse privileged containers, drop `NET_ADMIN` or
+  `NET_RAW`, or leave the cpu controller undelegated; use an engine that
+  allows what the capability needs.
+- An engine without an IPv6 address pool for bridges needs one in its
+  `default-address-pools`.
 
-See [Fault injection](../../docs/guides/fault-injection.md#delaying-or-failing-an-osds-device)
-for the faults themselves and [Host networking](../../docs/guides/host-network.md)
-for the other engine prerequisites of the fixtures, which preflight does not
-check yet.
+See [Fault injection](../../docs/guides/fault-injection.md) for the faults
+themselves and [Host networking](../../docs/guides/host-network.md) for the
+host-mode path.
