@@ -1,8 +1,9 @@
 // Package netem is the pure tc and netem layer of the network profile fault
 // of package fault: the helper's script, the decoding of what tc reports,
 // the arguments and peer filters that a profile installs, the checks of the
-// preflight and of an installed hierarchy, and the error kinds of the netem
-// contract. It runs nothing: package fault starts the helpers, runs the
+// preflight and of an installed hierarchy, the error kinds of the netem
+// contract, and the helper's container settings and script run, which package
+// fault and ceph/preflight share. Package fault starts the helpers, runs the
 // commands and owns the lease, its admission and its registry.
 package netem
 

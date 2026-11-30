@@ -1082,27 +1082,9 @@ func preflightNetem(ctx context.Context, backend netemBackend, image string, pre
 
 // runNetemScript runs netem.Script in helper.
 func runNetemScript(ctx context.Context, backend netemBackend, helper testcontainers.Container, label string, args ...string) (netem.Report, error) {
-	result, err := backend.run(ctx, helper, label, append([]string{"python3", "-c", netem.Script}, args...)...)
-	var exit *supervised.ExitError
-	if errors.As(err, &exit) && (exit.Code == 126 || exit.Code == 127) {
-		return netem.Report{}, fmt.Errorf("%w: it cannot run python3", ErrNetemImageUnsupported)
-	}
-	if err != nil {
-		return netem.Report{}, fmt.Errorf("%s: %w", label, err)
-	}
-	if result.TimedOut {
-		// Too slow says nothing about the image.
-		return netem.Report{}, fmt.Errorf("%s timed out", label)
-	}
-	if result.ExitCode != 0 || result.StdoutTruncated {
-		// The contract's script failed: the image, whatever tc reported.
-		return netem.Report{}, fmt.Errorf("%w: %v", ErrNetemImageUnsupported, netem.CommandError(label, result))
-	}
-	var report netem.Report
-	if err := json.Unmarshal(result.Stdout, &report); err != nil {
-		return netem.Report{}, fmt.Errorf("%s: parse its report: %w", label, err)
-	}
-	return report, nil
+	return netem.RunScript(ctx, func(ctx context.Context, label string, argv ...string) (supervised.Report, error) {
+		return backend.run(ctx, helper, label, argv...)
+	}, label, args...)
 }
 
 // startNetemHelper starts a helper from image, an image ID, in networkMode,
@@ -1362,14 +1344,9 @@ func (dockerNetemBackend) endpoints(ctx context.Context, network string) (map[ne
 	return addresses, nil
 }
 
-// netemHelperOptions run an idle helper in networkMode as root, as the
-// contract says whatever the image's USER, with NET_ADMIN as its only
-// capability.
+// netemHelperOptions are netem.HelperOptions.
 func netemHelperOptions(networkMode container.NetworkMode) []testcontainers.ContainerCustomizer {
-	return append([]testcontainers.ContainerCustomizer{
-		ceph.WithIdleEntrypoint(),
-		testcontainers.WithConfigModifier(func(config *container.Config) { config.User = "0:0" }),
-	}, nshelper.Confine(networkMode, "NET_ADMIN", "netem-helper")...)
+	return netem.HelperOptions(networkMode)
 }
 
 func (b dockerNetemBackend) startHelper(ctx context.Context, image string, networkMode container.NetworkMode) (testcontainers.Container, error) {
