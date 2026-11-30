@@ -236,6 +236,9 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	if has(CapabilityCPULimit) && report.state(CheckKeyCPUCgroupV2) == StateObserved && report.state(CheckKeyCPUCFSQuota) == StateObserved {
 		errs = append(errs, observeCPU(ctx, probes, request.Images.Ceph, report)...)
 	}
+	if linux && has(CapabilityHostNetwork) {
+		errs = append(errs, observeHostNetwork(ctx, hooks, request, report)...)
+	}
 	return errs
 }
 

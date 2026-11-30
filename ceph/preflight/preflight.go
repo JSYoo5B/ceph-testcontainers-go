@@ -57,6 +57,10 @@ const (
 	// control and a cgroup namespace of the container's own with the cpu
 	// controller.
 	CapabilityCPULimit Capability = "cpu.limit"
+	// CapabilityHostNetwork is ceph.WithHostNetwork: an address
+	// on the Docker host that a host-network container binds and that this
+	// process reaches.
+	CapabilityHostNetwork Capability = "host-network"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -64,7 +68,7 @@ const (
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
-	CapabilityZoneBoundary, CapabilityCPULimit,
+	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork,
 }
 
 // Level selects how far Observe looks.
@@ -118,7 +122,7 @@ func imageField(capability Capability) string {
 		return "Netem"
 	case CapabilityZoneBoundary:
 		return "Zone"
-	case CapabilityCPULimit:
+	case CapabilityCPULimit, CapabilityHostNetwork:
 		return "Ceph"
 	}
 	return ""
@@ -130,13 +134,21 @@ func (images Images) field(name string) string {
 		"Capture": images.Capture, "Ceph": images.Ceph}[name]
 }
 
+// DefaultHostAddress is the Request.HostAddress that an empty one means, the
+// default of ceph.NetworkConfig.WithHostAddress.
+const DefaultHostAddress = "127.0.0.1"
+
 // Request selects what Observe checks. Capabilities lists the capabilities
 // to check, each at most once; CapabilityEngine is always checked. Images
-// are the images of a LevelHelper call.
+// are the images of a LevelHelper call. HostAddress is the address of
+// ceph.NetworkConfig.WithHostAddress that CapabilityHostNetwork checks,
+// validated by the same rule; empty means DefaultHostAddress, and it is
+// refused without CapabilityHostNetwork. The report never holds it.
 type Request struct {
 	Capabilities []Capability
 	Level        Level
 	Images       Images
+	HostAddress  string
 }
 
 // State is the conclusion of one check or one capability.
@@ -242,6 +254,13 @@ const (
 	// CheckKeyCPUController is a CPU-limited container's own cgroup v2
 	// namespace with the cpu controller, its cpu.max and cpu.stat.
 	CheckKeyCPUController CheckKey = "cpu.controller"
+
+	// CheckKeyHostNetworkAddress is a host-network container's bind of the
+	// host address on the Docker host.
+	CheckKeyHostNetworkAddress CheckKey = "host-network.address"
+	// CheckKeyHostNetworkReach is this process's connection to that
+	// listener.
+	CheckKeyHostNetworkReach CheckKey = "host-network.reach"
 )
 
 // Source names the observation that concluded a check.
@@ -379,7 +398,8 @@ func failure(kind error, format string, args ...any) error {
 // also a partial one, with an error when an observation could not be made
 // or a helper could not be removed. Every StateUnknown check that a failed
 // observation left comes with such an error; a StateUnavailable or
-// StateNotRun check does not. A cancelled or expired
+// StateNotRun check does not, nor does the CheckKeyHostNetworkReach that a
+// LevelInspect call leaves StateUnknown by design. A cancelled or expired
 // ctx is kept in the error, which holds no engine detail. Observe gives its
 // work a two-minute deadline; an earlier caller deadline takes precedence.
 // Each call observes again: the effective environment can change between
@@ -418,7 +438,7 @@ type checker struct {
 
 func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	hooks := c.runChecks()
-	if err := validate(&request); err != nil {
+	if err := validate(&request, hooks); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
@@ -448,7 +468,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	return report, errors.Join(errs...)
 }
 
-func validate(request *Request) error {
+func validate(request *Request, hooks runChecks) error {
 	if request.Level == "" {
 		request.Level = LevelInspect
 	}
@@ -474,6 +494,20 @@ func validate(request *Request) error {
 	if err := validateImages(*request); err != nil {
 		return err
 	}
+	if !seen[CapabilityHostNetwork] {
+		if request.HostAddress != "" {
+			return failure(ceph.ErrInvalidRequest, "a host address is used only by %s", CapabilityHostNetwork)
+		}
+		return nil
+	}
+	if request.HostAddress == "" {
+		request.HostAddress = DefaultHostAddress
+	}
+	address, err := hooks.HostAddress(request.HostAddress)
+	if err != nil {
+		return failure(ceph.ErrInvalidRequest, "%w", err)
+	}
+	request.HostAddress = address
 	return nil
 }
 
@@ -511,7 +545,7 @@ func (r *Report) state(key CheckKey) State {
 }
 
 // inspectKeys are the checks that LevelInspect observes.
-var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota}
+var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyHostNetworkReach}
 
 // notRun gives every check that no observation reached its reason.
 func notRun(r *Report) {

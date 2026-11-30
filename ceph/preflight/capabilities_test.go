@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
@@ -68,6 +71,24 @@ func (c *testContainer) Terminate(ctx context.Context) error {
 	c.terminated++
 	c.terminateCtxLive = ctx.Err() == nil
 	return c.terminateErr
+}
+
+// testRun is ceph's registered checks with the host-network reservation and
+// banner probe replaced.
+type testRun struct {
+	runChecks
+	reserve func(ctx context.Context) (int, string, func(context.Context) error, error)
+	probe   func(ctx context.Context, address string, port int) error
+	address string
+}
+
+func (r *testRun) ReserveHostPort(ctx context.Context, _, address, _ string, _ time.Duration, _ ...testcontainers.ContainerCustomizer) (int, string, func(context.Context) error, error) {
+	r.address = address
+	return r.reserve(ctx)
+}
+
+func (r *testRun) ProbeHostBanner(ctx context.Context, address string, port int, _ string) error {
+	return r.probe(ctx, address, port)
 }
 
 func cephRun() runChecks { return hookreg.Preflight.(runChecks) }
@@ -368,6 +389,113 @@ func TestCPUController(t *testing.T) {
 			t.Errorf("%q: %s, operation %v", data, state, err)
 		}
 	}
+}
+
+// At LevelInspect host networking is unavailable only on a non-Linux
+// engine; otherwise the path stays unknown, with guidance and no error.
+func TestHostNetworkInspect(t *testing.T) {
+	for name, tc := range map[string]struct {
+		os, operatingSystem, host string
+		want                      State
+		guidance                  string
+	}{
+		"linux":              {"linux", "Ubuntu 24.04.3 LTS", "unix:///var/run/docker.sock", StateUnknown, "bridge-networked container"},
+		"desktop":            {"linux", "Docker Desktop", "unix:///var/run/docker.sock", StateUnknown, "host networking enabled"},
+		"remote loopback":    {"linux", "Ubuntu", "tcp://secret-host.example.internal:2376", StateUnknown, "the engine is remote"},
+		"windows containers": {"windows", "Windows Server", "npipe:////./pipe/docker_engine", StateUnavailable, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine := linuxEngine()
+			engine.info.OSType, engine.info.OperatingSystem, engine.host = tc.os, tc.operatingSystem, tc.host
+			report, err := probeChecker(engine, &testProbes{}, cephRun()).check(t.Context(), Request{Capabilities: []Capability{CapabilityHostNetwork}})
+			requireShareable(t, report, err)
+			if err != nil || report.Verdict(CapabilityHostNetwork) != tc.want {
+				t.Fatalf("%s %v", report.Verdict(CapabilityHostNetwork), err)
+			}
+			if check, _ := report.Lookup(CheckKeyHostNetworkReach); tc.guidance != "" && !strings.Contains(check.Guidance, tc.guidance) {
+				t.Errorf("reach %+v", check)
+			}
+		})
+	}
+}
+
+// The host address follows ceph.NetworkConfig.WithHostAddress's rule and
+// never reaches the report.
+func TestHostNetworkAddressRule(t *testing.T) {
+	for _, address := range []string{"::1", "0.0.0.0", "224.0.0.1", "secret-host.example.internal"} {
+		_, err := probeChecker(linuxEngine(), &testProbes{}, cephRun()).check(t.Context(), Request{Capabilities: []Capability{CapabilityHostNetwork}, HostAddress: address})
+		_, ruleErr := cephRun().HostAddress(address)
+		if !errors.Is(err, ceph.ErrInvalidRequest) || ruleErr == nil {
+			t.Errorf("%s: %v / %v", address, err, ruleErr)
+		}
+	}
+	if _, err := probeChecker(linuxEngine(), &testProbes{}, cephRun()).check(t.Context(), Request{HostAddress: "127.0.0.1"}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("a host address without host networking: %v", err)
+	}
+}
+
+func TestHostNetworkHelper(t *testing.T) {
+	unassigned := fmt.Errorf("%w: address 10.9.8.7 is not assigned on the Docker host", ceph.ErrHostNetworkUnavailable)
+	for name, tc := range map[string]struct {
+		reserveErr     error
+		probeErr       error
+		address, reach State
+		wantErr        bool
+		releaseErr     error
+	}{
+		"reached":            {nil, nil, StateObserved, StateObserved, false, nil},
+		"address unassigned": {unassigned, nil, StateUnavailable, StateNotRun, false, nil},
+		"not reached":        {nil, errors.New("not reachable within 5s: dial tcp 10.9.8.7:40000: connect: connection refused"), StateObserved, StateUnavailable, false, nil},
+		"foreign responder":  {nil, nil, StateObserved, StateUnknown, true, nil},
+		"listener failed":    {errors.New("python3 not found in secret-host.example.internal"), nil, StateUnknown, StateNotRun, true, nil},
+		"release failed":     {nil, nil, StateObserved, StateObserved, true, errors.New("remove on /home/secret-user")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			released := 0
+			run := &testRun{runChecks: cephRun()}
+			run.reserve = func(context.Context) (int, string, func(context.Context) error, error) {
+				return 40000, "c1", func(context.Context) error { released++; return tc.releaseErr }, tc.reserveErr
+			}
+			run.probe = func(_ context.Context, address string, port int) error {
+				if name == "foreign responder" {
+					// The operation's own probe meets a listener with another banner.
+					return cephRun().ProbeHostBanner(t.Context(), "127.0.0.1", foreignListener(t), hostBanner)
+				}
+				return tc.probeErr
+			}
+			report, err := probeChecker(linuxEngine(), &testProbes{}, run).check(t.Context(),
+				Request{Capabilities: []Capability{CapabilityHostNetwork}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}, HostAddress: "10.9.8.7"})
+			requireShareable(t, report, err)
+			if got := states(report); got[CheckKeyHostNetworkAddress] != tc.address || got[CheckKeyHostNetworkReach] != tc.reach || (err != nil) != tc.wantErr {
+				t.Fatalf("states %v, err %v", got, err)
+			}
+			if run.address != "10.9.8.7" || released != 1 || report.Helpers[0].Released != (tc.releaseErr == nil) {
+				t.Fatalf("address %q, released %d, helpers %+v", run.address, released, report.Helpers)
+			}
+		})
+	}
+}
+
+// foreignListener answers every connection with another banner.
+func foreignListener(t *testing.T) int {
+	t.Helper()
+	var config net.ListenConfig
+	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte("SSH-2.0-other\n"))
+			_ = conn.Close()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
 }
 
 // One call observes block I/O and network faults with one image each, and

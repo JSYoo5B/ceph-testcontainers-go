@@ -80,6 +80,7 @@ func plan(requested []Capability) []Check {
 	}{
 		{CapabilityZoneBoundary, []CheckKey{CheckKeyZoneRouterStart, CheckKeyZoneRouteAgent}},
 		{CapabilityCPULimit, []CheckKey{CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyCPUController}},
+		{CapabilityHostNetwork, []CheckKey{CheckKeyHostNetworkAddress, CheckKeyHostNetworkReach}},
 	} {
 		for _, key := range group.keys {
 			add(key, pick(requested, group.capability))
@@ -230,6 +231,9 @@ func inspectLevel(report *Report, request Request) []error {
 	}
 	if slices.Contains(request.Capabilities, CapabilityCPULimit) {
 		cpuEngine(report)
+	}
+	if slices.Contains(request.Capabilities, CapabilityHostNetwork) && request.Level == LevelInspect && report.state(CheckKeyEngineOS) == StateObserved {
+		report.set(CheckKeyHostNetworkReach, StateUnknown, "", SourceEngineInfo, "the engine information cannot prove that host-network ports reach this process", hostGuidance(report.Engine, request.HostAddress))
 	}
 	return errs
 }

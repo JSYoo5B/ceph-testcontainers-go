@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 58,
+  "count": 62,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -32,6 +32,12 @@
       "current": "ceph/preflight.CapabilityEngine",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityEngine",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityHostNetwork",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityHostNetwork",
       "decision": "baseline"
     },
     {
@@ -149,6 +155,18 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyHostNetworkAddress",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyHostNetworkAddress",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyHostNetworkReach",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyHostNetworkReach",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyNetworkHelperStart",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyNetworkHelperStart",
@@ -194,6 +212,12 @@
       "current": "ceph/preflight.CheckKeyZoneRouterStart",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyZoneRouterStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.DefaultHostAddress",
+      "kind": "const",
+      "proposed": "ceph/preflight.DefaultHostAddress",
       "decision": "baseline"
     },
     {
