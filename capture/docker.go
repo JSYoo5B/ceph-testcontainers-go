@@ -14,7 +14,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
-	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -118,16 +117,6 @@ func (b *dockerBackend) target(ctx context.Context, id, network string) (nshelpe
 	})
 }
 
-// helperOptions run argv as the helper's process in networkMode, as the
-// image's own user, with NET_RAW as its only capability and without
-// no-new-privileges, which would discard tcpdump's file capability.
-func helperOptions(networkMode string, argv []string) []testcontainers.ContainerCustomizer {
-	return append([]testcontainers.ContainerCustomizer{
-		testcontainers.WithEntrypoint(argv[0]),
-		testcontainers.WithCmd(argv[1:]...),
-	}, nshelper.Confine(container.NetworkMode(networkMode), "NET_RAW", "capture-helper")...)
-}
-
 func (b *dockerBackend) run(ctx context.Context, image, networkMode string, argv []string) (string, error) {
 	helper, err := testcontainers.Run(ctx, image, helperOptions(networkMode, argv)...)
 	if helper == nil {
@@ -151,12 +140,12 @@ func (b *dockerBackend) probe(ctx context.Context, image, networkMode string, ar
 			}
 			if !state.running {
 				var result probeResult
-				result.exitCode = state.exitCode
-				result.stdout, result.stderr, err = b.logs(probeCtx, id, 1<<20)
+				result.ExitCode = state.exitCode
+				result.Stdout, result.Stderr, err = b.logs(probeCtx, id, 1<<20)
 				if err != nil {
 					return result, err
 				}
-				result.imageID, err = withDocker(probeCtx, b, func(docker *testcontainers.DockerClient) (string, error) {
+				result.ImageID, err = withDocker(probeCtx, b, func(docker *testcontainers.DockerClient) (string, error) {
 					inspection, err := docker.ContainerInspect(probeCtx, id, mobycl.ContainerInspectOptions{})
 					return inspection.Container.Image, err
 				})
