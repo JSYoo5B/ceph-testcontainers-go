@@ -290,6 +290,9 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	if linux && has(CapabilityIPv6) {
 		errs = append(errs, observeIPv6(ctx, probes, hooks, request.Images.Ceph, report)...)
 	}
+	if linux && has(CapabilityImmutableObjectCache) {
+		errs = append(errs, observeImmutableObjectCache(ctx, probes, request.Images.Ceph, report)...)
+	}
 	return errs
 }
 

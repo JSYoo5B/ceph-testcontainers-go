@@ -18,7 +18,7 @@ func (r *Report) String() string {
 	e := r.Engine
 	fmt.Fprintf(&b, "engine facts: %s/%s, server %s, kernel %s, os %s, transport %s",
 		known(e.OSType), known(e.Architecture), known(e.ServerVersion), known(e.KernelVersion), known(e.OperatingSystem), known(e.Transport))
-	fmt.Fprintf(&b, ", cgroup %s, cfs quota %s", known(e.CgroupVersion), fact(e.CPUCFSQuota))
+	fmt.Fprintf(&b, ", cgroup %s, cfs quota %s, storage driver %s", known(e.CgroupVersion), fact(e.CPUCFSQuota), known(e.StorageDriver))
 	fmt.Fprintf(&b, ", desktop %s, rootless %s, userns %s", fact(e.Desktop), fact(e.Rootless), fact(e.UserNamespaces))
 	if e.Backend != "" {
 		fmt.Fprintf(&b, ", backend %s", e.Backend)

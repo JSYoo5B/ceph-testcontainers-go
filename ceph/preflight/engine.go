@@ -83,6 +83,7 @@ func plan(requested []Capability) []Check {
 		{CapabilityHostNetwork, []CheckKey{CheckKeyHostNetworkAddress, CheckKeyHostNetworkReach}},
 		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureNetRaw}},
 		{CapabilityIPv6, []CheckKey{CheckKeyIPv6Bridge, CheckKeyIPv6Address}},
+		{CapabilityImmutableObjectCache, []CheckKey{CheckKeyImmutableObjectCacheHelperStart, CheckKeyImmutableObjectCacheCachePath, CheckKeyImmutableObjectCacheSocketDirectory}},
 	} {
 		for _, key := range group.keys {
 			add(key, pick(requested, group.capability))
@@ -198,6 +199,7 @@ func facts(info system.Info, transport string) EngineFacts {
 		KernelVersion:   info.KernelVersion,
 		OperatingSystem: info.OperatingSystem,
 		CgroupVersion:   info.CgroupVersion,
+		StorageDriver:   info.Driver,
 	}
 	cfsQuota := info.CPUCfsQuota
 	f.CPUCFSQuota = &cfsQuota

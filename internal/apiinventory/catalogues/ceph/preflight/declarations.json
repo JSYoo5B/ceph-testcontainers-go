@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 68,
+  "count": 72,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -44,6 +44,12 @@
       "current": "ceph/preflight.CapabilityIPv6",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityIPv6",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityImmutableObjectCache",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityImmutableObjectCache",
       "decision": "baseline"
     },
     {
@@ -200,6 +206,24 @@
       "current": "ceph/preflight.CheckKeyIPv6Bridge",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyIPv6Bridge",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImmutableObjectCacheCachePath",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheCachePath",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImmutableObjectCacheHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
       "decision": "baseline"
     },
     {

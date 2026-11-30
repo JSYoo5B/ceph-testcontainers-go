@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
@@ -127,6 +128,7 @@ func probeChecker(engine *testEngine, probes *testProbes, run runChecks) checker
 func cpuEngineInfo() *testEngine {
 	engine := linuxEngine()
 	engine.info.CPUCfsQuota = true
+	engine.info.Driver = "overlay2"
 	return engine
 }
 
@@ -619,6 +621,48 @@ func TestIPv6(t *testing.T) {
 	}
 }
 
+// The cache checks reserve the default paths' directories with the
+// operation's script and judge them with its classification.
+func TestImmutableObjectCache(t *testing.T) {
+	request := Request{Capabilities: []Capability{CapabilityImmutableObjectCache}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}}
+	for name, tc := range map[string]struct {
+		code   int
+		stdout string
+		want   State
+	}{
+		"overlay2":    {0, "", StateObserved},
+		"EOPNOTSUPP":  {4, "95\n", StateUnavailable},
+		"other errno": {5, "13\n", StateUnknown},
+		"no result":   {6, "1\n", StateUnknown},
+		"conflict":    {3, "", StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var directories []string
+			ctr := &testContainer{id: "c", run: func(_ context.Context, argv []string) (supervised.Report, error) {
+				if argv[2] != rbdcache.Script || argv[4] != "reserve" {
+					return supervised.Report{}, fmt.Errorf("argv %q", argv)
+				}
+				directories = append(directories, argv[5])
+				return supervised.Report{ExitCode: tc.code, Stdout: []byte(tc.stdout)}, nil
+			}}
+			report, err := probeChecker(linuxEngine(), &testProbes{starts: []testStart{{ctr: ctr}}}, cephRun()).check(t.Context(), request)
+			requireShareable(t, report, err)
+			if got := report.Verdict(CapabilityImmutableObjectCache); got != tc.want || (err != nil) != (tc.want == StateUnknown) {
+				t.Fatalf("%s, err %v", got, err)
+			}
+			if len(directories) != 2 || !strings.HasPrefix(directories[0], "/var/run/ceph/immutable-object-cache-") || !strings.HasPrefix(directories[1], "/var/cache/ceph/.immutable-object-cache-") {
+				t.Fatalf("directories %q", directories)
+			}
+			if check, _ := report.Lookup(CheckKeyImmutableObjectCacheCachePath); strings.Contains(check.Reason+check.Guidance, "/var/") {
+				t.Errorf("a path reached the report: %+v", check)
+			}
+			if state, _ := cacheState(directories[1], supervised.Report{ExitCode: tc.code, Stdout: []byte(tc.stdout)}); tc.code >= 4 && (state == StateUnavailable) != errors.Is(rbdcache.RenameProbeError(directories[1], supervised.Report{ExitCode: tc.code, Stdout: []byte(tc.stdout)}), ceph.ErrEnvironmentUnavailable) {
+				t.Errorf("state %s disagrees with the operation", state)
+			}
+		})
+	}
+}
+
 // One call observes block I/O and network faults with one image each, and
 // records each family's helper.
 func TestImagesServeSeveralFamilies(t *testing.T) {
@@ -640,6 +684,32 @@ func TestImagesServeSeveralFamilies(t *testing.T) {
 	} {
 		if _, err := c.check(t.Context(), Request{Capabilities: []Capability{CapabilityBlockIODelay, CapabilityNetworkNetem}, Level: LevelHelper, Images: images}); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Every capability's checks at LevelInspect are concluded by the engine
+// information or not run; the facts keep only the allowlist.
+func TestInspectEveryCapability(t *testing.T) {
+	report, err := probeChecker(cpuEngineInfo(), &testProbes{}, cephRun()).check(t.Context(), Request{Capabilities: capabilities})
+	requireShareable(t, report, err)
+	if err != nil || len(report.Helpers) != 0 {
+		t.Fatalf("%v %+v", err, report.Helpers)
+	}
+	if report.Engine.StorageDriver != "overlay2" || report.Engine.CPUCFSQuota == nil || !*report.Engine.CPUCFSQuota {
+		t.Fatalf("facts %+v", report.Engine)
+	}
+	for _, check := range report.Checks {
+		if slices.Contains(inspectKeys, check.Key) {
+			continue
+		}
+		if check.State != StateNotRun || check.Reason != "needs a helper level check" {
+			t.Errorf("%+v", check)
+		}
+	}
+	for _, capability := range capabilities {
+		if got := report.Verdict(capability); got != StateUnknown {
+			t.Errorf("%s: %s", capability, got)
 		}
 	}
 }

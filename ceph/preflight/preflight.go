@@ -68,6 +68,10 @@ const (
 	// dual-stack bridge whose containers get a global IPv6 address.
 	// ceph.AddressIPv4MappedIPv6 keeps an IPv4 bridge and does not need it.
 	CapabilityIPv6 Capability = "ipv6"
+	// CapabilityImmutableObjectCache is rbd.StartImmutableObjectCache with its
+	// default paths: an atomic RENAME_NOREPLACE on the container filesystem
+	// at the cache path and at the socket directory.
+	CapabilityImmutableObjectCache Capability = "immutable-object-cache"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -76,7 +80,7 @@ var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
 	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork, CapabilityPacketCapture,
-	CapabilityIPv6,
+	CapabilityIPv6, CapabilityImmutableObjectCache,
 }
 
 // Level selects how far Observe looks.
@@ -113,8 +117,10 @@ type Images struct {
 	// of the packet-capture extension, for CapabilityPacketCapture.
 	Capture string
 	// Ceph is the Ceph image of the fixture, such as ceph.DefaultImage or a
-	// role image that carries python3, for the capabilities whose operations
-	// run in a Ceph container.
+	// role image that carries python3, for CapabilityCPULimit,
+	// CapabilityHostNetwork, CapabilityIPv6 and
+	// CapabilityImmutableObjectCache, whose operations run in a Ceph
+	// container.
 	Ceph string
 }
 
@@ -133,7 +139,7 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityHostNetwork, CapabilityIPv6:
+	case CapabilityCPULimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
 		return "Ceph"
 	}
 	return ""
@@ -285,6 +291,16 @@ const (
 	// CheckKeyIPv6Address is a global IPv6 address of a container on that
 	// bridge, by the rule of the MON bootstrap.
 	CheckKeyIPv6Address CheckKey = "ipv6.address"
+
+	// CheckKeyImmutableObjectCacheHelperStart is the start of the helper
+	// that probes the container filesystem.
+	CheckKeyImmutableObjectCacheHelperStart CheckKey = "immutable-object-cache.helper-start"
+	// CheckKeyImmutableObjectCacheCachePath is RENAME_NOREPLACE at the
+	// default cache path.
+	CheckKeyImmutableObjectCacheCachePath CheckKey = "immutable-object-cache.cache-path"
+	// CheckKeyImmutableObjectCacheSocketDirectory is RENAME_NOREPLACE in the
+	// directory of the default socket.
+	CheckKeyImmutableObjectCacheSocketDirectory CheckKey = "immutable-object-cache.socket-directory"
 )
 
 // Source names the observation that concluded a check.
@@ -326,7 +342,7 @@ type Platform struct {
 // reports Docker Desktop, false otherwise. Backend is wsl2 when the kernel
 // reports a WSL 2 kernel. Rootless and UserNamespaces come from the engine's
 // security options. CPUCFSQuota is whether the engine reports CFS bandwidth
-// control.
+// control, and StorageDriver the name of its storage driver.
 type EngineFacts struct {
 	Transport       string `json:"transport,omitempty"`
 	ServerVersion   string `json:"server_version,omitempty"`
@@ -336,6 +352,7 @@ type EngineFacts struct {
 	OperatingSystem string `json:"operating_system,omitempty"`
 	CgroupVersion   string `json:"cgroup_version,omitempty"`
 	CPUCFSQuota     *bool  `json:"cpu_cfs_quota,omitempty"`
+	StorageDriver   string `json:"storage_driver,omitempty"`
 	Desktop         *bool  `json:"desktop,omitempty"`
 	Backend         string `json:"backend,omitempty"`
 	Rootless        *bool  `json:"rootless,omitempty"`
