@@ -22,7 +22,7 @@ type OSDOptions struct {
 }
 
 // WithPlacement places the new OSD in the logical CRUSH location config
-// describes (OSDConfig documents its defaults). All four fields are set
+// describes (OSDConfig documents its defaults). All five fields are set
 // together: an empty field is an explicit request for its default, and
 // WithPlacement(OSDConfig{}) is an explicit default placement. A later call on
 // the same value replaces the earlier placement entirely.
