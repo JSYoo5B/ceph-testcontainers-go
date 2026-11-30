@@ -147,7 +147,11 @@ saw: a check is `unavailable` exactly where the operation would return
 other than block I/O judge the engine only. An image that does not meet the
 contract of its helper (missing tools, a capture helper that runs as root)
 leaves their checks `unknown`, with guidance to use an image that does; the
-operation refuses such an image with `ceph.ErrImageCapability`.
+operation refuses such an image with `ceph.ErrImageCapability`. Where a
+probe would read an image's failure as the engine's, the helper first
+establishes that the image runs it: the CPU limit probe runs `cat`, and the
+IPv6 probe requires `hostname -i` to list addresses before it applies the
+bootstrap's refusal.
 
 `Observe` returns an error with the report for every `unknown` check that a
 failed observation left, and for a helper whose removal was not confirmed.
@@ -164,7 +168,9 @@ Cases that are easy to read wrongly:
   `dmsetup targets` that fails proves nothing: the targets are `unknown`.
 - An engine that refuses a helper's configuration makes its start check
   unavailable, because the operation needs the same configuration, and leaves
-  the checks after it `not-run`. An engine that refuses a network helper's
+  the checks after it `not-run`. The helper's image is provided before the
+  container is created, so a registry that refuses the pull is the image's:
+  the check is `unknown` with an error, never a refused configuration. An engine that refuses a network helper's
   `tc` with "Operation not permitted" makes `network.net-admin` unavailable.
 - At `LevelInspect`, `host-network.reach` stays `unknown` on any Linux
   engine: Docker Desktop does not expose its host networking setting, and
