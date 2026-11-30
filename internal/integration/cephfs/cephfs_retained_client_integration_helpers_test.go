@@ -590,9 +590,9 @@ func runCephFSRetainedClient(t *testing.T, failover cephFSFailover, opts ...test
 	// With two ranks, a session watch follows this client and a second one
 	// across the takeover of rank 1, the second's eviction and this one's
 	// unmount.
-	var watched *rankOneSessionWatch
+	var watched *rankOneWatch
 	if failover == cephFSRankOneTakeover {
-		watched = startRankOneSessionWatch(t, ctx, cluster, fs, "/pinned", rankZero, session)
+		watched = startRankOneWatch(t, ctx, cluster, fs, "/pinned", rankZero, session)
 	}
 	t.Logf("CEPHFS_RETAINED baseline fscid=%d rank%d mds=%s gid=%d cid=%s client=%d pid=%d address=%s inode=%d raw: %s",
 		before.FilesystemID, failedRank, old.Name, old.GID, cid, baseline.Client, baseline.PID, session.Address, baseline.Inode, cephFSRawSessionSummary(rawBefore))

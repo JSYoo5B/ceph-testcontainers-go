@@ -161,12 +161,12 @@ func sessionWatchKeyOf(s cephfssession.Session) sessionWatchKey {
 	return sessionWatchKey{rank: s.Rank, id: s.ID, address: s.Address}
 }
 
-// rankOneSessionWatch watches two clients of a filesystem with two active
+// rankOneWatch watches two clients of a filesystem with two active
 // ranks while rank 1 is taken over: the retained client, and a departing
 // client in another container that is evicted after the takeover. Each has
 // one session on each rank, opened by its mount on rank 0 and by its file in
 // the directory pinned to rank 1.
-type rankOneSessionWatch struct {
+type rankOneWatch struct {
 	log                 *sessionWatchLog
 	departingActor      *cephFSActorRun
 	retained, departing uint64
@@ -179,13 +179,13 @@ type rankOneSessionWatch struct {
 	takeover          cephfssession.WatchEvent
 }
 
-// startRankOneSessionWatch starts the departing client, which creates a file
+// startRankOneWatch starts the departing client, which creates a file
 // in the pinned directory, waits until both ranks hold its open session, and
 // starts the watch of both clients. retained are the retained client's open
 // sessions on rank 0 and rank 1.
-func startRankOneSessionWatch(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, pinned string, retained ...cephfssession.Session) *rankOneSessionWatch {
+func startRankOneWatch(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, pinned string, retained ...cephfssession.Session) *rankOneWatch {
 	t.Helper()
-	w := &rankOneSessionWatch{retained: retained[0].ID, sessions: map[sessionWatchKey]cephfssession.Session{}}
+	w := &rankOneWatch{retained: retained[0].ID, sessions: map[sessionWatchKey]cephfssession.Session{}}
 	w.departingActor = startCephFSActor(t, ctx, cluster, harness.ToolkitContainer(t, cluster), cephFSRetainedActor, fs.FilesystemName, "/tmp/departing-actor",
 		pinned+"/departing", pinned+"/departing-renamed", hex.EncodeToString([]byte("departing")), hex.EncodeToString([]byte("-tail")), hex.EncodeToString([]byte("x")), "-")
 	opened := w.departingActor.Receipt(t, ctx, 1)
@@ -209,7 +209,7 @@ func startRankOneSessionWatch(t *testing.T, ctx context.Context, cluster *ceph.C
 
 // listsAll reports whether sessions are exactly the four baseline sessions,
 // each open.
-func (w *rankOneSessionWatch) listsAll(sessions []cephfssession.Session) bool {
+func (w *rankOneWatch) listsAll(sessions []cephfssession.Session) bool {
 	return listsOpenSessions(w.sessions, sessions)
 }
 
@@ -232,7 +232,7 @@ func listsOpenSessions(want map[sessionWatchKey]cephfssession.Session, sessions 
 // rank 1 by one, the daemon that took it over: rank 0 kept its daemon, so it
 // is compared and nothing changed on it, while rank 1 is rebaselined; every
 // session is listed, on both ranks, with the address it had.
-func (w *rankOneSessionWatch) takenOver(t *testing.T, ctx context.Context, zero, one cephfs.MDSDaemonStatus) {
+func (w *rankOneWatch) takenOver(t *testing.T, ctx context.Context, zero, one cephfs.MDSDaemonStatus) {
 	t.Helper()
 	roster := []cephfssession.RankHolder{{Rank: 0, Name: zero.Name, GID: zero.GID}, {Rank: 1, Name: one.Name, GID: one.GID}}
 	w.takeover = w.log.await(t, ctx, time.Minute, func(e cephfssession.WatchEvent) bool {
@@ -248,7 +248,7 @@ func (w *rankOneSessionWatch) takenOver(t *testing.T, ctx context.Context, zero,
 // session of the client when its OSDMap carries that entry. The watch must
 // remove both sessions, each from a sample of the daemon that listed it, and
 // nothing else; the blocklist, read on its own, names the removed address.
-func (w *rankOneSessionWatch) evict(t *testing.T, ctx context.Context, cluster *ceph.Container, zero cephfs.MDSDaemonStatus) {
+func (w *rankOneWatch) evict(t *testing.T, ctx context.Context, cluster *ceph.Container, zero cephfs.MDSDaemonStatus) {
 	t.Helper()
 	w.evicted = time.Now()
 	harness.MustCeph(t, ctx, cluster, "tell", "mds."+zero.Name, "client", "evict", "id="+strconv.FormatUint(w.departing, 10))
@@ -276,12 +276,12 @@ func (w *rankOneSessionWatch) evict(t *testing.T, ctx context.Context, cluster *
 }
 
 // finishing records that the retained client is told to close.
-func (w *rankOneSessionWatch) finishing() { w.finished = time.Now() }
+func (w *rankOneWatch) finishing() { w.finished = time.Now() }
 
 // unmounted requires the watch to remove both sessions of the retained
 // client after it closed and unmounted, while no blocklist entry names it,
 // and then stops the watch and checks the whole log.
-func (w *rankOneSessionWatch) unmounted(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+func (w *rankOneWatch) unmounted(t *testing.T, ctx context.Context, cluster *ceph.Container) {
 	t.Helper()
 	removals := w.awaitRemoval(t, ctx, w.retained)
 	entries, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
@@ -299,7 +299,7 @@ func (w *rankOneSessionWatch) unmounted(t *testing.T, ctx context.Context, clust
 	t.Logf("CEPHFS_SESSION_WATCH unmounted client.%d: removal events %v, %s after its close; not blocklisted", w.retained, removals, time.Since(w.finished).Round(time.Second))
 }
 
-func (w *rankOneSessionWatch) retainedAddress() string {
+func (w *rankOneWatch) retainedAddress() string {
 	for key := range w.sessions {
 		if key.id == w.retained {
 			return key.address
@@ -310,7 +310,7 @@ func (w *rankOneSessionWatch) retainedAddress() string {
 
 // awaitRemoval waits until the watch has removed both sessions of client and
 // returns the sequence numbers of the events that removed them.
-func (w *rankOneSessionWatch) awaitRemoval(t *testing.T, ctx context.Context, client uint64) []uint64 {
+func (w *rankOneWatch) awaitRemoval(t *testing.T, ctx context.Context, client uint64) []uint64 {
 	t.Helper()
 	var sequences []uint64
 	w.log.awaitLog(t, ctx, 2*time.Minute, func(events []cephfssession.WatchEvent) bool {
@@ -335,7 +335,7 @@ func (w *rankOneSessionWatch) awaitRemoval(t *testing.T, ctx context.Context, cl
 // once and only by a sample that completed after its client was evicted or
 // closed. A sample that overlaps the action may show it. It logs the counts
 // and the read times.
-func (w *rankOneSessionWatch) check(t *testing.T) {
+func (w *rankOneWatch) check(t *testing.T) {
 	t.Helper()
 	events := w.log.snapshot()
 	gaps := w.log.checkNoRemoval(t)
