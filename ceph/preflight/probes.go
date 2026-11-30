@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
@@ -59,6 +60,8 @@ type probeContainer interface {
 	Run(ctx context.Context, label string, argv ...string) (supervised.Report, error)
 	// Exec runs argv directly, for an image without python3.
 	Exec(ctx context.Context, argv ...string) (supervised.Report, error)
+	// CPUFiles reads the cgroup files with cpulimit.Read.
+	CPUFiles(ctx context.Context) ([]byte, error)
 	Terminate(ctx context.Context) error
 }
 
@@ -102,6 +105,10 @@ func (d dockerContainer) Exec(ctx context.Context, argv ...string) (supervised.R
 		return supervised.Report{}, err
 	}
 	return supervised.Report{ExitCode: code, Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, nil
+}
+
+func (d dockerContainer) CPUFiles(ctx context.Context) ([]byte, error) {
+	return cpulimit.Read(ctx, d.ctr)
 }
 
 func (d dockerContainer) Terminate(ctx context.Context) error {
@@ -225,6 +232,9 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	}
 	if linux && has(CapabilityZoneBoundary) {
 		errs = append(errs, observeZone(ctx, probes, hooks, request.Images.Zone, report)...)
+	}
+	if has(CapabilityCPULimit) && report.state(CheckKeyCPUCgroupV2) == StateObserved && report.state(CheckKeyCPUCFSQuota) == StateObserved {
+		errs = append(errs, observeCPU(ctx, probes, request.Images.Ceph, report)...)
 	}
 	return errs
 }

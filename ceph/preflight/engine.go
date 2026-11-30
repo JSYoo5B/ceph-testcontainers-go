@@ -51,7 +51,8 @@ var networkCapabilities = []Capability{CapabilityNetworkNetem, CapabilityNetwork
 
 // plan lists the checks of the requested capabilities, each with the
 // capabilities that depend on it. Engine reachability is a gate of every
-// capability and a Linux engine of every other capability.
+// capability, a Linux engine of every capability but CapabilityCPULimit,
+// whose operation judges the engine by its cgroup alone.
 func plan(requested []Capability) []Check {
 	checks := []Check{{Key: CheckKeyEngineInfo, Capabilities: append([]Capability{CapabilityEngine}, requested...)}}
 	add := func(key CheckKey, of []Capability) {
@@ -59,7 +60,7 @@ func plan(requested []Capability) []Check {
 			checks = append(checks, Check{Key: key, Capabilities: slices.Clone(of)})
 		}
 	}
-	add(CheckKeyEngineOS, requested)
+	add(CheckKeyEngineOS, slices.DeleteFunc(slices.Clone(requested), func(c Capability) bool { return c == CapabilityCPULimit }))
 	blockIO := pick(requested, CapabilityBlockIODelay, CapabilityBlockIOEIO)
 	for _, key := range []CheckKey{CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools, CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear} {
 		add(key, blockIO)
@@ -78,6 +79,7 @@ func plan(requested []Capability) []Check {
 		keys       []CheckKey
 	}{
 		{CapabilityZoneBoundary, []CheckKey{CheckKeyZoneRouterStart, CheckKeyZoneRouteAgent}},
+		{CapabilityCPULimit, []CheckKey{CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyCPUController}},
 	} {
 		for _, key := range group.keys {
 			add(key, pick(requested, group.capability))
@@ -194,6 +196,8 @@ func facts(info system.Info, transport string) EngineFacts {
 		OperatingSystem: info.OperatingSystem,
 		CgroupVersion:   info.CgroupVersion,
 	}
+	cfsQuota := info.CPUCfsQuota
+	f.CPUCFSQuota = &cfsQuota
 	desktop := strings.Contains(info.OperatingSystem, "Docker Desktop")
 	f.Desktop = &desktop
 	if strings.Contains(strings.ToLower(info.KernelVersion), "microsoft-standard-wsl2") {
@@ -224,10 +228,14 @@ func inspectLevel(report *Report, request Request) []error {
 			errs = append(errs, err)
 		}
 	}
+	if slices.Contains(request.Capabilities, CapabilityCPULimit) {
+		cpuEngine(report)
+	}
 	return errs
 }
 
-// engineOS is the gate that every capability needs a Linux engine. An engine that answered without its operating system returns
+// engineOS is the gate that every capability but CapabilityCPULimit needs a
+// Linux engine. An engine that answered without its operating system returns
 // an error.
 func engineOS(report *Report) error {
 	switch report.Engine.OSType {

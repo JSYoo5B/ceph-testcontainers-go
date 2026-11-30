@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 54,
+  "count": 58,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -20,6 +20,12 @@
       "current": "ceph/preflight.CapabilityBlockIOEIO",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityBlockIOEIO",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityCPULimit",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityCPULimit",
       "decision": "baseline"
     },
     {
@@ -110,6 +116,24 @@
       "current": "ceph/preflight.CheckKeyBlockIOTargetLinear",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyBlockIOTargetLinear",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCPUCFSQuota",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCPUCFSQuota",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCPUCgroupV2",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCPUCgroupV2",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCPUController",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCPUController",
       "decision": "baseline"
     },
     {

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 40,
+  "count": 41,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -16,6 +16,7 @@
     "ceph/preflight.EngineFacts": [
       "EngineFacts.Architecture field string `json:\"architecture,omitempty\"`",
       "EngineFacts.Backend field string `json:\"backend,omitempty\"`",
+      "EngineFacts.CPUCFSQuota field *bool `json:\"cpu_cfs_quota,omitempty\"`",
       "EngineFacts.CgroupVersion field string `json:\"cgroup_version,omitempty\"`",
       "EngineFacts.Desktop field *bool `json:\"desktop,omitempty\"`",
       "EngineFacts.KernelVersion field string `json:\"kernel_version,omitempty\"`",

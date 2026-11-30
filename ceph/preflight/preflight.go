@@ -53,6 +53,10 @@ const (
 	// run with namespaced forwarding sysctls, and the route agents, which run
 	// ip with NET_ADMIN.
 	CapabilityZoneBoundary Capability = "zone.boundary"
+	// CapabilityCPULimit is fault.ApplyCPULimit: cgroup v2, CFS bandwidth
+	// control and a cgroup namespace of the container's own with the cpu
+	// controller.
+	CapabilityCPULimit Capability = "cpu.limit"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -60,7 +64,7 @@ const (
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
-	CapabilityZoneBoundary,
+	CapabilityZoneBoundary, CapabilityCPULimit,
 }
 
 // Level selects how far Observe looks.
@@ -114,6 +118,8 @@ func imageField(capability Capability) string {
 		return "Netem"
 	case CapabilityZoneBoundary:
 		return "Zone"
+	case CapabilityCPULimit:
+		return "Ceph"
 	}
 	return ""
 }
@@ -228,6 +234,14 @@ const (
 	// CheckKeyZoneRouteAgent is a route agent with NET_ADMIN only that runs
 	// ip and changes a route in the router's namespace.
 	CheckKeyZoneRouteAgent CheckKey = "zone.route-agent"
+
+	// CheckKeyCPUCgroupV2 is the engine's cgroup v2.
+	CheckKeyCPUCgroupV2 CheckKey = "cpu.cgroup-v2"
+	// CheckKeyCPUCFSQuota is the engine's CFS bandwidth control.
+	CheckKeyCPUCFSQuota CheckKey = "cpu.cfs-quota"
+	// CheckKeyCPUController is a CPU-limited container's own cgroup v2
+	// namespace with the cpu controller, its cpu.max and cpu.stat.
+	CheckKeyCPUController CheckKey = "cpu.controller"
 )
 
 // Source names the observation that concluded a check.
@@ -268,7 +282,8 @@ type Platform struct {
 // Desktop is set once the engine information was read: true when the engine
 // reports Docker Desktop, false otherwise. Backend is wsl2 when the kernel
 // reports a WSL 2 kernel. Rootless and UserNamespaces come from the engine's
-// security options.
+// security options. CPUCFSQuota is whether the engine reports CFS bandwidth
+// control.
 type EngineFacts struct {
 	Transport       string `json:"transport,omitempty"`
 	ServerVersion   string `json:"server_version,omitempty"`
@@ -277,6 +292,7 @@ type EngineFacts struct {
 	KernelVersion   string `json:"kernel_version,omitempty"`
 	OperatingSystem string `json:"operating_system,omitempty"`
 	CgroupVersion   string `json:"cgroup_version,omitempty"`
+	CPUCFSQuota     *bool  `json:"cpu_cfs_quota,omitempty"`
 	Desktop         *bool  `json:"desktop,omitempty"`
 	Backend         string `json:"backend,omitempty"`
 	Rootless        *bool  `json:"rootless,omitempty"`
@@ -495,7 +511,7 @@ func (r *Report) state(key CheckKey) State {
 }
 
 // inspectKeys are the checks that LevelInspect observes.
-var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS}
+var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota}
 
 // notRun gives every check that no observation reached its reason.
 func notRun(r *Report) {

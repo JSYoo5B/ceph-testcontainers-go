@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -39,11 +40,13 @@ func (p *testProbes) Start(_ context.Context, _ string, _ ...testcontainers.Cont
 	return start.ctr, start.err
 }
 
-// testContainer answers the probe commands with run and exec, and
+// testContainer answers the probe commands with run, exec and cpu, and
 // records its removal.
 type testContainer struct {
 	id               string
 	run, exec        func(ctx context.Context, argv []string) (supervised.Report, error)
+	cpu              []byte
+	cpuErr           error
 	terminateErr     error
 	terminated       int
 	terminateCtxLive bool
@@ -58,6 +61,8 @@ func (c *testContainer) Run(ctx context.Context, _ string, argv ...string) (supe
 func (c *testContainer) Exec(ctx context.Context, argv ...string) (supervised.Report, error) {
 	return c.exec(ctx, argv)
 }
+
+func (c *testContainer) CPUFiles(context.Context) ([]byte, error) { return c.cpu, c.cpuErr }
 
 func (c *testContainer) Terminate(ctx context.Context) error {
 	c.terminated++
@@ -74,6 +79,12 @@ func probeChecker(engine *testEngine, probes *testProbes, run runChecks) checker
 		probes: func() prober { return probes },
 		run:    func() runChecks { return run },
 	}
+}
+
+func cpuEngineInfo() *testEngine {
+	engine := linuxEngine()
+	engine.info.CPUCfsQuota = true
+	return engine
 }
 
 func reply(stdout string, code int, stderr string) func(context.Context, []string) (supervised.Report, error) {
@@ -296,6 +307,67 @@ func helperNames(r *Report) []string {
 		names = append(names, h.Name)
 	}
 	return names
+}
+
+// At LevelInspect the CPU limit verdict is unavailable exactly when
+// fault.ApplyCPULimit's engine rules (cpulimit.CgroupRefusal and
+// QuotaRefusal) refuse the engine information.
+func TestCPUInspectFollowsApplyCPULimit(t *testing.T) {
+	for _, tc := range []struct {
+		cgroup string
+		quota  bool
+	}{{"2", true}, {"1", true}, {"", true}, {"2", false}, {"1", false}} {
+		engine := linuxEngine()
+		engine.info.CgroupVersion, engine.info.CPUCfsQuota = tc.cgroup, tc.quota
+		report, err := probeChecker(engine, &testProbes{}, cephRun()).check(t.Context(), Request{Capabilities: []Capability{CapabilityCPULimit}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused := errors.Join(cpulimit.CgroupRefusal(tc.cgroup), cpulimit.QuotaRefusal(tc.quota)) != nil
+		if got := report.Verdict(CapabilityCPULimit); (got == StateUnavailable) != refused || (!refused && got != StateUnknown) {
+			t.Errorf("cgroup %q quota %t: %s", tc.cgroup, tc.quota, got)
+		}
+		if _, planned := report.Lookup(CheckKeyEngineOS); planned {
+			t.Errorf("the CPU limit judges the engine by its cgroup only")
+		}
+	}
+}
+
+func cpuFiles(cgroup, max string) []byte {
+	return []byte(cgroup + "\n" + cgroup + "\n" + max + "\nusage_usec 10\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\n")
+}
+
+func TestCPUController(t *testing.T) {
+	request := Request{Capabilities: []Capability{CapabilityCPULimit}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}}
+	for name, tc := range map[string]struct {
+		ctr  *testContainer
+		want State
+	}{
+		"limited":          {&testContainer{id: "c", cpu: cpuFiles("0::/", "50000 100000")}, StateObserved},
+		"host cgroup":      {&testContainer{id: "c", cpu: cpuFiles("0::/system.slice/docker-1.scope", "50000 100000")}, StateUnavailable},
+		"files unreadable": {&testContainer{id: "c", cpuErr: cpulimit.Environment("the target's cgroup v2 CPU files are unreadable: cat exited 1: /sys/fs/cgroup/cpu.max")}, StateUnavailable},
+		"limit not shown":  {&testContainer{id: "c", cpu: cpuFiles("0::/", "max 100000")}, StateUnknown},
+		"exec failed":      {&testContainer{id: "c", cpuErr: errors.New("exec on 10.9.8.7")}, StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report, err := probeChecker(cpuEngineInfo(), &testProbes{starts: []testStart{{ctr: tc.ctr}}}, cephRun()).check(t.Context(), request)
+			requireShareable(t, report, err)
+			if got := report.Verdict(CapabilityCPULimit); got != tc.want || (err != nil) != (tc.want == StateUnknown) {
+				t.Fatalf("%s, err %v", got, err)
+			}
+			if tc.ctr.terminated != 1 || !report.Helpers[0].Released {
+				t.Fatalf("helper %+v", report.Helpers)
+			}
+		})
+	}
+	// The probe's decoding is the operation's: cpulimit.Parse judges each
+	// reading the same way.
+	for _, data := range [][]byte{cpuFiles("0::/", "50000 100000"), cpuFiles("0::/x", "50000 100000"), cpuFiles("0::/", "max 100000")} {
+		_, _, err := cpulimit.Parse(data)
+		if state, _ := cpuState(data, nil); (state == StateUnavailable) != errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+			t.Errorf("%q: %s, operation %v", data, state, err)
+		}
+	}
 }
 
 // One call observes block I/O and network faults with one image each, and
