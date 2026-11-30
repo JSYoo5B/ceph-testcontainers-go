@@ -45,10 +45,13 @@ const (
 // second argument is a port count, for ports the kernel chooses, or a JSON list
 // of the exact ports to take. An exact port may still have connections of its
 // previous listener in TIME_WAIT, which SO_REUSEADDR admits; a listening socket
-// on it still makes the bind fail.
+// on it still makes the bind fail. An optional third argument is a banner
+// that the first socket sends to each connection it accepts, as a listener
+// whose reachability ceph/preflight probes with probeBanner.
 const hostPortAllocatorScript = `import ipaddress, json, signal, socket, sys, time
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 address, spec = sys.argv[1], json.loads(sys.argv[2])
+banner = sys.argv[3].encode() if len(sys.argv) > 3 else None
 wanted = [0] * spec if isinstance(spec, int) else spec
 family = socket.AF_INET6 if ipaddress.ip_address(address).version == 6 else socket.AF_INET
 sockets = []
@@ -62,8 +65,15 @@ for port in wanted:
     candidate.listen(1)
     sockets.append(candidate)
 print('TC_CEPH_HOST_PORT_LEASE ' + json.dumps([candidate.getsockname()[1] for candidate in sockets]), flush=True)
-while True:
+while banner is None:
     time.sleep(86400)
+while True:
+    conn, _ = sockets[0].accept()
+    try:
+        conn.sendall(banner)
+    except OSError:
+        pass
+    conn.close()
 `
 
 type hostPortLease struct {
@@ -122,7 +132,7 @@ func reserveHostPorts(ctx context.Context, image, address string, count int, tim
 	if count <= 0 {
 		return nil, errors.New("host port reservation requires a positive count")
 	}
-	return reserveHostPortSpec(ctx, image, address, strconv.Itoa(count), count, nil, timeout, opts...)
+	return reserveHostPortSpec(ctx, image, address, strconv.Itoa(count), "", count, nil, timeout, opts...)
 }
 
 // reserveExactHostPorts takes exactly ports on address, in that order, and
@@ -143,10 +153,12 @@ func reserveExactHostPorts(ctx context.Context, image, address string, ports []i
 	if err != nil {
 		return nil, err
 	}
-	return reserveHostPortSpec(ctx, image, address, string(spec), len(ports), ports, timeout, opts...)
+	return reserveHostPortSpec(ctx, image, address, string(spec), "", len(ports), ports, timeout, opts...)
 }
 
-func reserveHostPortSpec(ctx context.Context, image, address, spec string, count int, exact []int, timeout time.Duration, opts ...testcontainers.ContainerCustomizer) (*hostPortLease, error) {
+// reserveHostPortSpec takes the ports of spec on address. A non-empty
+// banner makes the first port answer each connection with it.
+func reserveHostPortSpec(ctx context.Context, image, address, spec, banner string, count int, exact []int, timeout time.Duration, opts ...testcontainers.ContainerCustomizer) (*hostPortLease, error) {
 	if strings.TrimSpace(image) == "" || timeout <= 0 {
 		return nil, errors.New("host port reservation requires an image and a positive timeout")
 	}
@@ -155,10 +167,14 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec string, count
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	argv := []string{"-u", "-c", hostPortAllocatorScript, address, spec}
+	if banner != "" {
+		argv = append(argv, banner)
+	}
 	ctr, err := testcontainers.Run(ctx, image, append([]testcontainers.ContainerCustomizer{
 		hostContainerCustomizer(address),
 		testcontainers.WithEntrypoint("python3"),
-		testcontainers.WithCmd("-u", "-c", hostPortAllocatorScript, address, spec),
+		testcontainers.WithCmd(argv...),
 		testcontainers.WithWaitStrategy(wait.ForLog(hostPortLeasePrefix).WithStartupTimeout(timeout)),
 	}, opts...)...)
 	lease := &hostPortLease{ctr: ctr}

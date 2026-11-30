@@ -188,11 +188,11 @@ func (n NetworkConfig) apply(o *options) error {
 		}
 	}
 	if n.set&networkHostAddress != 0 {
-		ip := net.ParseIP(n.hostAddress)
-		if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
-			return fmt.Errorf("host address must be a specific IPv4 address")
+		address, err := hostAddressRule(n.hostAddress)
+		if err != nil {
+			return err
 		}
-		publicAddress = ip.String()
+		publicAddress = address
 	}
 	if n.set&networkMessengerMode != 0 {
 		if m := n.messengerMode; m != MessengerDefault && m != MessengerV2Secure && m != MessengerV2Only {
@@ -237,4 +237,14 @@ func networkFieldName(f networkField) string {
 	default:
 		return "Messenger policy"
 	}
+}
+
+// hostAddressRule is the rule of WithHostAddress, which ceph/preflight
+// shares: a specific IPv4 address, returned in its canonical form.
+func hostAddressRule(address string) (string, error) {
+	ip := net.ParseIP(address)
+	if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+		return "", fmt.Errorf("host address must be a specific IPv4 address")
+	}
+	return ip.String(), nil
 }
