@@ -79,6 +79,14 @@ func runCPU(ctx context.Context, probes prober, r *resources, image string, repo
 	if err != nil {
 		return []error{startFailed(ctx, err, report, CheckKeyCPUController, refused, cpuControllerGuidance, cpuImageGuidance)}
 	}
+	// cpulimit.Read takes any end of cat for unreadable files, so first
+	// establish that the image runs cat at all.
+	if result, err := helper.Exec(ctx, "cat", "/dev/null"); err != nil || result.ExitCode != 0 {
+		if err != nil && interrupted(ctx, err) {
+			return []error{probeFailed(ctx, err, report, CheckKeyCPUController, cpuImageGuidance)}
+		}
+		return []error{imageFailed(report, CheckKeyCPUController, cpuImageGuidance)}
+	}
 	data, err := helper.CPUFiles(ctx)
 	if err != nil && !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 		return []error{probeFailed(ctx, err, report, CheckKeyCPUController, cpuImageGuidance)}

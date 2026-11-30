@@ -80,7 +80,11 @@ func (c *testContainer) Run(ctx context.Context, _ string, argv ...string) (supe
 	return c.run(ctx, argv)
 }
 
+// Exec answers with exec; without one every command succeeds silently.
 func (c *testContainer) Exec(ctx context.Context, argv ...string) (supervised.Report, error) {
+	if c.exec == nil {
+		return supervised.Report{}, nil
+	}
 	return c.exec(ctx, argv)
 }
 
@@ -400,6 +404,9 @@ func TestCPUController(t *testing.T) {
 		"files unreadable": {&testContainer{id: "c", cpuErr: cpulimit.Environment("the target's cgroup v2 CPU files are unreadable: cat exited 1: /sys/fs/cgroup/cpu.max")}, StateUnavailable},
 		"limit not shown":  {&testContainer{id: "c", cpu: cpuFiles("0::/", "max 100000")}, StateUnknown},
 		"exec failed":      {&testContainer{id: "c", cpuErr: errors.New("exec on 10.9.8.7")}, StateUnknown},
+		// cpulimit.Read would take cat's exit for unreadable files.
+		"image without cat": {&testContainer{id: "c", exec: reply("", 127, "exec: \"cat\": executable file not found in $PATH"),
+			cpuErr: cpulimit.Environment("the target's cgroup v2 CPU files are unreadable: cat exited 127")}, StateUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			report, err := probeChecker(cpuEngineInfo(), &testProbes{starts: []testStart{{ctr: tc.ctr}}}, cephRun()).check(t.Context(), request)
@@ -721,6 +728,54 @@ func TestInspectEveryCapability(t *testing.T) {
 	}
 }
 
+// The IPv6 probe's real shell output: a container whose hostname -i is
+// missing, fails or lists nothing is the image's, not an engine without
+// IPv6; only the rule's own refusal of listed addresses is unavailable.
+func TestIPv6AddressRuleOutput(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	for name, tc := range map[string]struct {
+		hostname string // the fake hostname's script; empty means no hostname
+		want     State
+	}{
+		"global IPv6":       {"echo '172.18.0.2 fd00:9::2'", StateObserved},
+		"IPv4 only":         {"echo '172.18.0.2'", StateUnavailable},
+		"link-local only":   {"echo '172.18.0.2 fe80::1'", StateUnavailable},
+		"no hostname":       {"", StateUnknown},
+		"hostname fails":    {"echo 'hostname: Name or service not known' >&2; exit 1", StateUnknown},
+		"hostname is empty": {"true", StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			if tc.hostname != "" {
+				if err := os.WriteFile(filepath.Join(bin, "hostname"), []byte("#!/bin/sh\n"+tc.hostname+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctr := &testContainer{id: "c", exec: func(ctx context.Context, argv []string) (supervised.Report, error) {
+				cmd := exec.CommandContext(ctx, "/bin/sh", argv[1:]...)
+				cmd.Env = []string{"PATH=" + bin}
+				var stdout, stderr strings.Builder
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				if err := cmd.Run(); err != nil {
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) {
+						return supervised.Report{}, err
+					}
+				}
+				return supervised.Report{ExitCode: cmd.ProcessState.ExitCode(), Stdout: []byte(stdout.String()), Stderr: []byte(stderr.String())}, nil
+			}}
+			report, err := probeChecker(linuxEngine(), &testProbes{bridge: &testBridge{}, starts: []testStart{{ctr: ctr}}}, cephRun()).check(t.Context(),
+				Request{Capabilities: []Capability{CapabilityIPv6}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}})
+			check, _ := report.Lookup(CheckKeyIPv6Address)
+			if check.State != tc.want || (tc.want == StateUnknown) != errors.Is(err, ceph.ErrImageCapability) {
+				t.Fatalf("%+v, err %v", check, err)
+			}
+		})
+	}
+}
+
 // A pull is a stage of its own: a registry that refuses the image leaves
 // the engine unknown, while the engine's refusal of the created helper is
 // unavailable.
@@ -810,53 +865,5 @@ func TestPullImage(t *testing.T) {
 		if errors.As(err, &pull) != tc.pull || (err == nil) == tc.pull {
 			t.Errorf("%s: %v", name, err)
 		}
-	}
-}
-
-// The IPv6 probe's real shell output: a container whose hostname -i is
-// missing, fails or lists nothing is the image's, not an engine without
-// IPv6; only the rule's own refusal of listed addresses is unavailable.
-func TestIPv6AddressRuleOutput(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("no sh")
-	}
-	for name, tc := range map[string]struct {
-		hostname string // the fake hostname's script; empty means no hostname
-		want     State
-	}{
-		"global IPv6":       {"echo '172.18.0.2 fd00:9::2'", StateObserved},
-		"IPv4 only":         {"echo '172.18.0.2'", StateUnavailable},
-		"link-local only":   {"echo '172.18.0.2 fe80::1'", StateUnavailable},
-		"no hostname":       {"", StateUnknown},
-		"hostname fails":    {"echo 'hostname: Name or service not known' >&2; exit 1", StateUnknown},
-		"hostname is empty": {"true", StateUnknown},
-	} {
-		t.Run(name, func(t *testing.T) {
-			bin := t.TempDir()
-			if tc.hostname != "" {
-				if err := os.WriteFile(filepath.Join(bin, "hostname"), []byte("#!/bin/sh\n"+tc.hostname+"\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			ctr := &testContainer{id: "c", exec: func(ctx context.Context, argv []string) (supervised.Report, error) {
-				cmd := exec.CommandContext(ctx, "/bin/sh", argv[1:]...)
-				cmd.Env = []string{"PATH=" + bin}
-				var stdout, stderr strings.Builder
-				cmd.Stdout, cmd.Stderr = &stdout, &stderr
-				if err := cmd.Run(); err != nil {
-					var exit *exec.ExitError
-					if !errors.As(err, &exit) {
-						return supervised.Report{}, err
-					}
-				}
-				return supervised.Report{ExitCode: cmd.ProcessState.ExitCode(), Stdout: []byte(stdout.String()), Stderr: []byte(stderr.String())}, nil
-			}}
-			report, err := probeChecker(linuxEngine(), &testProbes{bridge: &testBridge{}, starts: []testStart{{ctr: ctr}}}, cephRun()).check(t.Context(),
-				Request{Capabilities: []Capability{CapabilityIPv6}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}})
-			check, _ := report.Lookup(CheckKeyIPv6Address)
-			if check.State != tc.want || (tc.want == StateUnknown) != errors.Is(err, ceph.ErrImageCapability) {
-				t.Fatalf("%+v, err %v", check, err)
-			}
-		})
 	}
 }
