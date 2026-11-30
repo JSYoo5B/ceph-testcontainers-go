@@ -21,10 +21,13 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// testProbes replays the helper containers of one Observe call: each Start takes the next of starts.
+// testProbes replays the helper containers and the bridge of one Observe
+// call: each Start takes the next of starts.
 type testProbes struct {
-	starts  []testStart
-	started int
+	starts    []testStart
+	bridge    *testBridge
+	bridgeErr error
+	started   int
 }
 
 type testStart struct {
@@ -42,6 +45,13 @@ func (p *testProbes) Start(_ context.Context, _ string, _ ...testcontainers.Cont
 		return nil, start.err
 	}
 	return start.ctr, start.err
+}
+
+func (p *testProbes) Bridge(context.Context) (probeBridge, error) {
+	if p.bridge == nil {
+		return nil, p.bridgeErr
+	}
+	return p.bridge, p.bridgeErr
 }
 
 // testContainer answers the probe commands with run, exec and cpu, and
@@ -73,6 +83,17 @@ func (c *testContainer) Terminate(ctx context.Context) error {
 	c.terminateCtxLive = ctx.Err() == nil
 	return c.terminateErr
 }
+
+type testBridge struct {
+	removed   int
+	removeErr error
+}
+
+func (b *testBridge) ID() string { return "bridge0123" }
+func (b *testBridge) Attach() testcontainers.ContainerCustomizer {
+	return testcontainers.WithLabels(nil)
+}
+func (b *testBridge) Remove(context.Context) error { b.removed++; return b.removeErr }
 
 // testRun is ceph's registered checks with the host-network reservation and
 // banner probe replaced.
@@ -553,6 +574,46 @@ func TestPacketCapture(t *testing.T) {
 			}
 			if (tc.want == StateUnavailable) != errors.Is(opErr, captureprobe.ErrPermissionDenied) {
 				t.Errorf("operation verdict %v", opErr)
+			}
+		})
+	}
+}
+
+// The IPv6 checks create a dual-stack bridge, run the MON bootstrap's
+// address rule on it and remove the container before the bridge.
+func TestIPv6(t *testing.T) {
+	request := Request{Capabilities: []Capability{CapabilityIPv6}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}}
+	noPool := errdefs.ErrInvalidArgument.WithMessage("could not find an available, non-overlapping IPv6 address pool among the defaults to assign to the network")
+	for name, tc := range map[string]struct {
+		bridgeErr       error
+		exec            func(context.Context, []string) (supervised.Report, error)
+		bridge, address State
+	}{
+		"dual stack":      {nil, reply("fd00:9::2\n", 0, ""), StateObserved, StateObserved},
+		"no IPv6 pool":    {noPool, nil, StateUnavailable, StateNotRun},
+		"no IPv6 address": {nil, reply("", 2, "tc-ceph: environment: this container has no ipv6 address\n"), StateObserved, StateUnavailable},
+		"no hostname":     {nil, reply("", 127, "sh: hostname: not found"), StateObserved, StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bridge := &testBridge{}
+			probes := &testProbes{bridge: bridge, bridgeErr: tc.bridgeErr}
+			ctr := &testContainer{id: "c", exec: func(ctx context.Context, argv []string) (supervised.Report, error) {
+				want, _ := cephRun().AddressArgv("ipv6")
+				if !slices.Equal(argv, want) {
+					return supervised.Report{}, fmt.Errorf("argv %q", argv)
+				}
+				return tc.exec(ctx, argv)
+			}}
+			if tc.bridgeErr == nil {
+				probes.starts = []testStart{{ctr: ctr}}
+			}
+			report, err := probeChecker(linuxEngine(), probes, cephRun()).check(t.Context(), request)
+			requireShareable(t, report, err)
+			if got := states(report); got[CheckKeyIPv6Bridge] != tc.bridge || got[CheckKeyIPv6Address] != tc.address {
+				t.Fatalf("states %v, err %v", got, err)
+			}
+			if bridge.removed != 1 || !slices.Equal(helperNames(report)[:1], []string{"ipv6.bridge"}) {
+				t.Fatalf("bridge removed %d, helpers %+v", bridge.removed, report.Helpers)
 			}
 		})
 	}

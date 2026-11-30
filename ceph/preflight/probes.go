@@ -10,12 +10,14 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/network"
 )
 
 // runChecks are the checks of ceph.Run that ceph registers for this package
@@ -40,14 +42,17 @@ func (c checker) runChecks() runChecks {
 	return hookreg.Preflight.(runChecks)
 }
 
-// prober starts the temporary containers of the helper level checks other
-// than block I/O.
+// prober starts the temporary containers and the bridge of the helper level
+// checks other than block I/O.
 //
 //testdouble:dependency-port
 type prober interface {
 	// Start creates and starts a container of image with opts. It returns
 	// the container once the engine created one, also with an error.
 	Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error)
+	// Bridge creates a dual-stack bridge as Run does. It returns the bridge
+	// once the engine created one, also with an error.
+	Bridge(ctx context.Context) (probeBridge, error)
 }
 
 // probeContainer is one started temporary container.
@@ -63,6 +68,16 @@ type probeContainer interface {
 	// CPUFiles reads the cgroup files with cpulimit.Read.
 	CPUFiles(ctx context.Context) ([]byte, error)
 	Terminate(ctx context.Context) error
+}
+
+// probeBridge is the temporary bridge of CapabilityIPv6.
+//
+//testdouble:dependency-port
+type probeBridge interface {
+	ID() string
+	// Attach attaches a container to the bridge.
+	Attach() testcontainers.ContainerCustomizer
+	Remove(ctx context.Context) error
 }
 
 func (c checker) prober() prober {
@@ -83,6 +98,14 @@ func (dockerProber) Start(ctx context.Context, image string, opts ...testcontain
 		return nil, err
 	}
 	return dockerContainer{ctr}, err
+}
+
+func (dockerProber) Bridge(ctx context.Context) (probeBridge, error) {
+	bridge, err := dockerbridge.NewFamily(ctx, dockerbridge.DualStack)
+	if bridge == nil {
+		return nil, err
+	}
+	return dockerBridge{bridge}, err
 }
 
 type dockerContainer struct{ ctr testcontainers.Container }
@@ -114,6 +137,16 @@ func (d dockerContainer) CPUFiles(ctx context.Context) ([]byte, error) {
 func (d dockerContainer) Terminate(ctx context.Context) error {
 	return d.ctr.Terminate(ctx, testcontainers.StopTimeout(0))
 }
+
+type dockerBridge struct{ bridge *testcontainers.DockerNetwork }
+
+func (d dockerBridge) ID() string { return d.bridge.ID }
+
+func (d dockerBridge) Attach() testcontainers.ContainerCustomizer {
+	return network.WithNetwork(nil, d.bridge)
+}
+
+func (d dockerBridge) Remove(ctx context.Context) error { return d.bridge.Remove(ctx) }
 
 // resources records the temporary resources of one capability's checks in
 // the report and removes them, newest first.
@@ -152,6 +185,18 @@ func (r *resources) container(ctx context.Context, probes prober, name, image st
 	return ctr, err
 }
 
+// bridge creates the dual-stack bridge and records it.
+func (r *resources) bridge(ctx context.Context, probes prober) (probeBridge, error) {
+	i := r.add("ipv6.bridge")
+	bridge, err := probes.Bridge(ctx)
+	if bridge != nil {
+		r.report.Helpers[i].NetworkID = bridge.ID()
+		r.owned = append(r.owned, owned{i, bridge.Remove})
+	}
+	r.report.Helpers[i].Started = err == nil
+	return bridge, err
+}
+
 // release removes the recorded resources, newest first, with a fresh
 // bounded context when ctx has ended, and records each removal.
 func (r *resources) release(ctx context.Context, from int) []error {
@@ -165,7 +210,7 @@ func (r *resources) release(ctx context.Context, from int) []error {
 		removed[o.index] = true
 		if err := o.remove(ctx); err != nil && !errdefs.IsNotFound(err) {
 			run.Cleanup = "the removal of the helper resource was not confirmed"
-			errs = append(errs, failure(ceph.ErrEnvironmentUnavailable, "remove %s %s: removal was not confirmed", run.Name, run.ContainerID))
+			errs = append(errs, failure(ceph.ErrEnvironmentUnavailable, "remove %s %s: removal was not confirmed", run.Name, run.ContainerID+run.NetworkID))
 			continue
 		}
 		run.Released = true
@@ -241,6 +286,9 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	}
 	if linux && has(CapabilityPacketCapture) {
 		errs = append(errs, observeCapture(ctx, probes, request.Images.Capture, report)...)
+	}
+	if linux && has(CapabilityIPv6) {
+		errs = append(errs, observeIPv6(ctx, probes, hooks, request.Images.Ceph, report)...)
 	}
 	return errs
 }

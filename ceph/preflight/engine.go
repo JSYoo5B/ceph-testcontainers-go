@@ -82,6 +82,7 @@ func plan(requested []Capability) []Check {
 		{CapabilityCPULimit, []CheckKey{CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyCPUController}},
 		{CapabilityHostNetwork, []CheckKey{CheckKeyHostNetworkAddress, CheckKeyHostNetworkReach}},
 		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureNetRaw}},
+		{CapabilityIPv6, []CheckKey{CheckKeyIPv6Bridge, CheckKeyIPv6Address}},
 	} {
 		for _, key := range group.keys {
 			add(key, pick(requested, group.capability))

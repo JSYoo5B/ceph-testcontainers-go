@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 42,
+  "count": 43,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -31,6 +31,7 @@
       "HelperRun.Cleanup field string `json:\"cleanup,omitempty\"`",
       "HelperRun.ContainerID field string `json:\"container_id,omitempty\"`",
       "HelperRun.Name field string `json:\"name\"`",
+      "HelperRun.NetworkID field string `json:\"network_id,omitempty\"`",
       "HelperRun.Released field bool `json:\"released\"`",
       "HelperRun.Started field bool `json:\"started\"`"
     ],

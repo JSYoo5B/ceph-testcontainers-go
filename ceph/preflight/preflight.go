@@ -64,6 +64,10 @@ const (
 	// CapabilityPacketCapture is capture.Start: a helper that opens a capture
 	// with NET_RAW as the image's non-root user.
 	CapabilityPacketCapture Capability = "capture"
+	// CapabilityIPv6 is ceph.AddressIPv6 and ceph.AddressDualStack: a
+	// dual-stack bridge whose containers get a global IPv6 address.
+	// ceph.AddressIPv4MappedIPv6 keeps an IPv4 bridge and does not need it.
+	CapabilityIPv6 Capability = "ipv6"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -72,6 +76,7 @@ var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
 	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork, CapabilityPacketCapture,
+	CapabilityIPv6,
 }
 
 // Level selects how far Observe looks.
@@ -82,8 +87,9 @@ const (
 	// pulls no image and changes nothing; the checks that need a helper
 	// container are StateNotRun. The zero Level is LevelInspect.
 	LevelInspect Level = "inspect"
-	// LevelHelper also starts owned temporary containers from the images of
-	// Request.Images, pulling them when the engine lacks them, with the configuration of the
+	// LevelHelper also starts owned temporary containers, and for
+	// CapabilityIPv6 a bridge, from the images of Request.Images, pulling
+	// them when the engine lacks them, with the configuration of the
 	// operation each checks, runs a probe in them and removes them.
 	LevelHelper Level = "helper"
 )
@@ -127,7 +133,7 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityHostNetwork:
+	case CapabilityCPULimit, CapabilityHostNetwork, CapabilityIPv6:
 		return "Ceph"
 	}
 	return ""
@@ -273,6 +279,12 @@ const (
 	// CheckKeyCaptureNetRaw is a capture that tcpdump opens on the helper's
 	// loopback with NET_RAW.
 	CheckKeyCaptureNetRaw CheckKey = "capture.net-raw"
+
+	// CheckKeyIPv6Bridge is the creation of a dual-stack bridge.
+	CheckKeyIPv6Bridge CheckKey = "ipv6.bridge"
+	// CheckKeyIPv6Address is a global IPv6 address of a container on that
+	// bridge, by the rule of the MON bootstrap.
+	CheckKeyIPv6Address CheckKey = "ipv6.address"
 )
 
 // Source names the observation that concluded a check.
@@ -331,14 +343,16 @@ type EngineFacts struct {
 }
 
 // HelperRun records one temporary resource of a LevelHelper call: a
-// container, identified by ContainerID once the engine created it. Name is the fixed name
-// of the resource, such as blockio.helper. Started means
-// that it started. Released means that
+// container, identified by ContainerID once the engine created it, or the
+// bridge of CapabilityIPv6, identified by NetworkID. Name is the fixed name
+// of the resource, such as blockio.helper or ipv6.bridge. Started means
+// that it started, or for a bridge that it was created. Released means that
 // its removal was confirmed; Cleanup is a fixed reason when it was not.
 type HelperRun struct {
 	Name        string `json:"name"`
 	Started     bool   `json:"started"`
 	ContainerID string `json:"container_id,omitempty"`
+	NetworkID   string `json:"network_id,omitempty"`
 	Released    bool   `json:"released"`
 	Cleanup     string `json:"cleanup,omitempty"`
 }

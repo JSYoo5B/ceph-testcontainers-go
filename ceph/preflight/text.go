@@ -46,7 +46,7 @@ func (r *Report) String() string {
 	for _, h := range r.Helpers {
 		fmt.Fprintf(&b, "helper %s: started %t, released %t", h.Name, h.Started, h.Released)
 		if h.Cleanup != "" {
-			fmt.Fprintf(&b, ", resource %s: %s", known(h.ContainerID), h.Cleanup)
+			fmt.Fprintf(&b, ", resource %s: %s", known(h.ContainerID+h.NetworkID), h.Cleanup)
 		}
 		b.WriteString("\n")
 	}
