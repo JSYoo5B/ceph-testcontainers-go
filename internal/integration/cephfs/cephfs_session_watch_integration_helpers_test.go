@@ -21,9 +21,9 @@ import (
 // sessionWatchLog runs a session.Watch and keeps every event it sends, so
 // that a burst of gaps during a takeover cannot overflow the watch's buffer.
 type sessionWatchLog struct {
-	watch  *cephfssession.SessionWatch
+	watch  *cephfssession.Watcher
 	mu     sync.Mutex
-	events []cephfssession.SessionWatchEvent
+	events []cephfssession.WatchEvent
 	notify chan struct{}
 	closed chan struct{}
 	cause  error
@@ -57,7 +57,7 @@ func startSessionWatchLog(t *testing.T, ctx context.Context, fs *cephfs.Filesyst
 			t.Errorf("stop session watch: %v", err)
 		}
 	})
-	if base := l.await(t, ctx, time.Minute, func(e cephfssession.SessionWatchEvent) bool { return e.Kind == ceph.WatchBaseline }); base.Sequence != 1 {
+	if base := l.await(t, ctx, time.Minute, func(e cephfssession.WatchEvent) bool { return e.Kind == ceph.WatchBaseline }); base.Sequence != 1 {
 		t.Fatalf("session watch baseline = %+v", base)
 	}
 	return l
@@ -65,10 +65,10 @@ func startSessionWatchLog(t *testing.T, ctx context.Context, fs *cephfs.Filesyst
 
 // await returns the first logged event that match accepts, waiting up to
 // timeout for it.
-func (l *sessionWatchLog) await(t *testing.T, ctx context.Context, timeout time.Duration, match func(cephfssession.SessionWatchEvent) bool) cephfssession.SessionWatchEvent {
+func (l *sessionWatchLog) await(t *testing.T, ctx context.Context, timeout time.Duration, match func(cephfssession.WatchEvent) bool) cephfssession.WatchEvent {
 	t.Helper()
-	var found cephfssession.SessionWatchEvent
-	l.awaitLog(t, ctx, timeout, func(events []cephfssession.SessionWatchEvent) bool {
+	var found cephfssession.WatchEvent
+	l.awaitLog(t, ctx, timeout, func(events []cephfssession.WatchEvent) bool {
 		for _, event := range events {
 			if match(event) {
 				found = event
@@ -82,7 +82,7 @@ func (l *sessionWatchLog) await(t *testing.T, ctx context.Context, timeout time.
 
 // awaitLog waits up to timeout until done accepts the whole log so far and
 // returns that log.
-func (l *sessionWatchLog) awaitLog(t *testing.T, ctx context.Context, timeout time.Duration, done func([]cephfssession.SessionWatchEvent) bool) []cephfssession.SessionWatchEvent {
+func (l *sessionWatchLog) awaitLog(t *testing.T, ctx context.Context, timeout time.Duration, done func([]cephfssession.WatchEvent) bool) []cephfssession.WatchEvent {
 	t.Helper()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
@@ -105,7 +105,7 @@ func (l *sessionWatchLog) awaitLog(t *testing.T, ctx context.Context, timeout ti
 	}
 }
 
-func (l *sessionWatchLog) snapshot() []cephfssession.SessionWatchEvent {
+func (l *sessionWatchLog) snapshot() []cephfssession.WatchEvent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.events)
@@ -176,7 +176,7 @@ type rankOneSessionWatch struct {
 	// when the retained client was told to close; a client's sessions may
 	// change or go only after that.
 	evicted, finished time.Time
-	takeover          cephfssession.SessionWatchEvent
+	takeover          cephfssession.WatchEvent
 }
 
 // startRankOneSessionWatch starts the departing client, which creates a file
@@ -235,7 +235,7 @@ func listsOpenSessions(want map[sessionWatchKey]cephfssession.Session, sessions 
 func (w *rankOneSessionWatch) takenOver(t *testing.T, ctx context.Context, zero, one cephfs.MDSDaemonStatus) {
 	t.Helper()
 	roster := []cephfssession.RankHolder{{Rank: 0, Name: zero.Name, GID: zero.GID}, {Rank: 1, Name: one.Name, GID: one.GID}}
-	w.takeover = w.log.await(t, ctx, time.Minute, func(e cephfssession.SessionWatchEvent) bool {
+	w.takeover = w.log.await(t, ctx, time.Minute, func(e cephfssession.WatchEvent) bool {
 		return e.Kind != ceph.WatchGap && slices.Equal(e.After, roster)
 	})
 	if !slices.Equal(w.takeover.Rebaselined, []int{1}) || w.takeover.Added != nil || w.takeover.Removed != nil || w.takeover.Changed != nil || !w.listsAll(w.takeover.Sessions) {
@@ -313,7 +313,7 @@ func (w *rankOneSessionWatch) retainedAddress() string {
 func (w *rankOneSessionWatch) awaitRemoval(t *testing.T, ctx context.Context, client uint64) []uint64 {
 	t.Helper()
 	var sequences []uint64
-	w.log.awaitLog(t, ctx, 2*time.Minute, func(events []cephfssession.SessionWatchEvent) bool {
+	w.log.awaitLog(t, ctx, 2*time.Minute, func(events []cephfssession.WatchEvent) bool {
 		sequences = nil
 		removed := map[int]bool{}
 		for _, event := range events {
