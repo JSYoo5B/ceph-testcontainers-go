@@ -118,8 +118,8 @@ type Container struct {
 	// Directories is a copy of what RegisteredDirectories returns, which
 	// the directory methods replace after each change.
 	//
-	// Deprecated: Use RegisteredDirectories, which takes a copy under the
-	// fixture's lock while the directory methods may run.
+	// Deprecated: As of v1.1.0, use RegisteredDirectories, which takes a copy
+	// under the fixture's lock while the directory methods may run.
 	Directories []string
 
 	owned multicluster.Resources

@@ -194,7 +194,7 @@ with the same numeric OSD ID, OSD UUID and cluster FSID. `AddOSD` and
 Every transition holds the topology mutex, so two reopens of one store are
 serialized and the second finds it consumed. `OSDContainer.Remove` refuses a detaching or
 detached OSD. `Terminate` needs no extra step: a detached store has no
-container, and the owned volume is discarded as before.
+container, and the owned volume is discarded like that of any other OSD.
 
 ### Detach
 

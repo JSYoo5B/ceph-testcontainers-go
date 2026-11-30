@@ -41,6 +41,13 @@ To replace an API, ship the replacement alongside the old entry point, add a
 Go `Deprecated:` paragraph naming the replacement to the old API's
 documentation, and keep the old API, its documented behavior and its tests.
 
+The paragraph starts with `As of vX.Y.0,`, naming the declaration release
+defined below: the stable feature release the change ships in, which for a
+change on `develop` is the next one. The replacement follows, as in
+`Deprecated: As of v1.1.0, use Namespace.Remove, ...`. The paragraph names
+no removal release or date, because removal eligibility depends on later
+releases and is not a schedule.
+
 The grace period starts with the declaration release: the first stable
 release that contains both the replacement and the deprecation notice. The
 old API stays through the next two stable feature releases of that product
@@ -117,11 +124,14 @@ API or tag.
 
 For each fix, identify from the shipped code and tests whether the
 maintained line is affected, and record the affected versions or the
-evidence that the defect is absent. Apply the correction and its regression
-coverage to the line, verify it on the line's candidate, including the
-original failing condition and the corrected result, and publish a patch
-tag. Carry the correction into any release under stabilization and ongoing
-development. The [branch flow](git-flow.md) describes where these PRs go.
+evidence that the defect is absent. The correction and its regression
+coverage land on `develop`. The maintained line's release branch and any
+release under stabilization follow `develop` to a commit that has them;
+nothing is applied to a release line first. Verify the correction on the
+line's candidate, including the original failing condition and the corrected
+result, and publish a patch tag. The
+[branch flow](git-flow.md#stabilization-hotfixes-and-propagation) describes
+these PRs.
 
 ### A patch on an earlier line
 
@@ -142,6 +152,8 @@ way.
 1. Freeze the candidate's full commit SHA and confirm the worktree is clean.
    Review the diff from the prior tag, including exported signatures,
    `go.mod`/`go.sum`, bootstrap defaults and failure/cleanup contracts.
+   Before freezing, confirm that every `Deprecated:` notice new since the
+   prior tag names this release in its `As of vX.Y.0,` prefix.
 2. Write concise final release notes from the previous release and the final
    source. Describe the net changes users receive compared with the previous
    published release, not the intermediate states of unreleased work; a feature
@@ -207,7 +219,7 @@ prepared, and do not cancel existing main CI as part of documentation work.
 ## Publication handoff
 
 All public packages belong to one root Go module. Publish one repository tag,
-such as `v0.3.0`, not per-package `ceph/v0.3.0`, `rbd/v0.3.0`
+such as `v1.1.0`, not per-package `ceph/v1.1.0`, `rbd/v1.1.0`
 or other nested tags. There is currently no workflow that publishes a
 release automatically.
 

@@ -443,8 +443,7 @@ saves the report, even one returned with an error, and then calls `Terminate`
 with another fresh bounded context. Keep the failure signal in the process's
 result whatever the collection and `Terminate` return, so that a complete
 report or a clean `Terminate` does not turn a failed run into a pass.
-`Finish` in `internal/consumerevidence` and its command `ipcfixture` show it
-with public calls only. Disable the reaper in that process
+Disable the reaper in that process
 (`TESTCONTAINERS_RYUK_DISABLED=true`) only when the driver checks the cleanup
 itself and removes what is left on failure.
 

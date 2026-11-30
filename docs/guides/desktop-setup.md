@@ -80,7 +80,7 @@ OSD stores decide most of the difference between workloads:
   cache.
 - `OSDStorage.WithVolume()` puts the stores in a Docker named volume, also on
   the VM disk.
-- `OSDStorage.WithInMemory()` puts them on a tmpfs volume. Every allocated
+- `OSDStorage.WithInMemory(maxBytes)` puts them on a tmpfs volume. Every allocated
   byte of every store is VM memory, in addition to the daemons' own memory,
   and the tmpfs ceiling is a filesystem limit, not a reservation
   ([OSD startup](osd-startup-benchmark.md)). Add the stores' full size to the
@@ -130,9 +130,11 @@ inside the VM, and files reach containers through the Docker API. Docker
 Desktop's file sharing settings therefore do not affect a fixture; they matter
 only for bind mounts your own test adds. Prefer a named volume or a copy
 through the Testcontainers API over a bind mount of a host folder: a shared
-folder crosses the host/VM boundary on every file operation. The one bind the module makes, `/dev` for the
-[block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device), is
-the VM's `/dev`, not the host's.
+folder crosses the host/VM boundary on every file operation. The module binds
+only `/dev`, in two helpers: the
+[block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device)
+and the block I/O probe of [`ceph/preflight`](../../ceph/preflight/README.md).
+That `/dev` is the VM's, not the host's.
 
 **Client location.** A native Ceph client connects to every daemon at the
 address the cluster maps advertise. A client in a container next to the
@@ -147,8 +149,9 @@ modes.
 
 **Isolation.** Docker Desktop's Enhanced Container Isolation and its Settings
 Management are administrator controls. Network shaping needs `NET_ADMIN` in a
-helper, and the FUSE, NBD and block fault fixtures need privileged helpers
-with VM devices; Enhanced Container Isolation may refuse these
+helper, and the FUSE, NBD and block fault fixtures and the block I/O probe
+of `ceph/preflight` need privileged helpers with VM devices; Enhanced
+Container Isolation may refuse these
 ([Fault injection](fault-injection.md)), and none of them was run with it
 enabled. The script never writes Docker Desktop's settings, so it cannot
 weaken a managed setting. It reports when an administrator settings file is

@@ -5,7 +5,7 @@ logical availability zones on one Docker engine, with a boundary between the
 zones that a test can delay or cut. It is for testing a service that uses
 Ceph across zones: which replica a client reads, which gateway its routing
 policy picks, what it does when the cross-zone path is slow or gone. It is
-opt-in; a cluster without `WithZoneConfig` starts exactly as before.
+opt-in; a cluster without `WithZoneConfig` has no zones and no boundary.
 
 ```golang
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)

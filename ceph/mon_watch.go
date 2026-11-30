@@ -39,24 +39,24 @@ type MonitorWatchEvent struct {
 	Status            QuorumStatus
 	// MonMapEpoch is Status.MonMapEpoch.
 	//
-	// Deprecated: Use Status.MonMapEpoch.
+	// Deprecated: As of v1.1.0, use Status.MonMapEpoch.
 	MonMapEpoch uint64
 	// ElectionEpoch is Status.ElectionEpoch.
 	//
-	// Deprecated: Use Status.ElectionEpoch.
+	// Deprecated: As of v1.1.0, use Status.ElectionEpoch.
 	ElectionEpoch uint64
 	// Leader is Status.Leader.
 	//
-	// Deprecated: Use Status.Leader.
+	// Deprecated: As of v1.1.0, use Status.Leader.
 	Leader string
 	// Members are the monmap members, sorted by name, each with the public
 	// address vector the monmap advertises in native order.
 	//
-	// Deprecated: Use Status.MonMap.Mons.
+	// Deprecated: As of v1.1.0, use Status.MonMap.Mons.
 	Members []DaemonAddress
 	// Quorum are the names of the members in quorum, sorted.
 	//
-	// Deprecated: Use Status.QuorumNames.
+	// Deprecated: As of v1.1.0, use Status.QuorumNames.
 	Quorum []string
 	Err    error
 }

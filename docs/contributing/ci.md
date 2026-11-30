@@ -853,8 +853,7 @@ summed runner time: replaying measured durations onto a caller's slots
 longest-first shortens the makespan by under 1% and delays the mean
 completion by several minutes. A pull request run ends with its longest batch
 or, when its callers' bounds hold jobs back, with a caller's summed runner time
-over its bound; the batch layout sets its length, not the dispatch order
-(issue 388). A
+over its bound; the batch layout sets its length, not the dispatch order. A
 long batch whose tests are independent opts them into
 `harness.ParallelWhenEnabled` rather than adding a job.
 
@@ -869,9 +868,8 @@ python3 .github/scripts/ci_measurements.py cohorts --cache artifacts/ci-cache \
 python3 .github/scripts/ci_measurements.py caches --cache artifacts/ci-cache --repo <owner/repo> --output caches.json
 ```
 
-The runtime workflows were renamed (`Ceph short` became `Short`, and so on
-for the other six). `report` matches runs by the current names, so a run that
-started under an old name is not counted; choose `--since` after the rename.
+`report` matches runs by the current runtime workflow names (`Short` and
+the others); a run whose workflow name differs is not counted.
 
 `report` groups executions into cohorts by the newest marker commit their
 head contains and gives job counts, runner minutes, wall time, runner
@@ -1125,7 +1123,7 @@ workflow identity and successful required jobs. A PR test-merge run
 qualifies that proposed merge. Tag the protected commit only after its own
 validation succeeds, by its own matrix or by a verified
 [promotion reuse](#promotion-reuse). See the
-[cutover and branch rules](git-flow.md).
+[branch rules](git-flow.md).
 
 ### Promotion reuse
 
@@ -1459,9 +1457,8 @@ bridges, qualifies the boundary's round trips with netem, partitions it and
 reads the data back after recovery, and records whether the engine forwards
 between two Docker bridges through a container. Its helpers and routers run
 with `NET_ADMIN` and namespaced sysctls. It is the research proof behind
-`ceph.WithZoneConfig`, not the way a test builds zones; see
-[Hand-built routers](../guides/fault-injection.md#hand-built-routers-research-example)
-for what it does and [Regional zones](../guides/regional-zones.md) for the
+`ceph.WithZoneConfig`, not the way a test builds zones; the test comments
+describe what it does and [Regional zones](../guides/regional-zones.md) the
 public fixture.
 
 `osd_encrypted_store` (`TestEncryptedBlockDeviceOSD`,

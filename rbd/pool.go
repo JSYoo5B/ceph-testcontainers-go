@@ -335,8 +335,8 @@ func (ns *Namespace) Remove(ctx context.Context) error {
 // does. A namespace that c did not create is refused with
 // ceph.ErrInvalidRequest.
 //
-// Deprecated: Use Namespace.Remove, which has the same contract and takes
-// the cluster from the namespace.
+// Deprecated: As of v1.1.0, use Namespace.Remove, which has the same contract
+// and takes the cluster from the namespace.
 //
 //purpose:lifetime
 func RemoveNamespace(ctx context.Context, c *ceph.Container, ns *Namespace) error {

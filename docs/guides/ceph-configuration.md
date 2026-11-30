@@ -10,9 +10,11 @@ the [package README](../../ceph/README.md) gives the usual order of use, and
 ## Composition model
 
 Ceph settings are grouped into plain values with chainable, value-returning
-methods (`ClusterConfig`, `OSDStorage`, `NetworkConfig`, `ImageOptions`), each
-passed to `Run` through its one option function (`WithClusterConfig`,
-`WithOSDStorage`, `WithNetworkConfig`, `WithImageOptions`). Docker and
+methods (`ClusterConfig`, `OSDStorage`, `NetworkConfig`, `ImageOptions`,
+`ZoneConfig`, `ClockConfig`, `MonitorStorage`), each passed to `Run` through
+its one option function (`WithClusterConfig`, `WithOSDStorage`,
+`WithNetworkConfig`, `WithImageOptions`, `WithZoneConfig`, `WithClockConfig`,
+`WithMonitorStorage`). Docker and
 container execution policy (`WithHostNetwork`, `WithStartupTimeout`) and the
 testcontainers-style `WithConfigFile` stay option functions, as do `WithAuth`
 and the service options of the `rbd`, `cephfs` and `rgw` packages.

@@ -63,7 +63,7 @@ if err != nil {
 	t.Fatal(err)
 }
 if !result.Matched {
-	t.Fatal(result) // ... standby count: want 1, observed 0; standby mds.tc-cephfs-0 absent
+	t.Fatal(result) // ... standby count: want 1, observed 0; standby mds.a absent
 }
 ```
 

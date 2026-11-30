@@ -282,7 +282,8 @@ func (client *ClientConfig) Remove(ctx context.Context) error {
 
 // Delete removes this identity as Remove does.
 //
-// Deprecated: Use ClientConfig.Remove, which has the same contract.
+// Deprecated: As of v1.1.0, use ClientConfig.Remove, which has the same
+// contract.
 //
 //purpose:condition,lifetime
 func (client *ClientConfig) Delete(ctx context.Context) error {
