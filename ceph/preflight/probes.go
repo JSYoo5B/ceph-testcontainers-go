@@ -239,7 +239,16 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	if linux && has(CapabilityHostNetwork) {
 		errs = append(errs, observeHostNetwork(ctx, hooks, request, report)...)
 	}
+	if linux && has(CapabilityPacketCapture) {
+		errs = append(errs, observeCapture(ctx, probes, request.Images.Capture, report)...)
+	}
 	return errs
+}
+
+// commandFailed reports whether a probe command's report ended without a
+// complete result.
+func commandFailed(result supervised.Report) bool {
+	return result.TimedOut || result.StdoutTruncated || result.StderrTruncated
 }
 
 // contains reports whether text holds needle, ignoring case.

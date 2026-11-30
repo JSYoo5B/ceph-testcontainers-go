@@ -61,6 +61,9 @@ const (
 	// on the Docker host that a host-network container binds and that this
 	// process reaches.
 	CapabilityHostNetwork Capability = "host-network"
+	// CapabilityPacketCapture is capture.Start: a helper that opens a capture
+	// with NET_RAW as the image's non-root user.
+	CapabilityPacketCapture Capability = "capture"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -68,7 +71,7 @@ const (
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
-	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork,
+	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork, CapabilityPacketCapture,
 }
 
 // Level selects how far Observe looks.
@@ -122,6 +125,8 @@ func imageField(capability Capability) string {
 		return "Netem"
 	case CapabilityZoneBoundary:
 		return "Zone"
+	case CapabilityPacketCapture:
+		return "Capture"
 	case CapabilityCPULimit, CapabilityHostNetwork:
 		return "Ceph"
 	}
@@ -261,6 +266,13 @@ const (
 	// CheckKeyHostNetworkReach is this process's connection to that
 	// listener.
 	CheckKeyHostNetworkReach CheckKey = "host-network.reach"
+
+	// CheckKeyCaptureHelperStart is the start of the capture helper in a
+	// network namespace of its own, as the image's user with NET_RAW only.
+	CheckKeyCaptureHelperStart CheckKey = "capture.helper-start"
+	// CheckKeyCaptureNetRaw is a capture that tcpdump opens on the helper's
+	// loopback with NET_RAW.
+	CheckKeyCaptureNetRaw CheckKey = "capture.net-raw"
 )
 
 // Source names the observation that concluded a check.

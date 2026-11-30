@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
@@ -496,6 +497,65 @@ func foreignListener(t *testing.T) int {
 		}
 	}()
 	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func captureReport(change func(map[string]any)) string {
+	report := map[string]any{"uid": 101, "euid": 101, "missing": []string{},
+		"version": []any{0, "tcpdump version 4.99.5", ""}, "filter": []any{0, "(000) ret #0", ""},
+		"open":      []any{0, "", "tcpdump: listening on lo, link-type EN10MB (Ethernet), snapshot length 262144 bytes"},
+		"namespace": "net:[4026532999]", "mac": "00:00:00:00:00:00"}
+	if change != nil {
+		change(report)
+	}
+	data, _ := json.Marshal(report)
+	return string(data)
+}
+
+// The capture checks run capture.Start's probe and judge it with
+// capture.Start's classification: a refused NET_RAW capture is unavailable,
+// an image that fails the contract leaves the check unknown.
+func TestPacketCapture(t *testing.T) {
+	request := Request{Capabilities: []Capability{CapabilityPacketCapture}, Level: LevelHelper, Images: Images{Capture: "capture:v1"}}
+	for name, tc := range map[string]struct {
+		report  string
+		want    State
+		errKind error
+	}{
+		"supported": {captureReport(nil), StateObserved, nil},
+		"NET_RAW dropped": {captureReport(func(r map[string]any) {
+			r["open"] = []any{1, "", "tcpdump: lo: You don't have permission to capture on that device"}
+		}), StateUnavailable, nil},
+		"exec refused":   {captureReport(func(r map[string]any) { r["version"] = []any{-1, "", "[Errno 1] Operation not permitted"} }), StateUnavailable, nil},
+		"no tcpdump":     {captureReport(func(r map[string]any) { r["missing"] = []string{"tcpdump"} }), StateUnknown, ceph.ErrImageCapability},
+		"runs as root":   {captureReport(func(r map[string]any) { r["uid"], r["euid"] = 0, 0 }), StateUnknown, ceph.ErrImageCapability},
+		"did not listen": {captureReport(func(r map[string]any) { r["open"] = []any{1, "", "tcpdump: lo: No such device exists"} }), StateUnknown, ceph.ErrNativeFailure},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var argv []string
+			ctr := &testContainer{id: "c", run: func(_ context.Context, a []string) (supervised.Report, error) {
+				argv = a
+				return supervised.Report{Stdout: []byte(tc.report)}, nil
+			}}
+			report, err := probeChecker(linuxEngine(), &testProbes{starts: []testStart{{ctr: ctr}}}, cephRun()).check(t.Context(), request)
+			requireShareable(t, report, err)
+			if got := report.Verdict(CapabilityPacketCapture); got != tc.want || (tc.errKind == nil) != (err == nil) || tc.errKind != nil && !errors.Is(err, tc.errKind) {
+				t.Fatalf("%s, err %v", got, err)
+			}
+			if !slices.Equal(argv, captureprobe.Argv("lo", "tcp", true)) || ctr.terminated != 1 {
+				t.Fatalf("argv %q, removed %d", argv, ctr.terminated)
+			}
+			// capture.Start's classification of the same probe.
+			result := captureprobe.Result{Stdout: []byte(tc.report)}
+			parsed, _ := captureprobe.Parse(result)
+			opErr := parsed.Check("lo", "", captureLoopbackMAC)
+			if opErr == nil {
+				opErr = parsed.CheckOpen()
+			}
+			if (tc.want == StateUnavailable) != errors.Is(opErr, captureprobe.ErrPermissionDenied) {
+				t.Errorf("operation verdict %v", opErr)
+			}
+		})
+	}
 }
 
 // One call observes block I/O and network faults with one image each, and

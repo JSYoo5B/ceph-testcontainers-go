@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 62,
+  "count": 65,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -62,6 +62,12 @@
       "current": "ceph/preflight.CapabilityNetworkRate",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityNetworkRate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityPacketCapture",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityPacketCapture",
       "decision": "baseline"
     },
     {
@@ -140,6 +146,18 @@
       "current": "ceph/preflight.CheckKeyCPUController",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyCPUController",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCaptureHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCaptureHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCaptureNetRaw",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCaptureNetRaw",
       "decision": "baseline"
     },
     {
