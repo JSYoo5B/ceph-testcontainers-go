@@ -19,8 +19,7 @@ difference from Go module convention: a deprecated public API can be removed
 in a later feature release of the same v1 line once its announced grace
 period has passed, so such a release is a breaking change for code that still
 uses the removed API. The [release guide](docs/contributing/releasing.md#stable-versions-and-public-apis)
-describes the grace period, and the release notes name every removal. Before
-v1.0.0, a minor release may change the API without aliases for the old names.
+describes the grace period, and the release notes name every removal.
 Final release notes are available with the
 [published releases](https://github.com/JSYoo5B/ceph-testcontainers-go/releases).
 

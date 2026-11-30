@@ -463,7 +463,7 @@ that metadata, read in the same call, lists no policy attribute and the user
 is still the identity it created. A missing or replaced user is an error. The
 check never looks at the release, so a release that prints the default again
 is unaffected. `radosgw-admin` cannot delete a stored policy, so `Restore`
-stores the native default. The user is throttled as before the override, and
+stores the native default. The user is throttled as it was without the override, and
 your own `ratelimit get` then reports that default instead of `ENOENT`.
 
 - Affected: Umbrella 21.2.0.

@@ -104,7 +104,7 @@ image's `fs feature ls` lists. It adds each feature to the filesystem's
 `required_client_features`: a client that does not advertise one of them
 fails to mount with EPERM, an open session that lacks one is evicted and, with
 Ceph's default `mds_session_blocklist_on_evict`, blocklisted, and clients that
-advertise every required feature are admitted as before.
+advertise every required feature are still admitted.
 `session.RequiredFeatures(ctx, fs)` reads the required set back from the
 MDSMap. `RequiredFeaturesOverrideHandle.Steps` reports, per requested
 feature, whether it was already required, whether its add was sent and

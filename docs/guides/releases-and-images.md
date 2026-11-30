@@ -119,13 +119,14 @@ that outcome instead of skipping on the version string; see
 ## Behavioral bug compatibility policy
 
 Feature availability, release command/output differences and behavioral bugs
-are separate compatibility questions. For future bug-specific paths, the
-[bug compatibility policy](../contributing/bug-compatibility.md) requires explicit
-bug-ID build selection rather than inferring a fix from a release or image-tag
-suffix. Custom images can contain backports without changing the reported
-release. No tag is
-[registered](bug-compatibility.md#registered-tags) yet; this documentation does not add selectors or change
-the existing runtime adaptations described below.
+are separate compatibility questions. The
+[bug compatibility policy](../contributing/bug-compatibility.md) selects a
+bug-specific path by an explicit bug-ID build tag, never by inferring a fix
+from a release or image-tag suffix, because custom images can contain
+backports without changing the reported release. The
+[registered tags](bug-compatibility.md#registered-tags) list is empty, so no
+build selects such a path; the runtime adaptations described below follow
+the release.
 
 ## Behaviour that differs on Squid
 
@@ -209,8 +210,7 @@ MGR modules with the MGR image. Caller-owned external clients remain caller-owne
 `ImageSet.MGR` is the image of every manager the cluster starts: the initial
 active and standby candidates of `Run` and the managers that `AddManager`
 adds later. It replaces the whole MGR container, not a sidecar. Empty, it is
-Essential (with `All`, the All image), so a set without it runs managers as
-before; no other role has a default. Use it to run an image that ships
+Essential (with `All`, the All image); no other role has a default. Use it to run an image that ships
 modules the essential role image omits, together with the role images of the
 other daemons: the `mgr-modules` role image of the release, which the official
 variant publishes (`official-<release>-mgr-modules`), the official image, or a

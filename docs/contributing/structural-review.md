@@ -165,9 +165,7 @@ comment avoids notification spam; API writes are not blindly retried. Human
 comments are never adopted as bot reports, and the personal CLI can only
 preview with `--dry-run`, not publish.
 
-The publisher workflow becomes active when it is on the default branch. It
-cannot automatically handle completion events that occurred before that point.
-For retained reports, a maintainer can use the CI command workflow's
+For a retained report that the publisher did not post, a maintainer can use the CI command workflow's
 **structural_report_run** and **structural_report_attempt** dispatch inputs to
 republish from the selected trusted engine commit. That authenticated,
 write-enabled job runs on GitHub Actions and posts as `github-actions[bot]`;
