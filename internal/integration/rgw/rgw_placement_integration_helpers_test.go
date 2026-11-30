@@ -18,7 +18,6 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 	"github.com/testcontainers/testcontainers-go"
@@ -278,7 +277,7 @@ func rgwPlacementRecoverRestart(t *testing.T, ctx context.Context, cluster *ceph
 	applyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	interrupted := &interruptedPlacementRestart{Container: gateway.Container, cancel: cancel}
-	defer swapGatewayContainer(cluster, gateway, interrupted)()
+	defer harness.SwapGatewayContainer(cluster, gateway, interrupted)()
 	err := target.Apply(applyCtx, gateway)
 	if err == nil || !errors.Is(applyCtx.Err(), context.Canceled) || interrupted.startAttempts != 1 || interrupted.starts != 0 {
 		t.Fatalf("first restart: err=%v, caller=%v, attempts=%d starts=%d", err, applyCtx.Err(), interrupted.startAttempts, interrupted.starts)
@@ -362,7 +361,7 @@ func testRGWPlacementStorageClasses(t *testing.T, options ...testcontainers.Cont
 	}
 	rgwPlacementRecoverRestart(t, ctx, cluster, target, gateway, peer)
 	cycle := &cycleBeforeStopReply{Container: gateway.Container}
-	restore := swapGatewayContainer(cluster, gateway, cycle)
+	restore := harness.SwapGatewayContainer(cluster, gateway, cycle)
 	err = target.Apply(ctx, gateway)
 	restore()
 	stateAfterStop, inspectErr := gateway.State(ctx)
@@ -474,23 +473,4 @@ func rgwPlacementRequest(t *testing.T, ctx context.Context, client harness.S3HTT
 		t.Fatalf("S3 storageclass %s returned %d: %s %v", storageClass, response.StatusCode, data, err)
 	}
 	return data
-}
-
-// swapGatewayContainer puts seam, a wrapper that injects a fault around the
-// gateway's container, in gateway.Container and registers it as cluster's
-// service of the gateway: typed operations run only through the container
-// handle that the cluster registered. The returned function puts the
-// original container back in both.
-func swapGatewayContainer(cluster *ceph.Container, gateway *rgw.Gateway, seam testcontainers.Container) func() {
-	service := "rgw"
-	if gateway.GatewayName != "default" {
-		service += ":" + gateway.GatewayName
-	}
-	original := gateway.Container
-	gateway.Container = seam
-	testhelper.TestRecordService(cluster, service, seam)
-	return func() {
-		gateway.Container = original
-		testhelper.TestRecordService(cluster, service, original)
-	}
 }
