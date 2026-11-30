@@ -117,11 +117,14 @@ API or tag.
 
 For each fix, identify from the shipped code and tests whether the
 maintained line is affected, and record the affected versions or the
-evidence that the defect is absent. Apply the correction and its regression
-coverage to the line, verify it on the line's candidate, including the
-original failing condition and the corrected result, and publish a patch
-tag. Carry the correction into any release under stabilization and ongoing
-development. The [branch flow](git-flow.md) describes where these PRs go.
+evidence that the defect is absent. The correction and its regression
+coverage land on `develop`. The maintained line's release branch and any
+release under stabilization follow `develop` to a commit that has them;
+nothing is applied to a release line first. Verify the correction on the
+line's candidate, including the original failing condition and the corrected
+result, and publish a patch tag. The
+[branch flow](git-flow.md#stabilization-hotfixes-and-propagation) describes
+these PRs.
 
 ### A patch on an earlier line
 
