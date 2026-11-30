@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"iter"
 	"net"
 	"os"
 	"os/exec"
@@ -24,7 +22,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
-	"github.com/moby/moby/api/types/jsonstream"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -818,7 +815,7 @@ func TestPullRefusalIsNotAConfigurationRefusal(t *testing.T) {
 // testImages answers pullImage's inspections and pull.
 type testImages struct {
 	present, presentAfter, pulled bool
-	inspectErr, pullErr, waitErr  error
+	inspectErr, pullErr           error
 }
 
 func (i *testImages) ImageInspect(context.Context, string, ...mobycl.ImageInspectOption) (mobycl.ImageInspectResult, error) {
@@ -831,34 +828,24 @@ func (i *testImages) ImageInspect(context.Context, string, ...mobycl.ImageInspec
 	return mobycl.ImageInspectResult{}, errdefs.ErrNotFound.WithMessage("no such image")
 }
 
-func (i *testImages) ImagePull(context.Context, string, mobycl.ImagePullOptions) (mobycl.ImagePullResponse, error) {
+func (i *testImages) PullImage(context.Context, string) error {
 	if i.pullErr != nil {
-		return nil, i.pullErr
+		return i.pullErr
 	}
 	i.pulled = true
-	return testPull{i.waitErr}, nil
+	return nil
 }
-
-type testPull struct{ err error }
-
-func (testPull) Read([]byte) (int, error) { return 0, io.EOF }
-func (testPull) Close() error             { return nil }
-func (testPull) JSONMessages(context.Context) iter.Seq2[jsonstream.Message, error] {
-	return func(func(jsonstream.Message, error) bool) {}
-}
-func (p testPull) Wait(context.Context) error { return p.err }
 
 func TestPullImage(t *testing.T) {
 	for name, tc := range map[string]struct {
 		images *testImages
 		pull   bool
 	}{
-		"present":            {&testImages{present: true}, false},
-		"pulled":             {&testImages{presentAfter: true}, false},
-		"pull refused":       {&testImages{pullErr: errdefs.ErrUnauthenticated.WithMessage("pull access denied")}, true},
-		"pull stream failed": {&testImages{waitErr: errors.New("manifest unknown")}, true},
-		"absent after pull":  {&testImages{}, true},
-		"inspect failed":     {&testImages{inspectErr: errors.New("daemon error")}, true},
+		"present":           {&testImages{present: true}, false},
+		"pulled":            {&testImages{presentAfter: true}, false},
+		"pull refused":      {&testImages{pullErr: errdefs.ErrUnauthenticated.WithMessage("pull access denied")}, true},
+		"absent after pull": {&testImages{}, true},
+		"inspect failed":    {&testImages{inspectErr: errors.New("daemon error")}, true},
 	} {
 		err := pullImage(t.Context(), tc.images, "registry.example/helper:v1")
 		var pull *pullError

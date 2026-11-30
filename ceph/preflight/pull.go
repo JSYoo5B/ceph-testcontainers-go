@@ -6,15 +6,31 @@ import (
 
 	"github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
+	"github.com/testcontainers/testcontainers-go"
 )
 
-// imageClient is the part of the Docker client that provides a helper's
-// image.
+// imageClient is the part of the engine that provides a helper's image.
+// PullImage is testcontainers' own pull, which a fixture's start uses too:
+// it looks up the registry credentials of the image as that start does.
 //
 //testdouble:dependency-port
 type imageClient interface {
 	ImageInspect(ctx context.Context, image string, opts ...mobycl.ImageInspectOption) (mobycl.ImageInspectResult, error)
-	ImagePull(ctx context.Context, image string, opts mobycl.ImagePullOptions) (mobycl.ImagePullResponse, error)
+	PullImage(ctx context.Context, image string) error
+}
+
+// providerImages provides images through the testcontainers provider that
+// selects this process's engine.
+type providerImages struct {
+	provider *testcontainers.DockerProvider
+}
+
+func (p providerImages) ImageInspect(ctx context.Context, image string, opts ...mobycl.ImageInspectOption) (mobycl.ImageInspectResult, error) {
+	return p.provider.Client().ImageInspect(ctx, image, opts...)
+}
+
+func (p providerImages) PullImage(ctx context.Context, image string) error {
+	return p.provider.PullImage(ctx, image)
 }
 
 // pullError is a helper image that the engine could not provide. It fails
@@ -37,12 +53,7 @@ func pullImage(ctx context.Context, docker imageClient, image string) error {
 	case !errdefs.IsNotFound(err):
 		return &pullError{err}
 	}
-	response, err := docker.ImagePull(ctx, image, mobycl.ImagePullOptions{})
-	if err != nil {
-		return &pullError{err}
-	}
-	defer func() { _ = response.Close() }()
-	if err := response.Wait(ctx); err != nil {
+	if err := docker.PullImage(ctx, image); err != nil {
 		return &pullError{err}
 	}
 	if _, err := docker.ImageInspect(ctx, image); err != nil {

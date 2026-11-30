@@ -154,14 +154,15 @@ func (d dockerBridge) Attach() testcontainers.ContainerCustomizer {
 
 func (d dockerBridge) Remove(ctx context.Context) error { return d.bridge.Remove(ctx) }
 
-// provide makes image present on the selected engine with pullImage.
+// provide makes image present on the selected engine with pullImage,
+// through the testcontainers provider that a fixture's start uses.
 func provide(ctx context.Context, image string) error {
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	provider, err := testcontainers.NewDockerProvider()
 	if err != nil {
 		return &pullError{err}
 	}
-	defer func() { _ = docker.Close() }()
-	return pullImage(ctx, docker, image)
+	defer func() { _ = provider.Close() }()
+	return pullImage(ctx, providerImages{provider}, image)
 }
 
 // resources records the temporary resources of one capability's checks in
