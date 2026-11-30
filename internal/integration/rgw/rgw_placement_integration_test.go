@@ -152,7 +152,7 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 		t.Log(timeline.Gateways(ctx, label, rgwPlacementReplicaBounds.Inspect, gateways, []string{"source", "destination"}))
 	}
 	replies := &losePlacementReplies{Container: fixture.Source.Container}
-	restore := swapGatewayContainer(clusters[0], fixture.Source, replies)
+	restore := harness.SwapGatewayContainer(clusters[0], fixture.Source, replies)
 	err = sourcePlacement.Apply(ctx, fixture.Source)
 	if err == nil || replies.updates != 1 || replies.commits != 0 {
 		t.Fatalf("Apply after lost native update reply: %v, updates=%d commits=%d", err, replies.updates, replies.commits)

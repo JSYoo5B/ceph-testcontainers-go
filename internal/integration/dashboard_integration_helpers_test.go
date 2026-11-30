@@ -740,7 +740,7 @@ func testDashboardRGWGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("unconfirmed-user", func(t *testing.T) {
-		testDashboardUnconfirmedGatewayUser(t, ctx, d, gateway)
+		testDashboardUnconfirmedGatewayUser(t, ctx, cluster, d, gateway)
 	})
 	if err := d.Restore(ctx); err != nil {
 		t.Fatal(err)
@@ -774,11 +774,10 @@ func (f *delayedDashboardUserCreate) Exec(ctx context.Context, args []string, op
 	return f.Container.Exec(ctx, args, options...)
 }
 
-func testDashboardUnconfirmedGatewayUser(t *testing.T, ctx context.Context, d *dashboard.Dashboard, g *rgw.Gateway) {
+func testDashboardUnconfirmedGatewayUser(t *testing.T, ctx context.Context, cluster *ceph.Container, d *dashboard.Dashboard, g *rgw.Gateway) {
 	t.Helper()
 	transport := &delayedDashboardUserCreate{Container: g.Container}
-	g.Container = transport
-	defer func() { g.Container = transport.Container }()
+	defer harness.SwapGatewayContainer(cluster, g, transport)()
 
 	link, err := d.AddGateway(ctx, g)
 	var pending *ceph.NativeCommandUnstoppedError
