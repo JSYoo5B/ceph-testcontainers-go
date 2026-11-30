@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 34,
+  "count": 40,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -29,8 +29,16 @@
     "ceph/preflight.HelperRun": [
       "HelperRun.Cleanup field string `json:\"cleanup,omitempty\"`",
       "HelperRun.ContainerID field string `json:\"container_id,omitempty\"`",
+      "HelperRun.Name field string `json:\"name\"`",
       "HelperRun.Released field bool `json:\"released\"`",
       "HelperRun.Started field bool `json:\"started\"`"
+    ],
+    "ceph/preflight.Images": [
+      "Images.BlockIO field string",
+      "Images.Capture field string",
+      "Images.Ceph field string",
+      "Images.Netem field string",
+      "Images.Zone field string"
     ],
     "ceph/preflight.Platform": [
       "Platform.Architecture field string `json:\"architecture\"`",
@@ -40,14 +48,14 @@
       "Report.Capabilities field []Capability `json:\"capabilities\"`",
       "Report.Checks field []Check `json:\"checks\"`",
       "Report.Engine field EngineFacts `json:\"engine\"`",
-      "Report.Helper field *HelperRun `json:\"helper,omitempty\"`",
+      "Report.Helpers field []HelperRun `json:\"helpers,omitempty\"`",
       "Report.Level field Level `json:\"level\"`",
       "Report.Process field Platform `json:\"process\"`",
       "Report.SchemaVersion field int `json:\"schema_version\"`"
     ],
     "ceph/preflight.Request": [
       "Request.Capabilities field []Capability",
-      "Request.HelperImage field string",
+      "Request.Images field Images",
       "Request.Level field Level"
     ]
   }

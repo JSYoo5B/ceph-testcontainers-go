@@ -12,15 +12,17 @@ import (
 )
 
 // Observe the block I/O prerequisites of the selected engine before any
-// cluster starts, print the summary, keep the same snapshot as JSON and
-// decide from the typed verdicts.
+// cluster starts, each with the image its operation runs, print the summary, keep the same snapshot as JSON and decide from the
+// typed verdicts.
 func ExampleObserve() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	report, err := preflight.Observe(ctx, preflight.Request{
-		Capabilities: []preflight.Capability{preflight.CapabilityBlockIODelay, preflight.CapabilityBlockIOEIO},
-		Level:        preflight.LevelHelper,
-		HelperImage:  blockio.HelperImage,
+		Capabilities: []preflight.Capability{
+			preflight.CapabilityBlockIODelay, preflight.CapabilityBlockIOEIO,
+		},
+		Level:  preflight.LevelHelper,
+		Images: preflight.Images{BlockIO: blockio.HelperImage},
 	})
 	if report != nil {
 		fmt.Print(report)

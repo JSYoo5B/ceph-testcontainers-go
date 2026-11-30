@@ -15,12 +15,12 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// ownerLabel marks the helper containers of Observe.
+// ownerLabel marks the helper containers and bridge of Observe.
 const ownerLabel = "org.testcontainers.ceph.preflight-owner"
 
 const cleanupTimeout = 30 * time.Second
 
-// helperRunner starts, probes and removes one helper container.
+// helperRunner starts, probes and removes the block I/O helper container.
 //
 //testdouble:dependency-port
 type helperRunner interface {
@@ -88,13 +88,13 @@ func (c checker) runHelper(ctx context.Context, engine engineClient, image strin
 	if c.helper != nil {
 		helper = c.helper(engine)
 	}
-	run := &HelperRun{}
-	report.Helper = run
+	report.Helpers = append(report.Helpers, HelperRun{Name: "blockio.helper"})
+	index := len(report.Helpers) - 1
 	var errs []error
 	id, err := helper.Start(ctx, image)
-	run.ContainerID = id
+	report.Helpers[index].ContainerID = id
 	if err == nil {
-		run.Started = true
+		report.Helpers[index].Started = true
 		raw, probeErr := helper.Probe(ctx)
 		if probeErr != nil {
 			errs = append(errs, probeFailure(ctx, probeErr, report))
@@ -109,6 +109,7 @@ func (c checker) runHelper(ctx context.Context, engine engineClient, image strin
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
+	run := &report.Helpers[index]
 	if err := helper.Terminate(cleanupCtx); err != nil {
 		run.Cleanup = "the removal of the helper container was not confirmed"
 		errs = append(errs, failure(ceph.ErrEnvironmentUnavailable, "remove helper container %s: removal was not confirmed", id))

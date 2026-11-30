@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 40,
+  "count": 41,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -53,12 +53,6 @@
       "decision": "baseline"
     },
     {
-      "current": "ceph/preflight.CheckKeyBlockIOEngineOS",
-      "kind": "const",
-      "proposed": "ceph/preflight.CheckKeyBlockIOEngineOS",
-      "decision": "baseline"
-    },
-    {
       "current": "ceph/preflight.CheckKeyBlockIOHelperStart",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyBlockIOHelperStart",
@@ -95,6 +89,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyEngineOS",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyEngineOS",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.EngineFacts",
       "kind": "type",
       "proposed": "ceph/preflight.EngineFacts",
@@ -104,6 +104,12 @@
       "current": "ceph/preflight.HelperRun",
       "kind": "type",
       "proposed": "ceph/preflight.HelperRun",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Images",
+      "kind": "type",
+      "proposed": "ceph/preflight.Images",
       "decision": "baseline"
     },
     {

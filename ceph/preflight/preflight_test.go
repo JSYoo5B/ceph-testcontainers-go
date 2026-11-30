@@ -101,7 +101,17 @@ func helperChecker(engine *testEngine, helper *testHelper) checker {
 var both = []Capability{CapabilityBlockIODelay, CapabilityBlockIOEIO}
 
 func helperRequest() Request {
-	return Request{Capabilities: both, Level: LevelHelper, HelperImage: "registry.example/helper:v1"}
+	return Request{Capabilities: both, Level: LevelHelper, Images: Images{BlockIO: "registry.example/helper:v1"}}
+}
+
+// blockHelper returns the block I/O helper of r, or nil.
+func blockHelper(r *Report) *HelperRun {
+	for i := range r.Helpers {
+		if r.Helpers[i].Name == "blockio.helper" {
+			return &r.Helpers[i]
+		}
+	}
+	return nil
 }
 
 func states(r *Report) map[CheckKey]State {
@@ -143,10 +153,10 @@ func TestInspectStartsNoHelperAndLeavesHelperChecksNotRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Level != LevelInspect || report.Helper != nil || !engine.closed {
+	if report.Level != LevelInspect || blockHelper(report) != nil || !engine.closed {
 		t.Fatalf("report %+v, engine closed %t", report, engine.closed)
 	}
-	want := map[CheckKey]State{CheckKeyEngineInfo: StateObserved, CheckKeyBlockIOEngineOS: StateObserved, CheckKeyBlockIOHelperStart: StateNotRun, CheckKeyBlockIOImageTools: StateNotRun, CheckKeyBlockIODrivers: StateNotRun,
+	want := map[CheckKey]State{CheckKeyEngineInfo: StateObserved, CheckKeyEngineOS: StateObserved, CheckKeyBlockIOHelperStart: StateNotRun, CheckKeyBlockIOImageTools: StateNotRun, CheckKeyBlockIODrivers: StateNotRun,
 		CheckKeyBlockIOControlAccess: StateNotRun, CheckKeyBlockIOTargetLinear: StateNotRun, CheckKeyBlockIOTargetDelay: StateNotRun, CheckKeyBlockIOTargetError: StateNotRun}
 	if got := states(report); !reflect.DeepEqual(got, want) {
 		t.Fatalf("states %v, want %v", got, want)
@@ -253,8 +263,8 @@ func TestHelperVerdicts(t *testing.T) {
 			if helper.image != "registry.example/helper:v1" || helper.terminated != 1 || !helper.terminateCtxLive {
 				t.Fatalf("helper image %q, terminated %d, live context %t", helper.image, helper.terminated, helper.terminateCtxLive)
 			}
-			if report.Helper == nil || report.Helper.Released != tc.wantReleased || (report.Helper.Cleanup != "") == tc.wantReleased {
-				t.Fatalf("helper run %+v", report.Helper)
+			if blockHelper(report) == nil || blockHelper(report).Released != tc.wantReleased || (blockHelper(report).Cleanup != "") == tc.wantReleased {
+				t.Fatalf("helper run %+v", blockHelper(report))
 			}
 			requireShareable(t, report, err)
 		})
@@ -271,8 +281,8 @@ func TestCancellationKeepsCauseAndStillRemovesHelper(t *testing.T) {
 	if report == nil || report.Verdict(CapabilityBlockIODelay) != StateUnknown || report.Verdict(CapabilityBlockIOEIO) != StateUnknown {
 		t.Fatalf("partial report:\n%s", report)
 	}
-	if helper.terminated != 1 || !helper.terminateCtxLive || !report.Helper.Released {
-		t.Fatalf("helper not removed with a live context: %+v %+v", helper, report.Helper)
+	if helper.terminated != 1 || !helper.terminateCtxLive || !blockHelper(report).Released {
+		t.Fatalf("helper not removed with a live context: %+v %+v", helper, blockHelper(report))
 	}
 }
 
@@ -305,7 +315,7 @@ func TestUnreachableEngineIsUnavailable(t *testing.T) {
 	if check.State != StateUnavailable || check.Kind != KindEnvironment || report.Verdict(CapabilityBlockIODelay) != StateUnavailable || report.Engine.Transport != "unix" {
 		t.Fatalf("%+v\n%s", check, report)
 	}
-	if got := states(report); got[CheckKeyBlockIOEngineOS] != StateNotRun || got[CheckKeyBlockIOTargetDelay] != StateNotRun {
+	if got := states(report); got[CheckKeyEngineOS] != StateNotRun || got[CheckKeyBlockIOTargetDelay] != StateNotRun {
 		t.Fatalf("checks after an unreachable engine ran: %v", got)
 	}
 	requireShareable(t, report, err)
@@ -348,7 +358,7 @@ func TestNonLinuxEngineIsUnavailableWithoutHelper(t *testing.T) {
 	c := helperChecker(engine, nil)
 	c.helper = func(engineClient) helperRunner { t.Fatal("a helper started on a Windows engine"); return nil }
 	report, err := c.check(t.Context(), helperRequest())
-	if err != nil || report.Verdict(CapabilityBlockIODelay) != StateUnavailable || report.Helper != nil {
+	if err != nil || report.Verdict(CapabilityBlockIODelay) != StateUnavailable || blockHelper(report) != nil {
 		t.Fatalf("%v\n%s", err, report)
 	}
 }
@@ -386,8 +396,8 @@ func TestRequestValidation(t *testing.T) {
 		"duplicate capability":   {Capabilities: []Capability{CapabilityBlockIOEIO, CapabilityBlockIOEIO}},
 		"unknown level":          {Level: "active"},
 		"helper without image":   {Capabilities: both, Level: LevelHelper},
-		"image at inspect level": {Capabilities: both, HelperImage: "helper:v1"},
-		"image without blockio":  {Level: LevelHelper, HelperImage: "helper:v1"},
+		"image at inspect level": {Capabilities: both, Images: Images{BlockIO: "helper:v1"}},
+		"image without blockio":  {Level: LevelHelper, Images: Images{BlockIO: "helper:v1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := checker{engine: func(context.Context) (engineClient, error) {
@@ -424,7 +434,7 @@ func TestReportJSONRoundTrip(t *testing.T) {
 		}
 	}
 	text := report.String()
-	for _, want := range []string{"blockio.delay: unavailable", "blockio.eio: observed", "blockio.target.delay: unavailable (environment)", "helper: started true, released true"} {
+	for _, want := range []string{"blockio.delay: unavailable", "blockio.eio: observed", "blockio.target.delay: unavailable (environment)", "helper blockio.helper: started true, released true"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
@@ -493,7 +503,7 @@ func TestOnlyConnectionFailures(t *testing.T) {
 // Every key that a report of all capabilities at the helper level holds is
 // one of the exported check keys, and each of them is reported.
 func TestReportedKeysAreExported(t *testing.T) {
-	exported := []CheckKey{CheckKeyEngineInfo, CheckKeyBlockIOEngineOS, CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools,
+	exported := []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools,
 		CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear, CheckKeyBlockIOTargetDelay, CheckKeyBlockIOTargetError}
 	report, err := helperChecker(linuxEngine(), &testHelper{probe: probeOutput("linear", "error", "delay")}).check(t.Context(), helperRequest())
 	if err != nil {

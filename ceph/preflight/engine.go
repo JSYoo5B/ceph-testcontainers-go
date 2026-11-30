@@ -35,33 +35,35 @@ func (e clientEngine) DaemonHost() string { return e.docker.DaemonHost() }
 
 func (e clientEngine) Close() error { return e.docker.Close() }
 
-func blockIOCapabilities(capabilities []Capability) []Capability {
+// pick returns the capabilities of requested that are among of, in report
+// order.
+func pick(requested []Capability, of ...Capability) []Capability {
 	var selected []Capability
-	for _, capability := range []Capability{CapabilityBlockIODelay, CapabilityBlockIOEIO} {
-		if slices.Contains(capabilities, capability) {
+	for _, capability := range capabilities {
+		if slices.Contains(of, capability) && slices.Contains(requested, capability) {
 			selected = append(selected, capability)
 		}
 	}
 	return selected
 }
 
-// plan lists the checks of the requested capabilities. Engine reachability
-// is a gate of every capability.
-func plan(blockIO []Capability) []Check {
-	all := append([]Capability{CapabilityEngine}, blockIO...)
-	checks := []Check{{Key: CheckKeyEngineInfo, Capabilities: all}}
-	if len(blockIO) == 0 {
-		return checks
+// plan lists the checks of the requested capabilities, each with the
+// capabilities that depend on it. Engine reachability is a gate of every
+// capability and a Linux engine of every other capability.
+func plan(requested []Capability) []Check {
+	checks := []Check{{Key: CheckKeyEngineInfo, Capabilities: append([]Capability{CapabilityEngine}, requested...)}}
+	add := func(key CheckKey, of []Capability) {
+		if len(of) > 0 {
+			checks = append(checks, Check{Key: key, Capabilities: slices.Clone(of)})
+		}
 	}
-	for _, key := range []CheckKey{CheckKeyBlockIOEngineOS, CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools, CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear} {
-		checks = append(checks, Check{Key: key, Capabilities: slices.Clone(blockIO)})
+	add(CheckKeyEngineOS, requested)
+	blockIO := pick(requested, CapabilityBlockIODelay, CapabilityBlockIOEIO)
+	for _, key := range []CheckKey{CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools, CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear} {
+		add(key, blockIO)
 	}
-	if slices.Contains(blockIO, CapabilityBlockIODelay) {
-		checks = append(checks, Check{Key: CheckKeyBlockIOTargetDelay, Capabilities: []Capability{CapabilityBlockIODelay}})
-	}
-	if slices.Contains(blockIO, CapabilityBlockIOEIO) {
-		checks = append(checks, Check{Key: CheckKeyBlockIOTargetError, Capabilities: []Capability{CapabilityBlockIOEIO}})
-	}
+	add(CheckKeyBlockIOTargetDelay, pick(requested, CapabilityBlockIODelay))
+	add(CheckKeyBlockIOTargetError, pick(requested, CapabilityBlockIOEIO))
 	return checks
 }
 
@@ -195,17 +197,28 @@ func facts(info system.Info, transport string) EngineFacts {
 	return f
 }
 
-// engineOS is the common gate that block I/O needs a Linux engine. An
-// engine that answered without its operating system returns an error.
+// inspectLevel runs the checks that the engine information concludes.
+func inspectLevel(report *Report, _ Request) []error {
+	var errs []error
+	if _, planned := report.Lookup(CheckKeyEngineOS); planned {
+		if err := engineOS(report); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+// engineOS is the gate that every capability needs a Linux engine. An engine that answered without its operating system returns
+// an error.
 func engineOS(report *Report) error {
 	switch report.Engine.OSType {
 	case "linux":
-		report.set(CheckKeyBlockIOEngineOS, StateObserved, "", SourceEngineInfo, "", "")
+		report.set(CheckKeyEngineOS, StateObserved, "", SourceEngineInfo, "", "")
 	case "":
-		report.set(CheckKeyBlockIOEngineOS, StateUnknown, "", SourceEngineInfo, "the engine did not report its operating system", "")
+		report.set(CheckKeyEngineOS, StateUnknown, "", SourceEngineInfo, "the engine did not report its operating system", "")
 		return failure(ceph.ErrEnvironmentUnavailable, "the engine did not report its operating system")
 	default:
-		report.set(CheckKeyBlockIOEngineOS, StateUnavailable, KindEnvironment, SourceEngineInfo, "block I/O faults need a Linux engine", "select a Linux engine; on Docker Desktop for Windows, switch to Linux containers")
+		report.set(CheckKeyEngineOS, StateUnavailable, KindEnvironment, SourceEngineInfo, "these capabilities need a Linux engine", "select a Linux engine; on Docker Desktop for Windows, switch to Linux containers")
 	}
 	return nil
 }
