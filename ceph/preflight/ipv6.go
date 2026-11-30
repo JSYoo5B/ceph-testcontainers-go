@@ -22,15 +22,38 @@ func bridgeRefused(err error) bool {
 	return refused(err) || errdefs.IsInvalidArgument(err) || strings.Contains(text, "address pool") || strings.Contains(text, "ipv6")
 }
 
+// hostnameCheck runs before the address rule. The rule reads the addresses
+// from hostname -i and refuses a container that lists no global IPv6 one,
+// so an image without hostname, or a hostname -i that fails or lists
+// nothing, would look like a container without IPv6. hostnameExit makes
+// that the image's.
+const (
+	hostnameExit  = 125
+	hostnameCheck = "addresses=$(hostname -i 2>/dev/null) && [ -n \"$addresses\" ] || exit 125\n"
+)
+
+// ipv6Argv is the MON bootstrap's address rule for ipv6, after
+// hostnameCheck.
+func ipv6Argv(hooks runChecks) ([]string, error) {
+	argv, err := hooks.AddressArgv("ipv6")
+	if err != nil || len(argv) < 3 {
+		return nil, errors.Join(err, errors.New("the address rule has no script"))
+	}
+	argv = append([]string(nil), argv...)
+	argv[2] = hostnameCheck + argv[2]
+	return argv, nil
+}
+
 // ipv6AddressState maps the end of the MON bootstrap's address rule run on
-// the bridge: an address is observed, a refusal that ceph classifies as
-// ceph.ErrEnvironmentUnavailable, a container without a global IPv6
-// address, is unavailable, and anything else unknown.
+// the bridge after hostnameCheck: an address is observed; the rule's own
+// refusal (exit 2), which ceph classifies as ceph.ErrEnvironmentUnavailable,
+// a container that lists addresses but no global IPv6 one, is unavailable;
+// anything else, hostnameExit included, is unknown.
 func ipv6AddressState(hooks runChecks, code int, stdout, stderr []byte) (State, Kind) {
 	if code == 0 && strings.TrimSpace(string(stdout)) != "" {
 		return StateObserved, ""
 	}
-	if kind, refused := hooks.BootstrapRefusal(stderr); refused && errors.Is(kind, ceph.ErrEnvironmentUnavailable) {
+	if kind, refused := hooks.BootstrapRefusal(stderr); code == 2 && refused && errors.Is(kind, ceph.ErrEnvironmentUnavailable) {
 		return StateUnavailable, KindEnvironment
 	}
 	return StateUnknown, ""
@@ -60,7 +83,7 @@ func runIPv6(ctx context.Context, probes prober, hooks runChecks, r *resources, 
 		report.set(CheckKeyIPv6Bridge, StateUnknown, "", SourceHelperStart, "the bridge was not created", "")
 		return []error{failure(ceph.ErrEnvironmentUnavailable, "create the dual-stack bridge: the bridge was not created")}
 	}
-	argv, err := hooks.AddressArgv("ipv6")
+	argv, err := ipv6Argv(hooks)
 	if err != nil {
 		report.set(CheckKeyIPv6Address, StateUnknown, "", SourceHelperProbe, "the address rule is unavailable", "")
 		return []error{failure(ceph.ErrNativeFailure, "read the address rule")}
@@ -79,7 +102,7 @@ func runIPv6(ctx context.Context, probes prober, hooks runChecks, r *resources, 
 	case StateUnavailable:
 		report.set(CheckKeyIPv6Address, state, kind, SourceHelperProbe, "the container on the dual-stack bridge has no global IPv6 address", ipv6AddressGuidance)
 	default:
-		if result.ExitCode == 126 || result.ExitCode == 127 {
+		if result.ExitCode == hostnameExit || result.ExitCode == 126 || result.ExitCode == 127 {
 			return []error{imageFailed(report, CheckKeyIPv6Address, ipv6ImageGuidance)}
 		}
 		report.set(CheckKeyIPv6Address, StateUnknown, "", SourceHelperProbe, "the address rule did not conclude", "")

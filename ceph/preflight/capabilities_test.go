@@ -8,6 +8,9 @@ import (
 	"io"
 	"iter"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -604,7 +607,7 @@ func TestIPv6(t *testing.T) {
 			bridge := &testBridge{}
 			probes := &testProbes{bridge: bridge, bridgeErr: tc.bridgeErr}
 			ctr := &testContainer{id: "c", exec: func(ctx context.Context, argv []string) (supervised.Report, error) {
-				want, _ := cephRun().AddressArgv("ipv6")
+				want, _ := ipv6Argv(cephRun())
 				if !slices.Equal(argv, want) {
 					return supervised.Report{}, fmt.Errorf("argv %q", argv)
 				}
@@ -807,5 +810,53 @@ func TestPullImage(t *testing.T) {
 		if errors.As(err, &pull) != tc.pull || (err == nil) == tc.pull {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The IPv6 probe's real shell output: a container whose hostname -i is
+// missing, fails or lists nothing is the image's, not an engine without
+// IPv6; only the rule's own refusal of listed addresses is unavailable.
+func TestIPv6AddressRuleOutput(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	for name, tc := range map[string]struct {
+		hostname string // the fake hostname's script; empty means no hostname
+		want     State
+	}{
+		"global IPv6":       {"echo '172.18.0.2 fd00:9::2'", StateObserved},
+		"IPv4 only":         {"echo '172.18.0.2'", StateUnavailable},
+		"link-local only":   {"echo '172.18.0.2 fe80::1'", StateUnavailable},
+		"no hostname":       {"", StateUnknown},
+		"hostname fails":    {"echo 'hostname: Name or service not known' >&2; exit 1", StateUnknown},
+		"hostname is empty": {"true", StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			if tc.hostname != "" {
+				if err := os.WriteFile(filepath.Join(bin, "hostname"), []byte("#!/bin/sh\n"+tc.hostname+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctr := &testContainer{id: "c", exec: func(ctx context.Context, argv []string) (supervised.Report, error) {
+				cmd := exec.CommandContext(ctx, "/bin/sh", argv[1:]...)
+				cmd.Env = []string{"PATH=" + bin}
+				var stdout, stderr strings.Builder
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				if err := cmd.Run(); err != nil {
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) {
+						return supervised.Report{}, err
+					}
+				}
+				return supervised.Report{ExitCode: cmd.ProcessState.ExitCode(), Stdout: []byte(stdout.String()), Stderr: []byte(stderr.String())}, nil
+			}}
+			report, err := probeChecker(linuxEngine(), &testProbes{bridge: &testBridge{}, starts: []testStart{{ctr: ctr}}}, cephRun()).check(t.Context(),
+				Request{Capabilities: []Capability{CapabilityIPv6}, Level: LevelHelper, Images: Images{Ceph: "ceph:v1"}})
+			check, _ := report.Lookup(CheckKeyIPv6Address)
+			if check.State != tc.want || (tc.want == StateUnknown) != errors.Is(err, ceph.ErrImageCapability) {
+				t.Fatalf("%+v, err %v", check, err)
+			}
+		})
 	}
 }
