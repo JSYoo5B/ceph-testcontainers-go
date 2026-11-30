@@ -41,6 +41,13 @@ To replace an API, ship the replacement alongside the old entry point, add a
 Go `Deprecated:` paragraph naming the replacement to the old API's
 documentation, and keep the old API, its documented behavior and its tests.
 
+The paragraph starts with `As of vX.Y.0,`, naming the declaration release
+defined below: the stable feature release the change ships in, which for a
+change on `develop` is the next one. The replacement follows, as in
+`Deprecated: As of v1.1.0, use Namespace.Remove, ...`. The paragraph names
+no removal release or date, because removal eligibility depends on later
+releases and is not a schedule.
+
 The grace period starts with the declaration release: the first stable
 release that contains both the replacement and the deprecation notice. The
 old API stays through the next two stable feature releases of that product
@@ -145,6 +152,8 @@ way.
 1. Freeze the candidate's full commit SHA and confirm the worktree is clean.
    Review the diff from the prior tag, including exported signatures,
    `go.mod`/`go.sum`, bootstrap defaults and failure/cleanup contracts.
+   Before freezing, confirm that every `Deprecated:` notice new since the
+   prior tag names this release in its `As of vX.Y.0,` prefix.
 2. Write concise final release notes from the previous release and the final
    source. Describe the net changes users receive compared with the previous
    published release, not the intermediate states of unreleased work; a feature

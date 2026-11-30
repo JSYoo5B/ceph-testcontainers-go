@@ -120,7 +120,7 @@ type MDSDaemonStatus struct {
 // MDSStatus is the former name of MDSDaemonStatus. Filesystem.MDSStatus,
 // which returns a FilesystemStatus, keeps its name.
 //
-// Deprecated: Use MDSDaemonStatus.
+// Deprecated: As of v1.1.0, use MDSDaemonStatus.
 type MDSStatus = MDSDaemonStatus
 
 // FilesystemStatus contains active ranks and this fixture's ordinary/replay

@@ -46,7 +46,7 @@ type ManagerWatchEvent struct {
 	Started, Finished time.Time
 	// Epoch is the native MGRMap epoch of the read.
 	//
-	// Deprecated: use Status.Epoch, which holds the same value.
+	// Deprecated: As of v1.1.0, use Status.Epoch, which holds the same value.
 	Epoch    uint64
 	Status   ManagerStatus
 	Services map[string]string

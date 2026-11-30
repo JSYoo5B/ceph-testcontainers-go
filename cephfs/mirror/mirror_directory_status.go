@@ -39,7 +39,7 @@ type DirectoryStatus struct {
 	SnapshotsSynced, SnapshotsDeleted, SnapshotsRenamed uint64
 	// SnapsRenamed holds the same count as SnapshotsRenamed.
 	//
-	// Deprecated: Use SnapshotsRenamed.
+	// Deprecated: As of v1.1.0, use SnapshotsRenamed.
 	SnapsRenamed   uint64
 	DaemonProblems map[string]string
 	Ready          bool
