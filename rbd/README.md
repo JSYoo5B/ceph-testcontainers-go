@@ -77,6 +77,10 @@ if err != nil {
 - The immutable object cache tests atomic no-replace renames in private
   reservations on both the cache and socket filesystems before launching its
   daemon. An unsupported filesystem returns `ceph.ErrEnvironmentUnavailable`.
+  [`ceph/preflight`](../ceph/preflight/README.md) with
+  `CapabilityImmutableObjectCache` runs the same reservation at the default
+  paths of a container without extra mounts before the cluster starts; a
+  path you mount is another filesystem, which only Start checks.
   If another writer replaces the cache directory, its ownership marker or a
   published socket during Restore, Restore returns the displaced entry to a
   vacant name. If the name is occupied or the transfer was interrupted before

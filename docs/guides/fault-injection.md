@@ -176,6 +176,11 @@ Refusals, all before any update is sent:
   without CPU delegation), or its `cpu.max` does not express its engine
   settings. These are `ceph.ErrEnvironmentUnavailable`.
 
+To learn before the cluster starts whether the selected engine meets these
+prerequisites, use [`ceph/preflight`](../../ceph/preflight/README.md) with
+`CapabilityCPULimit`: it applies the engine rules above to the engine
+information and reads the same files in a CPU-limited container.
+
 The files are read with `cat` inside the target, so that read counts against
 the limit and the image must provide `cat`. This also works on desktop
 engines, whose cgroups live in a VM the test process cannot read.
@@ -343,7 +348,11 @@ image such as `fault.NetemHelperImage`, which
 [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md)
 publishes for `linux/amd64` and `linux/arm64`. The helper runs in the target's
 network namespace with `NET_ADMIN`; the target keeps its own image and
-capabilities.
+capabilities. [`ceph/preflight`](../../ceph/preflight/README.md) runs the
+operation's netem preflight before the cluster starts:
+`CapabilityNetworkNetem` for any profile, and `CapabilityNetworkRate`,
+`CapabilityNetworkPacketFaults` or `CapabilityNetworkPeers` for a profile
+with a `Rate`, packet faults or selected peers.
 
 ```golang
 delay, err := fault.ApplyNetworkProfile(ctx, cluster, osds[0], fault.NetworkProfile{
@@ -611,7 +620,11 @@ zones while paths within a zone keep working. Before it shapes anything,
 `ApplyZoneProfile` checks the bridges of every configured plane, not only the
 shaped one, for containers outside the zones. [Regional zones](regional-zones.md)
 describes the topology, that check, the expected Ceph behaviour and the
-limits; start there for a test of a service across zones.
+limits; start there for a test of a service across zones. Whether the engine
+starts the routers with their forwarding sysctls and grants the route agents
+`NET_ADMIN` can be observed before the cluster starts with
+[`ceph/preflight`](../../ceph/preflight/README.md) and
+`CapabilityZoneBoundary`.
 
 ### Hand-built routers (research example)
 

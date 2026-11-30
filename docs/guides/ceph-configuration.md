@@ -102,6 +102,14 @@ bootstraps, start with `ceph.Run` and add the service later.
 below cover what spans the network options, the configuration file, the
 observers and package `fault` on a dual-stack cluster.
 
+`AddressIPv6` and `AddressDualStack` need an engine that creates a dual-stack
+bridge and gives its containers a global IPv6 address; without one, `Run`
+fails with `ceph.ErrEnvironmentUnavailable`. To learn that before the cluster
+starts, use [`ceph/preflight`](../../ceph/preflight/README.md) with
+`CapabilityIPv6`, which creates the bridge as `Run` does and applies the MON
+bootstrap's address rule in a container on it. `AddressIPv4MappedIPv6` keeps
+an IPv4 bridge and does not need it.
+
 ### Dual-stack clusters
 
 `AddressDualStack` makes every Messenger bind and advertise both families.

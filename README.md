@@ -40,7 +40,9 @@ Documentation for a published release is available at its Git tag.
     `Terminate`.
   - [`ceph/preflight`](ceph/preflight/README.md): a shareable report, before
     any fixture starts, of whether the selected Docker engine meets the
-    engine and block I/O fault prerequisites.
+    prerequisites of the engine-dependent features: block I/O and network
+    faults, zone boundaries, CPU limits, host networking, packet capture,
+    IPv6 bridges and the RBD immutable object cache.
 - [`rbd`](rbd/README.md): RBD pools and namespaces, image watchers and locks,
   backup and restore.
   - [`rbd/expect`](rbd/expect/README.md): pure evaluations of captured image

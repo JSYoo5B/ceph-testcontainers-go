@@ -475,9 +475,9 @@ docker run --rm --network none busybox:1.37.0 sh -c 'zcat /proc/config.gz | grep
 `=y` is built in, `=m` is a module that the VM may or may not ship, and a
 missing line is not built. The script checks the kernel, not the helper
 image, the privileges or the fixture path: a fixture's own preflight (for
-example `dmsetup targets` in the block fault keeper) decides at run time. A
-pre-run capability report in the Go API is tracked in
-[issue 911](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/911).
+example `dmsetup targets` in the block fault keeper) decides at run time.
+[`ceph/preflight`](../../ceph/preflight/README.md) runs those preflights
+from the Go test before a fixture starts and reports each capability.
 
 For a scenario this engine's kernel cannot run, use a different engine
 instead of changing this one:

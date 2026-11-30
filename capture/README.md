@@ -65,7 +65,10 @@ if report.End != capture.EndStopped || report.File.Status != capture.FileValid {
   [packet-capture contract 1](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md);
   select the reference helper described there or another conforming image
   explicitly. The helper runs as the image's non-root user with `NET_RAW` as
-  its only capability.
+  its only capability. Whether the engine lets it capture can be observed
+  before the cluster starts with [`ceph/preflight`](../ceph/preflight/README.md)
+  and `CapabilityPacketCapture`, which runs Start's probe in a helper of its
+  own.
 - A capture is bound to the target's container instance and network sandbox
   at readiness and never follows a restart; `Report.Target` says whether the
   target changed.
