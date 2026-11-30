@@ -50,8 +50,8 @@ API. Repository-only code is outside it:
 
 | Kind | Paths |
 | --- | --- |
-| Test helpers and fixtures | `internal/integration` (including `harness` and nested modules), `internal/clusteraccess`, `internal/clustertest`, `internal/testhelper`, `internal/debugoverhead`, `_test.go` files, `testdata` |
-| Tools and configuration | `internal/tools`, `internal/apiinventory`, `.github`, `.golangci.yml`, `Makefile` |
+| Test helpers and fixtures | `internal/integration` (including `harness` and nested modules), `internal/clusteraccess`, `internal/clustertest`, `internal/testhelper`, `internal/debugoverhead`, `internal/consumerevidence`, `_test.go` files, `testdata` |
+| Tools and configuration | `internal/tools`, `internal/apiinventory`, `.github`, `.golangci.yml`, `Makefile`, `.gitignore` |
 | Documentation | Markdown files, `docs`, `LICENSE` |
 
 A unit test of `structural_review.py` compares the repository-only directories

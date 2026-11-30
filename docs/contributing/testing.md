@@ -195,6 +195,8 @@ build tag. It stays ordinary untagged source that `go build ./...` compiles.
 - Code that tests of several packages share (a synthetic `ceph.Container`,
   lock and registry access, fake CLIs, accessor wrappers) lives in
   `internal/testhelper`, `internal/clustertest` or `internal/clusteraccess`.
+  Fixtures that the tests of `cephfs` or `rgw` and their feature packages
+  share live in `cephfs/internal/fstest` or `rgw/internal/gwtest`.
   Only `_test.go` files import them.
 - Unexported `ceph` state is reachable only through `ceph/unit_access.go`,
   which sets `hookreg.Test` to an unexported `unitAccess` value.
@@ -1233,7 +1235,7 @@ a pending rename proposal. `go run ./internal/tools/apinaming check` verifies
 layout, catalogues and receipts as the tests do, and `aggregate` prints totals
 without committing them. CI runs only the tests.
 
-#### Merging `main` into a branch that conflicts in these files
+#### Merging the base branch into a branch that conflicts in these files
 
 Two pull requests that change the same package's API conflict in its JSON
 files even when the changes are independent. Resolve the Go sources first,

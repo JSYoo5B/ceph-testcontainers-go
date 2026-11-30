@@ -210,7 +210,7 @@ prepared, and do not cancel existing main CI as part of documentation work.
 ## Publication handoff
 
 All public packages belong to one root Go module. Publish one repository tag,
-such as `v0.3.0`, not per-package `ceph/v0.3.0`, `rbd/v0.3.0`
+such as `v1.1.0`, not per-package `ceph/v1.1.0`, `rbd/v1.1.0`
 or other nested tags. There is currently no workflow that publishes a
 release automatically.
 

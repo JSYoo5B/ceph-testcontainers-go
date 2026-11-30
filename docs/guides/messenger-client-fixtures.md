@@ -534,7 +534,8 @@ the peer address and entity, the policy (`l=1` lossy, `l=0` lossless),
 `cs` (connect_seq), `pgs` (peer global sequence) and `rev1`, and ends with
 the session's `client_cookie`, `server_cookie`, `in_seq` and `out_seq`.
 Squid prints fewer fields inside `conn(...)` than Tentacle; both print these.
-`parseReadySessions` in `internal/integration/cephfs` reads them and returns
+The tests' parser (`messenger_sessions_integration_helpers_test.go` in
+`internal/integration/cephfs`) reads them and returns
 recognizable session-ready event lines with missing fields or unsupported framing as unusable
 instead of dropping them. A malformed record without an attributable peer
 also makes the selected client window unavailable. This cannot detect records
@@ -548,9 +549,20 @@ and are ignored.
 | v2-only RGW cluster | The gateway's container listens on TCP 7480 only (Docker's resolver at 127.0.0.11 aside): radosgw binds no messenger. radosgw's messengers are the ones the MONs' `sessions` report from the gateway's container once `rgw.Run` has returned; the READY lines that the MON, MGR and OSDs logged with those messengers' nonces all have `rev1=1`. Lines of `radosgw-admin`, which creates the S3 user from the same container, are counted apart. On Tentacle radosgw's admin socket reports exactly those nonces, messengers with no listening socket and `rev1` connections to a MON and an OSD. Logs `MESSENGER_V2_RGW_RECEIPT`. | `TestRGWMessengerV2Sessions` |
 | Client-side socket faults | A libcephfs client sets `ms_inject_socket_failures` to 40 for 2 s while it writes, fsyncs and stats records. The MDS logs reconnects of the one lossless session: the same connection object and cookies, `cs` and `pgs` growing, `in_seq` and `out_seq` never going back. The OSDs log new lossy sessions, each fresh: `cs=0`, `server_cookie=0`, a non-zero `client_cookie`, sequences at 0. The fresh state marks the reset; a lossy session may reuse a `client_cookie` for a new connection to the same peer, so cookie reuse across resets is allowed. On Tentacle the MDS's `messenger dump` shows the same `conn_id` with the last logged `connect_seq`. The MDS session stays `open` and another client reads every acknowledged record. Logs `MESSENGER_RECONNECT_RECEIPT`. | `TestCephFSMessengerReconnect` |
 
+A consumer reads the lines from the container's own log:
+
 ```golang
-lines := harness.ContainerLogLines(t, ctx, mds) // mds is the *cephfs.MDS of the active rank
-sessions, unusable := parseReadySessions(lines[mark:])
+logs, err := mds.Logs(ctx) // mds is the *cephfs.MDS of the active rank
+if err != nil {
+	t.Fatal(err)
+}
+defer logs.Close()
+scanner := bufio.NewScanner(logs)
+for scanner.Scan() {
+	if line := scanner.Text(); strings.Contains(line, "s=READY") {
+		// parse the peer, policy, cs, pgs, rev1, cookies and sequences
+	}
+}
 ```
 
 The actor calls `fs.conf_set("ms_inject_socket_failures", "40")` on its own
