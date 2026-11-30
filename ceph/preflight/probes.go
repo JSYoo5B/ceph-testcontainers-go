@@ -3,6 +3,7 @@ package preflight
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -92,7 +93,12 @@ const probeTimeout = 30 * time.Second
 
 type dockerProber struct{}
 
+// Start provides the image first, so that a failure of the pull is a
+// *pullError and any other failure is the container's create or start.
 func (dockerProber) Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error) {
+	if err := provide(ctx, image); err != nil {
+		return nil, err
+	}
 	ctr, err := testcontainers.Run(ctx, image, opts...)
 	if ctr == nil {
 		return nil, err
@@ -147,6 +153,16 @@ func (d dockerBridge) Attach() testcontainers.ContainerCustomizer {
 }
 
 func (d dockerBridge) Remove(ctx context.Context) error { return d.bridge.Remove(ctx) }
+
+// provide makes image present on the selected engine with pullImage.
+func provide(ctx context.Context, image string) error {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return &pullError{err}
+	}
+	defer func() { _ = docker.Close() }()
+	return pullImage(ctx, docker, image)
+}
 
 // resources records the temporary resources of one capability's checks in
 // the report and removes them, newest first.
@@ -233,13 +249,18 @@ func refused(err error) bool {
 
 // startFailed records the helper of key that did not start. A refusal of its
 // configuration, which the operation's helper would meet too, is unavailable;
-// anything else, a missing or unrunnable image included, is unknown with
-// imageGuidance.
+// anything else, an image that the engine could not provide or run included,
+// is unknown with imageGuidance. A pull is a stage of its own: no refusal in
+// it, a registry's included, is taken for a refusal of the configuration.
 func startFailed(ctx context.Context, err error, report *Report, key CheckKey, isRefusal func(error) bool, refusedGuidance, imageGuidance string) error {
+	var pull *pullError
 	switch {
 	case interrupted(ctx, err):
 		report.set(key, StateUnknown, "", SourceHelperStart, "the helper start was interrupted", "")
 		return cause(ctx, err, ceph.ErrEnvironmentUnavailable, "start the helper")
+	case errors.As(err, &pull):
+		report.set(key, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", imageGuidance)
+		return failure(ceph.ErrImageCapability, "provide the helper image of %s: the engine could not provide it", key)
 	case isRefusal(err):
 		report.set(key, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine refused the helper's configuration", refusedGuidance)
 		return nil

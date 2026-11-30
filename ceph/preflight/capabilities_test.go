@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"iter"
 	"net"
 	"slices"
 	"strings"
@@ -19,6 +21,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/jsonstream"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -710,6 +714,98 @@ func TestInspectEveryCapability(t *testing.T) {
 	for _, capability := range capabilities {
 		if got := report.Verdict(capability); got != StateUnknown {
 			t.Errorf("%s: %s", capability, got)
+		}
+	}
+}
+
+// A pull is a stage of its own: a registry that refuses the image leaves
+// the engine unknown, while the engine's refusal of the created helper is
+// unavailable.
+func TestPullRefusalIsNotAConfigurationRefusal(t *testing.T) {
+	request := Request{Capabilities: []Capability{CapabilityNetworkNetem}, Level: LevelHelper, Images: Images{Netem: "registry.example/netem:v1"}}
+	for name, tc := range map[string]struct {
+		err  error
+		want State
+		kind error
+	}{
+		"pull unauthenticated": {&pullError{errdefs.ErrUnauthenticated.WithMessage("pull access denied: authentication required")}, StateUnknown, ceph.ErrImageCapability},
+		"pull forbidden":       {&pullError{errdefs.ErrPermissionDenied.WithMessage("denied: requested access to the resource is denied")}, StateUnknown, ceph.ErrImageCapability},
+		"pull not found":       {&pullError{errdefs.ErrNotFound.WithMessage("manifest unknown")}, StateUnknown, ceph.ErrImageCapability},
+		"create refused":       {errdefs.ErrPermissionDenied.WithMessage("authorization denied by plugin: NET_ADMIN"), StateUnavailable, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report, err := probeChecker(linuxEngine(), &testProbes{starts: []testStart{{err: tc.err}}}, cephRun()).check(t.Context(), request)
+			check, _ := report.Lookup(CheckKeyNetworkHelperStart)
+			if check.State != tc.want || (tc.kind == nil) != (err == nil) || tc.kind != nil && !errors.Is(err, tc.kind) {
+				t.Fatalf("%+v, err %v", check, err)
+			}
+		})
+	}
+	// The block I/O helper keeps its image verdict for an image that is not
+	// found, and leaves a refused pull unknown.
+	for name, tc := range map[string]struct {
+		err  error
+		want State
+	}{
+		"pull unauthorized": {&pullError{errdefs.ErrUnauthenticated.WithMessage("pull access denied")}, StateUnknown},
+		"create refused":    {errdefs.ErrPermissionDenied.WithMessage("privileged refused"), StateUnavailable},
+	} {
+		report, _ := helperChecker(linuxEngine(), &testHelper{startErr: tc.err}).check(t.Context(), helperRequest())
+		if check, _ := report.Lookup(CheckKeyBlockIOHelperStart); check.State != tc.want {
+			t.Errorf("block I/O %s: %+v", name, check)
+		}
+	}
+}
+
+// testImages answers pullImage's inspections and pull.
+type testImages struct {
+	present, presentAfter, pulled bool
+	inspectErr, pullErr, waitErr  error
+}
+
+func (i *testImages) ImageInspect(context.Context, string, ...mobycl.ImageInspectOption) (mobycl.ImageInspectResult, error) {
+	switch {
+	case i.present || i.pulled && i.presentAfter:
+		return mobycl.ImageInspectResult{}, nil
+	case i.inspectErr != nil:
+		return mobycl.ImageInspectResult{}, i.inspectErr
+	}
+	return mobycl.ImageInspectResult{}, errdefs.ErrNotFound.WithMessage("no such image")
+}
+
+func (i *testImages) ImagePull(context.Context, string, mobycl.ImagePullOptions) (mobycl.ImagePullResponse, error) {
+	if i.pullErr != nil {
+		return nil, i.pullErr
+	}
+	i.pulled = true
+	return testPull{i.waitErr}, nil
+}
+
+type testPull struct{ err error }
+
+func (testPull) Read([]byte) (int, error) { return 0, io.EOF }
+func (testPull) Close() error             { return nil }
+func (testPull) JSONMessages(context.Context) iter.Seq2[jsonstream.Message, error] {
+	return func(func(jsonstream.Message, error) bool) {}
+}
+func (p testPull) Wait(context.Context) error { return p.err }
+
+func TestPullImage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		images *testImages
+		pull   bool
+	}{
+		"present":            {&testImages{present: true}, false},
+		"pulled":             {&testImages{presentAfter: true}, false},
+		"pull refused":       {&testImages{pullErr: errdefs.ErrUnauthenticated.WithMessage("pull access denied")}, true},
+		"pull stream failed": {&testImages{waitErr: errors.New("manifest unknown")}, true},
+		"absent after pull":  {&testImages{}, true},
+		"inspect failed":     {&testImages{inspectErr: errors.New("daemon error")}, true},
+	} {
+		err := pullImage(t.Context(), tc.images, "registry.example/helper:v1")
+		var pull *pullError
+		if errors.As(err, &pull) != tc.pull || (err == nil) == tc.pull {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

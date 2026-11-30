@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -45,8 +46,12 @@ func helperContainerRequest(image string) testcontainers.GenericContainerRequest
 	return testcontainers.GenericContainerRequest{ContainerRequest: request, Started: true}
 }
 
-// Start runs the helper from helperContainerRequest.
+// Start provides the image, so that a failed pull is a *pullError, and runs
+// the helper from helperContainerRequest.
 func (h *dockerHelper) Start(ctx context.Context, image string) (string, error) {
+	if err := provide(ctx, image); err != nil {
+		return "", err
+	}
 	ctr, err := testcontainers.GenericContainer(ctx, helperContainerRequest(image))
 	if ctr != nil {
 		h.ctr = ctr
@@ -130,6 +135,11 @@ func startFailure(ctx context.Context, err error, report *Report) error {
 	case errdefs.IsNotFound(err):
 		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindImage, SourceHelperStart, "the engine could not find or pull the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
 		return nil
+	case errors.As(err, new(*pullError)):
+		// A registry that refused the pull proves nothing about the
+		// helper's configuration.
+		report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
+		return failure(ceph.ErrImageCapability, "start the helper: the engine could not provide the helper image")
 	case errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err):
 		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine refused the helper's privileged configuration", refusedGuidance)
 		return nil
