@@ -28,6 +28,12 @@ receipt (`catalogues/<package>/review.json`) binds that package's two catalogues
 regenerating them cannot silently extend that review to future names. `proposal` means a candidate source
 rename, not a compatibility alias or approval to change behavior.
 
+An approved proposal for an API that a published release contains is still
+subject to the
+[compatibility policy](releasing.md#deprecation-and-grace-period): the new
+name ships beside the old one, the old one gets a `Deprecated:` notice naming
+the new one, and it is removed only after its grace period.
+
 The API reference inventory test also checks this catalogue
 against source names and signatures, catches stale proposal keys, and refuses
 proposals that collide with each other or a retained declared name. Regenerate

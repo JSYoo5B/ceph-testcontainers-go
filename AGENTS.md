@@ -6,7 +6,7 @@ This repository is a set of Testcontainers for Go modules, and every package
 that runs containers keeps the testcontainers-go module conventions. A change
 that breaks them is not allowed.
 
-- **One entry point per package: `Run`.** Every package that starts containers,
+- **One entry point per package: `Run`.** Every package that starts a fixture,
   including the cross-cluster fixtures (`rbd/mirror`, `cephfs/mirror`,
   `rgw/multisite`), has exactly one entry point,
   `Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer)`.
@@ -14,7 +14,10 @@ that breaks them is not allowed.
   `RunTopology`, `RunWithConfig`, a `New`, `Setup` or `Start` constructor, ...),
   and do not rename `Run`. A variant is an option, not a function. Functions
   that act on an existing cluster or fixture (`AddOSD`, `cephfs.Start`,
-  `rgw.Start`) are operations, not entry points.
+  `rgw.Start`) are operations, not entry points. A helper container that an
+  operation starts (the tcpdump helper of `capture.Start`, the probe container
+  of the `ceph/preflight` helper level, the `fault` helpers) is part of that
+  operation and does not make its package a fixture package.
 - **Never change the `Run` signature.** No positional configuration argument,
   no removed or reordered `img`, no second variadic.
 - **`img` is the image the package runs, and it is required.** It is never a
