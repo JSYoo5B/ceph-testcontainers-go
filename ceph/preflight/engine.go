@@ -47,6 +47,8 @@ func pick(requested []Capability, of ...Capability) []Capability {
 	return selected
 }
 
+var networkCapabilities = []Capability{CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers}
+
 // plan lists the checks of the requested capabilities, each with the
 // capabilities that depend on it. Engine reachability is a gate of every
 // capability and a Linux engine of every other capability.
@@ -64,6 +66,23 @@ func plan(requested []Capability) []Check {
 	}
 	add(CheckKeyBlockIOTargetDelay, pick(requested, CapabilityBlockIODelay))
 	add(CheckKeyBlockIOTargetError, pick(requested, CapabilityBlockIOEIO))
+	network := pick(requested, networkCapabilities...)
+	for _, key := range []CheckKey{CheckKeyNetworkHelperStart, CheckKeyNetworkNetAdmin, CheckKeyNetworkNetem} {
+		add(key, network)
+	}
+	add(CheckKeyNetworkRate, pick(requested, CapabilityNetworkRate))
+	add(CheckKeyNetworkPacketFaults, pick(requested, CapabilityNetworkPacketFaults))
+	add(CheckKeyNetworkPeers, pick(requested, CapabilityNetworkPeers))
+	for _, group := range []struct {
+		capability Capability
+		keys       []CheckKey
+	}{
+		{CapabilityZoneBoundary, []CheckKey{CheckKeyZoneRouterStart, CheckKeyZoneRouteAgent}},
+	} {
+		for _, key := range group.keys {
+			add(key, pick(requested, group.capability))
+		}
+	}
 	return checks
 }
 
@@ -198,7 +217,7 @@ func facts(info system.Info, transport string) EngineFacts {
 }
 
 // inspectLevel runs the checks that the engine information concludes.
-func inspectLevel(report *Report, _ Request) []error {
+func inspectLevel(report *Report, request Request) []error {
 	var errs []error
 	if _, planned := report.Lookup(CheckKeyEngineOS); planned {
 		if err := engineOS(report); err != nil {

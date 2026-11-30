@@ -34,12 +34,33 @@ const (
 	// CapabilityBlockIOEIO is a blockio.Profile with EIO: the prerequisites of
 	// blockio.Run and of applying the device-mapper error target.
 	CapabilityBlockIOEIO Capability = "blockio.eio"
+	// CapabilityNetworkNetem is any fault.NetworkProfile, as
+	// fault.ApplyNetworkProfile, ApplyLinkProfile and ApplyZoneProfile apply
+	// it: NET_ADMIN and a netem qdisc, which a Delay, Jitter or Loss needs.
+	CapabilityNetworkNetem Capability = "network.netem"
+	// CapabilityNetworkRate is a fault.NetworkProfile with a Rate: netem's
+	// rate and queue limit in addition to CapabilityNetworkNetem.
+	CapabilityNetworkRate Capability = "network.rate"
+	// CapabilityNetworkPacketFaults is a fault.NetworkProfile with Reorder,
+	// Duplicate or Corrupt: those netem packet faults in addition to
+	// CapabilityNetworkNetem.
+	CapabilityNetworkPacketFaults Capability = "network.packet-faults"
+	// CapabilityNetworkPeers is a fault.NetworkProfile with a Peer or Peers:
+	// the prio qdisc and the u32 classifier in addition to
+	// CapabilityNetworkNetem.
+	CapabilityNetworkPeers Capability = "network.peers"
+	// CapabilityZoneBoundary is ceph.WithZoneConfig: the zone routers, which
+	// run with namespaced forwarding sysctls, and the route agents, which run
+	// ip with NET_ADMIN.
+	CapabilityZoneBoundary Capability = "zone.boundary"
 )
 
 // capabilities are the capabilities of a Request other than
 // CapabilityEngine, in report order.
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
+	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
+	CapabilityZoneBoundary,
 }
 
 // Level selects how far Observe looks.
@@ -89,6 +110,10 @@ func imageField(capability Capability) string {
 	switch capability {
 	case CapabilityBlockIODelay, CapabilityBlockIOEIO:
 		return "BlockIO"
+	case CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers:
+		return "Netem"
+	case CapabilityZoneBoundary:
+		return "Zone"
 	}
 	return ""
 }
@@ -176,6 +201,33 @@ const (
 	// CheckKeyBlockIOTargetError is the registered device-mapper error
 	// target, of CapabilityBlockIOEIO only.
 	CheckKeyBlockIOTargetError CheckKey = "blockio.target.error"
+
+	// CheckKeyNetworkHelperStart is the start of the netem helper in a
+	// network namespace of its own with NET_ADMIN as its only capability, of
+	// every network capability.
+	CheckKeyNetworkHelperStart CheckKey = "network.helper-start"
+	// CheckKeyNetworkNetAdmin is NET_ADMIN in the helper, of every network
+	// capability.
+	CheckKeyNetworkNetAdmin CheckKey = "network.net-admin"
+	// CheckKeyNetworkNetem is a netem qdisc that tc adds, shows and removes
+	// on the helper's loopback, of every network capability.
+	CheckKeyNetworkNetem CheckKey = "network.netem"
+	// CheckKeyNetworkRate is netem's rate and limit, of
+	// CapabilityNetworkRate.
+	CheckKeyNetworkRate CheckKey = "network.rate"
+	// CheckKeyNetworkPacketFaults is netem's reorder, duplicate and corrupt
+	// with their correlations, of CapabilityNetworkPacketFaults.
+	CheckKeyNetworkPacketFaults CheckKey = "network.packet-faults"
+	// CheckKeyNetworkPeers is the prio qdisc and a u32 filter, of
+	// CapabilityNetworkPeers.
+	CheckKeyNetworkPeers CheckKey = "network.peers"
+
+	// CheckKeyZoneRouterStart is the start of a router-shaped helper with
+	// the zone router's sysctls and no capability.
+	CheckKeyZoneRouterStart CheckKey = "zone.router-start"
+	// CheckKeyZoneRouteAgent is a route agent with NET_ADMIN only that runs
+	// ip and changes a route in the router's namespace.
+	CheckKeyZoneRouteAgent CheckKey = "zone.route-agent"
 )
 
 // Source names the observation that concluded a check.
@@ -184,9 +236,10 @@ type Source string
 const (
 	// SourceEngineInfo is the engine's information.
 	SourceEngineInfo Source = "engine-info"
-	// SourceHelperStart is the start of a helper container.
+	// SourceHelperStart is the start of a helper container or bridge.
 	SourceHelperStart Source = "helper-start"
-	// SourceHelperProbe is a probe run in a helper container.
+	// SourceHelperProbe is a probe run in a helper container, or from this
+	// process to a helper.
 	SourceHelperProbe Source = "helper-probe"
 )
 
@@ -335,9 +388,20 @@ type checker struct {
 	//
 	//testdouble:nil-default-hook
 	helper func(engineClient) helperRunner
+	// probes replaces the containers and bridges of the other helper level
+	// checks in tests; nil uses testcontainers.
+	//
+	//testdouble:nil-default-hook
+	probes func() prober
+	// run replaces the checks of Run that ceph registers in tests; nil uses
+	// ceph's.
+	//
+	//testdouble:nil-default-hook
+	run func() runChecks
 }
 
 func (c checker) check(ctx context.Context, request Request) (*Report, error) {
+	hooks := c.runChecks()
 	if err := validate(&request); err != nil {
 		return nil, err
 	}
@@ -361,9 +425,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if info {
 		errs = append(errs, inspectLevel(report, request)...)
 		if request.Level == LevelHelper {
-			if report.state(CheckKeyEngineOS) == StateObserved {
-				errs = append(errs, c.runHelper(ctx, engine, request.Images.BlockIO, report)...)
-			}
+			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report)...)
 		}
 	}
 	notRun(report)

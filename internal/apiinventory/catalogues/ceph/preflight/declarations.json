@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 41,
+  "count": 54,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -26,6 +26,36 @@
       "current": "ceph/preflight.CapabilityEngine",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityEngine",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkNetem",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkNetem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkPacketFaults",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkPacketFaults",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkPeers",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkPeers",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkRate",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkRate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityZoneBoundary",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityZoneBoundary",
       "decision": "baseline"
     },
     {
@@ -92,6 +122,54 @@
       "current": "ceph/preflight.CheckKeyEngineOS",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyEngineOS",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkNetAdmin",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkNetAdmin",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkNetem",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkNetem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkPacketFaults",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkPacketFaults",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkPeers",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkPeers",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkRate",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkRate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyZoneRouteAgent",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyZoneRouteAgent",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyZoneRouterStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyZoneRouterStart",
       "decision": "baseline"
     },
     {

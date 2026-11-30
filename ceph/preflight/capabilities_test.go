@@ -1,0 +1,324 @@
+package preflight
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/containerd/errdefs"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+// testProbes replays the helper containers of one Observe call: each Start takes the next of starts.
+type testProbes struct {
+	starts  []testStart
+	started int
+}
+
+type testStart struct {
+	ctr *testContainer
+	err error
+}
+
+func (p *testProbes) Start(_ context.Context, _ string, _ ...testcontainers.ContainerCustomizer) (probeContainer, error) {
+	if p.started >= len(p.starts) {
+		return nil, errors.New("unexpected helper start")
+	}
+	start := p.starts[p.started]
+	p.started++
+	if start.ctr == nil {
+		return nil, start.err
+	}
+	return start.ctr, start.err
+}
+
+// testContainer answers the probe commands with run and exec, and
+// records its removal.
+type testContainer struct {
+	id               string
+	run, exec        func(ctx context.Context, argv []string) (supervised.Report, error)
+	terminateErr     error
+	terminated       int
+	terminateCtxLive bool
+}
+
+func (c *testContainer) ID() string { return c.id }
+
+func (c *testContainer) Run(ctx context.Context, _ string, argv ...string) (supervised.Report, error) {
+	return c.run(ctx, argv)
+}
+
+func (c *testContainer) Exec(ctx context.Context, argv ...string) (supervised.Report, error) {
+	return c.exec(ctx, argv)
+}
+
+func (c *testContainer) Terminate(ctx context.Context) error {
+	c.terminated++
+	c.terminateCtxLive = ctx.Err() == nil
+	return c.terminateErr
+}
+
+func cephRun() runChecks { return hookreg.Preflight.(runChecks) }
+
+func probeChecker(engine *testEngine, probes *testProbes, run runChecks) checker {
+	return checker{
+		engine: func(context.Context) (engineClient, error) { return engine, nil },
+		helper: func(engineClient) helperRunner { panic("unexpected block I/O helper") },
+		probes: func() prober { return probes },
+		run:    func() runChecks { return run },
+	}
+}
+
+func reply(stdout string, code int, stderr string) func(context.Context, []string) (supervised.Report, error) {
+	return func(context.Context, []string) (supervised.Report, error) {
+		return supervised.Report{ExitCode: code, Stdout: []byte(stdout), Stderr: []byte(stderr)}, nil
+	}
+}
+
+// netemReport is a preflight report of netem.Script on which every part of
+// the check succeeds, changed by change.
+func netemReport(change func(map[string]any)) string {
+	report := map[string]any{
+		"namespace": "net:[4026532999]", "net_admin": true, "missing": []string{}, "broken": []string{},
+		"add": []any{0, ""}, "shown": `[{"kind":"netem","handle":"c7e1:","root":true}]`, "delete": []any{0, ""},
+		"rate": []any{0, ""}, "rate_shown": `[{"kind":"netem","handle":"c7e3:","options":{"rate":{"rate":125000},"limit":100}}]`, "rate_delete": []any{0, ""},
+		"faults": []any{0, ""}, "faults_delete": []any{0, ""},
+		"faults_shown": `[{"kind":"netem","handle":"c7e4:","options":{"reorder":{"reorder":0.25,"correlation":0.5},"duplicate":{"duplicate":0.03,"correlation":0.1},"corrupt":{"corrupt":0.02,"correlation":0.05},"gap":1}}]`,
+		"prio":         []any{0, ""}, "u32": []any{0, ""}, "u32_shown": `[{"kind":"u32","options":{"flowid":"c7e2:3"}}]`, "prio_delete": []any{0, ""},
+	}
+	if change != nil {
+		change(report)
+	}
+	data, _ := json.Marshal(report)
+	return string(data)
+}
+
+func decodeNetem(t *testing.T, text string) netem.Report {
+	t.Helper()
+	var report netem.Report
+	if err := json.Unmarshal([]byte(text), &report); err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+var allNetwork = []Capability{CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers}
+
+// Every outcome of netem.Preflight.Check, the check that the network
+// profile operations run before installing anything, maps to one state, and
+// a check is unavailable exactly when the operation's error is
+// ceph.ErrEnvironmentUnavailable.
+func TestNetworkStateFollowsThePreflightCheck(t *testing.T) {
+	all := netem.Preflight{Rate: true, Faults: networkFaults, Peers: true}
+	for name, tc := range map[string]struct {
+		change func(map[string]any)
+		want   map[CheckKey]State
+		kind   error
+	}{
+		"supported": {nil, map[CheckKey]State{CheckKeyNetworkNetAdmin: StateObserved, CheckKeyNetworkNetem: StateObserved,
+			CheckKeyNetworkRate: StateObserved, CheckKeyNetworkPacketFaults: StateObserved, CheckKeyNetworkPeers: StateObserved}, nil},
+		"no NET_ADMIN": {func(r map[string]any) { r["net_admin"] = false },
+			map[CheckKey]State{CheckKeyNetworkNetAdmin: StateUnavailable, CheckKeyNetworkNetem: StateNotRun, CheckKeyNetworkRate: StateNotRun}, ceph.ErrEnvironmentUnavailable},
+		"tc refused": {func(r map[string]any) { r["add"] = []any{2, "RTNETLINK answers: Operation not permitted"} },
+			map[CheckKey]State{CheckKeyNetworkNetAdmin: StateUnavailable, CheckKeyNetworkNetem: StateNotRun}, ceph.ErrEnvironmentUnavailable},
+		"no sch_netem": {func(r map[string]any) { r["add"] = []any{2, "Error: Specified qdisc kind is unknown."} },
+			map[CheckKey]State{CheckKeyNetworkNetAdmin: StateObserved, CheckKeyNetworkNetem: StateUnavailable, CheckKeyNetworkPeers: StateNotRun}, ceph.ErrEnvironmentUnavailable},
+		"image without tc": {func(r map[string]any) { r["missing"] = []string{"tc"} },
+			map[CheckKey]State{CheckKeyNetworkNetAdmin: StateUnknown, CheckKeyNetworkNetem: StateUnknown, CheckKeyNetworkRate: StateNotRun}, ceph.ErrImageCapability},
+		"tc failed": {func(r map[string]any) { r["add"] = []any{1, "Error: something else"} },
+			map[CheckKey]State{CheckKeyNetworkNetAdmin: StateObserved, CheckKeyNetworkNetem: StateUnknown}, ceph.ErrNativeFailure},
+		"rate refused": {func(r map[string]any) { r["rate"] = []any{2, "Error: Specified qdisc kind is unknown."} },
+			map[CheckKey]State{CheckKeyNetworkNetem: StateObserved, CheckKeyNetworkRate: StateUnavailable, CheckKeyNetworkPeers: StateObserved}, ceph.ErrEnvironmentUnavailable},
+		"fault not kept": {func(r map[string]any) { r["faults_shown"] = `[{"kind":"netem","handle":"c7e4:","options":{"gap":1}}]` },
+			map[CheckKey]State{CheckKeyNetworkPacketFaults: StateUnavailable, CheckKeyNetworkRate: StateObserved}, ceph.ErrEnvironmentUnavailable},
+		"fault unparsable": {func(r map[string]any) { r["faults"] = []any{1, `What is "reorder"?`} },
+			map[CheckKey]State{CheckKeyNetworkPacketFaults: StateUnknown, CheckKeyNetworkNetem: StateObserved}, ceph.ErrImageCapability},
+		"no prio": {func(r map[string]any) { r["prio"] = []any{2, "Error: Specified qdisc kind is unknown."} },
+			map[CheckKey]State{CheckKeyNetworkPeers: StateUnavailable, CheckKeyNetworkPacketFaults: StateObserved}, ceph.ErrEnvironmentUnavailable},
+		"no u32": {func(r map[string]any) { r["u32"] = []any{2, "Error: TC classifier not found."} },
+			map[CheckKey]State{CheckKeyNetworkPeers: StateUnavailable}, ceph.ErrEnvironmentUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := decodeNetem(t, netemReport(tc.change))
+			report := &Report{Level: LevelHelper, Checks: plan(allNetwork)}
+			err := recordNetwork(result, all, report)
+			notRun(report)
+			for key, want := range tc.want {
+				check, _ := report.Lookup(key)
+				if check.State != want {
+					t.Errorf("%s: %+v, want %s", key, check, want)
+				}
+				if (check.State == StateUnavailable) != (check.Kind == KindEnvironment) {
+					t.Errorf("%s: kind %q", key, check.Kind)
+				}
+			}
+			// The operation's own verdict on the same report.
+			opErr := all.Check(result)
+			if tc.kind == nil && opErr != nil {
+				t.Fatalf("operation refused a supported report: %v", opErr)
+			}
+			unavailable := slices.ContainsFunc(report.Checks, func(c Check) bool { return c.State == StateUnavailable })
+			if unavailable != errors.Is(opErr, ceph.ErrEnvironmentUnavailable) {
+				t.Errorf("unavailable %t, operation error %v", unavailable, opErr)
+			}
+			if tc.kind != nil && tc.kind != ceph.ErrEnvironmentUnavailable && !errors.Is(err, tc.kind) {
+				t.Errorf("error %v, want %v", err, tc.kind)
+			}
+			if tc.kind == ceph.ErrEnvironmentUnavailable && err != nil {
+				t.Errorf("an unavailable check came with an error: %v", err)
+			}
+		})
+	}
+	for _, err := range []error{nil, netem.ErrPermissionDenied, netem.ErrKernelUnsupported, netem.ErrImageUnsupported, errors.New("tc: exit 1")} {
+		state, kind := networkState(err)
+		if (state == StateUnavailable) != errors.Is(err, ceph.ErrEnvironmentUnavailable) || (state == StateUnavailable) != (kind == KindEnvironment) {
+			t.Errorf("%v: %s %s", err, state, kind)
+		}
+	}
+}
+
+// The network helper starts with the operations' netem.HelperOptions in a
+// namespace of its own, runs their script and is removed in every case.
+func TestNetworkHelperLifecycle(t *testing.T) {
+	ok := func(ctx context.Context, argv []string) (supervised.Report, error) {
+		if argv[0] != "python3" || argv[2] != netem.Script || !slices.Equal(argv[3:], []string{"preflight", "rate", "reorder", "duplicate", "corrupt", "peers"}) {
+			return supervised.Report{}, fmt.Errorf("argv %q", argv)
+		}
+		return supervised.Report{Stdout: []byte(netemReport(nil))}, nil
+	}
+	request := Request{Capabilities: allNetwork, Level: LevelHelper, Images: Images{Netem: "registry.example/netem:v1"}}
+	for name, tc := range map[string]struct {
+		start      testStart
+		verdict    State
+		wantErr    error
+		released   bool
+		startState State
+	}{
+		"supported":          {testStart{ctr: &testContainer{id: "c1", run: ok}}, StateObserved, nil, true, StateObserved},
+		"capability refused": {testStart{err: errdefs.ErrPermissionDenied.WithMessage("NET_ADMIN refused for /home/secret-user")}, StateUnavailable, nil, true, StateUnavailable},
+		"image not pulled":   {testStart{err: errdefs.ErrNotFound.WithMessage("secret-host.example.internal/netem")}, StateUnknown, ceph.ErrEnvironmentUnavailable, true, StateUnknown},
+		"python3 missing":    {testStart{ctr: &testContainer{id: "c1", run: reply("", 127, "python3: not found")}}, StateUnknown, ceph.ErrImageCapability, true, StateObserved},
+		"probe failed": {testStart{ctr: &testContainer{id: "c1", run: func(context.Context, []string) (supervised.Report, error) {
+			return supervised.Report{}, errors.New("exec on 10.9.8.7")
+		}}}, StateUnknown, ceph.ErrNativeFailure, true, StateObserved},
+		"partial cleanup":      {testStart{ctr: &testContainer{id: "c1", run: ok, terminateErr: errors.New("remove on /home/secret-user")}}, StateObserved, ceph.ErrEnvironmentUnavailable, false, StateObserved},
+		"created, not started": {testStart{ctr: &testContainer{id: "c1"}, err: errors.New("start failed on 10.9.8.7")}, StateUnknown, ceph.ErrEnvironmentUnavailable, true, StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probes := &testProbes{starts: []testStart{tc.start}}
+			report, err := probeChecker(linuxEngine(), probes, cephRun()).check(t.Context(), request)
+			requireShareable(t, report, err)
+			if tc.wantErr == nil && err != nil || tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error %v, want %v", err, tc.wantErr)
+			}
+			for _, capability := range allNetwork {
+				if got := report.Verdict(capability); got != tc.verdict {
+					t.Errorf("%s: %s, want %s", capability, got, tc.verdict)
+				}
+			}
+			if check, _ := report.Lookup(CheckKeyNetworkHelperStart); check.State != tc.startState {
+				t.Errorf("helper start %+v", check)
+			}
+			if len(report.Helpers) != 1 || report.Helpers[0].Name != "network.helper" || report.Helpers[0].Released != tc.released {
+				t.Fatalf("helpers %+v", report.Helpers)
+			}
+			if ctr := tc.start.ctr; ctr != nil && (ctr.terminated != 1 || !ctr.terminateCtxLive) {
+				t.Fatalf("helper removal %+v", ctr)
+			}
+		})
+	}
+}
+
+// A cancelled probe keeps the cause and still removes every helper with a
+// live context.
+func TestHelperCancellationKeepsCauseAndRemoves(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	ctr := &testContainer{id: "c1", run: func(ctx context.Context, _ []string) (supervised.Report, error) {
+		cancel()
+		return supervised.Report{}, ctx.Err()
+	}}
+	report, err := probeChecker(linuxEngine(), &testProbes{starts: []testStart{{ctr: ctr}}}, cephRun()).check(ctx,
+		Request{Capabilities: []Capability{CapabilityNetworkNetem}, Level: LevelHelper, Images: Images{Netem: "netem:v1"}})
+	if !errors.Is(err, context.Canceled) || report.Verdict(CapabilityNetworkNetem) != StateUnknown {
+		t.Fatalf("%v %s", err, report.Verdict(CapabilityNetworkNetem))
+	}
+	if ctr.terminated != 1 || !ctr.terminateCtxLive || !report.Helpers[0].Released {
+		t.Fatalf("helper not removed with a live context: %+v %+v", ctr, report.Helpers)
+	}
+}
+
+// The zone checks start a router with the zone router's sysctls and an agent
+// with NET_ADMIN only in the router's namespace, both removed, the agent
+// first.
+func TestZoneBoundary(t *testing.T) {
+	request := Request{Capabilities: []Capability{CapabilityZoneBoundary}, Level: LevelHelper, Images: Images{Zone: "zone:v1"}}
+	for name, tc := range map[string]struct {
+		starts []testStart
+		router State
+		agent  State
+	}{
+		"supported":               {[]testStart{{ctr: &testContainer{id: "r"}}, {ctr: &testContainer{id: "a", exec: reply("", 0, "")}}}, StateObserved, StateObserved},
+		"sysctls refused":         {[]testStart{{ctr: &testContainer{id: "r"}, err: errors.New("OCI runtime create failed: sysctl \"net.ipv4.ip_forward\" not allowed")}}, StateUnavailable, StateNotRun},
+		"agent without NET_ADMIN": {[]testStart{{ctr: &testContainer{id: "r"}}, {ctr: &testContainer{id: "a", exec: reply("", 4, "RTNETLINK answers: Operation not permitted")}}}, StateObserved, StateUnavailable},
+		"image without ip":        {[]testStart{{ctr: &testContainer{id: "r"}}, {ctr: &testContainer{id: "a", exec: reply("", 3, "")}}}, StateObserved, StateUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report, err := probeChecker(linuxEngine(), &testProbes{starts: tc.starts}, cephRun()).check(t.Context(), request)
+			requireShareable(t, report, err)
+			if got := states(report); got[CheckKeyZoneRouterStart] != tc.router || got[CheckKeyZoneRouteAgent] != tc.agent {
+				t.Fatalf("states %v, err %v", got, err)
+			}
+			if (err == nil) != (tc.agent != StateUnknown) {
+				t.Errorf("error %v", err)
+			}
+			for _, start := range tc.starts {
+				if start.ctr.terminated != 1 {
+					t.Errorf("%s not removed", start.ctr.id)
+				}
+			}
+			if names := helperNames(report); !slices.Equal(names, []string{"zone.router", "zone.agent"}[:len(tc.starts)]) {
+				t.Errorf("helpers %v", names)
+			}
+		})
+	}
+}
+
+func helperNames(r *Report) []string {
+	var names []string
+	for _, h := range r.Helpers {
+		names = append(names, h.Name)
+	}
+	return names
+}
+
+// One call observes block I/O and network faults with one image each, and
+// records each family's helper.
+func TestImagesServeSeveralFamilies(t *testing.T) {
+	probes := &testProbes{starts: []testStart{{ctr: &testContainer{id: "n", run: reply(netemReport(nil), 0, "")}}}}
+	c := probeChecker(linuxEngine(), probes, cephRun())
+	block := &testHelper{probe: probeOutput("linear", "error", "delay")}
+	c.helper = func(engineClient) helperRunner { return block }
+	report, err := c.check(t.Context(), Request{Capabilities: []Capability{CapabilityBlockIODelay, CapabilityNetworkNetem}, Level: LevelHelper,
+		Images: Images{BlockIO: "blockio:v1", Netem: "netem:v1"}})
+	if err != nil || report.Verdict(CapabilityBlockIODelay) != StateObserved || report.Verdict(CapabilityNetworkNetem) != StateObserved {
+		t.Fatalf("%v\n%s", err, report)
+	}
+	if block.image != "blockio:v1" || !slices.Equal(helperNames(report), []string{"blockio.helper", "network.helper"}) {
+		t.Fatalf("image %q, helpers %v", block.image, helperNames(report))
+	}
+	for name, images := range map[string]Images{
+		"missing netem":  {BlockIO: "blockio:v1"},
+		"unused capture": {BlockIO: "blockio:v1", Netem: "netem:v1", Capture: "capture:v1"},
+	} {
+		if _, err := c.check(t.Context(), Request{Capabilities: []Capability{CapabilityBlockIODelay, CapabilityNetworkNetem}, Level: LevelHelper, Images: images}); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
