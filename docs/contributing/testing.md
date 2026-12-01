@@ -13,7 +13,14 @@ described in [Continuous integration](ci.md).
 | Ceph integration tests | `internal/integration`, its `rbd`, `cephfs` and `rgw` test packages and its `experiments/<case>` packages, plus `*_integration_test.go` in `ceph`, `rbd/mirror`, `internal/debugoverhead` and `internal/capturearchive` | Yes, plus Ceph images | Build tags |
 | Docker environment tests | `internal/dockerbridge` and `capture`, `*_integration_test.go` | Docker only | Build tags |
 | CI tooling tests | `.github/scripts/test_*.py` | No | `python3 -m unittest` |
+| Desktop setup tests | `scripts/desktop/test_*.py` | No | `python3 -m unittest` |
 | go-ceph consumer check | `internal/integration/goceph` | Yes, prepared Linux images | `goceph` tag and a harness |
+
+Repository tooling that CI or a maintainer runs, release tooling included,
+lives flat in `.github/scripts/`, so one `unittest discover` covers its tests
+and its modules import each other by name. Top-level `scripts/` holds only
+host tools that a guide under `docs/guides/` documents for library users,
+such as `scripts/desktop/`.
 
 Integration tests are excluded by build tags, not by `t.Skip`. The skips that
 exist only report a missing environment prerequisite of a local run, for
@@ -98,6 +105,7 @@ make check        # make test, make race, make vet and make tag-compile
 make lint         # golangci-lint with the build tags listed in .golangci.yml, as Code checks runs it
 golangci-lint run --build-tags all ./...   # lint of the plain all build alone
 python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
 python3 -m unittest discover -s internal/integration/goceph -p test_run.py
 python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
 ```
@@ -187,6 +195,8 @@ build tag. It stays ordinary untagged source that `go build ./...` compiles.
 - Code that tests of several packages share (a synthetic `ceph.Container`,
   lock and registry access, fake CLIs, accessor wrappers) lives in
   `internal/testhelper`, `internal/clustertest` or `internal/clusteraccess`.
+  Fixtures that the tests of `cephfs` or `rgw` and their feature packages
+  share live in `cephfs/internal/fstest` or `rgw/internal/gwtest`.
   Only `_test.go` files import them.
 - Unexported `ceph` state is reachable only through `ceph/unit_access.go`,
   which sets `hookreg.Test` to an unexported `unitAccess` value.
@@ -281,6 +291,16 @@ has FUSE allows: a Linux Docker Engine, or Docker Desktop (see
 [Native regressions](ci.md#native-regressions)). `cephfs_fscrypt` needs the same
 privileges and, for its kernel subtest, a host kernel with the ceph filesystem
 type already registered.
+
+`block_io` (`TestBlockIOMainDeviceRecovery` and
+`TestBlockIORecoveryReadDeadline` in `internal/integration`) qualifies
+`fault/blockio` through its public API. It runs `blockio.HelperImage`, pulled
+by tag like any other test image; `CEPH_TEST_BLOCKIO_HELPER_IMAGE` selects
+another contract-1 helper instead. The engine host must already have loop
+devices and device-mapper with the `linear` and `error` targets. A missing
+`delay` target is recorded as not eligible, and fails the batch when
+`CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
+[`fault/blockio` README](../../fault/blockio/README.md).
 
 `osd_encrypted_store` (`TestEncryptedBlockDeviceOSD` in `internal/integration`)
 runs one BlueStore OSD on a linear device-mapper node over a LUKS2 dm-crypt
@@ -602,8 +622,8 @@ still requires trusting the code it will execute.
   arm64 runs on a native ARM64 runner (see
   [Native ARM64 cohort](ci.md#native-arm64-cohort)). Keep the cohort small:
   startup, helper and tool execution, native observation and cleanup. A batch
-  whose host prerequisites (cgroup controllers, device-mapper, clock
-  interposition) are not established on that runner stays out of it.
+  whose host prerequisites (cgroup controllers, device-mapper) are not
+  established on that runner stays out of it.
 - When a batch approaches its budget, move a long independent test into its
   own batch instead of raising the limit. Keep short related tests together.
 - A batch is one CI job, and each job pays about two minutes before and after
@@ -1215,7 +1235,7 @@ a pending rename proposal. `go run ./internal/tools/apinaming check` verifies
 layout, catalogues and receipts as the tests do, and `aggregate` prints totals
 without committing them. CI runs only the tests.
 
-#### Merging `main` into a branch that conflicts in these files
+#### Merging the base branch into a branch that conflicts in these files
 
 Two pull requests that change the same package's API conflict in its JSON
 files even when the changes are independent. Resolve the Go sources first,

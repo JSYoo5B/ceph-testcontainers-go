@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/network"
 )
 
 // cluster returns the cluster that created the identity.
@@ -53,11 +52,7 @@ func (client *ClientConfig) WithIdentity(opts ...ClientContainerOptions) testcon
 		if err := c.authLedger().checkCurrentClient(client); err != nil {
 			return err
 		}
-		if c.settings.hostNetwork {
-			if err := hostContainerCustomizer(c.settings.publicAddress).Customize(req); err != nil {
-				return err
-			}
-		} else if err := network.WithNetworkName(nil, c.staticFacts().NetworkName)(req); err != nil {
+		if err := c.attachClientNetwork(req); err != nil {
 			return err
 		}
 		config, err := clientContainerConfig(clientConfigBytes(c.bootstrap.rawConfig(), client), opts)
@@ -113,7 +108,7 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("at least one service capability is required; use ClientConfig.Delete for revocation")
+		return errors.New("at least one service capability is required; use ClientConfig.Remove to remove the identity")
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return err
@@ -181,24 +176,25 @@ func (client *ClientConfig) ReplaceKey(ctx context.Context, opts ...ClientOption
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if c.closed {
-		return nil, errClusterTerminated
+	if err := c.admitActiveClient(client); err != nil {
+		return nil, err
 	}
-	if client == nil || client.owner != c || !client.created || !client.ready || client.revoked {
-		return nil, errors.New("cephx client must be an active identity created by this cluster")
-	}
-	if err := c.authLedger().settleClient(ctx, client.name); err != nil {
+	ledger := c.authLedger()
+	if err := ledger.settleClient(ctx, client.name); err != nil {
 		return nil, err
 	}
 	if next := client.replacedBy; next != nil {
 		// This or an earlier call's import has given the identity the new
 		// key, which must still be the identity's.
-		if _, err := c.ownedClientRecord(ctx, next, "key replacement"); err != nil {
+		if err := c.admitActiveClient(next); err != nil {
+			return nil, fmt.Errorf("the key that replaced the key of %s is no longer current: %w", client.name, err)
+		}
+		if _, err := ledger.settledClientRecord(ctx, next, "key replacement"); err != nil {
 			return nil, fmt.Errorf("the key that replaced the key of %s is no longer current: %w", client.name, err)
 		}
 		return next, nil
 	}
-	current, err := c.ownedClientRecord(ctx, client, "key replacement")
+	current, err := ledger.settledClientRecord(ctx, client, "key replacement")
 	if err != nil {
 		return nil, err
 	}
@@ -270,16 +266,33 @@ func (client *ClientConfig) Revoke(ctx context.Context) (*ClientRevocationHandle
 	return &ClientRevocationHandle{owner: c, state: state}, err
 }
 
-// Delete revokes this identity, which the cluster created, without deleting data.
-// It checks for an externally replaced key before deleting; external auth edits
-// must not race this operation. A repeat call after success is a no-op; existing
-// sessions may retain issued tickets. The removal is fenced like the import of
-// ReplaceKey: a failed call reports what the MONs hold once settled, and
-// an uncertain one is resolved by the next operation on the identity.
+// Remove removes this identity, which the cluster created, from the MONs
+// for good; unlike Revoke it cannot be restored. Data the identity wrote is
+// kept. It checks for an externally replaced key before removing; external
+// auth edits must not race this operation. A repeat call after success is a
+// no-op; existing sessions may retain issued tickets. The removal is fenced
+// like the import of ReplaceKey: a failed call reports what the MONs hold
+// once settled, and an uncertain one is resolved by the next operation on
+// the identity.
+//
+//purpose:condition,lifetime
+func (client *ClientConfig) Remove(ctx context.Context) error {
+	return client.remove(ctx, "ClientConfig.Remove")
+}
+
+// Delete removes this identity as Remove does.
+//
+// Deprecated: As of v1.1.0, use ClientConfig.Remove, which has the same
+// contract.
 //
 //purpose:condition,lifetime
 func (client *ClientConfig) Delete(ctx context.Context) error {
-	c, err := client.cluster("ClientConfig.Delete")
+	return client.remove(ctx, "ClientConfig.Delete")
+}
+
+// remove implements Remove and Delete; op names the method in errors.
+func (client *ClientConfig) remove(ctx context.Context, op string) error {
+	c, err := client.cluster(op)
 	if err != nil {
 		return err
 	}
@@ -290,7 +303,7 @@ func (client *ClientConfig) Delete(ctx context.Context) error {
 	if c.closed {
 		return errClusterTerminated
 	}
-	if client == nil || client.owner != c || !client.created {
+	if !client.created {
 		return errors.New("cephx client was not created successfully by this cluster")
 	}
 	if client.revoked {

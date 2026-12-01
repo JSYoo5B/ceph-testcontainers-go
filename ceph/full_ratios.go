@@ -4,11 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
-	"strings"
-	"time"
-
-	"github.com/google/uuid"
-	"github.com/testcontainers/testcontainers-go"
+	"strconv"
 )
 
 // FullRatios are global OSDMap utilization thresholds, expressed as fractions
@@ -27,76 +23,58 @@ type FullRatioSnapshot struct {
 	Ratios FullRatios
 }
 
-type fullRatiosCLISession struct {
-	control testcontainers.Container
-	fsid    string
-	bound   time.Duration
+// fullRatiosSession is the observation session of the full ratios, which
+// override.SetFullRatios also writes through.
+type fullRatiosSession struct {
+	observationSession
 }
 
-// The caller holds the topology gate. Capture both control and original
-// bootstrap identity once; queries never switch to a replacement control handle.
-func (c *Container) fullRatiosSession(ctx context.Context) (fullRatiosCLISession, error) {
-	if c.closed {
-		return fullRatiosCLISession{}, clientOperationError(ctx, "ceph cluster is terminated", nil)
-	}
-	control, err := c.conn().controlContainer(ctx)
-	if err != nil {
-		return fullRatiosCLISession{}, err
-	}
-	if control == nil {
-		return fullRatiosCLISession{}, clientOperationError(ctx, "ceph control container is unavailable", nil)
-	}
-	identity, err := c.bootstrap.identity(ctx)
-	if err != nil {
-		return fullRatiosCLISession{}, err
-	}
-	fsid, identityErr := identity.fsid, identity.err
-	if identityErr != nil || !identity.confirmed {
-		return fullRatiosCLISession{}, clientOperationError(ctx, "ceph original bootstrap identity is unavailable", identityErr)
-	}
-	return fullRatiosCLISession{control: control, fsid: fsid, bound: c.settings.startupTimeout}, nil
+// fullRatiosSession captures the session. The caller holds the topology
+// lock; the reads never switch to a replacement control handle.
+func (c *Container) fullRatiosSession(ctx context.Context) (fullRatiosSession, error) {
+	session, err := c.observationSession(ctx, "full ratios")
+	return fullRatiosSession{session}, err
 }
 
-func (session fullRatiosCLISession) command(ctx context.Context, args ...string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	data, err := command(ctx, session.control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
-	if err != nil || ctx.Err() != nil {
-		return nil, clientOperationError(ctx, "native full ratios command failed", err)
-	}
-	return data, nil
-}
+// FSID returns the cluster identity that the session captured.
+func (session fullRatiosSession) FSID() string { return session.fsid }
 
-func (session fullRatiosCLISession) checkFSID(ctx context.Context) error {
-	data, err := session.command(ctx, "fsid")
-	if err != nil {
-		return err
-	}
-	native := strings.TrimSpace(string(data))
-	parsed, err := uuid.Parse(native)
-	if err != nil || parsed == uuid.Nil || parsed.String() != native || native != session.fsid {
-		return clientOperationError(ctx, "native full ratios FSID differs from the original cluster", err)
-	}
-	return ctx.Err()
-}
-
-func (session fullRatiosCLISession) read(ctx context.Context) (FullRatioSnapshot, error) {
+// Read reads the three thresholds and the map epoch, guarded by the captured
+// identity before and after the read.
+func (session fullRatiosSession) Read(ctx context.Context) (FullRatioSnapshot, error) {
 	if err := session.checkFSID(ctx); err != nil {
 		return FullRatioSnapshot{}, err
 	}
-	data, err := session.command(ctx, "osd", "dump", "--format", "json")
+	data, err := session.query(ctx, "osd", "dump", "--format", "json")
 	if err != nil {
 		return FullRatioSnapshot{}, err
 	}
 	snapshot, err := decodeFullRatios(data, session.fsid)
 	if err != nil || ctx.Err() != nil {
-		return FullRatioSnapshot{}, clientOperationError(ctx, "decode native full ratios failed", err)
+		return FullRatioSnapshot{}, session.decodeFailed(ctx, err)
 	}
 	if err := session.checkFSID(ctx); err != nil {
 		return FullRatioSnapshot{}, err
 	}
 	return snapshot, nil
+}
+
+// SetRatio sets one of the thresholds "nearfull", "backfillfull" or "full".
+func (session fullRatiosSession) SetRatio(ctx context.Context, name string, value float64) error {
+	switch name {
+	case "nearfull", "backfillfull", "full":
+	default:
+		return invalidRequest("unknown full ratio %q", name)
+	}
+	return overrideMutation(ctx, session.control, session.bound, "osd", "set-"+name+"-ratio", strconv.FormatFloat(value, 'g', -1, 64))
+}
+
+// CheckIdentity refuses a cluster whose original bootstrap identity is not fsid.
+func (session fullRatiosSession) CheckIdentity(ctx context.Context, fsid string) error {
+	if session.fsid != fsid {
+		return clientOperationError(ctx, "full ratios override original bootstrap identity changed", nil)
+	}
+	return nil
 }
 
 func decodeFullRatios(data []byte, fsid string) (FullRatioSnapshot, error) {
@@ -107,7 +85,7 @@ func decodeFullRatios(data []byte, fsid string) (FullRatioSnapshot, error) {
 		BackfillFull *float64 `json:"backfillfull_ratio"`
 		Full         *float64 `json:"full_ratio"`
 	}
-	if err := healthDetailsJSON(data, &native); err != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
 		return FullRatioSnapshot{}, errors.New("incomplete native full ratios")
 	}
 	ratios := FullRatios{NearFull: *native.NearFull, BackfillFull: *native.BackfillFull, Full: *native.Full}

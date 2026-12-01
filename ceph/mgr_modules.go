@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
 
 // MGRModuleState combines configured module membership with the active MGR's
@@ -188,26 +187,7 @@ func (c *Container) waitMGRModuleReady(ctx context.Context, name string) error {
 	default:
 		return errors.New("MGR module has no built-in readiness probe; execute the intended native command")
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	var last error
-	for {
-		if err := c.lockTopology(ctx); err != nil {
-			return errors.Join(err, last)
-		}
-		if err := c.waitPolicyReady(ctx); err != nil {
-			c.mu.Unlock()
-			if ctx.Err() != nil {
-				return errors.Join(ctx.Err(), last, err)
-			}
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			c.mu.Unlock()
-			return errors.Join(err, last)
-		}
+	return c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		modules, err := readMGRModules(ctx, c.conn().ceph)
 		module, ok := findMGRModule(modules, name)
 		if err == nil && (!ok || !module.Enabled || !module.Available || !module.CanRun) {
@@ -217,32 +197,16 @@ func (c *Container) waitMGRModuleReady(ctx context.Context, name string) error {
 			for _, probe := range probes {
 				data, probeErr := c.conn().ceph(ctx, probe...)
 				if probeErr != nil {
-					err = probeErr
-					break
+					return false, probeErr, nil
 				}
 				var result any
 				if json.Unmarshal(data, &result) != nil || result == nil {
-					err = errors.New("MGR module readiness command returned invalid JSON")
-					break
+					return false, errors.New("MGR module readiness command returned invalid JSON"), nil
 				}
 			}
 		}
-		c.mu.Unlock()
-		if err != nil {
-			last = err
-		}
-		if err := ctx.Err(); err != nil {
-			return errors.Join(err, last)
-		}
-		if err == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return errors.Join(ctx.Err(), last)
-		case <-ticker.C:
-		}
-	}
+		return err == nil, err, nil
+	})
 }
 
 var mgrModuleNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)

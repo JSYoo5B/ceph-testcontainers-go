@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
 )
 
@@ -34,19 +35,6 @@ const (
 // errSyncPeriodChanged ends a watch whose observed committed period or realm
 // epoch is no longer the baseline's.
 var errSyncPeriodChanged = errors.New("the committed period changed; start a new watch")
-
-// syncWatchSettings validates cfg for one Watch of this package.
-func syncWatchSettings(operation string, cfg ceph.WatchConfig, defaultInterval time.Duration) (watch.Settings, error) {
-	s, err := watch.Validate(cfg.Interval, cfg.QueryTimeout, cfg.Buffer, defaultInterval)
-	if err != nil {
-		return watch.Settings{}, multisiteInvalid(fmt.Errorf("%s: %v", operation, err))
-	}
-	return s, nil
-}
-
-func syncWatchNotStarted(operation string) error {
-	return multisiteInvalid(fmt.Errorf("%s: the watch is not started by its Watch call", operation))
-}
 
 // SyncWatchEvent is one event of a SyncWatch.
 //
@@ -98,7 +86,7 @@ func (w *SyncWatch) Events() <-chan SyncWatchEvent {
 //purpose:observation,lifetime
 func (w *SyncWatch) Stop() error {
 	if w == nil || !w.stream.Started() {
-		return syncWatchNotStarted(syncWatchOperation)
+		return servicehook.WatchNotStarted(syncWatchOperation)
 	}
 	return w.stream.Stop()
 }
@@ -141,9 +129,9 @@ func (w *SyncWatch) Stop() error {
 //purpose:observation
 func (f *Fixture) WatchSync(ctx context.Context, cfg ceph.WatchConfig, zoneName string, sourceZones ...string) (*SyncWatch, error) {
 	if f == nil {
-		return nil, multisiteInvalid(errors.New("RGW multisite fixture is required"))
+		return nil, servicehook.Invalid(errors.New("RGW multisite fixture is required"))
 	}
-	settings, err := syncWatchSettings(syncWatchOperation, cfg, syncWatchDefaultInterval)
+	settings, err := servicehook.WatchSettings(syncWatchOperation, cfg, syncWatchDefaultInterval)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +166,7 @@ func (f *Fixture) WatchSync(ctx context.Context, cfg ceph.WatchConfig, zoneName 
 		Event: func(m watch.Meta, s SyncStatus, err error) SyncWatchEvent {
 			s.DataSources = slices.Clone(s.DataSources)
 			e := SyncWatchEvent{Status: s, Err: err, Ready: err == nil && syncStatusReady(s, sources)}
-			e.Sequence, e.Kind, e.Started, e.Finished = m.Sequence, ceph.WatchEventKind(m.Kind), m.Started, m.Finished
+			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			return e
 		},
 	})
@@ -192,12 +180,12 @@ func (f *Fixture) WatchSync(ctx context.Context, cfg ceph.WatchConfig, zoneName 
 // zone selection that no longer resolves is fatal; everything else that fails
 // is a gap.
 func (f *Fixture) watchSyncRead(ctx context.Context, zoneName string, sources []string) (SyncStatus, error) {
-	if err := multicluster.LockObservation(ctx, &f.topologyMu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return SyncStatus{}, err
 	}
 	defer f.topologyMu.Unlock()
 	if f.closed {
-		return SyncStatus{}, watch.Fatal(multisiteInvalid(fmt.Errorf("%s: RGW multisite is terminated", syncWatchOperation)))
+		return SyncStatus{}, watch.Fatal(servicehook.Invalid(fmt.Errorf("%s: RGW multisite is terminated", syncWatchOperation)))
 	}
 	if _, err := f.syncStatusZones(zoneName, sources); err != nil {
 		return SyncStatus{}, watch.Fatal(fmt.Errorf("%s: %w", syncWatchOperation, err))
@@ -280,7 +268,7 @@ func (w *BucketSyncWatch) Events() <-chan BucketSyncWatchEvent {
 //purpose:observation,lifetime
 func (w *BucketSyncWatch) Stop() error {
 	if w == nil || !w.stream.Started() {
-		return syncWatchNotStarted(bucketSyncWatchOperation)
+		return servicehook.WatchNotStarted(bucketSyncWatchOperation)
 	}
 	return w.stream.Stop()
 }
@@ -322,7 +310,7 @@ func (g *SyncGroup) WatchBucketSync(ctx context.Context, cfg ceph.WatchConfig, p
 	if err != nil {
 		return nil, err
 	}
-	settings, err := syncWatchSettings(bucketSyncWatchOperation, cfg, syncWatchDefaultInterval)
+	settings, err := servicehook.WatchSettings(bucketSyncWatchOperation, cfg, syncWatchDefaultInterval)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +328,7 @@ func (g *SyncGroup) WatchBucketSync(ctx context.Context, cfg ceph.WatchConfig, p
 		Equal: func(a, b BucketSyncStatus) bool { return a == b },
 		Event: func(m watch.Meta, s BucketSyncStatus, err error) BucketSyncWatchEvent {
 			e := BucketSyncWatchEvent{Status: s, Err: err}
-			e.Sequence, e.Kind, e.Started, e.Finished = m.Sequence, ceph.WatchEventKind(m.Kind), m.Started, m.Finished
+			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			return e
 		},
 	})
@@ -362,7 +350,7 @@ type bucketSyncWatchPins struct {
 }
 
 func (p *bucketSyncWatchPins) read(ctx context.Context, f *Fixture, pipeID, sourceZone, destinationZone string) (BucketSyncStatus, error) {
-	if err := multicluster.LockObservation(ctx, &f.topologyMu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return BucketSyncStatus{}, err
 	}
 	defer f.topologyMu.Unlock()
@@ -458,7 +446,7 @@ func (w *BucketPolicyWatch) Events() <-chan BucketPolicyWatchEvent {
 //purpose:observation,lifetime
 func (w *BucketPolicyWatch) Stop() error {
 	if w == nil || !w.stream.Started() {
-		return syncWatchNotStarted(bucketPolicyWatchOperation)
+		return servicehook.WatchNotStarted(bucketPolicyWatchOperation)
 	}
 	return w.stream.Stop()
 }
@@ -511,7 +499,7 @@ func (g *SyncGroup) WatchBucketPolicy(ctx context.Context, cfg ceph.WatchConfig,
 	if _, err := g.fixture(); err != nil {
 		return nil, err
 	}
-	settings, err := syncWatchSettings(bucketPolicyWatchOperation, cfg, bucketPolicyWatchDefaultInterval)
+	settings, err := servicehook.WatchSettings(bucketPolicyWatchOperation, cfg, bucketPolicyWatchDefaultInterval)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +524,7 @@ func (g *SyncGroup) WatchBucketPolicy(ctx context.Context, cfg ceph.WatchConfig,
 		Event: func(m watch.Meta, s BucketSyncPolicyStatus, err error) BucketPolicyWatchEvent {
 			s.Buckets = slices.Clone(s.Buckets)
 			e := BucketPolicyWatchEvent{Status: s, Err: err}
-			e.Sequence, e.Kind, e.Started, e.Finished = m.Sequence, ceph.WatchEventKind(m.Kind), m.Started, m.Finished
+			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			return e
 		},
 	})
@@ -553,7 +541,7 @@ func (g *SyncGroup) WatchBucketPolicy(ctx context.Context, cfg ceph.WatchConfig,
 // destination has not imported is a successful read of that stage.
 func (g *SyncGroup) policyImportWatchBaseline(ctx context.Context, destinationZone string) (*policyImportTarget, BucketSyncPolicyStatus, error) {
 	f := g.owner
-	if err := multicluster.LockObservation(ctx, &f.topologyMu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return nil, BucketSyncPolicyStatus{}, err
 	}
 	target, status, err := g.admitPolicyImport(ctx, destinationZone)
@@ -577,11 +565,16 @@ func (g *SyncGroup) policyImportWatchBaseline(ctx context.Context, destinationZo
 	}
 }
 
-// lockedSample is one sample under the topology lock.
+// errSampleLock marks a sample that ended while it waited for the topology
+// lock, before it read anything.
+var errSampleLock = errors.New("the topology lock was not acquired")
+
+// lockedSample is one sample under the topology lock. A sample that could not
+// take the lock returns errSampleLock with the lock wait's error.
 func (t *policyImportTarget) lockedSample(ctx context.Context) (BucketSyncPolicyStatus, bool, error) {
 	f := t.group.owner
-	if err := multicluster.LockObservation(ctx, &f.topologyMu); err != nil {
-		return BucketSyncPolicyStatus{}, false, err
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
+		return BucketSyncPolicyStatus{}, false, fmt.Errorf("%w: %w", errSampleLock, err)
 	}
 	defer f.topologyMu.Unlock()
 	return t.sample(ctx)

@@ -13,7 +13,13 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-var errNilCluster = servicehook.Invalid(errors.New("ceph cluster is unavailable"))
+// errNilCluster refuses an operation without a cluster: a nil cluster, a nil
+// filesystem or one that has no cluster.
+var errNilCluster = servicehook.Invalid(errors.New("cephfs cluster is unavailable"))
+
+// errMDSUnavailable refuses an MDS operation on a nil MDS or one without the
+// creation identity of an owned daemon.
+var errMDSUnavailable = servicehook.Invalid(errors.New("original owned MDS creation identity is unavailable"))
 
 // Start creates one filesystem with dedicated pools and its
 // ActiveMDS+StandbyMDS daemons on an existing cluster. A zero config selects
@@ -173,19 +179,11 @@ func resolveFilesystemPools(resolve func(ceph.PoolConfig) ceph.PoolConfig, confi
 }
 
 func cloneCephFSConfig(config Config) Config {
-	config.MetadataPool = clonePoolConfig(config.MetadataPool)
-	config.DataPool = clonePoolConfig(config.DataPool)
+	config.MetadataPool = servicehook.ClonePool(config.MetadataPool)
+	config.DataPool = servicehook.ClonePool(config.DataPool)
 	config.AdditionalDataPools = slices.Clone(config.AdditionalDataPools)
 	for i := range config.AdditionalDataPools {
-		config.AdditionalDataPools[i] = clonePoolConfig(config.AdditionalDataPools[i])
-	}
-	return config
-}
-
-func clonePoolConfig(config ceph.PoolConfig) ceph.PoolConfig {
-	if config.ErasureCode != nil {
-		ec := *config.ErasureCode
-		config.ErasureCode = &ec
+		config.AdditionalDataPools[i] = servicehook.ClonePool(config.AdditionalDataPools[i])
 	}
 	return config
 }

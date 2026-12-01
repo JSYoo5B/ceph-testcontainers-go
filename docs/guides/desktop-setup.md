@@ -80,7 +80,7 @@ OSD stores decide most of the difference between workloads:
   cache.
 - `OSDStorage.WithVolume()` puts the stores in a Docker named volume, also on
   the VM disk.
-- `OSDStorage.WithInMemory()` puts them on a tmpfs volume. Every allocated
+- `OSDStorage.WithInMemory(maxBytes)` puts them on a tmpfs volume. Every allocated
   byte of every store is VM memory, in addition to the daemons' own memory,
   and the tmpfs ceiling is a filesystem limit, not a reservation
   ([OSD startup](osd-startup-benchmark.md)). Add the stores' full size to the
@@ -130,9 +130,11 @@ inside the VM, and files reach containers through the Docker API. Docker
 Desktop's file sharing settings therefore do not affect a fixture; they matter
 only for bind mounts your own test adds. Prefer a named volume or a copy
 through the Testcontainers API over a bind mount of a host folder: a shared
-folder crosses the host/VM boundary on every file operation. The one bind the module makes, `/dev` for the
-[block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device), is
-the VM's `/dev`, not the host's.
+folder crosses the host/VM boundary on every file operation. The module binds
+only `/dev`, in two helpers: the
+[block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device)
+and the block I/O probe of [`ceph/preflight`](../../ceph/preflight/README.md).
+That `/dev` is the VM's, not the host's.
 
 **Client location.** A native Ceph client connects to every daemon at the
 address the cluster maps advertise. A client in a container next to the
@@ -147,8 +149,9 @@ modes.
 
 **Isolation.** Docker Desktop's Enhanced Container Isolation and its Settings
 Management are administrator controls. Network shaping needs `NET_ADMIN` in a
-helper, and the FUSE, NBD and block fault fixtures need privileged helpers
-with VM devices; Enhanced Container Isolation may refuse these
+helper, and the FUSE, NBD and block fault fixtures and the block I/O probe
+of `ceph/preflight` need privileged helpers with VM devices; Enhanced
+Container Isolation may refuse these
 ([Fault injection](fault-injection.md)), and none of them was run with it
 enabled. The script never writes Docker Desktop's settings, so it cannot
 weaken a managed setting. It reports when an administrator settings file is
@@ -341,7 +344,7 @@ engine VM, and that is the part this step prepares.
 | CephFS through the kernel client (`mount -t ceph`) | nothing beyond `mount` | `ceph` and `libceph` | `cephfs-kernel`, `libceph` |
 | Network delay, loss and rate faults | `tc` in the netem helper image | the netem qdisc, and with peers the prio qdisc and the u32 classifier | `netem`, `prio`, `u32` |
 | Packet capture | `tcpdump` in the capture helper image | packet sockets | `packet` |
-| Block faults on an OSD device | `dmsetup` and `losetup` in the block fault helper image | loop devices and device-mapper with its `linear`, `error` and `delay` targets | `loop`, `dm`, `dm-delay` |
+| Block faults on an OSD device | `dmsetup` and `losetup` in the block fault helper image (`blockio.HelperImage`) | loop devices and device-mapper with its `linear`, `error` and `delay` targets | `loop`, `dm`, `dm-delay` |
 | OSD on a LUKS2 store | `cryptsetup` in the client role image | loop devices and the device-mapper `crypt` target | `loop`, `dm`, `dm-crypt` |
 
 No fixture maps an image through krbd, and only the kernel subtest of the
@@ -475,9 +478,9 @@ docker run --rm --network none busybox:1.37.0 sh -c 'zcat /proc/config.gz | grep
 `=y` is built in, `=m` is a module that the VM may or may not ship, and a
 missing line is not built. The script checks the kernel, not the helper
 image, the privileges or the fixture path: a fixture's own preflight (for
-example `dmsetup targets` in the block fault keeper) decides at run time. A
-pre-run capability report in the Go API is tracked in
-[issue 911](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/911).
+example `dmsetup targets` in the block fault keeper) decides at run time.
+[`ceph/preflight`](../../ceph/preflight/README.md) runs those preflights
+from the Go test before a fixture starts and reports each capability.
 
 For a scenario this engine's kernel cannot run, use a different engine
 instead of changing this one:

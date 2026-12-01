@@ -133,8 +133,9 @@ func (c *Container) zoneAttachment() testcontainers.CustomizeRequestOption {
 }
 
 // zoneHooks enrolls on start and withdraws before a stop and before the
-// removal. A failed withdrawal does not fail the stop: the boundary keeps the
-// error for Terminate, and the next start or close releases the rest.
+// removal. A failed withdrawal does not fail the stop: its error is dropped,
+// the boundary keeps the member recorded, and the next start or close
+// releases the rest.
 func (c *Container) zoneHooks() testcontainers.CustomizeRequestOption {
 	b := c.boundary
 	withdraw := func(ctx context.Context, ctr testcontainers.Container) error {
@@ -209,20 +210,11 @@ func reporterSubtrees(zone, level string, osds []osdZonePlacement) int {
 		if osd.placement.Zone != zone {
 			continue
 		}
-		switch level {
-		case "osd":
-			buckets[strconv.Itoa(osd.id)] = true
-		case "host":
-			buckets[osd.placement.Host] = true
-		case "rack":
-			buckets[osd.placement.Rack] = true
-		case "zone":
-			buckets[osd.placement.Zone] = true
-		case "root":
-			buckets[osd.placement.Root] = true
-		default:
+		bucket, ok := crushBucket(level, osd.id, osd.placement)
+		if !ok {
 			return 0
 		}
+		buckets[bucket] = true
 	}
 	delete(buckets, "")
 	return len(buckets)

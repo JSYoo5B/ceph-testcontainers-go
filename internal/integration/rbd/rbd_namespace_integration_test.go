@@ -71,7 +71,7 @@ func TestRBDNamespaces(t *testing.T) {
 			}
 			assertNamespaces("blue", "foreign", "red")
 			harness.ExecCommand(t, ctx, admin, "python3", "-c", rbdNamespaceAdminProbe, pool, "seed")
-			if err := rbd.RemoveNamespace(ctx, cluster, blue); err == nil {
+			if err := blue.Remove(ctx); err == nil {
 				t.Fatal("nonempty namespace removal was accepted")
 			}
 			assertNamespaces("blue", "foreign", "red")
@@ -88,7 +88,7 @@ func TestRBDNamespaces(t *testing.T) {
 				cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 				defer stop()
 				for _, identity := range ownedIdentities {
-					if err := identity.Delete(cleanup); err != nil {
+					if err := identity.Remove(cleanup); err != nil {
 						t.Errorf("remove owned RBD client: %v", err)
 					}
 				}
@@ -205,7 +205,7 @@ subprocess.run([sys.executable, "-c", sys.argv[1], *sys.argv[2:]], timeout=40, c
 			// A namespace remains nonempty when its image is moved to trash.
 			// Fixture removal must retain that recoverable data too.
 			harness.ExecCommand(t, ctx, admin, "rbd", "trash", "move", "--pool", pool, "--namespace", "blue", "shared")
-			if err := rbd.RemoveNamespace(ctx, cluster, blue); err == nil {
+			if err := blue.Remove(ctx); err == nil {
 				t.Fatal("namespace containing an image in trash was removed")
 			}
 			var trash []struct {
@@ -218,10 +218,10 @@ subprocess.run([sys.executable, "-c", sys.argv[1], *sys.argv[2:]], timeout=40, c
 			harness.ExecCommand(t, ctx, admin, "rbd", "trash", "restore", "--pool", pool, "--namespace", "blue", trash[0].ID)
 			harness.ExecCommand(t, ctx, admin, "python3", "-c", rbdNamespaceAdminProbe, pool, "verify-and-remove")
 			for _, ns := range []*rbd.Namespace{blue, red} {
-				if err := rbd.RemoveNamespace(ctx, cluster, ns); err != nil {
+				if err := ns.Remove(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if err := rbd.RemoveNamespace(ctx, cluster, ns); err != nil {
+				if err := ns.Remove(ctx); err != nil {
 					t.Fatalf("namespace removal retry failed: %v", err)
 				}
 			}
@@ -229,7 +229,7 @@ subprocess.run([sys.executable, "-c", sys.argv[1], *sys.argv[2:]], timeout=40, c
 			harness.ExecCommand(t, ctx, admin, "rbd", "namespace", "remove", "--pool", pool, "--namespace", "foreign")
 			assertNamespaces()
 			for _, identity := range ownedIdentities {
-				if err := identity.Delete(ctx); err != nil {
+				if err := identity.Remove(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}

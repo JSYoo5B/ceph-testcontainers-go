@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 )
 
 // osdMap is the cluster's native OSD map view: the OSD dump and flags, the
@@ -113,45 +112,12 @@ func (r *osdRegistry) ownedState(dump osdPolicySnapshot, id int) (OSDState, erro
 
 // waitForPGClean implements the observer wait and is available to cluster startup.
 func (c *Container) waitForPGClean(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	var last error
-	for {
-		// Serialize each observation with topology changes/termination without
-		// holding the cluster lock across the recovery wait.
-		if err := c.lockTopology(ctx); err != nil {
-			return errors.Join(err, last)
-		}
-		if err := c.waitPolicyReady(ctx); err != nil {
-			c.mu.Unlock()
-			if ctx.Err() != nil {
-				return errors.Join(ctx.Err(), last, err)
-			}
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			c.mu.Unlock()
-			return errors.Join(err, last)
-		}
+	// Each observation is serialized with topology changes and termination
+	// without holding the cluster lock across the recovery wait.
+	return c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		s, err := readStatus(ctx, c.conn().ceph)
-		c.mu.Unlock()
-		if err != nil {
-			last = err
-		}
-		if err := ctx.Err(); err != nil {
-			return errors.Join(err, last)
-		}
-		if err == nil && pgsAreClean(s) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return errors.Join(ctx.Err(), last)
-		case <-ticker.C:
-		}
-	}
+		return err == nil && pgsAreClean(s), err, nil
+	})
 }
 
 func pgsAreClean(s Status) bool {

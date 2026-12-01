@@ -10,9 +10,11 @@ the [package README](../../ceph/README.md) gives the usual order of use, and
 ## Composition model
 
 Ceph settings are grouped into plain values with chainable, value-returning
-methods (`ClusterConfig`, `OSDStorage`, `NetworkConfig`, `ImageOptions`), each
-passed to `Run` through its one option function (`WithClusterConfig`,
-`WithOSDStorage`, `WithNetworkConfig`, `WithImageOptions`). Docker and
+methods (`ClusterConfig`, `OSDStorage`, `NetworkConfig`, `ImageOptions`,
+`ZoneConfig`, `ClockConfig`, `MonitorStorage`), each passed to `Run` through
+its one option function (`WithClusterConfig`, `WithOSDStorage`,
+`WithNetworkConfig`, `WithImageOptions`, `WithZoneConfig`, `WithClockConfig`,
+`WithMonitorStorage`). Docker and
 container execution policy (`WithHostNetwork`, `WithStartupTimeout`) and the
 testcontainers-style `WithConfigFile` stay option functions, as do `WithAuth`
 and the service options of the `rbd`, `cephfs` and `rgw` packages.
@@ -101,6 +103,14 @@ bootstraps, start with `ceph.Run` and add the service later.
 `NetworkConfig.WithAddressFamily`'s godoc describes each family. The sections
 below cover what spans the network options, the configuration file, the
 observers and package `fault` on a dual-stack cluster.
+
+`AddressIPv6` and `AddressDualStack` need an engine that creates a dual-stack
+bridge and gives its containers a global IPv6 address; without one, `Run`
+fails with `ceph.ErrEnvironmentUnavailable`. To learn that before the cluster
+starts, use [`ceph/preflight`](../../ceph/preflight/README.md) with
+`CapabilityIPv6`, which creates the bridge as `Run` does and applies the MON
+bootstrap's address rule in a container on it. `AddressIPv4MappedIPv6` keeps
+an IPv4 bridge and does not need it.
 
 ### Dual-stack clusters
 

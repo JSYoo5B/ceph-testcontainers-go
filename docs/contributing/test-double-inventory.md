@@ -50,6 +50,7 @@ whether a doc comment is still true.
 | `nil-default-hook` | An unexported function-valued field that production code leaves nil (or sets to the real function) and that only same-package tests assign, or the owner field that carries one. |
 | `wired-operation` | A field that production code sets to the real operation at construction and that tests replace afterwards. |
 | `test-mutator` | A production-file method that exists so a test can change state. |
+| `context-recorder` | A function that attaches a recorder to a context. Production code reads the recorder where present and never attaches one, so only tests receive what it reports. |
 
 To list the declarations of one class:
 

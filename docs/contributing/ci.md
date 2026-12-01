@@ -20,7 +20,7 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | Experiments | `experiments.yml` | manual only | One known-defect case with `go test`: every result line `REPRODUCED` on its default image, then, when a fixed image is given, the same results `NOT_REPRODUCED` with it injected |
 | Native regressions | `native-regressions.yml` | manual only | One optional batch chosen from the workflow's `batch` input, taking only its pass or failure: an experiment case, another optional native check or the `failure_archive` proof (see [Native regressions](#native-regressions) for how to list and dispatch the choices) |
 | ARM64 | `arm64.yml` | weekly (Wednesday 05:37 UTC); pull request touching its planner, image, storage, runtime template, bootstrap or helper paths; manual | The source-owned arm64 cohort on a native GitHub-hosted ARM64 runner (see [Native ARM64 cohort](#native-arm64-cohort)); not a required check |
-| Block fault probe | `block-fault-probe.yml` | pull request touching its scripts or workflow, manual | A research probe of delay and I/O-error tables on a scratch loop and device-mapper mapping, without Ceph; manual `public_api` also qualifies the public API on every supported release using a source-pinned helper; not a required check |
+| Block fault probe | `block-fault-probe.yml` | pull request touching its scripts or workflow, manual | A research probe of delay and I/O-error tables on a scratch loop and device-mapper mapping, without Ceph; manual `public_api` also qualifies the public API on every supported release with the published helper (`blockio.HelperImage`); not a required check |
 | CI command | `ci-command.yml` | pull request comment `/ci run ...`, `/ci require ...`, `/ci retry ...` or `/ci drop ...` | The named runtime batches on the pull request's head commit (see [Running chosen batches from a comment](#running-chosen-batches-from-a-comment)); the last three also change the pull request's [required requested CI](#requiring-requested-ci-before-a-merge) |
 | Requested CI gate | `requested-ci-gate.yml` | every pull request run of Code checks, when it is requested; manual | Runs no test. Sets the commit status `Required requested CI` on the head of every open pull request (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)) |
 
@@ -167,7 +167,7 @@ The local commands for these jobs are in
 | --- | --- | --- |
 | Unit tests | 15 min | `make test` |
 | Race detector | 15 min | `make race` |
-| Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` (`test_*.py`), actionlint and the go-ceph harness test |
+| Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` and `scripts/desktop` (`test_*.py`), actionlint and the go-ceph harness test |
 | Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`, then `tag_scenarios.py code` (the Docker-free `code` batch); uploads `code-tag-coverage` |
 | Vulnerability check (Go 1.26.x and 1.27.x) | 20 min | `make vulncheck`; uploads `vulncheck-go-<version>` |
 
@@ -240,7 +240,7 @@ Nothing in the workflows names a test.
    tags=<tags> <seconds>s`, so a job that its time limit cuts off shows how
    far it came and whether every build was slow. The builds are judged in
    their order: the first one that does not compile or differs is reported.
-   The builds that had not started by then are dropped, and the command
+   The builds that had yet to start by then are dropped, and the command
    waits for those already running before it reports.
 
 Each profile has a stable ID, `<category>-<batch>-<8 hex digits>`, such as
@@ -378,10 +378,12 @@ batches on Squid 19.2.5 role images. The run is added beside the usual checks.
   (`tag_scenarios.py vocabulary`). One unknown name refuses the whole command,
   and the reply lists every unknown name.
 - **Block I/O.** Selecting `optional/block_io` prepares `loop` and `dm_delay` on
-  its disposable GitHub-hosted runner, builds and checks the pinned helper,
-  and runs the native batch on each selected release. A helper, native
-  assertion or cleanup failure fails the selection. This applies to both
-  advisory and required runs.
+  its disposable GitHub-hosted runner, pulls the published helper
+  (`blockio.HelperImage`) by tag with the other test images, and runs the
+  native batch on each selected release. A failed helper pull fails the test
+  image preparation before the batch runs; a native assertion or cleanup
+  failure fails the selection. This applies to both advisory and required
+  runs.
 - **Format.** The command must start its line and appear once per comment;
   quoted or fenced lines are ignored. Editing a comment does not run it.
 - **Authorization.** Only authors with association `OWNER`, `MEMBER` or
@@ -611,7 +613,7 @@ The rule is the ruleset `Git Flow / requested CI`, which requires the
 context from GitHub Actions on `main`, `develop` and every release and
 support line. Those are the branches whose pull requests start Code checks,
 and that request is what makes the gate publish the status on a new head.
-The ruleset is optional: `scripts/release/git_flow.py` creates it only when
+The ruleset is optional: `.github/scripts/git_flow.py` creates it only when
 asked, beside the other rulesets and without changing them, and `verify`
 checks it only where it is installed. Until then the status is advisory and
 step 5 of the reviewer steps is the reviewer's.
@@ -630,15 +632,15 @@ event will bring. Install it in this order:
    maintained branch whose head has no status yet:
 
    ```sh
-   python3 scripts/release/git_flow.py plan --requested-ci
+   python3 .github/scripts/git_flow.py plan --requested-ci
    ```
 
 4. Apply and verify. `apply` refuses while the plan still names a pull
    request, and after any drift of the existing rulesets:
 
    ```sh
-   python3 scripts/release/git_flow.py apply --requested-ci
-   python3 scripts/release/git_flow.py verify
+   python3 .github/scripts/git_flow.py apply --requested-ci
+   python3 .github/scripts/git_flow.py verify
    ```
 
 After that, a pull request opened or pushed later gets the status from the
@@ -851,8 +853,7 @@ summed runner time: replaying measured durations onto a caller's slots
 longest-first shortens the makespan by under 1% and delays the mean
 completion by several minutes. A pull request run ends with its longest batch
 or, when its callers' bounds hold jobs back, with a caller's summed runner time
-over its bound; the batch layout sets its length, not the dispatch order
-(issue 388). A
+over its bound; the batch layout sets its length, not the dispatch order. A
 long batch whose tests are independent opts them into
 `harness.ParallelWhenEnabled` rather than adding a job.
 
@@ -867,9 +868,8 @@ python3 .github/scripts/ci_measurements.py cohorts --cache artifacts/ci-cache \
 python3 .github/scripts/ci_measurements.py caches --cache artifacts/ci-cache --repo <owner/repo> --output caches.json
 ```
 
-The runtime workflows were renamed (`Ceph short` became `Short`, and so on
-for the other six). `report` matches runs by the current names, so a run that
-started under an old name is not counted; choose `--since` after the rename.
+`report` matches runs by the current runtime workflow names (`Short` and
+the others); a run whose workflow name differs is not counted.
 
 `report` groups executions into cohorts by the newest marker commit their
 head contains and gives job counts, runner minutes, wall time, runner
@@ -994,7 +994,15 @@ one removal path. It asserts the refusal with a schedule present and preserves
 native exit codes and unchanged-state controls in the durable receipt:
 characterizing an old success on invalid input is not claiming that behavior is
 correct. Discovery also samples the existing RGW multisite bootstrap contract on
-19.2.5/19.2.6/19.2.7, preserving the documented 19.2.6 failure as a control.
+19.2.5/19.2.6/19.2.7. On 19.2.6 the test fails on a documented release
+limitation
+([known release issues](../guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)),
+and the failure is kept as a control rather than classified away: the receipt
+records an ordinary `native-test-failure` and the Periodic run fails. A 19.2.6
+failure that shows the documented symptom (`radosgw-admin` exit 13 on the
+secondary and a 403 for `GET /admin/realm` in the master gateway log) needs no
+new issue; a pass there, a different failure, or a failure on 19.2.5 or 19.2.7
+is a meaningful difference.
 
 Investigate meaningful differences with scoped issues. Preserve the first
 failure, then compare the same test at the recorded source with an adjacent
@@ -1042,7 +1050,7 @@ same offline.
 
 To add a release, add its row once ceph-testcontainers-images publishes its
 role images under the `<variant>-<release>-<role>` tags, add it to the
-`release` options of `periodic.yml` and the
+`release` options of `periodic.yml` and `arm64.yml` and the
 `public-api` matrix of `block-fault-probe.yml`, which cannot read the table
 (`test_scenario_shards.py` fails until they match), run the CI tooling tests,
 and for a new major release add it to
@@ -1105,13 +1113,17 @@ ordinary development PR changes this matrix. The target-specific check (for exam
 `Release candidate validated (release/1.2)`) gives each branch rule a single
 result for its own complete matrix. A manual dispatch emits a different
 check name. The six Code checks also apply to each candidate.
+A release or support line requires that result on an up-to-date head;
+`main` does not, because each promotion leaves a merge commit that only
+`main` has, and the push validation of the actual merge checks it against
+the tested commit instead ([branch rules](git-flow.md)).
 
 For publication, verify the push event, protected branch, candidate SHA,
 workflow identity and successful required jobs. A PR test-merge run
 qualifies that proposed merge. Tag the protected commit only after its own
 validation succeeds, by its own matrix or by a verified
 [promotion reuse](#promotion-reuse). See the
-[cutover and branch rules](git-flow.md).
+[branch rules](git-flow.md).
 
 ### Promotion reuse
 
@@ -1142,7 +1154,7 @@ promotion run already qualifies the pushed commit:
    result stays as it is; the failed job says before the merge that the
    push will run the full matrix.
 3. On a push to `main`, `Promotion reuse` runs
-   `scripts/release/promotion_reuse.py verify` and writes
+   `.github/scripts/promotion_reuse.py verify` and writes
    `promotion-reuse-receipt-<attempt>` with its decision and, on a reuse, its
    own copy of the evidence file.
 
@@ -1300,26 +1312,29 @@ The ARM64 workflow runs a small source-owned cohort on a GitHub-hosted native
 ARM64 runner (`ubuntu-24.04-arm`) with the `linux/arm64` children of the
 published role images. A batch joins it with `architecture=arm64` on its `//ci:` line
 (see [Testing](testing.md#batches-and-the-ci-line)). The cohort is
-`default` and `network_faults` of `./internal/integration`: cluster startup and
-bootstrap failure cleanup, the Ceph tools in the role containers, pool and
-placement observation, and the netem helper image. The cgroup, device-mapper
-and clock-interposition recipes stay out of it until their host
-prerequisites are established on that runner.
+`default`, `network_faults` and `clock_offset` of `./internal/integration`:
+cluster startup and bootstrap failure cleanup, the Ceph tools in the role
+containers, pool and placement observation, the netem helper image, and the
+clock helper's interposer in MON daemons. The cgroup and device-mapper
+recipes stay out of it until their host prerequisites are established on
+that runner.
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --architecture-cohort --goarch arm64 --output plan.json
-gh workflow run "ARM64" [-f ref=<commit>]
+gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.0]
 ```
 
 The workflow calls the template with `category: architecture` and
-`goarch: arm64`. The cohort plan claims only its batches (`coverage_scope`
+`goarch: arm64`, on the default release; a dispatch's `release` input selects
+another supported release of the arm64 role images and never changes the
+cohort. The cohort plan claims only its batches (`coverage_scope`
 `architecture`); every category workflow still runs amd64, the default, and
 none of them depends on the ARM64 workflow, so amd64 acceptance stays
 attributable on its own. `plan --goarch arm64` without `--architecture-cohort`
 is refused, so no caller can run an ordinary category on ARM64 by accident.
 The ARM64 workflow runs weekly, on a pull request that changes the planner, image or storage
-preparation, the runtime template, the bootstrap scripts or the netem helper,
-and manually. It is not a required check, and its rows are not written to
+preparation, the runtime template, the bootstrap scripts, the netem helper or
+the clock instrumentation, and manually. It is not a required check, and its rows are not written to
 the scenario history.
 
 The architectures are recorded separately, each by the phase that observes it:
@@ -1411,7 +1426,9 @@ or require it with `/ci require optional/block_io`. To qualify it separately
 on every supported release, dispatch **Block fault probe**
 (`block-fault-probe.yml`) on the pull request branch with `public_api=true`
 and `prepare_kernel=true`. Verify that the run's commit is the pull
-request head. Both routes retain helper, native and cleanup results.
+request head. Both routes pull the helper by tag in their test image
+preparation, whose summary records what the engine reported for it, and
+retain native and cleanup results.
 
 `cephfs_fuse` (`TestCephFSFuseMount`) mounts CephFS with `ceph-fuse` in
 client containers given `/dev/fuse`, `CAP_SYS_ADMIN` and
@@ -1440,9 +1457,8 @@ bridges, qualifies the boundary's round trips with netem, partitions it and
 reads the data back after recovery, and records whether the engine forwards
 between two Docker bridges through a container. Its helpers and routers run
 with `NET_ADMIN` and namespaced sysctls. It is the research proof behind
-`ceph.WithZoneConfig`, not the way a test builds zones; see
-[Hand-built routers](../guides/fault-injection.md#hand-built-routers-research-example)
-for what it does and [Regional zones](../guides/regional-zones.md) for the
+`ceph.WithZoneConfig`, not the way a test builds zones; the test comments
+describe what it does and [Regional zones](../guides/regional-zones.md) the
 public fixture.
 
 `osd_encrypted_store` (`TestEncryptedBlockDeviceOSD`,

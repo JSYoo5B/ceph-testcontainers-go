@@ -13,13 +13,16 @@ extension whose separate helper image alone gets `NET_ADMIN` (see
 a cluster with zones uses the same helper image for its routers and route
 agents (see [A routed boundary between logical zones](#a-routed-boundary-between-logical-zones)).
 Block I/O faults run a privileged keeper container from their own helper
-image (see [Delaying or failing an OSD's device](#delaying-or-failing-an-osds-device)).
+image, such as `blockio.HelperImage` (see [Delaying or failing an OSD's device](#delaying-or-failing-an-osds-device)).
+Clock offsets copy a file out of the clock helper, such as
+`fault.ClockHelperImage`, and never run it (see [Offsetting a MON's wall clock](#offsetting-a-mons-wall-clock)).
 
 | Condition you want | API | What peers observe | Host network | Undo |
 | --- | --- | --- | --- | --- |
 | A daemon process exits | `Stop`/`Start` on a daemon handle | Closed connections right away | Yes | `Start` |
 | A daemon or client is alive but silent | `fault.Pause` | No replies, no closed connection; down only after heartbeat grace | Yes | `PauseLease.Resume` |
 | A daemon or client is alive but slow | `fault.ApplyCPULimit` | Replies and heartbeats arrive late; the process, its memory and its connections stay | Yes | `CPULimitLease.Restore` |
+| A MON's wall clock is wrong | `fault.ApplyClockOffset` on a MON armed with `ceph.ClockConfig` (opt-in clock helper) | `MON_CLOCK_SKEW` after the next timecheck round; the process and its quorum stay | Yes | `ClockOffsetLease.Restore` |
 | A container loses one Docker network | `fault.InterruptNetwork` | The endpoint disappears | No | `NetworkInterruption.Restore` |
 | Packets a container sends are delayed, dropped, rate-limited, reordered, duplicated or corrupted | `fault.ApplyNetworkProfile` (opt-in netem helper) | Slow or lossy replies from that container; connections stay up | No | `NetworkProfileLease.Restore` |
 | Packets between the logical zones of one cluster are delayed, rate-limited or cut | `fault.ApplyZoneProfile` on a cluster started with `ceph.WithZoneConfig` | Slow or lost cross-zone replies; paths within a zone keep working | No | `NetworkProfileLease.Restore` |
@@ -173,6 +176,11 @@ Refusals, all before any update is sent:
   without CPU delegation), or its `cpu.max` does not express its engine
   settings. These are `ceph.ErrEnvironmentUnavailable`.
 
+To learn before the cluster starts whether the selected engine meets these
+prerequisites, use [`ceph/preflight`](../../ceph/preflight/README.md) with
+`CapabilityCPULimit`: it applies the engine rules above to the engine
+information and reads the same files in a CPU-limited container.
+
 The files are read with `cat` inside the target, so that read counts against
 the limit and the image must provide `cat`. This also works on desktop
 engines, whose cgroups live in a VM the test process cannot read.
@@ -181,6 +189,105 @@ engines, whose cgroups live in a VM the test process cannot read.
 first), a container that was restarted while limited, and settings changed
 outside the lease, which it does not overwrite. A stopped container only gets
 its settings back. Restore before stopping, restarting or pausing the target.
+
+## Offsetting a MON's wall clock
+
+[`fault.ApplyClockOffset`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyClockOffset)
+moves the wall clock of one running MON process by a whole number of
+seconds, so that a test can watch the cluster and its SUT meet a MON whose
+clock is wrong: `MON_CLOCK_SKEW`, the timecheck, and the timing of leases and
+tickets. The process keeps running; the offset is restored in the same
+process.
+
+A MON can take an offset only when it was armed as its container was
+created, because an interposer cannot be attached to a running process.
+`ceph.ClockConfig` arms the initial MONs and names the clock helper, which is
+never selected implicitly; `ceph.DaemonOptions.WithClockInstrumentation` arms
+one MON that `AddMonitor` adds:
+
+```golang
+clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
+cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)),
+	ceph.WithClockConfig(clock))
+// ...
+monitors, err := cluster.Monitors(ctx)
+skew, err := fault.ApplyClockOffset(ctx, cluster, monitors[1], fault.ClockOffset{Offset: 2 * time.Second})
+if skew != nil {
+	defer skew.Restore(cleanupCtx) // also when err is not nil
+}
+if err != nil {
+	t.Fatal(err)
+}
+// ... the SUT runs while mon.b's clock is two seconds ahead ...
+status, err := skew.Status(ctx)
+// status.State == fault.ClockOffsetApplied, status.MeasuredMin <= 2s <= status.MeasuredMax
+```
+
+`Run` pulls the helper, copies its libfaketime interposer and build manifest
+out of it without starting it, and refuses it before any daemon starts
+unless the manifest describes the libfaketime `default` build and its hash,
+ELF class and machine match the interposer. A helper that carries the
+`intercept-syscall` build is refused: that build hangs every process that
+loads tcmalloc, as every Ceph daemon does. `ceph.FactsOf(cluster).ClockInterposer`
+records the accepted source commit and tree, toolchain, architecture and
+hash.
+
+An armed MON container receives the interposer and a timestamp file at `+0`
+that the cluster owns, copied in before the container starts. Its startup
+script preloads them only into its final `exec` of `ceph-mon`, with
+`FAKETIME_DONT_FAKE_MONOTONIC=1` and a cache duration of one second. The
+container environment carries none of these variables, so `--mkfs`, the key
+and map tools before the daemon and every command executed in the container
+later run with the real clock. A cluster without `ClockConfig` copies nothing
+and starts every MON unchanged.
+
+`ApplyClockOffset` first admits the daemon: its own environment preloads the
+cluster's interposer with the owned file and an unfaked monotonic clock,
+has no `FAKETIME`, the interposer is mapped, the file holds `+0`, and a
+measurement contains zero. It then rewrites the file in place and returns
+without error once a measurement after the cache window shows the offset in
+the same process. A measurement runs an uninstrumented `python3` in the MON
+container that reads the real clock before and after a `mon_status` request
+on the daemon's admin socket, and takes the daemon's own time from the
+audit line the daemon logs for that request, so `MeasuredMin` and
+`MeasuredMax` bound the daemon's clock minus the real one. Ceph stamps its
+log with a coarse clock, so the interval is about 10 ms wide.
+
+Ceph measures clock skew against the leader only. An offset of a follower
+raises `MON_CLOCK_SKEW` for that follower; an offset of the leader reads as
+the opposite skew of every follower. The warning appears after the next
+timecheck round, every `mon_timecheck_interval` (300 seconds by default), so
+a test that waits for it sets a shorter interval at bootstrap with
+`WithConfigFile`. On 20.2.4, 19.2.5 and 21.2.0, with
+`mon_timecheck_interval = 30` and `mon_timecheck_skew_interval = 10`, an
+offset of two seconds either way of a follower or of the leader raised the
+warning within 25 seconds of `ApplyClockOffset` returning and cleared it
+within 10 seconds of `Restore` returning, without an election.
+
+`Restore` rewrites the file to `+0` and returns only after a measurement
+after the cache window shows the same process back at the real clock. It is
+retryable: a paused container is refused until it is resumed, a stopped
+container gets the `+0` file back, which its daemon reads when it starts,
+and a removed container needs nothing. The offset survives a restart of the
+MON in the file, and `Status` reports such a process as `Replaced`. After
+`Restore`, `Status` refuses with an error matching `ceph.ErrInvalidRequest`,
+because no offset is left to measure. The cluster's `Terminate` restores a
+held lease after it resumes paused containers and before it stops the
+daemons.
+
+What the interposer does not change:
+
+- `CLOCK_MONOTONIC`, and with it Ceph's timers and `quorum_age`.
+- A clock read through the libc `syscall()` function, the vDSO symbol or a
+  raw system call: the `default` build reaches only the public
+  `clock_gettime` and related libc calls.
+- The host clock, NTP and every other process, including the other daemons
+  and the commands executed in the MON container. Time namespaces, virtual
+  machines and kernel clock faults are not used.
+
+Only MONs accept the instrumentation; `AddManager` refuses
+`WithClockInstrumentation`.
 
 ## Interrupting a network endpoint
 
@@ -241,7 +348,11 @@ image such as `fault.NetemHelperImage`, which
 [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md)
 publishes for `linux/amd64` and `linux/arm64`. The helper runs in the target's
 network namespace with `NET_ADMIN`; the target keeps its own image and
-capabilities.
+capabilities. [`ceph/preflight`](../../ceph/preflight/README.md) runs the
+operation's netem preflight before the cluster starts:
+`CapabilityNetworkNetem` for any profile, and `CapabilityNetworkRate`,
+`CapabilityNetworkPacketFaults` or `CapabilityNetworkPeers` for a profile
+with a `Rate`, packet faults or selected peers.
 
 ```golang
 delay, err := fault.ApplyNetworkProfile(ctx, cluster, osds[0], fault.NetworkProfile{
@@ -300,7 +411,9 @@ What to expect:
 With `Peer`, only packets to that address are shaped, and with `PeerPort`
 only TCP packets to that destination port. `Peers` lists up to
 `fault.MaxNetworkPeers` `fault.NetworkPeer` entries of either family in one
-lease. The installed priority map sends every other packet to an unshaped
+lease. `Peer` and `PeerPort` are the one-peer form of `Peers`: they select
+what `Peers` with the one entry `{Addr: Peer, Port: PeerPort}` selects and are
+refused by the same rules; set one form or the other, not both. The installed priority map sends every other packet to an unshaped
 band. `Status` reports `Applied: false` if that priority map changes or cannot
 be confirmed. An in-place priority-map edit leaves the lease's root ownership
 intact, so `Restore` can still remove the hierarchy if it contains only the
@@ -507,66 +620,24 @@ zones while paths within a zone keep working. Before it shapes anything,
 `ApplyZoneProfile` checks the bridges of every configured plane, not only the
 shaped one, for containers outside the zones. [Regional zones](regional-zones.md)
 describes the topology, that check, the expected Ceph behaviour and the
-limits; start there for a test of a service across zones.
+limits; start there for a test of a service across zones. Whether the engine
+starts the routers with their forwarding sysctls and grants the route agents
+`NET_ADMIN` can be observed before the cluster starts with
+[`ceph/preflight`](../../ceph/preflight/README.md) and
+`CapabilityZoneBoundary`.
 
-### Hand-built routers (research example)
-
-`TestZoneBoundaryRegionalCluster` (`internal/integration`, optional batch
-`zone_boundary`) builds a boundary by hand instead, from public APIs and a few
-Docker operations of its own, and `TestZoneBoundaryTwoSubnetRouting` records
-how an engine forwards between bridges. They are the research behind the
-typed topology and stay as its native proof; the steps below describe them,
-not the way to write a new test.
-
-- **Placement.** Put each zone's OSDs in their own CRUSH rack with
-  `ClusterConfig.WithInitialOSDs`, and give the pool a `rack` failure domain,
-  so its replicas span the zones. MONs, MGRs and clients are assigned to a
-  zone by the test; the single MON's zone holds the quorum and the control
-  CLI.
-- **Routers.** Start one container per zone that forwards what leaves that
-  zone (`net.ipv4.ip_forward=1`), and attach it to the cluster's public and,
-  with `WithSeparateClusterNetwork`, cluster bridges (`ceph.FactsOf` names
-  them). Start it on a bridge of its own with
-  `net.ipv4.conf.all.send_redirects=0` and `net.ipv4.conf.default.send_redirects=0`
-  and attach the cluster bridges afterwards: their interfaces then inherit 0.
-  A router forwards back out of the interface the packet came in on, and an
-  ICMP redirect would send the peer around it.
-- **Routes.** In every endpoint's network namespace, add one `/32` route per
-  address of every endpoint in the other zone, through its own zone's router
-  on that plane. The route is added from a helper started with
-  `NetworkMode: container:<id>` and only `NET_ADMIN`; the endpoint keeps its
-  image and capabilities. Check every lookup with `ip route get`, and check
-  that each bridge has no endpoint outside the zones: such a container reaches
-  the other zone directly.
-- **Faults.** `fault.ApplyLinkProfile` on a router's bridge shapes what leaves
-  one zone on one plane, and nothing else, so each direction is configured
-  once and the round trip gains the sum of both directions. A `Loss` of 100
-  on both routers partitions the zones while same-zone paths keep working.
-  Restore the leases before removing the routers.
-- **Teardown.** Remove the routes, then the helpers, the routers and their
-  bridge, and check that no route through a router address and no labelled
-  container or network is left, also when setup stopped half-way.
-
-The zones share each bridge's subnet. Routing between two Docker bridges
-through a container instead does not work for Ceph's addresses on Docker 28
-and later: in the default `nat` gateway mode the engine drops a packet that
-reaches a bridge other than its destination's, and with the host's bridge
-netfilter enabled this applies to bridged traffic too. Creating zone bridges
-with `com.docker.network.bridge.gateway_mode_ipv4` set to `nat-unprotected`
-or `routed` lets a router forward packets addressed to those bridges, but the
-cluster's daemons advertise only their address on the cluster's own bridges.
-`TestZoneBoundaryTwoSubnetRouting` records what an engine does in each mode.
-It skips a mode that the engine refuses as unknown and records it as
-unavailable with no probe run; any other failure to create a bridge fails the
-test, so a skipped mode is never mistaken for a dropped path. Nothing here
-is physically independent: one kernel, one CPU pool and one disk serve both
-zones.
+The zones share each bridge's subnet. Docker 28 and later drop, in the
+default `nat` gateway mode, a packet that reaches a bridge other than its
+destination's, so a router between one bridge per zone would not carry
+Ceph's addresses.
 
 ## Delaying or failing an OSD's device
 
 [`fault/blockio`](../../fault/blockio/README.md) owns a disposable OSD main
 device: a sparse backing file, a loop device and a device-mapper mapping
-held by a privileged keeper container from an explicitly built helper image.
+held by a privileged keeper container from an explicitly selected helper
+image: `blockio.HelperImage`, the published one, or another image that meets
+its contract.
 `blockio.Run` starts the backend before the cluster, `Container.AttachOSD`
 adds an OSD on that device to a cluster started without initial OSDs, and
 `Container.Apply` installs a bounded delay or EIO table that
@@ -574,7 +645,10 @@ adds an OSD on that device to a cluster started without initial OSDs, and
 already expose loop and device-mapper controls and register the targets; the
 fixture loads no kernel module. Restoring the table does not restart an OSD
 that an EIO fault aborted. The README gives the cleanup order and the native
-recipe.
+recipe. To learn before the cluster starts whether the selected engine has
+these prerequisites, and to keep that answer with the test output, use
+[`ceph/preflight`](../../ceph/preflight/README.md) with
+`CapabilityBlockIODelay` or `CapabilityBlockIOEIO`.
 
 ## Dropping or delaying messages
 

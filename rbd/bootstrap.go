@@ -24,7 +24,7 @@ func newPoolsBootstrap(configs []ceph.PoolConfig) (*poolsBootstrap, error) {
 		if config.ErasureCode != nil {
 			return nil, fmt.Errorf("RBD pool %q must be replicated; create EC data pools with ceph.ClusterConfig.WithPools", config.Name)
 		}
-		config = clonePool(config)
+		config = servicehook.ClonePool(config)
 		config.Application = "rbd"
 		pools[i] = config
 	}
@@ -59,11 +59,17 @@ func (b *poolsBootstrap) Start(ctx context.Context, c *ceph.Container) error {
 // ceph.PoolConfig fields keep their ceph meaning: a zero PGNum selects 8 PGs
 // with the autoscaler off, zero Replicas and MinSize select the cluster
 // defaults (2/1, or 1/1 with one OSD), and the placement fields are
-// validated against the OSDs like those of any other pool.
+// validated against the OSDs like those of any other pool. The configs are
+// copied when WithPools is called; later changes to them do not reach Run.
 //
 //purpose:construction
 func WithPools(configs ...ceph.PoolConfig) ceph.Option {
-	return servicehook.WithBootstrap(bootstrapKind, false, func() (servicehook.Bootstrap, error) { return newPoolsBootstrap(configs) })
+	// Copy now, so that later changes to the caller's configs do not reach Run.
+	captured := make([]ceph.PoolConfig, len(configs))
+	for i, config := range configs {
+		captured[i] = servicehook.ClonePool(config)
+	}
+	return servicehook.WithBootstrap(bootstrapKind, false, func() (servicehook.Bootstrap, error) { return newPoolsBootstrap(captured) })
 }
 
 // defaultPool selects one initialized RBD pool named rbd when no RBD pool
@@ -72,12 +78,4 @@ func defaultPool() ceph.Option {
 	return servicehook.WithBootstrap(bootstrapKind, true, func() (servicehook.Bootstrap, error) {
 		return newPoolsBootstrap([]ceph.PoolConfig{{Name: "rbd", Application: "rbd"}})
 	})
-}
-
-func clonePool(config ceph.PoolConfig) ceph.PoolConfig {
-	if config.ErasureCode != nil {
-		ec := *config.ErasureCode
-		config.ErasureCode = &ec
-	}
-	return config
 }

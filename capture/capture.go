@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
 	"github.com/containerd/errdefs"
@@ -53,11 +54,11 @@ var (
 	// capture contract: a missing sh, sleep, tcpdump or python3, a tcpdump
 	// that does not run or compile a filter, or a helper that runs as root.
 	// It belongs to ceph.ErrImageCapability.
-	ErrImageUnsupported error = nshelper.Category("the capture helper image does not meet the capture contract", ceph.ErrImageCapability)
+	ErrImageUnsupported error = captureprobe.ErrImageUnsupported
 	// ErrPermissionDenied reports an engine that did not let the helper's
 	// tcpdump run or open its device with NET_RAW. It belongs to
 	// ceph.ErrEnvironmentUnavailable.
-	ErrPermissionDenied error = nshelper.Category("the capture helper was not permitted to capture packets", ceph.ErrEnvironmentUnavailable)
+	ErrPermissionDenied error = captureprobe.ErrPermissionDenied
 	// ErrFailed reports a capture that did not start, end or deliver as the
 	// contract says: tcpdump exited before readiness or with a nonzero
 	// status, did not end within the stop grace, the target's network
@@ -379,10 +380,21 @@ var pollInterval = 100 * time.Millisecond
 //
 //purpose:evidence
 func Start(ctx context.Context, target testcontainers.Container, req Request) (*Session, error) {
-	return start(ctx, dockerBackend{}, target, req)
+	return start(ctx, &dockerBackend{}, target, req)
 }
 
+// start starts a session on b. A session that started keeps b open until
+// Stop; after an error b is closed, and a session returned with the error
+// opens it again when Stop retries a removal.
 func start(ctx context.Context, b backend, target testcontainers.Container, req Request) (*Session, error) {
+	s, err := startSession(ctx, b, target, req)
+	if err != nil {
+		err = errors.Join(err, b.close())
+	}
+	return s, err
+}
+
+func startSession(ctx context.Context, b backend, target testcontainers.Container, req Request) (*Session, error) {
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
@@ -499,11 +511,11 @@ func (s *Session) preflight(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := report.check(s.request, s.target.MAC); err != nil {
+	if err := report.Check(s.request.Interface, s.request.Network, s.target.MAC); err != nil {
 		return err
 	}
-	s.report.HelperImageID, s.report.Namespace, s.report.ToolVersion = result.imageID, report.Namespace, report.toolVersion()
-	platform, err := s.backend.platform(ctx, result.imageID)
+	s.report.HelperImageID, s.report.Namespace, s.report.ToolVersion = result.ImageID, report.Namespace, report.ToolVersion()
+	platform, err := s.backend.platform(ctx, result.ImageID)
 	if err != nil {
 		return classifyDocker(ctx, fmt.Errorf("inspect the capture helper image: %w", err))
 	}
@@ -642,7 +654,7 @@ func (s *Session) removeHelper(ctx context.Context) error {
 // Docker and stream errors retain their causes; a failed retrieval alone does
 // not imply ErrFailed. A capture that ended at MaxPackets is not an error; its
 // End says so. After a removal error Stop can be called again; it returns the
-// same report.
+// same report. Stop closes the session's Docker client before it returns.
 //
 //purpose:evidence,lifetime
 func (s *Session) Stop(ctx context.Context) (Report, error) {
@@ -654,7 +666,7 @@ func (s *Session) Stop(ctx context.Context) (Report, error) {
 		s.finished = true
 		s.err = s.finish(finishCtx)
 	}
-	return s.report, errors.Join(s.err, s.removeProbe(finishCtx), s.removeHelper(finishCtx))
+	return s.report, errors.Join(s.err, s.removeProbe(finishCtx), s.removeHelper(finishCtx), s.backend.close())
 }
 
 func (s *Session) stopGrace() time.Duration {
@@ -920,14 +932,6 @@ func parseStatistics(stderr []byte) Statistics {
 		}
 	}
 	return stats
-}
-
-// permissionDenied matches the runtime's refusal to exec a tcpdump whose
-// file capability the bounding set lacks, and tcpdump's own refusals.
-func permissionDenied(text string) bool {
-	lower := strings.ToLower(text)
-	return strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied") ||
-		strings.Contains(lower, "don't have permission")
 }
 
 // classifyCaptureExit classifies tcpdump ending before readiness.

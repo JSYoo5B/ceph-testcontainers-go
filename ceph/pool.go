@@ -67,8 +67,8 @@ type ErasureCodeConfig struct {
 // the native pool that it was created for or looked up as, by name and native
 // pool ID, so a later pool that reuses the name is not reached through it.
 // Copies of a Pool share that identity. A Pool that does not come from
-// Container.CreatePool or Container.Pool has no cluster and its operations
-// return an error.
+// Container.CreatePool, Container.Pool or Observer.Pools has no cluster and
+// its operations return an error.
 type Pool struct {
 	PoolConfig
 	CRUSHRule          string
@@ -123,11 +123,8 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
-	if c.Container == nil {
-		return nil, errors.New("ceph control container is unavailable")
+	if err := c.poolPolicyReady(); err != nil {
+		return nil, err
 	}
 	domains := c.fleet.osdHandles.placementDomains(config)
 	needed := config.Replicas
@@ -242,23 +239,14 @@ func (r *osdRegistry) placementDomains(config PoolConfig) int {
 		placement := osd.Placement()
 		root := placement.Root
 		if root == "" {
-			root = "default"
+			root = cephDefaultRoot
 		}
 		if root != config.CRUSHRoot || (config.DeviceClass != "" && placement.DeviceClass != config.DeviceClass) {
 			continue
 		}
-		var domain string
-		switch config.FailureDomain {
-		case "osd":
-			domain = strconv.Itoa(osd.ID)
-		case "host":
-			domain = placement.Host
-		case "rack":
-			domain = placement.Rack
-		case "zone":
-			domain = placement.Zone
-		}
-		if domain != "" {
+		// A pool spreads over osd, host, rack or zone buckets; a root is not a
+		// failure domain.
+		if domain, ok := crushBucket(config.FailureDomain, osd.ID, placement); ok && config.FailureDomain != "root" && domain != "" {
 			domains[domain] = struct{}{}
 		}
 	}
@@ -281,7 +269,7 @@ func normalizePoolConfig(config PoolConfig) (PoolConfig, error) {
 		return config, invalid(errors.New("pool failure domain must be osd, host, rack or zone"))
 	}
 	if config.CRUSHRoot == "" {
-		config.CRUSHRoot = "default"
+		config.CRUSHRoot = cephDefaultRoot
 	}
 	if len(config.CRUSHRoot) > 128 || !poolResourceName.MatchString(config.CRUSHRoot) {
 		return config, invalid(errors.New("pool CRUSH root must use letters, digits, underscores, dots or dashes"))
@@ -310,8 +298,8 @@ func normalizePoolConfig(config PoolConfig) (PoolConfig, error) {
 		}
 		return config, nil
 	}
+	config = clonePoolConfig(config)
 	ec := *config.ErasureCode
-	config.ErasureCode = &ec
 	if config.Replicas != 0 {
 		return config, invalid(errors.New("erasure-coded pool cannot set replicas; use K and M"))
 	}

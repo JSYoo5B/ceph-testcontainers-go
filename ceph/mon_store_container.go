@@ -27,7 +27,7 @@ import (
 // each was created for in ports, so the caller can take the handle of the
 // generation it started and Observe can check what it bound.
 //
-// It takes no lock: its caller holds Container.mu, as every monStoreVolume
+// It takes no lock: its caller holds Container.mu, as every monstore.Volume
 // method requires.
 type monitorGenerations struct {
 	c       *Container
@@ -115,14 +115,11 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 			}
 			ports = slices.Clone(launch.Endpoint.Ports)
 		} else {
-			lease, reserveErr := g.reserve(ctx, g.c.settings.monitorPortCount(), nil)
-			// The allocator may exist also with an error; Terminate must find it.
-			g.track(lease)
+			lease, reserveErr := reserveAndTrack(g.track, func() (*hostPortLease, error) {
+				return g.reserve(ctx, g.c.settings.monitorPortCount(), nil)
+			})
 			if reserveErr != nil {
 				return "", fmt.Errorf("reserve the ports of MON %s generation %d: %w", g.name, launch.Generation, reserveErr)
-			}
-			if lease == nil {
-				return "", fmt.Errorf("reserve the ports of MON %s generation %d: no lease", g.name, launch.Generation)
 			}
 			ports = slices.Clone(lease.Ports)
 			defer func() {
@@ -244,8 +241,9 @@ func (g *monitorGenerations) Hold(ctx context.Context, address monstore.Endpoint
 		if err := g.hostEndpoint(address); err != nil {
 			return nil, err
 		}
-		lease, err := g.reserve(ctx, len(address.Ports), address.Ports)
-		g.track(lease)
+		lease, err := reserveAndTrack(g.track, func() (*hostPortLease, error) {
+			return g.reserve(ctx, len(address.Ports), address.Ports)
+		})
 		if lease == nil {
 			return nil, err
 		}

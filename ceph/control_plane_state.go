@@ -21,7 +21,7 @@ import (
 // (cephConn.cliContainer and cephConn.controlContainer). No method of the type takes another lock or calls
 // into Container, so a reader or writer that holds this lock never waits for
 // Container.mu: the only wait inside it is the Docker call that terminate makes
-// for the handle itself, as before.
+// for the handle itself.
 //
 // The ready handle is used for commands. A handle returned with a start
 // error is retained separately until the retry or cluster termination can
@@ -97,8 +97,7 @@ func (s *controlPlaneState) publish(ctr testcontainers.Container, startErr error
 
 // terminate removes the control container and forgets it when the removal
 // succeeded or the container was already gone. It holds the write lock for the
-// removal, as terminate always did, and returns the error that is not a
-// missing host resource.
+// removal and returns the error that is not a missing host resource.
 func (s *controlPlaneState) terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

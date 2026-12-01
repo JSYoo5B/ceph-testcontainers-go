@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // poolCatalog is the cluster's native pool, CRUSH rule and erasure-code
 // profile view: it runs the pool queries and the checks built on them through
 // the transport. It holds no state and takes no lock; the mutations that use it
-// run under the caller's topology lock as before.
+// run under the caller's topology lock.
 type poolCatalog struct {
 	conn cephConn
 }
@@ -57,13 +58,102 @@ func validateExistingPoolName(name string) error {
 }
 
 func (c *Container) poolPolicyReady() error {
+	return c.policyReady(func() (testcontainers.Container, error) { return c.conn().cliContainer(), nil })
+}
+
+// waitPolicyReady is poolPolicyReady for a wait: selecting the control
+// container honours ctx. The caller holds c.mu.
+func (c *Container) waitPolicyReady(ctx context.Context) error {
+	return c.policyReady(func() (testcontainers.Container, error) { return c.conn().controlContainer(ctx) })
+}
+
+// policyReady is the one readiness rule of pool and policy operations: the
+// cluster is not terminated and control selects a control container.
+func (c *Container) policyReady(control func() (testcontainers.Container, error)) error {
 	if c.closed {
 		return errClusterTerminated
 	}
-	if c.conn().cliContainer() == nil {
+	ctr, err := control()
+	if err != nil {
+		return err
+	}
+	if ctr == nil {
 		return errors.New("ceph control container is unavailable")
 	}
 	return nil
+}
+
+// lockedRead runs read under the topology lock once the pool policy is
+// ready, bounded by the startup timeout, when the cluster has one, as well as
+// ctx.
+func lockedRead[T any](ctx context.Context, c *Container, read func(context.Context) (T, error)) (T, error) {
+	var zero T
+	if err := c.lockTopology(ctx); err != nil {
+		return zero, err
+	}
+	defer c.mu.Unlock()
+	if err := c.poolPolicyReady(); err != nil {
+		return zero, err
+	}
+	if c.settings.startupTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.settings.startupTimeout)
+		defer cancel()
+	}
+	return read(ctx)
+}
+
+// lockedPoll calls attempt every half second, bounded by the startup timeout
+// as well as ctx, each time under the topology lock once waitPolicyReady
+// admits it; the lock is released before the wait. attempt reports done, a
+// retry error that the next attempt may clear, or a fatal error that ends
+// the poll. A policy refusal ends it too unless ctx has ended; the retry
+// errors of the last attempts join the context's error.
+func (c *Container) lockedPoll(ctx context.Context, attempt func(context.Context) (done bool, retry, fatal error)) error {
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	var last error
+	for {
+		if err := c.lockTopology(ctx); err != nil {
+			return errors.Join(err, last)
+		}
+		if err := c.waitPolicyReady(ctx); err != nil {
+			c.mu.Unlock()
+			if ctx.Err() != nil {
+				return errors.Join(ctx.Err(), last, err)
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			c.mu.Unlock()
+			return errors.Join(err, last)
+		}
+		done, retry, fatal := attempt(ctx)
+		c.mu.Unlock()
+		if fatal != nil {
+			return fatal
+		}
+		// An attempt that ended with ctx reports no success, also with a
+		// valid late reply. Its error joins the one of the attempt before,
+		// because a command that the ending context canceled can hide why
+		// the poll failed, and the native cause it kept can explain it.
+		if err := ctx.Err(); err != nil {
+			return errors.Join(err, last, retry)
+		}
+		if done && retry == nil {
+			return nil
+		}
+		if retry != nil {
+			last = retry
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), last)
+		case <-ticker.C:
+		}
+	}
 }
 
 func (pc poolCatalog) states(ctx context.Context) ([]PoolState, error) {
@@ -101,11 +191,9 @@ func decodePoolStates(data []byte) ([]PoolState, error) {
 	seenIDs := make(map[int64]bool)
 	seenNames := make(map[string]bool)
 	for _, pool := range native {
-		kind := "replicated"
-		if pool.Type == 3 {
-			kind = "erasure"
-		} else if pool.Type != 1 {
-			return nil, fmt.Errorf("unsupported native pool type %d", pool.Type)
+		kind, err := poolKind(pool.Type)
+		if err != nil {
+			return nil, err
 		}
 		if pool.Name == "" || pool.ID == nil || *pool.ID < 0 || pool.Size < 1 || pool.MinSize < 1 || pool.PGNum < 1 || seenIDs[*pool.ID] || seenNames[pool.Name] {
 			return nil, errors.New("incomplete native pool policy")
@@ -141,51 +229,15 @@ func (pc poolCatalog) checkID(ctx context.Context, expected PoolState) error {
 }
 
 func (pc poolCatalog) rulePlacement(ctx context.Context, id int) (PoolConfig, error) {
-	data, err := pc.conn.ceph(ctx, "osd", "crush", "rule", "dump", "--format", "json")
+	rules, err := pc.crushRules(ctx)
 	if err != nil {
 		return PoolConfig{}, err
 	}
-	var rules []struct {
-		ID    int `json:"rule_id"`
-		Steps []struct {
-			Op       string `json:"op"`
-			ItemName string `json:"item_name"`
-			Type     string `json:"type"`
-			Num      *int   `json:"num"`
-		} `json:"steps"`
+	rule, ok := crushRuleByID(rules, id)
+	if !ok {
+		return PoolConfig{}, fmt.Errorf("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", id)
 	}
-	if err := json.Unmarshal(data, &rules); err != nil || rules == nil {
-		return PoolConfig{}, errors.New("decode native CRUSH rules")
-	}
-	for _, rule := range rules {
-		if rule.ID != id {
-			continue
-		}
-		// Only the simple take/choose/emit rule generated by this fixture is
-		// understood. Reject custom algorithms rather than miscount domains.
-		if len(rule.Steps) != 3 || rule.Steps[0].Op != "take" || rule.Steps[2].Op != "emit" {
-			break
-		}
-		choose := rule.Steps[1]
-		if choose.Num == nil || *choose.Num != 0 {
-			break
-		}
-		if choose.Op != "chooseleaf_firstn" && choose.Op != "choose_firstn" {
-			break
-		}
-		if choose.Type != "osd" && choose.Type != "host" && choose.Type != "rack" && choose.Type != "zone" {
-			break
-		}
-		if choose.Op == "choose_firstn" && choose.Type != "osd" {
-			break
-		}
-		root, class, _ := strings.Cut(rule.Steps[0].ItemName, "~")
-		if root == "" {
-			break
-		}
-		return PoolConfig{CRUSHRoot: root, DeviceClass: class, FailureDomain: choose.Type}, nil
-	}
-	return PoolConfig{}, fmt.Errorf("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", id)
+	return rule.placement()
 }
 
 // Count native buckets rather than creation-time placement descriptions. A

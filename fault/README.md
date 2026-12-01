@@ -24,6 +24,9 @@ after the cluster.
    - `fault.Pause`: freeze every process of a daemon or client container.
    - `fault.ApplyCPULimit`: lower the CPU bandwidth of a running daemon or
      client container, so it answers late instead of not at all.
+   - `fault.ApplyClockOffset`: move the wall clock of one MON process by
+     whole seconds, for a MON started armed with `ceph.ClockConfig` (opt-in
+     clock helper, `fault.ClockHelperImage`).
    - `fault.InterruptNetwork`: disconnect one endpoint from the public or
      cluster bridge.
    - `fault.ApplyNetworkProfile`: delay, drop, rate-limit, reorder, duplicate
@@ -38,7 +41,9 @@ after the cluster.
 3. **Run the SUT** under the fault.
 4. **Observe** the effect with the cluster's observation APIs
    (`ceph.Observer`, `Pool.PGs`, `NetworkProfileLease.Status`,
-   `CPULimitLease.Status`, ...).
+   `CPULimitLease.Status`, `ClockOffsetLease.Status`, ...). A restored
+   `NetworkProfileLease` or `ClockOffsetLease` has nothing left to measure,
+   and its `Status` is refused with `ceph.ErrInvalidRequest`.
 5. **Restore** with the handle's `Resume` / `Restore` when the scenario needs
    recovery; `Terminate` restores what is still held. Keep a non-nil handle
    returned with an error: restoring it stays retryable.
@@ -66,13 +71,15 @@ if err != nil {
 ## Concepts and limits
 
 - Ownership: cluster-bound handles are restored by `Terminate` (shaping first,
-  then endpoints, then paused containers, then CPU limits), also when the target is a
+  then endpoints, then paused containers, then clock offsets, then CPU
+  limits), also when the target is a
   caller-owned container; restore those before removing the container.
   Standalone link faults are the caller's: restore them before removing the
   bridge.
 - Whole endpoint versus selected paths: `InterruptNetwork` cuts a whole
   endpoint; to cut selected paths use `ApplyNetworkProfile` with
-  `Peer`/`Peers` and a `Loss` of 100. `Direction` picks what the target sends
+  `Peer`/`Peers` and a `Loss` of 100 (`Peer` and `PeerPort` are the one-peer
+  form of `Peers`). `Direction` picks what the target sends
   (`Outbound`, the default), what the peers send to it (`Inbound`, applied at
   each peer container's endpoint) or both, and `Phase: ConnectionSetup` only
   TCP connection setup, so existing sessions keep working while new
@@ -86,16 +93,28 @@ if err != nil {
   (`fault.NetemHelperImage` is the published one) and an engine that grants it
   `NET_ADMIN`. The preflight refuses an unsuitable image, a missing capability
   or a kernel without the needed netem options before the target changes.
+  [`ceph/preflight`](../ceph/preflight/README.md) runs the same preflight
+  before the cluster starts.
 - Host networking: `InterruptNetwork` and network profiles refuse host-network
   clusters; `Pause` and `ApplyCPULimit` work there.
 - CPU limits need cgroup v2 with the cpu controller enabled for the target and
   a cgroup namespace of its own (Docker's default), and `cat` in its image:
   the evidence is the kernel's `cpu.max` and `cpu.stat`, read inside the
   target. Engines without that, such as cgroup v1 hosts or rootless engines
-  without CPU delegation, are refused before anything changes. `Restore` puts
+  without CPU delegation, are refused before anything changes;
+  [`ceph/preflight`](../ceph/preflight/README.md) observes the same before the
+  cluster starts. `Restore` puts
   back the baseline in its own encoding; an unset quota comes back as Docker's
   unlimited value -1. See
   [Limiting a container's CPU](../docs/guides/fault-injection.md#limiting-a-containers-cpu).
+- Clock offsets need a MON that was armed when its container was created
+  (`ceph.ClockConfig.WithMonitors`, or `DaemonOptions.WithClockInstrumentation`
+  for `AddMonitor`): only the long-running `ceph-mon` preloads the clock
+  helper's libfaketime interposer, and every other process in the container
+  keeps the real clock. The interposer covers the public `clock_gettime`
+  route only, never `CLOCK_MONOTONIC`, the libc `syscall()` function, the
+  vDSO symbol or a raw system call, and the host clock never changes. See
+  [Offsetting a MON's wall clock](../docs/guides/fault-injection.md#offsetting-a-mons-wall-clock).
 - Ceph reacts to faults on its own schedule: a frozen or cut OSD is marked down
   only after its peers report it (heartbeat grace), and TCP hides reorder,
   duplicate and corrupt faults from Ceph. Hold `nodown` with

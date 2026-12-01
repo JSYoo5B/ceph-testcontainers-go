@@ -1,0 +1,447 @@
+{
+  "schema": "ceph-api-naming/v2",
+  "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
+  "package": "ceph/preflight",
+  "count": 72,
+  "entries": [
+    {
+      "current": "ceph/preflight.Capability",
+      "kind": "type",
+      "proposed": "ceph/preflight.Capability",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityBlockIODelay",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityBlockIODelay",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityBlockIOEIO",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityBlockIOEIO",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityCPULimit",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityCPULimit",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityEngine",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityEngine",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityHostNetwork",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityHostNetwork",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityIPv6",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityIPv6",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityImmutableObjectCache",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkNetem",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkNetem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkPacketFaults",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkPacketFaults",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkPeers",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkPeers",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityNetworkRate",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityNetworkRate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityPacketCapture",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityPacketCapture",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityZoneBoundary",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityZoneBoundary",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Check",
+      "kind": "type",
+      "proposed": "ceph/preflight.Check",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKey",
+      "kind": "type",
+      "proposed": "ceph/preflight.CheckKey",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIOControlAccess",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIOControlAccess",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIODrivers",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIODrivers",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIOHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIOHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIOImageTools",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIOImageTools",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIOTargetDelay",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIOTargetDelay",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIOTargetError",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIOTargetError",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyBlockIOTargetLinear",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyBlockIOTargetLinear",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCPUCFSQuota",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCPUCFSQuota",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCPUCgroupV2",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCPUCgroupV2",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCPUController",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCPUController",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCaptureHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCaptureHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCaptureNetRaw",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCaptureNetRaw",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyEngineInfo",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyEngineInfo",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyEngineOS",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyEngineOS",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyHostNetworkAddress",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyHostNetworkAddress",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyHostNetworkReach",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyHostNetworkReach",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyIPv6Address",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyIPv6Address",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyIPv6Bridge",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyIPv6Bridge",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImmutableObjectCacheCachePath",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheCachePath",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImmutableObjectCacheHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkNetAdmin",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkNetAdmin",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkNetem",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkNetem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkPacketFaults",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkPacketFaults",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkPeers",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkPeers",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyNetworkRate",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyNetworkRate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyZoneRouteAgent",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyZoneRouteAgent",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyZoneRouterStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyZoneRouterStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.DefaultHostAddress",
+      "kind": "const",
+      "proposed": "ceph/preflight.DefaultHostAddress",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.EngineFacts",
+      "kind": "type",
+      "proposed": "ceph/preflight.EngineFacts",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.HelperRun",
+      "kind": "type",
+      "proposed": "ceph/preflight.HelperRun",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Images",
+      "kind": "type",
+      "proposed": "ceph/preflight.Images",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Kind",
+      "kind": "type",
+      "proposed": "ceph/preflight.Kind",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.KindEnvironment",
+      "kind": "const",
+      "proposed": "ceph/preflight.KindEnvironment",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.KindImage",
+      "kind": "const",
+      "proposed": "ceph/preflight.KindImage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Level",
+      "kind": "type",
+      "proposed": "ceph/preflight.Level",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.LevelHelper",
+      "kind": "const",
+      "proposed": "ceph/preflight.LevelHelper",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.LevelInspect",
+      "kind": "const",
+      "proposed": "ceph/preflight.LevelInspect",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Observe",
+      "kind": "function",
+      "signature": "func(ctx context.Context, request Request) (*Report, error)",
+      "proposed": "ceph/preflight.Observe",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Platform",
+      "kind": "type",
+      "proposed": "ceph/preflight.Platform",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Report",
+      "kind": "type",
+      "proposed": "ceph/preflight.Report",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Report.Lookup",
+      "kind": "method",
+      "signature": "func(key CheckKey) (Check, bool)",
+      "receiver": "*Report",
+      "proposed": "ceph/preflight.Report.Lookup",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Report.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*Report",
+      "proposed": "ceph/preflight.Report.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Report.Verdict",
+      "kind": "method",
+      "signature": "func(capability Capability) State",
+      "receiver": "*Report",
+      "proposed": "ceph/preflight.Report.Verdict",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Request",
+      "kind": "type",
+      "proposed": "ceph/preflight.Request",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.SchemaVersion",
+      "kind": "const",
+      "proposed": "ceph/preflight.SchemaVersion",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Source",
+      "kind": "type",
+      "proposed": "ceph/preflight.Source",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.SourceEngineInfo",
+      "kind": "const",
+      "proposed": "ceph/preflight.SourceEngineInfo",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.SourceHelperProbe",
+      "kind": "const",
+      "proposed": "ceph/preflight.SourceHelperProbe",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.SourceHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.SourceHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.State",
+      "kind": "type",
+      "proposed": "ceph/preflight.State",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.StateNotRun",
+      "kind": "const",
+      "proposed": "ceph/preflight.StateNotRun",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.StateObserved",
+      "kind": "const",
+      "proposed": "ceph/preflight.StateObserved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.StateUnavailable",
+      "kind": "const",
+      "proposed": "ceph/preflight.StateUnavailable",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.StateUnknown",
+      "kind": "const",
+      "proposed": "ceph/preflight.StateUnknown",
+      "decision": "baseline"
+    }
+  ]
+}

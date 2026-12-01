@@ -32,8 +32,8 @@ func TestBootstrapRecordWithoutARecordIsInert(t *testing.T) {
 	if config, keyring := r.clones(); len(config) != 0 || len(keyring) != 0 {
 		t.Fatalf("clones = %q, %q", config, keyring)
 	}
-	if template, confirmed := r.templateAndConfirmed(); len(template) != 0 || confirmed {
-		t.Fatalf("templateAndConfirmed = %q, %v", template, confirmed)
+	if template, fsid, err := r.confirmedTemplate(); len(template) != 0 || fsid != "" || err == nil {
+		t.Fatalf("confirmedTemplate = %q, %q, %v", template, fsid, err)
 	}
 	if got, err := r.identity(t.Context()); err != nil || got.confirmed || got.err == nil {
 		t.Fatalf("identity of an empty record = %+v, %v: it must be unconfirmed with an identity error", got, err)
@@ -70,7 +70,8 @@ func TestBootstrapRecordLockedReadersReturnCopies(t *testing.T) {
 	config[0], keyring[0] = 'X', 'X'
 	template := r.template()
 	template[0] = 'X'
-	templ2, confirmed := r.templateAndConfirmed()
+	templ2, _, confirmErr := r.confirmedTemplate()
+	confirmed := confirmErr == nil
 	templ2[0] = 'X'
 	connConfig, connKeyring, complete, err := r.connection(t.Context())
 	if err != nil || !complete {
@@ -210,13 +211,13 @@ var bootstrapRecordMethods = map[string][]string{
 	"hasConfig":             {"len(r.config)"},
 	"isComplete":            {"len(r.config)", "len(r.keyring)"},
 	"clones":                {"r.mu.RLock()", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)"},
-	"templateAndConfirmed":  {"r.mu.RLock()", "r.mu.RUnlock()", "bytes.Clone(r.config)", "len(r.keyring)"},
+	"confirmedTemplate":     {"r.mu.RLock()", "r.mu.RUnlock()", "cephconf.ClusterFSID(r.config)", "len(r.keyring)", `errors.New("ceph original bootstrap identity is unavailable")`, "bytes.Clone(r.config)"},
 	"template":              {"r.mu.RLock()", "r.mu.RUnlock()", "bytes.Clone(r.config)"},
 	"launchStrings":         {"r.mu.RLock()", "r.mu.RUnlock()", "string(r.config)", "string(r.keyring)"},
-	"identity":              {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "monitorConfigClusterIdentity(r.config)", "len(r.keyring)"},
+	"identity":              {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "cephconf.ClusterFSID(r.config)", "len(r.keyring)"},
 	"connection":            {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)", "len(r.config)", "len(r.keyring)"},
 	"diagnosticKeyring":     {"diagnosticLock(ctx, r.mu.TryRLock)", "r.mu.RUnlock()", "bytes.Clone(r.keyring)"},
-	"applyDefaultCRUSHRule": {"r.mu.Lock()", "r.mu.Unlock()", "defaultCRUSHRuleConfig(r.config, value)"},
+	"applyDefaultCRUSHRule": {"r.mu.Lock()", "r.mu.Unlock()", `cephconf.SetGlobal(r.config, "osd pool default crush rule", value)`},
 	"publishConfig":         {"r.mu.Lock()", "r.mu.Unlock()"},
 	"mutex":                 nil,
 }
@@ -244,7 +245,7 @@ var bootstrapRecordWriters = map[string]string{
 //	           startup (see TestClusterFactsRecordedSourcesAreNotRewrittenOutsideStartup)
 //	"identity" returns the lock identity for the test state view
 var bootstrapRecordCallers = map[string]stateCaller{
-	"createClient":                     {"takes", []string{"hasConfig", "rawConfig"}},
+	"CreateClient":                     {"takes", []string{"hasConfig", "rawConfig"}},
 	"WithIdentity":                     {"takes", []string{"rawConfig"}},
 	"startService":                     {"takes", []string{"isComplete"}},
 	"AddMonitor":                       {"takes", []string{"rawConfig"}},
@@ -253,16 +254,12 @@ var bootstrapRecordCallers = map[string]stateCaller{
 	"recordCephVersion":                {"startup", []string{"recordVersion"}},
 	"staticFacts":                      {"lockfree", []string{"rawVersion"}},
 	"adminClient":                      {"free", []string{"clones"}},
-	"currentMonitorBootstrapAddresses": {"free", []string{"templateAndConfirmed"}},
+	"currentMonitorBootstrapAddresses": {"free", []string{"confirmedTemplate"}},
 	"newOSDLaunchRecipe":               {"free", []string{"launchStrings"}},
-	"refreshMonitorConfigAfterRemoval": {"free", []string{"publishConfig", "templateAndConfirmed"}},
+	"refreshMonitorConfigAfterRemoval": {"free", []string{"confirmedTemplate", "publishConfig"}},
 	"configureDefaultCRUSHRoot":        {"free", []string{"applyDefaultCRUSHRule"}},
 	"evidenceInventory":                {"free", []string{"diagnosticKeyring"}},
-	"fullRatiosSession":                {"free", []string{"identity"}},
-	"healthDetails":                    {"free", []string{"identity"}},
-	"observePGs":                       {"free", []string{"identity"}},
-	"pgPrimaryFSID":                    {"free", []string{"identity"}},
-	"Usage":                            {"free", []string{"identity"}},
+	"originalFSID":                     {"free", []string{"identity"}},
 	"ClusterIdentity":                  {"free", []string{"identity"}},
 	"ConnectionConfig":                 {"free", []string{"connection"}},
 	"watchOriginalFSID":                {"free", []string{"identity"}},

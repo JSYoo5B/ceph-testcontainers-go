@@ -35,6 +35,12 @@ const (
 	MaxDelay = 10 * time.Second
 )
 
+// HelperImage is the blockio helper that ceph-testcontainers-images publishes
+// for contract 1 of its blockio extension, for linux/amd64 and linux/arm64.
+// Run never selects it by itself: pass it, or another image that meets the
+// contract, as Run's img.
+const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1"
+
 const operationTimeout = 2 * time.Minute
 
 const ownerLabel = "org.testcontainers.ceph.blockio-owner"
@@ -174,9 +180,10 @@ func (p Profile) table(sectors int64, lower string) (string, error) {
 }
 
 // Run prepares one disposable backend with the explicitly selected helper
-// image. The image supplies sh, sleep, python3, dmsetup, losetup and blockdev;
-// the Docker host grants privileged /dev access and registered linear support.
-// Individual faults check their own registered target before use. No host
+// image, such as HelperImage; img is used as given. The image supplies sh,
+// sleep, python3, dmsetup, losetup and blockdev; the Docker host grants
+// privileged /dev access and registered linear support. Individual faults
+// check their own registered target before use. No host
 // module is loaded. Customizers reach the keeper; its identity, private tmpfs,
 // command and image must remain intact. Register its CleanupContainer before
 // the cluster's so cluster teardown precedes backing release.
@@ -200,16 +207,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return b, err
 	}
-	request := testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{
-		Image: img, Name: b.name, Entrypoint: []string{"sleep"}, Cmd: []string{"infinity"}, User: "0",
-		Files: []testcontainers.ContainerFile{{Reader: strings.NewReader(ownerScript), ContainerFilePath: ownerProgram, FileMode: 0o500}},
-		HostConfigModifier: func(h *container.HostConfig) {
-			h.Privileged = true
-			h.Binds = append(h.Binds, "/dev:/dev")
-			h.Tmpfs = map[string]string{"/tc-blk": fmt.Sprintf("size=%d,mode=0700", cfg.Size+(64<<20))}
-			h.NetworkMode = "none"
-		},
-	}, Started: true}
+	request := testcontainers.GenericContainerRequest{ContainerRequest: keeperRequest(img, b.name, cfg.Size), Started: true}
 	for _, opt := range opts {
 		if err := opt.Customize(&request); err != nil {
 			return b, err
@@ -251,6 +249,19 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// keeperRequest is the shared helper request with the keeper's owner script
+// and its private tmpfs, bounded by the backing size.
+func keeperRequest(img, name string, size int64) testcontainers.ContainerRequest {
+	request := control.HelperRequest(img, name)
+	request.Files = []testcontainers.ContainerFile{{Reader: strings.NewReader(ownerScript), ContainerFilePath: ownerProgram, FileMode: 0o500}}
+	helper := request.HostConfigModifier
+	request.HostConfigModifier = func(h *container.HostConfig) {
+		helper(h)
+		h.Tmpfs = map[string]string{"/tc-blk": fmt.Sprintf("size=%d,mode=0700", size+(64<<20))}
+	}
+	return request
 }
 
 // GetContainerID implements the container contract for partial startup too.

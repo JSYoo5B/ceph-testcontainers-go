@@ -1,21 +1,18 @@
 package fault
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -122,34 +119,18 @@ func connectCPULimitDocker(ctx context.Context) (cpuLimitClient, error) {
 	return testcontainers.NewDockerClientWithOpts(ctx)
 }
 
-// cpuFilesArgv prints the cgroup membership of the container's init and of
-// the reader itself, then the bandwidth setting and statistics of the cgroup
-// at the root of the container's cgroup namespace.
-var cpuFilesArgv = []string{"cat", "/proc/1/cgroup", "/proc/self/cgroup", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu.stat"}
-
-// cpuFilesLimit bounds the output read from the target.
-const cpuFilesLimit = 64 << 10
-
 func readCPUFiles(ctx context.Context, ctr testcontainers.Container) ([]byte, error) {
-	code, reader, err := ctr.Exec(ctx, cpuFilesArgv)
-	if err != nil {
-		return nil, fmt.Errorf("read the target's CPU cgroup files: %w", err)
-	}
-	var stdout, stderr bytes.Buffer
-	if _, err := stdcopy.StdCopy(&stdout, &stderr, io.LimitReader(reader, cpuFilesLimit)); err != nil {
-		return nil, fmt.Errorf("read the target's CPU cgroup files: %w", err)
-	}
-	if code != 0 {
-		return nil, cpuEnvironment("the target's cgroup v2 CPU files are unreadable: cat exited %d: %.256s", code, strings.TrimSpace(stderr.String()))
-	}
-	return stdout.Bytes(), nil
+	return cpulimit.Read(ctx, ctr)
 }
 
 func cpuEnvironment(format string, args ...any) error {
-	return nshelper.Category(fmt.Sprintf(format, args...), ceph.ErrEnvironmentUnavailable)
+	return cpulimit.Environment(format, args...)
 }
 
 func applyCPULimitInCluster(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, limit CPULimit, engine cpuLimitEngine) (lease *CPULimitLease, err error) {
+	if err := requireCluster(c, "a CPU limit"); err != nil {
+		return nil, err
+	}
 	if limit.NanoCPUs <= 0 {
 		return nil, nshelper.InvalidRequest("a CPU limit needs a positive NanoCPUs")
 	}
@@ -189,11 +170,8 @@ func applyCPULimit(ctx context.Context, engine cpuLimitEngine, ctr testcontainer
 	if err != nil {
 		return nil, fmt.Errorf("read the engine's cgroup support: %w", err)
 	}
-	if info.Info.CgroupVersion != "2" {
-		return nil, cpuEnvironment("a CPU limit needs cgroup v2; the engine reports cgroup version %q", info.Info.CgroupVersion)
-	}
-	if !info.Info.CPUCfsQuota {
-		return nil, cpuEnvironment("the engine's kernel has no CFS bandwidth control")
+	if err := errors.Join(cpulimit.CgroupRefusal(info.Info.CgroupVersion), cpulimit.QuotaRefusal(info.Info.CPUCfsQuota)); err != nil {
+		return nil, err
 	}
 	id := ctr.GetContainerID()
 	lease := &CPULimitLease{ContainerID: id, id: id, engine: engine, target: ctr}
@@ -297,12 +275,13 @@ func (lease *CPULimitLease) isComplete(ctx context.Context) (bool, error) {
 // a paused container, one that was restarted under the limit, and settings
 // that were changed outside the lease, which it does not overwrite. An
 // earlier Restore whose update reached the engine but not the kernel is
-// retried, not taken for an outside change.
+// retried, not taken for an outside change. A nil lease has nothing to
+// restore.
 //
 //purpose:condition,lifetime
 func (lease *CPULimitLease) Restore(ctx context.Context) error {
 	if lease == nil {
-		return errors.New("CPU limit is unavailable")
+		return nil
 	}
 	if err := lockMutex(ctx, &lease.mu); err != nil {
 		return err
@@ -366,12 +345,13 @@ func (lease *CPULimitLease) Restore(ctx context.Context) error {
 // Status reads the kernel's cpu.max and cpu.stat of the target's cgroup, for
 // a test that needs to tell a throttled collaborator from a slow one. It
 // refuses a container that is not the running, unpaused generation that
-// ApplyCPULimit limited, also after Restore.
+// ApplyCPULimit limited, also after Restore. A nil lease is refused with an
+// error matching ceph.ErrInvalidRequest.
 //
 //purpose:observation
 func (lease *CPULimitLease) Status(ctx context.Context) (CPULimitStatus, error) {
 	if lease == nil {
-		return CPULimitStatus{}, errors.New("CPU limit is unavailable")
+		return CPULimitStatus{}, unavailable("CPU limit")
 	}
 	if err := lockMutex(ctx, &lease.mu); err != nil {
 		return CPULimitStatus{}, err
@@ -413,17 +393,7 @@ func (s cpuSettings) String() string {
 }
 
 // cpuMax is a cpu.max reading in microseconds.
-type cpuMax struct {
-	Unlimited     bool
-	Quota, Period int64
-}
-
-func (m cpuMax) String() string {
-	if m.Unlimited {
-		return fmt.Sprintf("max %d", m.Period)
-	}
-	return fmt.Sprintf("%d %d", m.Quota, m.Period)
-}
+type cpuMax = cpulimit.Max
 
 // cpuObservation is one inspection of the target and, while it runs, one
 // reading of its cgroup.
@@ -485,61 +455,17 @@ func (lease *CPULimitLease) observe(ctx context.Context, docker cpuLimitClient) 
 	return now, nil
 }
 
-// parseCPUFiles decodes the output of cpuFilesArgv. Both cgroup lines must
-// name the root of a cgroup v2 namespace: the init process and the reader
-// then share the container's own cgroup, whose files follow.
+// parseCPUFiles decodes the output of cpuFilesArgv with cpulimit.Parse.
 func parseCPUFiles(data []byte) (cpuMax, CPULimitStatus, error) {
-	text := string(data)
-	if !strings.HasSuffix(text, "\n") {
-		return cpuMax{}, CPULimitStatus{}, errors.New("the target's CPU cgroup files are truncated")
-	}
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines) < 3 || lines[0] != "0::/" || lines[1] != "0::/" {
-		return cpuMax{}, CPULimitStatus{}, cpuEnvironment("the target does not run in a cgroup v2 namespace of its own")
-	}
-	max, err := parseCPUMax(lines[2])
+	max, stat, err := cpulimit.Parse(data)
 	if err != nil {
 		return cpuMax{}, CPULimitStatus{}, err
 	}
-	stat := map[string]int64{}
-	for _, line := range lines[3:] {
-		key, value, ok := strings.Cut(line, " ")
-		n, err := strconv.ParseInt(value, 10, 64)
-		if _, seen := stat[key]; !ok || err != nil || n < 0 || seen {
-			return cpuMax{}, CPULimitStatus{}, fmt.Errorf("cpu.stat line %q is malformed", line)
-		}
-		stat[key] = n
-	}
-	for _, key := range []string{"nr_periods", "nr_throttled", "throttled_usec"} {
-		if _, ok := stat[key]; !ok {
-			return cpuMax{}, CPULimitStatus{}, cpuEnvironment("the target's cpu.stat has no %s: CFS bandwidth statistics are unavailable", key)
-		}
-	}
 	status := CPULimitStatus{
 		Unlimited: max.Unlimited, Quota: time.Duration(max.Quota) * time.Microsecond, Period: time.Duration(max.Period) * time.Microsecond,
-		Periods: stat["nr_periods"], ThrottledPeriods: stat["nr_throttled"], ThrottledTime: time.Duration(stat["throttled_usec"]) * time.Microsecond,
+		Periods: stat.Periods, ThrottledPeriods: stat.Throttled, ThrottledTime: time.Duration(stat.ThrottledUsec) * time.Microsecond,
 	}
 	return max, status, nil
-}
-
-// parseCPUMax decodes "<quota|max> <period>".
-func parseCPUMax(line string) (cpuMax, error) {
-	fields := strings.Fields(line)
-	if len(fields) != 2 {
-		return cpuMax{}, fmt.Errorf("cpu.max %q is malformed", line)
-	}
-	period, err := strconv.ParseInt(fields[1], 10, 64)
-	if err != nil || period <= 0 {
-		return cpuMax{}, fmt.Errorf("cpu.max %q has no period", line)
-	}
-	if fields[0] == "max" {
-		return cpuMax{Unlimited: true, Period: period}, nil
-	}
-	quota, err := strconv.ParseInt(fields[0], 10, 64)
-	if err != nil || quota <= 0 {
-		return cpuMax{}, fmt.Errorf("cpu.max %q has no quota", line)
-	}
-	return cpuMax{Quota: quota, Period: period}, nil
 }
 
 // cpuPlan is what one lease sends and expects to see: the update that

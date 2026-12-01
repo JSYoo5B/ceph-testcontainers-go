@@ -3,11 +3,9 @@ package ceph
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
-	"strings"
 )
 
 // OSDConfig places a container's OSD in the logical CRUSH hierarchy
@@ -53,7 +51,7 @@ func validateCRUSHHierarchy(defaultRoot string, locations []OSDConfig) error {
 	}
 	// The initial map always contains default; the selected root may also have
 	// been created before any OSD joined it.
-	for _, root := range []string{"default", defaultRoot} {
+	for _, root := range []string{cephDefaultRoot, defaultRoot} {
 		if err := declare(root, "root"); err != nil {
 			return err
 		}
@@ -98,9 +96,32 @@ func (f osdFleet) validateOSDPlacement(candidate OSDConfig) error {
 	return validateCRUSHHierarchy(clusterCRUSHRoot(f.settings), locations)
 }
 
+// cephDefaultRoot is the root bucket of Ceph's initial CRUSH map, the CRUSH
+// root of a cluster without ClusterConfig.WithDefaultCRUSHRoot.
+const cephDefaultRoot = "default"
+
+// crushBucket is the bucket of level (osd, host, rack, zone or root) that
+// the OSD with id and placement belongs to, or false for another level. The
+// bucket is empty when the placement leaves the level unset.
+func crushBucket(level string, id int, placement OSDConfig) (string, bool) {
+	switch level {
+	case "osd":
+		return strconv.Itoa(id), true
+	case "host":
+		return placement.Host, true
+	case "rack":
+		return placement.Rack, true
+	case "zone":
+		return placement.Zone, true
+	case "root":
+		return placement.Root, true
+	}
+	return "", false
+}
+
 func clusterCRUSHRoot(settings options) string {
 	if settings.defaultCRUSHRoot == "" {
-		return "default"
+		return cephDefaultRoot
 	}
 	return settings.defaultCRUSHRoot
 }
@@ -117,7 +138,7 @@ func resolveOSDDefaults(settings options, config OSDConfig) OSDConfig {
 // whose root may have no OSDs in a custom initial layout.
 func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 	root := clusterCRUSHRoot(c.settings)
-	if root == "default" {
+	if root == cephDefaultRoot {
 		return nil
 	}
 	if _, err := c.conn().ceph(ctx, "osd", "crush", "add-bucket", root, "root"); err != nil {
@@ -129,21 +150,15 @@ func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 	if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(config, ruleName)...); err != nil {
 		return err
 	}
-	data, err := c.conn().ceph(ctx, "osd", "crush", "rule", "dump", ruleName, "--format", "json")
+	rules, err := poolCatalog{c.conn()}.crushRules(ctx)
 	if err != nil {
 		return err
 	}
-	var rule struct {
-		ID   *int   `json:"rule_id"`
-		Name string `json:"rule_name"`
+	rule, ok := crushRuleByName(rules, ruleName)
+	if !ok {
+		return fmt.Errorf("default CRUSH rule %s is missing from the CRUSH rule dump", ruleName)
 	}
-	if err := json.Unmarshal(data, &rule); err != nil {
-		return fmt.Errorf("decode default CRUSH rule: %w", err)
-	}
-	if rule.ID == nil || *rule.ID < 0 || rule.Name != ruleName {
-		return fmt.Errorf("default CRUSH rule response is incomplete")
-	}
-	value := strconv.Itoa(*rule.ID)
+	value := strconv.Itoa(rule.id)
 	if _, err := c.conn().ceph(ctx, "config", "set", "global", "osd_pool_default_crush_rule", value); err != nil {
 		return err
 	}
@@ -154,34 +169,9 @@ func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 	return c.Container.CopyToContainer(ctx, bytes.Clone(configBytes), "/etc/ceph/ceph.conf", 0o644)
 }
 
-func defaultCRUSHRuleConfig(config []byte, value string) ([]byte, error) {
-	lines := strings.Split(string(config), "\n")
-	global, found := false, false
-	var result []string
-	for _, line := range lines {
-		section := strings.TrimSpace(line)
-		if strings.HasPrefix(section, "[") && strings.HasSuffix(section, "]") {
-			global = section == "[global]"
-			if global && !found {
-				result = append(result, line, "osd pool default crush rule = "+value)
-				found = true
-				continue
-			}
-		}
-		if key, _, ok := strings.Cut(line, "="); global && ok && strings.ReplaceAll(strings.TrimSpace(key), " ", "_") == "osd_pool_default_crush_rule" {
-			continue
-		}
-		result = append(result, line)
-	}
-	if !found {
-		return nil, fmt.Errorf("bootstrap config has no global section")
-	}
-	return []byte(strings.Join(result, "\n")), nil
-}
-
 func normalizeOSDConfig(config OSDConfig) (OSDConfig, error) {
 	if config.Root == "" {
-		config.Root = "default"
+		config.Root = cephDefaultRoot
 	}
 	for _, field := range []struct{ name, value string }{
 		{"host", config.Host}, {"rack", config.Rack}, {"zone", config.Zone}, {"root", config.Root}, {"device class", config.DeviceClass},

@@ -59,14 +59,14 @@ func (s *radosPoolSuite) TestNativePoolReplacement() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rbd.RemoveNamespace(ctx, cluster, stale); err == nil {
+	if err := rbd.RemoveNamespace(ctx, cluster, stale); err == nil { //nolint:staticcheck // the deprecated function keeps its native test
 		t.Fatal("stale pool incarnation removed replacement namespace")
 	}
 	names, err := rbd.ListNamespaces(ctx, cluster, pool)
 	if err != nil || !slices.Equal(names, []string{"owned"}) {
 		t.Fatal("replacement namespace was changed", err)
 	}
-	if err := rbd.RemoveNamespace(ctx, cluster, fresh); err != nil {
+	if err := rbd.RemoveNamespace(ctx, cluster, fresh); err != nil { //nolint:staticcheck // the deprecated function keeps its native test
 		t.Fatal(err)
 	}
 	if err := permission.Restore(ctx); err != nil {

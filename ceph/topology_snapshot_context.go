@@ -11,7 +11,7 @@ import (
 
 // ConnectionConfig returns the independent bootstrap ceph.conf and admin
 // keyring copies, waiting for topology and the configuration cache only while
-// ctx remains active. On error it returns the zero ConnectionConfig.
+// ctx remains active.
 //
 // It is for a native client the caller starts, such as a test process using
 // go-ceph in host mode. The configuration contains the addresses the cluster
@@ -43,11 +43,8 @@ func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, err
 	return ConnectionConfig{Conf: config, Keyring: keyring}, nil
 }
 
-// Managers returns sorted owned candidate descriptors. The slice is
-// independent; descriptors and their containers retain fixture ownership.
-//
-// The returned slice is independent; descriptors and containers stay owned by
-// the cluster. Stop the active manager's container (ManagerStatus names it) to
+// Managers returns sorted owned candidate descriptors. The returned slice is
+// independent; descriptors and containers stay owned by the cluster. Stop the active manager's container (ManagerStatus names it) to
 // make a standby take over, or the only manager to test behaviour without one.
 //
 //purpose:observation

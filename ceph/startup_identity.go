@@ -17,7 +17,7 @@ import (
 // only code besides the label itself that uses the owner ID. It is the
 // startup-identity group of the membership and control fields.
 //
-// The type has no mutex and Container.mu was not given a new job. Every field
+// The type has no mutex. Every field
 // is written before the cluster value is shared and is read-only afterwards:
 // owner by Run's composite literal in the same statement that creates the
 // cluster, keyTypeOption and firstMonitorImageID by Run after the first MON
@@ -30,7 +30,7 @@ import (
 // The guards in startup_identity_test.go enforce that nothing touches the
 // field's members outside this type, that the recorders are called only from
 // Run, that the methods call only their pinned collaborators, that the callers
-// are the audited set, and that the split adds no mutex.
+// are the audited set, and that the type adds no mutex.
 type startupIdentity struct {
 	owner         string
 	keyTypeOption bool

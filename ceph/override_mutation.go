@@ -15,7 +15,7 @@ import (
 // neither a stopped local client nor a prior-value read settles a MON write.
 func overrideMutation(ctx context.Context, ctr testcontainers.Container, bound time.Duration, args ...string) error {
 	return mutation.Run(ctx, bound, func(runCtx context.Context) (bool, error) {
-		_, err := command(runCtx, ctr, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
+		_, err := controlCLI(runCtx, ctr, args...)
 		var failure *NativeFailure
 		complete := err == nil || (errors.As(err, &failure) && slices.Contains([]string{"EINVAL", "EPERM", "EACCES", "ENOENT"}, failure.Errno))
 		if err != nil && len(args) > 0 && args[0] == "config" {

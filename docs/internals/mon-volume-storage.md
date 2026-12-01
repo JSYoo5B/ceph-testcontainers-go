@@ -189,7 +189,7 @@ the start of the new one.
   running container after the ready check (`Observe`). If that observation
   fails the store is ready but cannot be replaced, and `ReplaceGeneration`
   refuses before it touches the old container.
-- A later generation is created, not started, for a copy of that endpoint. After
+- A later generation is created, without starting it, for a copy of that endpoint. After
   its ready check the bound endpoint is observed and must equal the recorded one.
 - In host mode no reservation can last for the MON's lifetime: the running MON
   owns its ports, and the old container has to be gone before anything can bind
@@ -231,10 +231,10 @@ the start of the new one.
 
 | Caller | Primitive | Container side |
 | --- | --- | --- |
-| `Run` (`runMonitor`, MON a) | `begin`, `create`, `StartGeneration` (format) | `mon.sh` recipe of `firstMonitorOptions` |
-| `AddMonitor` and the initial MONs (`startJoiningMonitor`) | `begin`, `create`, `StartGeneration` (format) | `mon-join.sh` recipe of `monitorJoinOptions` |
+| `Run` (`runMonitor`, MON a) | `State.Begin`, `Volume.Create`, `StartGeneration` (format) | `mon.sh` recipe of `firstMonitorOptions` |
+| `AddMonitor` and the initial MONs (`startJoiningMonitor`) | `State.Begin`, `Volume.Create`, `StartGeneration` (format) | `mon-join.sh` recipe of `monitorJoinOptions` |
 | `MonitorContainer.Replace` (`replaceMonitor`) | `ReplaceGeneration`: checks, `StopGeneration`, `StartGeneration` (require) | `mon-join.sh` recipe with fresh join material, for MON a too |
-| `MonitorContainer.Remove` (`retireMonitor`) | `retire`: release once nothing mounts the volume, then forget the record | none |
+| `MonitorContainer.Remove` (`retireMonitor`) | `State.Retire`: release once nothing mounts the volume, then forget the record | none |
 | `Terminate` | `ReleaseStores`, `RetryStores` | none |
 
 `monitorGenerations` (`ceph/mon_store_container.go`, with the host half in

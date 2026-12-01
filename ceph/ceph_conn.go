@@ -20,7 +20,7 @@ import (
 // the control-plane read lock inside controlPlaneState, so it may be used with
 // or without Container.mu held (the order is mu, then the control lock). It
 // does not check the cluster lifetime: callers decide whether a terminated
-// cluster refuses the operation, as they did before the transport existed.
+// cluster refuses the operation.
 // Domain queries and their decoding belong to the types that hold a cephConn,
 // not here.
 type cephConn struct {
@@ -72,6 +72,12 @@ func (n cephConn) ceph(ctx context.Context, args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("select Ceph CLI container: %w", err)
 	}
+	return controlCLI(ctx, control, args...)
+}
+
+// controlCLI runs the Ceph CLI with args in control. A MON connection that
+// times out before the command is sent is reconnected, as in Container.Ceph.
+func controlCLI(ctx context.Context, control testcontainers.Container, args ...string) ([]byte, error) {
 	return command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
 }
 

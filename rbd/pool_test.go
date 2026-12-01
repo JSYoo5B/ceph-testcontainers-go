@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"io"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -356,7 +358,60 @@ func TestEntryPointsRejectMissingCluster(t *testing.T) {
 	if _, err := ListNamespaces(ctx, nil, "rbd"); err == nil {
 		t.Fatal("nil cluster listed namespaces")
 	}
-	if err := RemoveNamespace(ctx, nil, nil); err == nil {
+	if err := RemoveNamespace(ctx, nil, nil); err == nil { //nolint:staticcheck // the deprecated function keeps its tests
 		t.Fatal("nil cluster removed a namespace")
+	}
+	if err := (*Namespace)(nil).Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("nil namespace removal: %v", err)
+	}
+}
+
+// TestNamespaceRemoveTakesItsOwnerAndRefusesForeignHandles removes a
+// namespace through Namespace.Remove and through the deprecated
+// RemoveNamespace, and refuses foreign or unconfirmed handles through both
+// with an invalid request and no native command.
+func TestNamespaceRemoveTakesItsOwnerAndRefusesForeignHandles(t *testing.T) {
+	control := newRBDTestControl()
+	cluster := rbdTestCluster(control)
+	other := rbdTestCluster(newRBDTestControl())
+	blue, err := createNamespace(t.Context(), cluster, "images", "blue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := createNamespace(t.Context(), other, "images", "blue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unconfirmed := &Namespace{owner: cluster, poolName: "images", name: "blue", state: &rbdNamespaceState{}}
+	for name, remove := range map[string]func(*Namespace) error{
+		"Namespace.Remove": func(ns *Namespace) error { return ns.Remove(t.Context()) },
+		"RemoveNamespace":  func(ns *Namespace) error { return RemoveNamespace(t.Context(), cluster, ns) }, //nolint:staticcheck // the deprecated function keeps its tests
+	} {
+		for _, ns := range []*Namespace{unconfirmed, {}} {
+			calls := len(control.calls)
+			if err := remove(ns); !errors.Is(err, ceph.ErrInvalidRequest) || len(control.calls) != calls {
+				t.Fatalf("%s: unconfirmed namespace: %v", name, err)
+			}
+		}
+	}
+	calls := len(control.calls)
+	if err := RemoveNamespace(t.Context(), cluster, foreign); !errors.Is(err, ceph.ErrInvalidRequest) || len(control.calls) != calls { //nolint:staticcheck // the deprecated function keeps its tests
+		t.Fatalf("RemoveNamespace removed another cluster's namespace: %v", err)
+	}
+	if err := blue.Remove(t.Context()); err != nil || !blue.state.removed {
+		t.Fatalf("Namespace.Remove: %v", err)
+	}
+	if _, ok := control.namespaces["blue"]; ok {
+		t.Fatal("Namespace.Remove left the native namespace")
+	}
+	if err := foreign.Remove(t.Context()); err != nil || !foreign.state.removed {
+		t.Fatalf("Namespace.Remove on its own cluster: %v", err)
+	}
+	again, err := createNamespace(t.Context(), cluster, "images", "blue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveNamespace(t.Context(), cluster, again); err != nil || !again.state.removed { //nolint:staticcheck // the deprecated function keeps its tests
+		t.Fatalf("RemoveNamespace: %v", err)
 	}
 }

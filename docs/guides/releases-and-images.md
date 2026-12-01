@@ -74,8 +74,9 @@ only what has been run on it is known:
 - Other patches, such as Tentacle 20.2.5 and Squid 19.2.7, appear as fixed or
   affected releases in the known issues and the experiment cases, and
   Periodic `discovery` can sample a few core tests on them (see
-  [Periodic runs](../contributing/ci.md#periodic-runs)). A sample is not
-  support.
+  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.7 it also
+  runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
+  sample is not support.
 
 Native defects of particular releases, and limits shared across releases
 such as a daemon stranded without a MON session after its ticket expired, are
@@ -118,13 +119,14 @@ that outcome instead of skipping on the version string; see
 ## Behavioral bug compatibility policy
 
 Feature availability, release command/output differences and behavioral bugs
-are separate compatibility questions. For future bug-specific paths, the
-[bug compatibility policy](../contributing/bug-compatibility.md) requires explicit
-bug-ID build selection rather than inferring a fix from a release or image-tag
-suffix. Custom images can contain backports without changing the reported
-release. No tag is
-[registered](bug-compatibility.md#registered-tags) yet; this documentation does not add selectors or change
-the existing runtime adaptations described below.
+are separate compatibility questions. The
+[bug compatibility policy](../contributing/bug-compatibility.md) selects a
+bug-specific path by an explicit bug-ID build tag, never by inferring a fix
+from a release or image-tag suffix, because custom images can contain
+backports without changing the reported release. The
+[registered tags](bug-compatibility.md#registered-tags) list is empty, so no
+build selects such a path; the runtime adaptations described below follow
+the release.
 
 ## Behaviour that differs on Squid
 
@@ -208,8 +210,7 @@ MGR modules with the MGR image. Caller-owned external clients remain caller-owne
 `ImageSet.MGR` is the image of every manager the cluster starts: the initial
 active and standby candidates of `Run` and the managers that `AddManager`
 adds later. It replaces the whole MGR container, not a sidecar. Empty, it is
-Essential (with `All`, the All image), so a set without it runs managers as
-before; no other role has a default. Use it to run an image that ships
+Essential (with `All`, the All image); no other role has a default. Use it to run an image that ships
 modules the essential role image omits, together with the role images of the
 other daemons: the `mgr-modules` role image of the release, which the official
 variant publishes (`official-<release>-mgr-modules`), the official image, or a
@@ -384,9 +385,10 @@ baseline feature and no default uses it.
 | Extension | API | Helper image | Contract |
 | --- | --- | --- | --- |
 | netem packet delay and loss | `ApplyNetworkProfile` (see [Fault injection](fault-injection.md#delaying-packets-below-ceph)) | `fault.NetemHelperImage` | netem contract 1 with its selector profiles: `sh`, `sleep`, `tc` and `ip` with JSON output, netem, `prio` and u32, `python3`; the engine grants `NET_ADMIN` to the helper and has the netem qdisc, and for peers the `prio` qdisc and the u32 classifier |
+| OSD main-device delay and EIO | `blockio.Run` (see [Fault injection](fault-injection.md#delaying-or-failing-an-osds-device)) | `blockio.HelperImage` | blockio contract 1: `python3`, `sh`, `sleep`, `dmsetup`, `losetup` and `blockdev`; the engine runs the helper privileged with its `/dev`, and its kernel has loop devices and device-mapper with the `linear` target, and `error` or `delay` for the fault applied |
 
-`NET_ADMIN` is granted only to the opt-in helper, not to the Ceph daemons.
-This extension does not require Docker's privileged mode. It delays, drops,
+`NET_ADMIN` is granted only to the opt-in netem helper, not to the Ceph
+daemons. The netem extension does not require Docker's privileged mode. It delays, drops,
 rate-limits, reorders, duplicates or corrupts the packets that a container
 sends, on the whole interface or only to selected peers, families and TCP
 ports, and with `NetworkProfile.Direction` also what peers send to it (shaped

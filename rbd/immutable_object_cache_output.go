@@ -1,15 +1,12 @@
 package rbd
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/testcontainers/testcontainers-go"
 )
 
 // immutableObjectCacheOutput is the standard output of one operation of
@@ -120,14 +117,6 @@ type immutableObjectCacheInspection struct {
 	path, identity, claim                                      string
 }
 
-func inspectImmutableObjectCache(ctx context.Context, client testcontainers.Container, config ImmutableObjectCache) (immutableObjectCacheInspection, error) {
-	out, err := immutableObjectCacheOp(ctx, client, "sh", "inspect", config.Path, config.Socket)
-	if err != nil {
-		return immutableObjectCacheInspection{}, err
-	}
-	return parseImmutableObjectCacheInspection(out)
-}
-
 func parseImmutableObjectCacheInspection(out immutableObjectCacheOutput) (immutableObjectCacheInspection, error) {
 	var state immutableObjectCacheInspection
 	f, err := out.fields("binary", "plugin", "socket", "path", "identity", "claim", "flock", "rename")
@@ -176,18 +165,6 @@ type immutableObjectCacheStart struct {
 	ready    bool
 	conflict bool
 	replied  bool
-}
-
-func (l *ImmutableObjectCacheLease) start(ctx context.Context, state immutableObjectCacheInspection) (immutableObjectCacheStart, error) {
-	c := l.config
-	out, err := immutableObjectCacheOp(ctx, l.client, l.owner, "start", c.ID, c.Path, c.Socket,
-		strconv.FormatInt(c.MaxSize, 10), l.adminSocket, l.pidFile, state.path, state.identity, state.claim)
-	if err != nil {
-		return immutableObjectCacheStart{}, err
-	}
-	started, err := parseImmutableObjectCacheStart(out)
-	started.replied = true
-	return started, err
 }
 
 func parseImmutableObjectCacheStart(out immutableObjectCacheOutput) (immutableObjectCacheStart, error) {

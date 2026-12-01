@@ -55,6 +55,7 @@ shorten:
 | `rbdmirror.Container.RefreshMonitorConfig` | 2 minutes |
 | `cephfsmirror.Run` waiting for the MGR `mirroring` module | 90 seconds |
 | `diagnostics.Collect` | `diagnostics.Config.Timeout` (1 minute by default) |
+| `preflight.Observe` | 2 minutes; each helper container or bridge it started is removed with a fresh 30-second context when yours has ended |
 
 These bounds are upper limits for the fixture, not a budget for your test.
 Pass a context deadline that fits the condition you wait for, so that a
@@ -442,8 +443,7 @@ saves the report, even one returned with an error, and then calls `Terminate`
 with another fresh bounded context. Keep the failure signal in the process's
 result whatever the collection and `Terminate` return, so that a complete
 report or a clean `Terminate` does not turn a failed run into a pass.
-`Finish` in `internal/consumerevidence` and its command `ipcfixture` show it
-with public calls only. Disable the reaper in that process
+Disable the reaper in that process
 (`TESTCONTAINERS_RYUK_DISABLED=true`) only when the driver checks the cleanup
 itself and removes what is left on failure.
 
@@ -479,7 +479,7 @@ result:
 | `override.SetConfig`, `override.SetMessengerPolicy`, `ClientConfig.Revoke`, `override.SetOSDFlag`, `override.SetMGRModule`, `override.SetFullRatios`, `override.AddBlocklist`, `session.OverrideTimeouts`, `session.OverrideRefusal`, `session.OverrideRequiredFeatures`, `cephfs.Filesystem.OverrideMaxFileSize`, `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin`, `rgw.User.OverrideRateLimit`, `Pool.OverridePGPrimary` | Override handle | `Restore`, or discard the cluster |
 | `fault.Pause` | Pause handle | `Resume` |
 | `quiesce.Start` | Quiesce set handle (the set may exist and hold I/O paused) | `Release`, or let its `Expiration` pass before terminating the cluster |
-| `RunNativeCommand` | `*ceph.NativeCommandUnstoppedError` (found with `errors.As`) | `Stop`, after resuming a paused container |
+| `RunNativeCommand`, `AdminSocket`, `rgw.Gateway.Admin`, `multisite.Fixture.ZoneAdmin`, `rbdmirror.Container.SourceRBD` and `DestinationRBD`, the `rbd` backup functions | `*ceph.NativeCommandUnstoppedError` (found with `errors.As`) | `Stop`, after resuming a paused container |
 | `InterruptNetwork`, `InterruptPeerLink`, `InterruptZoneLink` | Interruption handle | `Restore` |
 | `ApplyNetworkProfile`, `ApplyLinkProfile`, `ApplyZoneLinkProfile` | Delay lease (the change may have reached the kernel) | `Restore` |
 | `rbdmirror.Run`, `cephfsmirror.Run`, `multisite.Run` | Partial fixture | `Terminate` it |
@@ -551,7 +551,7 @@ Handle-specific details:
   use under `MessengerV2Secure` are refused before any change with
   `ErrInvalidRequest`.
 - `Restore` of a `ClientConfig.Revoke` handle refuses an identity recreated outside
-  the fixture with another key or capabilities. `ClientConfig.Delete` makes the
+  the fixture with another key or capabilities. `ClientConfig.Remove` makes the
   removal permanent instead of restoring it.
 - `override.BlocklistHandle.Restore` removes only the entry it created. An entry
   that expired on its own counts as removed; an entry whose expiry someone
@@ -599,7 +599,7 @@ rolls back automatically. Each one keeps enough state to retry or to clean up:
 | `AddMonitor` that joined but could not update every daemon's `ceph.conf` | `RefreshMonitorConfig(ctx)`; do not add the same name again. |
 | `Pool.Remove` | Retry; it finishes removing whichever owned resources remain. |
 | `Pool.SetQuota`, `Pool.SetReplication`, `Pool.SetPGCount` | Inspect `Pool.Status`; commands may have partly succeeded. |
-| `ClientConfig.UpdateCaps`, `ClientConfig.Delete`, `ClientConfig.ReplaceKey`, `ClientConfig.Revoke` | Submitted MON changes are fenced and settled; when the outcome remains uncertain, later operations on the identity settle first. Preserve partial descriptors/handles and inspect `ClientConfig.Capabilities` or auth state before relying on a change. |
+| `ClientConfig.UpdateCaps`, `ClientConfig.Remove`, `ClientConfig.ReplaceKey`, `ClientConfig.Revoke` | Submitted MON changes are fenced and settled; when the outcome remains uncertain, later operations on the identity settle first. Preserve partial descriptors/handles and inspect `ClientConfig.Capabilities` or auth state before relying on a change. |
 | `RotateKey` | Keep the failure and inspect the daemon/auth state; the operation fences submitted MON commands and reconciles its keyring files. Do not replace keys with a raw command while it runs. |
 | `Filesystem.Remove` | Retry; it continues with whatever remains. |
 | `cephfs.Filesystem.ScaleMDS` | Desired counts and partial daemons are kept for cleanup; the filesystem and its data are never deleted. |
@@ -665,7 +665,7 @@ func TestSomething(t *testing.T) {
   removes the CRUSH rule and erasure-code profile, so long runs do not reach
   PG limits.
 - Restore every override handle, delete Cephx clients with
-  `ClientConfig.Delete`, and resume or restore every fault before the test ends.
+  `ClientConfig.Remove`, and resume or restore every fault before the test ends.
 - Tests that use overlapping overrides (the same configuration key, flag or
   module) cannot run in parallel: the second override is refused.
 - Topology operations are serialized per cluster, so parallel tests that add
@@ -676,7 +676,8 @@ func TestSomething(t *testing.T) {
 - [`ceph`](../../ceph/README.md): `Run`, `Terminate`, `WithStartupTimeout`,
   `RunNativeCommand`, context-aware getters.
 - [`diagnostics`](../../ceph/diagnostics/README.md): `Collect`,
-  `CollectCrashMetadata`, `Redact`.
+  `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
+  `Redact`.
 - [`finalize`](../../ceph/finalize/README.md): `TerminateOnCleanup` and the
   `Finalization` checks, cleanups and failure archive.
 - [`override`](../../override/README.md): the override calls and their

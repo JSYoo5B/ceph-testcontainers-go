@@ -41,9 +41,11 @@ import (
 // refusals share mdsReadOnlyInvalid; three more in cephfs/subvolume for its
 // clone watch; five more in rbd/mirror for its receiver and image watches
 // (an invalid configuration, Stop of an unstarted watch, a terminated mirror,
-// a terminated cluster and a receiver cohort without a daemon); and six more
+// a terminated cluster and a receiver cohort without a daemon); and five more
 // in cephfs/mirror for the refused config, path, fixture and unstarted Stop
-// of its directory watch and the terminated mirror or cluster that ends one.
+// of its directory watch and for cephFSRefusal, the one refusal of a nil or
+// terminated mirror or a terminated cluster that ends a watch or a wait and
+// that every public method of the mirror shares.
 // cephfs/quiesce and cephfs/snapschedule have four more each for their
 // watches: the unstarted handle, the refused config, Stop of an unstarted
 // watch and the ownership loss that ends one.
@@ -58,13 +60,33 @@ import (
 // and a cache path or public socket claimed by a competing setup. RGW
 // placement refuses an unavailable gateway generation before restart and a
 // committed period outside the expected lineage. Subvolume and group removal
-// share one refusal for a directory with an outstanding pin override.
+// share one refusal for a directory with an outstanding pin override. RBD
+// namespace removal classifies its refusal of a foreign, unconfirmed or nil
+// namespace, which Namespace.Remove and RemoveNamespace share.
+// The CephFS admissions classify their refusals in fsbase: Admit classifies a
+// nil core, a refused handle and an identity refusal, and the shared override
+// restore its unavailable-handle, already-active, untracked and
+// replaced-filesystem refusals, so the session overrides keep only their own
+// input and outside-edit refusals there. cephfs classifies the unavailable
+// MDS handle and the owner and identity refusals of the status read that
+// MDSStatus, its watch and the read-only fault share, and a subvolume pin
+// handle classifies its unavailable restore. The RGW typed operations admit
+// through gwbase.Admit and AdmitCreation, which classify a gateway without a
+// cluster, and ValidateAdmin classifies a replaced container handle; users
+// and accounts share gwbase.CheckQuotaLimits for their quota limits, the
+// generation-checked gateway restart classifies a gateway that is not
+// running, and an inactive user or account, an unowned root account, an
+// account-owned user quota, an unconfirmed placement and a placement user
+// default's class and empty tag list are classified where they are refused.
+// Of the watch refusals counted above, the refused configuration and Stop of
+// an unstarted watch are classified once in servicehook.WatchSettings and
+// WatchNotStarted, so the service packages no longer call Invalid for them.
 var invalidCallSites = map[string]int{
-	"rbd": 30, "cephfs": 27, "rgw": 52,
-	"cephfs/subvolume": 33, "cephfs/quiesce": 8, "cephfs/internal/fsbase": 1,
-	"cephfs/session": 17, "cephfs/snapschedule": 16,
-	"rgw/account": 11, "rgw/placement": 22, "rgw/notification": 6, "rgw/internal/gwbase": 15,
-	"rbd/mirror": 34, "cephfs/mirror": 24,
+	"rbd": 31, "cephfs": 31, "rgw": 49,
+	"cephfs/subvolume": 32, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
+	"cephfs/session": 9, "cephfs/snapschedule": 14,
+	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 5, "rgw/internal/gwbase": 21,
+	"rbd/mirror": 31, "cephfs/mirror": 15,
 }
 
 // countInvalidCalls counts, in the non-test files of dir, the calls of a bare

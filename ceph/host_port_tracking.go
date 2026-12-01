@@ -27,11 +27,22 @@ func (c *Container) reserveTrackedHostPortsWith(ctx context.Context, count int, 
 	if c.closed {
 		return nil, errClusterTerminated
 	}
-	lease, err := reserve(ctx, c.settings.essentialImage, c.staticFacts().PublicAddress, count, c.settings.startupTimeout)
-	// Do not gate this publication on ctx: the native allocator now exists.
-	c.portLeases.track(lease)
+	// Do not gate the publication on ctx: the native allocator now exists.
+	lease, err := reserveAndTrack(func(lease *hostPortLease) { c.portLeases.track(lease) }, func() (*hostPortLease, error) {
+		return reserve(ctx, c.settings.essentialImage, c.staticFacts().PublicAddress, count, c.settings.startupTimeout)
+	})
+	return lease, errors.Join(err, ctx.Err())
+}
+
+// reserveAndTrack is the one reserve-and-track rule: it publishes through
+// track whatever lease reserve returns, also with an error, because the
+// allocator may exist then and Terminate must find it, and it refuses a
+// reservation that returns neither a lease nor an error.
+func reserveAndTrack(track func(*hostPortLease), reserve func() (*hostPortLease, error)) (*hostPortLease, error) {
+	lease, err := reserve()
+	track(lease)
 	if lease == nil && err == nil {
 		err = errors.New("host port reservation returned no lease")
 	}
-	return lease, errors.Join(err, ctx.Err())
+	return lease, err
 }

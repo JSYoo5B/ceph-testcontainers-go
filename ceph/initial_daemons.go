@@ -2,9 +2,6 @@ package ceph
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"sync"
 )
 
 // initialOSDStarts bounds how many initial OSD containers Run creates and
@@ -17,19 +14,16 @@ const initialOSDStarts = 4
 // creates and starts their containers concurrently and waits for all of them
 // to be up and in. It holds c.mu throughout, like AddOSD; the
 // concurrent container starts do not take it. Every registered OSD stays in
-// c.osdHandles, with its container when one was created, also when another OSD
+// c.fleet.osdHandles, with its container when one was created, also when another OSD
 // fails, so that Terminate removes them all.
 func (c *Container) startInitialOSDs(ctx context.Context) error {
 	if c.settings.osds == 0 {
 		return nil
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	buckets := make(map[string]bool)
@@ -68,58 +62,6 @@ func (c *Container) startInitialOSDs(ctx context.Context) error {
 	return nil
 }
 
-// startOSDs starts the containers of launches, at most initialOSDStarts at
-// once and in their order. After the first failure, or once ctx ends, it
-// starts no further OSD but waits for those already starting. The error of
-// the first failure comes first, joined with those of the others.
-func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []error
-	)
-	failed := func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(errs) != 0
-	}
-	slots := make(chan struct{}, min(len(launches), initialOSDStarts))
-	var skipped *osdLaunch
-	for i, launch := range launches {
-		acquired := false
-		select {
-		case slots <- struct{}{}:
-			acquired = true
-		case <-ctx.Done():
-		}
-		if !acquired {
-			skipped = &launches[i]
-			break
-		}
-		// A slot and the end of ctx can be ready together.
-		if ctx.Err() != nil || failed() {
-			<-slots
-			skipped = &launches[i]
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			if err := f.startOSD(ctx, launch); err != nil {
-				mu.Lock()
-				errs = append(errs, err)
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	if len(errs) == 0 && skipped != nil {
-		return fmt.Errorf("start ceph osd.%d: %w", skipped.osd.ID, context.Cause(ctx))
-	}
-	return errors.Join(errs...)
-}
-
 // startInitialManagers creates and starts the first initial MGR without
 // waiting for it to register, so that it boots while Run adds the initial
 // OSDs, which need no MGR to register or boot. finishInitialManagers then
@@ -130,13 +72,10 @@ func (c *Container) startInitialManagers(ctx context.Context) error {
 	if c.settings.managers == 0 {
 		return nil
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	_, err := c.monitorTopology().startManager(ctx, daemonName(0), c.managerLaunch(DaemonOptions{}))
@@ -149,13 +88,10 @@ func (c *Container) finishInitialManagers(ctx context.Context) error {
 	if c.settings.managers == 0 {
 		return nil
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	if err := (daemonMaps{c.conn()}).waitManagerRegistered(ctx, daemonName(0)); err != nil {

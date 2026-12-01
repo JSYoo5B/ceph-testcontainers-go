@@ -315,7 +315,7 @@ func TestMonitorWatchAnotherClusterEndsTheWatch(t *testing.T) {
 	source.update(func(s *monWatchSource) { s.fsid = daemonWatchOtherFSID })
 	daemonWatchEnded(t, w.stream.Done())
 	err := w.Stop()
-	if err == nil || !strings.Contains(err.Error(), "monmap FSID differs from the original cluster") || strings.Contains(err.Error(), daemonWatchOtherFSID) {
+	if !errors.Is(err, ErrInvalidRequest) || !errors.Is(err, errForeignFSID) || !strings.Contains(err.Error(), "watch monitors") || strings.Contains(err.Error(), daemonWatchOtherFSID) {
 		t.Fatalf("Stop = %v", err)
 	}
 	if rest := daemonWatchDrain(t, w); len(rest) != 1 || rest[0].Kind != WatchBaseline {
@@ -513,6 +513,10 @@ func TestDecodeMonitorQuorumReport(t *testing.T) {
 		{Name: "b", Addrs: []EntityAddress{{Type: "v2", Addr: "172.20.0.3:3300"}}},
 		{Name: "c", Addrs: []EntityAddress{{Type: "v2", Addr: "172.20.0.4:3300"}, {Type: "v1", Addr: "172.20.0.4:6789"}}},
 	}}
+	if status.MonMapEpoch != 4 || status.ElectionEpoch != 14 || status.Leader != "b" {
+		t.Fatalf("status epochs and leader = %d, %d, %q", status.MonMapEpoch, status.ElectionEpoch, status.Leader)
+	}
+	want.status = status
 	if report.fsid != daemonWatchFSID || !reflect.DeepEqual(report.sample, want) {
 		t.Fatalf("report = %+v", report)
 	}
@@ -631,5 +635,34 @@ func TestMonitorWatchPinsTheOriginalBootstrapFSID(t *testing.T) {
 	observer, _ = Observe(cluster)
 	if w, err := observer.WatchMonitors(t.Context(), WatchConfig{}); w != nil || err == nil {
 		t.Fatalf("watch without a confirmed bootstrap identity = %v, %v", w, err)
+	}
+}
+
+// A MON watch event carries the quorum status of its read, the value
+// Observer.QuorumStatus returns, and still fills its deprecated flat fields.
+func TestMonitorWatchEventCarriesTheQuorumStatus(t *testing.T) {
+	cluster, _ := newMonWatchCluster()
+	observer := &Observer{target: cluster}
+	w, err := observer.WatchMonitors(t.Context(), WatchConfig{Interval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Stop() })
+	event := daemonWatchNext(t, w)
+	status, err := observer.QuorumStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(event.Status, status) || event.Status.MonMapEpoch != 1 || event.Status.ElectionEpoch != 11 || event.Status.Leader != "a" {
+		t.Fatalf("event status = %+v, QuorumStatus = %+v", event.Status, status)
+	}
+	if event.MonMapEpoch != event.Status.MonMapEpoch || event.ElectionEpoch != event.Status.ElectionEpoch || event.Leader != event.Status.Leader ||
+		len(event.Members) != len(event.Status.MonMap.Mons) || !slices.Equal(event.Quorum, slices.Sorted(slices.Values(event.Status.QuorumNames))) {
+		t.Fatalf("deprecated fields disagree with the status: %+v", event)
+	}
+	event.Status.QuorumNames[0] = "changed"
+	event.Status.MonMap.Mons[0].PublicAddrs.Addrvec[0].Addr = "changed"
+	if again, _ := observer.QuorumStatus(t.Context()); !reflect.DeepEqual(again, status) {
+		t.Fatal("an event shares its status slices")
 	}
 }

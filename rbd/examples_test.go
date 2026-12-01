@@ -48,7 +48,7 @@ func ExampleInitPool() {
 	}
 	// Pass namespace.PoolName() and namespace.Name() to a native RBD client.
 	// Images, snapshots and trash must be removed before deleting the namespace.
-	if err := rbd.RemoveNamespace(ctx, cluster, namespace); err != nil {
+	if err := namespace.Remove(ctx); err != nil {
 		panic(err)
 	}
 }

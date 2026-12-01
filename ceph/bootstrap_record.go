@@ -3,7 +3,10 @@ package ceph
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 )
 
 // bootstrapRecord is the bootstrap record of one cluster: the first MON's
@@ -19,15 +22,16 @@ import (
 // without it. No method of the type takes another lock or calls into Container,
 // so a holder of mu never waits for Container.mu or any other lock.
 //
-// Each reader and writer keeps the guard it always had. The locked methods
-// take mu and return clones, so a caller never aliases the stored bytes. The
-// raw methods (rawConfig, rawVersion, hasConfig, isComplete) and
-// the record methods take no lock: their callers hold Container.mu or run
-// during Run, before the cluster value is shared, . cephVersion has no lock of its own; it is written once during Run
-// and only read afterwards. The guards in bootstrap_record_test.go enforce that
+// The locked readers take mu and return clones, so a caller never aliases the
+// stored bytes; applyDefaultCRUSHRule returns the bytes it stored, which the
+// caller only copies into a container. The raw methods (rawConfig,
+// rawVersion, hasConfig, isComplete) and the record methods take no lock:
+// their callers hold Container.mu or run during Run, before the cluster value
+// is shared. cephVersion has no lock of its own; it is written once during
+// Run and only read afterwards. The guards in bootstrap_record_test.go enforce that
 // the fields and the lock are used only by this type and the published lock
 // identity, that the fields have the audited production writers, that the
-// methods call only their pinned collaborators, and that the split adds no
+// methods call only their pinned collaborators, and that the type adds no
 // mutex.
 type bootstrapRecord struct {
 	mu          sync.RWMutex
@@ -71,12 +75,17 @@ func (r *bootstrapRecord) clones() (config, keyring []byte) {
 	return bytes.Clone(r.config), bytes.Clone(r.keyring)
 }
 
-// templateAndConfirmed returns a copy of the configuration and whether a
-// keyring was recorded, under the read lock.
-func (r *bootstrapRecord) templateAndConfirmed() (config []byte, confirmed bool) {
+// confirmedTemplate returns a copy of the configuration and its FSID under
+// the read lock. Without a recorded keyring or one canonical FSID there is
+// no confirmed original identity, and it never adopts another.
+func (r *bootstrapRecord) confirmedTemplate() ([]byte, string, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return bytes.Clone(r.config), len(r.keyring) != 0
+	fsid, err := cephconf.ClusterFSID(r.config)
+	if err != nil || len(r.keyring) == 0 {
+		return nil, "", errors.New("ceph original bootstrap identity is unavailable")
+	}
+	return bytes.Clone(r.config), fsid, nil
 }
 
 // template returns a copy of the configuration under the read lock.
@@ -112,7 +121,7 @@ func (r *bootstrapRecord) identity(ctx context.Context) (bootstrapIdentity, erro
 		return bootstrapIdentity{}, err
 	}
 	defer r.mu.RUnlock()
-	fsid, err := monitorConfigClusterIdentity(r.config)
+	fsid, err := cephconf.ClusterFSID(r.config)
 	return bootstrapIdentity{fsid: fsid, err: err, confirmed: len(r.keyring) != 0}, nil
 }
 
@@ -142,7 +151,7 @@ func (r *bootstrapRecord) diagnosticKeyring(ctx context.Context) ([]byte, error)
 func (r *bootstrapRecord) applyDefaultCRUSHRule(value string) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	updated, err := defaultCRUSHRuleConfig(r.config, value)
+	updated, err := cephconf.SetGlobal(r.config, "osd pool default crush rule", value)
 	if err != nil {
 		return nil, err
 	}

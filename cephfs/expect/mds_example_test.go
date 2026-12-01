@@ -14,7 +14,7 @@ import (
 // daemon is a standby again under a new GID. Evaluating the observation of a
 // takeover that is still in progress names what is missing.
 func ExampleMDSs_Evaluate() {
-	old := cephfs.MDSStatus{Name: "tc-cephfs-0", Rank: 0, GID: 4100, State: "up:active", Owned: true}
+	old := cephfs.MDSDaemonStatus{Name: "a", Rank: 0, GID: 4100, State: "up:active", Owned: true}
 	want := expect.MDSs{
 		FilesystemID: 1,
 		Ranks:        []expect.MDSRank{{Rank: 0, NotGID: old.GID}},
@@ -25,7 +25,7 @@ func ExampleMDSs_Evaluate() {
 	// The standby took rank 0; the killed daemon has not registered again.
 	later := cephfs.FilesystemStatus{
 		FilesystemName: "tc-cephfs", FilesystemID: 1, MaxMDS: 1,
-		Active: []cephfs.MDSStatus{{Name: "tc-cephfs-1", Rank: 0, GID: 4200, State: "up:active", Owned: true}},
+		Active: []cephfs.MDSDaemonStatus{{Name: "tc-cephfs-1", Rank: 0, GID: 4200, State: "up:active", Owned: true}},
 	}
 	result, err := want.Evaluate(later)
 	if err != nil {
@@ -35,7 +35,7 @@ func ExampleMDSs_Evaluate() {
 	fmt.Println(result)
 	// Output:
 	// false
-	// mds want fs=1 ranks [0] owned exact standby=1 in "tc-cephfs" fs=1 max_mds=1 active=1 standby=0 standby-replay=0: standby count: want 1, observed 0; standby mds.tc-cephfs-0 absent
+	// mds want fs=1 ranks [0] owned exact standby=1 in "tc-cephfs" fs=1 max_mds=1 active=1 standby=0 standby-replay=0: standby count: want 1, observed 0; standby mds.a absent
 }
 
 // The test owns the polling: a failed query is kept apart from the last

@@ -84,7 +84,7 @@ store records and their release order.
 
 ## Cephx key changes
 
-`ClientConfig.ReplaceKey`, `ClientConfig.UpdateCaps`, `ClientConfig.Delete`,
+`ClientConfig.ReplaceKey`, `ClientConfig.UpdateCaps`, `ClientConfig.Remove`,
 `ClientConfig.Revoke`, `OSDContainer.RotateKey` and `ManagerContainer.RotateKey`
 share one failure model: a call does not report an outcome while one of its MON
 commands may still apply, because it settles the MONs first. The sections below
@@ -112,7 +112,7 @@ stale:
 - These operations require the current descriptor:
   [ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity),
   [ClientConfig.Capabilities](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Capabilities),
-  [ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps) and [ClientConfig.Delete](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Delete).
+  [ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps) and [ClientConfig.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Remove).
   Use the returned descriptor for them.
 - `ClientConfig.ReplaceKey` with the old descriptor again returns the same new
   descriptor without another change, as long as that descriptor is still the
@@ -158,7 +158,7 @@ an error, or the old one. When settling itself fails, the outcome stays open:
 - Until then, [ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity) refuses both
   descriptors.
 
-[ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps) and [ClientConfig.Delete](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Delete) are
+[ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps) and [ClientConfig.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Remove) are
 fenced the same way, so none of these operations races a command of another
 one that may still apply. The CephFS subvolume grants of the
 [cephfs/subvolume](../../cephfs/subvolume/README.md) package settle these
@@ -191,7 +191,7 @@ While the identity is revoked:
   [ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps), [ClientConfig.ReplaceKey](#clientconfigreplacekey)
   and another `ClientConfig.Revoke` refuse the descriptor.
 - [CreateClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.CreateClient) refuses the name.
-- [ClientConfig.Delete](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Delete) makes the removal permanent, after which
+- [ClientConfig.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Remove) makes the removal permanent, after which
   `Restore` fails.
 
 The client behaves as follows on the official images:
@@ -222,7 +222,7 @@ The client behaves as follows on the official images:
 - A `Restore` of an earlier revocation does not undo a later one.
 
 The revocation belongs to the identity, not to one descriptor: copies of the
-descriptor are refused the same way, and `ClientConfig.Delete` through any
+descriptor are refused the same way, and `ClientConfig.Remove` through any
 descriptor of the revoked key makes the removal permanent.
 
 The removal and the restoration are fenced like the import of

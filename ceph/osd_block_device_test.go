@@ -159,17 +159,13 @@ func TestOSDLaunchRecipeRefusesABlockDeviceItCannotUseAndStaysUnchanged(t *testi
 		"data-volume":   func(r *osdLaunchRecipe) { r.dataVolume = "synthetic-data" },
 		"memstore":      func(r *osdLaunchRecipe) { r.memstore = true },
 	} {
-		t.Run("customize-rechecks-"+name, func(t *testing.T) {
-			// A device attached to a recipe whose storage later changes must not
-			// produce a request: Customize repeats the combination check.
+		t.Run("attach-refuses-"+name, func(t *testing.T) {
+			// newOSDLaunchRecipe sets the storage fields once, so the attach is
+			// the one check of the combination.
 			r := blockDeviceRecipe()
-			if err := r.attachBlockDevice(syntheticBlockDevice()); err != nil {
-				t.Fatal(err)
-			}
 			drift(r)
-			var req testcontainers.GenericContainerRequest
-			if err := r.Customize(&req); err == nil {
-				t.Fatal("device and incompatible storage reached one request")
+			if err := r.attachBlockDevice(syntheticBlockDevice()); err == nil || r.blockDevice.Load() != nil {
+				t.Fatal("a device was attached to a recipe with incompatible storage")
 			}
 		})
 	}

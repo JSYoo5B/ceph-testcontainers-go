@@ -49,8 +49,6 @@ type monitorTopology struct {
 	fenceNative    func(context.Context, string) error
 }
 
-// monitorTopology returns the cluster's MON and MGR membership. The caller
-// holds c.mu while it uses the topology.
 // membershipState is the MON and MGR membership that monitorTopology owns.
 // Container holds it as the field members, whose whole value only
 // monitorTopology's constructor names; Container.mu guards all of it.
@@ -63,6 +61,8 @@ type membershipState struct {
 	monitorTerminated bool
 }
 
+// monitorTopology returns the cluster's MON and MGR membership. The caller
+// holds c.mu while it uses the topology.
 func (c *Container) monitorTopology() monitorTopology {
 	return monitorTopology{
 		conn: c.conn(), first: c.Container, membershipState: &c.members, bootstrap: &c.bootstrap, monStores: &c.monStores,

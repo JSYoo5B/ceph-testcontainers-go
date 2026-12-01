@@ -463,7 +463,7 @@ that metadata, read in the same call, lists no policy attribute and the user
 is still the identity it created. A missing or replaced user is an error. The
 check never looks at the release, so a release that prints the default again
 is unaffected. `radosgw-admin` cannot delete a stored policy, so `Restore`
-stores the native default. The user is throttled as before the override, and
+stores the native default. The user is throttled as it was without the override, and
 your own `ratelimit get` then reports that default instead of `ENOENT`.
 
 - Affected: Umbrella 21.2.0.
@@ -740,14 +740,18 @@ answers it with the key's description.
 ### A secondary zone cannot pull the realm on Squid 19.2.6
 
 On a secondary zone, `radosgw-admin realm pull` is rejected by the master
-gateway with HTTP 403. The RGW debug log gives the reason
+gateway with HTTP 403, and `radosgw-admin` exits 13 (`EACCES`). The RGW debug
+log gives the reason
 `'x-amz-content-sha256' supplied, but not in CanonicalHeaders`: the release's
 `radosgw-admin` sends that header without signing it, and its RGW rejects
 such requests. No setting disables the check, so `multisite.Run` cannot start
-a secondary zone.
+a secondary zone. The fixture cannot adapt: the request is signed by the
+release's own `radosgw-admin`, and using another release's client would change
+the release under test.
 
 - Affected: Squid 19.2.6.
-- Not affected: Squid 19.2.5, the Squid release CI runs.
+- Not affected: Squid 19.2.5, the Squid release CI runs, whose RGW accepts the
+  unsigned header, and Squid 19.2.7, whose `radosgw-admin` signs it.
 - Guidance: use 19.2.5 for multisite tests on Squid.
 - Evidence: `TestMultiClusterRGWMultisite` (`internal/integration/rgw`), which
   Periodic `discovery` runs on 19.2.5, 19.2.6 and 19.2.7 with the 19.2.6

@@ -2,7 +2,8 @@
 
 These are the composition rules of the value configurations and of the entry
 points that take them: the `Run` groups (`ceph.ClusterConfig`, `ceph.ImageOptions`,
-`ceph.OSDStorage`, `ceph.NetworkConfig`, `ceph.ZoneConfig`) and the operation values
+`ceph.OSDStorage`, `ceph.NetworkConfig`, `ceph.ZoneConfig`, `ceph.ClockConfig`,
+`ceph.MonitorStorage`) and the operation values
 (`ceph.OSDOptions`, `ceph.DaemonOptions`, `ceph.ClientOptions`,
 `ceph.ClientContainerOptions`). The `ceph` doc comments link to this page as the design note of these
 values.
@@ -46,9 +47,9 @@ values.
    validated) is assembled and validated in one place before any external
    effect: before the topology lock, any registration and any container. A
    refusal changes no state and does not wait for a lock.
-6. **Ordering of checks is part of the contract:** the context, then
-   configuration validation, then the topology lock and the registration and
-   cleanup path.
+6. **Ordering of checks is part of the contract:** configuration validation,
+   which has no effects, then the context, then the effects: the topology lock
+   and the registration and cleanup path.
 7. **Ownership.** A value owns its data. Copies must not share mutable storage:
    a configuration that holds a slice or map clones it with `slices.Clone` or
    `maps.Clone`, never with `append([]T(nil), v...)`, because the latter turns a
@@ -69,13 +70,13 @@ values.
 `AddOSD(ctx, ...OSDOptions)` takes placement and image in one value type:
 `AddOSD(ctx, OSDOptions{}.WithPlacement(cfg).WithImage(img))`.
 
-- Placement reuses `OSDConfig`. `WithPlacement` takes the four fields as one
-  unit, so an explicit placement is never mixed field by field with another
+- Placement reuses `OSDConfig`. `WithPlacement` takes its five fields
+  (`Host`, `Rack`, `Zone`, `Root`, `DeviceClass`) as one unit, so an explicit placement is never mixed field by field with another
   value's placement (rule 3).
 - The image check is the same function as `DaemonOptions.WithImage`
-  (`validateDaemonImage`), so MON, MGR and OSD images are validated alike.
+  (`validateImageReference`), so MON, MGR and OSD images are validated alike.
   `DaemonOptions` is the value of `AddMonitor` and `AddManager`.
-- Hosts, racks, device class and root are validated and resolved by
+- Hosts, racks, zones, device class and root are validated and resolved by
   `resolveOSDDefaults` and `normalizeOSDConfig`.
 
 ## Run
@@ -88,7 +89,7 @@ variadic is the only place for configuration.
 - **The grouped-carrier pattern (used by every Ceph configuration group).** A
   group is a plain value type with unexported fields and chainable,
   value-returning methods (`ClusterConfig`, `ImageOptions`, `OSDStorage`,
-  `NetworkConfig`, `ZoneConfig`). The value is **not** a customizer and has no `Customize`
+  `NetworkConfig`, `ZoneConfig`, `ClockConfig`, `MonitorStorage`). The value is **not** a customizer and has no `Customize`
   method; passing it straight to `Run` does not compile. Each group has exactly
   one carrier option function, `With<Group>(value) Option` (here
   `WithImageOptions(ImageOptions)`), a `ceph.Option` that `Run` already
@@ -231,6 +232,44 @@ an OSD zone needs zones. A container's zone is not a `Run` setting:
   options that set the same field are refused; within one value a later call
   replaces the earlier one. `WithZones` clones its names.
 
+### Clock group
+
+```go
+clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
+cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
+```
+
+The group holds the clock helper image and the initial MONs to arm for
+`fault.ApplyClockOffset`. The combination rules live in `Run`: armed MONs
+need the helper image, which is never selected implicitly, and every armed
+name must be one of the initial MONs. A MON that `AddMonitor` adds later is
+armed with `DaemonOptions.WithClockInstrumentation`, a setting of that
+operation, not of `Run`.
+
+- **Rules applied.** The zero value arms nothing. A blank or invalid helper
+  image, an empty `WithMonitors()` and a MON named twice are refused as
+  explicit invalid settings. Two `WithClockConfig` options that set the same
+  field are refused; within one value a later call replaces the earlier one. A
+  value is validated as a whole before any of its fields is written.
+- **Copies (rule 7).** `WithMonitors` clones its names with `slices.Clone`, and
+  the value is cloned again when the settings are written.
+
+### MON storage group
+
+```go
+storage := ceph.MonitorStorage{}.WithVolume()
+cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithMonitorStorage(storage))
+```
+
+The group holds where every MON of the cluster, including MONs added later,
+keeps its store. The combination rule lives in `Run`: a volume store needs
+IPv4 addresses, because a replacement MON binds the address the monmap pins.
+
+- **Rules applied.** The zero value changes nothing. Two `WithMonitorStorage`
+  options that both set the volume are refused.
+- **No slice or map member**, so a struct copy is independent.
+
 ### What stays a function
 
 Docker and container execution policy (`WithHostNetwork`, `WithManagerPorts`,
@@ -248,11 +287,17 @@ point as every module, `Run(ctx, img string, opts ...testcontainers.ContainerCus
   cephfs-mirror or gateway daemons) and is required. It is never derived from
   the clusters.
 - The fixture configuration is a plain `Config` struct carried by exactly one
-  `WithConfig` option (multisite: `WithConfig` or `WithTopology`). The option's
-  `Customize` does nothing. `Run` refuses a missing carrier and a second one
-  before it queries any cluster (`multicluster.SplitConfig`). The carrier copies
-  the slices of its config.
-- The other customizers reach the daemon containers, as before.
+  `WithConfig` option. The option's `Customize` does nothing. `Run` refuses a
+  missing carrier and a second one before it queries any cluster
+  (`multicluster.SplitConfig`). The carrier copies the slices of its config.
+- `rgw/multisite` is a released exception to the one-carrier rule, kept
+  under the [compatibility policy](releasing.md#stable-versions-and-public-apis):
+  `WithConfig` carries a two-zone `Config` with generated realm and zone
+  names, and `WithTopology` carries a `TopologyConfig` of any shape with named
+  zones. Both translate their carrier into one internal input of one realm
+  builder, each with its own defaults and zone mapping. It is not a pattern
+  for new fixtures, which have one carrier.
+- The other customizers reach the daemon containers.
 
 ## Client entry points stay separate
 

@@ -29,7 +29,7 @@ and the versioning policy are in the [root README](../README.md#requirements).
    `WithClusterConfig` (MON/MGR/OSD counts, OSD layout, CRUSH root, pool
    defaults, initial pools), `WithOSDStorage`, `WithMonitorStorage`, `WithNetworkConfig`,
    `WithImageOptions`, `WithZoneConfig` (logical zones behind a routed
-   boundary), plus `WithAuth`, `WithConfigFile`, `WithHostNetwork`,
+   boundary), `WithClockConfig` (MON clock instrumentation), plus `WithAuth`, `WithConfigFile`, `WithHostNetwork`,
    `WithManagerPorts` and `WithStartupTimeout`. Contradictory options fail before anything is created.
    For small functional OSDs, select
    `OSDStorage{}.WithStartupBenchmark(OSDBenchmarkSkip)` explicitly;

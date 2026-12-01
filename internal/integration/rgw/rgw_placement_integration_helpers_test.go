@@ -272,13 +272,12 @@ func rgwPlacementWaitCreateBucket(t *testing.T, parent context.Context, client h
 
 // rgwPlacementRecoverRestart checks both sides of the restart on a real
 // gateway. The peer changes and restores a live field the placement pinned.
-func rgwPlacementRecoverRestart(t *testing.T, ctx context.Context, target *placement.Placement, gateway, peer *rgw.Gateway) {
+func rgwPlacementRecoverRestart(t *testing.T, ctx context.Context, cluster *ceph.Container, target *placement.Placement, gateway, peer *rgw.Gateway) {
 	t.Helper()
 	applyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	interrupted := &interruptedPlacementRestart{Container: gateway.Container, cancel: cancel}
-	gateway.Container = interrupted
-	defer func() { gateway.Container = interrupted.Container }()
+	defer harness.SwapGatewayContainer(cluster, gateway, interrupted)()
 	err := target.Apply(applyCtx, gateway)
 	if err == nil || !errors.Is(applyCtx.Err(), context.Canceled) || interrupted.startAttempts != 1 || interrupted.starts != 0 {
 		t.Fatalf("first restart: err=%v, caller=%v, attempts=%d starts=%d", err, applyCtx.Err(), interrupted.startAttempts, interrupted.starts)
@@ -360,11 +359,11 @@ func testRGWPlacementStorageClasses(t *testing.T, options ...testcontainers.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	rgwPlacementRecoverRestart(t, ctx, target, gateway, peer)
+	rgwPlacementRecoverRestart(t, ctx, cluster, target, gateway, peer)
 	cycle := &cycleBeforeStopReply{Container: gateway.Container}
-	gateway.Container = cycle
+	restore := harness.SwapGatewayContainer(cluster, gateway, cycle)
 	err = target.Apply(ctx, gateway)
-	gateway.Container = cycle.Container
+	restore()
 	stateAfterStop, inspectErr := gateway.State(ctx)
 	if err == nil || inspectErr != nil || cycle.externalStart == "" || stateAfterStop == nil || stateAfterStop.Running || stateAfterStop.StartedAt != cycle.externalStart {
 		t.Fatalf("expected the externally stopped generation to remain stopped: state=%v, inspect=%v, Apply=%v", stateAfterStop, inspectErr, err)

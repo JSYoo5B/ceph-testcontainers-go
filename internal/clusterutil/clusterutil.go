@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -190,21 +189,10 @@ func OperationError(ctx context.Context, operation string, native error) error {
 // output; package ceph sets it.
 var Quiet = func(visible, native error) error { return visible }
 
-// KeyringKey returns the key of entity in a Ceph keyring, or "".
+// KeyringKey returns the first key of entity in a Ceph keyring, or "".
 func KeyringKey(keyring []byte, entity string) string {
-	active := false
-	for _, line := range strings.Split(string(keyring), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			active = line == "["+entity+"]"
-			continue
-		}
-		if active {
-			key, value, ok := strings.Cut(line, "=")
-			if ok && strings.TrimSpace(key) == "key" {
-				return strings.TrimSpace(value)
-			}
-		}
+	if keys := KeyringKeys(keyring, entity); len(keys) > 0 {
+		return keys[0].Value
 	}
 	return ""
 }

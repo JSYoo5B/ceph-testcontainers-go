@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -140,29 +140,17 @@ func CommandArgs(scope NativeScope, args ...string) []string {
 	return append(argv, args...)
 }
 
-// SupervisedCommand runs radosgw-admin in the exact native scope and returns
-// a NativeCommandUnstoppedError when the process may still run after dispatch.
-func (c *Core) SupervisedCommand(ctx context.Context, scope NativeScope, args ...string) ([]byte, error) {
-	return c.supervised(ctx, c.Container(), CommandArgs(scope, args...))
-}
-
 // Command runs radosgw-admin in the gateway container in the exact native
-// scope. A failure is redacted. It is called with the owning cluster's mutex
-// held.
+// scope, as AdminCommand does: supervised, with a redacted failure. It is
+// called with the owning cluster's mutex held.
 func (c *Core) Command(ctx context.Context, scope NativeScope, args ...string) ([]byte, error) {
 	return c.CommandIn(ctx, c.Container(), scope, args...)
 }
 
-// CommandIn executes the exact-scope command through an admitted admin container.
+// CommandIn runs the exact-scope command as Command does, in target, an
+// admitted admin container.
 func (c *Core) CommandIn(ctx context.Context, target testcontainers.Container, scope NativeScope, args ...string) ([]byte, error) {
-	data, err := servicehook.Command(ctx, target, CommandArgs(scope, args...)...)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("RGW admin command: %w", ctx.Err())
-		}
-		return nil, clusterutil.Quiet(errors.New("RGW admin command failed; native output is redacted"), err)
-	}
-	return data, nil
+	return c.supervised(ctx, target, CommandArgs(scope, args...))
 }
 
 // DecodeObject decodes one native JSON object with numbers preserved and
@@ -178,4 +166,49 @@ func DecodeObject(data []byte) (map[string]any, error) {
 		return nil, errors.New("RGW native JSON object contains trailing output")
 	}
 	return native, nil
+}
+
+// BucketIdentity is the identity of a bucket as a native `bucket stats`
+// document reports it. A member that the document lacks is "" here and
+// false in Has.
+type BucketIdentity struct {
+	Bucket, Tenant, ID, Marker, Owner, Zonegroup string
+	present                                      map[string]bool
+}
+
+// Has reports whether the document held the member named member (bucket,
+// tenant, id, marker, owner or zonegroup).
+func (b BucketIdentity) Has(member string) bool { return b.present[member] }
+
+// DecodeBucketIdentity reads the identity of a `bucket stats` document by
+// exact member name: a document that repeats a member at any depth, spells
+// an identity member in another case, holds null or another type for it, or
+// has no non-empty instance id is refused. It is the one decoder of that
+// document, so every check that refuses a recreated bucket reads the same
+// identity.
+func DecodeBucketIdentity(data []byte) (BucketIdentity, error) {
+	var stats struct {
+		Bucket    *string `json:"bucket"`
+		Tenant    *string `json:"tenant"`
+		ID        *string `json:"id"`
+		Marker    *string `json:"marker"`
+		Owner     *string `json:"owner"`
+		Zonegroup *string `json:"zonegroup"`
+	}
+	if strictjson.Decode(data, &stats, strictjson.Options{RejectNull: true}) != nil || stats.ID == nil || *stats.ID == "" {
+		return BucketIdentity{}, errors.New("decode RGW bucket identity")
+	}
+	identity := BucketIdentity{present: map[string]bool{}}
+	for name, member := range map[string]struct {
+		value  *string
+		target *string
+	}{
+		"bucket": {stats.Bucket, &identity.Bucket}, "tenant": {stats.Tenant, &identity.Tenant}, "id": {stats.ID, &identity.ID},
+		"marker": {stats.Marker, &identity.Marker}, "owner": {stats.Owner, &identity.Owner}, "zonegroup": {stats.Zonegroup, &identity.Zonegroup},
+	} {
+		if member.value != nil {
+			*member.target, identity.present[name] = *member.value, true
+		}
+	}
+	return identity, nil
 }

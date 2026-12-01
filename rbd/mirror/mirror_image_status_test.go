@@ -15,7 +15,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdobservation"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -36,6 +36,9 @@ type rbdImageStatusFixture struct {
 }
 
 func (c *rbdImageStatusFixture) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, c.Exec)
+	}
 	if err := ctx.Err(); err != nil {
 		return 0, nil, err
 	}
@@ -109,7 +112,10 @@ func (d *rbdImageStatusDaemon) State(context.Context) (*container.State, error) 
 	return &container.State{Running: d.running, Status: container.StateRunning, Pid: 42, StartedAt: "2026-10-07T09:00:00Z"}, nil
 }
 
-func (d *rbdImageStatusDaemon) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (d *rbdImageStatusDaemon) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, d.Exec)
+	}
 	return 0, rbdImageStatusStream(d.status), d.statusErr
 }
 
@@ -336,7 +342,7 @@ func TestRBDMirrorImageStatusWaitPinsIdentitiesAndPreservesCancellation(t *testi
 	finished := make(chan error, 1)
 	go func() { _, err := link.WaitReplayReady(waiting, "volume"); finished <- err }()
 	<-started
-	if err := multicluster.LockObservation(waiting, &link.mu); err != nil {
+	if err := clusterutil.LockMutex(waiting, &link.mu); err != nil {
 		t.Fatal("wait held mutation lock across polling sleep")
 	}
 	link.mu.Unlock()

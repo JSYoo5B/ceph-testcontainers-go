@@ -37,8 +37,10 @@ type hooks interface {
 	ClassifyExec(ctx context.Context, err error) error
 	ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]byte, error)
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
+	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
 	ClientRevoked(client *ceph.ClientConfig) bool
+	ClonePool(config ceph.PoolConfig) ceph.PoolConfig
 	Closed(c *ceph.Container) bool
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
 	Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error)
@@ -67,7 +69,6 @@ type hooks interface {
 	Service(c *ceph.Container, name string) testcontainers.Container
 	ServiceBootstrap(kind string, fallback bool, build func() (Bootstrap, error)) ceph.Option
 	ServiceImage(c *ceph.Container, role string) string
-	SetClientRevoked(client *ceph.ClientConfig, revoked bool)
 	SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientConfig) error
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupTimeout(c *ceph.Container) time.Duration
@@ -75,7 +76,7 @@ type hooks interface {
 }
 
 func get() hooks {
-	h, ok := hookreg.Value.(hooks)
+	h, ok := hookreg.Service.(hooks)
 	if !ok {
 		panic("servicehook: package ceph did not register its hooks")
 	}
@@ -110,11 +111,19 @@ func ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool {
 	return get().ClientConfirmed(client, c)
 }
 
+// ClientDeleted records that a service deleted the client identity. The
+// caller holds the cluster mutex.
+func ClientDeleted(client *ceph.ClientConfig) { get().ClientDeleted(client) }
+
 // ClientKeyring returns the keyring retrieved when the client was created.
 func ClientKeyring(client *ceph.ClientConfig) []byte { return get().ClientKeyring(client) }
 
 // ClientRevoked reports a client identity known to be deleted.
 func ClientRevoked(client *ceph.ClientConfig) bool { return get().ClientRevoked(client) }
+
+// ClonePool returns a copy of config that shares no storage with it, so a
+// service never aliases a pool configuration that ceph clones.
+func ClonePool(config ceph.PoolConfig) ceph.PoolConfig { return get().ClonePool(config) }
 
 // Closed reports a terminated cluster.
 func Closed(c *ceph.Container) bool { return get().Closed(c) }
@@ -228,7 +237,8 @@ func ResolvePool(c *ceph.Container, config ceph.PoolConfig) ceph.PoolConfig {
 // standard output (0 for all) as supervised.RunRoleCommand does, and tracks
 // it until it is known to have ended: when ctx ends first the command is
 // stopped before RunOwnedRoleCommand returns, and a stop that cannot be confirmed
-// returns a *ceph.NativeCommandUnstoppedError.
+// returns a *ceph.NativeCommandUnstoppedError. A nil c runs it in a container
+// that no cluster owns: only the error's Stop retries an unconfirmed stop.
 func RunOwnedRoleCommand(ctx context.Context, c *ceph.Container, target testcontainers.Container, label string, limit, stdoutLimit int, argv ...string) (supervised.Report, error) {
 	return get().RunOwnedRoleCommand(ctx, c, target, label, limit, stdoutLimit, argv...)
 }
@@ -242,12 +252,6 @@ func Service(c *ceph.Container, name string) testcontainers.Container { return g
 
 // ServiceImage returns the image selected for an image role: rgw or cephfs.
 func ServiceImage(c *ceph.Container, role string) string { return get().ServiceImage(c, role) }
-
-// SetClientRevoked records whether a service deleted the client identity.
-// The caller holds the cluster mutex.
-func SetClientRevoked(client *ceph.ClientConfig, revoked bool) {
-	get().SetClientRevoked(client, revoked)
-}
 
 // SettleClient makes sure that no earlier auth command of the module for the
 // client's identity can still change it, and refuses a descriptor whose key

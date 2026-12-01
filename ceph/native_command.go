@@ -189,8 +189,9 @@ func (r NativeCommandResult) Complete() bool {
 }
 
 // NativeCommandUnstoppedError reports a native command that RunNativeCommand,
-// a daemon AdminSocket, or rgw.Gateway.Admin, could not confirm as stopped after its call ended
-// early: it may still run in its container. Stop retries the confirmation;
+// a daemon AdminSocket, or a supervised command of a service or cross-cluster
+// fixture, such as rgw.Gateway.Admin, could not confirm as stopped after its
+// call ended early: it may still run in its container. Stop retries the confirmation;
 // Terminate also tries it.
 type NativeCommandUnstoppedError struct {
 	invocation *nativeInvocation
@@ -222,7 +223,9 @@ func (e *NativeCommandUnstoppedError) Stop(ctx context.Context) error {
 	if err := inv.stop(ctx); err != nil {
 		return err
 	}
-	inv.owner.native.calls.forget(inv)
+	if inv.owner != nil {
+		inv.owner.native.calls.forget(inv)
+	}
 	return nil
 }
 
@@ -246,6 +249,21 @@ type nativeInvocation struct {
 	// mu serializes stop.
 	mu      sync.Mutex
 	stopped bool
+}
+
+// newNativeInvocation is the invocation of one command in target, stopped by
+// supervised.Cancel. targetID is the container instance the command
+// addresses, which a fence names, or empty when no fence can name it.
+func newNativeInvocation(owner *Container, target testcontainers.Container, targetID, label string, cancel context.CancelCauseFunc) *nativeInvocation {
+	return &nativeInvocation{owner: owner, target: target, targetID: targetID, label: label,
+		cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
+}
+
+// finishInvocation records how the registered inv ended, with marker set when
+// its stop is unconfirmed, and releases what waits for its return.
+func (c *Container) finishInvocation(inv *nativeInvocation, marker string, unconfirmed bool) {
+	c.native.calls.finish(inv, marker, unconfirmed)
+	close(inv.done)
 }
 
 // stop returns once the command can no longer run. The canceler confirms
@@ -442,7 +460,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	inv := &nativeInvocation{owner: c, target: target, targetID: target.GetContainerID(), label: label, cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
+	inv := newNativeInvocation(c, target, target.GetContainerID(), label, cancel)
 	var claim func() bool
 	if command.Input != nil {
 		claim = func() bool { return command.Input.claimed.CompareAndSwap(false, true) }
@@ -451,7 +469,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 	case nativeRefusedClosed:
 		return NativeCommandResult{}, fmt.Errorf("%s: %w", label, errClusterTerminated)
 	case nativeRefusedFenced:
-		return NativeCommandResult{}, invalidRequest("%s target is fenced for OSD removal", label)
+		return NativeCommandResult{}, invalidRequest("%s target is fenced for its removal or replacement", label)
 	case nativeRefusedClaim:
 		return NativeCommandResult{}, invalidRequest("%s input serves another command", label)
 	}
@@ -476,8 +494,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 		}
 	}
 	var exit *supervised.ExitError
-	c.native.calls.finish(inv, unstopped, unstopped != "")
-	close(inv.done)
+	c.finishInvocation(inv, unstopped, unstopped != "")
 	if cause := context.Cause(runCtx); err != nil && ctx.Err() == nil &&
 		(errors.Is(cause, errNativeTerminated) || errors.Is(cause, errNativeTargetRemoved)) {
 		err = fmt.Errorf("%s: %w: %w", label, cause, err)
@@ -609,13 +626,14 @@ func (n *nativeCommands) stopAll(ctx context.Context) []error {
 	return n.waitStopped(ctx, n.cancelAll())
 }
 
-// fence closes admission and drains exactly one Docker instance.
-// It never closes native admission: unrelated targets and later distinct instances
-// remain usable. An unconfirmed stop stays tracked and the fence remains for
-// retry. The caller serializes the removal under the cluster topology lock.
+// fence closes admission and drains exactly one Docker instance before an OSD,
+// MON or MGR removal or a MON replacement. It never closes native admission:
+// unrelated targets and later distinct instances remain usable. An
+// unconfirmed stop stays tracked and the fence remains for retry. The caller
+// serializes the step under the cluster topology lock.
 func (n *nativeCommands) fence(ctx context.Context, id string) error {
 	if id == "" {
-		return invalidRequest("OSD removal needs an identified container")
+		return invalidRequest("fencing native commands needs an identified container")
 	}
 	if err := ctx.Err(); err != nil {
 		return err

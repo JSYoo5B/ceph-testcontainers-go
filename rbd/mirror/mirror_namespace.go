@@ -5,16 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 	"slices"
 	"strings"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
-	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -56,7 +58,7 @@ func (m *Container) PolicyStatus(ctx context.Context) (Policies, error) {
 	if m == nil {
 		return status, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable"))
 	}
-	if err := multicluster.LockObservation(ctx, &m.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return Policies{}, err
 	}
 	defer m.mu.Unlock()
@@ -524,7 +526,7 @@ func readLegacyRBDMirrorUUID(ctx context.Context, client testcontainers.Containe
 
 func decodeLegacyRBDMirrorUUID(data []byte) (string, error) {
 	value := string(data)
-	if parsed, err := uuid.Parse(value); err != nil || parsed.String() != value {
+	if !naming.ValidUUID(value, naming.CanonicalOrNilUUID) {
 		return "", errors.New("decode Ceph 19 RBD mirror UUID: not a canonical UUID")
 	}
 	return value, nil

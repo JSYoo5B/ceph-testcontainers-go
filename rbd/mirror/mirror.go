@@ -7,12 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/google/uuid"
@@ -55,7 +60,8 @@ func WithConfig(config Config) Option { return Option{config: config} }
 // SourceSite and DestinationSite default to "source" and "destination".
 //
 // Pool is the same pool name on both clusters, replicated and initialized for
-// RBD on both, without namespace or option syntax. Site names must differ, must
+// RBD on both, without namespace or option syntax: it must not start with -
+// or contain /, a space, a tab, CR or LF. Site names must differ, must
 // not start with -, and are cluster-wide: every fixture that touches a cluster
 // uses the same name for it. Namespace names use letters, digits, _, . and -
 // and must not start with . or -. A negative DaemonCount, and NoInitialDaemons
@@ -386,7 +392,7 @@ func (m *Container) Daemons() []*Daemon {
 // name is 1 to 63 ASCII letters, digits, _ or -, not starting with -, and
 // unique within the fixture. Startup waits up to one minute for the daemon's
 // admin socket. After NoInitialDaemons, the first AddDaemon that returns a
-// non-nil daemon becomes the embedded compatibility handle.
+// non-nil daemon becomes the embedded initial-daemon handle.
 //
 //purpose:construction,condition
 func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcontainers.ContainerCustomizer) (*Daemon, error) {
@@ -396,7 +402,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	if err := validateRBDMirrorDaemonName(name); err != nil {
 		return nil, err
 	}
-	if err := multicluster.LockObservation(ctx, &m.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return nil, err
 	}
 	defer m.mu.Unlock()
@@ -436,7 +442,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	var daemon *Daemon
 	if ctr != nil {
 		daemon = &Daemon{Container: ctr, DaemonName: name, ClientName: clientName, owner: m, receiverHandle: ctr, receiverContainerID: ctr.GetContainerID(), receiverClientName: clientName, receiverDaemonName: name, receiverStartupConfirmed: err == nil}
-		m.owned.AddContainer(daemon)
+		m.owned.AddOwned(daemon, m.pair.config.Destination, ctr)
 		if m.roster.add(daemon) {
 			m.Container = daemon
 		}
@@ -495,8 +501,8 @@ func (r *rbdDaemonRoster) remove(d *Daemon) bool {
 // Remove terminates this daemon and removes it from its fixture's membership.
 // Removing the last process deliberately pauses replication while retaining
 // peer and image state; AddDaemon can resume it. Failed cleanup retains
-// membership for a retry. The legacy embedded handle is cleared when the
-// initial daemon is removed.
+// membership for a retry. The embedded initial-daemon handle is cleared when
+// the initial daemon is removed.
 //
 //purpose:condition,lifetime
 func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOption) error {
@@ -504,7 +510,7 @@ func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOpt
 		return servicehook.Invalid(errors.New("RBD mirror daemon is not owned by a fixture"))
 	}
 	m := d.owner
-	if err := multicluster.LockObservation(ctx, &m.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
@@ -523,14 +529,11 @@ func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOpt
 	return nil
 }
 
+// validateRBDMirrorDaemonName is the daemon name rule of AddDaemon: 1 to 63
+// ASCII letters, digits, underscores or hyphens, not starting with a hyphen.
 func validateRBDMirrorDaemonName(name string) error {
-	if name == "" || len(name) > 63 || name[0] == '-' {
+	if !naming.ValidMirrorDaemonName(name, naming.RBDMirrorDaemons) {
 		return servicehook.Invalid(errors.New("RBD mirror daemon name must contain 1 to 63 ASCII letters, digits, underscores or hyphens, without a leading hyphen"))
-	}
-	for _, char := range name {
-		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '_' && char != '-' {
-			return servicehook.Invalid(errors.New("RBD mirror daemon name must contain only ASCII letters, digits, underscores or hyphens"))
-		}
 	}
 	return nil
 }
@@ -555,7 +558,7 @@ func (m *Container) Rebootstrap(ctx context.Context) (returnErr error) {
 	if m == nil {
 		return errors.New("RBD mirror setup clients are unavailable")
 	}
-	if err := multicluster.LockObservation(ctx, &m.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
@@ -656,18 +659,20 @@ func decodeRBDBootstrapIdentity(token []byte) (rbdBootstrapIdentity, error) {
 	return rbdBootstrapIdentity{FSID: identity.FSID, ClientName: "client." + identity.ClientID}, nil
 }
 
-func matchingRBDMirrorPeer(info []byte, site, fsid, mirrorUUID string) (rbdMirrorPeer, error) {
-	var pool struct {
-		Peers []rbdMirrorPeer `json:"peers"`
-	}
+// matchingRBDMirrorPeer finds the one peer of the source identity among the
+// peers that rbdNativeRead.policy returned from a strict pool info read.
+func matchingRBDMirrorPeer(peers json.RawMessage, site, fsid, mirrorUUID string) (rbdMirrorPeer, error) {
 	if site == "" || fsid == "" || mirrorUUID == "" {
 		return rbdMirrorPeer{}, errors.New("source site, FSID and mirror UUID are required")
 	}
-	if err := json.Unmarshal(info, &pool); err != nil {
-		return rbdMirrorPeer{}, fmt.Errorf("decode RBD pool info: %w", err)
+	var decoded []rbdMirrorPeer
+	if len(peers) != 0 {
+		if err := json.Unmarshal(peers, &decoded); err != nil {
+			return rbdMirrorPeer{}, fmt.Errorf("decode RBD pool info peers: %w", err)
+		}
 	}
 	var match rbdMirrorPeer
-	for _, peer := range pool.Peers {
+	for _, peer := range decoded {
 		if peer.SiteName != site && peer.SiteName != fsid {
 			continue
 		}
@@ -693,6 +698,15 @@ func matchingRBDMirrorPeer(info []byte, site, fsid, mirrorUUID string) (rbdMirro
 // SourceRBD executes the RBD CLI in this link's source setup client. Arguments
 // are passed without shell interpolation; use --format json for state queries.
 //
+// The command runs under the process supervisor that RunNativeCommand uses.
+// The supervisor stops it shortly before ctx's deadline, and keeps at most
+// 16 MiB of its standard output; a command that it stopped or that wrote more
+// returns an error that wraps ceph.ErrNativeCommandIncomplete. A nonzero exit
+// is a *ceph.NativeFailure. A call whose ctx ends stops the command before it
+// returns, and a stop that cannot be confirmed returns a
+// *ceph.NativeCommandUnstoppedError, whose Stop retries it, as does Terminate
+// of the source cluster.
+//
 //purpose:native
 func (m *Container) SourceRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if m == nil {
@@ -703,6 +717,8 @@ func (m *Container) SourceRBD(ctx context.Context, args ...string) ([]byte, erro
 
 // DestinationRBD executes the RBD CLI in the destination setup client. It can
 // promote/demote images, request resync, and inspect or remove explicit peers.
+// It has the stop and limit contract of SourceRBD; Terminate of the
+// destination cluster retries an unconfirmed stop.
 //
 //purpose:native
 func (m *Container) DestinationRBD(ctx context.Context, args ...string) ([]byte, error) {
@@ -770,23 +786,17 @@ func (p *rbdMirrorPair) sourceIdentity(ctx context.Context, bootstrap rbdBootstr
 	if bootstrap.FSID != fsid {
 		return "", "", errors.New("source RBD bootstrap token has a conflicting cluster identity")
 	}
-	sourceInfo, err := p.sourceRBD(ctx, "mirror", "pool", "info", p.config.Pool, "--format", "json")
+	// The policy reader refuses a malformed or duplicate-key document and a
+	// non-canonical mirror UUID, and reads the UUID that an rbd without
+	// remote namespaces, as in Ceph 19, does not print.
+	policy, _, err := rbdSetupRead.policy(ctx, p.sourceClient, p.config.Pool, "", p.legacyClient(p.sourceClient))
 	if err != nil {
 		return "", "", fmt.Errorf("read source RBD mirror identity: %w", err)
 	}
-	var sourcePool struct {
-		MirrorUUID string `json:"mirror_uuid"`
+	if policy.MirrorUUID == "" {
+		return "", "", errors.New("read source RBD mirror identity: the source pool has no mirror UUID")
 	}
-	err = json.Unmarshal(sourceInfo, &sourcePool)
-	// An rbd without remote namespaces, as in Ceph 19, does not print the
-	// UUID, whatever release the cluster runs.
-	if err == nil && sourcePool.MirrorUUID == "" && p.legacyClient(p.sourceClient) {
-		sourcePool.MirrorUUID, err = readLegacyRBDMirrorUUID(ctx, p.sourceClient, p.config.Pool, "")
-	}
-	if err != nil || sourcePool.MirrorUUID == "" {
-		return "", "", fmt.Errorf("read source RBD mirror identity: invalid pool info (decode error: %v)", err)
-	}
-	return fsid, sourcePool.MirrorUUID, nil
+	return fsid, policy.MirrorUUID, nil
 }
 
 // reconcileImportedPeer completes the imported peer. Bootstrap import reuses
@@ -795,11 +805,11 @@ func (p *rbdMirrorPair) sourceIdentity(ctx context.Context, bootstrap rbdBootstr
 // have registered this site as tx-only, so the peer is matched by both its
 // site identity and the source mirror UUID and only this link is updated.
 func (p *rbdMirrorPair) reconcileImportedPeer(ctx context.Context, bootstrap rbdBootstrapIdentity, fsid, sourceMirrorUUID string) error {
-	destinationInfo, err := p.destinationRBD(ctx, "mirror", "pool", "info", p.config.Pool, "--format", "json")
+	_, peers, err := rbdSetupRead.policy(ctx, p.destinationClient, p.config.Pool, "", p.legacyClient(p.destinationClient))
 	if err != nil {
 		return fmt.Errorf("read destination RBD mirror peer: %w", err)
 	}
-	peer, err := matchingRBDMirrorPeer(destinationInfo, p.config.SourceSite, fsid, sourceMirrorUUID)
+	peer, err := matchingRBDMirrorPeer(peers, p.config.SourceSite, fsid, sourceMirrorUUID)
 	if err != nil {
 		return fmt.Errorf("identify imported RBD mirror peer: %w", err)
 	}
@@ -824,7 +834,7 @@ func (p *rbdMirrorPair) reconcileImportedPeer(ctx context.Context, bootstrap rbd
 
 // EnableImage enables the configured snapshot or journal mode on an existing
 // source image in this link's Pool and SourceNamespace. imageName is a name, without pool, namespace
-// or snapshot syntax. A matching enabled image is left unchanged; a different
+// or snapshot syntax, under the rule of ImageStatus. A matching enabled image is left unchanged; a different
 // enabled mode is rejected before any mutation. A successful enable is
 // confirmed on the same native image ID in the configured mode.
 //
@@ -838,14 +848,14 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 	if m == nil {
 		return servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable"))
 	}
-	if err := multicluster.LockObservation(ctx, &m.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.sourceClient == nil {
 		return servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable or terminated"))
 	}
-	if imageName == "" || strings.TrimSpace(imageName) != imageName || strings.HasPrefix(imageName, "-") || strings.ContainsAny(imageName, "/@\x00\t\r\n") {
+	if !resourcename.Valid(imageName, resourcename.Name) {
 		return servicehook.Invalid(errors.New("RBD image must be a name without pool, namespace, snapshot or option syntax"))
 	}
 	if m.pair.config.Scope == ScopePool {
@@ -947,7 +957,7 @@ func normalizeRBDMirrorConfig(config Config) (Config, error) {
 	if config.Pool == "" {
 		return config, errors.New("RBD pool is required")
 	}
-	if strings.HasPrefix(config.Pool, "-") || strings.ContainsAny(config.Pool, "/ \t\r\n") {
+	if !naming.ValidPoolReference(config.Pool, rbdMirrorPoolRule) {
 		return config, errors.New("RBD pool must be a pool name without namespace or option syntax")
 	}
 	if strings.HasPrefix(config.SourceSite, "-") || strings.HasPrefix(config.DestinationSite, "-") {
@@ -958,6 +968,10 @@ func normalizeRBDMirrorConfig(config Config) (Config, error) {
 	}
 	return config, nil
 }
+
+// rbdMirrorPoolRule is the pool name rule of Config.Pool: a name that the
+// rbd CLI takes as one pool argument.
+var rbdMirrorPoolRule = naming.PoolReferenceRule{CLIArgument: true}
 
 func normalizeRBDMirrorMode(mode Mode) (Mode, error) {
 	if mode == "" {

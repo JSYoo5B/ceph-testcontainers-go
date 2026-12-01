@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
@@ -45,7 +47,10 @@ type receiverTestClient struct {
 	imageCalls int
 }
 
-func (c *receiverTestClient) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (c *receiverTestClient) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, c.Exec)
+	}
 	c.calls = append(c.calls, slices.Clone(args))
 	if c.hook != nil {
 		c.hook(ctx, args)
@@ -136,7 +141,10 @@ func (d *receiverTestDaemon) State(ctx context.Context) (*container.State, error
 	state := d.state
 	return &state, nil
 }
-func (d *receiverTestDaemon) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (d *receiverTestDaemon) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, d.Exec)
+	}
 	d.statusCalls++
 	if d.hook != nil {
 		d.hook(ctx, d.statusCalls)
@@ -702,14 +710,24 @@ func TestRBDReceiverSecretSafeCanonicalCausesAndLateCancellation(t *testing.T) {
 }
 
 func TestRBDReceiverBootstrapParserAndFSIDValidation(t *testing.T) {
-	for _, value := range []string{receiverSourceFSID, "'" + receiverSourceFSID + "'", `"` + receiverSourceFSID + `"`} {
-		if actual, err := rbdReceiverBootstrapFSID([]byte("[global]\nfsid = " + value + "\n")); err != nil || actual != receiverSourceFSID {
-			t.Fatalf("valid original FSID rejected: %q %v", actual, err)
+	const host = "[global]\nmon_host = v2:127.0.0.1:3300\n"
+	for _, value := range []string{receiverSourceFSID, "'" + receiverSourceFSID + "'", `"` + receiverSourceFSID + `"`, receiverSourceFSID + " ; note", receiverSourceFSID + " # note"} {
+		if actual, err := rbdReceiverBootstrapFSID([]byte(host + "fsid = " + value + "\n")); err != nil || actual != receiverSourceFSID {
+			t.Fatalf("valid original FSID %q rejected: %q %v", value, actual, err)
 		}
 	}
-	for _, config := range []string{"", "[global]\nmon_host=old\n", "[client]\nfsid=" + receiverSourceFSID, "[global]\nfsid=" + receiverSourceFSID + "\nfsid=" + receiverSourceFSID, "[global]\nfsid=" + receiverSourceFSID + "\n[client]\nfsid=" + receiverSourceFSID, "!include /other\n[global]\nfsid=" + receiverSourceFSID, "[global]\nfsid=" + strings.ToUpper(receiverSourceFSID), "[global]\nfsid=00000000-0000-0000-0000-000000000000"} {
+	for _, config := range []string{"", "[global]\nmon_host=old\n", "[global]\nfsid=" + receiverSourceFSID, host + "[client]\nfsid=" + receiverSourceFSID, host + "fsid=" + receiverSourceFSID + "\nfsid=" + receiverSourceFSID, host + "fsid=" + receiverSourceFSID + "\n[client]\nfsid=" + receiverSourceFSID, "!include /other\n" + host + "fsid=" + receiverSourceFSID, host + "fsid=" + strings.ToUpper(receiverSourceFSID), host + "fsid=00000000-0000-0000-0000-000000000000"} {
 		if _, err := rbdReceiverBootstrapFSID([]byte(config)); err == nil {
-			t.Fatal("ambiguous original FSID accepted")
+			t.Fatalf("ambiguous original FSID accepted: %q", config)
+		}
+	}
+	// The receiver and package ceph read the same bootstrap configuration
+	// and must give one verdict on it.
+	for _, config := range []string{host + "fsid = " + receiverSourceFSID + " ; note\n", host + "fsid = " + receiverSourceFSID + "\n", host + "fsid = 'unbalanced\n", host + "fsid = " + receiverSourceFSID + "\\\n"} {
+		receiver, receiverErr := rbdReceiverBootstrapFSID([]byte(config))
+		cluster, clusterErr := cephconf.ClusterFSID([]byte(config))
+		if receiver != cluster || (receiverErr == nil) != (clusterErr == nil) {
+			t.Fatalf("%q: receiver %q, %v; cluster %q, %v", config, receiver, receiverErr, cluster, clusterErr)
 		}
 	}
 	h := newReceiverHarness(t, "", "", 1)

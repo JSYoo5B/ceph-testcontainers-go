@@ -22,21 +22,36 @@ type clientRevocationState struct {
 	// original is the auth entry that Restore puts back.
 	original clientRecord
 	// restored means that the identity holds original again, and deleted that
-	// ClientConfig.Delete removed it for good.
+	// ClientConfig.Remove removed it for good.
 	restored, deleted bool
 }
 
-// Name returns the revoked entity, for example client.reader.
+// Name returns the revoked entity, for example client.reader. A nil or zero
+// handle, such as the one a refused Revoke returns, has no entity and returns
+// "".
 //
 //purpose:observation
-func (r *ClientRevocationHandle) Name() string { return r.state.client.name }
+func (r *ClientRevocationHandle) Name() string {
+	if r == nil {
+		return ""
+	}
+	return r.state.name()
+}
+
+// name is the revoked entity, "" without a state or client.
+func (s *clientRevocationState) name() string {
+	if s == nil || s.client == nil {
+		return ""
+	}
+	return s.client.name
+}
 
 // String deliberately excludes credentials.
 func (r ClientRevocationHandle) String() string {
-	if r.state == nil {
-		return "temporary revocation of a Cephx client"
+	if name := r.state.name(); name != "" {
+		return "temporary revocation of Cephx client " + name
 	}
-	return "temporary revocation of Cephx client " + r.state.client.name
+	return "temporary revocation of a Cephx client"
 }
 
 // GoString excludes credentials from formatted Go representations as well.
@@ -45,7 +60,7 @@ func (r ClientRevocationHandle) GoString() string { return r.String() }
 // Restore puts back the identity's original key and capabilities and makes
 // its descriptor usable again. It succeeds again once restored, as long as
 // the identity still holds them. It refuses an identity that was created
-// again with another key or other capabilities, and one that ClientConfig.Delete
+// again with another key or other capabilities, and one that ClientConfig.Remove
 // removed for good. The restoration is fenced like the removal: when its
 // outcome stays uncertain, the next Restore settles first.
 //

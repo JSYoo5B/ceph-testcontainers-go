@@ -17,19 +17,16 @@ func (r *osdLaunchRecipe) seal() { r.started.CompareAndSwap(false, true) }
 // caller-verified device into that recipe and publishes the claim of the device
 // under the caller's lease token, and hands the launch back for startOSD. It is
 // the only caller of osdLaunchRecipe.attachBlockDevice and of
-// osdDeviceClaims.claim. It is internal: no option and no exported name reach
-// it, and its one production caller is addBlockDeviceOSD (osd_device_launch.go,
-// osdDeviceWiringCallers), which only internal/faulthook reaches. The default
-// OSD launch, AddOSD and the initial OSDs do not reach it, so their behavior is
-// unchanged.
+// osdDeviceClaims.claim. Its one production caller is addBlockDeviceOSD
+// (osd_device_launch.go, osdDeviceWiringCallers), which the public
+// fault/blockio.Container.AttachOSD reaches through internal/faulthook. The
+// default OSD launch, AddOSD and the initial OSDs do not reach it.
 //
-// Lock. The caller holds Container.mu, taken with lockTopology
-// (ceph/topology.go:380, ceph/context_lock.go:11), and keeps it through
-// startOSD, exactly as AddOSD does between ceph/ceph.go:548 (acquire,
-// released by the defer at :551), registerOSD (:560) and startOSD (:564);
-// startOSD itself runs without the lock (:668-669). This function takes no
-// lock, starts no goroutine and adds no mutex, so the order is the existing one:
-// Container.mu, then the leaf locks that registerOSD's collaborators take.
+// Lock. The caller holds Container.mu, taken with lockTopologyStep, and keeps
+// it through startOSD, exactly as AddOSD keeps it through registerOSD and
+// startOSD. This function takes no lock, starts no goroutine and adds no
+// mutex, so the order is the existing one: Container.mu, then the leaf locks
+// that registerOSD's collaborators take.
 // Inside the step the order is fixed: validate the inputs (pure), registerOSD
 // (which builds the recipe through newOSDLaunchRecipe), attachBlockDevice,
 // claim. Nothing is published by an input check; the claim table is written

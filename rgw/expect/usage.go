@@ -6,17 +6,16 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 )
 
-// The scopes of an rgw.UserUsage observation.
+// The scopes of an rgw.UserUsage observation, which package rgw owns.
 const (
-	// UsageScopeUser: the counters aggregate the selected ordinary user, who
-	// is its own owner.
-	UsageScopeUser = "user"
-	// UsageScopeAccount: the counters aggregate the account the selected user
-	// belongs to, which owns the buckets of all its users and roles.
-	UsageScopeAccount = "account"
+	// UsageScopeUser is rgw.UsageScopeUser.
+	UsageScopeUser = rgw.UsageScopeUser
+	// UsageScopeAccount is rgw.UsageScopeAccount.
+	UsageScopeAccount = rgw.UsageScopeAccount
 )
 
 // UserUsage states what a test expects of one rgw.UserUsage observation, read
@@ -29,8 +28,8 @@ const (
 // which is required and differs from UserID. Distinct users of one account
 // therefore state the same OwnerID with their own UserID.
 //
-// Objects and SizeBytes are always compared, so zero objects and zero bytes
-// are expectations of their own. SizeBytes is the native logical size, the
+// Objects, compared with the observed NumObjects, and SizeBytes are always
+// compared, so zero objects and zero bytes are expectations of their own. SizeBytes is the native logical size, the
 // sum of object sizes; the rounded accounting size (SizeActualBytes) is not
 // compared.
 //
@@ -72,7 +71,7 @@ type UserUsageMismatch struct {
 
 // String names the reason and the evaluated values.
 func (m UserUsageMismatch) String() string {
-	return fmt.Sprintf("%s: want %s, observed %s", m.Reason, quoteEmpty(m.Want), quoteEmpty(m.Observed))
+	return fmt.Sprintf("%s: want %s, observed %s", m.Reason, expectfmt.QuoteEmpty(m.Want), expectfmt.QuoteEmpty(m.Observed))
 }
 
 // UserUsageEvaluation is the result of evaluating one observation.
@@ -96,20 +95,7 @@ func (e UserUsageEvaluation) String() string {
 		fmt.Fprintf(&b, " tenant=%s", w.Tenant)
 	}
 	fmt.Fprintf(&b, " want scope=%s owner=%s objects=%d size=%d: ", w.Scope, w.OwnerID, w.Objects, w.SizeBytes)
-	if e.Matched {
-		b.WriteString("match")
-		return b.String()
-	}
-	for i, m := range e.Mismatches {
-		if i == evaluationShown {
-			fmt.Fprintf(&b, "; %d more", len(e.Mismatches)-i)
-			break
-		}
-		if i > 0 {
-			b.WriteString("; ")
-		}
-		b.WriteString(m.String())
-	}
+	expectfmt.WriteMismatches(&b, e.Matched, e.Mismatches)
 	return b.String()
 }
 
@@ -195,14 +181,4 @@ func (e UserUsage) mismatches(observed rgw.UserUsage) []UserUsageMismatch {
 	compare(UserUsageMismatchObjects, strconv.FormatUint(e.Objects, 10), strconv.FormatUint(observed.NumObjects, 10))
 	compare(UserUsageMismatchSize, strconv.FormatUint(e.SizeBytes, 10), strconv.FormatUint(observed.SizeBytes, 10))
 	return result
-}
-
-// evaluationShown bounds the mismatches that an evaluation's String lists.
-const evaluationShown = 8
-
-func quoteEmpty(s string) string {
-	if s == "" {
-		return `""`
-	}
-	return s
 }

@@ -213,7 +213,7 @@ func newRotationWorld() *rotationWorld {
 		identities: map[string]bool{}, stopped: map[string]bool{}, execs: map[string]fakeExec{}, releaseBefore: map[string]bool{},
 		sessions: map[string]map[string]bool{}, nonceOf: map[string]string{}, listed: map[string]bool{}, clients: map[string]fakeClient{}}
 	for _, path := range rotationKeyringPaths {
-		w.daemonFiles[path] = string(daemonKeyring("osd.0", "key-0"))
+		w.daemonFiles[path] = string(keyringEntry("osd.0", "key-0"))
 	}
 	return w
 }
@@ -455,7 +455,7 @@ func (w *rotationWorld) requireRotated(t *testing.T, key string) {
 		t.Fatalf("rotation to %s incomplete: current %s, pending %q, live %s, control files %v, identities %v, daemon files %v", key, w.current, w.pending, w.live, w.controlFiles, w.identities, w.daemonFiles)
 	}
 	for _, path := range rotationKeyringPaths {
-		if content := w.daemonFiles[path]; content != string(daemonKeyring("osd.0", key)) {
+		if content := w.daemonFiles[path]; content != string(keyringEntry("osd.0", key)) {
 			t.Fatalf("%s holds %q", path, content)
 		}
 	}
@@ -524,7 +524,7 @@ func (w *rotationWorld) quorumStatus() string {
 	for _, name := range rotationMonitorNames {
 		mons = append(mons, fmt.Sprintf(`{"name":%q,"public_addrs":{"addrvec":[{"type":"v2","addr":"%s:3300","nonce":0}]}}`, name, rotationMonitorIPs[name]))
 	}
-	return fmt.Sprintf(`{"election_epoch":%d,"quorum_names":["a","b","c"],"quorum_leader_name":"a","monmap":{"epoch":%d,"mons":[%s]}}`, w.election, w.monEpoch, strings.Join(mons, ","))
+	return fmt.Sprintf(`{"election_epoch":%d,"quorum_names":["a","b","c"],"quorum_leader_name":"a","monmap":{"fsid":"9b2d8f1e-0c5a-4f3e-8a6b-1d2c3e4f5a6b","epoch":%d,"mons":[%s]}}`, w.election, w.monEpoch, strings.Join(mons, ","))
 }
 
 // barrier runs auth add through the MON that mon_host_override names, and

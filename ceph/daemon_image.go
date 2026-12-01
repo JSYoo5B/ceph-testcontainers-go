@@ -23,6 +23,7 @@ import (
 type DaemonOptions struct {
 	image    string
 	imageSet bool
+	clock    bool
 }
 
 // WithImage starts the one new daemon from image instead of the cluster's
@@ -62,18 +63,26 @@ func (o DaemonOptions) WithImage(image string) DaemonOptions {
 // cluster state.
 func resolveDaemonOptions(configs []DaemonOptions) (DaemonOptions, error) {
 	var resolved DaemonOptions
+	clock := false
 	for i, config := range configs {
+		if config.clock {
+			if clock {
+				return DaemonOptions{}, invalidRequest("clock instrumentation set by more than one DaemonOptions")
+			}
+			clock = true
+		}
 		if !config.imageSet {
 			continue
 		}
 		if resolved.imageSet {
 			return DaemonOptions{}, invalidRequest("daemon image set by more than one DaemonOptions")
 		}
-		if err := validateDaemonImage(config.image); err != nil {
+		if err := validateImageReference(config.image); err != nil {
 			return DaemonOptions{}, invalid(fmt.Errorf("daemon options %d: %w", i, err))
 		}
 		resolved = config
 	}
+	resolved.clock = clock
 	return resolved, nil
 }
 
@@ -165,14 +174,31 @@ func (d *DetachedOSD) Image() string {
 	return d.image
 }
 
-// validateDaemonImage is the one validation of a per-daemon image reference,
-// shared by DaemonOptions.WithImage and OSDOptions.WithImage.
-func validateDaemonImage(image string) error {
+// validateImageField validates the image reference of one option field
+// named field. A blank value keeps the refusal it always had; any other
+// value passes validateImageReference.
+func validateImageField(field, image string) error {
+	if strings.TrimSpace(image) == "" {
+		return fmt.Errorf("%s must not be blank", field)
+	}
+	if err := validateImageReference(image); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	return nil
+}
+
+// validateImageReference is the one validation of an image reference: every
+// image field of ImageSet, ImageOptions, ZoneConfig, ClockConfig,
+// DaemonOptions and OSDOptions passes it before Run or the operation creates
+// anything. A reference with whitespace or a control character is not a
+// valid Docker reference and would fail only after networks exist. Each
+// caller names the image in its error.
+func validateImageReference(image string) error {
 	if image == "" {
-		return fmt.Errorf("daemon image must not be empty")
+		return fmt.Errorf("image reference must not be empty")
 	}
 	if strings.ContainsFunc(image, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return fmt.Errorf("daemon image must not contain whitespace or control characters")
+		return fmt.Errorf("image reference must not contain whitespace or control characters")
 	}
 	return nil
 }

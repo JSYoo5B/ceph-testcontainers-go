@@ -1,7 +1,6 @@
 package mirror
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -57,49 +58,14 @@ func canonicalRBDUUID(value string) bool {
 	return err == nil && u != uuid.Nil && u.String() == value
 }
 
-// Parse only the fixture's immutable bootstrap snapshot, never a container's
-// potentially edited file. A single explicit global FSID is required.
+// rbdReceiverBootstrapFSID reads the cluster FSID of the fixture's immutable
+// bootstrap snapshot, never a container's potentially edited file, with the
+// strict scan that package ceph uses for the same configuration: exactly one
+// global mon_host and one explicit, canonical global FSID.
 func rbdReceiverBootstrapFSID(config []byte) (string, error) {
-	if len(config) == 0 || len(config) > 1<<20 || bytes.ContainsRune(config, '\x00') {
-		return "", rbdReceiverGuard("RBD original bootstrap configuration is invalid")
-	}
-	global, count := false, 0
-	var fsid string
-	for _, raw := range strings.Split(string(config), "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if strings.HasPrefix(line, "!") {
-			return "", rbdReceiverGuard("RBD bootstrap includes are unsupported")
-		}
-		if strings.HasPrefix(line, "[") {
-			end := strings.IndexByte(line, ']')
-			if end < 0 || strings.TrimSpace(line[end+1:]) != "" {
-				return "", rbdReceiverGuard("RBD bootstrap section is invalid")
-			}
-			global = strings.TrimSpace(line[1:end]) == "global"
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok || strings.TrimSpace(key) != "fsid" {
-			continue
-		}
-		count++
-		if !global || count != 1 {
-			return "", rbdReceiverGuard("RBD bootstrap cluster identity is ambiguous")
-		}
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[len(value)-1] == value[0] {
-			value = value[1 : len(value)-1]
-		}
-		if !canonicalRBDUUID(value) {
-			return "", rbdReceiverGuard("RBD bootstrap cluster identity is invalid")
-		}
-		fsid = value
-	}
-	if count != 1 {
-		return "", rbdReceiverGuard("RBD original bootstrap cluster identity is unavailable")
+	fsid, err := cephconf.ClusterFSID(config)
+	if err != nil {
+		return "", rbdReceiverGuard("RBD original bootstrap cluster identity is invalid: " + err.Error())
 	}
 	return fsid, nil
 }
@@ -295,24 +261,10 @@ func rbdReceiverInstance(value string) bool {
 }
 
 func rbdReceiverPermanent(err error) bool {
-	if err == nil {
-		return false
-	}
-	if observation, ok := err.(*rbdReceiverObservationError); ok && observation.permanent {
-		return true
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		for _, child := range joined.Unwrap() {
-			if rbdReceiverPermanent(child) {
-				return true
-			}
-		}
-		return false
-	}
-	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
-		return rbdReceiverPermanent(wrapped.Unwrap())
-	}
-	return false
+	return multicluster.AnyNode(err, func(node error) bool {
+		observation, ok := node.(*rbdReceiverObservationError)
+		return ok && observation.permanent
+	})
 }
 
 func rbdReceiverContainerID(value string) bool {

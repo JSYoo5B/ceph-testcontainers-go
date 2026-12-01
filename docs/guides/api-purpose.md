@@ -138,8 +138,9 @@ func (c *Container) AddOSD(ctx context.Context, opts ...OSDOptions) (*OSDContain
   directive at the end of the doc comment, so the tag does not change the
   rendered documentation.
 - Methods whose contract is an interface they implement carry no directive:
-  `String`, `GoString`, `Error`, `Unwrap`, `Is`, `As`, and `Customize`, which
-  makes a configuration value a `testcontainers.ContainerCustomizer`.
+  `String`, `GoString`, `Format`, `Error`, `Unwrap`, `Is`, `As`, and
+  `Customize`, which makes an option carrier a
+  `testcontainers.ContainerCustomizer`.
 
 `TestExportsDeclarePurposeTags` in `internal/apiinventory` enforces this: one
 directive per exported function or method in scope, as the last doc line, with
@@ -154,5 +155,8 @@ A new or changed public function or method states its purpose tags in its
 of at least one of its tags. A proposal that passes none, such as a
 service-operation API or a convenience that only repeats what the SUT, the test
 or a `native` API already does, is refused. An existing API that passes none
-is removed, unless one of the rules in "Judging borderline APIs" applies; the
-reason then goes in that API's doc comment.
+is deprecated and later removed under the
+[compatibility policy](../contributing/releasing.md#deprecation-and-grace-period),
+unless one of the rules in "Judging borderline APIs" applies; the reason then
+goes in that API's doc comment. A released API is never removed without that
+deprecation.

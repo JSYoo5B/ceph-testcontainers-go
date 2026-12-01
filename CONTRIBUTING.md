@@ -26,9 +26,10 @@ the acceptance can be agreed before the work. A pull request follows the
 [pull request template](.github/pull_request_template.md): what changes for a
 consumer of the modules, how it was verified, and what was not.
 
-Use the repository default, `develop`, for ordinary features, fixes and CI changes. For release
-stabilization or an approved patch on an earlier line, choose the affected line as described in the
-[branch flow](docs/contributing/git-flow.md). Public API changes follow the
+Use the repository default, `develop`, for features, fixes and CI changes, including a fix
+for a line under stabilization or for the maintained release line: that line follows `develop`
+as described in the [branch flow](docs/contributing/git-flow.md). Only an approved patch on an
+earlier line targets its `support/X.Y` branch. Public API changes follow the
 [stable version and deprecation policy](docs/contributing/releasing.md#stable-versions-and-public-apis).
 When replacing an API, ship and test both entry points and name the replacement
 in the old entry point's Go `Deprecated:` notice.

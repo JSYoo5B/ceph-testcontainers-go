@@ -19,8 +19,7 @@ difference from Go module convention: a deprecated public API can be removed
 in a later feature release of the same v1 line once its announced grace
 period has passed, so such a release is a breaking change for code that still
 uses the removed API. The [release guide](docs/contributing/releasing.md#stable-versions-and-public-apis)
-describes the grace period, and the release notes name every removal. Before
-v1.0.0, a minor release may change the API without aliases for the old names.
+describes the grace period, and the release notes name every removal.
 Final release notes are available with the
 [published releases](https://github.com/JSYoo5B/ceph-testcontainers-go/releases).
 
@@ -38,6 +37,11 @@ Documentation for a published release is available at its Git tag.
   - [`ceph/finalize`](ceph/finalize/README.md): one ordered cleanup path with
     post-test checks, log and crash verification, a failure archive and
     `Terminate`.
+  - [`ceph/preflight`](ceph/preflight/README.md): a shareable report, before
+    any fixture starts, of whether the selected Docker engine meets the
+    prerequisites of the engine-dependent features: block I/O and network
+    faults, zone boundaries, CPU limits, host networking, packet capture,
+    IPv6 bridges and the RBD immutable object cache.
 - [`rbd`](rbd/README.md): RBD pools and namespaces, image watchers and locks,
   backup and restore.
   - [`rbd/expect`](rbd/expect/README.md): pure evaluations of captured image
@@ -93,7 +97,7 @@ Testcontainers containers on two existing clusters: `rbd/mirror` and
 `cephfs/mirror` return a `*Container` that owns the whole daemon cohort and
 embeds the first mirror daemon's `testcontainers.Container`, and
 `rgw/multisite` returns a `*Fixture` whose `Source` and `Destination` gateways
-are containers, while the `Fixture` itself embeds none. `fault`, `override`, `capture`, `ceph/diagnostics` and
+are containers, while the `Fixture` itself embeds none. `fault`, `override`, `capture`, `ceph/diagnostics`, `ceph/preflight` and
 `ceph/finalize` start no fixture of their own; they act on or observe containers that already
 exist.
 

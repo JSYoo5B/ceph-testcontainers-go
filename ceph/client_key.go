@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // clientRecord is the auth entry of a client identity as the MONs hold it.
@@ -70,22 +72,12 @@ func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord
 
 // withKey returns the keyring of record with key in place of its key.
 func (r clientRecord) withKey(entity, key string) ([]byte, error) {
-	var lines []string
-	section, replaced := "", 0
-	for _, line := range strings.Split(string(r.keyring), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			section = trimmed
-		}
-		if name, _, ok := strings.Cut(trimmed, "="); ok && section == "["+entity+"]" && strings.TrimSpace(name) == "key" {
-			line = "\tkey = " + key
-			replaced++
-		}
-		lines = append(lines, line)
+	keys := clusterutil.KeyringKeys(r.keyring, entity)
+	if len(keys) != 1 {
+		return nil, fmt.Errorf("the keyring of %s has %d keys", entity, len(keys))
 	}
-	if replaced != 1 {
-		return nil, fmt.Errorf("the keyring of %s has %d keys", entity, replaced)
-	}
+	lines := strings.Split(string(r.keyring), "\n")
+	lines[keys[0].Line] = "\tkey = " + key
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
@@ -116,12 +108,8 @@ func (l authLedger) settleClient(ctx context.Context, entity string) error {
 	if err := l.stopEarlierAuthCommands(ctx, entity); err != nil {
 		return err
 	}
-	if len(fence.clients) > 0 {
-		if err := l.monitorSettling().settle(ctx, fence.clients); err != nil {
-			return fmt.Errorf("an earlier call left a MON command for %s that may still apply, and the MONs cannot be settled yet: %w", entity, err)
-		}
-		_, _ = l.conn.rotationCommand(ctx, append([]string{"rm", "-f"}, fence.clients...)...)
-		fence.clients = nil
+	if err := l.settleFenceClients(ctx, entity, fence); err != nil {
+		return err
 	}
 	if transition := fence.transition; transition != nil {
 		record, err := authStore{l.conn}.readRecord(ctx, entity)
@@ -179,15 +167,25 @@ func (l authLedger) changeClient(ctx context.Context, entity string, command map
 	return false, fmt.Errorf("%s: the auth entry changed in an unexpected way; inspect ceph auth get %s", operation, entity)
 }
 
+// admitActiveClient refuses a terminated cluster and a descriptor that is not
+// an active identity it created. c comes from client.cluster, so the
+// descriptor is not nil and c owns it. The caller holds c.mu.
+func (c *Container) admitActiveClient(client *ClientConfig) error {
+	if c.closed {
+		return errClusterTerminated
+	}
+	if !client.created || !client.ready || client.revoked {
+		return errors.New("cephx client must be an active identity created by this cluster")
+	}
+	return nil
+}
+
 // ownedClientRecord admits an active descriptor of this cluster and returns
 // its identity's settled auth entry; see authLedger.currentClientRecord.
 // operation names the caller in errors. The caller holds c.mu.
 func (c *Container) ownedClientRecord(ctx context.Context, client *ClientConfig, operation string) (clientRecord, error) {
-	if c.closed {
-		return clientRecord{}, errClusterTerminated
-	}
-	if client == nil || client.owner != c || !client.created || !client.ready || client.revoked {
-		return clientRecord{}, errors.New("cephx client must be an active identity created by this cluster")
+	if err := c.admitActiveClient(client); err != nil {
+		return clientRecord{}, err
 	}
 	return c.authLedger().currentClientRecord(ctx, client, operation)
 }
@@ -199,6 +197,13 @@ func (l authLedger) currentClientRecord(ctx context.Context, client *ClientConfi
 	if err := l.settleClient(ctx, client.name); err != nil {
 		return clientRecord{}, err
 	}
+	return l.settledClientRecord(ctx, client, operation)
+}
+
+// settledClientRecord returns the auth entry of an active descriptor whose
+// identity the caller settled; the entry must have the descriptor's key.
+// The caller holds c.mu.
+func (l authLedger) settledClientRecord(ctx context.Context, client *ClientConfig, operation string) (clientRecord, error) {
 	if err := l.checkCurrentClient(client); err != nil {
 		return clientRecord{}, err
 	}
@@ -240,7 +245,7 @@ func (l authLedger) replaceClientKey(ctx context.Context, client *ClientConfig, 
 		// The attempted key, which ConnectionConfig does not return, and
 		// which no operation accepts.
 		return &ClientConfig{owner: client.owner, name: client.name, config: bytes.Clone(client.config),
-			keyring: []byte("[" + client.name + "]\nkey = " + key + "\n")}, err
+			keyring: keyringEntry(client.name, key)}, err
 	}
 	return nil, err
 }
@@ -308,14 +313,14 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 	if err := l.settleClient(ctx, client.name); err != nil {
 		return err
 	}
-	if _, ok := l.authRecords.confirmedKey(client.name); client.revoked || !ok {
+	if _, ok := l.authRecords.confirmedKey(client.name); !ok {
 		// An earlier removal, maybe through a copy of the descriptor,
 		// turned out to have applied.
 		client.revoked = true
 		return nil
 	}
 	// The revocation belongs to the identity, whichever descriptor of the
-	// revoked key ClientConfig.Delete gets.
+	// revoked key ClientConfig.Remove gets.
 	if revocation := l.authRecords.revocation(client.name); revocation != nil && client.replacedBy == nil && clientKey(client.keyring, client.name) == revocation.original.key {
 		// A temporary revocation becomes permanent.
 		deleted := func() {

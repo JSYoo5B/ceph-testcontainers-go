@@ -15,7 +15,14 @@ type daemonHandle interface {
 	ownedBy(c *Container) bool
 }
 
-var errHandleWithoutCluster = "the handle does not belong to a cluster; obtain it from the cluster that owns the daemon"
+// handleCluster is the cluster owner of a daemon handle, or the refusal of
+// a handle that op got without one.
+func handleCluster(owner *Container, op string) (*Container, error) {
+	if owner == nil {
+		return nil, invalidRequest("%s: the handle does not belong to a cluster; obtain it from the cluster that owns the daemon", op)
+	}
+	return owner, nil
+}
 
 // current checks, with Container.mu held, that handle is the descriptor that the
 // cluster owns for its ID now. A descriptor of a removed, detached or
@@ -91,27 +98,24 @@ func (m *ManagerContainer) ownedBy(c *Container) bool {
 }
 
 func (o *OSDContainer) cluster(op string) (*Container, error) {
-	if o == nil || o.owner == nil {
-		return nil, invalidRequest("%s: "+errHandleWithoutCluster, op)
+	if o == nil {
+		return handleCluster(nil, op)
 	}
-
-	return o.owner, nil
+	return handleCluster(o.owner, op)
 }
 
 func (m *MonitorContainer) cluster(op string) (*Container, error) {
-	if m == nil || m.owner == nil {
-		return nil, invalidRequest("%s: "+errHandleWithoutCluster, op)
+	if m == nil {
+		return handleCluster(nil, op)
 	}
-
-	return m.owner, nil
+	return handleCluster(m.owner, op)
 }
 
 func (m *ManagerContainer) cluster(op string) (*Container, error) {
-	if m == nil || m.owner == nil {
-		return nil, invalidRequest("%s: "+errHandleWithoutCluster, op)
+	if m == nil {
+		return handleCluster(nil, op)
 	}
-
-	return m.owner, nil
+	return handleCluster(m.owner, op)
 }
 
 // Remove drains this owned OSD, waits for safe-to-destroy, stops it, waits for
@@ -372,9 +376,8 @@ func (m *ManagerContainer) RotateKey(ctx context.Context) error {
 	return c.rotateDaemonKey(ctx, m)
 }
 
-// Remove deletes this owned monitor. It preserves a working quorum: add a
-// replacement first when a stop would leave fewer than a majority of the
-// current map running. A handle of a removed monitor returns an error.
+// Remove deletes this owned monitor. A handle of a removed monitor returns an
+// error.
 //
 // It refuses a removal that would leave fewer than a majority of the current
 // map running; add a replacement first. As in Ceph's manual procedure, the

@@ -114,7 +114,18 @@ func TestClientFailurePreservesDescriptorAndRedactsOutput(t *testing.T) {
 	}
 }
 
+// Remove and the deprecated Delete share one contract; the test runs it
+// through both.
 func TestDeleteClientOnlyRevokesOwnedUnchangedIdentity(t *testing.T) {
+	for name, remove := range map[string]func(*ClientConfig, context.Context) error{
+		"Remove": (*ClientConfig).Remove,
+		"Delete": (*ClientConfig).Delete,
+	} {
+		t.Run(name, func(t *testing.T) { testClientRemoval(t, remove) })
+	}
+}
+
+func testClientRemoval(t *testing.T, remove func(*ClientConfig, context.Context) error) {
 	ctr := &authFixtureContainer{}
 	cluster := authFixtureCluster(ctr)
 	client, err := cluster.CreateClient(t.Context(), "reader", ClientCaps{Mon: "allow r"})
@@ -125,7 +136,7 @@ func TestDeleteClientOnlyRevokesOwnedUnchangedIdentity(t *testing.T) {
 	// A descriptor belongs to the cluster that created it. One that names the
 	// identity for a cluster that did not create it is refused.
 	foreign := &ClientConfig{owner: other, name: client.name}
-	if err := foreign.Delete(t.Context()); err == nil {
+	if err := remove(foreign, t.Context()); err == nil {
 		t.Fatal("another cluster revoked an unowned client")
 	}
 	var request testcontainers.GenericContainerRequest
@@ -133,15 +144,15 @@ func TestDeleteClientOnlyRevokesOwnedUnchangedIdentity(t *testing.T) {
 		t.Fatal("another cluster attached an unowned client")
 	}
 	ctr.key = "REPLACEMENT-KEY"
-	if err := client.Delete(t.Context()); err == nil || ctr.deleted {
+	if err := remove(client, t.Context()); err == nil || ctr.deleted {
 		t.Fatal("revocation deleted an externally replaced key")
 	}
 	ctr.key = "PRIVATE-KEY"
-	if err := client.Delete(t.Context()); err != nil {
+	if err := remove(client, t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	before := len(ctr.calls)
-	if err := client.Delete(t.Context()); err != nil || len(ctr.calls) != before {
+	if err := remove(client, t.Context()); err != nil || len(ctr.calls) != before {
 		t.Fatal("repeat revocation was not a no-op")
 	}
 	if err := client.WithIdentity()(&request); err == nil {

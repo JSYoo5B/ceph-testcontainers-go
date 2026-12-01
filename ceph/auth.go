@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/google/uuid"
@@ -99,11 +100,9 @@ type ConnectionConfig struct {
 	Keyring []byte
 }
 
-var clientIDPattern = naming.ClientID
-
 func clientEntity(name string) (string, error) {
 	id := strings.TrimPrefix(name, "client.")
-	if !clientIDPattern.MatchString(id) {
+	if !naming.ClientID.MatchString(id) {
 		return "", errors.New("client name must be an ID or client.ID using letters, digits, dots, underscores or hyphens")
 	}
 	return "client." + id, nil
@@ -128,7 +127,7 @@ func clientCapArgs(caps ClientCaps) ([]string, error) {
 // Existing identities are rejected before mutation; their keys and caps are
 // never updated. A non-nil result with an error identifies an attempted or partial
 // creation; inspect auth state or terminate the cluster rather than retrying with
-// broader caps. ClientConfig.Delete can revoke a confirmed successful creation.
+// broader caps. ClientConfig.Remove can revoke a confirmed successful creation.
 // The key has the cluster's AuthConfig.KeyType, the release default without
 // one, or the type that ClientOptions.WithKeyType selects.
 //
@@ -140,10 +139,6 @@ func clientCapArgs(caps ClientCaps) ([]string, error) {
 //
 //purpose:construction,handoff
 func (c *Container) CreateClient(ctx context.Context, name string, caps ClientCaps, opts ...ClientOptions) (*ClientConfig, error) {
-	return c.createClient(ctx, name, caps, opts...)
-}
-
-func (c *Container) createClient(ctx context.Context, name string, caps ClientCaps, opts ...ClientOptions) (*ClientConfig, error) {
 	entity, err := clientEntity(name)
 	if err != nil {
 		return nil, err
@@ -221,7 +216,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 		return client, clientOperationError(ctx, "generate fresh Cephx key: command failed", err)
 	}
 	l.authRecords.addSecret(string(bytes.TrimSpace(secret)))
-	client.keyring = []byte("[" + entity + "]\nkey = " + string(bytes.TrimSpace(secret)) + "\n")
+	client.keyring = keyringEntry(entity, string(secret))
 	keyringPath := "/tmp/tc-client-" + uuid.NewString() + ".keyring"
 	// A keyring that this call cannot remove for sure stays recorded, and
 	// later auth calls remove it again.
@@ -261,9 +256,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 }
 
 func clientConfigBytes(base []byte, client *ClientConfig) []byte {
-	config := bytes.Clone(base)
-	config = append(config, []byte("\n["+client.name+"]\nkeyring = "+client.KeyringPath()+"\n")...)
-	return config
+	return cephconf.AppendSection(base, client.name, "keyring = "+client.KeyringPath())
 }
 
 // Auth command output can contain keys, including on failure. Never include it

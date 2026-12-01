@@ -1,4 +1,7 @@
-// Package rbdobservation carries opt-in RBD observation timing to internal callers.
+// Package rbdobservation is a test seam for the timing of rbd/mirror
+// observations. The observations record each attempt's admission, gate wait
+// and outcome when ctx carries a recorder; only tests attach one, so
+// production pays for a context lookup and nil checks.
 package rbdobservation
 
 import (
@@ -17,11 +20,18 @@ type Sample struct {
 	Outcome                               string
 }
 
-// WithRecorder attaches a sink that must be safe for concurrent observations.
+// WithRecorder returns ctx with record attached; the observations started
+// with that ctx report one Sample each to it. record must be safe for
+// concurrent observations. Production code never calls it.
+//
+//testdouble:context-recorder
 func WithRecorder(ctx context.Context, record func(Sample)) context.Context {
 	return context.WithValue(ctx, recorderKey{}, record)
 }
 
+// Attempt is the recording of one observation. A nil Attempt, which Begin
+// returns when ctx carries no recorder, records nothing, so its methods may
+// be called unconditionally.
 type Attempt struct {
 	record func(Sample)
 	caller context.Context
@@ -40,19 +50,23 @@ func Begin(caller context.Context, operation string) *Attempt {
 	}}
 }
 
-func (a *Attempt) Acquired() {
+// Acquired records that the caller holds its owner mutex and enters stage.
+func (a *Attempt) Acquired(stage string) {
 	if a != nil {
 		a.sample.Acquired = time.Now()
-		a.sample.Stage = "validate-fixture"
+		a.sample.Stage = stage
 	}
 }
 
+// Stage records the stage the observation enters; the sample keeps the
+// last one.
 func (a *Attempt) Stage(stage string) {
 	if a != nil {
 		a.sample.Stage = stage
 	}
 }
 
+// Releasing records that the caller is about to release its owner mutex.
 func (a *Attempt) Releasing() {
 	if a != nil {
 		a.sample.Released = time.Now()

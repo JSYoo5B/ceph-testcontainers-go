@@ -22,7 +22,7 @@ type OSDOptions struct {
 }
 
 // WithPlacement places the new OSD in the logical CRUSH location config
-// describes (OSDConfig documents its defaults). All four fields are set
+// describes (OSDConfig documents its defaults). All five fields are set
 // together: an empty field is an explicit request for its default, and
 // WithPlacement(OSDConfig{}) is an explicit default placement. A later call on
 // the same value replaces the earlier placement entirely.
@@ -75,7 +75,7 @@ func composeOSDOptions(configs []OSDOptions) (osdPlan, error) {
 			if imageFrom >= 0 {
 				return osdPlan{}, invalidRequest("OSD image set by OSDOptions %d and %d; set it in one value", imageFrom, i)
 			}
-			if err := validateDaemonImage(config.image); err != nil {
+			if err := validateImageReference(config.image); err != nil {
 				return osdPlan{}, invalidRequest("OSD image: %v", err)
 			}
 			imageFrom, plan.image, plan.imageSet = i, config.image, true

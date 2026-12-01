@@ -281,37 +281,9 @@ func (overrideHooks) ProtectMGRModule(ctx context.Context, c *Container, name st
 func (overrideHooks) OpenFullRatios(ctx context.Context, c *Container) (any, error) {
 	session, err := c.fullRatiosSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, oneShotError(err)
 	}
 	return session, nil
-}
-
-// FSID returns the cluster identity that the session captured.
-func (session fullRatiosCLISession) FSID() string { return session.fsid }
-
-// Read reads the three thresholds and the map epoch, guarded by the captured
-// identity before and after the read.
-func (session fullRatiosCLISession) Read(ctx context.Context) (FullRatioSnapshot, error) {
-	return session.read(ctx)
-}
-
-// SetRatio sets one of the thresholds "nearfull", "backfillfull" or "full".
-func (session fullRatiosCLISession) SetRatio(ctx context.Context, name string, value float64) error {
-	switch name {
-	case "nearfull", "backfillfull", "full":
-	default:
-		return invalidRequest("unknown full ratio %q", name)
-	}
-	err := overrideMutation(ctx, session.control, session.bound, "osd", "set-"+name+"-ratio", strconv.FormatFloat(value, 'g', -1, 64))
-	return err
-}
-
-// CheckIdentity refuses a cluster whose original bootstrap identity is not fsid.
-func (session fullRatiosCLISession) CheckIdentity(ctx context.Context, fsid string) error {
-	if session.fsid != fsid {
-		return clientOperationError(ctx, "full ratios override original bootstrap identity changed", nil)
-	}
-	return nil
 }
 
 // NormalizeConfigSetting validates and canonicalizes one central
