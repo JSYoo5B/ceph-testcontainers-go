@@ -1,0 +1,525 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 1092.507,
+  "execution": "46766370451-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "discovery",
+    "plan_sha256": "4c631693b9fac5c0dd0a6d035dfa00851fec429501841124bcecbbfc22d87a23",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "ee0c552f3a199624015fcdd0237ddb5139631700a5a56dff1e56c6c1f156a8ae",
+        "cell": "20.2.4/aaf4cefdf32f",
+        "entries": [
+          {
+            "core": true,
+            "id": "short-cluster_fixtures-a45ee335-0c5ed99d42",
+            "native_seconds": 600,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "cluster_fixtures",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cluster_fixtures-a45ee335",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [
+                "TestClientIdentities",
+                "TestConfigurationOverrides",
+                "TestFixtureIsolation",
+                "TestOSDPolicies",
+                "TestOSDRemovalLifecycle"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/cluster_fixtures/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/auth_integration_test.go",
+                "internal/integration/config_integration_test.go",
+                "internal/integration/fixture_isolation_integration_test.go",
+                "internal/integration/health_watch_integration_test.go",
+                "internal/integration/osd_lifecycle_integration_test.go",
+                "internal/integration/osd_policy_integration_test.go",
+                "internal/integration/osd_watch_integration_test.go",
+                "internal/integration/override_pending_integration_test.go",
+                "internal/integration/pool_watch_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cluster_fixtures",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestClientIdentities"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-a488da21-e3bcc77f86",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "arm64",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-a488da21",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [
+                "TestPoolPolicies"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/default/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/ceph_integration_test.go",
+                "internal/integration/placement_integration_test.go",
+                "internal/integration/pool_integration_test.go",
+                "internal/integration/pool_pg_primary_integration_test.go",
+                "internal/integration/pool_pgs_integration_test.go",
+                "internal/integration/pool_policy_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestClusterLifecycle"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-192c51f2-731dee1baf",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-192c51f2",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/default/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_integration_test.go",
+                "internal/integration/rgw/rgw_integration_test.go",
+                "internal/integration/rgw/rgw_messenger_v2_sessions_integration_test.go",
+                "internal/integration/rgw/rgw_minimal_integration_test.go",
+                "internal/integration/rgw/rgw_rados_receipt_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWS3"
+            ]
+          }
+        ],
+        "images": {
+          "codename": "tentacle",
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "discovery",
+        "plan_sha256": "1bf44a186c01f10b17e68dda420bdc120002e4e00b00a9ef82997720f5993425",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "20.2.4",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-01T23:05:54.536487+00:00",
+        "source_sha": "0edab14d80198a25284c6f847a405a40ba6ca12c"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "ee0c552f3a199624015fcdd0237ddb5139631700a5a56dff1e56c6c1f156a8ae",
+        "cell": "19.2.5/2a48d386280b",
+        "entries": [
+          {
+            "core": true,
+            "id": "short-cluster_fixtures-a45ee335-0c5ed99d42",
+            "native_seconds": 600,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "cluster_fixtures",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cluster_fixtures-a45ee335",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [
+                "TestClientIdentities",
+                "TestConfigurationOverrides",
+                "TestFixtureIsolation",
+                "TestOSDPolicies",
+                "TestOSDRemovalLifecycle"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/cluster_fixtures/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/auth_integration_test.go",
+                "internal/integration/config_integration_test.go",
+                "internal/integration/fixture_isolation_integration_test.go",
+                "internal/integration/health_watch_integration_test.go",
+                "internal/integration/osd_lifecycle_integration_test.go",
+                "internal/integration/osd_policy_integration_test.go",
+                "internal/integration/osd_watch_integration_test.go",
+                "internal/integration/override_pending_integration_test.go",
+                "internal/integration/pool_watch_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cluster_fixtures",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestClientIdentities"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-a488da21-e3bcc77f86",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "arm64",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-a488da21",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [
+                "TestPoolPolicies"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/default/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/ceph_integration_test.go",
+                "internal/integration/placement_integration_test.go",
+                "internal/integration/pool_integration_test.go",
+                "internal/integration/pool_pg_primary_integration_test.go",
+                "internal/integration/pool_pgs_integration_test.go",
+                "internal/integration/pool_policy_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestClusterLifecycle"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-192c51f2-731dee1baf",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-192c51f2",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/default/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_integration_test.go",
+                "internal/integration/rgw/rgw_integration_test.go",
+                "internal/integration/rgw/rgw_messenger_v2_sessions_integration_test.go",
+                "internal/integration/rgw/rgw_minimal_integration_test.go",
+                "internal/integration/rgw/rgw_rados_receipt_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWS3"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_topology_rgw_multisite_bridge",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334",
+              "image_roles": "essential,client,rgw",
+              "job_timeout": 70,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "multicluster/multicluster_topology_rgw_multisite_bridge/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/rgw/rgw_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_topology_rgw_multisite_bridge",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestMultiClusterRGWMultisite"
+            ]
+          }
+        ],
+        "images": {
+          "codename": "squid",
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "discovery",
+        "plan_sha256": "e1b2ab3b4334cb5464a395cbd9b7dabeb0521be8d8fc7baca71a35e90bf73333",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.5",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-01T23:05:54.536487+00:00",
+        "source_sha": "0edab14d80198a25284c6f847a405a40ba6ca12c"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "ee0c552f3a199624015fcdd0237ddb5139631700a5a56dff1e56c6c1f156a8ae",
+        "cell": "20.2.5/aaf4cefdf32f",
+        "entries": [
+          {
+            "core": true,
+            "id": "short-cluster_fixtures-a45ee335-0c5ed99d42",
+            "native_seconds": 600,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "cluster_fixtures",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cluster_fixtures-a45ee335",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [
+                "TestClientIdentities",
+                "TestConfigurationOverrides",
+                "TestFixtureIsolation",
+                "TestOSDPolicies",
+                "TestOSDRemovalLifecycle"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/cluster_fixtures/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/auth_integration_test.go",
+                "internal/integration/config_integration_test.go",
+                "internal/integration/fixture_isolation_integration_test.go",
+                "internal/integration/health_watch_integration_test.go",
+                "internal/integration/osd_lifecycle_integration_test.go",
+                "internal/integration/osd_policy_integration_test.go",
+                "internal/integration/osd_watch_integration_test.go",
+                "internal/integration/override_pending_integration_test.go",
+                "internal/integration/pool_watch_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cluster_fixtures",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestClientIdentities"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-a488da21-e3bcc77f86",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "arm64",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-a488da21",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [
+                "TestPoolPolicies"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/default/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/ceph_integration_test.go",
+                "internal/integration/placement_integration_test.go",
+                "internal/integration/pool_integration_test.go",
+                "internal/integration/pool_pg_primary_integration_test.go",
+                "internal/integration/pool_pgs_integration_test.go",
+                "internal/integration/pool_policy_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestClusterLifecycle"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-192c51f2-731dee1baf",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-192c51f2",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/default/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_integration_test.go",
+                "internal/integration/rgw/rgw_integration_test.go",
+                "internal/integration/rgw/rgw_messenger_v2_sessions_integration_test.go",
+                "internal/integration/rgw/rgw_minimal_integration_test.go",
+                "internal/integration/rgw/rgw_rados_receipt_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWS3"
+            ]
+          }
+        ],
+        "images": {
+          "codename": "tentacle",
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "publication": "The official-20.2.5-all role aggregate is not published; this is the upstream aggregate.",
+          "reference": "quay.io/ceph/ceph:v20.2.5",
+          "release_notes": "https://docs.ceph.com/en/latest/releases/tentacle/#v20-2-5-tentacle",
+          "variant": "upstream_aggregate"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "discovery",
+        "plan_sha256": "1e8f2a06db78d7be6b6d449c453b88354f26594937f962a5f6d72e3b5d907212",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "20.2.5",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-01T23:05:54.536487+00:00",
+        "source_sha": "0edab14d80198a25284c6f847a405a40ba6ca12c"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v1/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "0edab14d80198a25284c6f847a405a40ba6ca12c:46766370451:1",
+    "selected_at": "2026-12-01T23:05:54.536487+00:00",
+    "source_sha": "0edab14d80198a25284c6f847a405a40ba6ca12c"
+  },
+  "receipt_sha256": "bd1f043207099d49e0fff197c4b218d517b4e44d5cc6fff756051ee154f0cf9c",
+  "schema": "ceph-periodic-sample/v1/bundle",
+  "source_sha": "0edab14d80198a25284c6f847a405a40ba6ca12c",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.4"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.5"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.5"
+    }
+  ]
+}
