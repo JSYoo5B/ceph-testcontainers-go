@@ -70,9 +70,9 @@ the retryable cleanup path; ordinary Docker resource reaping is not a device-
 mapper or loop cleanup guarantee. Preserve the original cleanup error and the
 keeper identity rather than forcing removal of a retained backend.
 
-For disposable GitHub-hosted qualification, manually dispatch **Block fault
-probe** with `public_api=true`. Set `prepare_kernel=true` only when admitting
-module setup on that disposable runner. The library never loads modules. The
+For disposable GitHub-hosted qualification, manually dispatch **Block I/O
+qualification** (`block-io.yml`). Dispatching admits `loop` and `dm_delay`
+module setup on disposable GitHub-hosted runners. The library never loads modules. The
 job pulls the helper by tag with the other test images, so a failed pull stops
 it before the tests, and requires actual Delay and EIO effects, recovery and
 release on every supported Ceph release.
