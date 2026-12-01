@@ -20,7 +20,7 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | Experiments | `experiments.yml` | manual only | One known-defect case with `go test`: every result line `REPRODUCED` on its default image, then, when a fixed image is given, the same results `NOT_REPRODUCED` with it injected |
 | Native regressions | `native-regressions.yml` | manual only | One optional batch chosen from the workflow's `batch` input, taking only its pass or failure: an experiment case, another optional native check or the `failure_archive` proof (see [Native regressions](#native-regressions) for how to list and dispatch the choices) |
 | ARM64 | `arm64.yml` | weekly (Wednesday 05:37 UTC); pull request touching its planner, image, storage, runtime template, bootstrap or helper paths; manual | The source-owned arm64 cohort on a native GitHub-hosted ARM64 runner (see [Native ARM64 cohort](#native-arm64-cohort)); not a required check |
-| Block fault probe | `block-fault-probe.yml` | pull request touching its scripts or workflow, manual | A research probe of delay and I/O-error tables on a scratch loop and device-mapper mapping, without Ceph; manual `public_api` also qualifies the public API on every supported release with the published helper (`blockio.HelperImage`); not a required check |
+| Block I/O qualification | `block-io.yml` | manual only | The public `optional/block_io` batch on every supported release, using the published helper and role images through `tagged-runtime.yml`; prepares `loop` and `dm_delay` on disposable hosted runners; not a required check |
 | CI command | `ci-command.yml` | pull request comment `/ci run ...`, `/ci require ...`, `/ci retry ...` or `/ci drop ...` | The named runtime batches on the pull request's head commit (see [Running chosen batches from a comment](#running-chosen-batches-from-a-comment)); the last three also change the pull request's [required requested CI](#requiring-requested-ci-before-a-merge) |
 | Requested CI gate | `requested-ci-gate.yml` | every pull request run of Code checks, when it is requested; manual | Runs no test. Sets the commit status `Required requested CI` on the head of every open pull request (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)) |
 
@@ -146,7 +146,7 @@ lists renames as a deletion and an addition.
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
 | Native regressions | none | Runs are independent. |
 | ARM64 | workflow name, then the PR number or the run ID | A new commit on a PR cancels that PR's previous run. Scheduled and manual runs are never cancelled. |
-| Block fault probe | workflow name, then the PR number or the run ID | A new commit on a PR cancels that PR's previous probe. |
+| Block I/O qualification | workflow name, then the run ID | Separate manual qualifications do not cancel one another. |
 
 Consequences:
 - Different PRs never cancel each other. In a stack, base each PR on the head
@@ -1050,9 +1050,9 @@ same offline.
 
 To add a release, add its row once ceph-testcontainers-images publishes its
 role images under the `<variant>-<release>-<role>` tags, add it to the
-`release` options of `periodic.yml` and `arm64.yml` and the
-`public-api` matrix of `block-fault-probe.yml`, which cannot read the table
-(`test_scenario_shards.py` fails until they match), run the CI tooling tests,
+`release` options of `periodic.yml` and `arm64.yml`, whose workflow input
+choices cannot read the table (`test_scenario_shards.py` fails until they
+match), run the CI tooling tests,
 and for a new major release add it to
 every release-limited row of the test expectation table (see
 [Release differences](testing.md#release-differences)). A release that is not
@@ -1423,10 +1423,13 @@ batches are described with their features, for example in
 
 Run the Block I/O batch on a pull request with `/ci run optional/block_io`
 or require it with `/ci require optional/block_io`. To qualify it separately
-on every supported release, dispatch **Block fault probe**
-(`block-fault-probe.yml`) on the pull request branch with `public_api=true`
-and `prepare_kernel=true`. Verify that the run's commit is the pull
-request head. Both routes pull the helper by tag in their test image
+on every supported release, dispatch **Block I/O qualification**
+(`block-io.yml`) on the pull request branch. Its matrix reads
+`run_image_matrix.SUPPORTED_RELEASES` and calls `tagged-runtime.yml` for
+each release, so adding a release needs no block I/O-specific list update.
+Dispatching admits `loop` and `dm_delay` module setup on disposable
+GitHub-hosted runners; the library never loads modules. Verify that the
+run's commit is the pull request head. Both routes pull the helper by tag in their test image
 preparation, whose summary records what the engine reported for it, and
 retain native and cleanup results.
 
