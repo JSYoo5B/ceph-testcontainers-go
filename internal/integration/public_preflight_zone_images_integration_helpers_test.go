@@ -104,7 +104,7 @@ func testPreflightZoneImageMatchesOperation(t *testing.T) {
 	}
 	t.Run("nonroot-router-root-only-wc", func(t *testing.T) {
 		dockerfile := `USER 0
-RUN python3 -c 'import os,shutil; data=open(shutil.which("wc"),"rb").read(); [os.unlink(os.path.join(d,"wc")) for d in set(os.environ["PATH"].split(":")) if os.path.lexists(os.path.join(d,"wc"))]; os.makedirs("/usr/local/bin",exist_ok=True); open("/usr/local/bin/wc","wb").write(data); os.chmod("/usr/local/bin/wc",0o700)' 
+RUN python3 -c 'import os,shutil; data=open(shutil.which("wc"),"rb").read(); [os.unlink(os.path.join(d,"wc")) for d in set(os.environ["PATH"].split(":")) if os.path.lexists(os.path.join(d,"wc"))]; os.makedirs("/usr/local/bin",exist_ok=True); open("/usr/local/bin/wc","wb").write(data); os.chmod("/usr/local/bin/wc",0o700)'
 USER 65532:65532
 `
 		subject := buildMGRTestImage(t, ctx, docker.Client, helper, dockerfile, map[string]string{})
