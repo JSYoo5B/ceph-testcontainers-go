@@ -85,7 +85,9 @@ func TestOSDOfflineTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	missingCtx, missingDone := context.WithTimeout(ctx, 3*time.Second)
-	failed, missingErr := d.OpenOfflineTool(missingCtx, "127.0.0.1:1/ceph-offline-missing:never")
+	// Reserved test hosts are excluded from CI image discovery: this image
+	// must fail here, not during the batch's successful-image preparation.
+	failed, missingErr := d.OpenOfflineTool(missingCtx, "ceph-offline-missing.invalid/ceph-offline-missing:never")
 	missingDone()
 	if missingErr == nil || failed == nil {
 		t.Fatal("missing image did not retain failed setup ownership", missingErr)
