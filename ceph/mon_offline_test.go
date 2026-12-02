@@ -1,0 +1,98 @@
+package ceph
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
+)
+
+func TestMonOfflineHandlesRefuseStaleForeignAndIncompleteStores(t *testing.T) {
+	c := &Container{}
+	store, err := c.monStores.Begin("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Phase = monstore.Bound
+	d := &DetachedMonitor{cluster: c, name: "b", store: store, ready: true}
+	c.monitorTopology().recordDetachedMonitor(d)
+	if err := c.currentDetachedMonitor(d); err != nil {
+		t.Fatal(err)
+	}
+	other := &Container{}
+	if err := other.currentDetachedMonitor(d); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("foreign handle: %v", err)
+	}
+	d.ready = false
+	if err := c.currentDetachedMonitor(d); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("incomplete detach: %v", err)
+	}
+	d.ready = true
+	store.Attachment = &monstore.Attachment{ID: "new-generation"}
+	if err := c.currentDetachedMonitor(d); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("attached generation: %v", err)
+	}
+	store.Attachment = nil
+	c.monitorTopology().forgetDetachedMonitor("b")
+	if err := c.currentDetachedMonitor(d); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("consumed handle: %v", err)
+	}
+}
+
+func TestMonOfflineRefusesUnsupportedOrUnownedDaemonBeforeDocker(t *testing.T) {
+	c := &Container{}
+	m := &MonitorContainer{owner: c, DaemonName: "b"}
+	if _, err := m.Detach(context.Background()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("unsupported storage: %v", err)
+	}
+	c.settings.monitorVolume = true
+	if _, err := m.Detach(context.Background()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("unowned daemon: %v", err)
+	}
+	var d *DetachedMonitor
+	if _, err := d.Reopen(t.Context()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("nil reopen: %v", err)
+	}
+	if _, err := d.OpenOfflineTool(t.Context(), "image"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("nil tool: %v", err)
+	}
+}
+
+func TestMonOfflineRefusesChangedNativeMembership(t *testing.T) {
+	d := &DetachedMonitor{name: "b", fsid: "original-cluster", member: quorumMember{Name: "b"}}
+	var status QuorumStatus
+	status.MonMap.FSID = d.fsid
+	status.MonMap.Mons = append(status.MonMap.Mons, d.member)
+	if err := d.checkMonmap(status); err != nil {
+		t.Fatal(err)
+	}
+	status.MonMap.FSID = "foreign-cluster"
+	if err := d.checkMonmap(status); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("foreign cluster: %v", err)
+	}
+	status.MonMap.FSID = d.fsid
+	status.MonMap.Mons = nil
+	if err := d.checkMonmap(status); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("removed member: %v", err)
+	}
+	status.MonMap.Mons = append(status.MonMap.Mons, d.member)
+	status.MonMap.Mons[0].PublicAddrs.Addrvec = append(status.MonMap.Mons[0].PublicAddrs.Addrvec, struct {
+		Type string `json:"type"`
+		Addr string `json:"addr"`
+	}{Type: "v2", Addr: "192.0.2.10:3300/0"})
+	if err := d.checkMonmap(status); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("changed address: %v", err)
+	}
+}
+
+func TestMonOfflinePendingDetachFencesOtherHandleOperations(t *testing.T) {
+	c := &Container{}
+	m := &MonitorContainer{owner: c, DaemonName: "b"}
+	c.members.roster.addMonitor("b", m)
+	d := &DetachedMonitor{cluster: c, name: "b", source: m}
+	c.monitorTopology().recordDetachedMonitor(d)
+	if _, err := c.monitorTopology().currentMonitor(m); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("pending detach left the old MON usable: %v", err)
+	}
+}

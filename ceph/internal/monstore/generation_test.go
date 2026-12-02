@@ -752,6 +752,7 @@ var monStoreGenerationSymbols = []string{"Generations", "checkGenerations", "Sta
 var monStoreGenerationCallers = map[string][]string{
 	"ceph/mon_store_container.go": {"StartGeneration", "StopGeneration"},
 	"ceph/mon_store_replace.go":   {"StartGeneration", "ReplaceGeneration"},
+	"ceph/mon_offline.go":         {"StartGeneration", "StopGeneration"},
 }
 
 func monStoreGenerationProblems(files map[string]*ast.File) (problems []string) {

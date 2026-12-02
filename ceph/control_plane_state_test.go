@@ -267,6 +267,7 @@ var controlPlaneCallers = map[string]stateCaller{
 	"terminate":                  {"takes", []string{"terminate"}},
 	"ensureControlPlane":         {"holds", []string{"ensure"}},
 	"monitorReplacementMaterial": {"holds", nil},
+	"detachMonitor":              {"holds", nil},
 	"monitorJoinMaterial":        {"holds", nil},
 	"cliContainer":               {"free", []string{"current"}},
 	"controlContainer":           {"free", []string{"currentContext"}},

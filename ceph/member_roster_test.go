@@ -194,8 +194,8 @@ func TestContainerDeclaresNoRosterFields(t *testing.T) {
 			t.Errorf("Container declares %s again; it belongs to memberRoster in membershipState", old)
 		}
 	}
-	if got := fields("membershipState"); !slices.Equal(got, []string{"monitorTerminated", "roster"}) {
-		t.Errorf("membershipState fields = %v, want the roster and the first-MON flag", got)
+	if got := fields("membershipState"); !slices.Equal(got, []string{"detachedMonitors", "monitorTerminated", "roster"}) {
+		t.Errorf("membershipState fields = %v, want retained MONs, the roster and the first-MON flag", got)
 	}
 	if got := fields("memberRoster"); !slices.Equal(got, []string{"firstMgr", "managers", "monitors", "services"}) {
 		t.Errorf("memberRoster fields = %v", got)
@@ -277,6 +277,8 @@ var memberRosterCallers = map[string]stateCaller{
 	"probeMGRConfigDelivery":   {"holds", nil},
 	"AddMonitor":               {"takes", []string{"addMonitor", "monitor"}},
 	"replaceMonitor":           {"takes", nil},
+	"detachMonitor":            {"holds", []string{"dropMonitor"}},
+	"Reopen":                   {"takes", []string{"addMonitor"}},
 	"recordMonitorReplacement": {"holds", []string{"addMonitor", "dropMonitor"}},
 	"retireMonitor":            {"holds", []string{"dropMonitor", "monitor"}},
 	"retireManager":            {"holds", []string{"currentManager", "dropManager", "eachManager", "managerCount"}},
@@ -361,7 +363,7 @@ func TestTerminateStopsServicesBeforeOSDsAndMembersAfterThem(t *testing.T) {
 				return true
 			})
 			order := []string{
-				"range c.members.roster.eachService()", "range c.fleet.osdHandles.each()", "c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0)",
+				"range c.members.roster.eachService()", "range c.fleet.osdHandles.each()", "c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)",
 				"c.members.roster.initialManager()", "range c.members.roster.eachManager()", "range c.members.roster.eachMonitor()", "c.Container.Terminate(ctx, opts...)",
 			}
 			var problems []string
