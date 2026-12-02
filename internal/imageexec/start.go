@@ -53,6 +53,9 @@ func ContainerFailure(ctx context.Context, ctr ContainerSource) bool {
 	retry := time.NewTicker(25 * time.Millisecond)
 	defer retry.Stop()
 	for {
+		if ctx.Err() != nil {
+			return false
+		}
 		inspected, err := ctr.Inspect(ctx)
 		if err != nil || ctx.Err() != nil || inspected == nil || inspected.State == nil {
 			return false
