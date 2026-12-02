@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 342,
+  "count": 352,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -806,6 +806,46 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.FilesystemExhaustion",
+      "kind": "type",
+      "proposed": "ceph.FilesystemExhaustion",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustion.Release",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*FilesystemExhaustion",
+      "proposed": "ceph.FilesystemExhaustion.Release",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustion.Status",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (FilesystemExhaustionStatus, error)",
+      "receiver": "*FilesystemExhaustion",
+      "proposed": "ceph.FilesystemExhaustion.Status",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustionStatus",
+      "kind": "type",
+      "proposed": "ceph.FilesystemExhaustionStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemFill",
+      "kind": "type",
+      "proposed": "ceph.FilesystemFill",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemUsage",
+      "kind": "type",
+      "proposed": "ceph.FilesystemUsage",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.FullRatioSnapshot",
       "kind": "type",
       "proposed": "ceph.FullRatioSnapshot",
@@ -1120,6 +1160,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorContainer.ExhaustFilesystem",
+      "kind": "method",
+      "signature": "func(ctx context.Context, fill FilesystemFill) (*FilesystemExhaustion, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.ExhaustFilesystem",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1185,6 +1233,14 @@
       "current": "ceph.MonitorStorage",
       "kind": "type",
       "proposed": "ceph.MonitorStorage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorStorage.WithFilesystemLimit",
+      "kind": "method",
+      "signature": "func(maxBytes int64) MonitorStorage",
+      "receiver": "MonitorStorage",
+      "proposed": "ceph.MonitorStorage.WithFilesystemLimit",
       "decision": "baseline"
     },
     {
@@ -1463,6 +1519,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDContainer.ExhaustFilesystem",
+      "kind": "method",
+      "signature": "func(ctx context.Context, fill FilesystemFill) (*FilesystemExhaustion, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.ExhaustFilesystem",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1680,6 +1744,14 @@
       "signature": "func(size int64) OSDStorage",
       "receiver": "OSDStorage",
       "proposed": "ceph.OSDStorage.WithBlockSize",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDStorage.WithFilesystemLimit",
+      "kind": "method",
+      "signature": "func(maxBytes int64) OSDStorage",
+      "receiver": "OSDStorage",
+      "proposed": "ceph.OSDStorage.WithFilesystemLimit",
       "decision": "baseline"
     },
     {

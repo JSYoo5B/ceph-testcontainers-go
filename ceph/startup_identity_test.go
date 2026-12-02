@@ -118,6 +118,8 @@ var startupIdentityCallers = map[string]stateCaller{
 	"checkDualStackAddresses": {"fact", []string{"firstMonitorImage"}},
 	"startedContainer":        {"fact", []string{"ownedLabel"}},
 	"ensureControlPlane":      {"fact", []string{"ownedLabel"}},
+	"prepareOSDCapacity":      {"fact", []string{"ownedLabel"}},
+	"prepareMonitorCapacity":  {"fact", []string{"ownedLabel"}},
 	"ensureOSDMemory":         {"fact", []string{"ownedLabel"}},
 	"ensureOSDVolume":         {"fact", []string{"ownedLabel"}},
 	"generateKeyArgs":         {"fact", []string{"firstMonitorImage", "supportsKeyType"}},

@@ -36,6 +36,7 @@ var residualFieldVerdicts = map[string]string{
 	"extensions":               "owner",
 	"nets":                     "owner",
 	"monStores":                "owner",
+	"boundedStores":            "owner",
 	"runDir":                   "owner",
 	"portLeases":               "owner",
 	"boundary":                 "owner",

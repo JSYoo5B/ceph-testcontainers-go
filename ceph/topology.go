@@ -197,6 +197,9 @@ func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, 
 // any other failure, or the last attempt's, returns with mon still owned. The
 // caller holds c.mu.
 func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContainer, join monitorJoin) error {
+	if err := c.prepareMonitorCapacity(ctx, join.name); err != nil {
+		return err
+	}
 	if c.settings.monitorVolume {
 		// The first generation of the MON's own store volume. The admin
 		// socket is cleared before every creation, so that a socket a MON
@@ -245,7 +248,7 @@ func monitorSocketReady(name string) []string {
 // monitorJoinOptions is the container recipe of a joining MON: the join
 // script with the configuration, key and monmap, its socket wait, and either
 // the reserved host ports (created, not started) or the kept bridge address.
-// ports is nil on a bridge.
+// ports is nil on a bridge. The caller holds Container.mu.
 func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcontainers.ContainerCustomizer {
 	opts := []testcontainers.ContainerCustomizer{c.adminClient(),
 		testcontainers.WithEntrypoint("/bin/sh", "/tc/mon-join.sh"), testcontainers.WithCmd(),
@@ -260,6 +263,7 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 	} else {
 		opts = append(opts, keepMonitorAddress(c.staticFacts().NetworkName))
 	}
+	opts = append(opts, c.boundedStores.mount("mon."+join.name, "/var/lib/ceph/mon/ceph-"+join.name)...)
 	opts = append(opts, c.runDir.mounts()...)
 	opts = append(opts, c.clockFiles(join.name, join.clock)...)
 	return append(opts, c.quorumMember("mon."+join.name), c.startup.ownedLabel())

@@ -31,7 +31,7 @@ import (
 // exact build. Explicit ImageSet selections avoid unused feature roles.
 const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 
-//go:embed internal/scripts/*.sh
+//go:embed internal/scripts/*.sh internal/scripts/capacity.py
 var scripts embed.FS
 
 // Container embeds the container of MON a and owns the other MONs, the
@@ -83,6 +83,8 @@ type Container struct {
 	// retired or Terminate releases it.
 	//testdouble:nil-default-hook
 	monStores monstore.State
+	// boundedStores owns independently bounded daemon filesystems under mu.
+	boundedStores capacityStores
 	// runDir is the shared admin-socket run directory; see runDirState for
 	// what guards each part.
 	runDir runDirState
@@ -193,6 +195,12 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 	}
 	if settings.osdVolumeStorage && (settings.osdMemorySize != 0 || settings.osdObjectStore == OSDMemStore) {
 		return options{}, invalidRequest("OSDStorage.WithVolume requires classic BlueStore and cannot be combined with OSDStorage.WithInMemory")
+	}
+	if settings.osdCapacity != 0 && (settings.osdMemorySize != 0 || settings.osdVolumeStorage || settings.objectStore() == OSDMemStore) {
+		return options{}, invalidRequest("bounded OSD filesystems require standalone BlueStore storage")
+	}
+	if settings.monitorCapacity != 0 && settings.monitorVolume {
+		return options{}, invalidRequest("bounded MON filesystems cannot be combined with WithVolume")
 	}
 	if err := validateZones(settings); err != nil {
 		return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure ceph zones: %w", err))
@@ -643,6 +651,9 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 
 	scanErr := c.startup.removeLabeledContainers(ctx, retainedAgents)
 	errs = append(errs, scanErr)
+	if scanErr == nil {
+		errs = append(errs, c.boundedStores.release(ctx))
+	}
 	if osdOfflineErr != nil {
 		osdOfflineErr = c.closeOfflineOSDResources(ctx)
 	}
