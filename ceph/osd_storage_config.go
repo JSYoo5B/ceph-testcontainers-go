@@ -11,6 +11,7 @@ const (
 	osdStorageInMemory
 	osdStorageVolume
 	osdStorageBenchmark
+	osdStorageCapacity
 )
 
 // OSDStorage is the OSD storage group of the Ceph configuration: where and how
@@ -30,12 +31,13 @@ const (
 // refused before any resource is created. The composition rules are in
 // docs/contributing/configuration-composition.md.
 type OSDStorage struct {
-	set        osdStorageField
-	blockSize  int64
-	store      OSDObjectStore
-	memoryMax  int64
-	volumeKept bool
-	benchmark  OSDBenchmarkPolicy
+	set         osdStorageField
+	blockSize   int64
+	store       OSDObjectStore
+	capacityMax int64
+	memoryMax   int64
+	volumeKept  bool
+	benchmark   OSDBenchmarkPolicy
 }
 
 // WithBlockSize sets each sparse BlueStore file's logical size in bytes. The
@@ -158,6 +160,12 @@ func (s OSDStorage) apply(o *options) error {
 		}
 		o.osdMemorySize = s.memoryMax
 	}
+	if s.set&osdStorageCapacity != 0 {
+		if s.capacityMax <= 0 {
+			return fmt.Errorf("OSD filesystem limit must be positive")
+		}
+		o.osdCapacity = s.capacityMax
+	}
 	if s.set&osdStorageVolume != 0 {
 		o.osdVolumeStorage = s.volumeKept
 	}
@@ -179,9 +187,28 @@ func osdStorageFieldName(f osdStorageField) string {
 		return "object store"
 	case f&osdStorageInMemory != 0:
 		return "in-memory size"
+	case f&osdStorageCapacity != 0:
+		return "filesystem limit"
 	case f&osdStorageVolume != 0:
 		return "volume"
 	default:
 		return "startup benchmark"
 	}
+}
+
+// WithFilesystemLimit gives each BlueStore OSD its own size-limited tmpfs
+// filesystem, including OSDs added later. maxBytes must be positive. It is
+// independent of WithBlockSize and cannot be combined with WithInMemory,
+// WithVolume or MemStore. An essential-image keeper preserves each filesystem
+// across daemon Stop/Start; keeper or engine loss can lose all its data.
+// The ceilings do not reserve RAM or limit daemon RSS; budget engine memory
+// for every daemon and keeper. Rootless engines may refuse tmpfs volumes.
+// Use OSDContainer.ExhaustFilesystem to fill only that daemon's filesystem.
+// No host paths, privileged containers or kernel modules are required.
+//
+//purpose:construction
+func (o OSDStorage) WithFilesystemLimit(maxBytes int64) OSDStorage {
+	o.set |= osdStorageCapacity
+	o.capacityMax = maxBytes
+	return o
 }

@@ -42,11 +42,12 @@ type osdFleet struct {
 	// owner is the cluster that the handles the fleet creates belong to; the
 	// fleet records it in OSDContainer.owner and DetachedOSD.cluster and
 	// calls nothing on it.
-	owner        *Container
-	facts        func() ClusterFacts
-	keyArgs      func(CephxCipher) ([]string, error)
-	launchRecipe func(osd *OSDContainer, keyring []byte) *osdLaunchRecipe
-	clearSocket  func(ctx context.Context, daemon string) error
+	owner           *Container
+	facts           func() ClusterFacts
+	keyArgs         func(CephxCipher) ([]string, error)
+	launchRecipe    func(osd *OSDContainer, keyring []byte) *osdLaunchRecipe
+	clearSocket     func(ctx context.Context, daemon string) error
+	prepareCapacity func(context.Context, int) error
 	// addStray records a control-container key file that registerOSD could
 	// not remove for sure, for the auth ledger to remove later.
 	addStray func(path string, copying bool)
@@ -78,7 +79,7 @@ func (c *Container) osdFleet() osdFleet {
 		osdFleetState: &c.fleet, conn: c.conn(),
 		runDir: &c.runDir, startup: &c.startup, settings: c.settings,
 		owner: c, facts: c.staticFacts, keyArgs: c.generateKeyArgs, launchRecipe: c.newOSDLaunchRecipe, clearSocket: c.clearAdminSocket,
-		addStray: c.addAuthStray,
+		addStray: c.addAuthStray, prepareCapacity: c.prepareOSDCapacity,
 	}
 }
 
@@ -288,6 +289,11 @@ func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image strin
 	}
 	if err := f.clearSocket(ctx, fmt.Sprintf("osd.%d", id)); err != nil {
 		return launch, err
+	}
+	if f.prepareCapacity != nil {
+		if err := f.prepareCapacity(ctx, id); err != nil {
+			return launch, err
+		}
 	}
 	launch.recipe = f.launchRecipe(osd, keyring)
 	return launch, nil

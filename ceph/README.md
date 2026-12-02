@@ -208,3 +208,42 @@ Each retry rechecks native absence. A successful call is idempotent and never
 acts on a later replacement. Other stale or detached handles are refused.
 Do not race external registration or storage changes with this operation:
 the fixture's topology lock does not serialize external commands.
+
+### Independently bounded daemon filesystems
+
+Select `OSDStorage{}.WithFilesystemLimit(512 << 20)` or
+`MonitorStorage{}.WithFilesystemLimit(128 << 20)` through the corresponding
+storage option before `Run`. Each daemon, including one added later, gets its
+own Docker local tmpfs volume and network-isolated essential-image keeper.
+The OSD limit is independent of the sparse BlueStore block's logical size.
+These backends cannot be combined with shared OSD in-memory storage, ordinary
+volume storage or MemStore. Retained replacement, offline tools and checkpoints
+remain features of ordinary volume storage.
+
+A selected OSD or MON handle's `ExhaustFilesystem` takes a `FilesystemFill`
+with positive `MaxBytes` and `Timeout` (at most two minutes). The byte budget
+must not exceed its filesystem ceiling plus 64 KiB. It returns an owned
+`FilesystemExhaustion` even when a dispatched allocation fails or its reply is
+lost. Keep that handle and explicitly call `Release`; a second fill is refused
+until the first is released. `Status` exposes the allocation result, descriptor
+closure and native block/inode accounting. Only `Outcome == "byte-ceiling"`
+means a write returned ENOSPC with no available bytes and free inodes. An
+exhausted budget, OOM, missing result, inode limit or another allocation refusal
+is not that result. Status errors preserve uncertainty.
+
+`Release` fences delayed fill requests and removes only the identified filler
+inode after the writer relinquishes its process lock. Busy or uncertain cleanup
+is retryable. It does not restart a failed daemon or restore quorum. Perform
+that recovery explicitly and verify acknowledged payloads and daemon identity.
+Cluster termination removes the owned filesystems, including unclosed fillers,
+only after the owned-container scan confirms their users are gone.
+
+These ceilings bound filesystem allocation, not daemon RSS or engine memory.
+They reserve no RAM, tmpfs may swap, and memory pressure can prevent reaching
+the ceiling. Budget the sum of daemon stores and processes against engine/VM
+memory. Losing or restarting a keeper, or restarting the engine, can lose store
+data. The fixture refuses further operations after a keeper generation changes.
+A compatible Linux Docker engine with local tmpfs volumes and Python 3 in the
+essential image is required; rootless/managed engines may refuse it. No host
+mount, privileged container or module loading is performed. Fullness ratios,
+separate DB/WAL exhaustion and host storage adoption are independent concerns.

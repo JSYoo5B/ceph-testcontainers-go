@@ -12,6 +12,7 @@ import (
 type options struct {
 	// monitorVolume keeps every MON store in its own cluster-owned volume
 	// (WithMonitorStorage).
+	monitorCapacity   int64
 	monitorVolume     bool
 	imageSet          *ImageSet
 	osds              int
@@ -27,6 +28,7 @@ type options struct {
 	managers          int
 	noInitialManagers bool
 	blockSize         int64
+	osdCapacity       int64
 	osdMemorySize     int64
 	osdVolumeStorage  bool
 	osdBenchmark      OSDBenchmarkPolicy
