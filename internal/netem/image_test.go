@@ -24,10 +24,11 @@ func TestImageContractAndOperationRejectTheSameTools(t *testing.T) {
 	if !errors.Is((Preflight{}).Check(valid), ErrPermissionDenied) {
 		t.Fatal("image verdict consumed the engine's NET_ADMIN decision")
 	}
-	for _, report := range []Report{{Missing: []string{}}, {Missing: []string{}, Broken: []string{"tc -V"}}} {
-		if !errors.Is(report.CheckImage(), ErrImageUnsupported) {
-			t.Fatal("accepted an incomplete or broken tool check")
-		}
+	if err := (Report{Missing: []string{}}).CheckImage(); err == nil || errors.Is(err, ErrImageUnsupported) {
+		t.Fatal("incomplete tool report was judged as image evidence")
+	}
+	if !errors.Is((Report{Missing: []string{}, Broken: []string{"tc -V"}}).CheckImage(), ErrImageUnsupported) {
+		t.Fatal("accepted a completed broken tool check")
 	}
 }
 
@@ -66,5 +67,29 @@ esac`
 	}
 	if len(report.Add) != 0 || strings.Contains(string(raw), "MUTATION") {
 		t.Fatalf("image probe modified qdiscs: %s", raw)
+	}
+}
+
+func TestImageProbeKilledToolDoesNotReportABrokenImage(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh unavailable")
+	}
+	dir := t.TempDir()
+	// The substituted tc terminates its own process. The shared Python
+	// probe must not turn that execution failure into a broken-tool report.
+	for _, name := range []string{"sh", "sleep", "tc", "ip"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!"+shell+"\nkill -KILL $$\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := exec.Command(python, "-c", Script, "image")
+	command.Env = []string{"PATH=" + dir}
+	if raw, err := command.CombinedOutput(); err == nil {
+		t.Fatalf("killed tool produced a completed image report: %s", raw)
 	}
 }

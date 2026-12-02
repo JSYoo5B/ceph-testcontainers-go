@@ -355,7 +355,7 @@ func TestProbeClassification(t *testing.T) {
 		want   error
 	}{
 		"missing tcpdump": {func(p map[string]any, _ *fakeBackend) { p["missing"] = []string{"tcpdump"} }, ErrImageUnsupported},
-		"incomplete":      {func(p map[string]any, _ *fakeBackend) { delete(p, "missing") }, ErrImageUnsupported},
+		"incomplete":      {func(p map[string]any, _ *fakeBackend) { delete(p, "missing") }, ceph.ErrNativeFailure},
 		"root":            {func(p map[string]any, _ *fakeBackend) { p["uid"], p["euid"] = 0, 0 }, ErrImageUnsupported},
 		"version broken": {func(p map[string]any, _ *fakeBackend) {
 			p["version"] = []any{1, "", "error while loading shared libraries"}
@@ -370,7 +370,7 @@ func TestProbeClassification(t *testing.T) {
 		"filter broken":   {func(p map[string]any, _ *fakeBackend) { p["filter"] = []any{1, "", "tcpdump: unknown option"} }, ErrImageUnsupported},
 		"no interface":    {func(p map[string]any, _ *fakeBackend) { delete(p, "mac"); p["mac_error"] = "[Errno 19] No such device" }, ceph.ErrInvalidRequest},
 		"other interface": {func(p map[string]any, _ *fakeBackend) { p["mac"] = "02:42:ac:11:00:09" }, ceph.ErrInvalidRequest},
-		"no report":       {func(_ map[string]any, f *fakeBackend) { f.probeStdout, f.probeStderr = "garbage", "Traceback" }, ErrImageUnsupported},
+		"no report":       {func(_ map[string]any, f *fakeBackend) { f.probeStdout, f.probeStderr = "garbage", "Traceback" }, ceph.ErrNativeFailure},
 		"refused report": {func(_ map[string]any, f *fakeBackend) {
 			f.probeStdout, f.probeStderr = "x", "exec /usr/bin/python3: operation not permitted"
 		}, ErrPermissionDenied},

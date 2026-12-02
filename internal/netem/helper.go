@@ -3,7 +3,6 @@ package netem
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -28,25 +27,24 @@ func HelperOptions(networkMode container.NetworkMode) []testcontainers.Container
 type Runner func(ctx context.Context, label string, argv ...string) (supervised.Report, error)
 
 // RunScript runs Script with args through run and decodes its report. A
-// helper that cannot run python3 or whose script fails is
-// ErrImageUnsupported; a timeout or an undecodable report is an error of
-// neither kind.
+// helper that cannot run python3 is ErrImageUnsupported. Failed execution,
+// timeout, truncated output and undecodable reports are inconclusive.
 func RunScript(ctx context.Context, run Runner, label string, args ...string) (Report, error) {
 	result, err := run(ctx, label, append([]string{"python3", "-c", Script}, args...)...)
-	var exit *supervised.ExitError
-	if errors.As(err, &exit) && (exit.Code == 126 || exit.Code == 127) {
+	if supervised.MissingPython(err) {
 		return Report{}, fmt.Errorf("%w: it cannot run python3", ErrImageUnsupported)
 	}
 	if err != nil {
 		return Report{}, fmt.Errorf("%s: %w", label, err)
 	}
-	if result.TimedOut {
-		// Too slow says nothing about the image.
-		return Report{}, fmt.Errorf("%s timed out", label)
+	if result.TimedOut || result.StdoutTruncated || result.StderrTruncated {
+		return Report{}, fmt.Errorf("%s did not return a complete result", label)
 	}
-	if result.ExitCode != 0 || result.StdoutTruncated {
-		// The contract's script failed: the image, whatever tc reported.
-		return Report{}, fmt.Errorf("%w: %v", ErrImageUnsupported, CommandError(label, result))
+	if result.ExitCode == 126 || result.ExitCode == 127 {
+		return Report{}, fmt.Errorf("%w: it cannot run python3", ErrImageUnsupported)
+	}
+	if result.ExitCode != 0 {
+		return Report{}, fmt.Errorf("%s: helper probe exited with status %d", label, result.ExitCode)
 	}
 	var report Report
 	if err := json.Unmarshal(result.Stdout, &report); err != nil {

@@ -223,15 +223,13 @@ func result(value []any, name string) (int, string, error) {
 // netem image without interpreting any engine capability or modifying a qdisc.
 // Preflight.Check uses the same rule before its engine checks.
 func (report Report) CheckImage() error {
-	// The helper's script wrote this report; anything that it leaves out or
-	// gets wrong is a helper that does not meet the contract.
 	switch {
 	case report.Missing == nil:
-		return fmt.Errorf("%w: the preflight report lists no missing executables", ErrImageUnsupported)
+		return fmt.Errorf("the preflight report lists no missing executables")
 	case len(report.Missing) > 0:
 		return fmt.Errorf("%w: missing %s", ErrImageUnsupported, strings.Join(report.Missing, ", "))
 	case report.Broken == nil:
-		return fmt.Errorf("%w: the preflight report lists no broken commands", ErrImageUnsupported)
+		return fmt.Errorf("the preflight report lists no broken commands")
 	case len(report.Broken) > 0:
 		return fmt.Errorf("%w: failed %s", ErrImageUnsupported, strings.Join(report.Broken, ", "))
 	}

@@ -170,3 +170,43 @@ func TestImageFailuresRetainCleanupAndHideRawOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestImageHelperInconclusiveResultsStayUnknown(t *testing.T) {
+	for _, contract := range []ImageContract{ImageContractCapture, ImageContractNetem} {
+		valid := `{"missing":[],"broken":[]}`
+		if contract == ImageContractCapture {
+			valid = `{"uid":1000,"euid":1000,"missing":[],"version":[0,"tcpdump version 4.99.5",""],"filter":[0,"compiled",""]}`
+		}
+		for _, tc := range []struct {
+			name string
+			run  supervised.Report
+		}{
+			{"killed", supervised.Report{ExitCode: 137}},
+			{"killed after output", supervised.Report{ExitCode: 137, Stdout: []byte(valid)}},
+			{"script failure", supervised.Report{ExitCode: 1}},
+			{"malformed", supervised.Report{Stdout: []byte("private probe diagnostic")}},
+			{"incomplete object", supervised.Report{Stdout: []byte(`{}`)}},
+			{"null", supervised.Report{Stdout: []byte(`null`)}},
+			{"truncated stdout", supervised.Report{Stdout: []byte(valid), StdoutTruncated: true}},
+			{"truncated stderr", supervised.Report{Stdout: []byte(valid), StderrTruncated: true}},
+			{"timeout", supervised.Report{TimedOut: true}},
+		} {
+			t.Run(string(contract)+"/"+tc.name, func(t *testing.T) {
+				command := func(context.Context, []string) (supervised.Report, error) { return tc.run, nil }
+				ctr := &testContainer{id: "owned", exec: command, run: command}
+				p := &testProbes{starts: []testStart{{ctr: ctr}}}
+				report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "image", Contract: contract}})
+				if err == nil || report.Images[0].Verdict() != StateUnknown || report.Images[0].Checks[0].Kind != "" {
+					t.Fatalf("inconclusive result judged the image: report=%+v err=%v", report.Images[0], err)
+				}
+				if ctr.terminated != 1 || !ctr.terminateCtxLive || !report.Helpers[0].Released {
+					t.Fatalf("inconclusive probe lost cleanup: %+v", report.Helpers)
+				}
+				data, marshalErr := json.Marshal(report)
+				if marshalErr != nil || strings.Contains(string(data), "private probe diagnostic") || strings.Contains(err.Error(), "private probe diagnostic") {
+					t.Fatal("probe diagnostic escaped the report boundary")
+				}
+			})
+		}
+	}
+}
