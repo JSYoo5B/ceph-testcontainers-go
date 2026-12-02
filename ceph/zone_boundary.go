@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -186,12 +188,15 @@ func (b *zoneBoundary) addRouter(ctx context.Context, zone string) error {
 		testcontainers.WithLabels(map[string]string{zoneLabel: zone}),
 		zoneRouterConfinement())
 	if ctr == nil {
-		return fmt.Errorf("start the router of zone %s: %w", zone, err)
+		return fmt.Errorf("start the router of zone %s: %w", zone, zoneImageStartError(ctx, err))
 	}
 	router := &zoneRouter{zone: zone, ctr: ctr, addrs: map[NetworkPlane]netip.Addr{}, ifaces: map[NetworkPlane]string{}}
 	b.routers[zone] = router
 	if err != nil {
-		return fmt.Errorf("start the router of zone %s: %w", zone, err)
+		return fmt.Errorf("start the router of zone %s: %w", zone, zoneImageStartError(ctx, err))
+	}
+	if err := b.checkImage(ctx, ctr, zoneimage.Router); err != nil {
+		return fmt.Errorf("router of zone %s: %w", zone, err)
 	}
 	for _, plane := range b.sortedPlanes() {
 		if _, err := b.docker.NetworkConnect(ctx, b.planes[plane], mobycl.NetworkConnectOptions{Container: ctr.GetContainerID()}); err != nil {
@@ -383,8 +388,11 @@ func (b *zoneBoundary) enroll(ctx context.Context, ctr testcontainers.Container)
 			member.agent = agent
 		}
 		if err != nil {
-			return fmt.Errorf("start the route agent of %s: %w", name, err)
+			return fmt.Errorf("start the route agent of %s: %w", name, zoneImageStartError(ctx, err))
 		}
+	}
+	if err := b.checkImage(ctx, member.agent, zoneimage.Agent); err != nil {
+		return fmt.Errorf("route agent of %s: %w", name, err)
 	}
 	out, err := b.exec(ctx, member.agent, "ip", "-o", "-4", "addr", "show")
 	if err != nil {
@@ -673,6 +681,45 @@ func (b *zoneBoundary) exec(ctx context.Context, ctr testcontainers.Container, a
 	defer cancel()
 	out, err := commandOnce(ctx, ctr, args...)
 	return strings.TrimSpace(string(out)), err
+}
+
+// zoneImageStartError classifies only an explicit missing executable.
+func zoneImageStartError(ctx context.Context, err error) error {
+	if ctx.Err() == nil && imageexec.MissingExecutable(err) {
+		return classify(ErrImageCapability, zoneimage.ErrCapability)
+	}
+	return err
+}
+
+// checkImage uses the preflight's exact lookup and classification before the
+// boundary mutates plane attachments or routes. The caller already owns ctr.
+func (b *zoneBoundary) checkImage(ctx context.Context, ctr testcontainers.Container, role zoneimage.Role) error {
+	out, err := b.exec(ctx, ctr, zoneimage.Argv(role)...)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if errors.Is(err, ErrImageCapability) || imageexec.MissingExecutable(err) || imageexec.ContainerFailure(ctx, ctr) {
+			return classify(ErrImageCapability, zoneimage.ErrCapability)
+		}
+		var native *NativeFailure
+		if !errors.As(err, &native) {
+			return err
+		}
+		checked := zoneimage.Check(role, native.ExitCode, []byte(out))
+		if errors.Is(checked, zoneimage.ErrCapability) {
+			return classify(ErrImageCapability, checked)
+		}
+		return err
+	}
+	checked := zoneimage.Check(role, 0, []byte(out))
+	if errors.Is(checked, zoneimage.ErrCapability) {
+		return classify(ErrImageCapability, checked)
+	}
+	if checked != nil {
+		return classify(ErrNativeFailure, checked)
+	}
+	return nil
 }
 
 // router returns the router of zone after checking that every container on
