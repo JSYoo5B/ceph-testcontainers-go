@@ -26,6 +26,11 @@ launch recipe recorded, or from the image of `OSDOptions.WithImage`; it refuses
 `WithPlacement`. See [OSD storage](../internals/osd-storage.md) for the store
 checks.
 
+For native recovery tools while the daemon is detached, and for copying and
+restoring one offline OSD store before reopening it, see
+[Offline daemon stores](offline-stores.md). That guide also describes the
+volume-backed MON detach/tool/reopen workflow and its quorum constraints.
+
 ## Restarting a bridge MON
 
 A bridge MON preserves its recorded address when restarted. If its restart
