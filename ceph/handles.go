@@ -46,6 +46,9 @@ func (r *osdRegistry) current(handle *OSDContainer) error {
 // listing, so it is matched by that container, not by the pointer.
 func (t monitorTopology) currentMonitor(handle *MonitorContainer) (*MonitorContainer, error) {
 	name := handle.DaemonName
+	if t.detachedMonitor(name) != nil {
+		return nil, invalidRequest("monitor %s is detached or its detachment is pending; this handle is stale for other operations", name)
+	}
 	if name == "a" && t.firstMonitorStands() && handle.Container == t.first {
 		return handle, nil
 	}

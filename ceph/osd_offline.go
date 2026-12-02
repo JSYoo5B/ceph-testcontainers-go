@@ -1,0 +1,129 @@
+package ceph
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// OSDOfflineTool owns one isolated attachment to a DetachedOSD's volume-backed
+// store. Close ends access before Reopen. The cluster retains the store and
+// closes outstanding tools during Terminate. A tool image needs sleep, python3
+// and the native programs the caller selects; it gets no admin credentials
+// or network and cannot see sibling OSD directories. The OSD's own keyring
+// remains in its store. The selected store is
+// mounted at /store, on the Docker engine rather than the caller's filesystem.
+type OSDOfflineTool struct {
+	detached *DetachedOSD
+	tool     *offlineStoreTool
+	closed   bool
+}
+
+// StorePath is this attachment's engine-local path to the retained OSD store,
+// for example the --data-path argument of ceph-objectstore-tool. The path is
+// usable only inside the tool container while this attachment remains open.
+//
+//purpose:handoff
+func (t *OSDOfflineTool) StorePath() string { return "/store" }
+
+// OpenOfflineTool attaches a tool container from image to this detached store.
+// It refuses consumed or stale handles and another attachment. The returned
+// handle also owns partial startup: when it is non-nil, Close must succeed
+// before Reopen, another tool or checkpoint work can start. Ordinary named
+// volume BlueStore is the supported backend, as for Detach; container-local,
+// tmpfs, MemStore and device-backed stores are not implied.
+//
+// Native tools may change PG or object data. Reopen still validates whoami,
+// OSD/cluster UUIDs, keyring and the block file's inode/size; replacing those
+// identity files or the block file is refused rather than repaired. Recovery
+// of corrupted bytes and any daemon restart remain explicit test steps.
+//
+//purpose:condition,native
+func (d *DetachedOSD) OpenOfflineTool(ctx context.Context, image string) (*OSDOfflineTool, error) {
+	if d == nil || d.cluster == nil {
+		return nil, invalidRequest("offline access needs a detached OSD")
+	}
+	if strings.TrimSpace(image) == "" {
+		return nil, invalidRequest("offline tool image must not be blank")
+	}
+	c := d.cluster
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return nil, err
+	}
+	defer c.mu.Unlock()
+	if err := c.osdFleet().checkOfflineHandle(d); err != nil {
+		return nil, err
+	}
+	if err := d.checkCheckpointTool(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
+		return nil, err
+	}
+	t := &OSDOfflineTool{detached: d, tool: newOfflineStoreTool()}
+	d.offlineTool = t
+	volume := c.fleet.stores.volumeStorage()
+	err := t.tool.start(ctx, c, image, volume.name, fmt.Sprintf("ceph-%d", d.id), "/store")
+	return t, err
+}
+
+// Run executes one native command in the isolated tool. Pass /store as the
+// native tool's data path. NativeCommand's timeout, output and input limits
+// apply, including binary stdout for PG export. A nonzero exit code is a
+// result, not an error. Cancellation or a lost reply may leave the command's
+// mutation applied; nothing retries or undoes it. If its end is unconfirmed,
+// subsequent commands are refused until Close removes the tool container.
+// Calls serialize with Close, Reopen and checkpoint mutations.
+//
+//purpose:condition,native
+func (t *OSDOfflineTool) Run(ctx context.Context, command NativeCommand) (NativeCommandResult, error) {
+	if t == nil || t.detached == nil || t.detached.cluster == nil {
+		return NativeCommandResult{}, invalidRequest("offline tool is unavailable")
+	}
+	c := t.detached.cluster
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return NativeCommandResult{}, err
+	}
+	defer c.mu.Unlock()
+	if t.closed || t.detached.offlineTool != t {
+		return NativeCommandResult{}, invalidRequest("offline tool is closed or stale")
+	}
+	return t.tool.run(ctx, command)
+}
+
+// Close removes this tool attachment and its processes before releasing the
+// store for Reopen or another offline operation. It preserves the retained
+// store, retries incomplete removal, and is idempotent after success. ctx
+// bounds this attempt; an error retains ownership for retry or Terminate.
+//
+//purpose:condition,native,lifetime
+func (t *OSDOfflineTool) Close(ctx context.Context) error {
+	if t == nil || t.detached == nil || t.detached.cluster == nil {
+		return invalidRequest("offline tool is unavailable")
+	}
+	c := t.detached.cluster
+	if err := c.lockTopology(ctx); err != nil {
+		return err
+	}
+	defer c.mu.Unlock()
+	return t.closeLocked(ctx)
+}
+
+func (t *OSDOfflineTool) closeLocked(ctx context.Context) error {
+	if t.closed {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if err := t.tool.close(ctx); err != nil {
+		return err
+	}
+	t.closed = true
+	if t.detached.offlineTool == t {
+		t.detached.offlineTool = nil
+	}
+	return nil
+}

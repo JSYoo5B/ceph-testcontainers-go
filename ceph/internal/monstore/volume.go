@@ -112,7 +112,9 @@ type Volume struct {
 	// set has an unknown create outcome and is never created again.
 	createRequested bool
 	generation      int
-	Attachment      *Attachment
+	// offlineHeld excludes generation creation and volume removal until tool cleanup.
+	offlineHeld bool
+	Attachment  *Attachment
 	// Endpoint is the address the first generation bound, recorded after its
 	// ready check; hold is the exact hold on it while a replacement is created
 	// (address.go).
@@ -292,6 +294,9 @@ func (s *Volume) confirmGone(ctx context.Context, afterScan bool) (err error) {
 // foreign volume is never removed. A volume that is confirmed missing settles
 // the record. A hold on the MON's address is released first (address.go).
 func (s *Volume) release(ctx context.Context, afterScan bool) (err error) {
+	if s.offlineHeld {
+		return fmt.Errorf("MON %s store has an open or unconfirmed offline tool", s.mon)
+	}
 	if s.Phase == Released {
 		return nil
 	}

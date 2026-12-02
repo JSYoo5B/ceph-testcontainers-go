@@ -1,0 +1,283 @@
+package ceph
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+// DetachedMonitor owns an offline, volume-backed MON store. Its MON remains
+// in the monmap, so taking it offline requires a surviving majority. The
+// cluster retains the volume until normal teardown. A handle is consumed by
+// Reopen and cannot be used for a later generation.
+type DetachedMonitor struct {
+	cluster           *Container
+	name, image, fsid string
+	survivors         string
+	member            quorumMember
+	store             *monstore.Volume
+	source            *MonitorContainer
+	ready             bool
+	tool              *MonitorOfflineTool
+}
+
+// Name returns the retained MON name.
+//
+//purpose:observation
+func (d *DetachedMonitor) Name() string { return d.name }
+
+// ClusterFSID returns the cluster identity recorded before detachment.
+//
+//purpose:observation
+func (d *DetachedMonitor) ClusterFSID() string { return d.fsid }
+
+// Detach removes this MON's container while retaining its store, name,
+// membership and pinned address. It requires MonitorStorage.WithVolume and a
+// surviving majority quorum. No store is formatted and membership is not
+// removed. The returned handle supports exclusive offline tools and Reopen.
+//
+// If removal is uncertain, the handle is returned with the error and remains
+// owned, but tools and Reopen refuse it. Retry Detach on this original MON
+// handle to finish removal, or terminate the cluster.
+//
+//purpose:condition,lifetime
+func (m *MonitorContainer) Detach(ctx context.Context) (*DetachedMonitor, error) {
+	c, err := m.cluster("MonitorContainer.Detach")
+	if err != nil {
+		return nil, err
+	}
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return nil, err
+	}
+	defer c.mu.Unlock()
+	return c.detachMonitor(ctx, m)
+}
+
+// detachMonitor runs while the caller holds c.mu.
+func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer) (*DetachedMonitor, error) {
+	if !c.settings.monitorVolume {
+		return nil, invalidRequest("MonitorContainer.Detach needs MonitorStorage.WithVolume")
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	t := c.monitorTopology()
+	d := t.detachedMonitor(handle.DaemonName)
+	if d != nil {
+		if d.source != handle && !(handle.DaemonName == "a" && d.source.Container == handle.Container) {
+			return nil, invalidRequest("monitor %s is already detached by another handle", handle.DaemonName)
+		}
+		if d.ready {
+			return d, c.offlineMonitorControl(ctx, d)
+		}
+	} else {
+		cur, err := t.currentMonitor(handle)
+		if err != nil {
+			return nil, err
+		}
+		store := c.monStores.Store(cur.DaemonName)
+		if store == nil || store.Phase != monstore.Bound || store.Endpoint == nil || store.Attachment == nil || cur.Container == nil || store.Attachment.ID != cur.GetContainerID() {
+			return nil, invalidRequest("monitor %s has no ready store attached to this generation", cur.DaemonName)
+		}
+		if err := c.monitorReplacementQuorum(ctx, cur.DaemonName); err != nil {
+			return nil, err
+		}
+		if _, _, err := c.monitorReplacementMaterial(ctx); err != nil {
+			return nil, err
+		}
+		fsid, err := (osdMap{c.conn()}).fsid(ctx)
+		if err != nil {
+			return nil, err
+		}
+		status, err := (daemonMaps{c.conn()}).quorum(ctx)
+		if err != nil {
+			return nil, err
+		}
+		survivors, err := monitorBootstrapAddresses(status.withoutMonitor(cur.DaemonName))
+		if err != nil {
+			return nil, err
+		}
+		var member quorumMember
+		for _, m := range status.MonMap.Mons {
+			if m.Name == cur.DaemonName {
+				member = m
+			}
+		}
+		d = &DetachedMonitor{cluster: c, name: cur.DaemonName, image: cur.image, fsid: fsid, store: store, source: cur, survivors: survivors, member: member}
+		t.recordDetachedMonitor(d)
+	}
+	if err := c.native.fence(ctx, d.source.GetContainerID()); err != nil {
+		return d, fmt.Errorf("settle monitor %s native commands: %w", d.name, err)
+	}
+	gens := c.monitorGenerations(d.name, nil, nil)
+	if err := d.store.StopGeneration(ctx, gens); err != nil {
+		return d, err
+	}
+	if d.name == "a" && d.source.Container == t.first {
+		t.markFirstMonitorTerminated()
+	}
+	t.roster.dropMonitor(d.name)
+	d.ready = true
+	return d, c.offlineMonitorControl(ctx, d)
+}
+
+// offlineMonitorControl pins the independent CLI to the confirmed survivors
+// while the detached MON remains a monmap member. It does not change membership.
+func (c *Container) offlineMonitorControl(ctx context.Context, d *DetachedMonitor) error {
+	if err := cephconf.CopyMonitorHost(ctx, c.conn().cliContainer(), d.survivors, ""); err != nil {
+		return fmt.Errorf("select surviving MON bootstrap addresses: %w", err)
+	}
+	return nil
+}
+
+// currentDetachedMonitor checks handle and store generation with c.mu held.
+func (c *Container) currentDetachedMonitor(d *DetachedMonitor) error {
+	if d == nil || d.cluster != c || c.monitorTopology().detachedMonitor(d.name) != d || c.monStores.Store(d.name) != d.store {
+		return invalidRequest("detached MON handle is stale or belongs to another cluster")
+	}
+	if !d.ready || d.store.Phase != monstore.Bound || d.store.Attachment != nil {
+		return invalidRequest("monitor %s detachment is incomplete or its store has a generation attached; retry Detach or terminate the cluster", d.name)
+	}
+	return nil
+}
+
+// Reopen starts the retained MON on its existing volume and pinned address,
+// then waits for it to rejoin the quorum. It refuses an open or unconfirmed
+// offline tool; Close the tool first. DaemonOptions.WithImage selects a new
+// image, otherwise the original MON image is used. A missing store is refused,
+// never formatted. Successful creation consumes this detached handle even if
+// startup fails; the returned MON handle owns that partial generation.
+// If creation loses its reply without returning a container, the detached
+// record retains an unknown attachment. No tool or retry may start another
+// generation; only cluster Terminate settles that outcome by its owned-label
+// scan. A failure before creation leaves this handle retryable.
+//
+//purpose:condition,lifetime
+func (d *DetachedMonitor) Reopen(ctx context.Context, opts ...DaemonOptions) (*MonitorContainer, error) {
+	if d == nil || d.cluster == nil {
+		return nil, invalidRequest("DetachedMonitor.Reopen needs an owned handle")
+	}
+	daemon, err := resolveDaemonOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	c := d.cluster
+	if err := c.checkClockArming(daemon); err != nil {
+		return nil, err
+	}
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return nil, err
+	}
+	defer c.mu.Unlock()
+	if err := c.currentDetachedMonitor(d); err != nil {
+		return nil, err
+	}
+	if d.tool != nil {
+		return nil, invalidRequest("monitor %s has an open or unconfirmed offline tool; close it before Reopen", d.name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	if err := c.offlineMonitorControl(ctx, d); err != nil {
+		return nil, err
+	}
+	if _, err := d.store.OfflineVolume(ctx); err != nil {
+		return nil, err
+	}
+	var status QuorumStatus
+	if err := clusterutil.Poll(ctx, func() (bool, error) {
+		var queryErr error
+		status, queryErr = (daemonMaps{c.conn()}).quorum(ctx)
+		return queryErr == nil && status.hasMajority(), queryErr
+	}); err != nil {
+		return nil, fmt.Errorf("wait for surviving MON quorum before reopen: %w", err)
+	}
+	if err := d.checkMonmap(status); err != nil {
+		return nil, err
+	}
+	key, monmap, err := c.monitorReplacementMaterial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	config, err := monitorJoinConfig(c.bootstrap.rawConfig())
+	if err != nil {
+		return nil, err
+	}
+	join := monitorJoin{name: d.name, config: config, key: key, monmap: monmap, clock: daemon.clock}
+	image := d.image
+	if daemon.imageSet {
+		image = daemon.image
+	}
+	gens := c.monitorGenerations(d.name, func(ports []int) []testcontainers.ContainerCustomizer { return c.monitorJoinOptions(join, ports) }, monitorSocketReady(d.name))
+	gens.beforeCreate = func(ctx context.Context) error { return c.clearAdminSocket(ctx, "mon."+d.name) }
+	id, startErr := d.store.StartGeneration(ctx, gens, image)
+	ctr := gens.created[id]
+	if ctr == nil {
+		return nil, startErr
+	}
+	next := &MonitorContainer{DaemonName: d.name, owner: c, image: image, Container: ctr}
+	t := c.monitorTopology()
+	t.roster.addMonitor(d.name, next)
+	t.forgetDetachedMonitor(d.name)
+	if daemon.clock {
+		c.recordClockArming(d.name)
+	}
+	if startErr != nil {
+		return next, startErr
+	}
+	if err := clusterutil.Poll(ctx, func() (bool, error) {
+		status, err := (daemonMaps{c.conn()}).quorum(ctx)
+		return slices.Contains(status.QuorumNames, d.name), err
+	}); err != nil {
+		return next, fmt.Errorf("monitor %s did not rejoin quorum: %w", d.name, err)
+	}
+	return next, t.refreshMonitorConfig(ctx)
+}
+
+// closeOfflineMonitorTools runs before store release during Terminate, with
+// the topology lock held. A failed close retains its handle for the next call.
+func (c *Container) closeOfflineMonitorTools(ctx context.Context) error {
+	var errs []error
+	for _, d := range c.monitorTopology().detachedMonitorHandles() {
+		if d.tool != nil {
+			if err := d.tool.closeLocked(ctx); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkMonmap refuses a same-name member whose retained native endpoint changed.
+func (d *DetachedMonitor) checkMonmap(status QuorumStatus) error {
+	if status.MonMap.FSID != d.fsid {
+		return invalidRequest("retained monitor %s belongs to another cluster FSID", d.name)
+	}
+	for _, member := range status.MonMap.Mons {
+		if member.Name == d.name {
+			if !slices.Equal(member.PublicAddrs.Addrvec, d.member.PublicAddrs.Addrvec) {
+				return invalidRequest("retained monitor %s monmap address changed", d.name)
+			}
+			return nil
+		}
+	}
+	return invalidRequest("retained monitor %s is no longer a monmap member", d.name)
+}
+
+// checkDetachedMonitorMembership reads the surviving quorum before native store
+// access. The caller holds c.mu; startupTimeout bounds election/read retries.
+func (c *Container) checkDetachedMonitorMembership(ctx context.Context, d *DetachedMonitor) error {
+	var status QuorumStatus
+	if err := clusterutil.Poll(ctx, func() (bool, error) {
+		var err error
+		status, err = (daemonMaps{c.conn()}).quorum(ctx)
+		return err == nil && status.hasMajority(), err
+	}); err != nil {
+		return err
+	}
+	return d.checkMonmap(status)
+}

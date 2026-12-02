@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 323,
+  "count": 342,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -625,9 +625,55 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.DetachedMonitor",
+      "kind": "type",
+      "proposed": "ceph.DetachedMonitor",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.ClusterFSID",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.ClusterFSID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.Name",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.Name",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.OpenOfflineTool",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image string) (*MonitorOfflineTool, error)",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.OpenOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.Reopen",
+      "kind": "method",
+      "signature": "func(ctx context.Context, opts ...DaemonOptions) (*MonitorContainer, error)",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.Reopen",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.DetachedOSD",
       "kind": "type",
       "proposed": "ceph.DetachedOSD",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedOSD.Checkpoint",
+      "kind": "method",
+      "signature": "func(ctx context.Context, maxBytes int64) (*OSDCheckpoint, error)",
+      "receiver": "*DetachedOSD",
+      "proposed": "ceph.DetachedOSD.Checkpoint",
       "decision": "baseline"
     },
     {
@@ -652,6 +698,14 @@
       "signature": "func() string",
       "receiver": "*DetachedOSD",
       "proposed": "ceph.DetachedOSD.Image",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedOSD.OpenOfflineTool",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image string) (*OSDOfflineTool, error)",
+      "receiver": "*DetachedOSD",
+      "proposed": "ceph.DetachedOSD.OpenOfflineTool",
       "decision": "baseline"
     },
     {
@@ -1058,6 +1112,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorContainer.Detach",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*DetachedMonitor, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.Detach",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1087,6 +1149,36 @@
       "signature": "func(ctx context.Context) (string, error)",
       "receiver": "*MonitorContainer",
       "proposed": "ceph.MonitorContainer.Version",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool",
+      "kind": "type",
+      "proposed": "ceph.MonitorOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool.Close",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool.Run",
+      "kind": "method",
+      "signature": "func(ctx context.Context, command NativeCommand) (NativeCommandResult, error)",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool.StorePath",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.StorePath",
       "decision": "baseline"
     },
     {
@@ -1321,6 +1413,28 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDCheckpoint",
+      "kind": "type",
+      "proposed": "ceph.OSDCheckpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDCheckpoint.Close",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDCheckpoint",
+      "proposed": "ceph.OSDCheckpoint.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDCheckpoint.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDCheckpoint",
+      "proposed": "ceph.OSDCheckpoint.Restore",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDConfig",
       "kind": "type",
       "proposed": "ceph.OSDConfig",
@@ -1494,6 +1608,36 @@
       "current": "ceph.OSDObjectStore",
       "kind": "type",
       "proposed": "ceph.OSDObjectStore",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool",
+      "kind": "type",
+      "proposed": "ceph.OSDOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.Close",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.Run",
+      "kind": "method",
+      "signature": "func(ctx context.Context, command NativeCommand) (NativeCommandResult, error)",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.StorePath",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.StorePath",
       "decision": "baseline"
     },
     {
