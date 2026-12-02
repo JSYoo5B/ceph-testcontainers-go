@@ -78,6 +78,15 @@ class ImageRequirementComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(check.ContractError, "undocumented: native/image.native"):
             self.compare()
 
+    def test_shared_check_key_needs_a_row_for_each_contract(self):
+        self.source.write_text(SOURCE.replace("ImageContractNative: {CheckNative}",
+                                              "ImageContractNative: {CheckTools}"))
+        self.write_rows(ROWS.replace("`image.native`", "`image.tools`"))
+        self.assertEqual(self.compare(), 2)
+        self.write_rows("\n".join(ROWS.splitlines()[:-1]) + "\n")
+        with self.assertRaisesRegex(check.ContractError, "undocumented: native/image.tools"):
+            self.compare()
+
     def test_duplicate_documented_requirement_fails(self):
         self.write_rows(ROWS + ROWS.splitlines()[-1] + "\n")
         with self.assertRaisesRegex(check.ContractError, "duplicate documented"):
