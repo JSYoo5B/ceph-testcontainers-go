@@ -37,7 +37,10 @@ func RunScript(ctx context.Context, run Runner, label string, args ...string) (R
 	if err != nil {
 		return Report{}, fmt.Errorf("%s: %w", label, err)
 	}
-	if result.TimedOut || result.StdoutTruncated || result.StderrTruncated {
+	if result.TimedOut {
+		return Report{}, fmt.Errorf("%s timed out", label)
+	}
+	if result.StdoutTruncated || result.StderrTruncated {
 		return Report{}, fmt.Errorf("%s did not return a complete result", label)
 	}
 	if result.ExitCode == 126 || result.ExitCode == 127 {
