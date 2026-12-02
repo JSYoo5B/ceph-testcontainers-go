@@ -62,7 +62,7 @@ except FileNotFoundError:
 
 if mode == 'release':
     # Tombstone before unlink also fences a fill whose exec was accepted late.
-    r = record or dict(outcome='unreached', closed=True)
+    r = record or dict(outcome='unknown', complete=False, closed=True)
     r['fenced'] = True
     save(r)
     try:
@@ -79,40 +79,53 @@ if mode == 'release':
     save(r)
     print(json.dumps(r))
 elif mode == 'status':
-    if record is None:
+    if (record is None or not record.get('complete') or not record.get('closed')
+            or record.get('outcome') not in ('unreached', 'allocation-refused', 'byte-ceiling')):
         raise RuntimeError('writer result is unknown')
     print(json.dumps(record))
 elif mode == 'fill':
     if record is not None:
         raise RuntimeError('fill was already dispatched or released; no replay')
-    r = dict(outcome='unreached', written_bytes=0, closed=False,
+    r = dict(outcome='unknown', complete=False, written_bytes=0, closed=False,
              before=vfs(), released=False, errno=0)
     # Save dispatch before create so an interrupted writer cannot be replayed.
     save(r)
     fd = -1
     start = time.monotonic()
+    finished = False
     try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-        s = os.fstat(fd)
-        r.update(device=s.st_dev, inode=s.st_ino)
-        save(r)
-        data = b'\xa5' * (64*1024)
-        while r['written_bytes'] < budget and time.monotonic()-start < seconds:
-            try:
-                n = os.write(fd, data[:min(len(data), budget-r['written_bytes'])])
-                r['written_bytes'] += n
-            except OSError as e:
-                r['errno'] = e.errno
-                r['at_refusal'] = vfs()
-                r['outcome'] = 'allocation-refused'
-                if e.errno == errno.ENOSPC and r['at_refusal']['available_bytes'] == 0 and r['at_refusal']['free_inodes'] > 0:
-                    r['outcome'] = 'byte-ceiling'
-                break
-        os.fsync(fd)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        except OSError as e:
+            r['errno'] = e.errno
+            r['at_refusal'] = vfs()
+            r['outcome'] = 'allocation-refused'
+        if fd >= 0:
+            s = os.fstat(fd)
+            r.update(device=s.st_dev, inode=s.st_ino)
+            save(r)
+            data = b'\xa5' * (64*1024)
+            while True:
+                if r['written_bytes'] >= budget or time.monotonic()-start >= seconds:
+                    r['outcome'] = 'unreached'
+                    break
+                try:
+                    n = os.write(fd, data[:min(len(data), budget-r['written_bytes'])])
+                    r['written_bytes'] += n
+                except OSError as e:
+                    r['errno'] = e.errno
+                    r['at_refusal'] = vfs()
+                    r['outcome'] = 'allocation-refused'
+                    if e.errno == errno.ENOSPC and r['at_refusal']['available_bytes'] == 0 and r['at_refusal']['free_inodes'] > 0:
+                        r['outcome'] = 'byte-ceiling'
+                    break
+            os.fsync(fd)
+        finished = True
     finally:
         if fd >= 0:
             os.close(fd)
         r['closed'] = True
+        r['complete'] = finished
         r['after'] = vfs()
         save(r)
     print(json.dumps(r))
