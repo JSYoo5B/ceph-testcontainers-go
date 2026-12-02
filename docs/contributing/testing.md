@@ -125,6 +125,14 @@ Some changes need more:
 - A public API change: regenerate and approve its catalogue and run
   `go run ./internal/tools/apinaming check` (see
   [Package layout and the export inventory](#package-layout-and-the-export-inventory)).
+
+- An image requirement change: compare the library's operation registry with
+  the images repository's documented contracts, as
+  [Image requirement checks](../guides/image-requirements.md) describes:
+
+  ```sh
+  python3 .github/scripts/check_image_requirements.py --images-root ../ceph-testcontainers-images
+  ```
 - A change under `.github/workflows`: run actionlint as Code checks does:
 
   ```sh

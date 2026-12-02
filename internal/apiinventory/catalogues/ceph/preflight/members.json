@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 44,
+  "count": 54,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -35,6 +35,22 @@
       "HelperRun.NetworkID field string `json:\"network_id,omitempty\"`",
       "HelperRun.Released field bool `json:\"released\"`",
       "HelperRun.Started field bool `json:\"started\"`"
+    ],
+    "ceph/preflight.ImageReport": [
+      "ImageReport.Helpers field []HelperRun `json:\"helpers,omitempty\"`",
+      "ImageReport.Images field []ImageResult `json:\"images\"`",
+      "ImageReport.SchemaVersion field int `json:\"schema_version\"`"
+    ],
+    "ceph/preflight.ImageRequest": [
+      "ImageRequest.BootstrapImage field string",
+      "ImageRequest.Contract field ImageContract",
+      "ImageRequest.Image field string"
+    ],
+    "ceph/preflight.ImageResult": [
+      "ImageResult.Checks field []Check `json:\"checks\"`",
+      "ImageResult.Contract field ImageContract `json:\"contract\"`",
+      "ImageResult.Image field string `json:\"image\"`",
+      "ImageResult.ImageID field string `json:\"image_id,omitempty\"`"
     ],
     "ceph/preflight.Images": [
       "Images.BlockIO field string",

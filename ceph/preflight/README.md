@@ -11,6 +11,64 @@ networking, packet capture, the IPv6 address families and the RBD immutable
 object cache. Preflight is something the test asks for: no fixture runs it,
 and a fixture's own operation-time checks still decide.
 
+## Image requirements
+
+`ObserveImages` checks an explicitly selected operation contract against an
+image reference. Its verdict concerns the image; `Observe` continues to judge
+the engine. An image that cannot run an engine probe still leaves that engine
+check unknown.
+
+```go
+report, err := preflight.ObserveImages(ctx,
+    preflight.ImageRequest{Image: blockio.HelperImage, Contract: preflight.ImageContractBlockIO},
+    preflight.ImageRequest{Image: clientImage, Contract: preflight.ImageContractImmutableObjectCache},
+)
+```
+
+Each `ImageResult` contains the supplied reference, the observed subject image
+ID when readable, and the requirement checks. `Verdict()` is `observed` when
+all requirements were observed, `unavailable` when one was proved missing, or
+`unknown` when a probe did not conclude. An unavailable image check has
+`KindImage`; a failed pull, interrupted command, denied helper configuration
+or failed native lookup proves no missing image requirement. Such failures
+return an error with fixed text. Reports contain no raw probe output or
+registry credentials. `ImageReport.Helpers` records confirmed removal and
+retains unconfirmed cleanup as a failure.
+
+| Contract | Image requirements and shared operation |
+| --- | --- |
+| `ImageContractBlockIO` | The keeper's tool gate, using its root/privileged helper configuration; retains `blockio.image-tools`. No loop device or dm table is allocated by the image probe. |
+| `ImageContractNetem` | The network and zone helper's tools, root user and command behavior. No qdisc or route is changed by the image probe. |
+| `ImageContractCapture` | The capture helper's own non-root user, tools, tcpdump version and filter compilation. No capture is opened. |
+| `ImageContractClock` | The same manifest, checksum and ELF admission as clock instrumentation. Its temporary container is created but never started. |
+| `ImageContractNativeCommand` | The actual Python supervisor running a no-op command, including its required Linux process primitives. |
+| `ImageContractBootstrap` | The first MON bootstrap's executable lookup, without bootstrapping a MON. |
+| `ImageContractRGWMetadata` | The supervised curl lookup used for multisite metadata comparison. Other multisite observations can still use their existing fallback when curl is absent. |
+| `ImageContractImmutableObjectCache` | The cache's Python ctypes/renameat2 binding, flock, cache executable and parent_cache plugin, reported separately. Engine filesystem rename support remains an engine check. |
+| `ImageContractDashboard` | Native module metadata from a minimal temporary MON/MGR fixture, through the same lookup and refusal as Dashboard startup. No OSD or service is started. |
+
+Dashboard needs `BootstrapImage`, an explicitly supplied matching essential
+image for its MON; `Image` is the MGR image under test. Other contracts refuse
+`BootstrapImage`. A normal Python interpreter lacks the MGR's native binding,
+so file presence or a substitute Python binding cannot establish the native
+`CanRun` observation. The `dashboard.cluster` helper entry records the fixture's
+aggregate lifetime, including its bridge, run volume and internal version
+probe; separate entries identify the observed MON and MGR containers.
+
+```go
+report, err := preflight.ObserveImages(ctx, preflight.ImageRequest{
+    Image: managerImage, Contract: preflight.ImageContractDashboard,
+    BootstrapImage: essentialImage,
+})
+```
+
+Each request has a two-minute observation budget and a separate 30-second
+cleanup budget. The caller can shorten observation with its context.
+Operation contracts select only the requirements the named operation uses;
+they do not certify the entire role image or predict a successful fixture,
+fault or recovery. The [requirement source and cross-repository comparison](../../docs/guides/image-requirements.md)
+describe how these contracts correspond to the images repository.
+
 ## Order of use
 
 1. **Observe** with `preflight.Observe` and the capabilities the test needs.

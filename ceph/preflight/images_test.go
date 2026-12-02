@@ -1,0 +1,172 @@
+package preflight
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+)
+
+func TestImageRequestsValidateBeforeStarting(t *testing.T) {
+	for _, requests := range [][]ImageRequest{
+		{{Image: "image", Contract: "unknown"}},
+		{{Contract: ImageContractBlockIO}},
+		{{Image: "image", Contract: ImageContractDashboard}},
+		{{Image: "image", Contract: ImageContractNativeCommand, BootstrapImage: "unused"}},
+		{{Image: "image", Contract: ImageContractBlockIO}, {Image: "image", Contract: "unknown"}},
+	} {
+		p := &testProbes{}
+		report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), requests)
+		if report != nil || !errors.Is(err, ceph.ErrInvalidRequest) || p.started != 0 {
+			t.Fatalf("invalid request started work: report=%v err=%v starts=%d", report, err, p.started)
+		}
+	}
+}
+
+func TestImageProbesShareOperationCommands(t *testing.T) {
+	bootstrap, err := cephRun().BootstrapToolsArgv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		contract ImageContract
+		argv     []string
+		output   string
+		code     int
+		want     State
+	}{
+		{ImageContractBlockIO, []string{"python3", "-I", "-c", control.ImageProbeScript}, `{"key":"tools","state":"observed"}`, 0, StateObserved},
+		{ImageContractBlockIO, []string{"python3", "-I", "-c", control.ImageProbeScript}, `{"key":"tools","state":"unavailable","kind":"image","missing":["dmsetup"]}`, 0, StateUnavailable},
+		{ImageContractCapture, captureprobe.ImageArgv(), `{"uid":1000,"euid":1000,"missing":["tcpdump"]}`, 0, StateUnavailable},
+		{ImageContractNativeCommand, []string{"python3", "-I", "-c", "pass"}, "", 0, StateObserved},
+		{ImageContractNativeCommand, []string{"python3", "-I", "-c", "pass"}, "", 127, StateUnavailable},
+		{ImageContractRGWMetadata, roleprobe.CurlArgv(), "", 0, StateObserved},
+		{ImageContractRGWMetadata, roleprobe.CurlArgv(), "", 127, StateUnavailable},
+		{ImageContractBootstrap, bootstrap, "", 0, StateObserved},
+		{ImageContractBootstrap, bootstrap, "tc-ceph: image: missing executable cat", 2, StateUnavailable},
+		{ImageContractImmutableObjectCache, rbdcache.ImageProbeArgv(), "rename=1\nflock=1\nbinary=1\nplugin=1\n", 0, StateObserved},
+	} {
+		t.Run(string(tc.contract)+"/"+string(tc.want), func(t *testing.T) {
+			command := func(_ context.Context, argv []string) (supervised.Report, error) {
+				if !slices.Equal(argv, tc.argv) {
+					t.Fatalf("probe is not the operation command: %v", argv)
+				}
+				return supervised.Report{ExitCode: tc.code, Stdout: []byte(tc.output)}, nil
+			}
+			ctr := &testContainer{id: "owned", exec: command, run: command}
+			p := &testProbes{starts: []testStart{{ctr: ctr}}}
+			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "caller/image:tag", Contract: tc.contract}})
+			if err != nil || report.Images[0].Verdict() != tc.want {
+				t.Fatalf("image verdict: %+v, %v", report, err)
+			}
+			for _, check := range report.Images[0].Checks {
+				if check.State == StateUnavailable && check.Kind != KindImage {
+					t.Fatalf("image refusal has kind %s", check.Kind)
+				}
+			}
+			if ctr.terminated != 1 || !ctr.terminateCtxLive || !report.Helpers[0].Released {
+				t.Fatalf("probe resource not released: %+v", report.Helpers)
+			}
+		})
+	}
+}
+
+func TestImageCacheReportsEveryRequirement(t *testing.T) {
+	ctr := &testContainer{id: "owned", exec: func(context.Context, []string) (supervised.Report, error) {
+		return supervised.Report{Stdout: []byte("rename=0\nflock=1\nbinary=0\nplugin=1\n")}, nil
+	}}
+	p := &testProbes{starts: []testStart{{ctr: ctr}}}
+	report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "image", Contract: ImageContractImmutableObjectCache}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []State{StateUnavailable, StateObserved, StateUnavailable, StateObserved} {
+		if report.Images[0].Checks[i].State != want {
+			t.Fatalf("cache requirements collapsed: %+v", report.Images[0])
+		}
+	}
+}
+
+func TestImageStartRequiresConclusiveEntrypointEvidence(t *testing.T) {
+	missing := errors.New(`OCI runtime create failed: exec: "sleep": executable file not found in $PATH`)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want State
+	}{
+		{"missing entrypoint", missing, StateUnavailable},
+		{"registry text", &pullError{err: missing}, StateUnknown},
+		{"registry denied", errors.New("registry denied the pull"), StateUnknown},
+		{"engine denied", errors.New("authorization denied a privileged container"), StateUnknown},
+		{"unrelated missing path", errors.New("mount source: no such file or directory"), StateUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &testProbes{starts: []testStart{{err: tc.err}}}
+			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "image", Contract: ImageContractBlockIO}})
+			if report.Images[0].Verdict() != tc.want || (err == nil) != (tc.want == StateUnavailable) {
+				t.Fatalf("start evidence: %+v, %v", report, err)
+			}
+			if !report.Helpers[0].Released {
+				t.Fatal("an uncreated resource was left unaccounted")
+			}
+		})
+	}
+}
+
+func TestImageFailuresRetainCleanupAndHideRawOutput(t *testing.T) {
+	private := "private-runtime-detail /sensitive/path secret-token"
+	for _, mode := range []string{"partial-start", "probe-error", "malformed", "truncated", "timeout", "cancel", "cleanup-error"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctr := &testContainer{id: "owned", exec: func(context.Context, []string) (supervised.Report, error) {
+				switch mode {
+				case "probe-error":
+					return supervised.Report{}, errors.New(private)
+				case "cancel":
+					cancel()
+					return supervised.Report{}, ctx.Err()
+				case "truncated":
+					return supervised.Report{StdoutTruncated: true, Stdout: []byte(private)}, nil
+				case "timeout":
+					return supervised.Report{TimedOut: true}, nil
+				case "cleanup-error":
+					return supervised.Report{Stdout: []byte(`{"key":"tools","state":"observed"}`)}, nil
+				default:
+					return supervised.Report{Stdout: []byte(private)}, nil
+				}
+			}}
+			start := testStart{ctr: ctr}
+			if mode == "partial-start" {
+				start.err = errors.New(private)
+			}
+			if mode == "cleanup-error" {
+				ctr.terminateErr = errors.New(private)
+			}
+			p := &testProbes{starts: []testStart{start}}
+			report, err := (checker{probes: func() prober { return p }}).checkImages(ctx, []ImageRequest{{Image: "image", Contract: ImageContractBlockIO}})
+			if err == nil || ctr.terminated != 1 || !ctr.terminateCtxLive {
+				t.Fatalf("failure lost cleanup: err=%v ctr=%+v", err, ctr)
+			}
+			data, marshalErr := json.Marshal(report)
+			if marshalErr != nil || strings.Contains(string(data), private) || strings.Contains(err.Error(), private) {
+				t.Fatalf("raw error/output leaked: %s, %v", data, err)
+			}
+			if report.Helpers[0].Released != (mode != "cleanup-error") {
+				t.Fatalf("unconfirmed cleanup counted as released: %+v", report.Helpers)
+			}
+			if mode != "cleanup-error" && report.Images[0].Verdict() != StateUnknown {
+				t.Fatalf("inconclusive failure judged the image: %+v", report.Images)
+			}
+		})
+	}
+}
