@@ -165,11 +165,12 @@ func (c checker) checkImages(ctx context.Context, requests []ImageRequest) (*Ima
 			result.Checks = append(result.Checks, Check{Key: key, State: StateUnknown})
 		}
 		bounded, cancel := context.WithTimeout(ctx, operationTimeout)
-		if request.Contract == ImageContractDashboard {
+		switch request.Contract {
+		case ImageContractDashboard:
 			errs = append(errs, observeDashboardImage(bounded, request, &result, report)...)
-		} else if request.Contract == ImageContractZoneBoundary {
+		case ImageContractZoneBoundary:
 			errs = append(errs, c.observeZoneImage(bounded, request, &result, report)...)
-		} else {
+		default:
 			errs = append(errs, c.observeImage(bounded, request, &result, report)...)
 		}
 		cancel()
