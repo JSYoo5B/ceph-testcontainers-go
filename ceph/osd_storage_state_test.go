@@ -294,6 +294,8 @@ var osdStorageCallers = map[string]stateCaller{
 	"ensureOSDMemory":        {"holds", []string{"beginMemory", "memoryStorage"}},
 	"ensureOSDVolume":        {"holds", []string{"beginVolume", "runVolumeHelper", "volumeStorage"}},
 	"newOSDLaunchRecipe":     {"holds", []string{"launchVolumes"}},
+	"releaseOSD":             {"takes", nil},
+	"finishOSDRelease":       {"holds", []string{"discard"}},
 	"retireOSD":              {"holds", []string{"discard"}},
 	"detachOSD":              {"takes", []string{"hasVolume"}},
 	"parkDetached":           {"holds", []string{"retainedStore"}},

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 322,
+  "count": 323,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -1362,6 +1362,14 @@
       "signature": "func() OSDConfig",
       "receiver": "*OSDContainer",
       "proposed": "ceph.OSDContainer.Placement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDContainer.Release",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Release",
       "decision": "baseline"
     },
     {

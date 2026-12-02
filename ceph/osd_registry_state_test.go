@@ -178,6 +178,8 @@ var osdRegistryCallers = map[string]stateCaller{
 
 	"registerOSD":                      {"holds", []string{"each", "register"}},
 	"registerBlockDeviceOSD":           {"holds", nil},
+	"releaseOSD":                       {"takes", []string{"current"}},
+	"finishOSDRelease":                 {"holds", []string{"forget"}},
 	"removeOSD":                        {"takes", []string{"current"}},
 	"retireOSD":                        {"holds", []string{"forget"}},
 	"checkOSDRemovable":                {"holds", []string{"each", "ownedState"}},

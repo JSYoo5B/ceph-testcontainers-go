@@ -1,9 +1,9 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "ceph",
-  "declarations_sha256": "a21ae7f282654d20e1a944de7e83812abe778599cf364e799d8de53704b868ea",
+  "declarations_sha256": "b914abaa516515057f80c56319244ba55f9e0ead8a65560529b292df6d946421",
   "members_sha256": "f6463ba4a7c8af193f6ee0c39ee25b39d2214996bc9c439b802cb81ed4c9a6a8",
-  "declarations": 322,
+  "declarations": 323,
   "members": 336,
   "review": "api-naming.md",
   "page": "ceph/README.md"

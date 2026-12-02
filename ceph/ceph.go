@@ -135,6 +135,9 @@ type OSDContainer struct {
 	removing    bool
 	purged      bool
 	purgeIssued bool
+	// releasing retains cleanup after an externally observed purge; released
+	// makes a completed Release a no-op without looking up a successor.
+	releasing, released bool
 	// detaching marks an OSD that OSDContainer.Detach fenced; detachRemoved marks
 	// one whose container it removed. Both keep the OSD owned for retry.
 	detaching, detachRemoved bool

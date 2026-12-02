@@ -333,8 +333,9 @@ func osdDeviceClaimIgnoredCall(call string) bool {
 // wiring step and the terminate step hold it. claim has no other production
 // caller.
 var osdDeviceClaimCallers = map[string]stateCaller{
-	"retireOSD": {"holds", []string{"release"}},
-	"terminate": {"takes", []string{"settle"}},
+	"releaseOSD": {"takes", []string{"osds"}},
+	"retireOSD":  {"holds", []string{"release"}},
+	"terminate":  {"takes", []string{"settle"}},
 	// registerBlockDeviceOSD's callers are also pinned by osdDeviceWiringCallers.
 	"registerBlockDeviceOSD": {"holds", []string{"claim"}},
 	// terminateOSDs is called only by terminate (TestTerminateStepsAreCalledOnlyByTerminate).
