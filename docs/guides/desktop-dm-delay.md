@@ -20,6 +20,23 @@ An update that changes any of these requires a fresh build and qualification.
 Other architectures, backends and restrictive ECI configurations are not
 qualified by this recipe.
 
+The qualified configuration is Docker Desktop 4.101.0 (247714), Engine
+29.10.1, macOS arm64, with 8 VM CPUs and 8 GiB configured memory. The running
+virtualization process and Rosetta indicate Apple Virtualization framework;
+the backend selector and administrative ECI settings were not independently
+read. The helper ran in the initial user namespace with `CAP_SYS_MODULE`,
+Seccomp mode 0 and `kernel.modules_disabled=0`. No host policy was changed.
+
+On this configuration, Tentacle 20.2.4 essential/client role images and
+`extension-blockio-v1` passed `TestBlockIOMainDeviceRecovery` in bridge mode
+with delay required: baseline/delayed/restored I/O, payload readback, EIO and
+OSD recovery, busy-consumer retention and final release. Input mismatch and
+denied loading were also exercised. After device cleanup, restarting the VM
+removed `dm_delay` and restored the original module list and taint value.
+The build used about 6.2 GiB of source/build storage and took about 12 minutes
+with a 6-CPU, 6-GiB builder. These observations do not qualify other Desktop
+builds, Ceph releases, network modes or security configurations.
+
 ## Prepare matching artifacts
 
 Run from the repository root. The selected Docker context must be the intended
@@ -89,8 +106,15 @@ not by deleting the build container or volume.
 Prepare the batch's role images as described in
 [Testing](../contributing/testing.md#reproducing-cis-role-images), selecting
 `--roles essential,client` and release `20.2.4`. Export the resulting
-`CEPH_TEST_ESSENTIAL_IMAGE` and `CEPH_TEST_CLIENT_IMAGE`, then run the existing
-public fixture scenario with delay required:
+`CEPH_TEST_ESSENTIAL_IMAGE` and `CEPH_TEST_CLIENT_IMAGE`.
+
+First use `python3 scripts/desktop/desktop_setup.py plan` to confirm that
+Testcontainers resolves the same engine as these Docker commands. Its
+`tc.host` property takes priority over both `DOCKER_HOST` and the current
+Docker context; preparing one engine and testing another proves nothing
+about this setup. See [engine selection](desktop-setup.md#find-the-engine-your-tests-use).
+
+Run the existing public fixture scenario with delay required:
 
 ```sh
 CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1 \

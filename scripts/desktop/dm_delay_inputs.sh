@@ -22,7 +22,7 @@ fingerprint() {
 case "${1:-fingerprint}" in
     fingerprint) fingerprint;;
     export)
-        # /work must be an empty, caller-owned Docker volume.
+        # /work must be a caller-owned volume without an existing inputs directory.
         mkdir /work/inputs
         fingerprint > /work/inputs/fingerprint
         cp -a /proc/1/root/src /work/inputs/src
