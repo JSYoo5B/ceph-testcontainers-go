@@ -32,6 +32,7 @@ type runChecks interface {
 	ForeignResponder(err error) bool
 	AddressArgv(family string) ([]string, error)
 	BootstrapRefusal(output []byte) (kind error, refused bool)
+	BootstrapToolsArgv() ([]string, error)
 	ZoneRouter() testcontainers.ContainerCustomizer
 	ZoneAgent(networkMode string) testcontainers.ContainerCustomizer
 }

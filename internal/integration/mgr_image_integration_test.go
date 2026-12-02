@@ -6,6 +6,14 @@ package integration_test
 
 import "testing"
 
+func TestPreflightDashboardImageMatchesOperation(t *testing.T) {
+	testPreflightDashboardImageMatchesOperation(t)
+}
+
+func TestPreflightDashboardImageCancellationReleasesFixture(t *testing.T) {
+	testPreflightDashboardImageCancellationReleasesFixture(t)
+}
+
 func TestMGRImageOfficialSlot(t *testing.T) {
 	testMGRImageOfficialSlot(t)
 }

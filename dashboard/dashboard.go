@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -293,22 +294,7 @@ func (s *state) start(ctx context.Context) error {
 
 // checkModule refuses a manager image without a runnable dashboard module.
 func checkModule(ctx context.Context, observer *ceph.Observer) error {
-	modules, err := observer.MGRModules(ctx)
-	if err != nil {
-		return err
-	}
-	for _, module := range modules {
-		if module.Name != "dashboard" {
-			continue
-		}
-		if !module.Available || !module.CanRun {
-			return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "dashboard module", Target: "active manager", Capability: "dashboard",
-				Err: fmt.Errorf("the dashboard module cannot run: %s", module.ErrorString)}
-		}
-		return nil
-	}
-	return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "dashboard module", Target: "active manager", Capability: "dashboard",
-		Err: errors.New("the active manager's image does not ship the dashboard module; select an image with it, such as the official image, with ceph.ImageSet.MGR")}
+	return mgrimage.CheckDashboard(ctx, observer)
 }
 
 // hostListeners gives every current manager its own reserved host port on

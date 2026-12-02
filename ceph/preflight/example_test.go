@@ -12,6 +12,27 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
 )
 
+// Check image contracts independently of the engine capability verdicts.
+func ExampleObserveImages() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	report, err := preflight.ObserveImages(ctx,
+		preflight.ImageRequest{Image: blockio.HelperImage, Contract: preflight.ImageContractBlockIO},
+		preflight.ImageRequest{Image: fault.NetemHelperImage, Contract: preflight.ImageContractNetem},
+	)
+	if err != nil {
+		fmt.Println("image checks incomplete:", err)
+	}
+	if report == nil {
+		return
+	}
+	for _, image := range report.Images {
+		fmt.Println(image.Contract, image.Verdict())
+	}
+	data, _ := json.MarshalIndent(report, "", "  ")
+	_ = os.WriteFile("image-preflight.json", data, 0o644)
+}
+
 // Observe the block I/O and network profile prerequisites of the selected
 // engine before any cluster starts, each with the image its operation runs,
 // print the summary, keep the same snapshot as JSON and decide from the

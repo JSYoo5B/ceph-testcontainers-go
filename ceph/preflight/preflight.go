@@ -194,10 +194,11 @@ const (
 	// KindEnvironment is a missing engine, kernel or privilege prerequisite,
 	// which an operation reports as ceph.ErrEnvironmentUnavailable.
 	KindEnvironment Kind = "environment"
-	// KindImage is a missing prerequisite of the block I/O helper image,
-	// which an operation reports as ceph.ErrImageCapability. The other
-	// capabilities judge the engine only: an image that cannot run their
-	// probe leaves their checks StateUnknown.
+	// KindImage is a missing image prerequisite, which an operation reports
+	// as ceph.ErrImageCapability. ObserveImages judges its requested image
+	// contracts; Observe retains its released block I/O image gate and its
+	// other capabilities judge the engine only. An image that cannot run
+	// those engine probes leaves their checks StateUnknown.
 	KindImage Kind = "image"
 )
 

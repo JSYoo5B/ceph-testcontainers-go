@@ -1350,8 +1350,9 @@ func TestNetemHelperOptions(t *testing.T) {
 	}
 }
 
-// A helper whose preflight report is malformed is refused like any other
-// unsupported helper: with an error, its helper removed and the endpoint free.
+// A malformed preflight is refused without changing the target. Missing image
+// observations are inconclusive; completed invalid tc observations retain the
+// operation's protocol classification. Both remove the helper and reservation.
 func TestNetworkDelayRefusesMalformedPreflightReports(t *testing.T) {
 	for name, edit := range map[string]func(map[string]any){
 		"no delete result":      func(out map[string]any) { delete(out, "delete") },
@@ -1374,8 +1375,16 @@ func TestNetworkDelayRefusesMalformedPreflightReports(t *testing.T) {
 			if err == nil || lease != nil {
 				t.Fatalf("got %v, %v", lease, err)
 			}
-			if name != "failed delete" && !errors.Is(err, ErrNetemImageUnsupported) {
-				t.Fatalf("not reported as an unsupported helper: %v", err)
+			switch name {
+			case "no missing list", "no broken list":
+				if classifiedError(err) {
+					t.Fatalf("incomplete image observation was classified: %v", err)
+				}
+			case "failed delete":
+			default:
+				if !errors.Is(err, ErrNetemImageUnsupported) {
+					t.Fatalf("not reported as an unsupported helper: %v", err)
+				}
 			}
 			for _, command := range netem.commands {
 				if strings.HasPrefix(command, "tc ") {

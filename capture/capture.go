@@ -26,6 +26,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
 	"github.com/containerd/errdefs"
@@ -950,7 +951,7 @@ func classifyStartError(ctx context.Context, label string, err error) error {
 	switch {
 	case ctx.Err() != nil:
 		return classifyDocker(ctx, fmt.Errorf("%s: %w", label, err))
-	case strings.Contains(text, "executable file not found") || strings.Contains(text, "no such file or directory"):
+	case imageexec.MissingExecutable(err):
 		return fmt.Errorf("%s: %w: %w", label, ErrImageUnsupported, err)
 	case permissionDenied(text):
 		return fmt.Errorf("%s: %w: %w", label, ErrPermissionDenied, err)

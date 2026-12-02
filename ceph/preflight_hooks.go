@@ -83,6 +83,21 @@ func (preflightHooks) AddressArgv(family string) ([]string, error) {
 	return []string{"sh", "-c", block + "messenger_address \"$1\"\n", "sh", family}, nil
 }
 
+// BootstrapToolsArgv runs the first MON's image-tool lookup without starting
+// its bootstrap. The block and refusal format are the operation's own.
+func (preflightHooks) BootstrapToolsArgv() ([]string, error) {
+	data, err := scripts.ReadFile("internal/scripts/mon.sh")
+	if err != nil {
+		return nil, err
+	}
+	_, rest, found := strings.Cut(string(data), "# BEGIN image-tools")
+	block, _, closed := strings.Cut(rest, "# END image-tools")
+	if !found || !closed {
+		return nil, errors.New("mon.sh has no image-tools block")
+	}
+	return []string{"/bin/sh", "-c", "fail() { echo \"tc-ceph: $*\" >&2; exit 2; }\n" + block}, nil
+}
+
 // BootstrapRefusal classifies the refusal lines of a bootstrap script's
 // output as the first MON's start does: refused reports whether there is
 // one, and kind is ErrUnsupported, ErrImageCapability,
