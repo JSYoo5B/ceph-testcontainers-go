@@ -61,6 +61,9 @@ func checkGenerations(g Generations, image string) error {
 // marks the store ready and records the address it bound; a later generation
 // must have bound the recorded one.
 func (s *Volume) StartGeneration(ctx context.Context, g Generations, image string) (string, error) {
+	if s.offlineHeld {
+		return "", fmt.Errorf("MON %s store has an open or unconfirmed offline tool", s.mon)
+	}
 	if err := checkGenerations(g, image); err != nil {
 		return "", err
 	}

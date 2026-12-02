@@ -59,6 +59,8 @@ type membershipState struct {
 	// monitorTerminated records that the embedded first MON was terminated.
 	// It is read or written only through monitorTopology's accessors.
 	monitorTerminated bool
+	// detachedMonitors retains offline store handles until a new generation starts.
+	detachedMonitors map[string]*DetachedMonitor
 }
 
 // monitorTopology returns the cluster's MON and MGR membership. The caller
@@ -254,4 +256,26 @@ func (t monitorTopology) terminateMembers(ctx context.Context, opts []testcontai
 		}
 	}
 	return errs
+}
+
+// detachedMonitor returns the currently owned offline generation.
+func (t monitorTopology) detachedMonitor(name string) *DetachedMonitor {
+	return t.detachedMonitors[name]
+}
+
+func (t monitorTopology) recordDetachedMonitor(d *DetachedMonitor) {
+	if t.detachedMonitors == nil {
+		t.detachedMonitors = make(map[string]*DetachedMonitor)
+	}
+	t.detachedMonitors[d.name] = d
+}
+
+func (t monitorTopology) forgetDetachedMonitor(name string) { delete(t.detachedMonitors, name) }
+
+func (t monitorTopology) detachedMonitorHandles() []*DetachedMonitor {
+	out := make([]*DetachedMonitor, 0, len(t.detachedMonitors))
+	for _, d := range t.detachedMonitors {
+		out = append(out, d)
+	}
+	return out
 }

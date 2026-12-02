@@ -1,0 +1,120 @@
+package ceph
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+// MonitorOfflineTool is an exclusive temporary attachment to a detached MON's
+// store. The supplied image must contain python3, sleep and the native tools
+// requested by Run. It receives only this MON's volume, mounted at StorePath,
+// and has no network or separately supplied admin credentials. The retained
+// store includes its MON keyring. Close it before Reopen.
+type MonitorOfflineTool struct {
+	detached *DetachedMonitor
+	tool     *offlineStoreTool
+	closed   bool
+}
+
+// OpenOfflineTool attaches image to this offline MON's store. At most one tool
+// can be open. The handle is returned with an error after partial or uncertain
+// creation so Close can settle it; the store cannot restart or be discarded
+// until that cleanup is confirmed. Only MonitorStorage.WithVolume is supported.
+//
+//purpose:native,lifetime
+func (d *DetachedMonitor) OpenOfflineTool(ctx context.Context, image string) (*MonitorOfflineTool, error) {
+	if d == nil || d.cluster == nil {
+		return nil, invalidRequest("DetachedMonitor.OpenOfflineTool needs an owned handle")
+	}
+	c := d.cluster
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return nil, err
+	}
+	defer c.mu.Unlock()
+	if err := c.currentDetachedMonitor(d); err != nil {
+		return nil, err
+	}
+	if d.tool != nil {
+		return nil, invalidRequest("monitor %s already has an open or unconfirmed offline tool", d.name)
+	}
+	if strings.TrimSpace(image) == "" {
+		return nil, invalidRequest("offline MON tool image is required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	if err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
+		return nil, err
+	}
+	volume, err := d.store.AcquireOffline(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tool := &MonitorOfflineTool{detached: d, tool: newOfflineStoreTool()}
+	d.tool = tool
+	return tool, tool.tool.start(ctx, c, image, volume, "", "/store")
+}
+
+// StorePath returns the mount point of the retained MON data directory in
+// the tool container. ceph-kvstore-tool uses StorePath()+"/store.db".
+//
+//purpose:handoff
+func (t *MonitorOfflineTool) StorePath() string { return "/store" }
+
+// Run executes a native command with the bounds and separate output streams of
+// NativeCommand. It never retries a command. A cancellation or unknown outcome
+// keeps the attachment owned until Close confirms its container is gone.
+//
+//purpose:native
+func (t *MonitorOfflineTool) Run(ctx context.Context, command NativeCommand) (NativeCommandResult, error) {
+	if t == nil || t.detached == nil || t.detached.cluster == nil {
+		return NativeCommandResult{}, invalidRequest("MonitorOfflineTool.Run needs an owned tool")
+	}
+	c := t.detached.cluster
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return NativeCommandResult{}, err
+	}
+	defer c.mu.Unlock()
+	if err := c.currentDetachedMonitor(t.detached); err != nil {
+		return NativeCommandResult{}, err
+	}
+	if t.closed || t.detached.tool != t {
+		return NativeCommandResult{}, invalidRequest("MON offline tool is closed or stale")
+	}
+	return t.tool.run(ctx, command)
+}
+
+// Close removes this tool's container and confirms it no longer mounts or
+// writes the store. It is idempotent after success and retryable after failure,
+// including after cluster teardown. It preserves the MON store itself.
+//
+//purpose:lifetime
+func (t *MonitorOfflineTool) Close(ctx context.Context) error {
+	if t == nil || t.detached == nil || t.detached.cluster == nil {
+		return invalidRequest("MonitorOfflineTool.Close needs an owned tool")
+	}
+	c := t.detached.cluster
+	if err := c.lockTopology(ctx); err != nil {
+		return err
+	}
+	defer c.mu.Unlock()
+	return t.closeLocked(ctx)
+}
+
+// closeLocked keeps the reservation until the bounded removal is confirmed.
+func (t *MonitorOfflineTool) closeLocked(ctx context.Context) error {
+	if t.closed {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if err := t.tool.close(ctx); err != nil {
+		return err
+	}
+	t.closed = true
+	t.detached.store.ReleaseOffline()
+	if t.detached.tool == t {
+		t.detached.tool = nil
+	}
+	return nil
+}

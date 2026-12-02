@@ -110,7 +110,8 @@ func (o OSDStorage) WithInMemory(maxBytes int64) OSDStorage {
 // directory. Terminate removes every owned OSD and the helper, then deletes the
 // volume without force; a busy or failed deletion keeps ownership for another
 // Terminate. Changed volume metadata is refused before directory operations or
-// deletion, so never modify or attach the volume externally. It cannot be
+// deletion, so never modify or attach the volume externally. Use the scoped
+// DetachedOSD offline-tool and checkpoint operations for offline access. It cannot be
 // combined with MemStore or WithInMemory. No caller-owned volumes, host mounts
 // or devices are adopted. This is the only backend on which
 // OSDContainer.Detach retains a store and DetachedOSD.Reopen restarts it in a

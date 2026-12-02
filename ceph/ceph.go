@@ -605,6 +605,11 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	// stay unconfirmed are retried after the teardown, which ends the ones in
 	// the cluster's own containers.
 	_ = c.native.stopAll(ctx)
+	// Offline attachments must be gone before their stores can be released.
+	// Failed cleanup retains its reservation and is retried after the owner
+	// label scan, which also finds a helper whose creation reply was lost.
+	osdOfflineErr := c.closeOfflineOSDResources(ctx)
+	monOfflineErr := c.closeOfflineMonitorTools(ctx)
 	// The routes live in the daemons' namespaces and the routers on the
 	// bridges: release the boundary while both still exist.
 	boundaryErrs, retainedAgents := c.boundary.close(ctx)
@@ -614,7 +619,8 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	errs = append(errs, c.monitorTopology().terminateServices(ctx, opts)...)
 	errs = append(errs, c.osdFleet().terminateOSDs(ctx, opts)...)
 	memoryErr := c.fleet.stores.releaseMemory(ctx, c.fleet.osdHandles.count() == 0)
-	volumeErr := c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0)
+	volumeErr := c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)
+	volumeErr = errors.Join(volumeErr, osdOfflineErr)
 	errs = append(errs, c.monitorTopology().terminateMembers(ctx, opts)...)
 	// The added and the primary MON containers are the users of the MON store
 	// volumes; release the stores whose attachment is gone.
@@ -637,12 +643,18 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 
 	scanErr := c.startup.removeLabeledContainers(ctx, retainedAgents)
 	errs = append(errs, scanErr)
+	if osdOfflineErr != nil {
+		osdOfflineErr = c.closeOfflineOSDResources(ctx)
+	}
+	if monOfflineErr != nil {
+		monOfflineErr = c.closeOfflineMonitorTools(ctx)
+	}
 	// The removed containers can include a storage user whose create reply
 	// was lost, such as an OSD or an owned storage helper.
 	memoryErr = c.fleet.stores.retryMemory(ctx, memoryErr, c.fleet.osdHandles.count() == 0)
-	volumeErr = c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0)
+	volumeErr = c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)
 	monStoreErr = c.monStores.RetryStores(ctx, monStoreErr)
-	errs = append(errs, memoryErr, volumeErr, monStoreErr,
+	errs = append(errs, memoryErr, volumeErr, monStoreErr, osdOfflineErr, monOfflineErr,
 		c.fleet.deviceClaims.settle(scanErr == nil && c.startup.ownerID() != ""))
 	if err := c.runDir.release(ctx); err != nil {
 		errs = append(errs, err)

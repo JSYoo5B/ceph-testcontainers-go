@@ -21,9 +21,11 @@ var monStoreCallers = map[string]stateCaller{
 	// shared, AddMonitor under the topology lock.
 	"startMonitorStore": {"holds", []string{"Begin", "DiscardFresh"}},
 	// runMonitor starts the first MON in Run, before the cluster is shared.
-	"runMonitor":          {"init", []string{"Store"}},
-	"startJoiningMonitor": {"holds", nil},
-	"replaceMonitor":      {"takes", []string{"Store"}},
+	"runMonitor":             {"init", []string{"Store"}},
+	"startJoiningMonitor":    {"holds", nil},
+	"replaceMonitor":         {"takes", []string{"Store"}},
+	"detachMonitor":          {"holds", []string{"Store"}},
+	"currentDetachedMonitor": {"holds", []string{"Store"}},
 	// A permanent MON removal retires the removed MON's record.
 	"retireMonitor": {"holds", []string{"Retire"}},
 }
@@ -70,12 +72,12 @@ func TestTerminateReleasesMonStoresInTheirTwoStagesInOrder(t *testing.T) {
 			})
 			order := []string{
 				"c.lockTopology(ctx)",
-				"c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0)",
+				"c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)",
 				"c.Container.Terminate(ctx, opts...)",
 				"c.monStores.ReleaseStores(ctx)",
 				"c.controlPlane.terminate(ctx, opts...)",
 				"c.startup.removeLabeledContainers(ctx, retainedAgents)",
-				"c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0)",
+				"c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)",
 				"c.monStores.RetryStores(ctx, monStoreErr)",
 				"c.runDir.release(ctx)",
 			}
