@@ -44,6 +44,9 @@ func TestPreflightRoleImages(t *testing.T) {
 		{"python", client, `RUN rm -f "$(command -v python3)"`, preflight.ImageContractNativeCommand, preflight.CheckKeyImagePython},
 		{"ceph-authtool", essential, `RUN rm -f "$(command -v ceph-authtool)"`, preflight.ImageContractBootstrap, preflight.CheckKeyImageBootstrapTools},
 		{"monmaptool", essential, `RUN rm -f "$(command -v monmaptool)"`, preflight.ImageContractBootstrap, preflight.CheckKeyImageBootstrapTools},
+		// Keep ctypes/renameat2 and every cache tool available while removing
+		// one process primitive required by the actual command supervisor.
+		{"cache-supervisor", cache, `RUN python3 -c 'import pathlib,sysconfig; p=pathlib.Path(sysconfig.get_path("purelib"))/"sitecustomize.py"; p.write_text((p.read_text() if p.exists() else "")+"\nimport os\nif hasattr(os,\"killpg\"): del os.killpg\n")'`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImagePython},
 		{"renameat2", cache, `RUN python3 -c 'import ctypes,pathlib,shutil; shutil.rmtree(pathlib.Path(ctypes.__file__).parent)'`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImageCacheRename},
 		{"flock", cache, `RUN rm -f "$(command -v flock)"`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImageCacheFlock},
 		{"cache-binary", cache, `RUN rm -f "$(command -v ceph-immutable-object-cache)"`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImageCacheBinary},

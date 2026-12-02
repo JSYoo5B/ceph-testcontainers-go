@@ -13,14 +13,28 @@ The probes and their classification are shared at these source locations:
 | Contract | Operation probe |
 | --- | --- |
 | Block I/O | `internal/blockio` image gate, also used by the keeper |
-| Netem and zone helper | `internal/netem` image report and `CheckImage` |
+| Netem | `internal/netem` image report and `CheckImage` |
+| Zone boundary | `internal/zoneimage` router/route-agent tool probe and shared refusal |
 | Packet capture | `internal/captureprobe` image report and `CheckImage` |
 | Clock | `internal/clockimage` file read and manifest/ELF admission |
 | Native commands | `internal/supervised` Python supervisor and missing-interpreter classification |
 | MON bootstrap | The marked image-tools block of `ceph/internal/scripts/mon.sh` and its bootstrap refusal parser |
 | RGW metadata transport | `internal/roleprobe` curl lookup and missing-tool classification |
-| Immutable object cache | `internal/rbdcache` image lookup and per-requirement refusal |
+| Immutable object cache | `internal/supervised` Python supervisor plus `internal/rbdcache` image lookup and per-requirement refusal |
 | Dashboard | `internal/mgrimage` refusal over `Observer.MGRModules` native metadata |
+
+The `netem` contract checks the network fault helper's `sh`, `sleep`, `tc`, `ip`
+and `python3` requirements. Zone setup uses the separate `zone-boundary`
+contract: the `sleep`, `sh`, `cat`, `wc` and `ip` tools used by
+`ceph.ZoneConfig.WithHelperImage`. A minimal zone helper can satisfy that
+contract without carrying `tc` or `python3`. The zone image check reports a
+missing `cat` or `wc` as a missing image requirement.
+
+The immutable object cache contract checks the same Python supervisor as native
+commands, including its required Linux process APIs. It also records the four
+cache-specific image lookups separately: the `ctypes`/`renameat2` binding,
+`flock`, the cache executable and the parent-cache plugin. A successful Python
+binding lookup alone does not establish that supervised cache commands can run.
 
 The Dashboard check creates an owned MON/MGR fixture with an explicit bootstrap
 image. Importing the Python module with substitute embedded bindings is not

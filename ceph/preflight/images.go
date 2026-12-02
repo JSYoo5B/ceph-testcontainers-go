@@ -16,8 +16,10 @@ type ImageContract string
 const (
 	// ImageContractBlockIO checks the tools used by the block I/O keeper.
 	ImageContractBlockIO ImageContract = "blockio"
-	// ImageContractNetem checks the network and zone helper's image tools.
+	// ImageContractNetem checks the network helper's image tools.
 	ImageContractNetem ImageContract = "netem"
+	// ImageContractZoneBoundary checks the zone router and route agent tools.
+	ImageContractZoneBoundary ImageContract = "zone-boundary"
 	// ImageContractCapture checks the packet capture helper's image contract.
 	ImageContractCapture ImageContract = "capture"
 	// ImageContractClock checks the clock interposer and its build manifest.
@@ -28,8 +30,8 @@ const (
 	ImageContractBootstrap ImageContract = "bootstrap"
 	// ImageContractRGWMetadata checks curl used for multisite metadata requests.
 	ImageContractRGWMetadata ImageContract = "rgw-metadata"
-	// ImageContractImmutableObjectCache checks the cache daemon, plugin, flock
-	// and Python renameat2 binding. Filesystem rename support is an engine
+	// ImageContractImmutableObjectCache checks the Python supervisor, cache
+	// daemon, plugin, flock and Python renameat2 binding. Filesystem rename support is an engine
 	// check of CapabilityImmutableObjectCache, not an image prerequisite.
 	ImageContractImmutableObjectCache ImageContract = "immutable-object-cache"
 	// ImageContractDashboard checks the image's native Dashboard module
@@ -40,6 +42,8 @@ const (
 const (
 	// CheckKeyImageNetemTools is the netem helper's image prerequisites.
 	CheckKeyImageNetemTools CheckKey = "image.netem-tools"
+	// CheckKeyImageZoneTools is the zone router and route agent executable lookup.
+	CheckKeyImageZoneTools CheckKey = "image.zone-tools"
 	// CheckKeyImageCapture is the packet capture helper's image prerequisites.
 	CheckKeyImageCapture CheckKey = "image.capture"
 	// CheckKeyImageClock is the clock manifest and interposer admission check.
@@ -117,12 +121,13 @@ type ImageReport struct {
 var imageContracts = map[ImageContract][]CheckKey{
 	ImageContractBlockIO:              {CheckKeyBlockIOImageTools},
 	ImageContractNetem:                {CheckKeyImageNetemTools},
+	ImageContractZoneBoundary:         {CheckKeyImageZoneTools},
 	ImageContractCapture:              {CheckKeyImageCapture},
 	ImageContractClock:                {CheckKeyImageClock},
 	ImageContractNativeCommand:        {CheckKeyImagePython},
 	ImageContractBootstrap:            {CheckKeyImageBootstrapTools},
 	ImageContractRGWMetadata:          {CheckKeyImageCurl},
-	ImageContractImmutableObjectCache: {CheckKeyImageCacheRename, CheckKeyImageCacheFlock, CheckKeyImageCacheBinary, CheckKeyImageCachePlugin},
+	ImageContractImmutableObjectCache: {CheckKeyImagePython, CheckKeyImageCacheRename, CheckKeyImageCacheFlock, CheckKeyImageCacheBinary, CheckKeyImageCachePlugin},
 	ImageContractDashboard:            {CheckKeyImageDashboard},
 }
 
@@ -160,9 +165,12 @@ func (c checker) checkImages(ctx context.Context, requests []ImageRequest) (*Ima
 			result.Checks = append(result.Checks, Check{Key: key, State: StateUnknown})
 		}
 		bounded, cancel := context.WithTimeout(ctx, operationTimeout)
-		if request.Contract == ImageContractDashboard {
+		switch request.Contract {
+		case ImageContractDashboard:
 			errs = append(errs, observeDashboardImage(bounded, request, &result, report)...)
-		} else {
+		case ImageContractZoneBoundary:
+			errs = append(errs, c.observeZoneImage(bounded, request, &result, report)...)
+		default:
 			errs = append(errs, c.observeImage(bounded, request, &result, report)...)
 		}
 		cancel()

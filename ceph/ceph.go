@@ -331,7 +331,14 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 			planes[ClusterNetworkPlane] = c.nets.cluster.Name
 		}
 		if c.boundary, err = newZoneBoundary(ctx, settings.zones, owner, planes); err != nil {
-			return c, classifyDocker(ctx, fmt.Errorf("start the zone boundary: %w", err))
+			err = fmt.Errorf("start the zone boundary: %w", err)
+			// Boundary image admission already identifies its operation failure.
+			// Only unclassified Docker failures describe the engine environment.
+			var operation *OperationError
+			if errors.As(err, &operation) {
+				return c, err
+			}
+			return c, classifyDocker(ctx, err)
 		}
 	}
 	// create publishes before creating: an interrupted create may have committed,

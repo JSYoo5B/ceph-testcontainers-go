@@ -38,13 +38,14 @@ retains unconfirmed cleanup as a failure.
 | Contract | Image requirements and shared operation |
 | --- | --- |
 | `ImageContractBlockIO` | The keeper's tool gate, using its root/privileged helper configuration; retains `blockio.image-tools`. No loop device or dm table is allocated by the image probe. |
-| `ImageContractNetem` | The network and zone helper's tools, root user and command behavior. No qdisc or route is changed by the image probe. |
+| `ImageContractNetem` | The network helper's tools, root user and command behavior. No qdisc or route is changed by the image probe. |
+| `ImageContractZoneBoundary` | The zone router and route agent executable lookups, using their respective image user and root user. Checks sleep, sh, cat, wc and ip without changing routes. |
 | `ImageContractCapture` | The capture helper's own non-root user, tools, tcpdump version and filter compilation. No capture is opened. |
 | `ImageContractClock` | The same manifest, checksum and ELF admission as clock instrumentation. Its temporary container is created but never started. |
 | `ImageContractNativeCommand` | The actual Python supervisor running a no-op command, including its required Linux process primitives. |
 | `ImageContractBootstrap` | The first MON bootstrap's executable lookup, without bootstrapping a MON. |
 | `ImageContractRGWMetadata` | The supervised curl lookup used for multisite metadata comparison. Other multisite observations can still use their existing fallback when curl is absent. |
-| `ImageContractImmutableObjectCache` | The cache's Python ctypes/renameat2 binding, flock, cache executable and parent_cache plugin, reported separately. Engine filesystem rename support remains an engine check. |
+| `ImageContractImmutableObjectCache` | The native-command Python supervisor, Python ctypes/renameat2 binding, flock, cache executable and parent_cache plugin, reported separately. Engine filesystem rename support remains an engine check. |
 | `ImageContractDashboard` | Native module metadata from a minimal temporary MON/MGR fixture, through the same lookup and refusal as Dashboard startup. No OSD or service is started. |
 
 Dashboard needs `BootstrapImage`, an explicitly supplied matching essential

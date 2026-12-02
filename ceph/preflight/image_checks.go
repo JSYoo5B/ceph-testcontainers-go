@@ -15,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -125,7 +126,7 @@ func imageOutcome(ctx context.Context, result *ImageResult, key CheckKey, err er
 	case err == nil:
 		imageSet(result, key, StateObserved, "", "", "")
 		return nil
-	case errors.Is(err, ceph.ErrImageCapability), errors.Is(err, clockimage.ErrCapability):
+	case errors.Is(err, ceph.ErrImageCapability), errors.Is(err, clockimage.ErrCapability), errors.Is(err, zoneimage.ErrCapability):
 		imageSet(result, key, StateUnavailable, KindImage, "the image does not meet this operation requirement", "use an image that meets the requested contract")
 		return nil
 	default:
@@ -146,6 +147,10 @@ func (c checker) probeImage(ctx context.Context, request ImageRequest, helper pr
 			_, err = clockimage.Validate(request.Image, manifest, interposer)
 		}
 		return imageOutcome(ctx, result, CheckKeyImageClock, err)
+	case ImageContractNativeCommand:
+		return probeImageSupervisor(ctx, helper, result)
+	case ImageContractImmutableObjectCache:
+		return probeCacheImage(ctx, helper, result)
 	case ImageContractNetem:
 		probe, err := netem.RunScript(ctx, helper.Run, "check the netem image", "image")
 		if err == nil {
@@ -161,8 +166,6 @@ func (c checker) probeImage(ctx context.Context, request ImageRequest, helper pr
 		argv = []string{"python3", "-I", "-c", control.ImageProbeScript}
 	case ImageContractCapture:
 		argv = captureprobe.ImageArgv()
-	case ImageContractNativeCommand:
-		argv, supervise = []string{"python3", "-I", "-c", "pass"}, true
 	case ImageContractBootstrap:
 		var err error
 		argv, err = c.runChecks().BootstrapToolsArgv()
@@ -171,8 +174,6 @@ func (c checker) probeImage(ctx context.Context, request ImageRequest, helper pr
 		}
 	case ImageContractRGWMetadata:
 		argv, supervise = roleprobe.CurlArgv(), true
-	case ImageContractImmutableObjectCache:
-		argv = rbdcache.ImageProbeArgv()
 	}
 	var run supervised.Report
 	var err error
@@ -227,24 +228,59 @@ func (c checker) probeImage(ctx context.Context, request ImageRequest, helper pr
 		} else if run.ExitCode != 0 {
 			err = errors.New("curl lookup did not conclude")
 		}
-	case ImageContractNativeCommand:
-		if run.ExitCode == 126 || run.ExitCode == 127 {
-			err = ceph.ErrImageCapability
-		} else if run.ExitCode != 0 {
-			err = errors.New("supervisor did not conclude")
-		}
-	case ImageContractImmutableObjectCache:
-		probe, parseErr := rbdcache.ParseImageProbe(run.Stdout)
-		if parseErr != nil || run.ExitCode != 0 {
-			imageAll(result, StateUnknown, "", "the image probe did not conclude")
-			return imageOutcome(ctx, result, key, errors.New("cache probe did not conclude"))
-		}
-		var errs []error
-		for _, check := range result.Checks {
-			requirement := strings.TrimPrefix(string(check.Key), "image.cache.")
-			errs = append(errs, imageOutcome(ctx, result, check.Key, probe.Check(requirement)))
-		}
-		return errors.Join(errs...)
 	}
 	return imageOutcome(ctx, result, key, err)
+}
+
+// probeImageSupervisor uses the operation's actual supervisor so that an
+// interpreter with ctypes but no Linux process API is not accepted as usable.
+func probeImageSupervisor(ctx context.Context, helper probeContainer, result *ImageResult) error {
+	run, err := helper.Run(ctx, "check the image supervisor", "python3", "-I", "-c", "pass")
+	if err != nil {
+		if supervised.MissingPython(err) {
+			err = ceph.ErrImageCapability
+		}
+		return imageOutcome(ctx, result, CheckKeyImagePython, err)
+	}
+	switch {
+	case commandFailed(run):
+		err = errors.New("image supervisor command incomplete")
+	case run.ExitCode == 126 || run.ExitCode == 127:
+		err = ceph.ErrImageCapability
+	case run.ExitCode != 0:
+		err = errors.New("supervisor did not conclude")
+	}
+	return imageOutcome(ctx, result, CheckKeyImagePython, err)
+}
+
+// probeCacheImage records the supervisor independently of the four cache
+// lookups. A failed supervisor does not prove that ctypes or a cache tool is
+// absent, and the raw lookups can still observe those image requirements.
+func probeCacheImage(ctx context.Context, helper probeContainer, result *ImageResult) error {
+	supervisorErr := probeImageSupervisor(ctx, helper, result)
+	run, err := helper.Exec(ctx, rbdcache.ImageProbeArgv()...)
+	var probe rbdcache.ImageProbe
+	if err == nil && !commandFailed(run) && run.ExitCode == 0 {
+		probe, err = rbdcache.ParseImageProbe(run.Stdout)
+	} else if err == nil {
+		err = errors.New("cache probe did not conclude")
+	}
+	if err != nil {
+		for _, check := range result.Checks {
+			if check.Key != CheckKeyImagePython {
+				imageSet(result, check.Key, StateUnknown, "", "the image probe did not conclude", "")
+			}
+		}
+		return errors.Join(supervisorErr, cause(ctx, err, ceph.ErrNativeFailure, "the cache image probe did not conclude"))
+	}
+	var errs []error
+	errs = append(errs, supervisorErr)
+	for _, check := range result.Checks {
+		if check.Key == CheckKeyImagePython {
+			continue
+		}
+		requirement := strings.TrimPrefix(string(check.Key), "image.cache.")
+		errs = append(errs, imageOutcome(ctx, result, check.Key, probe.Check(requirement)))
+	}
+	return errors.Join(errs...)
 }

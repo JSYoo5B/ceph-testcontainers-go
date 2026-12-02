@@ -918,8 +918,9 @@ func checkRegionalTeardown(t *testing.T, ctx context.Context, top *regionalTopol
 }
 
 // testRegionalZoneFailedSetup starts a cluster whose boundary helper lacks
-// ip: the first router starts on its bridges and then fails its check, Run
-// returns the error, and Terminate releases the router, the routers'
+// ip: the first router starts on its management bridge and fails its image
+// check before plane attachment. Run returns the error, and Terminate releases
+// the router, the routers'
 // bridge and the cluster's bridges without touching anything else.
 func testRegionalZoneFailedSetup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)

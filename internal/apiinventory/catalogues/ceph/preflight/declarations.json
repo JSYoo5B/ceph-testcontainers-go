@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 98,
+  "count": 100,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -275,6 +275,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyImageZoneTools",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageZoneTools",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyImmutableObjectCacheCachePath",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheCachePath",
@@ -416,6 +422,12 @@
       "current": "ceph/preflight.ImageContractRGWMetadata",
       "kind": "const",
       "proposed": "ceph/preflight.ImageContractRGWMetadata",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractZoneBoundary",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractZoneBoundary",
       "decision": "baseline"
     },
     {
