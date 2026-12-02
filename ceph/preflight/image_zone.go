@@ -33,6 +33,7 @@ func (c checker) observeZoneImage(ctx context.Context, request ImageRequest, res
 				imageAll(&partial, StateUnknown, "", "the engine could not provide or start the image probe")
 				errs = append(errs, cause(ctx, err, ceph.ErrNativeFailure, "start the zone image probe"))
 			}
+			partial.Checks[0].Source = SourceHelperStart
 		} else {
 			if identity, ok := helper.(imageIdentity); ok && result.ImageID == "" {
 				result.ImageID = identity.ImageID(ctx)

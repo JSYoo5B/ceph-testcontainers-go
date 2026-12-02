@@ -61,3 +61,22 @@ func TestZoneImageKeepsMissingRequirementWhenOtherRoleFails(t *testing.T) {
 		t.Fatalf("cleanup=%+v", report.Helpers)
 	}
 }
+
+func TestZoneImageCancellationReleasesBothHelpers(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	router := &testContainer{id: "router", exec: func(context.Context, []string) (supervised.Report, error) {
+		cancel()
+		return supervised.Report{}, context.Canceled
+	}}
+	agent := &testContainer{id: "agent"}
+	p := &testProbes{starts: []testStart{{ctr: router}, {ctr: agent}}}
+	report, err := (checker{probes: func() prober { return p }}).checkImages(ctx, []ImageRequest{{Image: "image", Contract: ImageContractZoneBoundary}})
+	if !errors.Is(err, context.Canceled) || report.Images[0].Verdict() != StateUnknown {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	for _, ctr := range []*testContainer{router, agent} {
+		if ctr.terminated != 1 || !ctr.terminateCtxLive {
+			t.Fatalf("cleanup: %+v", report.Helpers)
+		}
+	}
+}
