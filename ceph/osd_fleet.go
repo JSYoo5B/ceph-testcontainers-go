@@ -359,6 +359,9 @@ func (c *Container) removeOSD(ctx context.Context, handle *OSDContainer) error {
 		return err
 	}
 	osd := handle
+	if osd.releasing {
+		return fmt.Errorf("osd.%d is being released; retry OSDContainer.Release", id)
+	}
 	if osd.detaching {
 		return fmt.Errorf("osd.%d is being detached; retry OSDContainer.Detach", id)
 	}
