@@ -62,7 +62,16 @@ func TestImageProbesShareOperationCommands(t *testing.T) {
 				}
 				return supervised.Report{ExitCode: tc.code, Stdout: []byte(tc.output)}, nil
 			}
-			ctr := &testContainer{id: "owned", exec: command, run: command}
+			run := command
+			if tc.contract == ImageContractImmutableObjectCache {
+				run = func(_ context.Context, argv []string) (supervised.Report, error) {
+					if !slices.Equal(argv, []string{"python3", "-I", "-c", "pass"}) {
+						t.Fatalf("cache did not share the native-command supervisor probe: %v", argv)
+					}
+					return supervised.Report{}, nil
+				}
+			}
+			ctr := &testContainer{id: "owned", exec: command, run: run}
 			p := &testProbes{starts: []testStart{{ctr: ctr}}}
 			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "caller/image:tag", Contract: tc.contract}})
 			if err != nil || report.Images[0].Verdict() != tc.want {
@@ -83,13 +92,18 @@ func TestImageProbesShareOperationCommands(t *testing.T) {
 func TestImageCacheReportsEveryRequirement(t *testing.T) {
 	ctr := &testContainer{id: "owned", exec: func(context.Context, []string) (supervised.Report, error) {
 		return supervised.Report{Stdout: []byte("rename=0\nflock=1\nbinary=0\nplugin=1\n")}, nil
+	}, run: func(context.Context, []string) (supervised.Report, error) {
+		return supervised.Report{}, nil
 	}}
 	p := &testProbes{starts: []testStart{{ctr: ctr}}}
 	report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "image", Contract: ImageContractImmutableObjectCache}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []State{StateUnavailable, StateObserved, StateUnavailable, StateObserved} {
+	if len(report.Images[0].Checks) != 5 {
+		t.Fatalf("cache requirements missing: %+v", report.Images[0])
+	}
+	for i, want := range []State{StateObserved, StateUnavailable, StateObserved, StateUnavailable, StateObserved} {
 		if report.Images[0].Checks[i].State != want {
 			t.Fatalf("cache requirements collapsed: %+v", report.Images[0])
 		}
@@ -208,5 +222,93 @@ func TestImageHelperInconclusiveResultsStayUnknown(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A conclusive supervisor refusal must not be erased by successful raw cache
+// lookups, and a failed raw lookup must not erase a completed supervisor check.
+func TestImageCacheKeepsSupervisorAndLookupResultsIndependent(t *testing.T) {
+	valid := "rename=1\nflock=1\nbinary=1\nplugin=1\n"
+	for _, tc := range []struct {
+		name                        string
+		supervisorErr               error
+		raw                         supervised.Report
+		wantSupervisor, wantLookups State
+		wantErr                     bool
+	}{
+		{"missing process API", &supervised.ExitError{Code: supervised.PythonCapabilityExit}, supervised.Report{Stdout: []byte(valid)}, StateUnavailable, StateObserved, false},
+		{"unknown supervisor", errors.New("private supervisor diagnostic"), supervised.Report{Stdout: []byte(valid)}, StateUnknown, StateObserved, true},
+		{"missing process API and malformed lookup", &supervised.ExitError{Code: supervised.PythonCapabilityExit}, supervised.Report{Stdout: []byte("private invalid lookup")}, StateUnavailable, StateUnknown, true},
+		{"working supervisor and malformed lookup", nil, supervised.Report{Stdout: []byte("private invalid lookup")}, StateObserved, StateUnknown, true},
+		{"working supervisor and timed-out lookup", nil, supervised.Report{TimedOut: true}, StateObserved, StateUnknown, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runCalls, rawCalls := 0, 0
+			ctr := &testContainer{id: "owned", run: func(_ context.Context, argv []string) (supervised.Report, error) {
+				runCalls++
+				if !slices.Equal(argv, []string{"python3", "-I", "-c", "pass"}) {
+					t.Fatalf("not the shared supervisor probe: %v", argv)
+				}
+				return supervised.Report{}, tc.supervisorErr
+			}, exec: func(_ context.Context, argv []string) (supervised.Report, error) {
+				rawCalls++
+				if !slices.Equal(argv, rbdcache.ImageProbeArgv()) {
+					t.Fatalf("not the shared cache lookup: %v", argv)
+				}
+				return tc.raw, nil
+			}}
+			p := &testProbes{starts: []testStart{{ctr: ctr}}}
+			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "image", Contract: ImageContractImmutableObjectCache}})
+			if (err != nil) != tc.wantErr || runCalls != 1 || rawCalls != 1 {
+				t.Fatalf("independent probes: run=%d exec=%d err=%v", runCalls, rawCalls, err)
+			}
+			if len(report.Images[0].Checks) != 5 {
+				t.Fatalf("cache requirements missing: %+v", report.Images[0])
+			}
+			for i, check := range report.Images[0].Checks {
+				want := tc.wantLookups
+				if i == 0 {
+					if check.Key != CheckKeyImagePython {
+						t.Fatalf("first cache check is %s", check.Key)
+					}
+					want = tc.wantSupervisor
+				}
+				if check.State != want || want == StateUnavailable && check.Kind != KindImage {
+					t.Fatalf("check %s state=%s kind=%s want=%s", check.Key, check.State, check.Kind, want)
+				}
+			}
+			if ctr.terminated != 1 || !report.Helpers[0].Released {
+				t.Fatal("probe cleanup was lost")
+			}
+			data, marshalErr := json.Marshal(report)
+			if marshalErr != nil || strings.Contains(string(data), "private") || err != nil && strings.Contains(err.Error(), "private") {
+				t.Fatal("raw diagnostic escaped image report")
+			}
+		})
+	}
+}
+
+func TestImageCacheRawCancellationKeepsSupervisorResult(t *testing.T) {
+	ctr := &testContainer{id: "owned", run: func(context.Context, []string) (supervised.Report, error) {
+		return supervised.Report{}, nil
+	}, exec: func(context.Context, []string) (supervised.Report, error) {
+		return supervised.Report{}, context.Canceled
+	}}
+	p := &testProbes{starts: []testStart{{ctr: ctr}}}
+	report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "image", Contract: ImageContractImmutableObjectCache}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("raw cancellation cause lost: %v", err)
+	}
+	for i, check := range report.Images[0].Checks {
+		want := StateUnknown
+		if i == 0 {
+			want = StateObserved
+		}
+		if check.State != want {
+			t.Fatalf("cancellation overwrote completed check: %+v", check)
+		}
+	}
+	if ctr.terminated != 1 || !ctr.terminateCtxLive || !report.Helpers[0].Released {
+		t.Fatal("canceled lookup lost cleanup")
 	}
 }
