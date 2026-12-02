@@ -140,34 +140,8 @@ func Parse(result Result) (Report, error) {
 // Check applies the contract to the report of a probe of iface on network,
 // whose endpoint has endpointMAC.
 func (r Report) Check(iface, network, endpointMAC string) error {
-	switch {
-	case r.Missing == nil || r.UID == nil || r.EUID == nil:
-		return fmt.Errorf("%w: the capture probe report is incomplete", ErrImageUnsupported)
-	case len(r.Missing) > 0:
-		return fmt.Errorf("%w: missing %s", ErrImageUnsupported, strings.Join(r.Missing, ", "))
-	case *r.UID == 0 || *r.EUID == 0:
-		return fmt.Errorf("%w: the helper runs as root; the contract needs the image's own non-root user", ErrImageUnsupported)
-	}
-	code, text, ok := r.Version.parts()
-	switch {
-	case !ok:
-		return fmt.Errorf("%w: the capture probe did not run tcpdump --version", ErrImageUnsupported)
-	case code == -1 || (code != 0 && PermissionDenied(text)):
-		return fmt.Errorf("%w: tcpdump --version: %s", ErrPermissionDenied, text)
-	case code != 0 || !strings.Contains(text, "tcpdump version"):
-		return fmt.Errorf("%w: tcpdump --version exited with status %d: %s", ErrImageUnsupported, code, text)
-	}
-	code, text, ok = r.Filter.parts()
-	switch {
-	case !ok:
-		return fmt.Errorf("%w: the capture probe did not compile the filter", ErrImageUnsupported)
-	case code == 0:
-	case strings.Contains(text, "can't parse filter expression") || strings.Contains(text, "syntax error"):
-		return nshelper.InvalidRequest("the capture filter does not compile: %s", text)
-	case code == -1 || PermissionDenied(text):
-		return fmt.Errorf("%w: compile the filter: %s", ErrPermissionDenied, text)
-	default:
-		return fmt.Errorf("%w: compile the filter: exit status %d: %s", ErrImageUnsupported, code, text)
+	if err := r.CheckImage(); err != nil {
+		return err
 	}
 	switch {
 	case r.MACError != "" || r.MAC == "":
@@ -199,3 +173,43 @@ func (r Report) ToolVersion() string {
 	_, text, _ := r.Version.parts()
 	return strings.Join(strings.Fields(text), " ")
 }
+
+// CheckImage judges the helper image contract without interpreting interface
+// ownership or opening a capture. Check uses this same rule before its
+// interface ownership checks.
+func (r Report) CheckImage() error {
+	switch {
+	case r.Missing == nil || r.UID == nil || r.EUID == nil:
+		return fmt.Errorf("%w: the capture probe report is incomplete", ErrImageUnsupported)
+	case len(r.Missing) > 0:
+		return fmt.Errorf("%w: missing %s", ErrImageUnsupported, strings.Join(r.Missing, ", "))
+	case *r.UID == 0 || *r.EUID == 0:
+		return fmt.Errorf("%w: the helper runs as root; the contract needs the image's own non-root user", ErrImageUnsupported)
+	}
+	code, text, ok := r.Version.parts()
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: the capture probe did not run tcpdump --version", ErrImageUnsupported)
+	case code == -1 || (code != 0 && PermissionDenied(text)):
+		return fmt.Errorf("%w: tcpdump --version: %s", ErrPermissionDenied, text)
+	case code != 0 || !strings.Contains(text, "tcpdump version"):
+		return fmt.Errorf("%w: tcpdump --version exited with status %d: %s", ErrImageUnsupported, code, text)
+	}
+	code, text, ok = r.Filter.parts()
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: the capture probe did not compile the filter", ErrImageUnsupported)
+	case code == 0:
+	case strings.Contains(text, "can't parse filter expression") || strings.Contains(text, "syntax error"):
+		return nshelper.InvalidRequest("the capture filter does not compile: %s", text)
+	case code == -1 || PermissionDenied(text):
+		return fmt.Errorf("%w: compile the filter: %s", ErrPermissionDenied, text)
+	default:
+		return fmt.Errorf("%w: compile the filter: exit status %d: %s", ErrImageUnsupported, code, text)
+	}
+	return nil
+}
+
+// ImageArgv runs the shared contract probe without opening a capture. The
+// loopback and fixed filter require no target fixture or NET_RAW operation.
+func ImageArgv() []string { return Argv("lo", "tcp", false) }

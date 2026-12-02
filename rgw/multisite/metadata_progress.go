@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
 )
 
-var errMetadataTransportUnavailable = errors.New("RGW metadata transport needs supervised curl")
+var errMetadataTransportUnavailable = fmt.Errorf("RGW metadata transport needs supervised curl: %w", ceph.ErrImageCapability)
 
 // readMetadataLog compares with the master through the observing zone's
 // network. The RGW shard-info endpoint preserves read failures, whereas
@@ -43,9 +44,8 @@ func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneStat
 	}
 	// A caller-supplied setup image can still use combined status if it lacks
 	// this CLI capability. Never substitute combined status for a failed read.
-	const curlCheck = `command -v curl >/dev/null 2>&1 || exit 127; exec "$@"`
 	result, err := zone.cluster.RunNativeCommand(ctx, zone.client, ceph.NativeCommand{
-		Argv:    append([]string{"sh", "-c", curlCheck, "sh"}, args...),
+		Argv:    roleprobe.CurlArgv(args...),
 		Timeout: 25 * time.Second, MaxStdout: 1 << 20, MaxStderr: 4096, Label: "RGW metadata master comparison",
 	})
 	if errors.Is(err, ceph.ErrImageCapability) {
@@ -57,7 +57,7 @@ func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneStat
 	if !result.Complete() {
 		return false, errors.New("RGW metadata master comparison did not complete")
 	}
-	if result.ExitCode == 127 {
+	if roleprobe.MissingCurl(result.ExitCode) {
 		return false, errMetadataTransportUnavailable
 	}
 	if result.ExitCode != 0 {

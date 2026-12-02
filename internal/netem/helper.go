@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
@@ -52,4 +53,13 @@ func RunScript(ctx context.Context, run Runner, label string, args ...string) (R
 		return Report{}, fmt.Errorf("%s: parse its report: %w", label, err)
 	}
 	return report, nil
+}
+
+// StartError applies the image-only classification of a missing helper
+// entrypoint. Other failures retain the caller's Docker classification.
+func StartError(ctx context.Context, err error) error {
+	if ctx.Err() == nil && imageexec.MissingExecutable(err) {
+		return fmt.Errorf("%w: the helper image cannot run its entrypoint", ErrImageUnsupported)
+	}
+	return err
 }

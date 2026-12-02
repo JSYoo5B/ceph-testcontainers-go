@@ -252,17 +252,10 @@ func StartImmutableObjectCache(ctx context.Context, client testcontainers.Contai
 // path that is not an absent or empty directory, a claimed path and an
 // ancestor that is not a directory are ceph.ErrInvalidRequest.
 func immutableObjectCacheRefusal(state immutableObjectCacheInspection, config ImmutableObjectCache) error {
+	if err := (rbdcache.ImageProbe{Rename: state.rename, Flock: state.flock, Binary: state.binary, Plugin: state.plugin}).Refusal(); err != nil {
+		return err
+	}
 	switch {
-	case !state.rename:
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "renameat2", Err: errors.New("the immutable cache requires python3 with ctypes and libc renameat2")}
-	case !state.flock:
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "flock", Err: errors.New("the immutable cache requires util-linux flock")}
-	case !state.binary:
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "ceph-immutable-object-cache",
-			Err: errors.New("the client container has no ceph-immutable-object-cache executable")}
-	case !state.plugin:
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Capability: "librbd parent_cache plugin",
-			Err: errors.New("the client container has no librbd parent_cache plugin")}
 	case state.socket || state.invalidSocketParent:
 		err := fmt.Errorf("the immutable object cache socket %s already exists", config.Socket)
 		if state.invalidSocketParent {

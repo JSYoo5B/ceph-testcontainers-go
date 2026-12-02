@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clockimage"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,7 +88,7 @@ func clockTestManifest(t *testing.T, interposer []byte, edit func(map[string]any
 			"commit": "3ccdd344aadf1e317156fa5fb7c881f2c4404778", "tree": "26a197ec0000000000000000000000000000000a"},
 		"toolchain":    map[string]any{"compiler": "gcc 12.2.0", "libc": "glibc 2.36"},
 		"architecture": "x86_64",
-		"interposer": map[string]any{"path": clockHelperInterposerPath, "sha256": hex.EncodeToString(sum[:]),
+		"interposer": map[string]any{"path": clockimage.InterposerPath, "sha256": hex.EncodeToString(sum[:]),
 			"build": "default", "intercept_syscall": false, "compile_flags": ""},
 	}
 	if edit != nil {
@@ -135,7 +136,7 @@ func TestClockInterposerAdmission(t *testing.T) {
 		if manifest == nil {
 			manifest = clockTestManifest(t, tc.interposer, tc.edit)
 		}
-		if _, err := admitClockInterposer("helper:v1", manifest, tc.interposer); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "helper:v1") {
+		if _, err := admitClockInterposer("helper:v1", manifest, tc.interposer); !errors.Is(err, ErrImageCapability) || !strings.Contains(err.Error(), "helper:v1") {
 			t.Errorf("%s: admitted or unclassified: %v", name, err)
 		}
 	}
@@ -230,7 +231,7 @@ func TestClockHelperIsAdmittedBeforeAnythingStarts(t *testing.T) {
 		return clockTestManifest(t, good, func(m map[string]any) { m["interposer"].(map[string]any)["intercept_syscall"] = true }), good, nil
 	}
 	c, err := Run(t.Context(), DefaultImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a")))
-	if c != nil || !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "default build") {
+	if c != nil || !errors.Is(err, ErrImageCapability) || !strings.Contains(err.Error(), "default build") {
 		t.Fatalf("an intercept-syscall helper reached the cluster: %v, %v", c, err)
 	}
 	settings, err := resolveOptions(DefaultImage, []testcontainers.ContainerCustomizer{WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a"))})
