@@ -124,7 +124,8 @@ class HelperReservation:
                 raise ValueError("helper state unavailable: " + identity) from None
             return None
 
-    def finish_helper(self, name):
+    def stopped_state(self, name):
+        """Confirm that a helper no longer runs and return its final state (None if it is gone)."""
         identity = self.helpers[name]
         if identity is None:
             raise ValueError("helper creation outcome is uncertain: " + name)
@@ -135,10 +136,14 @@ class HelperReservation:
             except (ValueError, OSError, subprocess.SubprocessError):
                 pass
             state = self.helper_state(identity)
+        if state is not None and state["Running"]:
+            raise ValueError("helper is still running: " + identity)
+        return state
+
+    def finish_helper(self, name):
+        state = self.stopped_state(name)
         if state is not None:
-            if state["Running"]:
-                raise ValueError("helper is still running: " + identity)
-            run(self.docker + ["rm", identity], timeout=15)
+            run(self.docker + ["rm", self.helpers[name]], timeout=15)
         del self.helpers[name]
         return state
 
@@ -245,7 +250,9 @@ def invoke(docker, image, command, owner, input_volume=None, confirmed=False):
     except subprocess.TimeoutExpired:
         # The helper started and may still run; release() stops it and confirms its exit.
         raise HelperTimeout(name) from None
-    state = owner.finish_helper(name)
+    # Read the exited helper's status without removing it: release() removes it,
+    # so a failed removal cannot discard a result that is already known.
+    state = owner.stopped_state(name)
     if state is None or state.get("ExitCode") not in HELPER_EXITS:
         raise ValueError("helper did not report a contract exit: " + (reply.stderr or reply.stdout).strip())
     try:

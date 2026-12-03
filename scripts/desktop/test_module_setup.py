@@ -195,25 +195,36 @@ class MainTest(unittest.TestCase):
         self.assertEqual(daemon.calls[-1], ["docker", "rm", "lock-id"])
 
     def test_cleanup_failure_after_a_partial_load_keeps_the_loading_result(self):
-        daemon = Daemon(code=3, result={"result": "partial", "report": {
-            "added": ["krb5"], "restart_required": True, "module_unload": "n", "unresolved": []}})
-        original = daemon.run
+        # Each owned resource that release() removes after the helper reported:
+        # the exited loading helper and the input volume.
+        for failing, retained in (("helper", "helper exit unconfirmed"),
+                                  ("volume", "input volume removal unconfirmed")):
+            with self.subTest(failing=failing):
+                daemon = Daemon(code=3, result={"result": "partial", "report": {
+                    "added": ["krb5"], "restart_required": True, "module_unload": "n", "unresolved": []}})
+                original = daemon.run
+                helpers = []
 
-        def run(args, **kwargs):
-            if args[1:3] == ["volume", "rm"]:
-                daemon.calls.append(args)
-                raise ValueError("volume is in use")
-            return original(args)
-        daemon.run = run
-        code, stdout, stderr = self.load_output(daemon)
-        self.assertEqual(code, 3)
-        report = json.loads(stdout)
-        self.assertEqual(report["helper"]["report"]["added"], ["krb5"])
-        self.assertIn("input volume removal unconfirmed", report["cleanup"]["error"])
-        self.assertIn("ctg-desktop-modules-input-", report["cleanup"]["error"])
-        self.assertIn("resident additions of this setup: krb5", stderr)
-        self.assertIn("operator-arranged restart", stderr)
-        self.assertNotIn(["docker", "rm", "lock-id"], daemon.calls)
+                def run(args, failing=failing, daemon=daemon, original=original, helpers=helpers, **kwargs):
+                    if failing == "volume" and args[1:3] == ["volume", "rm"] or \
+                            failing == "helper" and args[1] == "rm" and args[-1] in helpers:
+                        daemon.calls.append(args)
+                        raise ValueError("removal failed")
+                    reply = original(args)
+                    if args[1] == "create" and module_setup.LABEL + "=helper" in args:
+                        helpers.append(reply.stdout)
+                    return reply
+                daemon.run = run
+                code, stdout, stderr = self.load_output(daemon)
+                self.assertEqual(code, 3)
+                report = json.loads(stdout)
+                self.assertEqual(report["helper"]["report"]["added"], ["krb5"])
+                self.assertIn(retained, report["cleanup"]["error"])
+                self.assertIn(helpers[0] if failing == "helper" else "ctg-desktop-modules-input-",
+                              report["cleanup"]["error"])
+                self.assertIn("resident additions of this setup: krb5", stderr)
+                self.assertIn("operator-arranged restart", stderr)
+                self.assertNotIn(["docker", "rm", "lock-id"], daemon.calls)
         # A completed load whose cleanup failed is a setup error, with the result kept.
         daemon = Daemon()
         daemon_run = daemon.run
