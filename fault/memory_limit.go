@@ -64,7 +64,7 @@ type MemoryLimitStatus struct {
 type MemoryLimitLease struct {
 	engine         memoryLimitEngine
 	mu             sync.Mutex
-	target         testcontainers.Container
+	id             string
 	last           *MemoryLimitReading
 	helper         testcontainers.Container
 	generation     cpuGeneration
@@ -132,7 +132,7 @@ func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testc
 //
 //testdouble:dependency-port
 type memoryLimitEngine struct {
-	inspect func(context.Context, testcontainers.Container) (mobycl.ContainerInspectResult, error)
+	inspect func(context.Context, string) (mobycl.ContainerInspectResult, error)
 	start   func(context.Context, string) (testcontainers.Container, error)
 	run     func(context.Context, testcontainers.Container, memorylimit.Request) (memorylimit.Snapshot, error)
 	cancel  func(context.Context, testcontainers.Container, string, string) error
@@ -142,13 +142,13 @@ func nativeMemoryLimitEngine() memoryLimitEngine {
 	return memoryLimitEngine{inspect: inspectMemoryTarget, run: memorylimit.Run, cancel: supervised.Cancel, start: memorylimit.Start}
 }
 
-func inspectMemoryTarget(ctx context.Context, target testcontainers.Container) (mobycl.ContainerInspectResult, error) {
+func inspectMemoryTarget(ctx context.Context, id string) (mobycl.ContainerInspectResult, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
 		return mobycl.ContainerInspectResult{}, err
 	}
 	defer func() { _ = docker.Close() }()
-	return docker.ContainerInspect(ctx, target.GetContainerID(), mobycl.ContainerInspectOptions{})
+	return docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 }
 
 func memoryGeneration(result mobycl.ContainerInspectResult) (cpuGeneration, error) {
@@ -163,7 +163,8 @@ func memoryGeneration(result mobycl.ContainerInspectResult) (cpuGeneration, erro
 }
 
 func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limit MemoryLimit, engine memoryLimitEngine) (*MemoryLimitLease, error) {
-	before, err := engine.inspect(ctx, target)
+	id := target.GetContainerID()
+	before, err := engine.inspect(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -171,8 +172,8 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 	if err != nil {
 		return nil, err
 	}
-	request := memorylimit.Request{PID: generation.PID, Container: target.GetContainerID()}
-	lease := &MemoryLimitLease{engine: engine, target: target, generation: generation, request: request}
+	request := memorylimit.Request{PID: generation.PID, Container: id}
+	lease := &MemoryLimitLease{engine: engine, id: id, generation: generation, request: request}
 	lease.helper, err = engine.start(ctx, before.Container.Config.Image)
 	if err != nil {
 		if lease.helper == nil {
@@ -214,7 +215,7 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 }
 
 func (lease *MemoryLimitLease) check(ctx context.Context) error {
-	result, err := lease.engine.inspect(ctx, lease.target)
+	result, err := lease.engine.inspect(ctx, lease.id)
 	if err != nil {
 		return err
 	}
@@ -274,7 +275,7 @@ func (lease *MemoryLimitLease) Restore(ctx context.Context) error {
 		lease.pending = nil
 	}
 	if lease.sent {
-		result, err := lease.engine.inspect(ctx, lease.target)
+		result, err := lease.engine.inspect(ctx, lease.id)
 		if err != nil && !errdefs.IsNotFound(err) {
 			return err
 		}
@@ -326,7 +327,7 @@ func (lease *MemoryLimitLease) Status(ctx context.Context) (MemoryLimitStatus, e
 		return MemoryLimitStatus{}, err
 	}
 	defer lease.mu.Unlock()
-	result, err := lease.engine.inspect(ctx, lease.target)
+	result, err := lease.engine.inspect(ctx, lease.id)
 	if err != nil {
 		return MemoryLimitStatus{}, err
 	}

@@ -18,10 +18,16 @@ import (
 type memoryTestContainer struct {
 	testcontainers.Container
 	removed int
+	id      string
 	err     error
 }
 
-func (c *memoryTestContainer) GetContainerID() string { return "memory-target" }
+func (c *memoryTestContainer) GetContainerID() string {
+	if c.id != "" {
+		return c.id
+	}
+	return "memory-target"
+}
 func (c *memoryTestContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.removed++
 	return c.err
@@ -36,6 +42,7 @@ type memoryTestEngine struct {
 	run       func(memorylimit.Request) (memorylimit.Snapshot, error)
 	cancelErr error
 	cancels   int
+	inspected []string
 }
 
 func newMemoryTestEngine() *memoryTestEngine {
@@ -46,7 +53,8 @@ func memoryTestSnapshot() memorylimit.Snapshot {
 }
 func (e *memoryTestEngine) backend() memoryLimitEngine {
 	return memoryLimitEngine{
-		inspect: func(context.Context, testcontainers.Container) (mobycl.ContainerInspectResult, error) {
+		inspect: func(_ context.Context, id string) (mobycl.ContainerInspectResult, error) {
+			e.inspected = append(e.inspected, id)
 			state := e.state
 			return mobycl.ContainerInspectResult{Container: container.InspectResponse{State: &state, Config: &container.Config{Image: "fixture"}}}, nil
 		},
@@ -253,5 +261,31 @@ func TestMemoryLimitRejectsUnownedTargetBeforeHelper(t *testing.T) {
 	lease, err := applyMemoryLimitInCluster(t.Context(), cpuCluster(), pauseTestContainer{id: "foreign"}, MemoryLimit{MaxBytes: 33554432}, e.backend())
 	if lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) || len(e.requests) != 0 {
 		t.Fatal("unowned target admitted", err)
+	}
+}
+
+func TestMemoryLimitFencesTheOriginalContainerID(t *testing.T) {
+	e := newMemoryTestEngine()
+	e.helper.id = "original"
+	lease, err := applyMemoryLimit(t.Context(), &e.helper, MemoryLimit{MaxBytes: 33554432}, e.backend())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.helper.id = "replacement"
+	if _, err := lease.Status(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range e.inspected {
+		if id != "original" {
+			t.Fatalf("mutable container redirected the lease to %q", id)
+		}
+	}
+	for _, request := range e.requests {
+		if request.Container != "original" {
+			t.Fatalf("controller request redirected to %q", request.Container)
+		}
 	}
 }
