@@ -57,7 +57,13 @@ checked-out commit and its parents, and the compared range in
 `changed_selection`. A two-parent test merge is accepted only when its second
 parent is the requested head and the base is an ancestor of its first parent.
 Missing commits, ambiguous merge bases or unrelated history fail planning
-instead of selecting nothing. To inspect a selection manually:
+instead of selecting nothing. A retargeted pull request's event can carry the
+test merge with its previous base. Before planning, the `Plan` job keeps the
+event's merge only when it passes this proof. Otherwise it fetches the pull
+request's live `refs/pull/<number>/merge`, retrying for about a minute while
+GitHub recomputes it, and checks it out once it passes the same proof. Every
+runtime job checks out the commit `Plan` selected from. A live merge that
+still fails the proof fails planning. To inspect a selection manually:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --category recovery \
@@ -151,7 +157,9 @@ lists renames as a deletion and an addition.
 Consequences:
 - Different PRs never cancel each other. In a stack, base each PR on the head
   branch of the previous one.
-- Retargeting a PR requires checks for the new target. Confirm that the run
+- Retargeting a PR requires checks for the new target. Topology,
+  Multicluster and Recovery select from a test merge proven for the new base
+  (see [Pull request scope](#pull-request-scope)); for other runs, confirm that the run
   identifies the intended base and commit before using its evidence. GitHub
   also emits `edited` for title and body changes. Those edits rerun candidate
   validation, so prepare the description before opening the promotion PR.
