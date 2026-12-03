@@ -83,12 +83,22 @@ python3 scripts/desktop/module_setup.py status \
 The helper reads the payload from its image and records ownership in the
 engine's `ctg-desktop-modules-state-v1` volume. The canonical
 `ctg-desktop-modules-lock` container reserves setup across module sets, and
-the loader locks the shared state file. A crash can leave the reservation;
-inspect its label and the setup/build processes before removing it. Never
-remove another setup's reservation, and do not treat this reservation as a
-lock that unrelated applications honor.
+the loader locks the shared state file. Every helper has a unique name and
+recorded container ID. On a timeout or interrupted attach, setup stops that
+exact helper and confirms its exit before releasing the reservation. If the
+daemon cannot confirm termination or a create reply is lost, the reservation
+stays in place and the error names the resources to reconcile. Keep the state
+volume. Inspect the named helper and its reservation label on the selected
+engine, stop it, verify it is no longer running and remove it before removing
+the reservation container and invoking `status`. For an uncertain create,
+reconcile the prospective name with the daemon first. Never remove another
+setup's resources or infer exit from the local CLI ending. This reservation
+is not a lock that unrelated applications honor.
 
 The loader checks every module and all engine inputs before insertion. It
+reconciles the entire shared journal and every requested resident before the
+first syscall, so an unknown later provider or an unresolved intent in a
+different module set prevents all new insertion. It
 persists each load intent before the syscall, and records its error and live
 residency afterwards. A failed load can leave providers resident; a lost
 reply remains uncertain. Inspect `status` and retain the volume until restart
@@ -96,6 +106,13 @@ verification. A previous unresolved intent or an already-resident module
 without matching successful same-boot records refuses further insertion.
 Those modules are not claimed by this setup. No version, BTF or signature
 check is bypassed, and no security policy is changed to obtain a pass.
+
+`status` includes the complete durable `journal` with the ownership baseline,
+per-module phase, exit status, error and attempt history. `recorded_boot`,
+`current_boot` and `current_baseline` distinguish that evidence from current
+residency, module-list and taint observations. A denied load stays visible
+after a successful retry; an interrupted intent remains visible when inspecting
+the record after a VM restart.
 
 ## Cleanup and restart
 

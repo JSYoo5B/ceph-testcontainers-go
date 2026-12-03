@@ -47,30 +47,104 @@ def pilot(system, vmm):
     return command, report
 
 
+class HelperReservation:
+    """Keep the engine reserved until every owned daemon helper has exited."""
+
+    def __init__(self, docker, identity):
+        self.docker, self.identity = docker, identity
+        self.helpers = {}
+        self.build_volumes = set()
+
+    def create_helper(self, args, name=None):
+        name = name or "ctg-desktop-module-helper-" + uuid.uuid4().hex
+        # A lost create reply is uncertain too: preserve its prospective name
+        # and reservation rather than assume no container will appear.
+        self.helpers[name] = None
+        identity = run(self.docker + ["create", "--name", name, "--label", LABEL + ".reservation=" + self.identity] + args).stdout.strip()
+        if not identity:
+            raise ValueError("helper create returned no identity: " + name)
+        self.helpers[name] = identity
+        return name, identity
+
+    def helper_state(self, identity):
+        try:
+            state = json.loads(run(self.docker + ["inspect", "--format", "{{json .State}}", identity], timeout=15).stdout)
+            if not isinstance(state.get("Running"), bool):
+                raise ValueError("helper state has no running observation")
+            return state
+        except (ValueError, OSError, subprocess.SubprocessError):
+            # Distinguish a removed helper from an unreachable daemon. Only a
+            # successful exact-ID listing can establish absence after inspect.
+            remaining = run(self.docker + ["container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "id=" + identity], timeout=15).stdout.strip()
+            if remaining:
+                raise ValueError("helper state unavailable: " + identity) from None
+            return None
+
+    def finish_helper(self, name):
+        identity = self.helpers[name]
+        if identity is None:
+            raise ValueError("helper creation outcome is uncertain: " + name)
+        state = self.helper_state(identity)
+        if state is not None and state["Running"]:
+            try:
+                run(self.docker + ["stop", "--time", "10", identity], timeout=30)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                pass
+            state = self.helper_state(identity)
+        if state is not None:
+            if state["Running"]:
+                raise ValueError("helper is still running: " + identity)
+            run(self.docker + ["rm", identity], timeout=15)
+        del self.helpers[name]
+        return state
+
+    def release(self):
+        unresolved = []
+        for name in list(self.helpers):
+            try:
+                self.finish_helper(name)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                unresolved.append(name + "=" + str(self.helpers[name]))
+        if unresolved:
+            raise ValueError("helper exit unconfirmed; retained reservation " + LOCK + " (" + self.identity +
+                             ") and helpers " + ", ".join(unresolved) + "; build volumes " +
+                             ", ".join(sorted(self.build_volumes)) + "; preserve the journal and reconcile these resources")
+        for volume in list(self.build_volumes):
+            run(self.docker + ["volume", "rm", volume])
+            self.build_volumes.remove(volume)
+        run(self.docker + ["rm", self.identity])
+
+
 @contextmanager
 def reservation(docker, image):
     # A canonical engine-wide container name serializes even different state
     # volumes and module sets. A crash leaves the lock visible for reconciliation.
     identity = run(docker + ["create", "--pull=never", "--name", LOCK, "--label", LABEL + "=lock",
                              "--network=none", "--entrypoint", "true", image]).stdout.strip()
+    owner = HelperReservation(docker, identity)
     try:
-        yield
+        yield owner
     finally:
-        run(docker + ["rm", identity])
+        owner.release()
 
 
-def invoke(docker, image, command, confirmed=False):
-    args = docker + ["run", "--pull=never", "--rm", "--read-only", "--network=none", "--privileged", "--pid=host",
+def invoke(docker, image, command, owner, confirmed=False):
+    args = ["--pull=never", "--read-only", "--network=none", "--privileged", "--pid=host",
                      "--tmpfs", "/tmp", "--label", LABEL + "=helper"]
     if command in ("load", "status", "verify-restart", "retire"):
         args += ["--mount", "type=volume,src=" + STATE + ",dst=/state"]
     args += [image, command]
     if confirmed:
         args += ["--confirm-engine-kernel"]
-    return json.loads(run(args).stdout)
+    name, identity = owner.create_helper(args)
+    reply = run(docker + ["start", "--attach", identity])
+    state = owner.finish_helper(name)
+    if state is None or state.get("ExitCode") != 0:
+        raise ValueError((reply.stderr or reply.stdout or "helper did not report successful exit").strip())
+    return json.loads(reply.stdout)
 
 
-def prepare(docker, args, report):
+def prepare(docker, args, report, owner):
     source = args.images_source.resolve()
     driver = source / "image/desktop/build.py"
     if not driver.is_file():
@@ -79,20 +153,19 @@ def prepare(docker, args, report):
     volume = "ctg-desktop-module-build-" + suffix
     container = "ctg-desktop-module-export-" + suffix
     run(docker + ["volume", "create", "--label", LABEL + "=build", volume])
-    created = False
+    owner.build_volumes.add(volume)
     try:
-        run(docker + ["create", "--pull=never", "--name", container, "--label", LABEL + "=export", "--privileged", "--pid=host",
+        _, identity = owner.create_helper(["--pull=never", "--label", LABEL + "=export", "--privileged", "--pid=host",
                       "--network=none", "--mount", "type=volume,src=" + volume + ",dst=/work",
-                      "--entrypoint", "sh", args.helper_image, "/work/scripts/dm_delay_inputs.sh", "export"])
-        created = True
-        run(docker + ["cp", str(Path(__file__).parent), container + ":/work/scripts"])
-        run(docker + ["start", "--attach", container], capture=False)
-        status = run(docker + ["inspect", "--format", "{{.State.ExitCode}}", container]).stdout.strip()
+                      "--entrypoint", "sh", args.helper_image, "/work/scripts/dm_delay_inputs.sh", "export"], name=container)
+        run(docker + ["cp", str(Path(__file__).parent), identity + ":/work/scripts"])
+        run(docker + ["start", "--attach", identity], capture=False)
+        status = run(docker + ["inspect", "--format", "{{.State.ExitCode}}", identity]).stdout.strip()
         if status != "0":
             raise ValueError("VM input export failed")
         with tempfile.TemporaryDirectory(prefix="ctg-module-inputs-") as directory:
             inputs = Path(directory)
-            run(docker + ["cp", container + ":/work/inputs/.", directory])
+            run(docker + ["cp", identity + ":/work/inputs/.", directory])
             lines = (inputs / "fingerprint").read_text().splitlines()
             fingerprint = {"architecture": lines[0], "release": lines[1], "version": lines[2],
                            "config": lines[3], "runtime_btf": lines[4],
@@ -124,11 +197,8 @@ def prepare(docker, args, report):
                         process.wait()
                 raise
     finally:
-        if created:
-            # Export helper has no kernel-loading operation. Its lifetime can
-            # safely be bounded and removed even after a failed export.
-            run(docker + ["rm", "-f", container])
-        run(docker + ["volume", "rm", volume])
+        if container in owner.helpers:
+            owner.finish_helper(container)
 
 
 def main():
@@ -153,8 +223,8 @@ def main():
             return 2
         if args.command == "preflight":
             if args.image:
-                with reservation(docker, args.image):
-                    report["module_inputs"] = invoke(docker, args.image, "check")
+                with reservation(docker, args.image) as owner:
+                    report["module_inputs"] = invoke(docker, args.image, "check", owner)
             else:
                 report["module_inputs"] = "unverified: supply --image after explicit preparation"
             print(json.dumps(report, sort_keys=True, indent=2))
@@ -164,18 +234,19 @@ def main():
         if args.command == "prepare":
             if not args.images_source or not args.repository:
                 parser.error("prepare requires --images-source and --repository")
-            with reservation(docker, args.helper_image):
-                prepare(docker, args, report)
+            with reservation(docker, args.helper_image) as owner:
+                prepare(docker, args, report, owner)
         else:
             if not args.image:
                 parser.error("this command requires --image")
-            with reservation(docker, args.image):
+            with reservation(docker, args.image) as owner:
                 if args.command == "load":
                     run(docker + ["volume", "create", "--label", LABEL + "=state", STATE])
                 else:
                     # Never create an empty state volume for a status request.
                     run(docker + ["volume", "inspect", STATE])
-                print(json.dumps(invoke(docker, args.image, args.command, args.confirm_engine_kernel), sort_keys=True, indent=2))
+                result = invoke(docker, args.image, args.command, owner, args.confirm_engine_kernel)
+            print(json.dumps(result, sort_keys=True, indent=2))
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print("Desktop module setup failed: " + str(error), file=sys.stderr)
