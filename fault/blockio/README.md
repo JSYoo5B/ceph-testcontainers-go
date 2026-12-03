@@ -43,10 +43,12 @@ error. A registered `linear` target does not imply `delay` is registered.
 [`ceph/preflight`](../../ceph/preflight/README.md) runs the same probe before
 any fixture starts and reports Delay and EIO separately.
 
-For the bounded macOS arm64 Desktop target, use the explicit
-[matching dm-delay preparation](../../docs/guides/desktop-dm-delay.md)
-before starting fixtures. Loading is engine-wide and cleanup requires a
-restart of the disposable VM after releasing owned devices.
+On a Docker Desktop VM without the `delay` target, load a `dm_delay` module
+that you built for that VM with the explicit
+[module setup](../../docs/guides/desktop-modules.md) before starting
+fixtures. Loading is engine-wide and, on a kernel without module unloading,
+removing it requires a restart of the disposable VM after releasing owned
+devices.
 
 The opt-in native recipe uses only public APIs and the native `rados` CLI. It
 checks delay against baseline and restored writes when available, separates a
