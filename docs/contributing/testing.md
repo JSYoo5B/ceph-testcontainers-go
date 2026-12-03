@@ -94,14 +94,9 @@ external module preparation:
 No test or fixture operation loads a kernel module or changes a Desktop
 setting. To load modules that you build and supply, use the explicit
 [module setup](../guides/desktop-modules.md); on the investigated Desktop
-target only a VM restart removes them. The separate [dm-delay preparation recipe](../guides/desktop-dm-delay.md)
-provides an explicit external build and load procedure qualified on Docker
-Desktop 4.101.0 (247714), macOS arm64, with matching VM source, patches,
-configuration and symbol versions. Its guide records the exact qualification
-and restart requirements; it does not qualify other Desktop builds, backends,
-security configurations or kernel modules. Other Desktop module builds are
-not a supported setup; matching kernel headers are not published for every
-Desktop release.
+target only a VM restart removes them. This repository does not build or
+distribute kernel modules: preparing `.ko` files that match your Desktop VM,
+and reassessing them after every Desktop update, is up to you.
 
 ## Local checks without Docker
 

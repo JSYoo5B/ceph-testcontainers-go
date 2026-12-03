@@ -475,11 +475,10 @@ table above is built in. Preparing that kernel therefore makes no additional
 fixture test runnable; the `rbd-nbd` path already works because NBD is built
 in, and the krbd and kernel CephFS paths stay out of reach.
 
-The separate [dm-delay preparation recipe](desktop-dm-delay.md) builds a
-matching external module for its bounded macOS arm64 target and loads it
-explicitly. It requires a disposable, restartable VM and its own native
-qualification. `apply-kernel` neither builds that artifact nor invokes the
-recipe. Existing distribution-provided modules remain the Linux setup path.
+Building such a module for the VM is up to you; the explicit
+[module setup](desktop-modules.md) loads the files you supply into a
+disposable, restartable VM. `apply-kernel` neither builds nor loads them.
+Existing distribution-provided modules remain the Linux setup path.
 
 To check a build option by hand:
 
