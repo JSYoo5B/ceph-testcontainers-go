@@ -11,6 +11,12 @@ networking, packet capture, the IPv6 address families and the RBD immutable
 object cache. Preflight is something the test asks for: no fixture runs it,
 and a fixture's own operation-time checks still decide.
 
+For the fixed macOS arm64 Desktop/VMM module pilot, the explicit
+[module setup preflight](../../docs/guides/desktop-modules.md) additionally
+checks the selected engine's pilot versions, operator-confirmed VMM,
+matching external-module inputs and loading prerequisites. That host tool
+never inserts a module during preflight; loading is a separate setup action.
+
 ## Image requirements
 
 `ObserveImages` checks an explicitly selected operation contract against an
