@@ -99,6 +99,7 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `network.peers` | `CapabilityNetworkPeers` | A profile with a `Peer` or `Peers`. | `Netem` |
 | `zone.boundary` | `CapabilityZoneBoundary` | `ceph.WithZoneConfig`: its routers and route agents. | `Zone` |
 | `cpu.limit` | `CapabilityCPULimit` | `fault.ApplyCPULimit`. | `Ceph` |
+| `io.limit` | `CapabilityIOLimit` | `fault.ApplyIOLimit`. | `Ceph` |
 | `host-network` | `CapabilityHostNetwork` | `ceph.WithHostNetwork` with `Request.HostAddress`. | `Ceph` |
 | `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
 | `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
@@ -131,6 +132,7 @@ What each capability's helper does:
 | network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, a network namespace of its own. | The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
 | `zone.boundary` | A router-shaped container with the router's sysctls (`net.ipv4.ip_forward=1`, `send_redirects=0`) and no capability, and a route agent with `NET_ADMIN` only in the router's namespace. | The agent runs `ip` and adds and removes a route on the router's loopback. |
 | `cpu.limit` | An idle container of the Ceph image with a limit of half a CPU. | `fault.ApplyCPULimit`'s read of `/proc/1/cgroup`, `cpu.max` and `cpu.stat`, which must show a cgroup namespace of its own and the limit. |
+| `io.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's backing-device resolver and guarded `io.max` apply/read/restore path, on the disposable helper's own cgroup. Removal also clears an interrupted probe. This checks access and settings, not a workload's attribution. |
 | `host-network` | A host-network container of the Ceph image that binds the host address on a port the kernel chooses: `ceph.Run`'s host port reservation, answering each connection with a fixed banner. | This process connects to it with `ceph.Run`'s banner probe and its five-second window. |
 | `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
 | `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
@@ -179,6 +181,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `cpu.cgroup-v2` | `cpu.limit` | The engine reports cgroup v2. |
 | `cpu.cfs-quota` | `cpu.limit` | The engine reports CFS bandwidth control. |
 | `cpu.controller` | `cpu.limit` | A limited container has a cgroup namespace of its own whose `cpu.max` shows the limit. |
+| `io.controller` | `io.limit` | A backing device is resolved and all four `io.max` keys are applied, read back and restored through the operation's helper path. |
 | `host-network.address` | `host-network` | A host-network container binds the host address on the Docker host. |
 | `host-network.reach` | `host-network` | This process reaches that listener and reads its banner. |
 | `capture.helper-start` | `capture` | The capture helper started with `NET_RAW`. |

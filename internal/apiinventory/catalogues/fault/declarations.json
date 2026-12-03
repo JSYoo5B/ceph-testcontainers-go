@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault",
-  "count": 63,
+  "count": 69,
   "entries": [
     {
       "current": "fault.AllPackets",
@@ -22,6 +22,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, spec ClockOffset) (*ClockOffsetLease, error)",
       "proposed": "fault.ApplyClockOffset",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ApplyIOLimit",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (lease *IOLimitLease, err error)",
+      "proposed": "fault.ApplyIOLimit",
       "decision": "baseline"
     },
     {
@@ -195,6 +202,40 @@
       "current": "fault.GigabitPerSecond",
       "kind": "const",
       "proposed": "fault.GigabitPerSecond",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimit",
+      "kind": "type",
+      "proposed": "fault.IOLimit",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitLease",
+      "kind": "type",
+      "proposed": "fault.IOLimitLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitLease.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*IOLimitLease",
+      "proposed": "fault.IOLimitLease.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitLease.Status",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (IOLimitStatus, error)",
+      "receiver": "*IOLimitLease",
+      "proposed": "fault.IOLimitLease.Status",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitStatus",
+      "kind": "type",
+      "proposed": "fault.IOLimitStatus",
       "decision": "baseline"
     },
     {

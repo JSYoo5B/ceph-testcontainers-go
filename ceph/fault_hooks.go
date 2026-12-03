@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
@@ -27,6 +28,7 @@ var faultKindNames = map[string]faultKind{
 	"NetworkInterruption": faultNetworkInterruption,
 	"ContainerPause":      faultContainerPause,
 	"CPULimit":            faultCPULimit,
+	"IOLimit":             faultIOLimit,
 	"ClockOffset":         faultClockOffset,
 }
 
@@ -145,6 +147,18 @@ func (faultHooks) OwnedOSD(c *Container, id int) bool {
 
 // BlueStore reports BlueStore OSDs.
 func (faultHooks) BlueStore(c *Container) bool { return c.settings.objectStore() == OSDBlueStore }
+
+// OSDIOStore admits the actual owned handle, not caller-editable ID fields.
+// The fault hook caller holds Container.mu through WithTopology.
+func (faultHooks) OSDIOStore(c *Container, osd *OSDContainer) (string, error) {
+	if osd == nil || osd.Container == nil || osd.owner != c || c.fleet.osdHandles.get(osd.ID) != osd || osd.purged || osd.removing || osd.detaching || osd.released {
+		return "", invalidRequest("an I/O limit needs an owned, attached OSD")
+	}
+	if c.settings.objectStore() != OSDBlueStore {
+		return "", classify(ErrEnvironmentUnavailable, errors.New("a MemStore OSD has no block I/O to limit"))
+	}
+	return fmt.Sprintf("/var/lib/ceph/osd/ceph-%d/block", osd.ID), nil
+}
 
 // StartupTimeout bounds one fixture operation.
 func (faultHooks) StartupTimeout(c *Container) time.Duration { return c.settings.startupTimeout }

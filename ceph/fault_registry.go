@@ -27,6 +27,7 @@ const (
 	faultMinCompatClient
 	faultCPULimit
 	faultClockOffset
+	faultIOLimit
 )
 
 // faultPhase is when, and under which lock mode, terminate undoes a kind.
@@ -77,6 +78,9 @@ type faultKindSpec struct {
 // ratio, config, OSD flag and MGR module overrides return plain errors
 // for an existing reservation.
 var faultKinds = map[faultKind]faultKindSpec{
+	faultIOLimit: {phase: faultThrottle, undone: "restore I/O limit", refuse: func(bool) error {
+		return invalidRequest("restore the existing I/O limit of this OSD first")
+	}},
 	faultBlockIO: {phase: faultStorage, undone: "restore block I/O fault", refuse: func(bool) error {
 		return invalidRequest("this block backend already belongs to the cluster")
 	}},
@@ -321,6 +325,7 @@ func (r *faultRegistry) undo(ctx context.Context, mu sync.Locker) ([]error, map[
 var instanceFaultNames = map[faultKind]string{
 	faultNetworkProfile: "network profile", faultNetworkInterruption: "network interruption", faultContainerPause: "container pause",
 	faultCPULimit: "CPU limit",
+	faultIOLimit:  "I/O limit",
 }
 
 // refuseInstanceFaults refuses an OSD container that a held network or

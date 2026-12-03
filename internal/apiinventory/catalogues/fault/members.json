@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "fault",
-  "count": 87,
+  "count": 98,
   "types": {
     "fault.CPULimit": [
       "CPULimit.NanoCPUs field int64"
@@ -32,6 +32,21 @@
       "ClockOffsetStatus.Reason field string",
       "ClockOffsetStatus.Replaced field bool",
       "ClockOffsetStatus.State field ClockOffsetState"
+    ],
+    "fault.IOLimit": [
+      "IOLimit.ReadBytesPerSecond field uint64",
+      "IOLimit.ReadIOPS field uint64",
+      "IOLimit.WriteBytesPerSecond field uint64",
+      "IOLimit.WriteIOPS field uint64"
+    ],
+    "fault.IOLimitStatus": [
+      "IOLimitStatus.Device field string",
+      "IOLimitStatus.Limits field IOLimit",
+      "IOLimitStatus.Pressure field string",
+      "IOLimitStatus.ReadBytes field uint64",
+      "IOLimitStatus.ReadOperations field uint64",
+      "IOLimitStatus.WriteBytes field uint64",
+      "IOLimitStatus.WriteOperations field uint64"
     ],
     "fault.NetworkInterruption": [
       "NetworkInterruption.ContainerID field string",

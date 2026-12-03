@@ -125,6 +125,14 @@ if err != nil {
 
 ## Reference
 
+`ApplyIOLimit` applies independent read/write IOPS or bandwidth limits to a
+running owned BlueStore OSD. It uses cgroup v2 `io.max`, with a privileged
+helper outside the OSD's cgroup, and needs no loop device, device-mapper
+table or storage preparation. A lease preserves the selected keys' exact
+finite/unlimited baseline, refuses foreign changes and restores during
+fixture teardown. See [I/O limits](../docs/guides/fault-injection.md#limiting-an-osds-io).
+
+
 The full contract of every function, field and handle is in go doc:
 [pkg.go.dev](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault)
 or `go doc -all github.com/JSYoo5B/ceph-testcontainers-go/fault`. Worked
