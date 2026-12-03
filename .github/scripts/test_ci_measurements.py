@@ -88,6 +88,7 @@ class PhaseTests(unittest.TestCase):
     def test_every_plan_job_step_is_classified_explicitly(self):
         expected = {
             "Set up job": "setup", "Run actions/checkout": "setup", "Run actions/setup-go": "setup",
+            "Resolve the test merge of the pull request base and head": "setup",
             "Restore the Go module cache": "setup", "Restore the Go build cache": "setup",
             "Discover only this workflow family from source tags": "reporting",
             "Require native profiles for release validation": "reporting",
