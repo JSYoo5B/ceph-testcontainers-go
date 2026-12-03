@@ -5,7 +5,9 @@ commands and returns a scripted helper result. Nothing here inserts a module
 or simulates the kernel: native insertion is recorded in the setup guide.
 """
 
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -106,6 +108,10 @@ class Daemon:
             raise ValueError("no such volume")
         elif action == "volume" and args[2] == "create":
             self.volumes.add(args[-1])
+        elif action == "volume" and args[2] == "rm":
+            self.volumes.discard(args[-1])
+        elif action == "volume" and args[2] == "ls":
+            output = "\n".join(sorted(self.volumes))
         elif action == "image":
             output = "sha256:" + "1" * 64
         return subprocess.CompletedProcess(args, 0, output, "")
@@ -140,6 +146,81 @@ class MainTest(unittest.TestCase):
     def load(self, daemon):
         return self.execute(daemon, "load", "--image", "caller/insmoder:tag", "--module", "dm_delay=MODULE",
                             "--confirm-engine-kernel")
+
+    def load_output(self, daemon):
+        """Run load and return its exit status, standard output and standard error."""
+        stdout, stderr = io.StringIO(), io.StringIO()
+        report = {"engine": {"backend": "desktop-macos"}}
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory) / "krb5.ko"
+            module.write_bytes(b"krb5")
+            with patch.object(module_setup, "run", side_effect=daemon.run), \
+                    patch.object(module_setup, "attach", side_effect=daemon.attach), \
+                    patch.object(module_setup, "select", return_value=(["docker"], report)), \
+                    contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = module_setup.main(["load", "--image", "caller/insmoder:tag", "--module",
+                                          "krb5=" + str(module), "--confirm-engine-kernel"])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_a_lost_input_volume_create_reply_keeps_the_volume_owned(self):
+        daemon = Daemon()
+        original = daemon.run
+
+        def run(args, **kwargs):
+            if args[1:3] == ["volume", "create"] and "ctg-desktop-modules-input-" in args[-1]:
+                original(args)  # The engine created it; the reply is lost.
+                raise subprocess.TimeoutExpired(args, 120)
+            return original(args)
+        daemon.run = run
+        self.assertEqual(self.load(daemon), 1)
+        created = next(a[-1] for a in daemon.calls if a[1:3] == ["volume", "create"])
+        self.assertIn(["docker", "volume", "rm", created], daemon.calls)
+        self.assertLess(daemon.calls.index(["docker", "volume", "rm", created]),
+                        daemon.calls.index(["docker", "rm", "lock-id"]))
+
+    def test_a_lost_create_reply_for_a_volume_that_never_appeared_is_released(self):
+        daemon = Daemon()
+        original = daemon.run
+
+        def run(args, **kwargs):
+            if args[1:3] == ["volume", "create"] and "ctg-desktop-modules-input-" in args[-1]:
+                daemon.calls.append(args)
+                raise subprocess.TimeoutExpired(args, 120)
+            if args[1:3] == ["volume", "rm"] and args[-1] not in daemon.volumes:
+                daemon.calls.append(args)
+                raise ValueError("no such volume")
+            return original(args)
+        daemon.run = run
+        self.assertEqual(self.load(daemon), 1)
+        self.assertEqual(daemon.calls[-1], ["docker", "rm", "lock-id"])
+
+    def test_cleanup_failure_after_a_partial_load_keeps_the_loading_result(self):
+        daemon = Daemon(code=3, result={"result": "partial", "report": {
+            "added": ["krb5"], "restart_required": True, "module_unload": "n", "unresolved": []}})
+        original = daemon.run
+
+        def run(args, **kwargs):
+            if args[1:3] == ["volume", "rm"]:
+                daemon.calls.append(args)
+                raise ValueError("volume is in use")
+            return original(args)
+        daemon.run = run
+        code, stdout, stderr = self.load_output(daemon)
+        self.assertEqual(code, 3)
+        report = json.loads(stdout)
+        self.assertEqual(report["helper"]["report"]["added"], ["krb5"])
+        self.assertIn("input volume removal unconfirmed", report["cleanup"]["error"])
+        self.assertIn("ctg-desktop-modules-input-", report["cleanup"]["error"])
+        self.assertIn("resident additions of this setup: krb5", stderr)
+        self.assertIn("operator-arranged restart", stderr)
+        self.assertNotIn(["docker", "rm", "lock-id"], daemon.calls)
+        # A completed load whose cleanup failed is a setup error, with the result kept.
+        daemon = Daemon()
+        daemon_run = daemon.run
+        daemon.run = lambda args, **kwargs: (_ for _ in ()).throw(ValueError("busy")) \
+            if args[1:3] == ["volume", "rm"] else daemon_run(args)
+        code, stdout, _ = self.load_output(daemon)
+        self.assertEqual((code, json.loads(stdout)["helper"]["result"]), (1, "complete"))
 
     def test_files_reach_the_engine_by_copy_and_the_helper_reads_them_read_only(self):
         daemon = Daemon()
@@ -213,7 +294,14 @@ class MainTest(unittest.TestCase):
         for outcome in ("unreachable", "cannot-stop"):
             with self.subTest(outcome=outcome):
                 daemon = Daemon(outcome)
-                self.assertEqual(self.load(daemon), 1)
+                # The load's outcome stays uncertain; the cleanup failure is reported beside it.
+                code, stdout, stderr = self.load_output(daemon)
+                self.assertEqual(code, module_setup.UNCERTAIN)
+                report = json.loads(stdout)
+                self.assertEqual(report["helper"]["result"], "uncertain")
+                self.assertIn("helper exit unconfirmed; retained reservation", report["cleanup"]["error"])
+                self.assertIn("ctg-desktop-modules-input-", report["cleanup"]["error"])
+                self.assertIn("cleanup failed", stderr)
                 self.assertTrue(any(daemon.running.values()))
                 self.assertNotIn(["docker", "rm", "lock-id"], daemon.calls)
                 self.assertFalse(any(args[1:3] == ["volume", "rm"] for args in daemon.calls))

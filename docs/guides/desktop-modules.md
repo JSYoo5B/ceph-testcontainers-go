@@ -128,10 +128,10 @@ standard error. Its exit status is the helper's:
 | Exit | Meaning |
 | --- | --- |
 | 0 | Done: `checked`, `complete`, `observed`, `restart_verified` or `retired`. |
-| 1 | The tool itself failed (engine unreachable, Docker error, unconfirmed helper exit, missing confirmation). |
+| 1 | The tool itself failed (engine unreachable, Docker error, unconfirmed helper exit, missing confirmation), or its cleanup failed after a helper result of 0 or 2. |
 | 2 | Refused before any insertion; `kind` says why (`invalid_input`, `incompatible_input`, `missing_dependency`, `denied`, `busy`, `state_conflict`, ...). |
 | 3 | An insertion failed (`partial` after earlier insertions, `failed` otherwise), or `verify-restart` found the restart incomplete. |
-| 4 | An insertion was interrupted or timed out; its outcome is `uncertain`. |
+| 4 | An insertion was interrupted or timed out, or the helper failed after an insertion began (for example writing its journal); the outcome is `uncertain`. |
 
 Per module, `inserted` and `owned_resident` are this setup's,
 `already_resident` was resident before (only the name is known: not its
@@ -160,9 +160,13 @@ nothing.
 ## If the tool is interrupted
 
 The tool keeps the reservation until it has observed every helper it started
-exit. On a timeout or interruption it stops that exact helper first. If the
-daemon cannot confirm the exit, or a create reply was lost, it keeps the
-reservation and input volume and names them in the error. Inspect the named
+exit and removed its input volume. On a timeout or interruption it stops that
+exact helper first. If the daemon cannot confirm the exit or the removal, or a
+create reply was lost, it keeps the reservation, helpers and input volume and
+names them in the error. When the helper had already reported, standard
+output still carries its result, with a `cleanup` entry holding that error,
+and a `partial` or `uncertain` load keeps its exit status 3 or 4: the resident
+additions still need the restart below. Inspect the named
 helper on the selected engine, stop it, confirm that it no longer runs and
 remove it, then remove the input volume and the reservation container, and
 run `status`. Never remove another setup's resources or prune the engine.

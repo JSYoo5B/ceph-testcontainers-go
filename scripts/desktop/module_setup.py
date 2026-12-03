@@ -142,6 +142,18 @@ class HelperReservation:
         del self.helpers[name]
         return state
 
+    def volume_absent(self, volume):
+        """Only a successful listing establishes that a volume does not exist."""
+        listed = run(self.docker + ["volume", "ls", "--quiet", "--filter", "name=" + volume], timeout=15).stdout.split()
+        return volume not in listed
+
+    def retained(self, what, items):
+        return ValueError(what + "; retained reservation " + LOCK + " (" + self.identity + "), helpers " +
+                          (", ".join(name + "=" + str(identity) for name, identity in self.helpers.items()) or "none") +
+                          " and input volumes " + (", ".join(sorted(self.volumes)) or "none") +
+                          " (unresolved: " + ", ".join(items) + "); keep the state volume and reconcile these "
+                          "resources before removing the reservation")
+
     def release(self):
         unresolved = []
         for name in list(self.helpers):
@@ -150,12 +162,22 @@ class HelperReservation:
             except (ValueError, OSError, subprocess.SubprocessError):
                 unresolved.append(name + "=" + str(self.helpers[name]))
         if unresolved:
-            raise ValueError("helper exit unconfirmed; retained reservation " + LOCK + " (" + self.identity +
-                             ") and helpers " + ", ".join(unresolved) + "; input volumes " +
-                             ", ".join(sorted(self.volumes)) + "; keep the state volume and reconcile these resources")
-        for volume in list(self.volumes):
-            run(self.docker + ["volume", "rm", volume])
+            raise self.retained("helper exit unconfirmed", unresolved)
+        for volume in sorted(self.volumes):
+            try:
+                run(self.docker + ["volume", "rm", volume])
+            except (ValueError, OSError, subprocess.SubprocessError):
+                # A lost create reply may have left no volume; anything else stays owned.
+                try:
+                    absent = self.volume_absent(volume)
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    absent = False
+                if not absent:
+                    unresolved.append(volume)
+                    continue
             self.volumes.remove(volume)
+        if unresolved:
+            raise self.retained("input volume removal unconfirmed", unresolved)
         run(self.docker + ["rm", self.identity])
 
 
@@ -179,9 +201,10 @@ def stage(docker, image, owner, plan, files):
     stopped staging container mounts the volume writable for docker cp and
     is removed before the helper mounts the same volume read-only."""
     volume = "ctg-desktop-modules-input-" + uuid.uuid4().hex
+    # Owned before the create request: a lost reply may still have created it.
+    owner.volumes.add(volume)
     run(docker + ["volume", "create", "--label", LABEL + "=input", "--label",
                   LABEL + ".reservation=" + owner.identity, volume])
-    owner.volumes.add(volume)
     name, identity = owner.create_helper(["--pull=never", "--network=none", "--label", LABEL + "=staging",
                                           "--mount", "type=volume,src=" + volume + ",dst=/input",
                                           "--entrypoint", "true", image])
@@ -193,6 +216,10 @@ def stage(docker, image, owner, plan, files):
         run(docker + ["cp", str(source), identity + ":/input/" + file], timeout=300)
     owner.finish_helper(name)
     return volume
+
+
+class HelperTimeout(Exception):
+    """A started helper did not finish in time."""
 
 
 def attach(docker, identity, timeout):
@@ -213,7 +240,11 @@ def invoke(docker, image, command, owner, input_volume=None, confirmed=False):
     if confirmed:
         args += ["--confirm-engine-kernel"]
     name, identity = owner.create_helper(args)
-    reply = attach(docker, identity, LOAD_TIMEOUT if command == "load" else HELPER_TIMEOUT)
+    try:
+        reply = attach(docker, identity, LOAD_TIMEOUT if command == "load" else HELPER_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # The helper started and may still run; release() stops it and confirms its exit.
+        raise HelperTimeout(name) from None
     state = owner.finish_helper(name)
     if state is None or state.get("ExitCode") not in HELPER_EXITS:
         raise ValueError("helper did not report a contract exit: " + (reply.stderr or reply.stdout).strip())
@@ -267,26 +298,40 @@ def main(argv=None):
             raise ValueError("load needs --confirm-engine-kernel: inserted modules stay until the VM restarts")
         obtain(docker, args.image)
         report["image"] = args.image
-        with reservation(docker, args.image) as owner:
-            volume = None
-            if args.command in ("check", "load"):
-                report["input"] = plan
-                volume = stage(docker, args.image, owner, plan, files)
-                if args.command == "load":
-                    run(docker + ["volume", "create", "--label", LABEL + "=state", STATE])
-            else:
-                # Never create an empty state volume for an observation.
-                run(docker + ["volume", "inspect", STATE])
-            try:
-                code, result = invoke(docker, args.image, args.command, owner, volume,
-                                      args.command == "load" and args.confirm_engine_kernel)
-            except subprocess.TimeoutExpired:
-                if args.command != "load":
-                    raise
-                code, result = UNCERTAIN, {"result": "uncertain", "reason": "helper timed out; see status"}
+        outcome = {}
+        try:
+            with reservation(docker, args.image) as owner:
+                volume = None
+                if args.command in ("check", "load"):
+                    report["input"] = plan
+                    volume = stage(docker, args.image, owner, plan, files)
+                    if args.command == "load":
+                        run(docker + ["volume", "create", "--label", LABEL + "=state", STATE])
+                else:
+                    # Never create an empty state volume for an observation.
+                    run(docker + ["volume", "inspect", STATE])
+                try:
+                    outcome["code"], outcome["result"] = invoke(
+                        docker, args.image, args.command, owner, volume,
+                        args.command == "load" and args.confirm_engine_kernel)
+                except HelperTimeout as timeout:
+                    if args.command != "load":
+                        raise ValueError("helper timed out: " + str(timeout)) from None
+                    outcome["code"], outcome["result"] = UNCERTAIN, {"result": "uncertain",
+                                                                     "reason": "helper timed out; see status"}
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            # A helper result is known kernel state: never lose it to a cleanup failure.
+            if "result" not in outcome:
+                raise
+            report["cleanup"] = {"status": "failed", "error": str(error)}
+        code, result = outcome["code"], outcome["result"]
         report["helper"] = result
         print(json.dumps(report, sort_keys=True, indent=2))
         print(explain(code, result), file=sys.stderr)
+        if "cleanup" in report:
+            print("Desktop module setup cleanup failed: " + report["cleanup"]["error"], file=sys.stderr)
+            # Insertion outcomes (3, 4) outrank the cleanup failure in the exit status.
+            return code if code in (3, 4) else SETUP_ERROR
         return code
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print("Desktop module setup failed: " + str(error), file=sys.stderr)
