@@ -61,6 +61,10 @@ const (
 	// a backing block device and apply/read/restore cgroup v2 io.max.
 	// Actual workload attribution remains the consumer's native test.
 	CapabilityIOLimit Capability = "io.limit"
+	// CapabilityMemoryLimit checks the guarded helper access and round-trip
+	// writes used by fault.ApplyMemoryLimit for memory.high and memory.max.
+	// It does not establish a workload effect or OOM attribution.
+	CapabilityMemoryLimit Capability = "memory.limit"
 	// CapabilityHostNetwork is ceph.WithHostNetwork: an address
 	// on the Docker host that a host-network container binds and that this
 	// process reaches.
@@ -83,7 +87,7 @@ const (
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
-	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityHostNetwork, CapabilityPacketCapture,
+	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityPacketCapture,
 	CapabilityIPv6, CapabilityImmutableObjectCache,
 }
 
@@ -143,7 +147,7 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityIOLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
+	case CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
 		return "Ceph"
 	}
 	return ""
@@ -279,6 +283,8 @@ const (
 	// CheckKeyIOLimitController is the shared backing-device resolver and
 	// live apply/readback/restoration of the helper's io.max keys.
 	CheckKeyIOLimitController CheckKey = "io.controller"
+	// CheckKeyMemoryController is the shared memory.high/max write/read/restore probe.
+	CheckKeyMemoryController CheckKey = "memory.controller"
 
 	// CheckKeyHostNetworkAddress is a host-network container's bind of the
 	// host address on the Docker host.

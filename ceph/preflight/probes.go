@@ -307,6 +307,9 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	if linux && has(CapabilityHostNetwork) {
 		errs = append(errs, observeHostNetwork(ctx, hooks, request, report)...)
 	}
+	if linux && has(CapabilityMemoryLimit) {
+		errs = append(errs, observeMemoryLimit(ctx, probes, request.Images.Ceph, report)...)
+	}
 	if linux && has(CapabilityIOLimit) {
 		errs = append(errs, observeIOLimit(ctx, probes, request.Images.Ceph, report)...)
 	}

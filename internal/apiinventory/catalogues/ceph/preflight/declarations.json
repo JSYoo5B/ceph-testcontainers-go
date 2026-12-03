@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 102,
+  "count": 104,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -56,6 +56,12 @@
       "current": "ceph/preflight.CapabilityImmutableObjectCache",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityMemoryLimit",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityMemoryLimit",
       "decision": "baseline"
     },
     {
@@ -308,6 +314,12 @@
       "current": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyMemoryController",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyMemoryController",
       "decision": "baseline"
     },
     {

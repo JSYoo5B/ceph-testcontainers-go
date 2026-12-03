@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "fault",
-  "count": 98,
+  "count": 111,
   "types": {
     "fault.CPULimit": [
       "CPULimit.NanoCPUs field int64"
@@ -47,6 +47,25 @@
       "IOLimitStatus.ReadOperations field uint64",
       "IOLimitStatus.WriteBytes field uint64",
       "IOLimitStatus.WriteOperations field uint64"
+    ],
+    "fault.MemoryLimit": [
+      "MemoryLimit.HighBytes field uint64",
+      "MemoryLimit.MaxBytes field uint64"
+    ],
+    "fault.MemoryLimitReading": [
+      "MemoryLimitReading.CurrentBytes field uint64",
+      "MemoryLimitReading.Events field map[string]uint64",
+      "MemoryLimitReading.High field string",
+      "MemoryLimitReading.Max field string",
+      "MemoryLimitReading.Pressure field string",
+      "MemoryLimitReading.SwapMax field string"
+    ],
+    "fault.MemoryLimitStatus": [
+      "MemoryLimitStatus.ExitCode field int",
+      "MemoryLimitStatus.Kernel field *MemoryLimitReading",
+      "MemoryLimitStatus.LastKernel field *MemoryLimitReading",
+      "MemoryLimitStatus.OOMKilled field bool",
+      "MemoryLimitStatus.Running field bool"
     ],
     "fault.NetworkInterruption": [
       "NetworkInterruption.ContainerID field string",
