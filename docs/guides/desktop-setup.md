@@ -19,10 +19,11 @@ python3 scripts/desktop/desktop_setup.py            # plan: reads only
 
 It needs Python 3.9 or later and the `docker` CLI, and nothing else.
 
-The separate [fixed-environment module pilot](desktop-modules.md) provides
-preflight, image preparation and explicit external-module loading for one
-macOS arm64 Desktop build with Apple Virtualization framework. It does not
-run through ordinary fixture startup or infer support after an update.
+The separate `scripts/desktop/module_setup.py` loads kernel modules that you
+build and supply, and reports what stays resident; see
+[Loading your own kernel modules](desktop-modules.md). It never runs through
+ordinary fixture startup, and on the investigated Desktop target only a VM
+restart removes what it loaded.
 
 ## Find the engine your tests use
 

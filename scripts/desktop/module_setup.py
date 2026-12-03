@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Explicit fixed-environment Desktop module preflight, preparation and loading."""
+"""Explicit loading and observation of operator-supplied kernel modules.
+
+The operator builds the modules and keeps the files. This tool sends them to
+the selected engine and runs the insmoder helper image there, which inserts
+them in the given order and journals the outcome (contract: the insmoder
+helper in ceph-testcontainers-images docs/EXTENSIONS.md). It never builds,
+downloads or unloads a module, and it never restarts the engine.
+"""
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
-import os
 from pathlib import Path
-import signal
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,11 +21,20 @@ import uuid
 
 import desktop_setup
 
-PILOT = {"desktop": "Docker Desktop 4.101.0 (247714)", "engine": "29.10.1",
-         "kernel": "7.0.14-linuxkit", "vmm": "apple-virtualization-framework"}
 LOCK = "ctg-desktop-modules-lock"
-STATE = "ctg-desktop-modules-state-v1"
+STATE = "ctg-desktop-insmoder-state-v1"
 LABEL = "org.ceph-testcontainers.desktop-modules"
+CONTRACT = 1
+NAME = re.compile(r"[A-Za-z0-9_]{1,56}")
+# Helper exit statuses of insmoder contract 1, passed through unchanged:
+# 0 done, 2 refused before any insertion, 3 an insertion failed or a restart
+# is not verified, 4 an insertion outcome is uncertain.
+HELPER_EXITS = (0, 2, 3, 4)
+SETUP_ERROR = 1
+UNCERTAIN = 4
+# Bounds of one helper run: the helper bounds each insertion itself.
+LOAD_TIMEOUT = 2400
+HELPER_TIMEOUT = 300
 
 
 def run(command, capture=True, timeout=120):
@@ -28,23 +44,51 @@ def run(command, capture=True, timeout=120):
         raise ValueError((error.stderr or error.stdout or "Docker command failed").strip()) from None
 
 
-def pilot(system, vmm):
+def select(system):
+    """Pin every later command to the engine the tests use."""
     selection, client, engine = desktop_setup.inspect_engine(system)
-    checks = {"local_macos_arm64": client["os"] == "darwin" and client["architecture"] in ("arm64", "aarch64")
-              and engine["backend"] == "desktop-macos",
-              "desktop": engine["desktop_version"] == PILOT["desktop"],
-              "engine": engine["server_version"] == PILOT["engine"],
-              "kernel": engine["kernel"] == PILOT["kernel"],
-              "architecture": engine["architecture"] in ("arm64", "aarch64"),
-              "vmm_operator_confirmed": vmm == PILOT["vmm"]}
-    report = {"pilot": PILOT, "engine": engine, "checks": checks,
-              "vmm_evidence": "operator-confirmed selection" if checks["vmm_operator_confirmed"] else "unverified",
-              "preparation": "prepare matching images, then explicitly load on an exclusively reserved restartable VM",
-              "functional_support": "module admission does not qualify krbd or CephFS"}
-    # Pin subsequent helpers/builds to the observed endpoint, even if the
-    # active Docker context changes while preparation is running.
+    if not engine["reachable"]:
+        raise ValueError("the selected Docker engine is unreachable")
+    # Keep the observed endpoint even if the active context changes later.
     command = ["docker", "--host", selection["endpoint"]] if selection["endpoint"] else selection["command"]
+    report = {"engine": {key: engine[key] for key in ("backend", "selected_by", "context", "locality",
+                                                      "desktop_version", "server_version", "kernel",
+                                                      "architecture")},
+              "client": {"os": client["os"], "architecture": client["architecture"]}}
     return command, report
+
+
+def module_plan(specs, provenance=None):
+    """The insmoder plan for NAME=PATH arguments in insertion order, and the files."""
+    modules, files, names = [], {}, set()
+    for spec in specs:
+        name, separator, path = spec.partition("=")
+        if not separator or not NAME.fullmatch(name) or name in names:
+            raise ValueError("--module takes NAME=PATH with a unique module name: " + spec)
+        path = Path(path).expanduser()
+        if not path.is_file() or path.suffix != ".ko":
+            raise ValueError("module file must be an existing .ko file: " + str(path))
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        names.add(name)
+        files[name + ".ko"] = path
+        modules.append({"name": name, "file": name + ".ko", "sha256": digest.hexdigest()})
+    if not modules:
+        raise ValueError("give each module with --module NAME=PATH, in insertion order")
+    plan = {"contract": CONTRACT, "modules": modules}
+    if provenance is not None:
+        plan["provenance"] = provenance
+    return plan, files
+
+
+def obtain(docker, image):
+    """Obtain the caller's image on the selected engine; the reference passes through unchanged."""
+    try:
+        run(docker + ["image", "inspect", image], timeout=30)
+    except ValueError:
+        run(docker + ["pull", image], capture=False, timeout=900)
 
 
 class HelperReservation:
@@ -53,7 +97,7 @@ class HelperReservation:
     def __init__(self, docker, identity):
         self.docker, self.identity = docker, identity
         self.helpers = {}
-        self.build_volumes = set()
+        self.volumes = set()
 
     def create_helper(self, args, name=None):
         name = name or "ctg-desktop-module-helper-" + uuid.uuid4().hex
@@ -80,7 +124,8 @@ class HelperReservation:
                 raise ValueError("helper state unavailable: " + identity) from None
             return None
 
-    def finish_helper(self, name):
+    def stopped_state(self, name):
+        """Confirm that a helper no longer runs and return its final state (None if it is gone)."""
         identity = self.helpers[name]
         if identity is None:
             raise ValueError("helper creation outcome is uncertain: " + name)
@@ -91,12 +136,28 @@ class HelperReservation:
             except (ValueError, OSError, subprocess.SubprocessError):
                 pass
             state = self.helper_state(identity)
+        if state is not None and state["Running"]:
+            raise ValueError("helper is still running: " + identity)
+        return state
+
+    def finish_helper(self, name):
+        state = self.stopped_state(name)
         if state is not None:
-            if state["Running"]:
-                raise ValueError("helper is still running: " + identity)
-            run(self.docker + ["rm", identity], timeout=15)
+            run(self.docker + ["rm", self.helpers[name]], timeout=15)
         del self.helpers[name]
         return state
+
+    def volume_absent(self, volume):
+        """Only a successful listing establishes that a volume does not exist."""
+        listed = run(self.docker + ["volume", "ls", "--quiet", "--filter", "name=" + volume], timeout=15).stdout.split()
+        return volume not in listed
+
+    def retained(self, what, items):
+        return ValueError(what + "; retained reservation " + LOCK + " (" + self.identity + "), helpers " +
+                          (", ".join(name + "=" + str(identity) for name, identity in self.helpers.items()) or "none") +
+                          " and input volumes " + (", ".join(sorted(self.volumes)) or "none") +
+                          " (unresolved: " + ", ".join(items) + "); keep the state volume and reconcile these "
+                          "resources before removing the reservation")
 
     def release(self):
         unresolved = []
@@ -106,19 +167,29 @@ class HelperReservation:
             except (ValueError, OSError, subprocess.SubprocessError):
                 unresolved.append(name + "=" + str(self.helpers[name]))
         if unresolved:
-            raise ValueError("helper exit unconfirmed; retained reservation " + LOCK + " (" + self.identity +
-                             ") and helpers " + ", ".join(unresolved) + "; build volumes " +
-                             ", ".join(sorted(self.build_volumes)) + "; preserve the journal and reconcile these resources")
-        for volume in list(self.build_volumes):
-            run(self.docker + ["volume", "rm", volume])
-            self.build_volumes.remove(volume)
+            raise self.retained("helper exit unconfirmed", unresolved)
+        for volume in sorted(self.volumes):
+            try:
+                run(self.docker + ["volume", "rm", volume])
+            except (ValueError, OSError, subprocess.SubprocessError):
+                # A lost create reply may have left no volume; anything else stays owned.
+                try:
+                    absent = self.volume_absent(volume)
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    absent = False
+                if not absent:
+                    unresolved.append(volume)
+                    continue
+            self.volumes.remove(volume)
+        if unresolved:
+            raise self.retained("input volume removal unconfirmed", unresolved)
         run(self.docker + ["rm", self.identity])
 
 
 @contextmanager
 def reservation(docker, image):
-    # A canonical engine-wide container name serializes even different state
-    # volumes and module sets. A crash leaves the lock visible for reconciliation.
+    # A canonical engine-wide container name serializes every setup on the
+    # engine. A crash leaves the lock visible for reconciliation.
     identity = run(docker + ["create", "--pull=never", "--name", LOCK, "--label", LABEL + "=lock",
                              "--network=none", "--entrypoint", "true", image]).stdout.strip()
     owner = HelperReservation(docker, identity)
@@ -128,129 +199,150 @@ def reservation(docker, image):
         owner.release()
 
 
-def invoke(docker, image, command, owner, confirmed=False):
+def stage(docker, image, owner, plan, files):
+    """Copy the plan and files into a new volume on the selected engine.
+
+    The engine may be remote, so a client path is never bind-mounted. A
+    stopped staging container mounts the volume writable for docker cp and
+    is removed before the helper mounts the same volume read-only."""
+    volume = "ctg-desktop-modules-input-" + uuid.uuid4().hex
+    # Owned before the create request: a lost reply may still have created it.
+    owner.volumes.add(volume)
+    run(docker + ["volume", "create", "--label", LABEL + "=input", "--label",
+                  LABEL + ".reservation=" + owner.identity, volume])
+    name, identity = owner.create_helper(["--pull=never", "--network=none", "--label", LABEL + "=staging",
+                                          "--mount", "type=volume,src=" + volume + ",dst=/input",
+                                          "--entrypoint", "true", image])
+    with tempfile.TemporaryDirectory(prefix="ctg-module-plan-") as directory:
+        path = Path(directory) / "modules.json"
+        path.write_text(json.dumps(plan, sort_keys=True, indent=2))
+        run(docker + ["cp", str(path), identity + ":/input/modules.json"])
+    for file, source in files.items():
+        run(docker + ["cp", str(source), identity + ":/input/" + file], timeout=300)
+    owner.finish_helper(name)
+    return volume
+
+
+class HelperTimeout(Exception):
+    """A started helper did not finish in time."""
+
+
+def attach(docker, identity, timeout):
+    """Start a created helper and wait for it; its own exit status is the result."""
+    return subprocess.run(docker + ["start", "--attach", identity], capture_output=True, text=True,
+                          timeout=timeout, check=False)
+
+
+def invoke(docker, image, command, owner, input_volume=None, confirmed=False):
+    """Run one insmoder command and return its exit status and JSON result."""
     args = ["--pull=never", "--read-only", "--network=none", "--privileged", "--pid=host",
-                     "--tmpfs", "/tmp", "--label", LABEL + "=helper"]
-    if command in ("load", "status", "verify-restart", "retire"):
+            "--tmpfs", "/tmp", "--label", LABEL + "=helper"]
+    if input_volume:
+        args += ["--mount", "type=volume,src=" + input_volume + ",dst=/input,readonly"]
+    if command != "check":
         args += ["--mount", "type=volume,src=" + STATE + ",dst=/state"]
     args += [image, command]
     if confirmed:
         args += ["--confirm-engine-kernel"]
     name, identity = owner.create_helper(args)
-    reply = run(docker + ["start", "--attach", identity])
-    state = owner.finish_helper(name)
-    if state is None or state.get("ExitCode") != 0:
-        raise ValueError((reply.stderr or reply.stdout or "helper did not report successful exit").strip())
-    return json.loads(reply.stdout)
-
-
-def prepare(docker, args, report, owner):
-    source = args.images_source.resolve()
-    driver = source / "image/desktop/build.py"
-    if not driver.is_file():
-        raise ValueError("images source must provide image/desktop/build.py")
-    suffix = uuid.uuid4().hex
-    volume = "ctg-desktop-module-build-" + suffix
-    container = "ctg-desktop-module-export-" + suffix
-    run(docker + ["volume", "create", "--label", LABEL + "=build", volume])
-    owner.build_volumes.add(volume)
     try:
-        _, identity = owner.create_helper(["--pull=never", "--label", LABEL + "=export", "--privileged", "--pid=host",
-                      "--network=none", "--mount", "type=volume,src=" + volume + ",dst=/work",
-                      "--entrypoint", "sh", args.helper_image, "/work/scripts/dm_delay_inputs.sh", "export"], name=container)
-        run(docker + ["cp", str(Path(__file__).parent), identity + ":/work/scripts"])
-        run(docker + ["start", "--attach", identity], capture=False)
-        status = run(docker + ["inspect", "--format", "{{.State.ExitCode}}", identity]).stdout.strip()
-        if status != "0":
-            raise ValueError("VM input export failed")
-        with tempfile.TemporaryDirectory(prefix="ctg-module-inputs-") as directory:
-            inputs = Path(directory)
-            run(docker + ["cp", identity + ":/work/inputs/.", directory])
-            lines = (inputs / "fingerprint").read_text().splitlines()
-            fingerprint = {"architecture": lines[0], "release": lines[1], "version": lines[2],
-                           "config": lines[3], "runtime_btf": lines[4],
-                           "inputs": {line.split()[1]: line.split()[0] for line in lines[5:]}}
-            (inputs / "fingerprint.json").write_text(json.dumps(fingerprint, sort_keys=True))
-            (inputs / "pilot.json").write_text(json.dumps(report, sort_keys=True))
-            # Give the image builder the exact same endpoint selection. Do not
-            # let an unrelated ambient Docker context choose a different engine.
-            environment = dict(os.environ)
-            if "--host" in docker:
-                environment["DOCKER_HOST"] = docker[docker.index("--host") + 1]
-                environment.pop("DOCKER_CONTEXT", None)
-            process = subprocess.Popen([sys.executable, str(driver), "build", "--inputs", directory,
-                                        "--repository", args.repository], env=environment, start_new_session=True)
-            try:
-                status = process.wait(timeout=3600)
-                if status:
-                    raise ValueError("module image build failed")
-            except BaseException:
-                # Cancel the builder and Docker CLI together before releasing
-                # the engine reservation. Killing only the Python parent can
-                # leave a native build running after its lock is removed.
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=30)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait()
-                raise
-    finally:
-        if container in owner.helpers:
-            owner.finish_helper(container)
+        reply = attach(docker, identity, LOAD_TIMEOUT if command == "load" else HELPER_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # The helper started and may still run; release() stops it and confirms its exit.
+        raise HelperTimeout(name) from None
+    # Read the exited helper's status without removing it: release() removes it,
+    # so a failed removal cannot discard a result that is already known.
+    state = owner.stopped_state(name)
+    if state is None or state.get("ExitCode") not in HELPER_EXITS:
+        raise ValueError("helper did not report a contract exit: " + (reply.stderr or reply.stdout).strip())
+    try:
+        result = json.loads(reply.stdout)
+    except ValueError:
+        raise ValueError("helper printed no result: " + (reply.stderr or reply.stdout).strip()) from None
+    return state["ExitCode"], result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "prepare", "load", "status", "verify-restart", "retire"))
-    parser.add_argument("--vmm", choices=(PILOT["vmm"], "docker-vmm", "other"),
-                        help="actual selection checked in Desktop Settings; required for pilot admission")
-    parser.add_argument("--image", help="caller-selected prepared module image; never selected or pulled implicitly")
+def explain(code, result):
+    """One line for the operator, next to the JSON result."""
+    lines = ["helper exit " + str(code) + ": " + str(result.get("result")) +
+             (" (" + result["kind"] + ": " + str(result.get("reason")) + ")" if result.get("kind") else "")]
+    report = result.get("report") or {}
+    if report.get("added"):
+        lines.append("resident additions of this setup: " + ", ".join(report["added"]) +
+                     "; cleaning up helpers or files does not remove them")
+    if report.get("unresolved"):
+        lines.append("unresolved insertions: " + ", ".join(report["unresolved"]))
+    if report.get("restart_required"):
+        lines.append("removing them needs an operator-arranged restart of the engine VM (module_unload=" +
+                     str(report.get("module_unload")) + "), then verify-restart and retire")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("preflight", "check", "load", "status", "verify-restart", "retire"))
+    parser.add_argument("--image", help="insmoder image reference; passed to Docker unchanged")
+    parser.add_argument("--module", action="append", default=[], metavar="NAME=PATH",
+                        help="an operator-supplied module file; repeat in insertion order, dependencies first")
+    parser.add_argument("--provenance", type=Path,
+                        help="JSON file with the operator's statement about the modules, recorded unverified")
     parser.add_argument("--confirm-engine-kernel", action="store_true",
-                        help="confirm exclusive use of a disposable, restartable VM and engine-wide loading")
-    parser.add_argument("--images-source", type=Path)
-    parser.add_argument("--repository", help="local repository for the three built module images")
-    parser.add_argument("--helper-image", default="alpine:3.24.2")
-    args = parser.parse_args()
+                        help="load: confirm VM-wide insertion on a reserved engine whose VM you can restart")
+    args = parser.parse_args(argv)
     try:
-        docker, report = pilot(desktop_setup.System(), args.vmm)
-        cleanup = args.command in ("status", "verify-restart", "retire")
-        # Preserve the ability to inspect/retire old state after an update.
-        admitted = all(report["checks"].values()) if not cleanup else report["checks"]["local_macos_arm64"]
-        if not admitted:
-            print(json.dumps(report, sort_keys=True, indent=2))
-            return 2
+        docker, report = select(desktop_setup.System())
         if args.command == "preflight":
-            if args.image:
-                with reservation(docker, args.image) as owner:
-                    report["module_inputs"] = invoke(docker, args.image, "check", owner)
-            else:
-                report["module_inputs"] = "unverified: supply --image after explicit preparation"
             print(json.dumps(report, sort_keys=True, indent=2))
-            return 0 if args.image and all(report["module_inputs"]["loading_prerequisites"].values()) else 1
-        if args.command in ("prepare", "load", "retire") and not args.confirm_engine_kernel:
-            raise ValueError("confirm an exclusively reserved restartable engine with --confirm-engine-kernel")
-        if args.command == "prepare":
-            if not args.images_source or not args.repository:
-                parser.error("prepare requires --images-source and --repository")
-            with reservation(docker, args.helper_image) as owner:
-                prepare(docker, args, report, owner)
-        else:
-            if not args.image:
-                parser.error("this command requires --image")
+            return 0
+        if not args.image:
+            parser.error(args.command + " requires --image")
+        if args.command in ("check", "load"):
+            provenance = json.loads(args.provenance.read_text()) if args.provenance else None
+            plan, files = module_plan(args.module, provenance)
+        elif args.module or args.provenance:
+            parser.error(args.command + " takes no module input")
+        if args.command == "load" and not args.confirm_engine_kernel:
+            raise ValueError("load needs --confirm-engine-kernel: inserted modules stay until the VM restarts")
+        obtain(docker, args.image)
+        report["image"] = args.image
+        outcome = {}
+        try:
             with reservation(docker, args.image) as owner:
-                if args.command == "load":
-                    run(docker + ["volume", "create", "--label", LABEL + "=state", STATE])
+                volume = None
+                if args.command in ("check", "load"):
+                    report["input"] = plan
+                    volume = stage(docker, args.image, owner, plan, files)
+                    if args.command == "load":
+                        run(docker + ["volume", "create", "--label", LABEL + "=state", STATE])
                 else:
-                    # Never create an empty state volume for a status request.
+                    # Never create an empty state volume for an observation.
                     run(docker + ["volume", "inspect", STATE])
-                result = invoke(docker, args.image, args.command, owner, args.confirm_engine_kernel)
-            print(json.dumps(result, sort_keys=True, indent=2))
-        return 0
+                try:
+                    outcome["code"], outcome["result"] = invoke(
+                        docker, args.image, args.command, owner, volume,
+                        args.command == "load" and args.confirm_engine_kernel)
+                except HelperTimeout as timeout:
+                    if args.command != "load":
+                        raise ValueError("helper timed out: " + str(timeout)) from None
+                    outcome["code"], outcome["result"] = UNCERTAIN, {"result": "uncertain",
+                                                                     "reason": "helper timed out; see status"}
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            # A helper result is known kernel state: never lose it to a cleanup failure.
+            if "result" not in outcome:
+                raise
+            report["cleanup"] = {"status": "failed", "error": str(error)}
+        code, result = outcome["code"], outcome["result"]
+        report["helper"] = result
+        print(json.dumps(report, sort_keys=True, indent=2))
+        print(explain(code, result), file=sys.stderr)
+        if "cleanup" in report:
+            print("Desktop module setup cleanup failed: " + report["cleanup"]["error"], file=sys.stderr)
+            # Insertion outcomes (3, 4) outrank the cleanup failure in the exit status.
+            return code if code in (3, 4) else SETUP_ERROR
+        return code
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print("Desktop module setup failed: " + str(error), file=sys.stderr)
-        return 2
+        return SETUP_ERROR
 
 
 if __name__ == "__main__":
