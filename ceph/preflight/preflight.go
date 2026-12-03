@@ -126,7 +126,7 @@ type Images struct {
 	Capture string
 	// Ceph is the Ceph image of the fixture, such as ceph.DefaultImage or a
 	// role image that carries python3, for CapabilityCPULimit, CapabilityIOLimit,
-	// CapabilityHostNetwork, CapabilityIPv6 and
+	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6 and
 	// CapabilityImmutableObjectCache, whose operations run in a Ceph
 	// container.
 	Ceph string

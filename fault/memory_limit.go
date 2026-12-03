@@ -75,8 +75,8 @@ type MemoryLimitLease struct {
 }
 
 // ApplyMemoryLimit lowers memory.high and/or memory.max on a running owned
-// cluster container without replacing it. A root
-// privileged helper with host PID and cgroup namespaces reads and writes the
+// cluster container without replacing it. A privileged root helper with
+// host PID and cgroup namespaces reads and writes the
 // admitted cgroup v2 generation from outside the constrained container. It
 // uses the target image (Python 3 and sleep required), no network or Docker
 // socket, and changes no ancestor, swap, protection or Docker configuration.
