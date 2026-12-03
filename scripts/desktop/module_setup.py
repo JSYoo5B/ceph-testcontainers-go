@@ -41,7 +41,10 @@ def pilot(system, vmm):
               "vmm_evidence": "operator-confirmed selection" if checks["vmm_operator_confirmed"] else "unverified",
               "preparation": "prepare matching images, then explicitly load on an exclusively reserved restartable VM",
               "functional_support": "module admission does not qualify krbd or CephFS"}
-    return selection["command"], report
+    # Pin subsequent helpers/builds to the observed endpoint, even if the
+    # active Docker context changes while preparation is running.
+    command = ["docker", "--host", selection["endpoint"]] if selection["endpoint"] else selection["command"]
+    return command, report
 
 
 @contextmanager

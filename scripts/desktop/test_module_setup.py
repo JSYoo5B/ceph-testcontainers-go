@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import json
 import subprocess
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ import module_setup
 
 class PilotTest(unittest.TestCase):
     def setUp(self):
-        self.selection = {"command": ["docker", "--host", "unix://selected-test-engine"]}
+        self.selection = {"command": ["docker", "--host", "unix://selected-test-engine"], "endpoint": "unix://selected-test-engine"}
         self.client = {"os": "darwin", "architecture": "arm64"}
         self.engine = {"backend": "desktop-macos", "desktop_version": module_setup.PILOT["desktop"],
                        "server_version": module_setup.PILOT["engine"], "kernel": module_setup.PILOT["kernel"],
@@ -19,7 +20,12 @@ class PilotTest(unittest.TestCase):
 
     def inspect(self, vmm=module_setup.PILOT["vmm"]):
         with patch.object(module_setup.desktop_setup, "inspect_engine", return_value=(self.selection, self.client, self.engine)):
-            return module_setup.pilot(object(), vmm)
+            return module_setup.pilot(SimpleNamespace(environ={}), vmm)
+
+    def test_context_selection_is_pinned_for_subsequent_commands(self):
+        self.selection["command"] = ["docker"]
+        docker, _ = self.inspect()
+        self.assertEqual(docker, ["docker", "--host", "unix://selected-test-engine"])
 
     def test_exact_selection_and_operator_vmm_evidence(self):
         docker, report = self.inspect()
