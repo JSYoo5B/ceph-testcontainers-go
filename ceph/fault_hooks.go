@@ -29,6 +29,7 @@ var faultKindNames = map[string]faultKind{
 	"ContainerPause":      faultContainerPause,
 	"CPULimit":            faultCPULimit,
 	"IOLimit":             faultIOLimit,
+	"MemoryLimit":         faultMemoryLimit,
 	"ClockOffset":         faultClockOffset,
 }
 

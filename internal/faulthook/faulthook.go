@@ -49,6 +49,8 @@ const (
 	CPULimit Kind = "CPULimit"
 	// IOLimit restores a container/device limit before daemon shutdown.
 	IOLimit Kind = "IOLimit"
+	// MemoryLimit restores runtime memory controls before daemon shutdown.
+	MemoryLimit Kind = "MemoryLimit"
 	// ClockOffset holds a wall-clock offset per daemon container ID;
 	// Terminate restores it under the mutex after pauses are resumed and
 	// before CPU limits are restored and daemons stop.

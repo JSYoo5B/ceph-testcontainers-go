@@ -100,6 +100,7 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `zone.boundary` | `CapabilityZoneBoundary` | `ceph.WithZoneConfig`: its routers and route agents. | `Zone` |
 | `cpu.limit` | `CapabilityCPULimit` | `fault.ApplyCPULimit`. | `Ceph` |
 | `io.limit` | `CapabilityIOLimit` | `fault.ApplyIOLimit`. | `Ceph` |
+| `memory.limit` | `CapabilityMemoryLimit` | `fault.ApplyMemoryLimit`: `memory.high` and `memory.max`. | `Ceph` |
 | `host-network` | `CapabilityHostNetwork` | `ceph.WithHostNetwork` with `Request.HostAddress`. | `Ceph` |
 | `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
 | `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
@@ -295,3 +296,11 @@ what a report finds missing:
 See [Fault injection](../../docs/guides/fault-injection.md) for the faults
 themselves and [Host networking](../../docs/guides/host-network.md) for the
 host-mode path.
+
+`CapabilityMemoryLimit` checks the privileged helper's generation-bound
+`memory.high` and `memory.max` write/read/restore path on its own disposable
+cgroup at helper level. It uses `Images.Ceph` with Python 3 and sleep and
+requires cgroup v2 plus host PID/cgroup namespace access. Missing controls or
+positively denied access are unavailable; failed or incomplete probes are
+unknown. This prerequisite check does not claim that a workload experienced
+reclaim or OOM, which needs native workload and outcome evidence.

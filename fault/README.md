@@ -139,3 +139,43 @@ or `go doc -all github.com/JSYoo5B/ceph-testcontainers-go/fault`. Worked
 scenarios, client-side effects and the engines they were checked on are in
 [Fault injection](../docs/guides/fault-injection.md); error categories in
 [Errors](../docs/guides/errors.md).
+
+### Live memory pressure and hard ceilings
+
+`ApplyMemoryLimit(ctx, cluster, target, MemoryLimit{HighBytes: 16 << 20})`
+installs cgroup v2 `memory.high` on an owned running cluster container.
+`MaxBytes` selects `memory.max` independently; zero leaves a control alone.
+Selected limits must be page-aligned, positive and lower than the baseline.
+A high limit causes reclaim/throttling, while a hard ceiling can invoke
+cgroup OOM. Neither promises a particular delay or death time. Compare
+`Status().Kernel.Events` around a bounded workload; exit 137 alone is not
+OOM evidence. After the daemon stops, `Status` retains Docker's `OOMKilled`
+and exit outcome with a nil live `Kernel` reading. `LastKernel` is explicitly
+historical.
+
+The privileged root helper runs outside the target cgroup, with host PID and
+cgroup namespaces, using the target image's Python 3 and sleep. It has no
+network or Docker socket. It changes only selected runtime memory controls;
+Docker configuration, ancestors, swap and protection settings stay intact.
+The target must belong to the cluster. `ceph/preflight.CapabilityMemoryLimit`
+at helper level checks the same write/read/restore path on a disposable
+helper, without claiming a workload effect.
+
+Retain every non-nil lease, including one returned with an error, and call
+`Restore`. It restores exact finite or unlimited baselines and removes its
+helper; cluster teardown also restores it. Cleanup is retryable after a lost
+reply or cancellation and refuses foreign selected values or a restarted
+generation. Restore before restarting the target. A stopped generation loses
+its runtime cgroup settings; Restore neither restarts it nor reverses lost
+data. The test controls explicit daemon restart and SUT recovery.
+
+The native path is qualified on Linux amd64 with Docker 29.9.1 and on macOS
+arm64 with Docker Desktop 4.101.0 (247714), Engine 29.10.1 and kernel
+7.0.14-linuxkit, using Ceph 20.2.4 essential/client role images and bridge
+networking. The Desktop run used the observed virtualization process and a
+privileged root helper with Seccomp 0 and host namespace access; the GUI's
+backend/ECI selection was not independently read. Restricted configurations,
+other Desktop backends, Windows and other Ceph releases remain unqualified.
+Use preflight on the actual engine and retain native scenario evidence for
+any additional supported configuration. A Desktop setting or kernel policy
+change is never part of ordinary fixture startup.
