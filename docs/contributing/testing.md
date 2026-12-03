@@ -92,7 +92,9 @@ external module preparation:
 | kernel RBD and kernel CephFS clients | not built | the module offers neither; clients use librbd and libcephfs |
 
 No test or fixture operation loads a kernel module or changes a Desktop
-setting. The separate [dm-delay preparation recipe](../guides/desktop-dm-delay.md)
+setting. To load modules that you build and supply, use the explicit
+[module setup](../guides/desktop-modules.md); on the investigated Desktop
+target only a VM restart removes them. The separate [dm-delay preparation recipe](../guides/desktop-dm-delay.md)
 provides an explicit external build and load procedure qualified on Docker
 Desktop 4.101.0 (247714), macOS arm64, with matching VM source, patches,
 configuration and symbol versions. Its guide records the exact qualification
