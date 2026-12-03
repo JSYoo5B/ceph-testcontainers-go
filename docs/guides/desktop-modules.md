@@ -25,7 +25,9 @@ qualify the feature that needs it separately.
 
 The helper is the insmoder image of `ceph-testcontainers-images`; its
 [contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md#insmoder-helper-contract-1)
-defines the input, checks, outcomes and journal that this guide relies on.
+defines the input, checks, outcomes and journal that this guide relies on, and
+the [Desktop module loading contract](../internals/desktop-module-loading.md)
+defines what this tool owns when it runs the helper.
 The published reference is
 `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1`. The tool
 passes the reference you give to Docker unchanged and pulls it on the
