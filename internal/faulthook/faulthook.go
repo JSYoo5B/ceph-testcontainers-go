@@ -47,6 +47,8 @@ const (
 	// CPULimit holds a CPU bandwidth limit per container ID; Terminate
 	// restores it under the mutex after pauses are resumed.
 	CPULimit Kind = "CPULimit"
+	// IOLimit restores a container/device limit before daemon shutdown.
+	IOLimit Kind = "IOLimit"
 	// ClockOffset holds a wall-clock offset per daemon container ID;
 	// Terminate restores it under the mutex after pauses are resumed and
 	// before CPU limits are restored and daemons stop.
@@ -90,6 +92,7 @@ type hooks interface {
 	CheckPoolID(ctx context.Context, c *ceph.Container, expected ceph.PoolState) error
 	OwnedOSD(c *ceph.Container, id int) bool
 	BlueStore(c *ceph.Container) bool
+	OSDIOStore(c *ceph.Container, osd *ceph.OSDContainer) (string, error)
 	StartupTimeout(c *ceph.Container) time.Duration
 	Terminated() (native, cluster error)
 	ClassifyDocker(ctx context.Context, err error) error
@@ -204,6 +207,11 @@ func OwnedOSD(c *ceph.Container, id int) bool { return get().OwnedOSD(c, id) }
 
 // BlueStore reports a cluster with BlueStore OSDs.
 func BlueStore(c *ceph.Container) bool { return get().BlueStore(c) }
+
+// OSDIOStore returns the admitted OSD's main BlueStore path under topology lock.
+func OSDIOStore(c *ceph.Container, osd *ceph.OSDContainer) (string, error) {
+	return get().OSDIOStore(c, osd)
+}
 
 // StartupTimeout bounds one fixture operation.
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }

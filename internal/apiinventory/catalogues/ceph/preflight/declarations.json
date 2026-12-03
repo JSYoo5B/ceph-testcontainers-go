@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 100,
+  "count": 102,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -38,6 +38,12 @@
       "current": "ceph/preflight.CapabilityHostNetwork",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityHostNetwork",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityIOLimit",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityIOLimit",
       "decision": "baseline"
     },
     {
@@ -194,6 +200,12 @@
       "current": "ceph/preflight.CheckKeyHostNetworkReach",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyHostNetworkReach",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyIOLimitController",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyIOLimitController",
       "decision": "baseline"
     },
     {

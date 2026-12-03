@@ -57,6 +57,10 @@ const (
 	// control and a cgroup namespace of the container's own with the cpu
 	// controller.
 	CapabilityCPULimit Capability = "cpu.limit"
+	// CapabilityIOLimit is fault.ApplyIOLimit: a privileged helper can resolve
+	// a backing block device and apply/read/restore cgroup v2 io.max.
+	// Actual workload attribution remains the consumer's native test.
+	CapabilityIOLimit Capability = "io.limit"
 	// CapabilityHostNetwork is ceph.WithHostNetwork: an address
 	// on the Docker host that a host-network container binds and that this
 	// process reaches.
@@ -79,7 +83,7 @@ const (
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
-	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork, CapabilityPacketCapture,
+	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityHostNetwork, CapabilityPacketCapture,
 	CapabilityIPv6, CapabilityImmutableObjectCache,
 }
 
@@ -117,7 +121,7 @@ type Images struct {
 	// of the packet-capture extension, for CapabilityPacketCapture.
 	Capture string
 	// Ceph is the Ceph image of the fixture, such as ceph.DefaultImage or a
-	// role image that carries python3, for CapabilityCPULimit,
+	// role image that carries python3, for CapabilityCPULimit, CapabilityIOLimit,
 	// CapabilityHostNetwork, CapabilityIPv6 and
 	// CapabilityImmutableObjectCache, whose operations run in a Ceph
 	// container.
@@ -139,7 +143,7 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
+	case CapabilityCPULimit, CapabilityIOLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
 		return "Ceph"
 	}
 	return ""
@@ -272,6 +276,9 @@ const (
 	// CheckKeyCPUController is a CPU-limited container's own cgroup v2
 	// namespace with the cpu controller, its cpu.max and cpu.stat.
 	CheckKeyCPUController CheckKey = "cpu.controller"
+	// CheckKeyIOLimitController is the shared backing-device resolver and
+	// live apply/readback/restoration of the helper's io.max keys.
+	CheckKeyIOLimitController CheckKey = "io.controller"
 
 	// CheckKeyHostNetworkAddress is a host-network container's bind of the
 	// host address on the Docker host.

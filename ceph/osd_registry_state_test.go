@@ -216,6 +216,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"diagnosticOSDs":                   {"holds", []string{"each"}},
 	"openDebugTarget":                  {"takes", []string{"get"}},
 	"PoolPlacementDomains":             {"hook", []string{"placementDomains"}},
+	"OSDIOStore":                       {"hook", []string{"get"}},
 	"Owns":                             {"hook", nil},
 	"refreshMonitorConfigAfterRemoval": {"holds", nil},
 	"retireMonitor":                    {"holds", nil},

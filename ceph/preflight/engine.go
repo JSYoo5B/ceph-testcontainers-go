@@ -80,6 +80,7 @@ func plan(requested []Capability) []Check {
 	}{
 		{CapabilityZoneBoundary, []CheckKey{CheckKeyZoneRouterStart, CheckKeyZoneRouteAgent}},
 		{CapabilityCPULimit, []CheckKey{CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyCPUController}},
+		{CapabilityIOLimit, []CheckKey{CheckKeyIOLimitController}},
 		{CapabilityHostNetwork, []CheckKey{CheckKeyHostNetworkAddress, CheckKeyHostNetworkReach}},
 		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureNetRaw}},
 		{CapabilityIPv6, []CheckKey{CheckKeyIPv6Bridge, CheckKeyIPv6Address}},
