@@ -1,8 +1,15 @@
-"""Fixed-pilot selection and engine reservation refusal; no native module substitute."""
+"""Input, engine and helper lifecycle handling of module_setup.
 
-from contextlib import contextmanager
+Docker is replaced by a small daemon that answers container lifecycle
+commands and returns a scripted helper result. Nothing here inserts a module
+or simulates the kernel: native insertion is recorded in the setup guide.
+"""
+
+import hashlib
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -10,189 +17,238 @@ from unittest.mock import patch
 import module_setup
 
 
-class PilotTest(unittest.TestCase):
-    def setUp(self):
-        self.selection = {"command": ["docker", "--host", "unix://selected-test-engine"], "endpoint": "unix://selected-test-engine"}
-        self.client = {"os": "darwin", "architecture": "arm64"}
-        self.engine = {"backend": "desktop-macos", "desktop_version": module_setup.PILOT["desktop"],
-                       "server_version": module_setup.PILOT["engine"], "kernel": module_setup.PILOT["kernel"],
-                       "architecture": "aarch64"}
-
-    def inspect(self, vmm=module_setup.PILOT["vmm"]):
-        with patch.object(module_setup.desktop_setup, "inspect_engine", return_value=(self.selection, self.client, self.engine)):
-            return module_setup.pilot(SimpleNamespace(environ={}), vmm)
-
+class SelectTest(unittest.TestCase):
     def test_context_selection_is_pinned_for_subsequent_commands(self):
-        self.selection["command"] = ["docker"]
-        docker, _ = self.inspect()
-        self.assertEqual(docker, ["docker", "--host", "unix://selected-test-engine"])
+        selection = {"command": ["docker"], "endpoint": "tcp://remote-engine:2376", "source": "context",
+                     "context": "remote"}
+        client = {"os": "darwin", "architecture": "arm64"}
+        engine = {"reachable": True, "backend": "remote", "selected_by": "context", "context": "remote",
+                  "locality": "remote", "desktop_version": None, "server_version": "29.10.1",
+                  "kernel": "7.0.14-linuxkit", "architecture": "aarch64"}
+        with patch.object(module_setup.desktop_setup, "inspect_engine", return_value=(selection, client, engine)):
+            docker, report = module_setup.select(SimpleNamespace())
+        self.assertEqual(docker, ["docker", "--host", "tcp://remote-engine:2376"])
+        self.assertEqual(report["engine"]["backend"], "remote")
 
-    def test_exact_selection_and_operator_vmm_evidence(self):
-        docker, report = self.inspect()
-        self.assertEqual(docker, self.selection["command"])
-        self.assertTrue(all(report["checks"].values()))
-        self.assertEqual(report["vmm_evidence"], "operator-confirmed selection")
-
-    def test_unknown_vmm_or_docker_vmm_cannot_inherit_qualification(self):
-        for vmm in (None, "docker-vmm", "other"):
-            _, report = self.inspect(vmm)
-            self.assertFalse(report["checks"]["vmm_operator_confirmed"])
-
-    def test_same_kernel_after_desktop_or_engine_update_is_insufficient(self):
-        self.engine["desktop_version"] = "Docker Desktop another build"
-        _, report = self.inspect()
-        self.assertFalse(report["checks"]["desktop"])
-        self.assertTrue(report["checks"]["kernel"])
-        self.engine["server_version"] = "another engine"
-        self.assertFalse(self.inspect()[1]["checks"]["engine"])
-
-    def test_remote_engine_is_not_this_macs_pilot(self):
-        self.engine["backend"] = "remote"
-        self.assertFalse(self.inspect()[1]["checks"]["local_macos_arm64"])
+    def test_unreachable_engine_is_refused(self):
+        with patch.object(module_setup.desktop_setup, "inspect_engine",
+                          return_value=({"command": ["docker"], "endpoint": ""}, {}, {"reachable": False})):
+            with self.assertRaisesRegex(ValueError, "unreachable"):
+                module_setup.select(SimpleNamespace())
 
 
-class ReservationTest(unittest.TestCase):
-    def test_actual_image_mismatch_diagnostic_is_not_lost(self):
-        error = subprocess.CalledProcessError(2, ["docker", "run"], stderr="engine input mismatch: config\n")
-        with patch.object(module_setup.subprocess, "run", side_effect=error):
-            with self.assertRaisesRegex(ValueError, "engine input mismatch: config"):
-                module_setup.run(["docker", "run"])
+class PlanTest(unittest.TestCase):
+    def test_order_identity_and_provenance_come_from_the_operator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            krb5 = Path(directory) / "krb5.ko"
+            rbd = Path(directory) / "any-name.ko"
+            krb5.write_bytes(b"krb5")
+            rbd.write_bytes(b"rbd")
+            plan, files = module_setup.module_plan(["krb5=" + str(krb5), "rbd=" + str(rbd)],
+                                                   {"built_by": "operator"})
+        self.assertEqual(plan, {"contract": 1, "provenance": {"built_by": "operator"}, "modules": [
+            {"name": "krb5", "file": "krb5.ko", "sha256": hashlib.sha256(b"krb5").hexdigest()},
+            {"name": "rbd", "file": "rbd.ko", "sha256": hashlib.sha256(b"rbd").hexdigest()}]})
+        self.assertEqual(files, {"krb5.ko": krb5, "rbd.ko": rbd})
 
-    def test_conflict_never_removes_the_other_reservation(self):
-        with patch.object(module_setup, "run", side_effect=subprocess.CalledProcessError(1, "create")) as run:
-            with self.assertRaises(subprocess.CalledProcessError):
-                with module_setup.reservation(["docker"], "caller/image"):
-                    self.fail("reservation was not acquired")
-            self.assertEqual(run.call_count, 1)
-
-    def test_failure_releases_only_the_acquired_identity(self):
-        calls = []
-        def run(command, **kwargs):
-            calls.append(command)
-            return subprocess.CompletedProcess(command, 0, "owned-id\n")
-        with patch.object(module_setup, "run", side_effect=run):
-            with self.assertRaisesRegex(ValueError, "operation failed"):
-                with module_setup.reservation(["docker", "--host", "unix://selected"], "caller/image"):
-                    raise ValueError("operation failed")
-        self.assertEqual(calls[-1], ["docker", "--host", "unix://selected", "rm", "owned-id"])
-
-    def test_preflight_invokes_only_the_read_only_image_check(self):
-        report = {"compatible_inputs": True}
-        daemon = HelperDaemon("success")
-        with patch.object(module_setup, "run", side_effect=daemon.run):
-            with module_setup.reservation(["docker"], "caller/image@sha256:caller") as owner:
-                self.assertEqual(module_setup.invoke(["docker"], "caller/image@sha256:caller", "check", owner), report)
-        args = next(args for args in daemon.calls if module_setup.LABEL + "=helper" in args)
-        self.assertEqual(args[-2:], ["caller/image@sha256:caller", "check"])
-        self.assertNotIn("--mount", args)
-        self.assertNotIn("--confirm-engine-kernel", args)
-        self.assertIn("--read-only", args)
-        self.assertIn("--pull=never", args)
-        self.assertIn(["docker", "rm", "helper-id"], daemon.calls)
+    def test_invalid_module_arguments_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ko = Path(directory) / "m.ko"
+            ko.write_bytes(b"m")
+            other = Path(directory) / "m.txt"
+            other.write_bytes(b"m")
+            for specs in ([], [str(ko)], ["bad-name=" + str(ko)], ["m=" + str(ko), "m=" + str(ko)],
+                          ["m=" + str(other)], ["m=" + directory + "/missing.ko"]):
+                with self.subTest(specs=specs), self.assertRaises(ValueError):
+                    module_setup.module_plan(specs)
 
 
-class HelperDaemon:
-    """Substitute only container lifecycle replies and a lost attach response.
+class Daemon:
+    """Container lifecycle replies and one scripted helper exit.
 
-    No module or Docker semantics are simulated. The helper is just a process
-    whose exit must be observed before its engine reservation can be released.
+    outcome: "exit" returns `code` and `result`; "timeout" leaves the helper
+    running past the attach; "unreachable" and "cannot-stop" make its exit
+    unobservable; "create-timeout" loses the helper create reply;
+    "interrupt" interrupts the attach.
     """
 
-    def __init__(self, outcome="timeout"):
-        self.outcome = outcome
-        self.running = False
+    def __init__(self, outcome="exit", code=0, result=None):
+        self.outcome, self.code = outcome, code
+        self.result = result if result is not None else {"result": "complete", "report": {}}
+        self.running = {}
         self.calls = []
+        self.volumes = set()
+        self.counter = 0
 
     def run(self, args, **kwargs):
         self.calls.append(args)
         action = args[1]
         output = ""
         if action == "create":
-            if module_setup.LOCK not in args and self.outcome == "create-timeout":
+            if module_setup.LOCK not in args and module_setup.LABEL + "=helper" in args \
+                    and self.outcome == "create-timeout":
                 raise subprocess.TimeoutExpired(args, 120)
-            output = "lock-id" if module_setup.LOCK in args else "helper-id"
-        elif action in ("run", "start"):
-            self.running = True
-            if self.outcome == "interrupt":
-                raise KeyboardInterrupt()
-            if self.outcome not in ("success", "failed"):
-                raise subprocess.TimeoutExpired(args, 120)
-            self.running = False
-            output = json.dumps({"compatible_inputs": True})
+            self.counter += 1
+            output = "lock-id" if module_setup.LOCK in args else "helper-%d" % self.counter
+            self.running[output] = False
         elif action == "inspect":
-            if self.outcome == "unreachable":
+            identity = args[-1]
+            if self.outcome == "unreachable" and self.running.get(identity):
                 raise ValueError("daemon unavailable")
-            output = json.dumps({"Running": self.running, "ExitCode": 2 if self.outcome == "failed" else 0,
-                                 "Status": "running" if self.running else "exited"})
+            output = json.dumps({"Running": self.running.get(identity, False), "ExitCode": self.code})
         elif action == "stop":
             if self.outcome == "cannot-stop":
                 raise ValueError("stop failed")
-            self.running = False
+            self.running[args[-1]] = False
         elif action == "container" and self.outcome == "unreachable":
             raise ValueError("daemon unavailable")
-        return subprocess.CompletedProcess(args, 0, output, "engine input mismatch: config" if self.outcome == "failed" else "")
+        elif action == "volume" and args[2] == "inspect" and args[3] not in self.volumes:
+            raise ValueError("no such volume")
+        elif action == "volume" and args[2] == "create":
+            self.volumes.add(args[-1])
+        elif action == "image":
+            output = "sha256:" + "1" * 64
+        return subprocess.CompletedProcess(args, 0, output, "")
+
+    def attach(self, docker, identity, timeout):
+        self.calls.append(docker + ["start", "--attach", identity])
+        self.running[identity] = True
+        if self.outcome == "interrupt":
+            raise KeyboardInterrupt()
+        if self.outcome != "exit":
+            raise subprocess.TimeoutExpired("start", timeout)
+        self.running[identity] = False
+        return subprocess.CompletedProcess([], self.code, json.dumps(self.result), "")
+
+    def helper_args(self):
+        return next(args for args in self.calls if args[1] == "create" and module_setup.LABEL + "=helper" in args)
 
 
-class HelperLifecycleTest(unittest.TestCase):
-    def test_export_volume_is_removed_only_after_confirmed_helper_exit(self):
-        daemon = HelperDaemon("success")
-        with patch.object(module_setup, "run", side_effect=daemon.run):
-            with module_setup.reservation(["docker"], "caller/image") as owner:
-                owner.build_volumes.add("build-volume")
-                owner.create_helper(["--pull=never", "caller/image"])
-        removed_helper = daemon.calls.index(["docker", "rm", "helper-id"])
-        removed_volume = daemon.calls.index(["docker", "volume", "rm", "build-volume"])
-        removed_lock = daemon.calls.index(["docker", "rm", "lock-id"])
-        self.assertLess(removed_helper, removed_volume)
-        self.assertLess(removed_volume, removed_lock)
+class MainTest(unittest.TestCase):
+    def execute(self, daemon, *argv):
+        report = {"engine": {"backend": "desktop-macos"}}
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory) / "dm_delay.ko"
+            module.write_bytes(b"dm_delay")
+            argv = [a.replace("MODULE", str(module)) for a in argv]
+            with patch.object(module_setup, "run", side_effect=daemon.run), \
+                    patch.object(module_setup, "attach", side_effect=daemon.attach), \
+                    patch.object(module_setup, "select", return_value=(["docker"], report)), \
+                    patch("sys.stdout"), patch("sys.stderr"):
+                return module_setup.main(list(argv))
 
-    def test_exited_helper_preserves_its_error_diagnostic(self):
-        daemon = HelperDaemon("failed")
-        with patch.object(module_setup, "run", side_effect=daemon.run):
-            with self.assertRaisesRegex(ValueError, "engine input mismatch: config"):
-                with module_setup.reservation(["docker"], "caller/image") as owner:
-                    module_setup.invoke(["docker"], "caller/image", "check", owner)
-        self.assertIn(["docker", "rm", "helper-id"], daemon.calls)
-        self.assertIn(["docker", "rm", "lock-id"], daemon.calls)
+    def load(self, daemon):
+        return self.execute(daemon, "load", "--image", "caller/insmoder:tag", "--module", "dm_delay=MODULE",
+                            "--confirm-engine-kernel")
 
-    def execute(self, daemon):
-        report = {"checks": {"local_macos_arm64": True}}
-        with patch.object(module_setup, "run", side_effect=daemon.run), \
-                patch.object(module_setup, "pilot", return_value=(["docker"], report)), \
-                patch.object(module_setup.sys, "argv", ["module_setup.py", "load", "--image", "caller/image", "--confirm-engine-kernel"]):
-            return module_setup.main()
+    def test_files_reach_the_engine_by_copy_and_the_helper_reads_them_read_only(self):
+        daemon = Daemon()
+        self.assertEqual(self.load(daemon), 0)
+        staging = next(args for args in daemon.calls if args[1] == "create" and module_setup.LABEL + "=staging" in args)
+        volume = next(a for a in staging if a.startswith("type=volume,src=ctg-desktop-modules-input-"))
+        self.assertFalse(volume.endswith(",readonly"))
+        copies = [args for args in daemon.calls if args[1] == "cp"]
+        self.assertEqual([c[-1].split(":", 1)[1] for c in copies], ["/input/modules.json", "/input/dm_delay.ko"])
+        self.assertFalse(any(a.startswith(("--volume", "-v")) or ":/input" in a and not a.startswith("helper")
+                             for a in staging))
+        helper = daemon.helper_args()
+        self.assertIn(volume + ",readonly", helper)
+        self.assertIn("type=volume,src=" + module_setup.STATE + ",dst=/state", helper)
+        self.assertEqual(helper[-3:], ["caller/insmoder:tag", "load", "--confirm-engine-kernel"])
+        # Staging is removed before the helper starts; the input volume after
+        # the helper has exited, and the reservation last.
+        removed = [i for i, args in enumerate(daemon.calls) if args[1] == "rm"]
+        started = next(i for i, args in enumerate(daemon.calls) if args[1] == "start")
+        self.assertLess(removed[0], started)
+        dropped = daemon.calls.index(["docker", "volume", "rm", volume.split(",")[1][4:]])
+        self.assertLess(removed[1], dropped)
+        self.assertEqual(daemon.calls[-1], ["docker", "rm", "lock-id"])
 
-    def test_timeout_confirms_helper_exit_before_releasing_lock(self):
-        daemon = HelperDaemon()
-        self.assertEqual(self.execute(daemon), 2)
-        self.assertFalse(daemon.running)
+    def test_helper_outcomes_pass_through(self):
+        for code, result in ((2, {"result": "refused", "kind": "incompatible_input"}),
+                             (3, {"result": "partial", "report": {"added": ["krb5"], "restart_required": True}}),
+                             (4, {"result": "uncertain", "report": {"unresolved": ["krb5enc"]}})):
+            with self.subTest(code=code):
+                daemon = Daemon(code=code, result=result)
+                self.assertEqual(self.load(daemon), code)
+                self.assertEqual(daemon.calls[-1], ["docker", "rm", "lock-id"])
+
+    def test_load_without_confirmation_contacts_no_engine(self):
+        daemon = Daemon()
+        self.assertEqual(self.execute(daemon, "load", "--image", "i", "--module", "dm_delay=MODULE"), 1)
+        self.assertEqual(daemon.calls, [])
+
+    def test_observation_never_creates_a_state_volume_or_takes_input(self):
+        daemon = Daemon()
+        self.assertEqual(self.execute(daemon, "status", "--image", "i"), 1)
+        self.assertFalse(any(args[1:3] == ["volume", "create"] for args in daemon.calls))
+        self.assertFalse(any(module_setup.LABEL + "=helper" in args for args in daemon.calls))
+        daemon = Daemon()
+        daemon.volumes.add(module_setup.STATE)
+        self.assertEqual(self.execute(daemon, "verify-restart", "--image", "i"), 0)
+        helper = daemon.helper_args()
+        self.assertNotIn("/input", " ".join(helper))
+        self.assertEqual(helper[-2:], ["i", "verify-restart"])
+        with self.assertRaises(SystemExit), patch("sys.stderr"):
+            self.execute(Daemon(), "status", "--image", "i", "--module", "dm_delay=MODULE")
+
+    def test_check_mounts_no_state(self):
+        daemon = Daemon(result={"result": "checked"})
+        self.assertEqual(self.execute(daemon, "check", "--image", "i", "--module", "dm_delay=MODULE"), 0)
+        helper = daemon.helper_args()
+        self.assertNotIn("dst=/state", " ".join(helper))
+        self.assertNotIn("--confirm-engine-kernel", helper)
+        self.assertFalse(any(args[1:3] == ["volume", "create"] and args[-1] == module_setup.STATE
+                             for args in daemon.calls))
+
+    def test_timeout_confirms_helper_exit_before_releasing_the_reservation(self):
+        daemon = Daemon("timeout")
+        self.assertEqual(self.load(daemon), module_setup.UNCERTAIN)
+        self.assertFalse(any(daemon.running.values()))
         stopped = next(i for i, args in enumerate(daemon.calls) if args[1] == "stop")
-        released = next(i for i, args in enumerate(daemon.calls) if args[1:] == ["rm", "lock-id"])
+        released = daemon.calls.index(["docker", "rm", "lock-id"])
         self.assertLess(stopped, released)
-        self.assertTrue(any(args[1] == "inspect" for args in daemon.calls[stopped + 1:released]))
 
-    def test_unconfirmed_exit_preserves_reservation(self):
+    def test_unconfirmed_exit_retains_the_reservation_and_input(self):
         for outcome in ("unreachable", "cannot-stop"):
             with self.subTest(outcome=outcome):
-                daemon = HelperDaemon(outcome)
-                self.assertEqual(self.execute(daemon), 2)
-                self.assertTrue(daemon.running)
+                daemon = Daemon(outcome)
+                self.assertEqual(self.load(daemon), 1)
+                self.assertTrue(any(daemon.running.values()))
                 self.assertNotIn(["docker", "rm", "lock-id"], daemon.calls)
+                self.assertFalse(any(args[1:3] == ["volume", "rm"] for args in daemon.calls))
 
-    def test_uncertain_creation_preserves_reservation_and_prospective_name(self):
-        daemon = HelperDaemon("create-timeout")
-        self.assertEqual(self.execute(daemon), 2)
+    def test_uncertain_creation_retains_the_reservation(self):
+        daemon = Daemon("create-timeout")
+        self.assertEqual(self.load(daemon), 1)
         self.assertNotIn(["docker", "rm", "lock-id"], daemon.calls)
-        helper = next(args for args in daemon.calls if module_setup.LABEL + "=helper" in args)
-        self.assertTrue(helper[helper.index("--name") + 1].startswith("ctg-desktop-module-helper-"))
         self.assertFalse(any(args[1] == "start" for args in daemon.calls))
 
     def test_keyboard_interrupt_also_confirms_helper_exit(self):
-        daemon = HelperDaemon("interrupt")
+        daemon = Daemon("interrupt")
         with self.assertRaises(KeyboardInterrupt):
-            self.execute(daemon)
-        self.assertFalse(daemon.running)
+            self.load(daemon)
+        self.assertFalse(any(daemon.running.values()))
         self.assertIn(["docker", "rm", "lock-id"], daemon.calls)
+
+    def test_reservation_conflict_never_removes_the_other_reservation(self):
+        with patch.object(module_setup, "run", side_effect=ValueError("Conflict. The container name is in use")) as run:
+            with self.assertRaises(ValueError):
+                with module_setup.reservation(["docker"], "caller/image"):
+                    self.fail("reservation was not acquired")
+            self.assertEqual(run.call_count, 1)
+
+
+class ExplainTest(unittest.TestCase):
+    def test_additions_are_never_reported_as_removed_by_cleanup(self):
+        text = module_setup.explain(3, {"report": {"added": ["krb5"], "restart_required": True,
+                                                   "module_unload": "n", "unresolved": []}})
+        self.assertIn("does not remove them", text)
+        self.assertTrue(text.startswith("helper exit 3: None"))
+        self.assertIn("restart_not_verified", module_setup.explain(3, {"result": "restart_not_verified"}))
+        self.assertIn("missing_dependency: rbd depends", module_setup.explain(
+            2, {"result": "refused", "kind": "missing_dependency", "reason": "rbd depends on libceph"}))
+        self.assertIn("operator-arranged restart", text)
 
 
 if __name__ == "__main__":
