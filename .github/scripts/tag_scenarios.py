@@ -1050,13 +1050,15 @@ def select_changed_plan(plan, changed):
             "changed_files": sorted(changed), "selected_profiles": len(selected)}
 
 
-def changed_comparison(base, root=ROOT, requested_head=""):
+def changed_comparison(base, root=ROOT, requested_head="", checkout="HEAD"):
     """Changed paths with explicit checkout/PR-parent provenance.
 
     An event's base can precede the first parent of the tested PR merge.
     Attribute only the merge result relative to that actual base parent, but
     only after proving the requested PR head is the other parent and the
-    supplied base belongs to the actual base parent's history.
+    supplied base belongs to the actual base parent's history. checkout
+    names the tested commit; it is the working tree's HEAD unless a caller
+    proves another commit before checking it out.
     """
     def git(*arguments):
         result = subprocess.run(["git", *arguments], cwd=root, text=True, capture_output=True, timeout=60)
@@ -1070,7 +1072,7 @@ def changed_comparison(base, root=ROOT, requested_head=""):
             raise ValueError("changed-file comparison needs one resolved commit")
         return resolved
 
-    supplied, actual = commit(base), commit("HEAD")
+    supplied, actual = commit(base), commit(checkout)
     headers = git("cat-file", "-p", actual).split("\n\n", 1)[0]
     parents = [line.split(" ", 1)[1] for line in headers.splitlines() if line.startswith("parent ")]
     requested = commit(requested_head) if requested_head else None
@@ -1097,6 +1099,53 @@ def changed_comparison(base, root=ROOT, requested_head=""):
                      "resolved_supplied_base": supplied, "checkout_commit": actual, "checkout_parents": parents,
                      "comparison_base": comparison_base, "comparison_head": actual,
                      "comparison_range": comparison_range}
+
+
+TEST_MERGE_REF = re.compile(r"refs/pull/[1-9][0-9]*/merge")
+TEST_MERGE_ATTEMPTS = 6
+TEST_MERGE_RETRY_SECONDS = 10
+
+
+def resolve_test_merge(base, requested_head, merge_ref, root=ROOT, attempts=TEST_MERGE_ATTEMPTS,
+                       retry_seconds=TEST_MERGE_RETRY_SECONDS, sleep=time.sleep):
+    """Check out a commit whose ancestry proves the PR base and head pair.
+
+    A pull_request event carries the test merge GitHub had when it sent the
+    event. After a retarget that can still be the merge with the previous
+    base, which changed_comparison rejects. Keep the event's checkout when
+    it is proven; otherwise fetch the pull request's live merge ref, while
+    GitHub recomputes it, and check it out only when changed_comparison
+    proves it for the same base and head. The proof itself is unchanged.
+    """
+    if not TEST_MERGE_REF.fullmatch(merge_ref):
+        raise ValueError("test merge ref must be refs/pull/<number>/merge")
+
+    def git(*arguments):
+        result = subprocess.run(["git", *arguments], cwd=root, text=True, capture_output=True, timeout=120)
+        if result.returncode:
+            raise ValueError("cannot resolve the test merge: git " + arguments[0])
+        return result.stdout.strip()
+
+    event = git("rev-parse", "--verify", "HEAD^{commit}")
+    try:
+        changed_comparison(base, root, requested_head)
+        return {"checkout_commit": event, "event_commit": event, "refreshed": False, "merge_ref": merge_ref}
+    except ValueError as error:
+        refused = "event checkout " + event + ": " + str(error)
+    for attempt in range(1, attempts + 1):
+        try:
+            git("fetch", "--no-tags", "--quiet", "origin", "+" + merge_ref + ":refs/remotes/test-merge")
+            candidate = git("rev-parse", "--verify", "refs/remotes/test-merge^{commit}")
+            changed_comparison(base, root, requested_head, checkout=candidate)
+        except ValueError as error:
+            refused += "; " + merge_ref + " attempt " + str(attempt) + ": " + str(error)
+            if attempt < attempts:
+                sleep(retry_seconds)
+            continue
+        git("checkout", "--quiet", "--detach", candidate)
+        return {"checkout_commit": candidate, "event_commit": event, "refreshed": True, "merge_ref": merge_ref,
+                "attempts": attempt}
+    raise ValueError("no checkout proves the PR base and head: " + refused)
 
 
 def run_batchselect(batches, base, root=ROOT, head=None, tool=None, package=INTEGRATION_ROOT, goarch=DEFAULT_GOARCH):
@@ -2128,6 +2177,12 @@ def main(argv=None):
     command.add_argument("--directory", required=True, type=Path)
     command = commands.add_parser("modules")
     command.add_argument("--directory", required=True, type=Path)
+    command = commands.add_parser("test-merge",
+                                  help="Check out a test merge whose parents prove the PR base and head")
+    command.add_argument("--base", required=True, help="Base commit of the pull request event")
+    command.add_argument("--head", required=True, help="Requested PR head")
+    command.add_argument("--merge-ref", required=True, metavar="REF", help="refs/pull/<number>/merge")
+    command.add_argument("--github-output", type=Path)
     command = commands.add_parser("buildcache", parents=[selection])
     command.add_argument("--directory", required=True, type=Path)
     command = commands.add_parser("optional", parents=[selection, entry])
@@ -2183,6 +2238,13 @@ def main(argv=None):
                                             or args.changed_files is not None or args.changed_since):
                 raise ValueError("plan --apply-declarations requires --select-declarations and --category, "
                                  "and excludes --verify and a changed-file selection")
+        if args.command == "test-merge":
+            report = resolve_test_merge(args.base, args.head, args.merge_ref)
+            if args.github_output is not None:
+                with args.github_output.open("a", encoding="utf-8") as output:
+                    output.write("ref=" + report["checkout_commit"] + "\n")
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0
         if args.command == "modules":
             report = prepare_modules(args.directory)
             print(json.dumps(report, indent=2, sort_keys=True))

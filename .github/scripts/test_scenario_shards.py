@@ -1067,7 +1067,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         # Plan and runtime check out the source to test. Block I/O also
         # checks out its kernel preparation from the workflow's commit.
         self.assertEqual(reusable.count("uses: actions/checkout@v7"), 3)
-        self.assertEqual(reusable.count("          ref: ${{ inputs.ref }}\n"), 2)
+        self.assertEqual(reusable.count("          ref: ${{ inputs.ref }}\n"), 1)
+        self.assertEqual(reusable.count("          ref: ${{ needs.plan.outputs.ref }}\n"), 1)
         runtime_steps = steps(runtime)
         prepared = next(step for step in runtime_steps if "uses: ./.github/actions/scenario-images" in step)
         # Every runtime job prepares the role tags of the release that its
@@ -1870,6 +1871,29 @@ class ChangedSelectionIdentityWorkflowTests(unittest.TestCase):
                     self.assertEqual(interpolate(folded(caller, "changed_head"), context), head if selected else "")
         for filename in ("short.yml", "periodic.yml", "release-matrix.yml"):
             self.assertNotIn("changed_head", (ROOT / (".github/workflows/" + filename)).read_text())
+
+    def test_plan_resolves_a_proven_test_merge_that_every_runtime_job_checks_out(self):
+        reusable = (ROOT / ".github/workflows/tagged-runtime.yml").read_text()
+        jobs = dict(blocks(reusable.split("\njobs:\n", 1)[1], r"^  ([\w-]+):$"))
+        plan_steps = steps(jobs["plan"])
+        resolve = next(step for step in plan_steps if "tag_scenarios.py test-merge" in run_command(step))
+        planned = engine_step(plan_steps, "plan")
+        checkout = next(step for step in plan_steps if "uses: actions/checkout@v7" in step)
+        # Resolved after the full-history checkout and before anything reads the tree.
+        self.assertEqual(plan_steps.index(checkout) + 1, plan_steps.index(resolve))
+        self.assertLess(plan_steps.index(resolve), plan_steps.index(planned))
+        self.assertEqual(scalar(resolve, "if"), "inputs.changed_head != ''")
+        self.assertEqual(scalar(resolve, "SCENARIO_CHANGED_SINCE"), "${{ inputs.changed_since }}")
+        self.assertEqual(scalar(resolve, "SCENARIO_CHANGED_HEAD"), "${{ inputs.changed_head }}")
+        self.assertEqual(scalar(resolve, "SCENARIO_MERGE_REF"), "refs/pull/${{ github.event.pull_request.number }}/merge")
+        command = run_command(resolve)
+        for option, variable in (("--base", "SCENARIO_CHANGED_SINCE"), ("--head", "SCENARIO_CHANGED_HEAD"),
+                                 ("--merge-ref", "SCENARIO_MERGE_REF"), ("--github-output", "GITHUB_OUTPUT")):
+            self.assertIn(option + ' "$' + variable + '"', command)
+        self.assertEqual(scalar(jobs["plan"].split("    steps:", 1)[0], "ref"),
+                         "${{ steps.test_merge.outputs.ref || inputs.ref }}")
+        runtime_checkout = next(step for step in steps(jobs["runtime"]) if "uses: actions/checkout@v7" in step)
+        self.assertEqual(scalar(runtime_checkout, "ref"), "${{ needs.plan.outputs.ref }}")
 
 
 class RequiredShortTests(unittest.TestCase):

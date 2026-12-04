@@ -2406,6 +2406,152 @@ class ChangedComparisonGitTests(unittest.TestCase):
             self.assertFalse(refused.exists(), "unproven identity must not publish an empty valid matrix")
 
 
+class RetargetedTestMergeTests(unittest.TestCase):
+    """A retargeted PR's event can carry the test merge of its previous base."""
+
+    MERGE_REF = "refs/pull/7/merge"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.origin = Path(self.temporary.name) / "origin"
+        self.origin.mkdir()
+        self.git(self.origin, "init", "--initial-branch=develop")
+        self.write("README.md", "develop\n")
+        self.git(self.origin, "add", ".")
+        self.git(self.origin, "commit", "-m", "develop")
+        # The stacked prerequisite, then the PR on top of it.
+        self.git(self.origin, "checkout", "-b", "prerequisite")
+        self.write("prerequisite.go", "prerequisite\n")
+        self.old_base = self.commit("prerequisite")
+        self.git(self.origin, "checkout", "-b", "pr")
+        self.write("internal/integration/pr_integration_test.go", "pull request\n")
+        self.head = self.commit("pull request")
+        # GitHub's test merge with the previous, stacked base.
+        self.git(self.origin, "checkout", "-b", "stale", self.old_base)
+        self.git(self.origin, "merge", "--no-ff", "pr", "-m", "stale test merge")
+        self.stale = self.git(self.origin, "rev-parse", "HEAD")
+        # The prerequisite merges; the PR is retargeted to develop.
+        self.git(self.origin, "checkout", "develop")
+        self.write("develop.go", "independent develop\n")
+        self.commit("advanced develop")
+        self.git(self.origin, "merge", "--no-ff", "prerequisite", "-m", "merge prerequisite")
+        self.new_base = self.git(self.origin, "rev-parse", "HEAD")
+        self.git(self.origin, "checkout", "-b", "fresh")
+        self.git(self.origin, "merge", "--no-ff", "pr", "-m", "fresh test merge")
+        self.fresh = self.git(self.origin, "rev-parse", "HEAD")
+        self.git(self.origin, "checkout", "develop")
+        self.work = Path(self.temporary.name) / "work"
+        subprocess.run(["git", "clone", "--quiet", "--no-local", self.origin.as_uri(), str(self.work)],
+                       capture_output=True, check=True, timeout=30)
+        self.git(self.work, "checkout", "--quiet", "--detach", self.stale)
+        self.sleeps = []
+
+    def git(self, root, *args):
+        result = subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                                cwd=root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def write(self, name, content):
+        path = self.origin / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def commit(self, message):
+        self.git(self.origin, "add", ".")
+        self.git(self.origin, "commit", "-m", message)
+        return self.git(self.origin, "rev-parse", "HEAD")
+
+    def publish(self, commit):
+        self.git(self.origin, "update-ref", self.MERGE_REF, commit)
+
+    def resolve(self, base, **options):
+        options.setdefault("sleep", self.sleeps.append)
+        return engine.resolve_test_merge(base, self.head, self.MERGE_REF, self.work, **options)
+
+    def checkout(self):
+        return self.git(self.work, "rev-parse", "HEAD")
+
+    def test_stale_retargeted_merge_is_still_refused_by_the_comparison(self):
+        self.assertEqual(self.git(self.work, "rev-parse", "HEAD^1"), self.old_base)
+        self.assertEqual(self.git(self.work, "rev-parse", "HEAD^2"), self.head)
+        # The new base descends from the stale merge's first parent.
+        self.git(self.work, "merge-base", "--is-ancestor", self.old_base, self.new_base)
+        with self.assertRaisesRegex(ValueError, "not proven"):
+            engine.changed_comparison(self.new_base, self.work, self.head)
+
+    def test_stale_retargeted_merge_is_replaced_by_the_live_merge_of_the_new_base(self):
+        self.publish(self.fresh)
+        report = self.resolve(self.new_base)
+        self.assertEqual(report, {"checkout_commit": self.fresh, "event_commit": self.stale, "refreshed": True,
+                                  "merge_ref": self.MERGE_REF, "attempts": 1})
+        self.assertEqual(self.checkout(), self.fresh)
+        paths, source = engine.changed_comparison(self.new_base, self.work, self.head)
+        self.assertEqual(paths, ["internal/integration/pr_integration_test.go"])
+        self.assertEqual((source["mode"], source["comparison_base"]), ("pr-test-merge", self.new_base))
+        self.assertEqual(self.sleeps, [])
+
+    def test_live_merge_recomputed_during_the_retries_is_used(self):
+        self.publish(self.stale)
+        report = self.resolve(self.new_base, sleep=lambda seconds: self.publish(self.fresh))
+        self.assertEqual((report["checkout_commit"], report["attempts"]), (self.fresh, 2))
+        self.assertEqual(self.checkout(), self.fresh)
+
+    def test_live_merge_that_stays_stale_is_refused_and_keeps_the_checkout(self):
+        self.publish(self.stale)
+        with self.assertRaisesRegex(ValueError, "no checkout proves the PR base and head.*not proven"):
+            self.resolve(self.new_base, attempts=3, retry_seconds=4)
+        self.assertEqual(self.sleeps, [4, 4])
+        self.assertEqual(self.checkout(), self.stale)
+
+    def test_missing_live_merge_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no checkout proves.*cannot resolve the test merge: git fetch"):
+            self.resolve(self.new_base, attempts=1)
+        self.assertEqual(self.checkout(), self.stale)
+
+    def test_proven_event_checkout_is_kept_without_fetching(self):
+        self.git(self.work, "checkout", "--quiet", "--detach", "origin/fresh")
+        report = self.resolve(self.new_base)
+        self.assertEqual(report, {"checkout_commit": self.fresh, "event_commit": self.fresh, "refreshed": False,
+                                  "merge_ref": self.MERGE_REF})
+        with self.assertRaises(subprocess.CalledProcessError):
+            subprocess.run(["git", "rev-parse", "--verify", "refs/remotes/test-merge"], cwd=self.work,
+                           capture_output=True, check=True, timeout=30)
+
+    def test_unrelated_base_is_refused_for_the_event_and_the_live_merge(self):
+        self.publish(self.fresh)
+        self.git(self.origin, "checkout", "--orphan", "unrelated")
+        self.git(self.origin, "rm", "-rf", "--quiet", ".")
+        self.write("unrelated", "separate history\n")
+        unrelated = self.commit("unrelated")
+        self.git(self.work, "fetch", "--quiet", "origin", "unrelated")
+        with self.assertRaisesRegex(ValueError, "no checkout proves.*not proven"):
+            self.resolve(unrelated, attempts=2)
+        self.assertEqual(self.checkout(), self.stale)
+
+    def test_merge_ref_must_name_a_pull_request_merge(self):
+        for ref in ("refs/heads/develop", "refs/pull/7/head", "refs/pull/0/merge", "pull/7/merge"):
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "refs/pull/<number>/merge"):
+                engine.resolve_test_merge(self.new_base, self.head, ref, self.work)
+
+    def test_cli_writes_the_resolved_ref_for_the_runtime_jobs(self):
+        self.publish(self.fresh)
+        resolve = engine.resolve_test_merge
+        output = Path(self.temporary.name) / "github-output"
+        with patch.object(engine, "resolve_test_merge",
+                          side_effect=lambda base, head, ref: resolve(base, head, ref, self.work, sleep=self.sleeps.append)), \
+             patch("sys.stdout", new=io.StringIO()), patch("sys.stderr", new=io.StringIO()):
+            self.assertEqual(engine.main(["test-merge", "--base", self.new_base, "--head", self.head,
+                                          "--merge-ref", self.MERGE_REF, "--github-output", str(output)]), 0)
+            self.assertEqual(output.read_text(), "ref=" + self.fresh + "\n")
+            refused = Path(self.temporary.name) / "refused-output"
+            self.assertEqual(engine.main(["test-merge", "--base", self.new_base, "--head", self.new_base,
+                                          "--merge-ref", self.MERGE_REF, "--github-output", str(refused)]), 1)
+            self.assertFalse(refused.exists(), "an unproven pair must not hand a ref to the runtime jobs")
+
+
 class ReleaseRetryTests(unittest.TestCase):
     """A release candidate's failed parent tests run once more only when the
     first run names them and every other compiled test passed."""
