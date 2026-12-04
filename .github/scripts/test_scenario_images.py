@@ -337,7 +337,7 @@ class ScenarioImageTests(unittest.TestCase):
         job_steps = steps(block)
         checkouts = [step for step in job_steps if "uses: actions/checkout@v7" in step]
         self.assertEqual([scalar(step, "ref") for step in checkouts],
-                         ["${{ needs.plan.outputs.ref }}", "${{ github.workflow_sha }}"])
+                         ["${{ needs.plan.outputs.checkout }}", "${{ github.workflow_sha }}"])
         self.assertNotIn("        if: ", checkouts[0])
         self.assertEqual(scalar(checkouts[1], "if"), "matrix.category == 'optional' && matrix.batch == 'block_io'")
         prep = next(step for step in job_steps if "uses: " + PREP in step)
