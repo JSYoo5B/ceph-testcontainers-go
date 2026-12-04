@@ -1068,7 +1068,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         # checks out its kernel preparation from the workflow's commit.
         self.assertEqual(reusable.count("uses: actions/checkout@v7"), 3)
         self.assertEqual(reusable.count("          ref: ${{ inputs.ref }}\n"), 1)
-        self.assertEqual(reusable.count("          ref: ${{ needs.plan.outputs.ref }}\n"), 1)
+        self.assertEqual(reusable.count("          ref: ${{ needs.plan.outputs.checkout }}\n"), 1)
         runtime_steps = steps(runtime)
         prepared = next(step for step in runtime_steps if "uses: ./.github/actions/scenario-images" in step)
         # Every runtime job prepares the role tags of the release that its
@@ -1872,7 +1872,7 @@ class ChangedSelectionIdentityWorkflowTests(unittest.TestCase):
         for filename in ("short.yml", "periodic.yml", "release-matrix.yml"):
             self.assertNotIn("changed_head", (ROOT / (".github/workflows/" + filename)).read_text())
 
-    def test_plan_resolves_a_proven_test_merge_that_every_runtime_job_checks_out(self):
+    def test_plan_resolves_a_proven_test_merge_that_every_runtime_job_tests(self):
         reusable = (ROOT / ".github/workflows/tagged-runtime.yml").read_text()
         jobs = dict(blocks(reusable.split("\njobs:\n", 1)[1], r"^  ([\w-]+):$"))
         plan_steps = steps(jobs["plan"])
@@ -1885,15 +1885,30 @@ class ChangedSelectionIdentityWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(resolve, "if"), "inputs.changed_head != ''")
         self.assertEqual(scalar(resolve, "SCENARIO_CHANGED_SINCE"), "${{ inputs.changed_since }}")
         self.assertEqual(scalar(resolve, "SCENARIO_CHANGED_HEAD"), "${{ inputs.changed_head }}")
-        self.assertEqual(scalar(resolve, "SCENARIO_MERGE_REF"), "refs/pull/${{ github.event.pull_request.number }}/merge")
         command = run_command(resolve)
         for option, variable in (("--base", "SCENARIO_CHANGED_SINCE"), ("--head", "SCENARIO_CHANGED_HEAD"),
-                                 ("--merge-ref", "SCENARIO_MERGE_REF"), ("--github-output", "GITHUB_OUTPUT")):
+                                 ("--github-output", "GITHUB_OUTPUT")):
             self.assertIn(option + ' "$' + variable + '"', command)
-        self.assertEqual(scalar(jobs["plan"].split("    steps:", 1)[0], "ref"),
-                         "${{ steps.test_merge.outputs.ref || inputs.ref }}")
-        runtime_checkout = next(step for step in steps(jobs["runtime"]) if "uses: actions/checkout@v7" in step)
-        self.assertEqual(scalar(runtime_checkout, "ref"), "${{ needs.plan.outputs.ref }}")
+        self.assertNotIn("--merge-ref", command)
+        outputs = jobs["plan"].split("    steps:", 1)[0]
+        self.assertEqual(scalar(outputs, "ref"), "${{ steps.test_merge.outputs.ref || inputs.ref }}")
+        self.assertEqual(scalar(outputs, "checkout"), "${{ steps.test_merge.outputs.checkout || inputs.ref }}")
+        self.assertEqual(scalar(outputs, "merge_base"), "${{ steps.test_merge.outputs.merge_base }}")
+        runtime_steps = steps(jobs["runtime"])
+        runtime_checkout = next(step for step in runtime_steps if "uses: actions/checkout@v7" in step)
+        self.assertEqual(scalar(runtime_checkout, "ref"), "${{ needs.plan.outputs.checkout }}")
+        # A merge Plan built is rebuilt right after the checkout, before anything reads the tree.
+        rebuild = runtime_steps[runtime_steps.index(runtime_checkout) + 1]
+        self.assertIn("name: Rebuild the test merge Plan selected from", rebuild)
+        self.assertEqual(scalar(rebuild, "if"), "needs.plan.outputs.merge_base != ''")
+        self.assertEqual(scalar(rebuild, "SCENARIO_CHANGED_SINCE"), "${{ inputs.changed_since }}")
+        self.assertEqual(scalar(rebuild, "SCENARIO_CHANGED_HEAD"), "${{ inputs.changed_head }}")
+        self.assertEqual(scalar(rebuild, "SCENARIO_MERGE_BASE"), "${{ needs.plan.outputs.merge_base }}")
+        self.assertEqual(scalar(rebuild, "SCENARIO_TEST_MERGE"), "${{ needs.plan.outputs.ref }}")
+        command = run_command(rebuild)
+        for option, variable in (("--base", "SCENARIO_CHANGED_SINCE"), ("--head", "SCENARIO_CHANGED_HEAD"),
+                                 ("--merge-base", "SCENARIO_MERGE_BASE"), ("--expect", "SCENARIO_TEST_MERGE")):
+            self.assertIn(option + ' "$' + variable + '"', command)
 
 
 class RequiredShortTests(unittest.TestCase):

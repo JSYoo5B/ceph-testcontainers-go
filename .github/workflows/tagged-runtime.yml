@@ -106,8 +106,12 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
-      # The commit Plan selected from; every runtime job checks it out.
+      # The commit Plan selected from, which every runtime job tests. A
+      # test merge that Plan built exists only in Plan: runtime jobs check
+      # out its base and rebuild it over merge_base.
       ref: ${{ steps.test_merge.outputs.ref || inputs.ref }}
+      checkout: ${{ steps.test_merge.outputs.checkout || inputs.ref }}
+      merge_base: ${{ steps.test_merge.outputs.merge_base }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -118,17 +122,17 @@ jobs:
           # "cond && 0 || 1" would always give 1.
           fetch-depth: ${{ inputs.changed_since == '' && inputs.select_declarations == '' && 1 || 0 }}
       # A retargeted pull request's event can still carry the test merge
-      # with its previous base, which the changed-file comparison refuses.
+      # with its previous base, which the changed-file comparison refuses,
+      # and GitHub can keep that merge as the pull request's merge ref.
       # Use the event's merge when its parents prove the base and head pair,
-      # otherwise the pull request's live merge once it proves the same pair.
+      # otherwise build the merge of the head into the base and prove it.
       - name: Resolve the test merge of the pull request base and head
         id: test_merge
         if: inputs.changed_head != ''
         env:
           SCENARIO_CHANGED_SINCE: ${{ inputs.changed_since }}
           SCENARIO_CHANGED_HEAD: ${{ inputs.changed_head }}
-          SCENARIO_MERGE_REF: refs/pull/${{ github.event.pull_request.number }}/merge
-        run: python3 .github/scripts/tag_scenarios.py test-merge --base "$SCENARIO_CHANGED_SINCE" --head "$SCENARIO_CHANGED_HEAD" --merge-ref "$SCENARIO_MERGE_REF" --github-output "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/tag_scenarios.py test-merge --base "$SCENARIO_CHANGED_SINCE" --head "$SCENARIO_CHANGED_HEAD" --github-output "$GITHUB_OUTPUT"
       # setup-go's own cache is keyed by go.sum and saved by whichever job
       # finishes first. Once that was this job, which needs almost no modules,
       # every later job restored an 11 MB cache and downloaded its modules
@@ -257,7 +261,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ needs.plan.outputs.ref }}
+          ref: ${{ needs.plan.outputs.checkout }}
+      # Rebuilds the test merge Plan built from the same parents and merge
+      # base, and refuses any other commit than the one Plan selected from.
+      - name: Rebuild the test merge Plan selected from
+        if: needs.plan.outputs.merge_base != ''
+        env:
+          SCENARIO_CHANGED_SINCE: ${{ inputs.changed_since }}
+          SCENARIO_CHANGED_HEAD: ${{ inputs.changed_head }}
+          SCENARIO_MERGE_BASE: ${{ needs.plan.outputs.merge_base }}
+          SCENARIO_TEST_MERGE: ${{ needs.plan.outputs.ref }}
+        run: python3 .github/scripts/tag_scenarios.py test-merge --base "$SCENARIO_CHANGED_SINCE" --head "$SCENARIO_CHANGED_HEAD" --merge-base "$SCENARIO_MERGE_BASE" --expect "$SCENARIO_TEST_MERGE"
       - name: Verify the release candidate checkout
         if: inputs.require_profiles
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

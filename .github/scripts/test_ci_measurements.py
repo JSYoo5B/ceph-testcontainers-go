@@ -117,7 +117,7 @@ class PhaseTests(unittest.TestCase):
         expected = {
             "Set up job": "setup", "Run actions/checkout": "setup", "Run actions/setup-go": "setup",
             "Restore the Go module cache": "setup", "Restore the Go build cache": "setup",
-            "Verify the release candidate checkout": "setup",
+            "Verify the release candidate checkout": "setup", "Rebuild the test merge Plan selected from": "setup",
             "Prepare Go modules": "setup", "Compile selected tagged suite": "compile",
             "Prepare runner storage": "storage", "Docker baseline and engine identity": "docker",
             "Check out the Block I/O kernel preparation from the workflow commit": "setup",

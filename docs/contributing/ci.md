@@ -58,12 +58,16 @@ checked-out commit and its parents, and the compared range in
 parent is the requested head and the base is an ancestor of its first parent.
 Missing commits, ambiguous merge bases or unrelated history fail planning
 instead of selecting nothing. A retargeted pull request's event can carry the
-test merge with its previous base. Before planning, the `Plan` job keeps the
-event's merge only when it passes this proof. Otherwise it fetches the pull
-request's live `refs/pull/<number>/merge`, retrying for about a minute while
-GitHub recomputes it, and checks it out once it passes the same proof. Every
-runtime job checks out the commit `Plan` selected from. A live merge that
-still fails the proof fails planning. To inspect a selection manually:
+test merge with its previous base, and GitHub can keep that merge as the
+pull request's `refs/pull/<number>/merge`. Before planning, the `Plan` job
+keeps the event's merge only when it passes this proof. Otherwise it builds
+the merge of the requested head into the event's base over their only merge
+base, with fixed author, committer and dates, and checks it out once it
+passes the same proof. A conflict, an ambiguous merge base or unrelated
+history fails planning. Every runtime job tests the commit `Plan` selected
+from: a merge that `Plan` built exists only in `Plan`, so each runtime job
+checks out the base, rebuilds the merge from the same parents and merge base
+and fails unless it gets the same commit ID. To inspect a selection manually:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --category recovery \
