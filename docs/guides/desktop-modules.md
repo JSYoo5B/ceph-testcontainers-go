@@ -96,7 +96,9 @@ python3 scripts/desktop/module_setup.py load --image "$image" \
 
 The kernel RBD client takes `--module krb5=... --module krb5enc=...
 --module libceph=... --module rbd=...`; the CephFS client the same with
-`ceph` in place of `rbd`.
+`ceph` in place of `rbd`. See
+[The kernel RBD and CephFS clients](#the-kernel-rbd-and-cephfs-clients)
+for using them.
 
 Every command takes the canonical `ctg-desktop-modules-lock` container as an
 engine-wide reservation. The engine may be remote, so the tool never
@@ -141,8 +143,10 @@ binary, origin or parameters), `resident_after_interruption` is resident
 after an interrupted insertion of this setup (the binary is not
 established), `denied` and `failed` are absent after `insmod` refused, and
 `refused` means a different file was inserted under that name earlier in the
-boot. In the summary, `added` lists this setup's resident additions and
-`restart_required` says whether the current boot still holds them.
+boot. In the summary, `added` lists this setup's additions and
+`restart_required` says whether the current boot still holds them; after a
+restart the summary names the additions that are absent in the current boot
+instead of calling them resident.
 
 ```text
 helper exit 3: partial
@@ -205,6 +209,68 @@ modules or a restart. Replacing a loaded module does: follow the steps above,
 then load the replacement and qualify its use again. A Desktop update that
 changes the VM kernel needs modules built for it.
 
+## The kernel RBD and CephFS clients
+
+On the investigated target the VM kernel builds neither client. Both need
+`libceph`, which needs `krb5`, and `libceph` uses the `krb5enc` crypto
+template, which the kernel would otherwise try to load on demand. Load the
+whole set at once, dependencies first:
+
+```sh
+python3 scripts/desktop/module_setup.py load --image "$image" --confirm-engine-kernel \
+  --module krb5=/path/to/krb5.ko --module krb5enc=/path/to/krb5enc.ko \
+  --module libceph=/path/to/libceph.ko --module rbd=/path/to/rbd.ko \
+  --module ceph=/path/to/ceph.ko
+```
+
+Afterwards `/sys/bus/rbd` exists and `/proc/filesystems` lists `ceph`.
+Nothing else changes for the fixtures: they keep using librbd and libcephfs,
+and no fixture maps an image or mounts a filesystem through the kernel by
+itself. A test that needs a kernel client starts a client container for it
+from the cluster's client image, with the identity of
+`Container.CreateClient` (`ClientConfig.WithIdentity`) and
+`ceph.WithIdleEntrypoint()`:
+
+- **krbd**: the container is privileged and binds the engine's `/dev`
+  (`/dev:/dev`). It has no udev, and `rbd device map` requires the
+  `/dev/rbdN` node that the kernel creates there. Map with
+  `rbd device map -o noudev,ms_mode=prefer-crc --id <user> <pool>/<image>`
+  and unmap with `rbd device unmap -o noudev /dev/rbdN`.
+  `/sys/bus/rbd/devices/N` names the mapping's cluster FSID, pool, image,
+  image ID and kernel client ID.
+- **CephFS**: the container needs `CAP_SYS_ADMIN` and mounts with mount(2)
+  type `ceph`, the Messenger v2 MON addresses from its `ceph.conf` and the
+  options `name=<user>,secret=<key>,mds_namespace=<fs>,fsid=<fsid>,ms_mode=prefer-crc`.
+  `/proc/self/mountinfo` shows type `ceph` (a `ceph-fuse` mount shows
+  `fuse.ceph-fuse`), and the MDS session of a kernel client reports
+  `kernel_version` instead of `ceph_version`.
+
+Check that the client is registered before mapping or mounting. On a kernel
+without it, `rbd device map` tries to load the `rbd` module and a mount of
+type `ceph` makes the kernel request the `ceph` module, which loads it on an
+engine whose kernel can find one. The tests of the optional `desktop_kernel_clients`
+batch, `TestDesktopRBDKernelClient` and `TestDesktopCephFSKernelMount` in
+`internal/integration`, do this and skip on such a kernel; they show the
+complete use of both clients, including cleanup.
+
+### Cleanup of mappings and mounts
+
+Unmapping an RBD device, unmounting CephFS and removing the client or helper
+containers do not unload a module. On the investigated target `rbd`, `ceph`,
+`libceph`, `krb5enc` and `krb5` stay resident until the Desktop Linux VM
+restarts (`CONFIG_MODULE_UNLOAD` is not set there); follow
+[Restart, verify and retire](#restart-verify-and-retire) to clear them or to
+replace one, and load them again after the restart before the tests that use
+them. A new ceph-testcontainers or Ceph image release needs neither.
+
+A kernel RBD mapping belongs to the VM kernel, not to the container that made
+it: removing that container, and the cluster, leaves `/dev/rbdN` mapped.
+Unmap every mapping you own while its cluster still runs. A mapping whose
+cluster is gone can block its removal, even a forced one, until the VM
+restarts. Identify your own mappings by the cluster FSID in
+`/sys/bus/rbd/devices/N/cluster_fsid`, so that a cleanup leaves every other
+mapping alone.
+
 ## Validation on the investigated target
 
 On Docker Desktop 4.101.0 (247714), Engine 29.10.1, macOS arm64, Linux
@@ -225,5 +291,35 @@ built `dm_delay.ko`:
 - every run left no helper, staging container or input volume behind.
 
 This shows insertion, observation and restart handling only. It does not
-qualify the device-mapper delay fault, the kernel RBD or CephFS clients, other
-modules, other Desktop versions or backends, amd64, or Windows.
+qualify the device-mapper delay fault.
+
+On the same Desktop, Engine and kernel, with `krb5`, `krb5enc`, `libceph`,
+`rbd` and `ceph` built separately for that kernel, the Tentacle 20.2.4 role
+images (`official-20.2.4-essential`, `-client` and `-cephfs`) and the default
+bridge network:
+
+- a `load` whose plan put a module with a failing init after `krb5` and
+  `krb5enc` ended `partial` (exit 3), reported both as resident additions and
+  `restart_required`; a `load` of the client set then reported them
+  `owned_resident`, inserted `libceph`, `rbd` and `ceph` and completed;
+- `TestDesktopRBDKernelClient` mapped a fixture image through krbd, matched
+  the device's cluster FSID, pool, image and image ID and the image watcher's
+  client ID, wrote 4 MiB with direct I/O and read it back, unmapped it while a
+  second mapping and an unrelated mapping of another cluster stayed, and read
+  the same bytes through librbd;
+- `TestDesktopCephFSKernelMount` mounted a fixture filesystem with the kernel
+  client (type `ceph`, the fixture's FSID, filesystem and user, a kernel MDS
+  session), wrote 1 MiB and read it back with direct I/O and from the data
+  object in RADOS, and unmounted it while a second mount and its session
+  stayed;
+- both passed as the `desktop_kernel_clients` batch under the CI pass rules;
+  with a failure injected after the map or mount, their cleanup removed the
+  test's mappings and mounts and reported them;
+- after `docker desktop restart`, the VM had a new boot without `/sys/bus/rbd`,
+  the `ceph` filesystem type or any of the five modules, `load` was refused with
+  `state_conflict`, `verify-restart` and `retire` succeeded, and both tests
+  skipped until the modules are loaded again.
+
+The kernel clients used the cluster's default `aes256k` CephX keys.
+Other Ceph releases, Messenger modes and network modes, other Desktop versions
+or backends, amd64 and Windows are not qualified.

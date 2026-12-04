@@ -1465,6 +1465,16 @@ bytes through the device and through librbd. It skips when the engine kernel
 has no loaded NBD driver or no `/dev/nbd` nodes, and never loads a module. It
 has been run on Docker Desktop, whose kernel has NBD built in.
 
+`desktop_kernel_clients` (`TestDesktopRBDKernelClient`,
+`TestDesktopCephFSKernelMount`) uses the engine kernel's RBD and CephFS
+clients from a privileged client container: it maps a fixture image and
+mounts a fixture filesystem, checks their identity, writes and reads back a
+payload, and unmaps and unmounts while a second mapping and mount stay. Each
+test skips when the engine kernel has no RBD bus or no ceph filesystem type
+registered, and neither loads a module. On Docker Desktop, load
+operator-supplied modules first with the
+[module setup](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients).
+
 `zone_boundary` (`TestZoneBoundaryRegionalCluster`,
 `TestZoneBoundaryTwoSubnetRouting`) splits one cluster into two logical
 availability zones behind caller-owned routers on its public and cluster

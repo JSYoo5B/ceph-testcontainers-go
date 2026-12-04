@@ -267,9 +267,17 @@ def explain(code, result):
     lines = ["helper exit " + str(code) + ": " + str(result.get("result")) +
              (" (" + result["kind"] + ": " + str(result.get("reason")) + ")" if result.get("kind") else "")]
     report = result.get("report") or {}
-    if report.get("added"):
-        lines.append("resident additions of this setup: " + ", ".join(report["added"]) +
+    # After a verified restart the journal still lists this setup's additions,
+    # but the current boot no longer holds them.
+    resident_now = report.get("resident_now") or {}
+    added = report.get("added") or []
+    resident = [name for name in added if resident_now.get(name, True)]
+    if resident:
+        lines.append("resident additions of this setup: " + ", ".join(resident) +
                      "; cleaning up helpers or files does not remove them")
+    if len(resident) < len(added):
+        lines.append("additions of this setup absent in the current boot: " +
+                     ", ".join(name for name in added if name not in resident))
     if report.get("unresolved"):
         lines.append("unresolved insertions: " + ", ".join(report["unresolved"]))
     if report.get("restart_required"):

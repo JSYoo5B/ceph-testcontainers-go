@@ -349,6 +349,18 @@ class ExplainTest(unittest.TestCase):
             2, {"result": "refused", "kind": "missing_dependency", "reason": "rbd depends on libceph"}))
         self.assertIn("operator-arranged restart", text)
 
+    def test_additions_cleared_by_a_restart_are_not_reported_resident(self):
+        text = module_setup.explain(0, {"result": "restart_verified", "report": {
+            "added": ["krb5", "rbd"], "resident_now": {"krb5": False, "rbd": False},
+            "restart_required": False, "module_unload": "n", "unresolved": []}})
+        self.assertNotIn("resident additions", text)
+        self.assertIn("absent in the current boot: krb5, rbd", text)
+        text = module_setup.explain(3, {"result": "restart_not_verified", "report": {
+            "added": ["krb5", "rbd"], "resident_now": {"krb5": True, "rbd": False},
+            "restart_required": True, "module_unload": "n", "unresolved": []}})
+        self.assertIn("resident additions of this setup: krb5;", text)
+        self.assertIn("absent in the current boot: rbd", text)
+
 
 if __name__ == "__main__":
     unittest.main()
