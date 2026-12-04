@@ -25,7 +25,7 @@ import (
 // a privileged client container. Neither test loads a module: an engine
 // whose kernel has no RBD bus or no ceph filesystem type registered is
 // reported and skipped. On Docker Desktop, load operator-supplied modules
-// first with scripts/desktop/module_setup.py (docs/guides/desktop-modules.md).
+// first with scripts/desktop/module_setup.py.
 
 // desktopKernelProbe runs in a privileged client container of a kernel
 // client test. It never loads a module: it maps or mounts only after state
@@ -245,7 +245,7 @@ func requireKernelClient(t *testing.T, ctx context.Context, ctr testcontainers.C
 		state.Release, state.Machine, state.Modules, state.RBDBus, state.CephFilesystem, len(state.Mappings),
 		facts.CephVersion, facts.Images, facts.NetworkName, facts.UsesHostNetwork, facts.MessengerMode)
 	if !eligible(state) {
-		t.Skip("the engine kernel has no registered kernel client; nothing is loaded (see docs/guides/desktop-modules.md)")
+		t.Skip("the engine kernel has no registered kernel client; nothing is loaded; load the client modules with scripts/desktop/module_setup.py first")
 	}
 	return state
 }
