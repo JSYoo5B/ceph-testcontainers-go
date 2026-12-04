@@ -1,0 +1,489 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 1006.092,
+  "execution": "47274552616-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "discovery",
+    "plan_sha256": "5350942df8cf85304da19a378396b5c1066454fb0c115edc89880deb2e5e368b",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "1b0a4f6464d2805df927b9ab71697419b0aaa5bd806271db5437dbe25b7902f4",
+        "cell": "20.2.5/b582d3958e21",
+        "entries": [
+          {
+            "core": true,
+            "id": "short-default-32feb160-f5bd0f79be",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-32feb160",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/cephfs",
+              "profile": "short/default/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/cephfs/cephfs_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestCephFSFilesystem"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-192c51f2-731dee1baf",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-192c51f2",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/default/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_integration_test.go",
+                "internal/integration/rgw/rgw_integration_test.go",
+                "internal/integration/rgw/rgw_messenger_v2_sessions_integration_test.go",
+                "internal/integration/rgw/rgw_minimal_integration_test.go",
+                "internal/integration/rgw/rgw_rados_receipt_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWS3"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-cephfs_fixtures_admin-e2d1d199-346b537c20",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_fixtures_admin",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cephfs_fixtures_admin-e2d1d199",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 70,
+              "network_tests": [
+                "TestCephFSQuiesceCheckpoints",
+                "TestCephFSRetainedSnapshotAndMetadataRecipe",
+                "TestCephFSSubvolumeClientAuthorization"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "short/cephfs_fixtures_admin/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/cephfs/cephfs_authorization_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_debug_level_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_failover_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_readonly_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_watch_integration_test.go",
+                "internal/integration/cephfs/cephfs_osd_interruption_integration_test.go",
+                "internal/integration/cephfs/cephfs_quiesce_integration_test.go",
+                "internal/integration/cephfs/cephfs_removal_survivor_integration_test.go",
+                "internal/integration/cephfs/cephfs_retained_snapshot_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cephfs_fixtures_admin",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestCephFSOSDRecovery"
+            ]
+          }
+        ],
+        "images": {
+          "codename": "tentacle",
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "publication": "The official-20.2.5-all role aggregate is not published; this is the upstream aggregate.",
+          "reference": "quay.io/ceph/ceph:v20.2.5",
+          "release_notes": "https://docs.ceph.com/en/latest/releases/tentacle/#v20-2-5-tentacle",
+          "variant": "upstream_aggregate"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "discovery",
+        "plan_sha256": "d60d1e1a04ff5b173464d2440faaeaa3b7846aca44ce4b289f3ece0ea8d78669",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "20.2.5",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-04T05:32:28.611657+00:00",
+        "source_sha": "c37170afa6fddfa05ca04d7ef352a323acdc14ff"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "1b0a4f6464d2805df927b9ab71697419b0aaa5bd806271db5437dbe25b7902f4",
+        "cell": "19.2.2/44c038484bad",
+        "entries": [
+          {
+            "core": true,
+            "id": "short-default-32feb160-f5bd0f79be",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-32feb160",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/cephfs",
+              "profile": "short/default/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/cephfs/cephfs_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestCephFSFilesystem"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-192c51f2-731dee1baf",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-192c51f2",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/default/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_integration_test.go",
+                "internal/integration/rgw/rgw_integration_test.go",
+                "internal/integration/rgw/rgw_messenger_v2_sessions_integration_test.go",
+                "internal/integration/rgw/rgw_minimal_integration_test.go",
+                "internal/integration/rgw/rgw_rados_receipt_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWS3"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-cephfs_fixtures_admin-e2d1d199-346b537c20",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_fixtures_admin",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cephfs_fixtures_admin-e2d1d199",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 70,
+              "network_tests": [
+                "TestCephFSQuiesceCheckpoints",
+                "TestCephFSRetainedSnapshotAndMetadataRecipe",
+                "TestCephFSSubvolumeClientAuthorization"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "short/cephfs_fixtures_admin/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/cephfs/cephfs_authorization_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_debug_level_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_failover_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_readonly_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_watch_integration_test.go",
+                "internal/integration/cephfs/cephfs_osd_interruption_integration_test.go",
+                "internal/integration/cephfs/cephfs_quiesce_integration_test.go",
+                "internal/integration/cephfs/cephfs_removal_survivor_integration_test.go",
+                "internal/integration/cephfs/cephfs_retained_snapshot_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cephfs_fixtures_admin",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestCephFSOSDRecovery"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-discovery_schedule-b4b3c09d-6e966e9998",
+            "native_seconds": 420,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "discovery_schedule",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-discovery_schedule-b4b3c09d",
+              "image_roles": "essential,client",
+              "job_timeout": 15,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/experiments/rbd_schedule_remove",
+              "profile": "topology/discovery_schedule/internal-integration-experiments-rbd_schedule_remove",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 30,
+              "sources": [
+                "internal/integration/experiments/rbd_schedule_remove/schedule_remove_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_discovery_schedule",
+              "timeout": "7m"
+            },
+            "tests": [
+              "TestDiscoveryTrashScheduleBoundary"
+            ]
+          }
+        ],
+        "images": {
+          "codename": "squid",
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "discovery",
+        "plan_sha256": "33c70c0c15ec57dd925bc5d07aba2cf917328298060c4c387d2f98bb8f185e29",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.2",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-04T05:32:28.611657+00:00",
+        "source_sha": "c37170afa6fddfa05ca04d7ef352a323acdc14ff"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "1b0a4f6464d2805df927b9ab71697419b0aaa5bd806271db5437dbe25b7902f4",
+        "cell": "19.2.4/b582d3958e21",
+        "entries": [
+          {
+            "core": true,
+            "id": "short-default-32feb160-f5bd0f79be",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-32feb160",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/cephfs",
+              "profile": "short/default/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/cephfs/cephfs_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestCephFSFilesystem"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-default-192c51f2-731dee1baf",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "default",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-default-192c51f2",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/default/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_integration_test.go",
+                "internal/integration/rgw/rgw_integration_test.go",
+                "internal/integration/rgw/rgw_messenger_v2_sessions_integration_test.go",
+                "internal/integration/rgw/rgw_minimal_integration_test.go",
+                "internal/integration/rgw/rgw_rados_receipt_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_default",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWS3"
+            ]
+          },
+          {
+            "core": true,
+            "id": "short-cephfs_fixtures_admin-e2d1d199-346b537c20",
+            "native_seconds": 600,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_fixtures_admin",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cephfs_fixtures_admin-e2d1d199",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 70,
+              "network_tests": [
+                "TestCephFSQuiesceCheckpoints",
+                "TestCephFSRetainedSnapshotAndMetadataRecipe",
+                "TestCephFSSubvolumeClientAuthorization"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "short/cephfs_fixtures_admin/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/cephfs/cephfs_authorization_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_debug_level_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_failover_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_readonly_integration_test.go",
+                "internal/integration/cephfs/cephfs_mds_watch_integration_test.go",
+                "internal/integration/cephfs/cephfs_osd_interruption_integration_test.go",
+                "internal/integration/cephfs/cephfs_quiesce_integration_test.go",
+                "internal/integration/cephfs/cephfs_removal_survivor_integration_test.go",
+                "internal/integration/cephfs/cephfs_retained_snapshot_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cephfs_fixtures_admin",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestCephFSOSDRecovery"
+            ]
+          }
+        ],
+        "images": {
+          "codename": "squid",
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "discovery",
+        "plan_sha256": "23d854caa8debf134e9207bc6503c334a831b34c1cce0830329e9926f6355f51",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.4",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-04T05:32:28.611657+00:00",
+        "source_sha": "c37170afa6fddfa05ca04d7ef352a323acdc14ff"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v1/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "c37170afa6fddfa05ca04d7ef352a323acdc14ff:47274552616:1",
+    "selected_at": "2026-12-04T05:32:28.611657+00:00",
+    "source_sha": "c37170afa6fddfa05ca04d7ef352a323acdc14ff"
+  },
+  "receipt_sha256": "e9a3e76986ebd48d6d87c346f6be8b1a89567d7948ac37dde555dcc2c77f7874",
+  "schema": "ceph-periodic-sample/v1/bundle",
+  "source_sha": "c37170afa6fddfa05ca04d7ef352a323acdc14ff",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.5"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.2"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.4"
+    }
+  ]
+}
