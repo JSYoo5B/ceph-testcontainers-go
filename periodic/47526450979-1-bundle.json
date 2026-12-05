@@ -1,0 +1,221 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 822.129,
+  "execution": "47526450979-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "rotate",
+    "plan_sha256": "b609a3e19da3eef5e79138eba6bf641cdcaa78cfdb29c7e46dff9ff95ebb93e0",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "1b0a4f6464d2805df927b9ab71697419b0aaa5bd806271db5437dbe25b7902f4",
+        "cell": "21.2.0/85f786993a18",
+        "entries": [
+          {
+            "core": false,
+            "id": "topology-osd_retained_concurrency-01b4c57f-2439f5fee0",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "osd_retained_concurrency",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-osd_retained_concurrency-01b4c57f",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/osd_retained_concurrency/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/osd_retained_concurrency_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_osd_retained_concurrency",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestOSDRetainedConcurrentReopen"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-client_auth-166fa706-7dd13f5cfc",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "client_auth",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-client_auth-166fa706",
+              "image_roles": "essential,client",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "short/client_auth/internal-integration",
+              "representative": "auth",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/client_key_replacement_integration_test.go",
+                "internal/integration/client_revocation_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_client_auth",
+              "timeout": "25m"
+            },
+            "tests": [
+              "TestClientKeyReplacement",
+              "TestClientRevocation"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {
+            "amd64": "x86-64-v3"
+          },
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-essential"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "2c788f58989f6f3999faa390bd8f6b9d838b75959609ac15ed99d8266df4dd3f",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "21.2.0",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-05T13:42:58.994612+00:00",
+        "source_sha": "ca2b27d9c67c6ce6d41a1493471fe372e8ef80b0"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "1b0a4f6464d2805df927b9ab71697419b0aaa5bd806271db5437dbe25b7902f4",
+        "cell": "19.2.5/85f786993a18",
+        "entries": [
+          {
+            "core": false,
+            "id": "topology-osd_retained_concurrency-01b4c57f-2439f5fee0",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "osd_retained_concurrency",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-osd_retained_concurrency-01b4c57f",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/osd_retained_concurrency/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/osd_retained_concurrency_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_osd_retained_concurrency",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestOSDRetainedConcurrentReopen"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-client_auth-166fa706-7dd13f5cfc",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "client_auth",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-client_auth-166fa706",
+              "image_roles": "essential,client",
+              "job_timeout": 35,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "short/client_auth/internal-integration",
+              "representative": "auth",
+              "requires_ceph": true,
+              "retry_job_timeout": 70,
+              "sources": [
+                "internal/integration/client_key_replacement_integration_test.go",
+                "internal/integration/client_revocation_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_client_auth",
+              "timeout": "25m"
+            },
+            "tests": [
+              "TestClientKeyReplacement",
+              "TestClientRevocation"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-essential"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "ef56e1e1f5c48b14502421d2f029f599aa8bde2341bd6d059634a53b4a09ba4d",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.5",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-05T13:42:58.994612+00:00",
+        "source_sha": "ca2b27d9c67c6ce6d41a1493471fe372e8ef80b0"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v1/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "ca2b27d9c67c6ce6d41a1493471fe372e8ef80b0:47526450979:1",
+    "selected_at": "2026-12-05T13:42:58.994612+00:00",
+    "source_sha": "ca2b27d9c67c6ce6d41a1493471fe372e8ef80b0"
+  },
+  "receipt_sha256": "77329f4ee92bd34f6d0be1b6e3129d293caf489a46746ac8d752dcdcc6c3f4bb",
+  "schema": "ceph-periodic-sample/v1/bundle",
+  "source_sha": "ca2b27d9c67c6ce6d41a1493471fe372e8ef80b0",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "21.2.0"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.5"
+    }
+  ]
+}
