@@ -28,6 +28,11 @@ import (
 // most 256 expectations each, and AdditionalContainers and RedactValues have
 // the limits of diagnostics.Config (64 containers, 128 values of at most 4096
 // bytes).
+//
+// Verify keeps its own copy of Logs, Crashes, AdditionalContainers and
+// RedactValues, so changing or reusing those slices after Verify changes
+// neither the expectations, the selected targets nor the masked values; the
+// containers that the targets name are still the caller's.
 type VerificationConfig struct {
 	// Name labels the verification, its check and its report. Empty selects
 	// "post-test". Names are unique within one Finalization.
@@ -443,6 +448,10 @@ type verificationRule struct {
 
 func normalizeVerificationConfig(config VerificationConfig) (VerificationConfig, []*verificationRule, []*verificationRule, error) {
 	config = verificationDefaults(config)
+	// The verification owns its configuration's slices from here on; the
+	// targets' containers stay the caller's handles.
+	config.Logs, config.Crashes = slices.Clone(config.Logs), slices.Clone(config.Crashes)
+	config.AdditionalContainers, config.RedactValues = slices.Clone(config.AdditionalContainers), slices.Clone(config.RedactValues)
 	fail := func(err error) (VerificationConfig, []*verificationRule, []*verificationRule, error) {
 		return config, nil, nil, invalid(fmt.Errorf("verification: %v", err))
 	}
@@ -465,7 +474,6 @@ func normalizeVerificationConfig(config VerificationConfig) (VerificationConfig,
 		}
 		crashes = append(crashes, r)
 	}
-	config.Logs, config.Crashes = slices.Clone(config.Logs), slices.Clone(config.Crashes)
 	return config, logs, crashes, nil
 }
 

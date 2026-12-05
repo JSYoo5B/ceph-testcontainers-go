@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 )
 
 var ownershipWarning = daemonLogLine("cluster", "WRN", "Health check failed: 1 osds down (OSD_DOWN)")
@@ -146,4 +149,52 @@ func TestFinalizationArchivedVerificationKeepsPolicyAndNotes(t *testing.T) {
 		report.LogExpectations[0].Pattern != `OSD_DOWN` || !slices.Equal(report.Notes, verificationNotes) {
 		t.Fatalf("archived report %s", data)
 	}
+}
+
+// Replacing an element of the caller's AdditionalContainers after activation
+// does not select another target: the toolkit, which only a request adds,
+// is not reported as a container added after the activation.
+func TestVerificationOwnsAdditionalContainers(t *testing.T) {
+	fx := newVerifyFixture()
+	additional := []diagnostics.Target{crashContainer("client", "app", "app-client")}
+	fx.config.AdditionalContainers = additional
+	v := fx.activate(t)
+	if report := fx.evaluate(t, v); report.Outcome != VerificationClean {
+		t.Fatalf("control: %s\n%s", report.Outcome, gapReasons(report.Logs))
+	}
+	additional[0] = crashContainer("client", "toolkit", "toolkit")
+	if report := fx.evaluate(t, v); report.Outcome != VerificationClean {
+		t.Fatalf("the selection followed the caller's slice: %s\n%s", report.Outcome, gapReasons(report.Logs))
+	}
+}
+
+// Reusing the caller's RedactValues after activation changes nothing that
+// the verification masks: the configured value is masked before and after
+// the reuse, and the value written into the reused slice is not.
+func TestVerificationOwnsRedactValues(t *testing.T) {
+	fx := newVerifyFixture()
+	values := []string{"opaque-before-4931"}
+	fx.config.RedactValues = values
+	v := fx.activate(t)
+	osd := fx.docker.containers["osd0"]
+	crash := "2026-10-23T01:01:00Z_owned"
+	osd.crashes = append(osd.crashes, crash)
+	osd.messages = map[string]string{crash: "failed with opaque-before-4931"}
+	fx.line("mon", 2*time.Minute, daemonLogLine("cluster", "WRN", "client opaque-after-4931 slow"))
+	masked := func(report *VerificationReport) {
+		t.Helper()
+		data, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Crashes.Unexpected != 1 || strings.Contains(string(data), "opaque-before-4931") {
+			t.Fatalf("the configured value is not masked: %+v", report.Crashes)
+		}
+		if !strings.Contains(string(data), "opaque-after-4931") {
+			t.Fatalf("a value outside the configuration is masked: %+v", report.Logs)
+		}
+	}
+	masked(fx.evaluate(t, v))
+	values[0] = "opaque-after-4931"
+	masked(fx.evaluate(t, v))
 }

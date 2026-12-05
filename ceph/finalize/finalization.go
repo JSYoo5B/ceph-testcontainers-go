@@ -65,6 +65,10 @@ type Config struct {
 	CleanupTimeout time.Duration
 	// Diagnostics and CrashMetadata configure the two collectors; select
 	// caller-owned clients or mirror daemons with their AdditionalContainers.
+	// TerminateOnCleanup keeps its own copy of their AdditionalContainers and
+	// RedactValues, so changing or reusing those slices afterwards changes
+	// neither the selected targets nor the masked values; the containers
+	// that the targets name are still the caller's.
 	Diagnostics   diagnostics.Config
 	CrashMetadata diagnostics.CrashMetadataConfig
 }
@@ -226,6 +230,13 @@ func newFinalization(t testing.TB, config Config) (*Finalization, error) {
 	if strings.ContainsRune(config.ArchiveDirectory, 0) {
 		return nil, invalid(errors.New("finalization archive directory contains a NUL byte"))
 	}
+	// The finalization owns its collectors' selections: a caller that reuses
+	// its slices after registration changes neither the targets nor the
+	// values redacted. The targets' containers stay the caller's handles.
+	config.Diagnostics.AdditionalContainers = slices.Clone(config.Diagnostics.AdditionalContainers)
+	config.Diagnostics.RedactValues = slices.Clone(config.Diagnostics.RedactValues)
+	config.CrashMetadata.AdditionalContainers = slices.Clone(config.CrashMetadata.AdditionalContainers)
+	config.CrashMetadata.RedactValues = slices.Clone(config.CrashMetadata.RedactValues)
 	if _, err := evidence.NormalizeDiagnosticsConfig(evidence.DiagnosticsConfig[diagnostics.Target](config.Diagnostics)); err != nil {
 		return nil, invalid(err)
 	}
