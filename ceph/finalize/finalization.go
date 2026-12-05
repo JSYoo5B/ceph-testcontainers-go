@@ -520,8 +520,9 @@ func boundedName(name string) string {
 	return name
 }
 
-// archive gives preparation and both collectors one cooperative budget and
-// writes each one that it got, then the manifest.
+// archive gives preparation, both collectors and the snapshot writes one
+// cooperative budget: it prepares the directory, collects, publishes what
+// the collectors and the earlier phases left, then the manifest.
 func (f *Finalization) archive(run *finalizationRun, phase string) {
 	run.archiveAttempted = true
 	ctx, cancel := context.WithTimeout(context.Background(), f.config.ArchiveTimeout)
@@ -541,44 +542,85 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 	}
 	run.directory = directory
 	m.Archive.ID = filepath.Base(directory)
-	var collected *diagnostics.Report
-	var crash *diagnostics.CrashMetadataReport
-	var collectors sync.WaitGroup
+	collected := f.collectArchive(ctx, m)
+	f.publishArchive(ctx, directory, m, collected)
+	manifestErr := f.concludeArchive(ctx, run)
+	where := directory
+	if !retained {
+		where += " (a temporary directory that is removed after the test; run go test with -artifacts to keep it)"
+	}
+	f.t.Logf("ceph failure archive (%s) in %s: %s", phase, where, archiveSummary(m, manifestErr))
+}
+
+// archiveCollection is what the collectors handed over to publication:
+// each typed report, partial or nil, whose receipt is in the manifest's
+// Collectors.
+type archiveCollection struct {
+	diagnostics *diagnostics.Report
+	crash       *diagnostics.CrashMetadataReport
+}
+
+// collectArchive runs both collectors concurrently within ctx and records
+// their receipts in m.Collectors, the crash collector's with the outcomes
+// of the containers it read.
+func (f *Finalization) collectArchive(ctx context.Context, m *finalizationManifest) archiveCollection {
 	m.Collectors = []finalizationCollector{{Name: "diagnostics", File: "diagnostics.json"}, {Name: "crash-metadata", File: "crash-metadata.json"}}
+	var collected archiveCollection
+	var collectors sync.WaitGroup
 	collectors.Go(func() {
-		m.Collectors[0].StartedAt = f.now()
-		var collectErr error
-		collected, collectErr = collectSafely(func() (*diagnostics.Report, error) {
+		collected.diagnostics = runCollector(ctx, f, &m.Collectors[0], func() (*diagnostics.Report, error) {
 			return f.collectDiagnostics(ctx, f.config.Diagnostics)
-		})
-		collectErr = errors.Join(collectErr, ctx.Err())
-		m.Collectors[0].FinishedAt = f.now()
-		m.Collectors[0].record(collected != nil, collected != nil && collected.Complete, collectErr, f.redact)
+		}, func(report *diagnostics.Report) bool { return report.Complete })
 	})
 	collectors.Go(func() {
-		m.Collectors[1].StartedAt = f.now()
-		var collectErr error
-		crash, collectErr = collectSafely(func() (*diagnostics.CrashMetadataReport, error) {
+		crash := runCollector(ctx, f, &m.Collectors[1], func() (*diagnostics.CrashMetadataReport, error) {
 			return f.collectCrash(ctx, f.config.CrashMetadata)
-		})
-		collectErr = errors.Join(collectErr, ctx.Err())
-		m.Collectors[1].FinishedAt = f.now()
-		m.Collectors[1].record(crash != nil, crash != nil && crash.Complete, collectErr, f.redact)
+		}, func(report *diagnostics.CrashMetadataReport) bool { return report.Complete })
 		if crash != nil {
 			m.Collectors[1].CrashOutcomes = map[diagnostics.CrashOutcome]int{}
 			for _, container := range crash.Containers {
 				m.Collectors[1].CrashOutcomes[container.Outcome]++
 			}
 		}
+		collected.crash = crash
 	})
 	collectors.Wait()
-	if collected != nil {
-		m.Archive.ClusterClosed = collected.Closed
-		m.Files = append(m.Files, f.writeReport(directory, "diagnostics.json", collected))
+	return collected
+}
+
+// runCollector is the receipt policy of one collector: it records the start,
+// recovers a panic, joins the expiry of ctx to the collector's error, records
+// the end and whether a report, complete or not, came back. It returns that
+// report, which may be partial.
+func runCollector[R any](ctx context.Context, f *Finalization, receipt *finalizationCollector, collect func() (*R, error), complete func(*R) bool) *R {
+	receipt.StartedAt = f.now()
+	report, err := collectSafely(collect)
+	err = errors.Join(err, ctx.Err())
+	receipt.FinishedAt = f.now()
+	receipt.record(report != nil, report != nil && complete(report), err, f.redact)
+	return report
+}
+
+func collectSafely[R any](collect func() (*R, error)) (report *R, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = errors.Join(err, fmt.Errorf("panic: %v", recovered))
+		}
+	}()
+	return collect()
+}
+
+// publishArchive writes the collected reports, the verification reports
+// and kept log lines, and the capture reports and files into directory,
+// recording each file in m. It never runs a collector again.
+func (f *Finalization) publishArchive(ctx context.Context, directory string, m *finalizationManifest, collected archiveCollection) {
+	if collected.diagnostics != nil {
+		m.Archive.ClusterClosed = collected.diagnostics.Closed
+		m.Files = append(m.Files, f.writeReport(directory, "diagnostics.json", collected.diagnostics))
 	}
-	if crash != nil {
-		m.Archive.ClusterClosed = m.Archive.ClusterClosed || crash.Closed
-		m.Files = append(m.Files, f.writeReport(directory, "crash-metadata.json", crash))
+	if collected.crash != nil {
+		m.Archive.ClusterClosed = m.Archive.ClusterClosed || collected.crash.Closed
+		m.Files = append(m.Files, f.writeReport(directory, "crash-metadata.json", collected.crash))
 	}
 	f.mu.Lock()
 	verifications := slices.Clone(f.verificationReports)
@@ -600,6 +642,13 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 		m.Files = append(m.Files, f.writeReport(directory, captureReportFile(report.sequence, report.name), report.report))
 	}
 	f.archiveCaptureFiles(ctx, directory, captureReports, m)
+}
+
+// concludeArchive reduces the receipts, the file writes and the budget to
+// the archive's completeness and writes the manifest. A manifest write that
+// ends after the budget is kept, then rewritten as incomplete.
+func (f *Finalization) concludeArchive(ctx context.Context, run *finalizationRun) error {
+	m := &run.manifest
 	m.Archive.FinishedAt = f.now()
 	m.Archive.Complete = true
 	for _, collector := range m.Collectors {
@@ -621,6 +670,12 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 		m.Archive.FinishedAt = f.now()
 		manifestErr = errors.Join(manifestErr, f.writeManifest(run))
 	}
+	return manifestErr
+}
+
+// archiveSummary is the one-line state of each collector and every failed
+// write, for the test log.
+func archiveSummary(m *finalizationManifest, manifestErr error) string {
 	summary := []string{}
 	for _, collector := range m.Collectors {
 		state := "complete"
@@ -643,20 +698,7 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 	if manifestErr != nil {
 		summary = append(summary, "write manifest.json: "+manifestErr.Error())
 	}
-	where := directory
-	if !retained {
-		where += " (a temporary directory that is removed after the test; run go test with -artifacts to keep it)"
-	}
-	f.t.Logf("ceph failure archive (%s) in %s: %s", phase, where, strings.Join(summary, "; "))
-}
-
-func collectSafely[R any](collect func() (*R, error)) (report *R, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = errors.Join(err, fmt.Errorf("panic: %v", recovered))
-		}
-	}()
-	return collect()
+	return strings.Join(summary, "; ")
 }
 
 func (f *Finalization) writeReport(directory, name string, report any) finalizationFile {
