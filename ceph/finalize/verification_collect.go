@@ -436,7 +436,9 @@ func dockerTimestamp(t time.Time) string {
 // after the stream is read, since a private key's end can withhold earlier
 // lines. It returns the bytes read, the lines of the window and an error
 // when the stream could not be read in full, exceeded MaxLogBytes, or held a
-// line without a valid timestamp.
+// line without a valid timestamp. It owns the stream: one operation context
+// bounds opening and reading it, and its end closes the stream;
+// verificationLogRead interprets the lines.
 func readVerificationLogs(ctx context.Context, docker verificationDocker, target verificationTarget, tty bool, start, end time.Time, config VerificationConfig, redact func(string, bool) string, emit func(verificationEvent), keep func(verificationLogLine)) (int64, int, error) {
 	options := mobycl.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Since: dockerTimestamp(start)}
 	if !end.IsZero() {
@@ -451,89 +453,130 @@ func readVerificationLogs(ctx context.Context, docker verificationDocker, target
 	defer func() { _ = reader.Close() }()
 	stop := context.AfterFunc(opCtx, func() { _ = reader.Close() })
 	defer stop()
-	outside, unrecognized := 0, 0
-	// held are the lines of the window, kept until the end of the read.
-	var held []verificationHeldLine
-	var blocks evidence.KeyBlockFollower
-	// follow tracks the private key blocks of a line's stream, whether or
-	// not the line belongs to the window. An end without a beginning
-	// withholds the stream's held lines since the last end.
-	follow := func(line evidence.LogLine) (string, int) {
-		safe, number, withhold := blocks.Follow(line.Stream, line.Text)
-		if withhold >= 0 {
-			for i := range held {
-				if held[i].stream == line.Stream && held[i].number >= withhold {
-					held[i].withhold()
-				}
-			}
-		}
-		return safe, number
-	}
-	visit := func(line evidence.LogLine) {
-		safe, number := follow(line)
-		if line.Malformed || line.Time.Before(start) || (!end.IsZero() && line.Time.After(end)) {
-			if !line.Malformed {
-				outside++
-			}
-			return
-		}
-		truncated := line.Cut || line.Ended
-		redacted := redact(safe, truncated)
-		h := verificationHeldLine{stream: line.Stream, number: number}
-		when := line.Time.Format(time.RFC3339Nano)
-		if keep != nil {
-			h.line = &verificationLogLine{Stream: line.Stream, Time: when, Text: redacted, Truncated: truncated}
-		}
-		kind, _, _, unclassified := classifyVerificationLine(line.Text)
-		if unclassified {
-			unrecognized++
-		} else if kind != "" {
-			e := verificationEvent{source: target.source, containerID: target.id, event: string(kind), time: when}
-			// Expectations match the whole redacted line; only the text
-			// that the report keeps is bounded.
-			e.match = redacted
-			e.text, e.truncated = evidence.BoundText(e.match, maxFindingText)
-			e.truncated = e.truncated || truncated
-			h.event = &e
-		}
-		held = append(held, h)
-	}
-	// A MON's cluster log entries can be split by its own daemon lines on
-	// its standard error; the deinterleaver restores them before any line
-	// is classified. Only that stream of a MON is read this way (with a TTY
-	// it arrives as the one stream there is): the split is established for
-	// no other daemon, and two lines of another one are two records.
-	restore := newVerificationDeinterleaver(visit)
+	window := newVerificationLogRead(target, tty, start, end, redact, emit, keep)
 	read, err := evidence.ReadLogLines(reader, tty, config.MaxLogBytes, func(line evidence.LogLine) bool {
-		if target.Role == verificationSplitRole && (line.Stream == "stderr" || tty) {
-			restore.line(line)
-		} else {
-			visit(line)
-		}
+		window.line(line)
 		return true
 	})
-	restore.finish()
-	for _, h := range held {
-		if h.line != nil {
-			keep(*h.line)
-		}
-		if h.event != nil {
-			emit(*h.event)
+	lines, err := window.finish(read, err, config.MaxLogBytes)
+	return read.Bytes, lines, errors.Join(err, opCtx.Err())
+}
+
+// verificationLogRead is the state of one read of a container's log window,
+// apart from the stream it comes from: the restoring of a MON's split
+// entries, the private key blocks of each stream, the lines of the window
+// held until the end of the read, and the counts of lines outside the window
+// and of lines whose severity was not classified.
+type verificationLogRead struct {
+	target     verificationTarget
+	tty        bool
+	start, end time.Time
+	redact     func(string, bool) string
+	emit       func(verificationEvent)
+	keep       func(verificationLogLine)
+
+	restore *verificationDeinterleaver
+	blocks  evidence.KeyBlockFollower
+	// held are the lines of the window, kept until the end of the read.
+	held                  []verificationHeldLine
+	outside, unrecognized int
+}
+
+func newVerificationLogRead(target verificationTarget, tty bool, start, end time.Time, redact func(string, bool) string, emit func(verificationEvent), keep func(verificationLogLine)) *verificationLogRead {
+	r := &verificationLogRead{target: target, tty: tty, start: start, end: end, redact: redact, emit: emit, keep: keep}
+	r.restore = newVerificationDeinterleaver(r.visit)
+	return r
+}
+
+// line takes the next line of the stream. A MON's cluster log entries can
+// be split by its own daemon lines on its standard error; the deinterleaver
+// restores them before any line is classified. Only that stream of a MON is
+// read this way (with a TTY it arrives as the one stream there is): the
+// split is established for no other daemon, and two lines of another one
+// are two records.
+func (r *verificationLogRead) line(line evidence.LogLine) {
+	if r.target.Role == verificationSplitRole && (line.Stream == "stderr" || r.tty) {
+		r.restore.line(line)
+	} else {
+		r.visit(line)
+	}
+}
+
+// follow tracks the private key blocks of a line's stream, whether or not
+// the line belongs to the window. An end without a beginning withholds the
+// stream's held lines since the last end.
+func (r *verificationLogRead) follow(line evidence.LogLine) (string, int) {
+	safe, number, withhold := r.blocks.Follow(line.Stream, line.Text)
+	if withhold >= 0 {
+		for i := range r.held {
+			if r.held[i].stream == line.Stream && r.held[i].number >= withhold {
+				r.held[i].withhold()
+			}
 		}
 	}
+	return safe, number
+}
+
+// visit admits a restored line to the window, or counts it outside, and
+// holds its redacted text, if kept, and its event, if any.
+func (r *verificationLogRead) visit(line evidence.LogLine) {
+	safe, number := r.follow(line)
+	if line.Malformed || line.Time.Before(r.start) || (!r.end.IsZero() && line.Time.After(r.end)) {
+		if !line.Malformed {
+			r.outside++
+		}
+		return
+	}
+	truncated := line.Cut || line.Ended
+	redacted := r.redact(safe, truncated)
+	h := verificationHeldLine{stream: line.Stream, number: number}
+	when := line.Time.Format(time.RFC3339Nano)
+	if r.keep != nil {
+		h.line = &verificationLogLine{Stream: line.Stream, Time: when, Text: redacted, Truncated: truncated}
+	}
+	kind, _, _, unclassified := classifyVerificationLine(line.Text)
+	if unclassified {
+		r.unrecognized++
+	} else if kind != "" {
+		e := verificationEvent{source: r.target.source, containerID: r.target.id, event: string(kind), time: when}
+		// Expectations match the whole redacted line; only the text that
+		// the report keeps is bounded.
+		e.match = redacted
+		e.text, e.truncated = evidence.BoundText(e.match, maxFindingText)
+		e.truncated = e.truncated || truncated
+		h.event = &e
+	}
+	r.held = append(r.held, h)
+}
+
+// finish ends the read of the stream that read and readErr describe: it
+// restores the entries still pending, publishes the held lines and events
+// in the order received, and returns the number of lines of the window and
+// the gaps of the read.
+func (r *verificationLogRead) finish(read evidence.LogRead, readErr error, maxLogBytes int64) (int, error) {
+	r.restore.finish()
+	for _, h := range r.held {
+		if h.line != nil {
+			r.keep(*h.line)
+		}
+		if h.event != nil {
+			r.emit(*h.event)
+		}
+	}
+	err := readErr
 	if read.Exceeded {
-		err = fmt.Errorf("the log stream of the window exceeds %d bytes; later lines were not read", config.MaxLogBytes)
+		err = fmt.Errorf("the log stream of the window exceeds %d bytes; later lines were not read", maxLogBytes)
 	}
 	if read.Malformed > 0 {
 		err = errors.Join(err, fmt.Errorf("%d log lines have no valid timestamp", read.Malformed))
 	}
-	if unrecognized > 0 {
-		err = errors.Join(err, fmt.Errorf("%d log lines carry an [ERR], [SEC] or [WRN] marker without a supported log envelope, so their severity was not classified", unrecognized))
+	if r.unrecognized > 0 {
+		err = errors.Join(err, fmt.Errorf("%d log lines carry an [ERR], [SEC] or [WRN] marker without a supported log envelope, so their severity was not classified", r.unrecognized))
 	}
 	if read.Cut > 0 {
 		err = errors.Join(err, fmt.Errorf("%d log lines are longer than %d bytes; their rest was not read", read.Cut, evidence.MaxLogLine))
 	}
-	return read.Bytes, len(held), errors.Join(err, opCtx.Err())
+	return len(r.held), err
 }
 
 // verificationHeldLine is one line of the window until the end of the read:
