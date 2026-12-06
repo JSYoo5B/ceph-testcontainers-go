@@ -493,11 +493,7 @@ func (b *zoneBoundary) dropMember(ctx context.Context, id string) error {
 	}
 	err := b.applyRoutes(ctx, ops)
 	if member.agent != nil {
-		if terminateErr := member.agent.Terminate(ctx, testcontainers.StopTimeout(0)); !onlyMissingHostResource(terminateErr) {
-			err = errors.Join(err, fmt.Errorf("remove the route agent of %s: %w", member.endpoint.name, terminateErr))
-		} else {
-			member.agent = nil
-		}
+		err = errors.Join(err, releaseZoneAgent(ctx, member))
 	}
 	if err != nil {
 		return err
@@ -810,12 +806,12 @@ func (b *zoneBoundary) admittedLocked(ctx context.Context, id string) (bool, err
 }
 
 // close releases the boundary before the cluster's containers are removed:
-// the routes it installed, checking that no route with zoneRouteProtocol is
-// left, the agents, the routers and the management bridge, and then checks
-// that no container or network with the boundary's label is left. A route of
-// the caller stays. Network shaping on the routers is restored before, by the
-// fault registry. A failed step keeps what it could not release for a retried
-// Terminate. The returned IDs exempt those agents from the owner-label sweep.
+// each member's routes and agent, then the routers and the management bridge,
+// and then checks that no container or network with the boundary's label is
+// left before it closes its Docker client. A route of the caller stays.
+// Network shaping on the routers is restored before, by the fault registry. A
+// failed step keeps what it could not release for a retried Terminate. The
+// returned IDs exempt those agents from the owner-label sweep.
 func (b *zoneBoundary) close(ctx context.Context) ([]error, map[string]bool) {
 	if b == nil {
 		return nil, nil
@@ -828,46 +824,94 @@ func (b *zoneBoundary) close(ctx context.Context) ([]error, map[string]bool) {
 	}
 	var errs []error
 	for _, id := range slices.Sorted(maps.Keys(b.enrolled)) {
-		member := b.enrolled[id]
-		if member.agent == nil {
-			delete(b.enrolled, id)
-			continue
+		if err := b.releaseMemberLocked(ctx, id); err != nil {
+			errs = append(errs, err)
 		}
-		_, info, inspectErr := b.inspectEndpoint(ctx, id)
-		if !onlyMissingHostResource(inspectErr) {
-			errs = append(errs, inspectErr)
-			continue
-		}
-		live := inspectErr == nil && info.running && info.startedAt == member.startedAt
-		if live && (len(member.routes) > 0 || member.routeCheckPending) {
-			member.routeCheckPending = true
-			var ops []zoneRouteOp
-			for dest, record := range member.routes {
-				ops = append(ops, record.removal(id, dest))
-			}
-			slices.SortFunc(ops, func(a, b zoneRouteOp) int { return a.dest.Compare(b.dest) })
-			if err := b.applyRoutes(ctx, ops); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			left, err := b.exec(ctx, member.agent, "ip", "-o", "-4", "route", "show", "proto", zoneRouteProtocol)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("routes of %s: %w", member.endpoint.name, err))
-				continue
-			}
-			if left != "" {
-				errs = append(errs, fmt.Errorf("%s keeps routes of the zone boundary: %s", member.endpoint.name, left))
-				continue
-			}
-			member.routeCheckPending = false
-		}
-		// A member that is gone or restarted has lost its namespace and routes.
-		if err := member.agent.Terminate(ctx, testcontainers.StopTimeout(0)); !onlyMissingHostResource(err) {
-			errs = append(errs, fmt.Errorf("remove the route agent of %s: %w", member.endpoint.name, err))
-			continue
-		}
-		delete(b.enrolled, id)
 	}
+	errs = append(errs, b.releaseRoutersLocked(ctx)...)
+	if len(errs) > 0 {
+		return errs, b.retainedAgentsLocked()
+	}
+	if err := b.checkReleasedLocked(ctx); err != nil {
+		return []error{err}, nil
+	}
+	if err := b.closeClientLocked(); err != nil {
+		return []error{err}, nil
+	}
+	return nil, nil
+}
+
+// releaseMemberLocked drains the namespace of the member id and then removes
+// its agent and its enrollment. A member whose inspection fails keeps its
+// routes and agent. A member that is gone or restarted has lost its namespace
+// and the routes in it; a live one must confirm that no route of the boundary
+// is left before its agent goes. Unlike dropMember it leaves the other
+// members' routes to it, which their own release drains. The caller holds mu.
+func (b *zoneBoundary) releaseMemberLocked(ctx context.Context, id string) error {
+	member := b.enrolled[id]
+	if member.agent == nil {
+		delete(b.enrolled, id)
+		return nil
+	}
+	_, info, inspectErr := b.inspectEndpoint(ctx, id)
+	if !onlyMissingHostResource(inspectErr) {
+		return inspectErr
+	}
+	if inspectErr == nil && info.running && info.startedAt == member.startedAt {
+		if err := b.drainMemberRoutesLocked(ctx, id, member); err != nil {
+			return err
+		}
+	}
+	if err := releaseZoneAgent(ctx, member); err != nil {
+		return err
+	}
+	delete(b.enrolled, id)
+	return nil
+}
+
+// drainMemberRoutesLocked removes the routes the boundary recorded in the live
+// namespace of member and reads back that none with zoneRouteProtocol is
+// left. routeCheckPending stays set until that readback succeeds, also when
+// no route is recorded any more, so a retry checks again. The caller holds mu.
+func (b *zoneBoundary) drainMemberRoutesLocked(ctx context.Context, id string, member *zoneMemberState) error {
+	if len(member.routes) == 0 && !member.routeCheckPending {
+		return nil
+	}
+	member.routeCheckPending = true
+	var ops []zoneRouteOp
+	for dest, record := range member.routes {
+		ops = append(ops, record.removal(id, dest))
+	}
+	slices.SortFunc(ops, func(a, b zoneRouteOp) int { return a.dest.Compare(b.dest) })
+	if err := b.applyRoutes(ctx, ops); err != nil {
+		return err
+	}
+	left, err := b.exec(ctx, member.agent, "ip", "-o", "-4", "route", "show", "proto", zoneRouteProtocol)
+	if err != nil {
+		return fmt.Errorf("routes of %s: %w", member.endpoint.name, err)
+	}
+	if left != "" {
+		return fmt.Errorf("%s keeps routes of the zone boundary: %s", member.endpoint.name, left)
+	}
+	member.routeCheckPending = false
+	return nil
+}
+
+// releaseZoneAgent removes the route agent of member and forgets it once it is
+// gone. An agent whose removal failed stays recorded for a retry.
+func releaseZoneAgent(ctx context.Context, member *zoneMemberState) error {
+	if err := member.agent.Terminate(ctx, testcontainers.StopTimeout(0)); !onlyMissingHostResource(err) {
+		return fmt.Errorf("remove the route agent of %s: %w", member.endpoint.name, err)
+	}
+	member.agent = nil
+	return nil
+}
+
+// releaseRoutersLocked removes every router it can and then, once no router
+// is left, their management bridge. A router or bridge that could not be
+// removed stays recorded for a retry. The caller holds mu.
+func (b *zoneBoundary) releaseRoutersLocked(ctx context.Context) []error {
+	var errs []error
 	for _, zone := range slices.Sorted(maps.Keys(b.routers)) {
 		if err := b.routers[zone].ctr.Terminate(ctx, testcontainers.StopTimeout(0)); !onlyMissingHostResource(err) {
 			errs = append(errs, fmt.Errorf("remove the router of zone %s: %w", zone, err))
@@ -882,25 +926,32 @@ func (b *zoneBoundary) close(ctx context.Context) ([]error, map[string]bool) {
 			b.seed = nil
 		}
 	}
-	if len(errs) > 0 {
-		// A caller-owned namespace can outlive the cluster. Keep its agent
-		// available to finish route cleanup on the next Terminate.
-		retained := make(map[string]bool, len(b.enrolled))
-		for _, member := range b.enrolled {
-			if !member.clusterOwned && member.agent != nil {
-				retained[member.agent.GetContainerID()] = true
-			}
+	return errs
+}
+
+// retainedAgentsLocked returns the IDs of the agents still recorded for
+// members the cluster does not own. A caller-owned namespace can outlive the
+// cluster, so the owner-label sweep keeps its agent available to finish route
+// cleanup on the next Terminate. The caller holds mu.
+func (b *zoneBoundary) retainedAgentsLocked() map[string]bool {
+	retained := make(map[string]bool, len(b.enrolled))
+	for _, member := range b.enrolled {
+		if !member.clusterOwned && member.agent != nil {
+			retained[member.agent.GetContainerID()] = true
 		}
-		return errs, retained
 	}
-	if err := b.checkReleasedLocked(ctx); err != nil {
-		return []error{err}, nil
-	}
+	return retained
+}
+
+// closeClientLocked closes the boundary's Docker client after the final
+// inventory found everything released; a later close then has nothing to do.
+// The caller holds mu.
+func (b *zoneBoundary) closeClientLocked() error {
 	if err := b.docker.Close(); err != nil {
-		return []error{fmt.Errorf("close the zone boundary's Docker client: %w", err)}, nil
+		return fmt.Errorf("close the zone boundary's Docker client: %w", err)
 	}
 	b.docker = nil
-	return nil, nil
+	return nil
 }
 
 // checkReleasedLocked fails when a container or a network with the
