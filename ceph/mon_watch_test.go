@@ -82,6 +82,7 @@ type monWatchSource struct {
 	sample      monitorSample
 	fail        error
 	block       bool
+	entered     chan struct{} // closed by the first read that blocks after blockReads
 	reads       int
 }
 
@@ -106,14 +107,30 @@ func (s *monWatchSource) originalFSID(context.Context) (string, error) {
 	return s.original, s.originalErr
 }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *monWatchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *monWatchSource) read(ctx context.Context) (monitorQuorumReport, error) {
 	s.mu.Lock()
 	s.reads++
 	block, fail := s.block, s.fail
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	report := monitorQuorumReport{fsid: s.fsid, sample: s.sample}
 	report.sample.monmap, report.sample.quorum = cloneDaemonAddresses(s.sample.monmap), slices.Clone(s.sample.quorum)
 	s.mu.Unlock()
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return monitorQuorumReport{}, ctx.Err()
 	}
@@ -355,8 +372,7 @@ func TestMonitorWatchStalledConsumerOverflows(t *testing.T) {
 func TestMonitorWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source := newMonWatchSource()
 	w := startTestMonWatch(t, t.Context(), fastWatch(1), source)
-	source.update(func(s *monWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	if err := w.Stop(); err != nil {
 		t.Fatalf("Stop = %v", err)
 	}
@@ -370,8 +386,7 @@ func TestMonitorWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source = newMonWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w = startTestMonWatch(t, ctx, fastWatch(1), source)
-	source.update(func(s *monWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	daemonWatchEnded(t, w.stream.Done())
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {

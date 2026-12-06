@@ -155,7 +155,20 @@ link/image syntax from report data and unexpected block-code fences are neutrali
 receipt or missing report is never posted as a fresh clean result. When the
 current head was not measured, the bot's report of an earlier run is deleted,
 so an old report never stands for the new head; no comment announces the
-skip. A run that ends after its PR was merged or closed has no PR association
+skip. When the run, attempt, PR head and target branch all match but GitHub's
+association names another target commit than the receipt's `target_base` (for
+example after a retarget or a target push before the publisher's read), the
+publisher verifies the rest of the archive and then publishes nothing for that
+attempt and withdraws an earlier run's report the same way, exiting
+successfully with both commits in its log. The report is never relabeled as a
+measurement of the other base; a later run measures the current base. A
+malformed `target_base`, or one that differs together with any other identity,
+is refused. A refusal names each differing receipt field with the recorded and
+expected value. A value is printed only when it matches its field's grammar:
+commit IDs as exactly 40 lowercase hex digits, run IDs and attempts as
+integers, the schema, statuses and archive member names only from their fixed
+sets. Any other value, including a short token or path, appears only by its
+type or length. A run that ends after its PR was merged or closed has no PR association
 any more and publishes nothing, without failing. A newer
 report cannot be overwritten by an older run. The source attempt, completed
 state and PR association are re-read immediately before creating, updating or

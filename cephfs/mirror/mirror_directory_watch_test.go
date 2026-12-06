@@ -26,6 +26,9 @@ type directoryWatchFixture struct {
 	source, destination *cephFSObserverDraftControl
 	a, b                *cephFSObserverDraftDaemon
 	reads               atomic.Int64
+	// enter, when set before the watch starts, runs as read n starts and
+	// before that read takes any lock; an error ends the read.
+	enter func(ctx context.Context, n int64) error
 }
 
 func newDirectoryWatchFixture() *directoryWatchFixture {
@@ -57,7 +60,12 @@ func (f *directoryWatchFixture) start(t *testing.T, ctx context.Context, setting
 func (f *directoryWatchFixture) startErr(ctx context.Context, settings watch.Settings) (*DirectoryWatch, error) {
 	read := f.mirror.directoryWatchRead("/owned")
 	return startDirectoryWatch(ctx, settings, "/owned", func(ctx context.Context) (DirectoryStatus, error) {
-		f.reads.Add(1)
+		n := f.reads.Add(1)
+		if f.enter != nil {
+			if err := f.enter(ctx, n); err != nil {
+				return DirectoryStatus{}, err
+			}
+		}
 		return read(ctx)
 	})
 }
@@ -301,21 +309,51 @@ func TestDirectoryWatchStalledConsumerOverflows(t *testing.T) {
 
 func TestDirectoryWatchStopDuringBlockedReadJoins(t *testing.T) {
 	f := newDirectoryWatchFixture()
+	// The first read after the baseline starts, and is counted, before the
+	// consumer takes the mirror lock, and enters only once the lock is held.
+	// It is that read which waits for the lock when Stop runs; the test does
+	// not wait for a later read to start.
+	started, held, entered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f.enter = func(ctx context.Context, n int64) error {
+		if n != 2 {
+			return nil
+		}
+		close(started)
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		close(entered)
+		return nil
+	}
 	w := f.start(t, t.Context(), fastDirectoryWatch(1))
-	// A consumer that holds the mirror lock blocks the next read in its lock
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch did not start the read after the baseline")
+	}
+	// A consumer that holds the mirror lock blocks that read in its lock
 	// wait; Stop must interrupt that wait and join.
 	f.mirror.mu.Lock()
-	f.awaitReads(t, 1)
+	unlock := sync.OnceFunc(f.mirror.mu.Unlock)
+	defer unlock()
+	close(held)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read after the baseline did not enter")
+	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
 	select {
 	case err := <-stopped:
-		f.mirror.mu.Unlock()
+		unlock()
 		if err != nil {
 			t.Fatalf("Stop = %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		f.mirror.mu.Unlock()
+		unlock()
 		t.Fatal("Stop did not interrupt the read")
 	}
 	if rest := requireDirectoryWatchClosed(t, w); len(rest) != 1 || rest[0].Kind != ceph.WatchBaseline {
