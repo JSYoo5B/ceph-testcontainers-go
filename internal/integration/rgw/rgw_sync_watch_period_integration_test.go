@@ -53,7 +53,7 @@ func TestMultiClusterRGWSyncWatchSamePeriodCommit(t *testing.T) {
 	seed := []byte("watched policy checkpoint before unrelated commit")
 	source.Request(t, ctx, http.MethodPut, "/"+bucket+"/seed", seed, http.StatusOK)
 	waitMultisiteObject(t, ctx, destination, "/"+bucket+"/seed", http.StatusOK, seed)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, group, "all")
+	harness.WaitOwnedBucketCheckpoint(t, ctx, group, "all")
 	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
 		t.Fatal(err)
 	}

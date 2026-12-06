@@ -588,8 +588,11 @@ func (t *rgwZoneTopology) reloadZoneGateway(ctx context.Context, zone *rgwZoneSt
 		return nil
 	}
 	status, err := target.Container.State(ctx)
-	if err != nil || status == nil || status.Paused || status.Restarting {
-		return fmt.Errorf("inspect zone %s before period reload: unusable gateway state: %v", zone.Name, err)
+	if err != nil {
+		return fmt.Errorf("inspect zone %s before period reload: %w", zone.Name, err)
+	}
+	if status == nil || status.Paused || status.Restarting {
+		return fmt.Errorf("inspect zone %s before period reload: unusable gateway state", zone.Name)
 	}
 	if !status.Running {
 		return nil
@@ -863,8 +866,11 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 			continue
 		}
 		status, err := zone.Gateway.State(ctx)
-		if err != nil || status == nil {
-			return fmt.Errorf("inspect zone %s before metadata bootstrap: %v", zone.Name, err)
+		if err != nil {
+			return fmt.Errorf("inspect zone %s before metadata bootstrap: %w", zone.Name, err)
+		}
+		if status == nil {
+			return fmt.Errorf("inspect zone %s before metadata bootstrap: no gateway state", zone.Name)
 		}
 		if !status.Running {
 			continue

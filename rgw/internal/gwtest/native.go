@@ -42,7 +42,8 @@ func (c *CancelAtCreateReadback) Exec(ctx context.Context, args []string, opts .
 		}
 	}
 	code, out, err := c.Container.Exec(ctx, args, opts...)
-	c.created = code == 0 && err == nil && slices.Contains(Argv(args), "create")
+	words := Command(Argv(args))
+	c.created = code == 0 && err == nil && len(words) >= 2 && words[1] == "create"
 	return code, out, err
 }
 
@@ -133,14 +134,14 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 	switch {
 	case args[0] == "hostname":
 		raw = "test-gateway\n"
-	case args[0] == "ceph" && slices.Contains(args, "service"):
+	case args[0] == "ceph" && slices.Equal(Command(args), []string{"service", "dump"}):
 		if f.PendingRegistrations > 0 {
 			f.PendingRegistrations--
 			raw = `{"services":{}}`
 			break
 		}
 		result = map[string]any{"services": map[string]any{"rgw": map[string]any{"daemons": map[string]any{"summary": "", "10": map[string]any{"metadata": map[string]any{"hostname": "test-gateway", "pid": "1", "frontend_config#0": "beast port=7480", "zonegroup_id": "group-id", "zonegroup_name": "active-group", "zone_id": "zone-id", "zone_name": "active-zone", "realm_id": f.Group["realm_id"], "realm_name": ""}}}}}}
-	case args[0] == "ceph" && slices.Contains(args, "pool"):
+	case args[0] == "ceph" && slices.Equal(Command(args), []string{"osd", "pool", "ls", "detail"}):
 		result = []map[string]any{
 			{"pool_id": f.PoolID, "pool_name": "index", "type": f.PoolType, "size": 2, "min_size": 1, "pg_num": 1},
 			{"pool_id": 2, "pool_name": "extra", "type": 1, "size": 2, "min_size": 1, "pg_num": 1},
@@ -148,6 +149,10 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 			{"pool_id": 4, "pool_name": "ec-data", "type": 3, "size": 3, "min_size": 3, "pg_num": 1},
 		}
 	case args[0] == "radosgw-admin":
+		command := strings.Join(Command(args), " ")
+		if !slices.Contains(placementCommands, command) {
+			return 0, nil, fmt.Errorf("unexpected command %v", args)
+		}
 		if flag("--zonegroup-id") != "" && (flag("--zonegroup-id") != "group-id" || flag("--zone-id") != "zone-id") {
 			return 0, nil, errors.New("wrong native scope")
 		}
@@ -155,9 +160,9 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 			result = map[string]any{"id": "foreign-default", "realm_id": ""}
 			break
 		}
-		if slices.Contains(args, "period") {
+		if strings.HasPrefix(command, "period ") {
 			switch {
-			case slices.Contains(args, "get") && flag("--period") != "":
+			case command == "period get" && flag("--period") != "":
 				if flag("--period") != "realm-id:staging" || flag("--epoch") != "1" || flag("--realm-id") != "realm-id" {
 					return 0, nil, errors.New("wrong staging scope")
 				}
@@ -166,9 +171,9 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 					code = 2
 				}
 				result = f.StagingPeriod
-			case slices.Contains(args, "get"):
+			case command == "period get":
 				result = f.CurrentPeriod
-			case slices.Contains(args, "update"):
+			case command == "period update":
 				f.StagingPeriod = Clone(f.CurrentPeriod)
 				f.StagingPeriod["id"] = "realm-id:staging"
 				group := f.StagingPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)
@@ -177,7 +182,7 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 				_ = json.Unmarshal(data, &targets)
 				group["placement_targets"] = targets
 				result = f.StagingPeriod
-			case slices.Contains(args, "commit"):
+			case command == "period commit":
 				f.CurrentPeriod = Clone(f.StagingPeriod)
 				f.CurrentPeriod["id"] = "period-id"
 				epoch, err := strconv.Atoi(fmt.Sprint(f.CurrentPeriod["epoch"]))
@@ -197,8 +202,8 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 			code = 1
 			break
 		}
-		if slices.Contains(args, "zonegroup") {
-			if slices.Contains(args, "add") {
+		if strings.HasPrefix(command, "zonegroup ") {
+			if command == "zonegroup placement add" {
 				target := GroupTarget(f.Group, flag("--placement-id"))
 				if target == nil {
 					target = map[string]any{"name": flag("--placement-id"), "tags": []any{}, "storage_classes": []any{}}
@@ -208,7 +213,7 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 			}
 			result = f.Group
 		} else {
-			if slices.Contains(args, "add") {
+			if command == "zone placement add" {
 				mapping := ZonePlacement(f.Zone, flag("--placement-id"))
 				if mapping == nil {
 					mapping = map[string]any{"index_pool": flag("--index-pool"), "data_extra_pool": flag("--data-extra-pool"), "inline_data": true, "storage_classes": map[string]any{}}
@@ -244,6 +249,37 @@ func Flag(args []string) func(string) string {
 		return ""
 	}
 }
+
+// Command returns the positional words of a command line after its program:
+// the leading global flags (a flag without "=" takes the next word as its
+// value) are skipped and the words up to the next flag are returned, so a
+// flag value is never read as a command word.
+//
+//testdouble:shared-double
+func Command(args []string) []string {
+	i := 1
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if !strings.Contains(args[i], "=") {
+			i++
+		}
+		i++
+	}
+	i = min(i, len(args))
+	end := i
+	for end < len(args) && !strings.HasPrefix(args[end], "-") {
+		end++
+	}
+	return args[i:end]
+}
+
+// placementCommands are the radosgw-admin commands that PlacementContainer
+// answers; it refuses every other command.
+var placementCommands = []string{"period get", "period update", "period commit", "zonegroup get", "zonegroup placement add", "zone get", "zone placement add"}
+
+// accountCommands are the radosgw-admin commands that AccountContainer
+// answers; it refuses every other command. "metadata get account:<id>"
+// stands for the read of the metadata key of any account id.
+var accountCommands = []string{"metadata get account:<id>", "account list", "account create", "account rm", "quota set", "quota enable", "quota disable", "user list", "user create", "user info", "user stats", "user rm", "user suspend", "user enable", "caps add"}
 
 // Clone returns a deep copy of a native document, with numbers preserved.
 //
@@ -330,10 +366,18 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 	}
 	f.Calls = append(f.Calls, slices.Clone(args))
 	flag := Flag(args)
+	words := Command(args)
+	command := strings.Join(words, " ")
+	if len(words) == 3 && words[0] == "metadata" && words[1] == "get" && strings.HasPrefix(words[2], "account:") {
+		command = "metadata get account:<id>"
+	}
+	if !slices.Contains(accountCommands, command) {
+		return 0, nil, fmt.Errorf("unexpected command %v", args)
+	}
 	var result any
 	code := 0
 	switch {
-	case slices.Contains(args, "metadata"):
+	case command == "metadata get account:<id>":
 		if f.Account == nil {
 			code, result = 2, "PRIVATE-SECRET missing account"
 			break
@@ -343,15 +387,15 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			tag = ""
 		}
 		result = map[string]any{"key": "account:" + f.Account["id"].(string), "ver": map[string]any{"tag": tag, "ver": 2}, "data": f.Account}
-	case slices.Contains(args, "account") && !slices.Contains(args, "quota"):
-		switch {
-		case slices.Contains(args, "list"):
+	case words[0] == "account":
+		switch command {
+		case "account list":
 			ids := []string{}
 			if f.Account != nil {
 				ids = append(ids, f.Account["id"].(string))
 			}
 			result = ids
-		case slices.Contains(args, "create"):
+		case "account create":
 			f.SeedAccount(flag("--account-id"), flag("--account-name"), flag("--tenant"))
 			f.Account["email"] = flag("--email")
 			if flag("--max-buckets") != "" {
@@ -359,7 +403,7 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 				f.Account["max_buckets"] = value
 			}
 			result = f.Account
-		case slices.Contains(args, "rm"):
+		case "account rm":
 			if f.FailRemove {
 				code = 13
 				result = "PRIVATE-SECRET native nonempty account"
@@ -367,13 +411,13 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 				f.Account = nil
 			}
 		}
-	case slices.Contains(args, "quota") && flag("--account-id") != "":
+	case words[0] == "quota" && flag("--account-id") != "":
 		field := "quota"
 		if flag("--quota-scope") == "bucket" {
 			field = "bucket_quota"
 		}
 		quota := f.Account[field].(map[string]any)
-		if slices.Contains(args, "set") {
+		if command == "quota set" {
 			rawSize := flag("--max-size")
 			size, _ := strconv.ParseInt(strings.TrimRight(rawSize, "BK"), 10, 64)
 			if strings.HasSuffix(rawSize, "K") {
@@ -388,20 +432,20 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			objects, _ := strconv.ParseInt(flag("--max-objects"), 10, 64)
 			quota["max_size"], quota["max_objects"] = size, objects
 		} else {
-			quota["enabled"] = slices.Contains(args, "enable")
+			quota["enabled"] = command == "quota enable"
 		}
 		if f.UnrelatedQuota {
 			f.Account["max_roles"] = 2
 		}
 		result = f.Account
-	case slices.Contains(args, "user") && slices.Contains(args, "list"):
+	case command == "user list":
 		ids := []string{}
 		for id := range f.Users {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
 		result = ids
-	case slices.Contains(args, "user") && slices.Contains(args, "create"):
+	case command == "user create":
 		id := flag("--uid")
 		local := id
 		if _, right, found := strings.Cut(id, "$"); found {
@@ -433,22 +477,22 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			result = "PRIVATE-SECRET missing user"
 			break
 		}
-		switch {
-		case slices.Contains(args, "rm"):
+		switch command {
+		case "user rm":
 			delete(f.Users, id)
-		case slices.Contains(args, "suspend"):
+		case "user suspend":
 			user["suspended"] = 1
-		case slices.Contains(args, "user") && slices.Contains(args, "enable") && !slices.Contains(args, "quota"):
+		case "user enable":
 			user["suspended"] = 0
-		case slices.Contains(args, "caps"):
+		case "caps add":
 			user["caps"] = []gwbase.AdminCapability{{Type: "users", Permission: "read"}}
-		case slices.Contains(args, "quota"):
+		case "quota set", "quota enable", "quota disable":
 			field := "user_quota"
 			if flag("--quota-scope") == "bucket" {
 				field = "bucket_quota"
 			}
 			quota := user[field].(map[string]any)
-			if slices.Contains(args, "set") {
+			if command == "quota set" {
 				rawSize := flag("--max-size")
 				size, _ := strconv.ParseInt(strings.TrimRight(rawSize, "BK"), 10, 64)
 				if strings.HasSuffix(rawSize, "K") {
@@ -464,7 +508,7 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 				objects, _ := strconv.ParseInt(flag("--max-objects"), 10, 64)
 				quota["max_size"], quota["max_objects"] = size, objects
 			} else {
-				quota["enabled"] = slices.Contains(args, "enable")
+				quota["enabled"] = command == "quota enable"
 			}
 		}
 		result = user

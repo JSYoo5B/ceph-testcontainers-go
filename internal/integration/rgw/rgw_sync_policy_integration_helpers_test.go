@@ -106,7 +106,7 @@ func testRGWOwnedSyncPolicy(t *testing.T, opts ...testcontainers.ContainerCustom
 		}
 	}
 	harness.WaitOwnedSyncObject(t, ctx, destinationS3, selected+"/published/selected", http.StatusOK, payload)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, bucket, "prefix")
+	harness.WaitOwnedBucketCheckpoint(t, ctx, bucket, "prefix")
 	waitRGWScenarioResponse(t, ctx, destinationS3, http.MethodHead, localOnly, http.StatusOK)
 	destinationS3.Request(t, ctx, http.MethodPut, selected+"/published/reverse-excluded", payload, http.StatusOK)
 	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
@@ -289,7 +289,7 @@ func reconcileOwnedBucketCheckpoint(t *testing.T, ctx context.Context, link *mul
 	if _, err := link.ZoneAdmin(run, before.Zone, args...); err != nil {
 		t.Fatalf("run exact owned bucket reconciliation: %v", err)
 	}
-	after := harness.WaitOwnedBucketCheckpoint(t, ctx, link, group, pipe)
+	after := harness.WaitOwnedBucketCheckpoint(t, ctx, group, pipe)
 	if after.RealmID != before.RealmID || after.PeriodID != before.PeriodID || after.SourceZoneID != before.SourceZoneID || after.ZoneID != before.ZoneID || after.SourceBucket != before.SourceBucket || after.DestinationBucket != before.DestinationBucket {
 		t.Fatal("bucket reconciliation changed the captured zone/period/bucket identities")
 	}
