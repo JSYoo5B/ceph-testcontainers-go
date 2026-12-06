@@ -2,12 +2,12 @@ package rbd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/lockcookie"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 )
@@ -124,12 +124,17 @@ func imageClients(ctx context.Context, c *ceph.Container, pool, namespace, image
 	return parseImageClients(watchers, locks)
 }
 
+// nativeIdentity is the strict decoding policy for the native documents that
+// identify an image's header and clients: a repeated or case-variant known key
+// and a null known field are refused, unrelated fields are allowed.
+var nativeIdentity = strictjson.Options{MaxBytes: 4 << 20, RejectNull: true}
+
 func imageLockHeader(data []byte, image string) (string, error) {
 	var info struct {
 		Format int    `json:"format"`
 		ID     string `json:"id"`
 	}
-	if err := json.Unmarshal(data, &info); err != nil {
+	if err := strictjson.Decode(data, &info, nativeIdentity); err != nil {
 		return "", err
 	}
 	switch info.Format {
@@ -151,17 +156,42 @@ func imageSpec(pool, namespace, image string) string {
 }
 
 func parseImageClients(watcherData, lockData []byte) (*ImageClientStatus, error) {
+	watchers, err := parseImageWatchers(watcherData)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := parseImageLocks(lockData)
+	if err != nil {
+		return nil, err
+	}
+	return &ImageClientStatus{Watchers: watchers, Locks: locks}, nil
+}
+
+// parseImageWatchers requires every watcher identity field to be present:
+// a missing client or cookie is incomplete data, not an observed zero.
+func parseImageWatchers(data []byte) ([]ImageWatcher, error) {
 	var native struct {
 		Watchers []struct {
-			Address string `json:"address"`
-			Client  uint64 `json:"client"`
-			Cookie  uint64 `json:"cookie"`
+			Address *string `json:"address"`
+			Client  *uint64 `json:"client"`
+			Cookie  *uint64 `json:"cookie"`
 		} `json:"watchers"`
 	}
-	if err := json.Unmarshal(watcherData, &native); err != nil || native.Watchers == nil {
+	if strictjson.Decode(data, &native, nativeIdentity) != nil || native.Watchers == nil {
 		return nil, errors.New("decode RBD image watchers")
 	}
-	var locks struct {
+	watchers := []ImageWatcher{}
+	for _, watcher := range native.Watchers {
+		if watcher.Address == nil || *watcher.Address == "" || watcher.Client == nil || *watcher.Client == 0 || watcher.Cookie == nil {
+			return nil, errors.New("RBD image watcher lacks its client identity")
+		}
+		watchers = append(watchers, ImageWatcher{Address: *watcher.Address, ClientID: *watcher.Client, Cookie: *watcher.Cookie})
+	}
+	return watchers, nil
+}
+
+func parseImageLocks(data []byte) ([]ImageLock, error) {
+	var native struct {
 		Name    string  `json:"name"`
 		Type    string  `json:"type"`
 		Tag     *string `json:"tag"`
@@ -171,34 +201,28 @@ func parseImageClients(watcherData, lockData []byte) (*ImageClientStatus, error)
 			Address string `json:"addr"`
 		} `json:"lockers"`
 	}
-	if err := json.Unmarshal(lockData, &locks); err != nil || locks.Name != "rbd_lock" || locks.Tag == nil || locks.Lockers == nil {
+	if strictjson.Decode(data, &native, nativeIdentity) != nil || native.Name != "rbd_lock" || native.Tag == nil || native.Lockers == nil {
 		return nil, errors.New("decode RBD header lock")
 	}
-	switch locks.Type {
+	switch native.Type {
 	case "exclusive", "exclusive-ephemeral":
-		if len(locks.Lockers) > 1 {
+		if len(native.Lockers) > 1 {
 			return nil, errors.New("exclusive RBD header lock has multiple owners")
 		}
 	case "none":
-		if len(locks.Lockers) != 0 {
+		if len(native.Lockers) != 0 {
 			return nil, errors.New("unlocked RBD header has lockers")
 		}
 	case "shared":
 	default:
-		return nil, fmt.Errorf("unknown RBD header lock type %q", locks.Type)
+		return nil, fmt.Errorf("unknown RBD header lock type %q", native.Type)
 	}
-	status := &ImageClientStatus{Watchers: []ImageWatcher{}, Locks: []ImageLock{}}
-	for _, watcher := range native.Watchers {
-		if watcher.Address == "" || watcher.Client == 0 {
-			return nil, errors.New("RBD image watcher lacks its client identity")
-		}
-		status.Watchers = append(status.Watchers, ImageWatcher{Address: watcher.Address, ClientID: watcher.Client, Cookie: watcher.Cookie})
-	}
-	for _, lock := range locks.Lockers {
+	locks := []ImageLock{}
+	for _, lock := range native.Lockers {
 		if lock.ID == "" || lock.Locker == "" || lock.Address == "" {
 			return nil, errors.New("RBD image lock lacks its owner identity")
 		}
-		status.Locks = append(status.Locks, ImageLock{ID: lock.ID, Locker: lock.Locker, Address: lock.Address, Managed: locks.Type == "exclusive" && *locks.Tag == "internal" && lockcookie.Valid(lock.ID)})
+		locks = append(locks, ImageLock{ID: lock.ID, Locker: lock.Locker, Address: lock.Address, Managed: native.Type == "exclusive" && *native.Tag == "internal" && lockcookie.Valid(lock.ID)})
 	}
-	return status, nil
+	return locks, nil
 }

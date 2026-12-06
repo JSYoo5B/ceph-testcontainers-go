@@ -316,7 +316,7 @@ func TestCacheReservationReplyLossFencesLateDispatch(t *testing.T) {
 			f := newCacheShellFixture(t)
 			c := &delayedCacheReservation{fakeCacheClient: newFakeCacheClient(), root: f.root, claim: f.claimPath(t), delay: delay, failCancel: true}
 			lease, err := StartImmutableObjectCache(t.Context(), c, ImmutableObjectCache{Path: f.cache, Socket: f.sock})
-			if lease == nil || err == nil || lease.reserveMarker == "" || lease.launchSent || len(c.saved) <= 11 || c.saved[10] != delay {
+			if lease == nil || err == nil || lease.reservation.marker == "" || lease.launchSent || len(c.saved) <= 11 || c.saved[10] != delay {
 				t.Fatalf("lost %s: %+v, %v", delay, lease, err)
 			}
 			t.Cleanup(func() {
