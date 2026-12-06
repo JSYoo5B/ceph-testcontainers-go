@@ -7,7 +7,7 @@ package integration_test
 import (
 	"context"
 	"errors"
-	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,6 +109,11 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 		ctr  testcontainers.Container
 	}{{"osd", osd.Container}, {"mon", cluster.Container}} {
 		t.Run(target.name, func(t *testing.T) {
+			baseline, err := cluster.RunNativeCommand(ctx, target.ctr, ceph.NativeCommand{Argv: []string{"cat", "/sys/fs/cgroup/memory.high", "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.swap.max"}, Label: "memory limits before pressure", Timeout: 5 * time.Second, MaxStdout: 4096, MaxStderr: 4096})
+			limits := strings.Fields(string(baseline.Stdout))
+			if err != nil || !baseline.Complete() || baseline.ExitCode != 0 || len(limits) != 3 {
+				t.Fatalf("pressure baseline: %+v error=%v", baseline, err)
+			}
 			lease, err := fault.ApplyMemoryLimit(ctx, cluster, target.ctr, fault.MemoryLimit{HighBytes: 16 << 20})
 			memoryLeaseCleanup(t, lease)
 			if err != nil {
@@ -121,56 +126,52 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 			if err != nil || before.Kernel == nil {
 				t.Fatalf("baseline: %+v %v", before, err)
 			}
-			// The allocator is bounded to 48 MiB and shares the daemon cgroup. Its
-			// allocation stays pending under high and completes after Restore.
-			done := make(chan error, 1)
+			if before.Kernel.High != "16777216" || before.Kernel.Max != limits[1] || before.Kernel.SwapMax != limits[2] {
+				t.Fatalf("pressure limits: baseline=%v applied=%+v", limits, before.Kernel)
+			}
+			// memory.high can reclaim and still let this bounded 48 MiB allocation
+			// finish. Completion is not evidence for or against local pressure.
+			done := make(chan memoryAllocation, 1)
 			go func() {
 				result, e := cluster.RunNativeCommand(ctx, target.ctr, ceph.NativeCommand{Argv: []string{"python3", "-I", "-c", "x=bytearray(48*1024*1024); print(len(x))"}, Label: "memory pressure allocation", Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096})
-				if e == nil && (!result.Complete() || result.ExitCode != 0) {
-					e = fmt.Errorf("allocator incomplete: %d", result.ExitCode)
-				}
-				done <- e
+				done <- memoryAllocation{exit: result.ExitCode, complete: result.Complete(), err: e}
 			}()
-			// One bounded observation window; settings or an exit code alone are
-			// never accepted as memory pressure evidence.
-			deadline := time.NewTimer(20 * time.Second)
-			defer deadline.Stop()
+			pressureCtx, stopPressure := context.WithTimeout(ctx, 20*time.Second)
+			defer stopPressure()
 			tick := time.NewTicker(200 * time.Millisecond)
 			defer tick.Stop()
-			var after fault.MemoryLimitStatus
-		witness:
-			for {
-				select {
-				case e := <-done:
-					t.Fatalf("allocation ended before a reclaim witness: %v", e)
-				case <-deadline.C:
-					t.Fatal("no local high event")
-				case <-tick.C:
-					after, err = lease.Status(ctx)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if after.Kernel != nil && after.Kernel.Events["high"] > before.Kernel.Events["high"] {
-						break witness
-					}
-				}
+			observation, pressureErr := waitMemoryPressure(pressureCtx, before.Kernel, done, tick.C, func() (fault.MemoryLimitStatus, error) {
+				readCtx, cancelRead := context.WithTimeout(ctx, 5*time.Second)
+				defer cancelRead()
+				return lease.Status(readCtx)
+			})
+			t.Logf("MEMORY_PRESSURE target=%s baseline=%v before=%+v final=%+v allocator=%+v error=%v", target.name, limits, before.Kernel, observation.status.Kernel, observation.allocation, pressureErr)
+			if pressureErr != nil {
+				t.Fatal(pressureErr)
 			}
-			t.Logf("MEMORY_PRESSURE target=%s before=%+v after=%+v", target.name, before.Kernel, after.Kernel)
 			if err := lease.Restore(ctx); err != nil {
 				t.Fatal(err)
 			}
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
+			allocation := observation.allocation
+			if allocation == nil {
+				select {
+				case result := <-done:
+					allocation = &result
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(time.Minute):
+					t.Fatal("allocation did not complete after restoration")
 				}
-			case <-time.After(time.Minute):
-				t.Fatal("allocation did not recover")
+			}
+			t.Logf("MEMORY_ALLOCATION target=%s result=%+v", target.name, allocation)
+			if err := allocation.check(); err != nil {
+				t.Fatal(err)
 			}
 			restored, err := lease.Status(ctx)
-			if err != nil || restored.LastKernel == nil || restored.LastKernel.High != "max" {
-				t.Fatalf("pressure restore: %+v %v", restored, err)
+			if err != nil || restored.LastKernel == nil || restored.LastKernel.High != limits[0] || restored.LastKernel.Max != limits[1] || restored.LastKernel.SwapMax != limits[2] {
+				t.Fatalf("pressure restore: baseline=%v restored=%+v error=%v", limits, restored.LastKernel, err)
 			}
+			t.Logf("MEMORY_RESTORED target=%s kernel=%+v", target.name, restored.LastKernel)
 			write()
 			// Deliberately below daemon anonymous usage, but confined to this one
 			// owned cgroup. OOMKilled, not exit 137, is the retained death evidence.
