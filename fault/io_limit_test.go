@@ -96,13 +96,13 @@ func TestIOLimitRetainsLostApplyAndRestoreReplies(t *testing.T) {
 		return ioTestSnapshot(), nil
 	}
 	lease, err := applyIOLimit(t.Context(), &e.helper, "store", IOLimit{WriteBytesPerSecond: 4096}, e.backend())
-	if lease == nil || !errors.Is(err, lost) || !lease.sent {
+	if lease == nil || !errors.Is(err, lost) || !lease.cgroup.sent {
 		t.Fatalf("lost apply lost ownership: %v %v", lease, err)
 	}
-	if err := lease.Restore(t.Context()); !errors.Is(err, lost) || lease.complete || e.helper.removed != 0 {
+	if err := lease.Restore(t.Context()); !errors.Is(err, lost) || lease.cgroup.complete || e.helper.removed != 0 {
 		t.Fatalf("lost restore discarded ownership: %v", err)
 	}
-	if err := lease.Restore(t.Context()); err != nil || !lease.complete {
+	if err := lease.Restore(t.Context()); err != nil || !lease.cgroup.complete {
 		t.Fatalf("retry: %v", err)
 	}
 }
@@ -123,7 +123,7 @@ func TestIOLimitFencesRestartAndForeignState(t *testing.T) {
 					return iolimit.Snapshot{}, errors.New("io.max changed outside the lease")
 				}
 			}
-			if err := lease.Restore(t.Context()); err == nil || lease.complete || e.helper.removed != 0 {
+			if err := lease.Restore(t.Context()); err == nil || lease.cgroup.complete || e.helper.removed != 0 {
 				t.Fatalf("unsafe completion: %v", err)
 			}
 			if kind == "restart" && len(e.requests) != calls {
@@ -147,7 +147,7 @@ func TestIOLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	}
 	e.cancelErr = errors.New("still running")
 	calls := len(e.requests)
-	if _, err := lease.Status(t.Context()); err == nil || len(e.requests) != calls || lease.pending.Marker != "owned" {
+	if _, err := lease.Status(t.Context()); err == nil || len(e.requests) != calls || lease.cgroup.pending.Marker != "owned" {
 		t.Fatal("status raced or lost pending apply", err)
 	}
 	if err := lease.Restore(t.Context()); err == nil || len(e.requests) != calls {
@@ -166,12 +166,26 @@ func TestIOLimitRetainsHelperRemovalFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.helper.err = errors.New("removal unavailable")
-	if err := lease.Restore(t.Context()); err == nil || lease.complete || lease.sent {
+	if err := lease.Restore(t.Context()); err == nil || lease.cgroup.complete || lease.cgroup.sent {
 		t.Fatal("cleanup ownership", err)
 	}
 	calls := len(e.requests)
 	e.helper.err = nil
 	if err := lease.Restore(t.Context()); err != nil || len(e.requests) != calls {
 		t.Fatal("replayed restoration during cleanup retry", err)
+	}
+}
+
+func TestIOLimitPartialStartupOwnsOnlyTheHelper(t *testing.T) {
+	e := newIOTestEngine()
+	failed := errors.New("helper did not confirm startup")
+	backend := e.backend()
+	backend.start = func(context.Context, string) (testcontainers.Container, error) { return &e.helper, failed }
+	lease, err := applyIOLimit(t.Context(), &e.helper, "/var/lib/ceph/osd", IOLimit{WriteIOPS: 10}, backend)
+	if lease == nil || !errors.Is(err, failed) || lease.cgroup.sent {
+		t.Fatalf("partial startup lost the helper: %v %v", lease, err)
+	}
+	if err := lease.Restore(t.Context()); err != nil || len(e.requests) != 0 || e.helper.removed != 1 || !lease.cgroup.complete {
+		t.Fatalf("partial startup cleanup: %v, %d requests", err, len(e.requests))
 	}
 }

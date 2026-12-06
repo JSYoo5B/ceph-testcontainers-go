@@ -7,14 +7,12 @@ import (
 	"maps"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -52,15 +50,11 @@ type IOLimitStatus struct {
 // non-nil lease returned with an error must be restored, even if only
 // helper startup succeeded. The cluster also retains it for teardown.
 type IOLimitLease struct {
-	engine         ioLimitEngine
-	mu             sync.Mutex
-	target         testcontainers.Container
-	helper         testcontainers.Container
-	generation     cpuGeneration
-	request        iolimit.Request
-	baseline       iolimit.Snapshot
-	sent, complete bool
-	pending        *supervised.NotStoppedError
+	cgroup   cgroupHelper
+	engine   ioLimitEngine
+	target   testcontainers.Container
+	request  iolimit.Request
+	baseline iolimit.Snapshot
 }
 
 // ApplyIOLimit limits an owned running BlueStore OSD without restarting it.
@@ -103,7 +97,7 @@ func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer
 		lease, err = applyIOLimit(ctx, osd.Container, path, limit, nativeIOLimitEngine())
 		held := faulthook.Held{}
 		if lease != nil {
-			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.isComplete}
+			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
 		}
 		_, settleErr := faulthook.Settle(c, token, held)
 		return errors.Join(err, settleErr)
@@ -135,35 +129,21 @@ func inspectIOTarget(ctx context.Context, target testcontainers.Container) (moby
 	return docker.ContainerInspect(ctx, target.GetContainerID(), mobycl.ContainerInspectOptions{})
 }
 
-func ioGeneration(result mobycl.ContainerInspectResult) (cpuGeneration, error) {
-	c := result.Container
-	if c.State == nil || c.Config == nil || c.State.StartedAt == "" {
-		return cpuGeneration{}, errors.New("incomplete I/O target inspection")
-	}
-	if !c.State.Running || c.State.Paused || c.State.Restarting {
-		return cpuGeneration{}, nshelper.InvalidRequest("an I/O limit needs the same running, unpaused target")
-	}
-	return cpuGeneration{StartedAt: c.State.StartedAt, PID: c.State.Pid, RestartCount: c.RestartCount}, nil
-}
-
 func applyIOLimit(ctx context.Context, target testcontainers.Container, path string, limit IOLimit, engine ioLimitEngine) (*IOLimitLease, error) {
-	before, err := engine.inspect(ctx, target)
+	lease := &IOLimitLease{engine: engine, target: target, cgroup: cgroupHelper{name: "I/O", limit: "an I/O limit", cancel: engine.cancel,
+		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) { return engine.inspect(ctx, target) }}}
+	before, err := lease.cgroup.admit(ctx)
 	if err != nil {
 		return nil, err
 	}
-	generation, err := ioGeneration(before)
+	lease.request, err = engine.device(ctx, target, path)
 	if err != nil {
 		return nil, err
 	}
-	request, err := engine.device(ctx, target, path)
+	lease.request.PID, lease.request.Container = lease.cgroup.generation.PID, target.GetContainerID()
+	lease.cgroup.helper, err = engine.start(ctx, before.Container.Config.Image)
 	if err != nil {
-		return nil, err
-	}
-	request.PID, request.Container = generation.PID, target.GetContainerID()
-	lease := &IOLimitLease{engine: engine, target: target, generation: generation, request: request}
-	lease.helper, err = engine.start(ctx, before.Container.Config.Image)
-	if err != nil {
-		if lease.helper == nil {
+		if lease.cgroup.helper == nil {
 			return nil, err
 		}
 		return lease, err
@@ -187,46 +167,18 @@ func applyIOLimit(ctx context.Context, target testcontainers.Container, path str
 			return lease, nshelper.InvalidRequest("I/O limit %s must be below its finite baseline", key)
 		}
 	}
-	if err := lease.check(ctx); err != nil {
-		return lease, err
-	}
-	change := lease.request
-	change.Change = maps.Clone(change.Applied)
-	lease.sent = true
-	_, err = lease.run(ctx, change)
-	return lease, err
-}
-
-func (lease *IOLimitLease) check(ctx context.Context) error {
-	result, err := lease.engine.inspect(ctx, lease.target)
-	if err != nil {
+	return lease, lease.cgroup.send(ctx, func(ctx context.Context) error {
+		change := lease.request
+		change.Change = maps.Clone(change.Applied)
+		_, err := lease.run(ctx, change)
 		return err
-	}
-	generation, err := ioGeneration(result)
-	if err != nil {
-		return err
-	}
-	if generation != lease.generation {
-		return errors.New("the I/O limited target was restarted or replaced")
-	}
-	return nil
+	})
 }
 
 func (lease *IOLimitLease) run(ctx context.Context, request iolimit.Request) (iolimit.Snapshot, error) {
-	result, err := lease.engine.run(ctx, lease.helper, request)
-	var pending *supervised.NotStoppedError
-	if errors.As(err, &pending) {
-		lease.pending = pending
-	}
+	result, err := lease.engine.run(ctx, lease.cgroup.helper, request)
+	lease.cgroup.track(err)
 	return result, err
-}
-
-func (lease *IOLimitLease) isComplete(ctx context.Context) (bool, error) {
-	if err := lockMutex(ctx, &lease.mu); err != nil {
-		return false, err
-	}
-	defer lease.mu.Unlock()
-	return lease.complete, nil
 }
 
 // Restore returns the selected io.max keys to their exact baseline and
@@ -242,56 +194,16 @@ func (lease *IOLimitLease) Restore(ctx context.Context) error {
 	if lease == nil {
 		return nil
 	}
-	if err := lockMutex(ctx, &lease.mu); err != nil {
+	return lease.cgroup.release(ctx, func(ctx context.Context) error {
+		request := lease.request
+		request.Restore = true
+		request.Change = make(map[string]string)
+		for key := range request.Applied {
+			request.Change[key] = request.Baseline[key]
+		}
+		_, err := lease.run(ctx, request)
 		return err
-	}
-	defer lease.mu.Unlock()
-	if lease.complete {
-		return nil
-	}
-	if lease.pending != nil {
-		if err := lease.engine.cancel(ctx, lease.helper, "I/O controller", lease.pending.Marker); err != nil {
-			return err
-		}
-		lease.pending = nil
-	}
-	if lease.sent {
-		result, err := lease.engine.inspect(ctx, lease.target)
-		if err != nil && !errdefs.IsNotFound(err) {
-			return err
-		}
-		if err == nil {
-			state := result.Container.State
-			if state == nil {
-				return errors.New("I/O target inspection has no state")
-			}
-			if state.StartedAt != lease.generation.StartedAt || result.Container.RestartCount != lease.generation.RestartCount {
-				return errors.New("the I/O limited target was restarted")
-			}
-			if state.Running {
-				if err := lease.check(ctx); err != nil {
-					return err
-				}
-				request := lease.request
-				request.Restore = true
-				request.Change = make(map[string]string)
-				for key := range request.Applied {
-					request.Change[key] = request.Baseline[key]
-				}
-				if _, err := lease.run(ctx, request); err != nil {
-					return err
-				}
-			}
-		}
-		lease.sent = false
-	}
-	if lease.helper != nil {
-		if err := lease.helper.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil && !errdefs.IsNotFound(err) {
-			return err
-		}
-	}
-	lease.complete = true
-	return nil
+	})
 }
 
 // Status reads io.max, the device's io.stat and cgroup io.pressure from the
@@ -305,17 +217,17 @@ func (lease *IOLimitLease) Status(ctx context.Context) (IOLimitStatus, error) {
 	if lease == nil {
 		return IOLimitStatus{}, unavailable("I/O limit")
 	}
-	if err := lockMutex(ctx, &lease.mu); err != nil {
+	if err := lockMutex(ctx, &lease.cgroup.mu); err != nil {
 		return IOLimitStatus{}, err
 	}
-	defer lease.mu.Unlock()
-	if lease.complete || lease.request.Identity == nil {
+	defer lease.cgroup.mu.Unlock()
+	if lease.cgroup.complete || lease.request.Identity == nil {
 		return IOLimitStatus{}, nshelper.InvalidRequest("the I/O lease has no active observation helper")
 	}
-	if lease.pending != nil {
-		return IOLimitStatus{}, errors.New("restore the unsettled I/O operation before reading status")
+	if err := lease.cgroup.settled(); err != nil {
+		return IOLimitStatus{}, err
 	}
-	if err := lease.check(ctx); err != nil {
+	if err := lease.cgroup.check(ctx); err != nil {
 		return IOLimitStatus{}, err
 	}
 	snapshot, err := lease.run(ctx, lease.request)
