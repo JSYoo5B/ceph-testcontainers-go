@@ -1208,6 +1208,112 @@ owner label.
 - With the same fault the test fails at `still exists after its removal`,
   and without it the test passes. The fault is then removed.
 
+## Measuring mutations of selected code
+
+`make mutation` is an optional, automated measurement of whether the unit
+tests of selected Go files fail when a condition in them is negated. It runs
+the pinned Gremlins release (`internal/tools/mutationmeasure`, which keeps the
+version and the SHA-256 of each platform's release archive; the engine is not
+a module dependency) with the conditional-negation operator only. It is
+opt-in: no check, CI job, score threshold, kept baseline or periodic audit
+uses it. It does not replace the
+[manual check](#checking-that-a-test-rejects-a-wrong-result), and it needs
+neither Docker nor Ceph.
+
+```sh
+make mutation MUTATION_TARGET=internal/naming MUTATION_FILES=internal/naming/uuid.go
+make mutation MUTATION_TARGET=ceph/expect MUTATION_FILES=ceph/expect/osd.go MUTATION_TIMEOUT=15m
+```
+
+Both variables are required; there is no module-wide default. The target is
+one package directory: Gremlins runs the tests of `TARGET/...` for coverage
+and each mutated file's own package tests for its mutants, so pick a target
+whose subtree is small. Every non-test Go file of the subtree that is not in
+`MUTATION_FILES` is excluded from mutation, and the report names the tested
+packages and the files. The JSON report goes to `MUTATION_OUTPUT` (default
+`artifacts/mutation/report.json`, which Git ignores) and a short summary to
+standard error. `go run ./internal/tools/mutationmeasure -h` lists the
+other bounds; the package documentation describes each step.
+
+### Cost and bounds
+
+The run copies the tracked and untracked, not ignored, files of the checkout
+to a temporary directory, so uncommitted edits are measured, and never writes
+to the checkout; the report records the revision and the dirty paths and
+checks that the checkout did not change. A symbolic link is copied only when
+it resolves to a copied file or directory. An absolute link, a link out of
+the checkout or one to an ignored or missing file (a shared fixture outside
+the tree, for example) makes the run incomplete before any command runs,
+because a test that writes through it would change files outside the copy. In the copy it runs an uncached
+`go test -count=1 ./TARGET/...` as the baseline, a Gremlins dry run that lists
+the candidate sites, and the Gremlins run with one worker and one test CPU.
+Each mutant's timeout is the coverage run's duration times 10, and at least
+5 seconds. `MUTATION_TIMEOUT` (default 10m) bounds the whole measurement,
+including the engine download: at that limit, or on Ctrl-C, the running
+command and every process it started are killed. The temporary directory,
+with the mutants, the engine and its logs, is removed in every case. A small
+file with its package's unit tests takes seconds to a minute with a warm Go
+build cache; the cost grows with the number of sites times the package's test
+time.
+
+### Reading the result
+
+Only a `complete` verdict exits 0. It needs a passing baseline, engine runs
+that exit zero with a report that parses, has consistent counts and names
+only the selected files and the enabled operator, and the same sites in the
+dry run and the run. Gremlins v0.7.0 can exit zero from a canceled run
+without a report, so its exit status alone never completes a run.
+`unmeasured` means no candidate site, or none that a test covers: it is not
+a pass. `incomplete` (a failing baseline, a missing, partial or inconsistent
+report, an engine error, the deadline, an interruption, a changed checkout)
+says nothing about the tests.
+
+The sites keep the engine's statuses apart:
+
+| Status | Meaning |
+| --- | --- |
+| KILLED | The mutant's package tests exited with status 1. This is the engine's classification, not a verified detection: any failure counts, including a build failure or an unrelated assertion. |
+| LIVED | The package tests passed with the condition negated. A review candidate, not a defect. |
+| TIMED OUT | The tests ran past the mutant's timeout. Neither a detection nor a survivor. |
+| NOT VIABLE | The mutant did not build. |
+| NOT COVERED | No test of the target subtree reached the site, so no mutant ran. |
+| SKIPPED | A `//nomutant` directive turned the site off. |
+
+A percentage computed from these counts applies only to the generated
+conditional-negation mutants of the selected files. It is not a measure of
+test quality and is never a gate.
+
+For a LIVED site, apply the same negation by hand and follow the
+[procedure](#procedure) of the manual check: the marker shows whether the
+selected test reached it, and the tests of the packages that call the code
+may hold the assertion that the target's own tests lack, in which case the
+site is consumer-observed rather than a gap. A survivor can also be an
+equivalent mutant, or a known gap that its issue already records; say which
+when the site is reviewed. To claim that a KILLED site is detected, replay
+the mutant by hand and name the assertion that failed.
+
+Generic condition negation cannot produce many of the faults that the
+repository's tests exist for: a wrong native command or argument that a
+permissive test double accepts, a wrong order of events, ownership or
+cleanup, or behavior that only a native run shows. Those still need the
+targeted faults of the manual check and independent native evidence, and a
+clean mutation report says nothing about them.
+
+### Calibrating the pinned release
+
+When the pinned release changes, show that it still tells the tests apart
+before relying on it, and record the result in that pull request:
+
+1. Measure a small helper and a public evaluator at the same revision, for
+   example `internal/naming/uuid.go` and `ceph/expect/osd.go`, and keep the
+   per-site records with the revision.
+2. Remove the result assertions of the helper's test in the checkout and
+   measure again: the sites that were KILLED must now be LIVED.
+3. Restore the test and measure again: the per-site statuses must match the
+   first run.
+4. Replay one KILLED mutant by hand on the restored source and confirm that
+   the intended named test assertion fails; then remove the change.
+
 ## Package layout and the export inventory
 
 Each public package holds its own implementation. `rbd`, `cephfs` and `rgw`
