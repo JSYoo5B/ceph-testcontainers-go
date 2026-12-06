@@ -146,8 +146,8 @@ func (overrideHooks) DebugWindows(c *Container) any { return &c.debugLevels }
 // that a window is bound to. It is the check that the target's own Set makes
 // before it issues a command, so that both agree on the texts and on which
 // mismatch is terminal.
-func (overrideHooks) CheckDebugGeneration(owned bool, identity string, running, paused bool, err error, wantIdentity, daemon string) (changed bool, _ error) {
-	return checkDebugLevelGeneration(debugLevelGeneration{owned: owned, identity: identity, running: running, paused: paused}, err, wantIdentity, daemon)
+func (overrideHooks) CheckDebugGeneration(gen hookreg.DebugGeneration, err error, wantIdentity, daemon string) (changed bool, _ error) {
+	return checkDebugLevelGeneration(gen, err, wantIdentity, daemon)
 }
 
 // OSDMapFlags reads the flag tokens of the native OSDMap, sorted, with the

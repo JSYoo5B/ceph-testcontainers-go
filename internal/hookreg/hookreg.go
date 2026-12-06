@@ -1,7 +1,8 @@
 // Package hookreg holds the hooks that package ceph registers for the rbd,
 // cephfs and rgw packages, for the fault and override operations, for the
-// diagnostics and finalize packages and for ceph/preflight, and the hooks
-// that package rgw registers for rgw/multisite. It imports nothing, so ceph
+// diagnostics and finalize packages and for ceph/preflight, the hooks that
+// package rgw registers for rgw/multisite, and the values that cross a hook
+// in both directions. It imports nothing, so ceph
 // can register its hooks without importing internal/servicehook,
 // internal/faulthook, internal/overridehook, ceph/internal/evidencehook or
 // ceph/preflight, which import ceph and give the hooks their typed form.
@@ -43,3 +44,22 @@ var Evidence any
 // checks of Run that ceph/preflight repeats before a cluster exists, which
 // ceph/preflight types.
 var Preflight any
+
+// DebugGeneration is one observed incarnation of an OSD, MGR or MDS, as the
+// debug level target of package ceph reports it to internal/overridehook and
+// as the override package hands it back for comparison with the incarnation
+// that a window is bound to.
+type DebugGeneration struct {
+	// Owned is false when the cluster no longer owns the same daemon
+	// descriptor, or has terminated.
+	Owned bool
+	// Identity is the container ID and start time, followed for a running
+	// MDS or MGR by "/gid=<native GID>" and, for a MGR, its admin socket
+	// identity.
+	Identity string
+	// GID is the native GID that Identity names for a running MDS or MGR. It
+	// is 0 for an OSD and for an MDS or MGR that is not running or is paused.
+	GID uint64
+	// Running and Paused are the container states that Docker reports.
+	Running, Paused bool
+}

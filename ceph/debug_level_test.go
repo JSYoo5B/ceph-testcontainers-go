@@ -13,6 +13,8 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 )
 
 func TestDebugLevelDecodesConfigGet(t *testing.T) {
@@ -82,7 +84,7 @@ func TestOpenDebugTargetRefusesBeforeCommands(t *testing.T) {
 		}
 		// A replacement under the same service name is another descriptor.
 		c.members.roster.setService("mds.fs-a", &debugLevelOSD{id: "mds-container-2"})
-		if gen, err := target.generation(t.Context()); err != nil || gen.owned {
+		if gen, err := target.generation(t.Context()); err != nil || gen.Owned {
 			t.Fatalf("generation of a replaced MDS %+v %v", gen, err)
 		}
 	})
@@ -155,21 +157,21 @@ func TestDebugLevelRefusalReportsChanged(t *testing.T) {
 }
 
 func TestCheckDebugLevelGeneration(t *testing.T) {
-	good := debugLevelGeneration{owned: true, identity: "osd0@start-1", running: true}
+	good := hookreg.DebugGeneration{Owned: true, Identity: "osd0@start-1", Running: true}
 	for name, test := range map[string]struct {
-		gen     debugLevelGeneration
+		gen     hookreg.DebugGeneration
 		err     error
 		changed bool
 		want    string
 	}{
 		"same":               {good, nil, false, ""},
 		"inspect":            {good, errors.New("boom"), false, "inspect osd.0"},
-		"not owned":          {debugLevelGeneration{identity: "osd0@start-1", running: true}, nil, true, "no longer owned"},
-		"restarted":          {debugLevelGeneration{owned: true, identity: "osd0@start-2", running: true}, nil, true, "another container generation"},
-		"no identity":        {debugLevelGeneration{owned: true, running: true}, nil, true, "another container generation"},
-		"stopped":            {debugLevelGeneration{owned: true, identity: "osd0@start-1"}, nil, true, "is stopped"},
-		"paused":             {debugLevelGeneration{owned: true, identity: "osd0@start-1", running: true, paused: true}, nil, false, "is paused"},
-		"paused replacement": {debugLevelGeneration{owned: true, identity: "osd0@start-2", running: true, paused: true}, nil, true, "another container generation"},
+		"not owned":          {hookreg.DebugGeneration{Identity: "osd0@start-1", Running: true}, nil, true, "no longer owned"},
+		"restarted":          {hookreg.DebugGeneration{Owned: true, Identity: "osd0@start-2", Running: true}, nil, true, "another container generation"},
+		"no identity":        {hookreg.DebugGeneration{Owned: true, Running: true}, nil, true, "another container generation"},
+		"stopped":            {hookreg.DebugGeneration{Owned: true, Identity: "osd0@start-1"}, nil, true, "is stopped"},
+		"paused":             {hookreg.DebugGeneration{Owned: true, Identity: "osd0@start-1", Running: true, Paused: true}, nil, false, "is paused"},
+		"paused replacement": {hookreg.DebugGeneration{Owned: true, Identity: "osd0@start-2", Running: true, Paused: true}, nil, true, "another container generation"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed, err := checkDebugLevelGeneration(test.gen, test.err, "osd0@start-1", "osd.0")
@@ -182,16 +184,16 @@ func TestCheckDebugLevelGeneration(t *testing.T) {
 	// by its container only, a running one by the whole incarnation.
 	const want = "mgr0@start-1/gid=4100/asok=12@t1"
 	for name, test := range map[string]struct {
-		gen     debugLevelGeneration
+		gen     hookreg.DebugGeneration
 		changed bool
 		want    string
 	}{
-		"same":           {debugLevelGeneration{owned: true, identity: want, running: true}, false, ""},
-		"respawned":      {debugLevelGeneration{owned: true, identity: "mgr0@start-1/gid=4200/asok=12@t2", running: true}, true, "another daemon process"},
-		"rebound socket": {debugLevelGeneration{owned: true, identity: "mgr0@start-1/gid=4100/asok=12@t2", running: true}, true, "another daemon process"},
-		"paused":         {debugLevelGeneration{owned: true, identity: "mgr0@start-1", running: true, paused: true}, false, "is paused"},
-		"stopped":        {debugLevelGeneration{owned: true, identity: "mgr0@start-1"}, true, "is stopped"},
-		"new container":  {debugLevelGeneration{owned: true, identity: "mgr0@start-2/gid=4100/asok=12@t1", running: true}, true, "another container generation"},
+		"same":           {hookreg.DebugGeneration{Owned: true, Identity: want, Running: true}, false, ""},
+		"respawned":      {hookreg.DebugGeneration{Owned: true, Identity: "mgr0@start-1/gid=4200/asok=12@t2", Running: true}, true, "another daemon process"},
+		"rebound socket": {hookreg.DebugGeneration{Owned: true, Identity: "mgr0@start-1/gid=4100/asok=12@t2", Running: true}, true, "another daemon process"},
+		"paused":         {hookreg.DebugGeneration{Owned: true, Identity: "mgr0@start-1", Running: true, Paused: true}, false, "is paused"},
+		"stopped":        {hookreg.DebugGeneration{Owned: true, Identity: "mgr0@start-1"}, true, "is stopped"},
+		"new container":  {hookreg.DebugGeneration{Owned: true, Identity: "mgr0@start-2/gid=4100/asok=12@t1", Running: true}, true, "another container generation"},
 	} {
 		t.Run("process "+name, func(t *testing.T) {
 			changed, err := checkDebugLevelGeneration(test.gen, nil, want, "mgr.a")
@@ -221,11 +223,11 @@ func TestOSDDebugTargetGeneration(t *testing.T) {
 	c.fleet.osdHandles.register(0, &OSDContainer{ID: 0, Container: ctr})
 	target := &debugTarget{c: c, kind: "osd", name: "0", daemon: "osd.0", osd: c.fleet.osdHandles.get(0)}
 	gen, err := target.generation(t.Context())
-	if err != nil || gen != (debugLevelGeneration{owned: true, identity: "osd-container@start-1", running: true}) {
+	if err != nil || gen != (hookreg.DebugGeneration{Owned: true, Identity: "osd-container@start-1", Running: true}) {
 		t.Fatalf("generation %+v %v", gen, err)
 	}
 	ctr.state = container.State{Running: true, Paused: true, StartedAt: "start-1"}
-	if gen, _ := target.generation(t.Context()); !gen.paused {
+	if gen, _ := target.generation(t.Context()); !gen.Paused {
 		t.Fatalf("paused generation %+v", gen)
 	}
 	for name, edit := range map[string]func(){
@@ -240,7 +242,7 @@ func TestOSDDebugTargetGeneration(t *testing.T) {
 			original := c.fleet.osdHandles.get(0)
 			defer func() { *original, c.closed = saved, closed; c.fleet.osdHandles.register(0, original) }()
 			edit()
-			if gen, err := target.generation(t.Context()); err != nil || gen.owned {
+			if gen, err := target.generation(t.Context()); err != nil || gen.Owned {
 				t.Fatalf("generation %+v %v", gen, err)
 			}
 		})
@@ -429,7 +431,7 @@ func TestManagerDebugTargetIncarnation(t *testing.T) {
 	}
 	gen, err := target.generation(t.Context())
 	want := "mgr-container@start-1/gid=4100/asok=1234@2026-11-05_10:42:01.123456789_+0000"
-	if err != nil || gen.identity != want || gen.gid != 4100 || !gen.owned || !gen.running {
+	if err != nil || gen.Identity != want || gen.GID != 4100 || !gen.Owned || !gen.Running {
 		t.Fatalf("generation %+v %v calls %v", gen, err, control.Calls)
 	}
 	control.Output["mgr dump --format json"] = `{"active_name":"b","active_gid":4300}`
@@ -438,7 +440,7 @@ func TestManagerDebugTargetIncarnation(t *testing.T) {
 	}
 	calls := len(control.Calls)
 	mgr.state.Paused = true
-	if gen, err := target.generation(t.Context()); err != nil || gen.identity != "mgr-container@start-1" || gen.gid != 0 || !gen.paused || len(control.Calls) != calls {
+	if gen, err := target.generation(t.Context()); err != nil || gen.Identity != "mgr-container@start-1" || gen.GID != 0 || !gen.Paused || len(control.Calls) != calls {
 		t.Fatalf("paused generation %+v %v", gen, err)
 	}
 }
@@ -466,11 +468,11 @@ func TestMDSDebugTargetRunsInItsContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	gen, err := target.generation(t.Context())
-	if err != nil || gen.identity != "mds-container@start-1/gid=4321" || gen.gid != 4321 {
+	if err != nil || gen.Identity != "mds-container@start-1/gid=4321" || gen.GID != 4321 {
 		t.Fatalf("generation %+v %v", gen, err)
 	}
 	controlExecs, mdsExecs := control.execCount(), mds.execCount()
-	if settle, err := target.set(t.Context(), gen.identity, "debug_mds", "10"); settle != nil || err != nil || registered(c) != 0 {
+	if settle, err := target.set(t.Context(), gen.Identity, "debug_mds", "10"); settle != nil || err != nil || registered(c) != 0 {
 		t.Fatalf("set: %v", err)
 	}
 	if control.execCount() != controlExecs || mds.execCount() == mdsExecs {
@@ -484,7 +486,7 @@ func TestMDSDebugTargetRunsInItsContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var refusal *debugLevelRefusal
-	if _, err := target.set(t.Context(), gen.identity, "debug_mds", "1/5"); !errors.As(err, &refusal) || !refusal.changed || strings.Contains(cephCalls(t, log), "1/5") {
+	if _, err := target.set(t.Context(), gen.Identity, "debug_mds", "1/5"); !errors.As(err, &refusal) || !refusal.changed || strings.Contains(cephCalls(t, log), "1/5") {
 		t.Fatalf("set into a respawned MDS: %v", err)
 	}
 }

@@ -74,7 +74,7 @@ type hooks interface {
 	BlocklistRemove(ctx context.Context, c *ceph.Container, address string) error
 	OpenDebugTarget(ctx context.Context, c *ceph.Container, daemon string) (any, error)
 	DebugWindows(c *ceph.Container) any
-	CheckDebugGeneration(owned bool, identity string, running, paused bool, err error, wantIdentity, daemon string) (changed bool, _ error)
+	CheckDebugGeneration(gen hookreg.DebugGeneration, err error, wantIdentity, daemon string) (changed bool, _ error)
 	OSDMapFlags(ctx context.Context, c *ceph.Container) ([]string, error)
 	SetOSDFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool) error
 	ValidMGRModuleName(name string) bool
@@ -211,13 +211,9 @@ func BlocklistRemove(ctx context.Context, c *ceph.Container, address string) err
 // Changed() bool method: Changed reports a terminal mismatch of the
 // incarnation.
 type DebugTarget interface {
-	// Generation reports the daemon's current incarnation: owned is false
-	// when the cluster no longer owns the same descriptor or has terminated,
-	// and identity is the container ID and start time, followed for a
-	// running MDS or MGR by "/gid=<native GID>" and, for a MGR, its admin
-	// socket identity. gid is that native GID, or 0 for an OSD and for an
-	// MDS or MGR that is not running or is paused.
-	Generation(ctx context.Context) (owned bool, identity string, gid uint64, running, paused bool, err error)
+	// Generation reports the daemon's current incarnation. An error means
+	// that the incarnation could not be observed, which is no change of it.
+	Generation(ctx context.Context) (hookreg.DebugGeneration, error)
 	// Get reads the daemon's effective level of option name.
 	Get(ctx context.Context, name string) (string, error)
 	// Set issues the set only while the daemon runs generation identity. A
@@ -266,8 +262,8 @@ func DebugWindowRegistry(c *ceph.Container) DebugWindows {
 // that a window is bound to, as the target's own Set does before it issues a
 // command. changed is a terminal mismatch, and a non-nil error with changed
 // false is a check that could not be completed or a paused daemon.
-func CheckDebugGeneration(owned bool, identity string, running, paused bool, err error, wantIdentity, daemon string) (changed bool, _ error) {
-	return get().CheckDebugGeneration(owned, identity, running, paused, err, wantIdentity, daemon)
+func CheckDebugGeneration(gen hookreg.DebugGeneration, err error, wantIdentity, daemon string) (changed bool, _ error) {
+	return get().CheckDebugGeneration(gen, err, wantIdentity, daemon)
 }
 
 // OSDMapFlags reads the flag tokens of the native OSDMap, sorted. A dump that
