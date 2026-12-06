@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -150,14 +151,22 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		if _, err := tool.Run(ctx, ceph.NativeCommand{Argv: []string{"true"}, Timeout: time.Second, MaxStdout: 4096, MaxStderr: 4096}); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Fatalf("stale tool accepted: %v", err)
 		}
-		after, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		afterMap, _ := json.Marshal(after.MonMap)
-		if string(afterMap) != string(beforeMap) || len(after.QuorumNames) != 3 || !slices.Contains(after.QuorumNames, mon.DaemonName) {
-			t.Fatalf("MON identity or quorum changed: %+v", after)
-		}
+		// Reopen returns once the reopened MON is in the quorum. Its return
+		// starts another election, which another member can join a few
+		// seconds later, so the full quorum is waited for, not read once.
+		topologyWaitLast(t, ctx, func(ctx context.Context) (bool, error) {
+			after, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
+			if err != nil {
+				return false, err
+			}
+			if afterMap, _ := json.Marshal(after.MonMap); string(afterMap) != string(beforeMap) {
+				t.Fatalf("MON identity changed: %+v", after)
+			}
+			if len(after.QuorumNames) != 3 || !slices.Contains(after.QuorumNames, mon.DaemonName) {
+				return false, fmt.Errorf("quorum after reopening mon.%s: %+v", mon.DaemonName, after)
+			}
+			return true, nil
+		})
 		if got := strings.TrimSpace(string(native("ceph", "config-key", "get", key).Stdout)); got != value {
 			t.Fatalf("recovered config-key %q", got)
 		}
