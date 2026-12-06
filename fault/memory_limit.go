@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
-	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -63,16 +61,12 @@ type MemoryLimitStatus struct {
 // non-nil lease returned with an error must be restored, even if only
 // helper startup succeeded. The cluster also retains it for teardown.
 type MemoryLimitLease struct {
-	engine         memoryLimitEngine
-	mu             sync.Mutex
-	id             string
-	last           *MemoryLimitReading
-	helper         testcontainers.Container
-	generation     cpuGeneration
-	request        memorylimit.Request
-	baseline       memorylimit.Snapshot
-	sent, complete bool
-	pending        *supervised.NotStoppedError
+	cgroup   cgroupHelper
+	engine   memoryLimitEngine
+	id       string
+	last     *MemoryLimitReading
+	request  memorylimit.Request
+	baseline memorylimit.Snapshot
 }
 
 // ApplyMemoryLimit lowers memory.high and/or memory.max on a running owned
@@ -125,7 +119,7 @@ func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testc
 		lease, err = applyMemoryLimit(ctx, ctr, limit, engine)
 		held := faulthook.Held{}
 		if lease != nil {
-			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.isComplete}
+			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
 		}
 		_, settleErr := faulthook.Settle(c, token, held)
 		return errors.Join(err, settleErr)
@@ -156,32 +150,19 @@ func inspectMemoryTarget(ctx context.Context, id string) (mobycl.ContainerInspec
 	return docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 }
 
-func memoryGeneration(result mobycl.ContainerInspectResult) (cpuGeneration, error) {
-	c := result.Container
-	if c.State == nil || c.Config == nil || c.State.StartedAt == "" {
-		return cpuGeneration{}, errors.New("incomplete memory target inspection")
-	}
-	if !c.State.Running || c.State.Paused || c.State.Restarting {
-		return cpuGeneration{}, nshelper.InvalidRequest("a memory limit needs the same running, unpaused target")
-	}
-	return cpuGeneration{StartedAt: c.State.StartedAt, PID: c.State.Pid, RestartCount: c.RestartCount}, nil
-}
-
 func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limit MemoryLimit, engine memoryLimitEngine) (*MemoryLimitLease, error) {
+	// The lease fences the ID admitted here, never the handle's current one.
 	id := target.GetContainerID()
-	before, err := engine.inspect(ctx, id)
+	lease := &MemoryLimitLease{engine: engine, id: id, cgroup: cgroupHelper{name: "memory", limit: "a memory limit", cancel: engine.cancel,
+		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) { return engine.inspect(ctx, id) }}}
+	before, err := lease.cgroup.admit(ctx)
 	if err != nil {
 		return nil, err
 	}
-	generation, err := memoryGeneration(before)
+	lease.request = memorylimit.Request{PID: lease.cgroup.generation.PID, Container: id}
+	lease.cgroup.helper, err = engine.start(ctx, before.Container.Config.Image)
 	if err != nil {
-		return nil, err
-	}
-	request := memorylimit.Request{PID: generation.PID, Container: id}
-	lease := &MemoryLimitLease{engine: engine, id: id, generation: generation, request: request}
-	lease.helper, err = engine.start(ctx, before.Container.Config.Image)
-	if err != nil {
-		if lease.helper == nil {
+		if lease.cgroup.helper == nil {
 			return nil, err
 		}
 		return lease, err
@@ -209,49 +190,21 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 			return lease, nshelper.InvalidRequest("memory limit %s must be below its finite baseline", key)
 		}
 	}
-	if err := lease.check(ctx); err != nil {
-		return lease, err
-	}
-	change := lease.request
-	change.Change = maps.Clone(change.Applied)
-	lease.sent = true
-	_, err = lease.run(ctx, change)
-	return lease, err
-}
-
-func (lease *MemoryLimitLease) check(ctx context.Context) error {
-	result, err := lease.engine.inspect(ctx, lease.id)
-	if err != nil {
+	return lease, lease.cgroup.send(ctx, func(ctx context.Context) error {
+		change := lease.request
+		change.Change = maps.Clone(change.Applied)
+		_, err := lease.run(ctx, change)
 		return err
-	}
-	generation, err := memoryGeneration(result)
-	if err != nil {
-		return err
-	}
-	if generation != lease.generation {
-		return errors.New("the memory limited target was restarted or replaced")
-	}
-	return nil
+	})
 }
 
 func (lease *MemoryLimitLease) run(ctx context.Context, request memorylimit.Request) (memorylimit.Snapshot, error) {
-	result, err := lease.engine.run(ctx, lease.helper, request)
+	result, err := lease.engine.run(ctx, lease.cgroup.helper, request)
 	if err == nil {
 		lease.last = memoryReading(result)
 	}
-	var pending *supervised.NotStoppedError
-	if errors.As(err, &pending) {
-		lease.pending = pending
-	}
+	lease.cgroup.track(err)
 	return result, err
-}
-
-func (lease *MemoryLimitLease) isComplete(ctx context.Context) (bool, error) {
-	if err := lockMutex(ctx, &lease.mu); err != nil {
-		return false, err
-	}
-	defer lease.mu.Unlock()
-	return lease.complete, nil
 }
 
 // Restore puts selected memory controls back to their exact finite or
@@ -266,56 +219,16 @@ func (lease *MemoryLimitLease) Restore(ctx context.Context) error {
 	if lease == nil {
 		return nil
 	}
-	if err := lockMutex(ctx, &lease.mu); err != nil {
+	return lease.cgroup.release(ctx, func(ctx context.Context) error {
+		request := lease.request
+		request.Restore = true
+		request.Change = make(map[string]string)
+		for key := range request.Applied {
+			request.Change[key] = request.Baseline[key]
+		}
+		_, err := lease.run(ctx, request)
 		return err
-	}
-	defer lease.mu.Unlock()
-	if lease.complete {
-		return nil
-	}
-	if lease.pending != nil {
-		if err := lease.engine.cancel(ctx, lease.helper, "memory controller", lease.pending.Marker); err != nil {
-			return err
-		}
-		lease.pending = nil
-	}
-	if lease.sent {
-		result, err := lease.engine.inspect(ctx, lease.id)
-		if err != nil && !errdefs.IsNotFound(err) {
-			return err
-		}
-		if err == nil {
-			state := result.Container.State
-			if state == nil {
-				return errors.New("memory target inspection has no state")
-			}
-			if state.Restarting || state.StartedAt != lease.generation.StartedAt || result.Container.RestartCount != lease.generation.RestartCount {
-				return errors.New("the memory limited target was restarted")
-			}
-			if state.Running {
-				if err := lease.check(ctx); err != nil {
-					return err
-				}
-				request := lease.request
-				request.Restore = true
-				request.Change = make(map[string]string)
-				for key := range request.Applied {
-					request.Change[key] = request.Baseline[key]
-				}
-				if _, err := lease.run(ctx, request); err != nil {
-					return err
-				}
-			}
-		}
-		lease.sent = false
-	}
-	if lease.helper != nil {
-		if err := lease.helper.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil && !errdefs.IsNotFound(err) {
-			return err
-		}
-	}
-	lease.complete = true
-	return nil
+	})
 }
 
 // Status reads native memory counters from the admitted running generation,
@@ -328,33 +241,33 @@ func (lease *MemoryLimitLease) Status(ctx context.Context) (MemoryLimitStatus, e
 	if lease == nil {
 		return MemoryLimitStatus{}, unavailable("memory limit")
 	}
-	if err := lockMutex(ctx, &lease.mu); err != nil {
+	if err := lockMutex(ctx, &lease.cgroup.mu); err != nil {
 		return MemoryLimitStatus{}, err
 	}
-	defer lease.mu.Unlock()
-	result, err := lease.engine.inspect(ctx, lease.id)
+	defer lease.cgroup.mu.Unlock()
+	result, err := lease.cgroup.inspect(ctx)
 	if err != nil {
 		return MemoryLimitStatus{}, err
 	}
-	state := result.Container.State
-	if state == nil || state.Restarting || state.StartedAt != lease.generation.StartedAt || result.Container.RestartCount != lease.generation.RestartCount {
-		return MemoryLimitStatus{}, errors.New("the memory target generation changed")
+	if err := lease.cgroup.sameRun(result); err != nil {
+		return MemoryLimitStatus{}, err
 	}
+	state := result.Container.State
 	status := MemoryLimitStatus{Running: state.Running, OOMKilled: state.OOMKilled, ExitCode: state.ExitCode, LastKernel: cloneMemoryReading(lease.last)}
-	if !state.Running || lease.complete {
+	if !state.Running || lease.cgroup.complete {
 		return status, nil
 	}
-	if lease.pending != nil {
-		return status, errors.New("restore the unsettled memory operation before reading status")
+	if err := lease.cgroup.settled(); err != nil {
+		return status, err
 	}
-	if err := lease.check(ctx); err != nil {
+	if err := lease.cgroup.check(ctx); err != nil {
 		return status, err
 	}
 	snapshot, err := lease.run(ctx, lease.request)
 	if err != nil {
 		return status, err
 	}
-	if err := lease.check(ctx); err != nil {
+	if err := lease.cgroup.check(ctx); err != nil {
 		return status, err
 	}
 	status.Kernel = memoryReading(snapshot)
