@@ -40,7 +40,10 @@ import (
 //     NotInActing OSD IDs it must not contain. NotInActing can list
 //     2147483647 to forbid a missing EC shard slot.
 //   - ActingPrimary, when non-empty, lists the reported acting primaries
-//     that are acceptable; -1 is the native value for no primary.
+//     that are acceptable; -1 is the native value for no primary. Any other
+//     reported primary is a member of the reported acting vector, also while
+//     an OSDMap primary_temp entry names an OSD outside it, so each listed
+//     OSD must be one that Acting and NotInActing leave possible.
 //
 // A match proves only what this one observation reported: the PG reports
 // arrive from the MGR asynchronously, are not an atomic placement snapshot
@@ -204,11 +207,13 @@ func (e PGEvaluation) String() string {
 // test composes it with its own polling or assertion helpers. A mismatch is
 // a result; an error means no verdict. An expectation that selects no PG
 // (neither Count nor Select), a negative count, size, pool ID or OSD ID, an
-// invalid FSID, PGID or state token, a repeated entry, a selected PG of
-// another pinned pool, and a contradiction (more selected PGs than Count, a
-// token both required and forbidden or disagreeing with State, an OSD both
-// wanted and forbidden or disagreeing with Up or Acting, an ActingSize other
-// than the length of Acting) are ceph.ErrInvalidRequest. An observation whose
+// invalid FSID, PGID or state token, a repeated entry (a token repeated in
+// State included), a selected PG of another pinned pool, and a contradiction
+// (more selected PGs than Count, a token both required and forbidden or
+// disagreeing with State, an OSD both wanted and forbidden or disagreeing
+// with Up or Acting, an acting primary other than -1 outside Acting or in
+// NotInActing, an ActingSize other than the length of Acting) are
+// ceph.ErrInvalidRequest. A state token that Ceph may add later is no error. An observation whose
 // two pool reads disagree on name or ID, a PG of another pool or with an
 // invalid or repeated PGID, an empty state, a negative OSD in a vector, a
 // primary below -1, or an invalid FSID when the expectation pins one is a
@@ -346,8 +351,8 @@ func (e PGs) validate() error {
 	var stateTokens []string
 	if e.State != "" {
 		stateTokens = strings.Split(e.State, "+")
-		if slices.Contains(stateTokens, "") {
-			return invalid("wants invalid state %q", e.State)
+		if _, err := pgTokens("exact", stateTokens); err != nil {
+			return invalid("wants state %q: %v", e.State, err)
 		}
 	}
 	if _, err := pgTokens("required", e.Require); err != nil {
@@ -410,6 +415,18 @@ func (e PGs) validate() error {
 	}
 	if _, err := pgOSDs("primary", e.ActingPrimary, -1); err != nil {
 		return invalid("%v", err)
+	}
+	// A reported acting primary other than -1 is a member of the reported
+	// acting vector, so a listed primary that Acting or NotInActing keeps out
+	// of it can never be observed.
+	for _, osd := range e.ActingPrimary {
+		switch {
+		case osd == -1:
+		case e.Acting != nil && !slices.Contains(e.Acting, osd):
+			return invalid("wants primary osd.%d outside acting %s", osd, osdsText(e.Acting))
+		case slices.Contains(e.NotInActing, osd):
+			return invalid("wants primary osd.%d that it forbids in acting", osd)
+		}
 	}
 	return nil
 }
