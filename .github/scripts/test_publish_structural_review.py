@@ -52,7 +52,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(text, "Safe report")
 
     def test_mismatched_identity_and_missing_evidence_are_refused(self):
-        for change in ({"base": "invalid"}, {"target_base": "invalid"}, {"target_base": HEAD.upper()}, {"target_base": HEAD},
+        for change in ({"base": "invalid"}, {"target_base": "invalid"}, {"target_base": HEAD.upper()},
                        {"target_base": HEAD, "run_id": 11}, {"head": BASE}, {"run_id": 11}, {"run_id": "10"},
                        {"attempt": 1}, {"attempt": True}, {"schema": "other"},
                        {"status": "pass"}, {"files": {}}, {"status": "complete"}):
@@ -111,6 +111,25 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(str(caught.exception).startswith("complete report lacks raw evidence: missing [base-lint.json, "))
         with self.assertRaises(reporter.Refusal):
             reporter.evidence(raw, RUN, LINKED)
+
+    def test_unchanged_head_with_a_changed_target_base_is_a_distinct_outcome(self):
+        moved = copy.deepcopy(LINKED)
+        moved["base"]["sha"] = "c"*40
+        # Same branch and head: the PR is current, and the verified evidence
+        # measured another target than the association names.
+        self.assertTrue(reporter.current(PULL, moved, REPO))
+        for status in ("complete", "unavailable"):
+            with self.subTest(status=status), self.assertRaises(reporter.TargetMoved) as caught:
+                reporter.evidence(archive(status=status), RUN, moved)
+            self.assertEqual(str(caught.exception), "receipt target_base %s, associated PR base %s" % (BASE, "c"*40))
+        # The archive is still fully verified first: a bad manifest, digest or
+        # a second identity difference stays a refusal.
+        for change in ({"files": {}}, {"files": {"summary.md": "0"*64}}, {"head": BASE}, {"run_id": 11},
+                       {"attempt": 1}, {"schema": "other"}, {"status": "pass"}, {"base": "invalid"}):
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal):
+                reporter.evidence(archive(change), RUN, moved)
+        with self.assertRaises(reporter.Refusal):
+            reporter.evidence(archive(status="complete", extra={"lint-delta.json": b"tampered"}), RUN, moved)
 
     def test_paths_links_and_duplicate_zip_members_cannot_reach_extraction(self):
         for name in ("../summary.md", "/summary.md", "a/b", "receipt.json/"):
@@ -255,6 +274,52 @@ class PublishTests(unittest.TestCase):
             return api(path, method, body, binary)
         with mock.patch.object(reporter, "api", side_effect=moving):
             self.assertIn("nothing withdrawn", reporter.publish(REPO, 10, 2))
+        self.assertTrue(all(c[1] == "GET" for c in calls))
+
+    def test_moved_target_base_publishes_nothing_and_withdraws_only_an_older_report(self):
+        moved = "c"*40
+        linked = copy.deepcopy(LINKED)
+        linked["base"]["sha"] = moved
+        def stamped(run, attempt):
+            return {"id": 30, "user": {"login": "github-actions[bot]"},
+                    "body": reporter.MARKER + "\n<!-- structural-review-run:%d:%d -->\nold" % (run, attempt)}
+        for comments, want, deleted in (([], "nothing published", False), ([stamped(9, 1)], "withdrawn", True),
+                                        ([stamped(11, 1)], "newer report is kept", False)):
+            for status in ("complete", "unavailable"):
+                with self.subTest(comments=comments, status=status):
+                    api, calls, reads = self.api_fixture(comments, raw=archive(status=status))
+                    reads["/actions/runs/10"] = {**RUN, "pull_requests": [linked]}
+                    with mock.patch.object(reporter, "api", side_effect=api):
+                        result = reporter.publish(REPO, 10, 2)
+                    self.assertEqual(result.split("; ")[0],
+                                     "target base moved (receipt target_base %s, associated PR base %s)" % (BASE, moved))
+                    self.assertIn(want, result)
+                    writes = [c[:2] for c in calls if c[1] != "GET"]
+                    self.assertEqual(writes, [("/issues/comments/30", "DELETE")] if deleted else [])
+                    # The old report is never compared against the new base.
+                    self.assertNotIn("/compare/"+moved+"..."+HEAD, [c[0] for c in calls])
+                    if deleted:
+                        # The write boundary re-read the PR and the source run.
+                        self.assertEqual([c[0] for c in calls].count("/actions/runs/10"), 2)
+        # A head that moved before the write still withdraws nothing.
+        api, calls, reads = self.api_fixture([stamped(9, 1)])
+        reads["/actions/runs/10"] = {**RUN, "pull_requests": [linked]}
+        pulls = 0
+        def moving(path, *args, **kwargs):
+            nonlocal pulls
+            if path.endswith("/pulls/7"):
+                pulls += 1
+                if pulls == 2:
+                    return {**PULL, "head": {"sha": BASE, "repo": {"id": 2}}}
+            return api(path, *args, **kwargs)
+        with mock.patch.object(reporter, "api", side_effect=moving):
+            self.assertIn("nothing withdrawn", reporter.publish(REPO, 10, 2))
+        self.assertTrue(all(c[1] == "GET" for c in calls))
+        # A dry run only previews the withdrawal.
+        api, calls, reads = self.api_fixture([stamped(9, 1)])
+        reads["/actions/runs/10"] = {**RUN, "pull_requests": [linked]}
+        with mock.patch.object(reporter, "api", side_effect=api):
+            self.assertIn("would withdraw the report of run 9 attempt 1", reporter.publish(REPO, 10, 2, dry_run=True))
         self.assertTrue(all(c[1] == "GET" for c in calls))
 
     def test_initial_post_and_update_do_not_append_duplicate_comments(self):

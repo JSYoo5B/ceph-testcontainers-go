@@ -34,6 +34,18 @@ class Refusal(ValueError):
     """Untrusted or stale evidence; no write is permitted."""
 
 
+class TargetMoved(Exception):
+    """Verified evidence of the associated head measured against another target.
+
+    Raised only when every other receipt identity, the manifest and the digests
+    are valid. The report is never relabeled as a measurement of the
+    association's base, so nothing is published for this attempt.
+    """
+
+    def __init__(self, recorded, associated):
+        super().__init__("receipt target_base %s, associated PR base %s" % (recorded, associated))
+
+
 SAFE_VALUE = re.compile(r"[A-Za-z0-9._/-]{1,64}")
 
 
@@ -131,7 +143,13 @@ def evidence(raw, run, linked):
         if not isinstance(receipt, dict):
             raise Refusal("evidence identity mismatch: receipt is %s, expected an object" % shown(receipt))
         mismatches = identity_mismatches(receipt, run, linked)
-        if mismatches:
+        # A target base that differs while every other identity matches is a
+        # different measurement, decided only after the whole archive verifies.
+        # A malformed target base, or one combined with any other mismatch, is
+        # refused like every other identity mismatch.
+        moved = (len(mismatches) == 1 and mismatches[0][0] == "target_base"
+                 and re.fullmatch(r"[0-9a-f]{40}", str(receipt["target_base"])) is not None)
+        if mismatches and not moved:
             raise Refusal("evidence identity mismatch: " + "; ".join(
                 "%s receipt=%s expected=%s" % (field, shown(got), want) for field, got, want in mismatches))
         declared = receipt.get("files")
@@ -148,6 +166,8 @@ def evidence(raw, run, linked):
                 raise Refusal("evidence digest mismatch: " + name)
         if receipt["status"] == "complete" and set(names) != FILES:
             raise Refusal("complete report lacks raw evidence: missing [%s]" % ", ".join(sorted(FILES-set(names))))
+        if moved:
+            raise TargetMoved(receipt["target_base"], linked["base"]["sha"])
         text = archive.read("summary.md").decode("utf-8")
         details = archive.read("details.md").decode("utf-8") if "details.md" in names else ""
         return receipt, text, details
@@ -221,23 +241,23 @@ def write_boundary(root, number, run, linked, repository, outcome):
     return None
 
 
-def withdraw(root, number, run, linked, repository, dry_run):
-    """Remove the bot's report of an earlier run when this run measured nothing."""
+def withdraw(root, number, run, linked, repository, dry_run, reason="no structural artifact for this attempt"):
+    """Remove the bot's report of an earlier run when this run publishes nothing."""
     existing = bot_report(root, number)
     if existing is None:
-        return "no structural artifact for this attempt; nothing published"
+        return reason + "; nothing published"
     stamp = STAMP.search(existing["body"])
     if stamp is None:
         raise Refusal("existing report lacks a run identity")
     if tuple(map(int, stamp.groups())) >= (run["id"], run["run_attempt"]):
-        return "no structural artifact for this attempt; a newer report is kept"
+        return reason + "; a newer report is kept"
     stale = write_boundary(root, number, run, linked, repository, "nothing withdrawn")
     if stale:
         return stale
     if dry_run:
-        return "would withdraw the report of run %s attempt %s" % stamp.groups()
+        return reason + "; would withdraw the report of run %s attempt %s" % stamp.groups()
     api(root+"/issues/comments/%d" % existing["id"], "DELETE", binary=True)
-    return "no structural artifact for this head; the earlier head's report was withdrawn"
+    return reason + "; the earlier run's report was withdrawn"
 
 
 def publish(repository, run_id, attempt, dry_run=False):
@@ -267,7 +287,16 @@ def publish(repository, run_id, attempt, dry_run=False):
     raw = api(root+"/actions/artifacts/%d/zip" % artifact["id"], binary=True)
     if artifact.get("digest") != "sha256:"+hashlib.sha256(raw).hexdigest():
         raise Refusal("downloaded archive digest mismatch")
-    receipt, text, details = evidence(raw, run, linked)
+    try:
+        receipt, text, details = evidence(raw, run, linked)
+    except TargetMoved as moved:
+        # Same run, attempt, PR head and target branch, but GitHub's association
+        # names another target commit than the one the evidence measured, for
+        # example after a retarget or a target push between the event and this
+        # read. Neither report can be bound to the other base, so nothing is
+        # published and an earlier run's report is withdrawn as for an
+        # unmeasured head. A rerun of the evidence workflow measures afresh.
+        return withdraw(root, number, run, linked, repository, dry_run, "target base moved (%s)" % moved)
     comparison = api(root+"/compare/"+linked["base"]["sha"]+"..."+linked["head"]["sha"])
     if comparison["merge_base_commit"]["sha"] != receipt["base"]:
         raise Refusal("report baseline is not the PR merge base")
