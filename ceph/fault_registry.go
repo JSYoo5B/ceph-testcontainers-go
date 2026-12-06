@@ -331,9 +331,11 @@ var instanceFaultNames = map[faultKind]string{
 	faultMemoryLimit: "memory limit",
 }
 
-// refuseInstanceFaults refuses an OSD container that a held network or
-// pause fault still targets: its undo needs the container OSDContainer.Detach removes.
-// The caller holds c.mu.
+// refuseInstanceFaults refuses an OSD container that an open fault of a kind in
+// instanceFaultNames (network profile, network interruption, container pause,
+// or CPU, I/O or memory limit) still targets: its undo needs the container
+// OSDContainer.Detach removes, so the caller restores it first. A completed
+// lease does not count. The caller holds c.mu.
 func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, containerID string) error {
 	name, found, err := r.openInstanceFault(ctx, containerID)
 	if err != nil {

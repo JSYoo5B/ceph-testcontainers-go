@@ -120,8 +120,10 @@ type Container struct {
 
 // OSDContainer is one storage daemon backed by a sparse BlueStore file by
 // default, or by process memory with OSDStorage.WithObjectStore(OSDMemStore).
-// The file is container-local unless OSDStorage.WithInMemory or
-// OSDStorage.WithVolume is selected.
+// The file is container-local by default. OSDStorage.WithInMemory and
+// OSDStorage.WithVolume place every OSD's file in one volume that the cluster
+// shares, and OSDStorage.WithFilesystemLimit gives each OSD its own bounded
+// filesystem.
 // Stop/Start can be used for failure injection; OSDContainer.Remove drains and purges it.
 type OSDContainer struct {
 	testcontainers.Container

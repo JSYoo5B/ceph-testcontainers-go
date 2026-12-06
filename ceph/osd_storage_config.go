@@ -15,7 +15,10 @@ const (
 )
 
 // OSDStorage is the OSD storage group of the Ceph configuration: where and how
-// every OSD of the cluster keeps its data, including OSDs added later. It is a
+// every OSD of the cluster keeps its data, including OSDs added later. The
+// setting is cluster-wide, but a backend can create one store per OSD:
+// WithFilesystemLimit gives each OSD its own filesystem, while WithInMemory and
+// WithVolume share one volume among all OSDs. It is a
 // plain value with chainable, value-returning methods, not a customizer; pass it
 // to Run through its one grouped option function, WithOSDStorage. The zero value
 // changes nothing, and each field records whether it was set, so an explicit
@@ -27,8 +30,9 @@ const (
 // Within one value a later call of the same method replaces the earlier one.
 // Run refuses a field that two WithOSDStorage options both set, even when they
 // agree, so argument order never decides a conflict. Incompatible combinations
-// (MemStore with in-memory or volume storage, in-memory with volume storage) are
-// refused before any resource is created. The composition rules are in
+// (MemStore with in-memory, volume or bounded filesystem storage, and any two
+// of in-memory, volume and bounded filesystem storage) are refused before any
+// resource is created. The composition rules are in
 // docs/contributing/configuration-composition.md.
 type OSDStorage struct {
 	set         osdStorageField
@@ -58,7 +62,8 @@ func (o OSDStorage) WithBlockSize(size int64) OSDStorage {
 // WithObjectStore selects the object store of every OSD in the cluster,
 // including OSDs added later. WithBlockSize sets the capacity of a MemStore OSD.
 // MemStore cannot be combined with WithInMemory or WithVolume, which place
-// BlueStore files in shared volumes. fault.InjectObjectDataError needs
+// BlueStore files in one shared volume, or with WithFilesystemLimit, which
+// places each in its own filesystem. fault.InjectObjectDataError needs
 // BlueStore. An unknown store, including the empty one, is refused. MemStore
 // keeps data in the OSD process's memory and saves it to the data directory
 // when the store is unmounted, so the fixture disables Ceph's fast OSD shutdown
@@ -81,7 +86,8 @@ func (o OSDStorage) WithObjectStore(store OSDObjectStore) OSDStorage {
 // discards the volume. Helper loss or Docker host/VM restart can lose data.
 // Requires a Linux Docker engine with local tmpfs volume support, including
 // compatible Docker Desktop engines. No host mount, privileged container or
-// additional image is required. The default remains container-local sparse
+// additional image is required. It cannot be combined with MemStore, WithVolume
+// or WithFilesystemLimit. The default remains container-local sparse
 // files. ClusterConfig.WithNoInitialOSDs defers allocation until AddOSD. A non-positive
 // maxBytes is refused. The volume shares the Docker daemon's memory (the Linux
 // VM's on Docker Desktop, the remote host's on a remote engine) with every
@@ -114,7 +120,7 @@ func (o OSDStorage) WithInMemory(maxBytes int64) OSDStorage {
 // Terminate. Changed volume metadata is refused before directory operations or
 // deletion, so never modify or attach the volume externally. Use the scoped
 // DetachedOSD offline-tool and checkpoint operations for offline access. It cannot be
-// combined with MemStore or WithInMemory. No caller-owned volumes, host mounts
+// combined with MemStore, WithInMemory or WithFilesystemLimit. No caller-owned volumes, host mounts
 // or devices are adopted. This is the only backend on which
 // OSDContainer.Detach retains a store and DetachedOSD.Reopen restarts it in a
 // new container; it gives no host-reboot durability, and Terminate also
