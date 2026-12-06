@@ -143,8 +143,12 @@ if err != nil || result.ExitCode != 0 {
 - The target is the control container, a MON, MGR, OSD, RGW or MDS container
   of this cluster, or a container of yours on the cluster's network (the host
   network for a host-network cluster). Other containers are refused. The
-  target must be running, not paused, and have `python3`; the cephfs role
-  image does not promise it.
+  target must be running, not paused, and have `python3`, which runs the
+  supervisor. Each call checks this on its target whatever the image: a
+  stopped or paused target is `ceph.ErrInvalidRequest`, and one without
+  `python3` is `ceph.ErrImageCapability`. The project's essential, client,
+  cephfs, rbd-aux and rgw role images include `python3`; a custom image, or
+  a role name alone, is not taken as proof of it.
 - Output limits apply inside the container, before Docker buffers anything.
   A truncated object, map or JSON document is not evidence for an oracle:
   check `result.Complete()` or `ErrNativeCommandIncomplete`.
@@ -508,9 +512,14 @@ sessions, err := cluster.Ceph(ctx, "tell", "mds."+fs.FilesystemName+":0",
 	"session", "ls", "--format", "json")
 ```
 
-`ceph --admin-daemon <socket>` inside a daemon's own container needs the
-`ceph` CLI there. OSD, MDS and RGW role images are not required to have it
-(see [Role images](releases-and-images.md#role-images)).
+`ceph --admin-daemon <socket>` runs the `ceph` CLI in the container you exec
+it in, which must also see the daemon's socket. In a daemon's own container
+that is the daemon's image. The project's role images include the CLI:
+essential for MON, MGR and OSD, cephfs for MDS and `cephfs-mirror`, rbd-aux
+for `rbd-mirror`, and rgw for gateways (see
+[Role images](releases-and-images.md#role-images)). A custom daemon image may
+lack it. `AdminSocket` does not depend on the daemon's image, because it runs
+the CLI in the control container.
 
 | Daemon | Socket inside its container | Handle |
 | --- | --- | --- |
