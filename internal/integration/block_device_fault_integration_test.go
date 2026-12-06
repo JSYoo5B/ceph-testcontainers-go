@@ -354,7 +354,7 @@ func TestBlockDeviceFault(t *testing.T) {
 
 	// Delay window, when the kernel has the delay target. Loading a table
 	// whose target is not registered makes the kernel load its module on
-	// demand, a change to the host; as in the block-fault probe, that is
+	// demand, a change to the host; that is
 	// allowed only on a GitHub-hosted runner, whose machine is discarded
 	// after the job. The measurement ends before the restore swaps the table:
 	// suspending a delay mapping flushes its queue early.

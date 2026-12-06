@@ -47,6 +47,10 @@ const (
 	// CPULimit holds a CPU bandwidth limit per container ID; Terminate
 	// restores it under the mutex after pauses are resumed.
 	CPULimit Kind = "CPULimit"
+	// IOLimit restores a container/device limit before daemon shutdown.
+	IOLimit Kind = "IOLimit"
+	// MemoryLimit restores runtime memory controls before daemon shutdown.
+	MemoryLimit Kind = "MemoryLimit"
 	// ClockOffset holds a wall-clock offset per daemon container ID;
 	// Terminate restores it under the mutex after pauses are resumed and
 	// before CPU limits are restored and daemons stop.
@@ -79,7 +83,7 @@ type hooks interface {
 	WithTopology(ctx context.Context, c *ceph.Container, fn func() error) error
 	WithTopologyNoContext(c *ceph.Container, fn func())
 	Closed(c *ceph.Container) bool
-	Owns(c *ceph.Container, id string) bool
+	Owns(ctx context.Context, c *ceph.Container, id string) (bool, error)
 	ClockTarget(c *ceph.Container, id string) (string, bool, bool)
 	ClockFiles() (string, string)
 	OwnedLabel(c *ceph.Container) testcontainers.CustomizeRequestOption
@@ -90,6 +94,7 @@ type hooks interface {
 	CheckPoolID(ctx context.Context, c *ceph.Container, expected ceph.PoolState) error
 	OwnedOSD(c *ceph.Container, id int) bool
 	BlueStore(c *ceph.Container) bool
+	OSDIOStore(c *ceph.Container, osd *ceph.OSDContainer) (string, error)
 	StartupTimeout(c *ceph.Container) time.Duration
 	Terminated() (native, cluster error)
 	ClassifyDocker(ctx context.Context, err error) error
@@ -146,9 +151,13 @@ func WithTopologyNoContext(c *ceph.Container, fn func()) { get().WithTopologyNoC
 // Closed reports a terminated cluster. The caller holds the mutex.
 func Closed(c *ceph.Container) bool { return get().Closed(c) }
 
-// Owns reports a container of the cluster's own daemons. The caller holds
-// the mutex.
-func Owns(c *ceph.Container, id string) bool { return get().Owns(c, id) }
+// Owns reports a container of the cluster's own daemons or its feature
+// client. An error, such as ctx ending while the feature client's
+// publication is awaited, leaves ownership undetermined: it is not a
+// negative result. The caller holds the mutex.
+func Owns(ctx context.Context, c *ceph.Container, id string) (bool, error) {
+	return get().Owns(ctx, c, id)
+}
 
 // ClockTarget resolves a container ID to an owned MON: its daemon name
 // (mon.<name>), whether it is armed for clock offsets and whether the cluster
@@ -204,6 +213,11 @@ func OwnedOSD(c *ceph.Container, id int) bool { return get().OwnedOSD(c, id) }
 
 // BlueStore reports a cluster with BlueStore OSDs.
 func BlueStore(c *ceph.Container) bool { return get().BlueStore(c) }
+
+// OSDIOStore returns the admitted OSD's main BlueStore path under topology lock.
+func OSDIOStore(c *ceph.Container, osd *ceph.OSDContainer) (string, error) {
+	return get().OSDIOStore(c, osd)
+}
 
 // StartupTimeout bounds one fixture operation.
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }

@@ -52,10 +52,109 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(text, "Safe report")
 
     def test_mismatched_identity_and_missing_evidence_are_refused(self):
-        for change in ({"base": "invalid"}, {"target_base": HEAD}, {"head": BASE}, {"run_id": 11}, {"attempt": 1}, {"schema": "other"},
+        for change in ({"base": "invalid"}, {"target_base": "invalid"}, {"target_base": HEAD.upper()},
+                       {"target_base": HEAD, "run_id": 11}, {"head": BASE}, {"run_id": 11}, {"run_id": "10"},
+                       {"attempt": 1}, {"attempt": True}, {"schema": "other"},
                        {"status": "pass"}, {"files": {}}, {"status": "complete"}):
             with self.subTest(change=change), self.assertRaises(reporter.Refusal):
                 reporter.evidence(archive(change), RUN, LINKED)
+
+    def test_identity_refusal_names_each_differing_field_and_its_values(self):
+        cases = (({"schema": "ceph-structural-review/v0"},
+                  ["schema receipt=<25-character string> expected=" + reporter.SCHEMA]),
+                 ({"run_id": 11}, ["run_id receipt=11 expected=10"]),
+                 ({"attempt": 1}, ["attempt receipt=1 expected=2"]),
+                 ({"head": BASE}, ["head receipt=%s expected=%s" % (BASE, HEAD)]),
+                 ({"base": "short"}, ["base receipt=<5-character string> expected=40 lowercase hex digits"]),
+                 ({"status": "pass"}, ["status receipt=<4-character string> expected=complete|unavailable|not_requested"]),
+                 ({"target_base": "c"*39}, ["target_base receipt=<39-character string> expected=%s" % BASE]),
+                 ({"target_base": HEAD, "attempt": 3},
+                  ["attempt receipt=3 expected=2", "target_base receipt=%s expected=%s" % (HEAD, BASE)]))
+        for change, fields in cases:
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive(change), RUN, LINKED)
+            message = str(caught.exception)
+            self.assertTrue(message.startswith("evidence identity mismatch: "), message)
+            self.assertEqual(message.removeprefix("evidence identity mismatch: ").split("; "), fields)
+
+    def test_identity_refusal_never_echoes_arbitrary_artifact_values(self):
+        secret = "token ghp_" + "x"*40 + " /home/user/path"
+        for change, shown in (({"schema": secret}, "<%d-character string>" % len(secret)),
+                              ({"head": ["nested", secret]}, "<list>"), ({"status": {"a": secret}}, "<dict>"),
+                              ({"run_id": None}, "null"), ({"schema": "s"*65}, "<65-character string>")):
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive(change), RUN, LINKED)
+            self.assertIn("receipt=" + shown, str(caught.exception))
+            self.assertNotIn("ghp_", str(caught.exception))
+            self.assertNotIn("/home", str(caught.exception))
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as stream:
+            stream.writestr("summary.md", "x")
+            stream.writestr("receipt.json", json.dumps([secret]))
+        with self.assertRaises(reporter.Refusal) as caught:
+            reporter.evidence(raw.getvalue(), RUN, LINKED)
+        self.assertEqual(str(caught.exception), "evidence identity mismatch: receipt is <list>, expected an object")
+
+    def test_short_tokens_and_paths_are_redacted_in_every_echoed_field(self):
+        # Each field prints only values of its own grammar. A credential-like
+        # token or a short path is redacted even when it is a single word.
+        token, path = "ghp_" + "x"*36, "/home/user/.netrc"
+        for field in ("head", "base", "target_base", "run_id", "attempt", "schema", "status"):
+            for value in (token, path, "ghp_abc", "~/.ssh/id"):
+                with self.subTest(field=field, value=value), self.assertRaises(reporter.Refusal) as caught:
+                    reporter.evidence(archive({field: value}), RUN, LINKED)
+                message = str(caught.exception)
+                self.assertIn("%s receipt=<%d-character string>" % (field, len(value)), message)
+                self.assertNotIn(value, message)
+        for key in (token, path, "ghp_abc"):
+            with self.subTest(key=key), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive({"files": {"summary.md": hashlib.sha256(b"Safe report").hexdigest(), key: "0"*64}}),
+                                  RUN, LINKED)
+            self.assertIn("declared but absent [<%d-character string>]" % len(key), str(caught.exception))
+            self.assertNotIn(key, str(caught.exception))
+        # Values of the field's own grammar are still printed.
+        for field, value in (("run_id", 11), ("attempt", 1), ("head", BASE), ("status", "complete")):
+            self.assertEqual(reporter.shown(field, value), str(value))
+        self.assertEqual(reporter.shown("schema", reporter.SCHEMA), reporter.SCHEMA)
+        self.assertEqual(reporter.shown("member", "summary.md"), "summary.md")
+        self.assertEqual(reporter.shown("run_id", True), "true")
+        self.assertEqual(reporter.shown("head", 5), "<int>")
+
+    def test_manifest_refusals_name_the_member(self):
+        digest = hashlib.sha256(b"Safe report").hexdigest()
+        for change, message in (({"files": []}, "incomplete digest manifest: files is <list>"),
+                                ({"files": {}}, "incomplete digest manifest: undeclared members [summary.md], declared but absent []"),
+                                ({"files": {"summary.md": digest, "../x y": digest}},
+                                 "incomplete digest manifest: undeclared members [], declared but absent [<6-character string>]"),
+                                ({"files": {"summary.md": "0"*64}}, "evidence digest mismatch: summary.md")):
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive(change), RUN, LINKED)
+            self.assertEqual(str(caught.exception), message)
+        raw = archive({"files": {"summary.md": digest}}, status="complete")
+        with self.assertRaises(reporter.Refusal) as caught:
+            reporter.evidence(archive({"status": "complete"}), RUN, LINKED)
+        self.assertTrue(str(caught.exception).startswith("complete report lacks raw evidence: missing [base-lint.json, "))
+        with self.assertRaises(reporter.Refusal):
+            reporter.evidence(raw, RUN, LINKED)
+
+    def test_unchanged_head_with_a_changed_target_base_is_a_distinct_outcome(self):
+        moved = copy.deepcopy(LINKED)
+        moved["base"]["sha"] = "c"*40
+        # Same branch and head: the PR is current, and the verified evidence
+        # measured another target than the association names.
+        self.assertTrue(reporter.current(PULL, moved, REPO))
+        for status in ("complete", "unavailable"):
+            with self.subTest(status=status), self.assertRaises(reporter.TargetMoved) as caught:
+                reporter.evidence(archive(status=status), RUN, moved)
+            self.assertEqual(str(caught.exception), "receipt target_base %s, associated PR base %s" % (BASE, "c"*40))
+        # The archive is still fully verified first: a bad manifest, digest or
+        # a second identity difference stays a refusal.
+        for change in ({"files": {}}, {"files": {"summary.md": "0"*64}}, {"head": BASE}, {"run_id": 11},
+                       {"attempt": 1}, {"schema": "other"}, {"status": "pass"}, {"base": "invalid"}):
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal):
+                reporter.evidence(archive(change), RUN, moved)
+        with self.assertRaises(reporter.Refusal):
+            reporter.evidence(archive(status="complete", extra={"lint-delta.json": b"tampered"}), RUN, moved)
 
     def test_paths_links_and_duplicate_zip_members_cannot_reach_extraction(self):
         for name in ("../summary.md", "/summary.md", "a/b", "receipt.json/"):
@@ -200,6 +299,52 @@ class PublishTests(unittest.TestCase):
             return api(path, method, body, binary)
         with mock.patch.object(reporter, "api", side_effect=moving):
             self.assertIn("nothing withdrawn", reporter.publish(REPO, 10, 2))
+        self.assertTrue(all(c[1] == "GET" for c in calls))
+
+    def test_moved_target_base_publishes_nothing_and_withdraws_only_an_older_report(self):
+        moved = "c"*40
+        linked = copy.deepcopy(LINKED)
+        linked["base"]["sha"] = moved
+        def stamped(run, attempt):
+            return {"id": 30, "user": {"login": "github-actions[bot]"},
+                    "body": reporter.MARKER + "\n<!-- structural-review-run:%d:%d -->\nold" % (run, attempt)}
+        for comments, want, deleted in (([], "nothing published", False), ([stamped(9, 1)], "withdrawn", True),
+                                        ([stamped(11, 1)], "newer report is kept", False)):
+            for status in ("complete", "unavailable"):
+                with self.subTest(comments=comments, status=status):
+                    api, calls, reads = self.api_fixture(comments, raw=archive(status=status))
+                    reads["/actions/runs/10"] = {**RUN, "pull_requests": [linked]}
+                    with mock.patch.object(reporter, "api", side_effect=api):
+                        result = reporter.publish(REPO, 10, 2)
+                    self.assertEqual(result.split("; ")[0],
+                                     "target base moved (receipt target_base %s, associated PR base %s)" % (BASE, moved))
+                    self.assertIn(want, result)
+                    writes = [c[:2] for c in calls if c[1] != "GET"]
+                    self.assertEqual(writes, [("/issues/comments/30", "DELETE")] if deleted else [])
+                    # The old report is never compared against the new base.
+                    self.assertNotIn("/compare/"+moved+"..."+HEAD, [c[0] for c in calls])
+                    if deleted:
+                        # The write boundary re-read the PR and the source run.
+                        self.assertEqual([c[0] for c in calls].count("/actions/runs/10"), 2)
+        # A head that moved before the write still withdraws nothing.
+        api, calls, reads = self.api_fixture([stamped(9, 1)])
+        reads["/actions/runs/10"] = {**RUN, "pull_requests": [linked]}
+        pulls = 0
+        def moving(path, *args, **kwargs):
+            nonlocal pulls
+            if path.endswith("/pulls/7"):
+                pulls += 1
+                if pulls == 2:
+                    return {**PULL, "head": {"sha": BASE, "repo": {"id": 2}}}
+            return api(path, *args, **kwargs)
+        with mock.patch.object(reporter, "api", side_effect=moving):
+            self.assertIn("nothing withdrawn", reporter.publish(REPO, 10, 2))
+        self.assertTrue(all(c[1] == "GET" for c in calls))
+        # A dry run only previews the withdrawal.
+        api, calls, reads = self.api_fixture([stamped(9, 1)])
+        reads["/actions/runs/10"] = {**RUN, "pull_requests": [linked]}
+        with mock.patch.object(reporter, "api", side_effect=api):
+            self.assertIn("would withdraw the report of run 9 attempt 1", reporter.publish(REPO, 10, 2, dry_run=True))
         self.assertTrue(all(c[1] == "GET" for c in calls))
 
     def test_initial_post_and_update_do_not_append_duplicate_comments(self):
@@ -399,6 +544,18 @@ class CommandFailureTests(unittest.TestCase):
         self.assertIn("publication not confirmed", output.getvalue())
         self.assertNotIn("not published", output.getvalue())
         self.assertNotIn("private transport detail", output.getvalue())
+
+
+    def test_refusal_output_names_the_field_and_exits_nonzero(self):
+        output = io.StringIO()
+        refusal = reporter.Refusal("evidence identity mismatch: run_id receipt=11 expected=10")
+        with mock.patch("sys.argv", ["publisher", "--repository", REPO, "--run", "10", "--attempt", "2"]), \
+                mock.patch.object(reporter, "publish", side_effect=refusal), \
+                mock.patch.dict(reporter.os.environ, {"GITHUB_ACTIONS": "true"}), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(reporter.main(), 1)
+        self.assertEqual(output.getvalue(),
+                         "Structural report refused: evidence identity mismatch: run_id receipt=11 expected=10\n")
 
 
 class WorkflowTests(unittest.TestCase):

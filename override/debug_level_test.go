@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -21,7 +22,7 @@ import (
 type debugLevelFake struct {
 	mu     sync.Mutex
 	value  string
-	gen    debugLevelGeneration
+	gen    hookreg.DebugGeneration
 	genErr error
 	// setFaults are consumed in order by the sets: applies says whether the
 	// value changes before err is returned.
@@ -37,14 +38,6 @@ type debugLevelFake struct {
 	settleErrs []error
 	sets       []string
 	gets       int
-}
-
-// debugLevelGeneration is what the fake target reports for its daemon.
-type debugLevelGeneration struct {
-	owned           bool
-	identity        string
-	gid             uint64
-	running, paused bool
 }
 
 // fakeRefusal is a set that issued nothing, as the cluster's target reports.
@@ -65,16 +58,16 @@ type debugLevelSetFault struct {
 }
 
 func newDebugLevelFake(value string) *debugLevelFake {
-	return &debugLevelFake{value: value, gen: debugLevelGeneration{owned: true, identity: "osd0@start-1", running: true}}
+	return &debugLevelFake{value: value, gen: hookreg.DebugGeneration{Owned: true, Identity: "osd0@start-1", Running: true}}
 }
 
-func (f *debugLevelFake) Generation(ctx context.Context) (bool, string, uint64, bool, bool, error) {
+func (f *debugLevelFake) Generation(ctx context.Context) (hookreg.DebugGeneration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return false, "", 0, false, false, err
+		return hookreg.DebugGeneration{}, err
 	}
-	return f.gen.owned, f.gen.identity, f.gen.gid, f.gen.running, f.gen.paused, f.genErr
+	return f.gen, f.genErr
 }
 
 func (f *debugLevelFake) Get(ctx context.Context, name string) (string, error) {
@@ -106,7 +99,7 @@ func (f *debugLevelFake) read(ctx context.Context) (string, error) {
 // generation, and a refusal issued nothing.
 func (f *debugLevelFake) Set(ctx context.Context, identity, name, value string) (func(context.Context) error, error) {
 	f.mu.Lock()
-	if changed, err := overridehook.CheckDebugGeneration(f.gen.owned, f.gen.identity, f.gen.running, f.gen.paused, f.genErr, identity, "osd.0"); err != nil {
+	if changed, err := overridehook.CheckDebugGeneration(f.gen, f.genErr, identity, "osd.0"); err != nil {
 		f.mu.Unlock()
 		return nil, &fakeRefusal{changed: changed, err: err}
 	}
@@ -370,10 +363,10 @@ func wantNotApplied(t *testing.T, h *DebugLevelHandle, err error, fake *debugLev
 
 func TestDebugLevelRefusesBeforeSetting(t *testing.T) {
 	for name, edit := range map[string]func(*debugLevelFake){
-		"stopped":     func(f *debugLevelFake) { f.gen.running = false },
-		"paused":      func(f *debugLevelFake) { f.gen.paused = true },
-		"not owned":   func(f *debugLevelFake) { f.gen.owned = false },
-		"no identity": func(f *debugLevelFake) { f.gen.identity = "" },
+		"stopped":     func(f *debugLevelFake) { f.gen.Running = false },
+		"paused":      func(f *debugLevelFake) { f.gen.Paused = true },
+		"not owned":   func(f *debugLevelFake) { f.gen.Owned = false },
+		"no identity": func(f *debugLevelFake) { f.gen.Identity = "" },
 		"inspect":     func(f *debugLevelFake) { f.genErr = errors.New("inspect failed") },
 		"prior read":  func(f *debugLevelFake) { f.getErrs = []error{errors.New("socket gone")} },
 	} {
@@ -463,11 +456,11 @@ func TestDebugLevelRestoreAcceptsAlreadyRestoredLevel(t *testing.T) {
 
 func TestDebugLevelRestoreRefusesChangedGenerations(t *testing.T) {
 	for name, edit := range map[string]func(*debugLevelFake){
-		"stopped":    func(f *debugLevelFake) { f.gen.running = false },
-		"restarted":  func(f *debugLevelFake) { f.gen.identity = "osd0@start-2" },
-		"replaced":   func(f *debugLevelFake) { f.gen.identity = "osd0-new@start-1" },
-		"removed":    func(f *debugLevelFake) { f.gen = debugLevelGeneration{} },
-		"terminated": func(f *debugLevelFake) { f.gen.owned = false },
+		"stopped":    func(f *debugLevelFake) { f.gen.Running = false },
+		"restarted":  func(f *debugLevelFake) { f.gen.Identity = "osd0@start-2" },
+		"replaced":   func(f *debugLevelFake) { f.gen.Identity = "osd0-new@start-1" },
+		"removed":    func(f *debugLevelFake) { f.gen = hookreg.DebugGeneration{} },
+		"terminated": func(f *debugLevelFake) { f.gen.Owned = false },
 	} {
 		t.Run(name, func(t *testing.T) {
 			registry := newDebugWindows(t)
@@ -492,7 +485,7 @@ func TestDebugLevelRestoreRefusesChangedGenerations(t *testing.T) {
 func TestDebugLevelApplyDuringGenerationChange(t *testing.T) {
 	registry := newDebugWindows(t)
 	fake := newDebugLevelFake("1/5")
-	fake.afterSet = func(f *debugLevelFake) { f.edit(func(f *debugLevelFake) { f.gen.identity = "osd0@start-2" }) }
+	fake.afterSet = func(f *debugLevelFake) { f.edit(func(f *debugLevelFake) { f.gen.Identity = "osd0@start-2" }) }
 	h, err := openDebugLevelFake(t.Context(), registry, fake, "20")
 	if h == nil || err == nil || h.Receipt().State != DebugLevelTargetChanged {
 		t.Fatalf("handle %v err %v", h, err)
@@ -507,7 +500,7 @@ func TestDebugLevelRestoreRetriesUnconfirmedTargets(t *testing.T) {
 	for name, test := range map[string]struct {
 		edit, fix func(*debugLevelFake)
 	}{
-		"paused":         {func(f *debugLevelFake) { f.gen.paused = true }, func(f *debugLevelFake) { f.gen.paused = false }},
+		"paused":         {func(f *debugLevelFake) { f.gen.Paused = true }, func(f *debugLevelFake) { f.gen.Paused = false }},
 		"socket":         {func(f *debugLevelFake) { f.getErrs = []error{errors.New("socket gone")} }, func(*debugLevelFake) {}},
 		"inspect failed": {func(f *debugLevelFake) { f.genErr = errors.New("inspect failed") }, func(f *debugLevelFake) { f.genErr = nil }},
 	} {
@@ -676,7 +669,7 @@ func TestDebugLevelSettlesUnconfirmedSets(t *testing.T) {
 		fake.edit(func(f *debugLevelFake) {
 			f.setFaults = []debugLevelSetFault{{live: true, err: stillRunning}}
 			f.settleErrs = []error{stillRunning}
-			f.afterSet = func(f *debugLevelFake) { f.edit(func(f *debugLevelFake) { f.gen.identity = "osd0@start-2" }) }
+			f.afterSet = func(f *debugLevelFake) { f.edit(func(f *debugLevelFake) { f.gen.Identity = "osd0@start-2" }) }
 		})
 		// The restore set may still reach the new generation.
 		if err := h.Restore(t.Context()); err == nil || h.Receipt().State != DebugLevelUnconfirmed || !slotHeld(registry) {
@@ -693,7 +686,7 @@ func TestDebugLevelSettlesUnconfirmedSets(t *testing.T) {
 		fake.setFaults = []debugLevelSetFault{{live: true, err: stillRunning}}
 		fake.settleErrs = []error{stillRunning, stillRunning}
 		h, _ := openDebugLevelFake(t.Context(), registry, fake, "20")
-		fake.edit(func(f *debugLevelFake) { f.gen.identity = "osd0@start-2" })
+		fake.edit(func(f *debugLevelFake) { f.gen.Identity = "osd0@start-2" })
 		// The running set could reach the new generation: the window is not
 		// released as target-changed until the set is confirmed ended.
 		if err := h.Restore(t.Context()); err == nil || h.Receipt().State != DebugLevelUnconfirmed || !slotHeld(registry) {
@@ -709,7 +702,7 @@ func TestDebugLevelRevalidatesAfterReads(t *testing.T) {
 	// replace makes the next read return before a replacement completes.
 	replace := func(f *debugLevelFake) {
 		f.afterGet = func(f *debugLevelFake) {
-			f.edit(func(f *debugLevelFake) { f.gen.identity, f.value = "osd0@start-2", "9/9" })
+			f.edit(func(f *debugLevelFake) { f.gen.Identity, f.value = "osd0@start-2", "9/9" })
 			f.afterGet = nil
 		}
 	}
@@ -779,7 +772,7 @@ func TestDebugLevelEndedWorkloadContext(t *testing.T) {
 func TestDebugLevelPinsProcessIncarnation(t *testing.T) {
 	newFake := func() *debugLevelFake {
 		fake := newDebugLevelFake("1/5")
-		fake.gen.identity, fake.gen.gid = "mds0@start-1/gid=4100", 4100
+		fake.gen.Identity, fake.gen.GID = "mds0@start-1/gid=4100", 4100
 		return fake
 	}
 	t.Run("respawned", func(t *testing.T) {
@@ -790,7 +783,7 @@ func TestDebugLevelPinsProcessIncarnation(t *testing.T) {
 			t.Fatalf("open: %v %+v", err, h.Receipt())
 		}
 		// ceph mds fail: the same container, a new process with the default.
-		fake.edit(func(f *debugLevelFake) { f.gen.identity, f.gen.gid, f.value = "mds0@start-1/gid=4200", 4200, "1/5" })
+		fake.edit(func(f *debugLevelFake) { f.gen.Identity, f.gen.GID, f.value = "mds0@start-1/gid=4200", 4200, "1/5" })
 		if err := h.Restore(t.Context()); err == nil || h.Receipt().State != DebugLevelTargetChanged || len(fake.setCalls()) != 1 {
 			t.Fatalf("restore into a respawned daemon: %v %+v sets %v", err, h.Receipt(), fake.setCalls())
 		}
@@ -802,12 +795,12 @@ func TestDebugLevelPinsProcessIncarnation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fake.edit(func(f *debugLevelFake) { f.gen.identity, f.gen.gid, f.gen.paused = "mds0@start-1", 0, true })
+		fake.edit(func(f *debugLevelFake) { f.gen.Identity, f.gen.GID, f.gen.Paused = "mds0@start-1", 0, true })
 		if err := h.Restore(t.Context()); err == nil || h.Receipt().State != DebugLevelUnconfirmed {
 			t.Fatalf("restore of a paused daemon: %v %+v", err, h.Receipt())
 		}
 		fake.edit(func(f *debugLevelFake) {
-			f.gen.identity, f.gen.gid, f.gen.paused = "mds0@start-1/gid=4100", 4100, false
+			f.gen.Identity, f.gen.GID, f.gen.Paused = "mds0@start-1/gid=4100", 4100, false
 		})
 		if err := h.Restore(t.Context()); err != nil || h.Receipt().State != DebugLevelRestored || fake.current() != "1/5" {
 			t.Fatalf("restore after resume: %v %+v", err, h.Receipt())

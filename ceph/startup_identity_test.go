@@ -109,6 +109,7 @@ var startupIdentityWriters = map[string]string{
 // before the cluster is shared, by Run's "record" row, and only read
 // afterwards, by the "fact" rows. A new row needs a new review of that claim.
 var startupIdentityCallers = map[string]stateCaller{
+	"start":                   {"fact", []string{"ownedLabel"}},
 	"bootstrapFirstMonitor":   {"record", []string{"recordFirstMonitorImage", "recordKeyTypeOption"}},
 	"monitorJoinOptions":      {"fact", []string{"ownedLabel"}},
 	"startOnLeasedPorts":      {"fact", []string{"ownedLabel"}},
@@ -117,6 +118,8 @@ var startupIdentityCallers = map[string]stateCaller{
 	"checkDualStackAddresses": {"fact", []string{"firstMonitorImage"}},
 	"startedContainer":        {"fact", []string{"ownedLabel"}},
 	"ensureControlPlane":      {"fact", []string{"ownedLabel"}},
+	"prepareOSDCapacity":      {"fact", []string{"ownedLabel"}},
+	"prepareMonitorCapacity":  {"fact", []string{"ownedLabel"}},
 	"ensureOSDMemory":         {"fact", []string{"ownedLabel"}},
 	"ensureOSDVolume":         {"fact", []string{"ownedLabel"}},
 	"generateKeyArgs":         {"fact", []string{"firstMonitorImage", "supportsKeyType"}},

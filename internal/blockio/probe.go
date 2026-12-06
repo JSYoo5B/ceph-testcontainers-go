@@ -178,3 +178,29 @@ func ParseProbe(raw []byte) (Probe, error) {
 	}
 	return probe, nil
 }
+
+// ImageProbeScript runs the keeper's image gate without probing the engine's
+// drivers or devices. It shares probe_tools with ProbeScript and the keeper.
+var ImageProbeScript = ProbeSource + `
+import json as _json, subprocess as _subprocess
+def _command(*args):
+    p=_subprocess.run(args,capture_output=True,text=True,timeout=20)
+    if p.returncode: raise RuntimeError("%s exited %d"%(args[0],p.returncode))
+    return p.stdout.strip()
+print(_json.dumps(probe_tools(_command)[0]),flush=True)
+`
+
+// ParseImageProbe reads the image gate produced by ImageProbeScript. Unknown,
+// environmental and incomplete reports do not establish an image verdict.
+func ParseImageProbe(raw []byte) (Gate, error) {
+	var gate Gate
+	if err := json.Unmarshal(raw, &gate); err != nil {
+		return Gate{}, fmt.Errorf("invalid image probe output: %w", err)
+	}
+	if gate.Key != GateTools || (gate.State != GateObserved && gate.State != GateUnavailable) ||
+		(gate.State == GateUnavailable && gate.Kind != GateImage) ||
+		(gate.State == GateObserved && (gate.Kind != "" || len(gate.Missing) != 0)) {
+		return Gate{}, fmt.Errorf("invalid image gate")
+	}
+	return gate, nil
+}

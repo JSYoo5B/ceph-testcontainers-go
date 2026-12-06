@@ -19,6 +19,9 @@ import (
 // releases that chain: an OSD returned with an error is tracked for cleanup,
 // and its claim follows the claim table's rules (osd_device_claims.go).
 func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice, lease string) (*OSDContainer, error) {
+	if c.settings.osdCapacity != 0 {
+		return nil, invalidRequest("bounded filesystem storage cannot use an external block device")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

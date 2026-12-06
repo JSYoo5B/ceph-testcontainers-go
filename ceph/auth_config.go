@@ -72,10 +72,13 @@ type AuthConfig struct {
 // [mon], which Tentacle requires before its MONs generate AES keys. WithConfigFile
 // rejects auth_* keys, so set the lifetimes here. The MonMap ciphers can change
 // on a running Tentacle cluster with ceph mon set (for example
-// auth_allowed_ciphers), and ceph mon dump reports them.
+// auth_allowed_ciphers), and ceph mon dump reports them. The option copies
+// AllowedCiphers when it is created, so a later change to the caller's slice
+// does not reach it; it validates the configuration when it is applied.
 //
 //purpose:construction
 func WithAuth(config AuthConfig) Option {
+	config.AllowedCiphers = slices.Clone(config.AllowedCiphers)
 	return func(o *options) error {
 		normalized, err := normalizeAuthConfig(config)
 		if err != nil {

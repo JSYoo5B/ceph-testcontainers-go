@@ -282,8 +282,8 @@ func (s *debugLevelState) finish(state DebugLevelState, readback string, err err
 // sameGeneration checks the target against the window's incarnation: changed
 // is a terminal mismatch, and err is a check that could not be completed.
 func (s *debugLevelState) sameGeneration(ctx context.Context) (changed bool, err error) {
-	owned, identity, _, running, paused, err := s.target.Generation(ctx)
-	return overridehook.CheckDebugGeneration(owned, identity, running, paused, err, s.identity, s.setting.Daemon)
+	gen, err := s.target.Generation(ctx)
+	return overridehook.CheckDebugGeneration(gen, err, s.identity, s.setting.Daemon)
 }
 
 // settle confirms under a fresh bound that the window's unconfirmed set can
@@ -330,17 +330,17 @@ func openDebugLevel(ctx context.Context, registry overridehook.DebugWindows, tar
 	}
 	s.lock <- struct{}{}
 	defer func() { <-s.lock }()
-	owner, identity, gid, running, paused, err := target.Generation(ctx)
-	if err == nil && (!owner || !running || paused || identity == "") {
+	gen, err := target.Generation(ctx)
+	if err == nil && (!gen.Owned || !gen.Running || gen.Paused || gen.Identity == "") {
 		err = fmt.Errorf("%s must be an owned running daemon", setting.Daemon)
 	}
 	if err != nil {
 		return s.refuse(err)
 	}
-	s.identity = identity
+	s.identity = gen.Identity
 	s.mu.Lock()
-	s.receipt.Generation = identity
-	s.receipt.GID = gid
+	s.receipt.Generation = gen.Identity
+	s.receipt.GID = gen.GID
 	s.mu.Unlock()
 	prior, err := target.Get(ctx, setting.Name)
 	if err != nil {

@@ -118,14 +118,14 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		t.Fatal(err)
 	}
-	harness.WaitRGWTranslationPolicyReady(t, ctx, link, selected)
+	harness.WaitRGWTranslationPolicyReady(t, ctx, selected)
 	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
 		t.Fatal(err)
 	}
 	payload := bytes.Repeat([]byte("creation-owned account root native user-mode replication\n"), 1024)
 	primary.Request(t, ctx, http.MethodPut, input+"/replica/initial", payload, http.StatusOK)
 	harness.WaitOwnedSyncObject(t, ctx, secondary, output+"/replica/initial", http.StatusOK, payload)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, pipe.ID)
+	harness.WaitOwnedBucketCheckpoint(t, ctx, selected, pipe.ID)
 	outputIdentity := captureRGWSyncAccountBucket(t, ctx, link.Source, output, owned.ID(), "")
 	captureRGWSyncAccountBucket(t, ctx, link.Destination, output, owned.ID(), outputIdentity)
 	waitRGWSyncBucketPolicy(t, ctx, primary, output, nil)
@@ -149,7 +149,7 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 	// Native user-mode permission denial skips the entry and advances its
 	// checkpoint. Require that progress while Deny still applies so a stalled
 	// replication worker cannot satisfy the negative test merely by doing nothing.
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, pipe.ID)
+	harness.WaitOwnedBucketCheckpoint(t, ctx, selected, pipe.ID)
 	harness.RequireRGWObjectsAbsent(t, ctx, time.Second, harness.RGWAbsentObject{Client: secondary, Path: output + "/replica/denied"})
 	captureRGWSyncAccountBucket(t, ctx, link.Source, output, owned.ID(), outputIdentity)
 	captureRGWSyncAccountBucket(t, ctx, link.Destination, output, owned.ID(), outputIdentity)
@@ -157,7 +157,7 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 	waitRGWSyncBucketPolicy(t, ctx, secondary, output, nil)
 	primary.Request(t, ctx, http.MethodPut, input+"/replica/after-policy-clear", payload, http.StatusOK)
 	harness.WaitOwnedSyncObject(t, ctx, secondary, output+"/replica/after-policy-clear", http.StatusOK, payload)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, pipe.ID)
+	harness.WaitOwnedBucketCheckpoint(t, ctx, selected, pipe.ID)
 	if err := selected.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func testRGWCrossTenantSystemSync(t *testing.T, ctx context.Context, link *multi
 		rgwCrossTenantS3Diagnostic(t, inspect, "alpha", secondaryAlpha, path)
 		rgwCrossTenantS3Diagnostic(t, inspect, "beta", secondaryBeta, path)
 	})
-	harness.WaitRGWTranslationPolicyReady(t, ctx, link, group)
+	harness.WaitRGWTranslationPolicyReady(t, ctx, group)
 	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func testRGWCrossTenantSystemSync(t *testing.T, ctx context.Context, link *multi
 	// System mode preserves the source object's ACL when no owner translation
 	// is requested. Address the destination tenant explicitly as that owner.
 	harness.WaitOwnedSyncObject(t, ctx, secondaryAlpha, "/system_beta:tc-system-tenant-output/system/selected", http.StatusOK, payload)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, group, pipe.ID)
+	harness.WaitOwnedBucketCheckpoint(t, ctx, group, pipe.ID)
 	secondaryBeta.Request(t, ctx, http.MethodHead, output, nil, http.StatusOK)
 	primaryAlpha.Request(t, ctx, http.MethodPut, input+"/private/excluded", payload, http.StatusOK)
 	harness.RequireRGWObjectsAbsent(t, ctx, 35*time.Second, harness.RGWAbsentObject{Client: secondaryBeta, Path: output + "/private/excluded"})

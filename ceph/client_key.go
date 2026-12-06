@@ -131,10 +131,12 @@ func (l authLedger) settleClient(ctx context.Context, entity string) error {
 
 // changeClient sends one auth command that changes the auth entry of entity
 // from one record to another, settles it and reads the outcome. It returns
-// true once the MONs show to. An outcome that stays uncertain is recorded in
-// the entity's fence with applied, which runs once a later call finds to;
-// the error then says so. The caller holds c.mu.
-func (l authLedger) changeClient(ctx context.Context, entity string, command map[string]any, input []byte, from, to clientRecord, applied func()) (bool, error) {
+// nil once the MONs show to, after it ran applied; the record read back
+// decides that, also when the send failed. An outcome that stays uncertain
+// is recorded in the entity's fence with applied, which runs once a later
+// call finds to, and the error says so. Every other outcome is an error and
+// does not run applied. The caller holds c.mu.
+func (l authLedger) changeClient(ctx context.Context, entity string, command map[string]any, input []byte, from, to clientRecord, applied func()) error {
 	prefix, _ := command["prefix"].(string)
 	operation := prefix + " " + entity
 	call := &authCall{l: l, entity: entity}
@@ -153,18 +155,18 @@ func (l authLedger) changeClient(ctx context.Context, entity string, command map
 	}
 	if err != nil {
 		l.authRecords.fenceFor(entity).transition = &clientTransition{from: from, to: to, applied: applied}
-		return false, errors.Join(cause, fmt.Errorf("whether it applied is not known yet; the next operation on %s settles that first: %w", entity, err))
+		return errors.Join(cause, fmt.Errorf("whether it applied is not known yet; the next operation on %s settles that first: %w", entity, err))
 	}
 	switch {
 	case record.equal(to):
 		applied()
-		return true, nil
+		return nil
 	case record.equal(from) && sendErr != nil:
-		return false, fmt.Errorf("%w; the MONs show that it did not apply, and it no longer can", cause)
+		return fmt.Errorf("%w; the MONs show that it did not apply, and it no longer can", cause)
 	case record.equal(from):
-		return false, fmt.Errorf("%s: the MONs answered without applying it", operation)
+		return fmt.Errorf("%s: the MONs answered without applying it", operation)
 	}
-	return false, fmt.Errorf("%s: the auth entry changed in an unexpected way; inspect ceph auth get %s", operation, entity)
+	return fmt.Errorf("%s: the auth entry changed in an unexpected way; inspect ceph auth get %s", operation, entity)
 }
 
 // admitActiveClient refuses a terminated cluster and a descriptor that is not
@@ -231,7 +233,7 @@ func (l authLedger) replaceClientKey(ctx context.Context, client *ClientConfig, 
 	}
 	target := current
 	target.key, target.keyring = key, keyring
-	_, err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth import"}, keyring, current, target, func() {
+	err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth import"}, keyring, current, target, func() {
 		// A descriptor is complete when it is returned, because its
 		// ConnectionConfig reads it without the cluster's lock.
 		client.replacedBy = &ClientConfig{owner: client.owner, name: client.name, config: bytes.Clone(client.config),
@@ -257,7 +259,7 @@ func (l authLedger) replaceClientKey(ctx context.Context, client *ClientConfig, 
 func (l authLedger) revokeClient(ctx context.Context, client *ClientConfig, current clientRecord) (*clientRevocationState, error) {
 	state := &clientRevocationState{client: client, original: current}
 	l.authRecords.setRevocation(client.name, state)
-	_, err := l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {})
+	err := l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {})
 	switch {
 	case err == nil:
 		return state, nil
@@ -299,7 +301,7 @@ func (l authLedger) restoreClient(ctx context.Context, state *clientRevocationSt
 	// auth add with the original keyring creates exactly the original entry,
 	// which auth import refuses without capabilities, and fails rather than
 	// changing an entry that another call created meanwhile.
-	_, err = l.changeClient(ctx, state.client.name, map[string]any{"prefix": "auth add", "entity": state.client.name}, state.original.keyring, current, state.original, finish)
+	err = l.changeClient(ctx, state.client.name, map[string]any{"prefix": "auth add", "entity": state.client.name}, state.original.keyring, current, state.original, finish)
 	return err
 }
 
@@ -338,7 +340,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 		case !current.equal(revocation.original):
 			return invalid(fmt.Errorf("cephx identity %s was created again with another key or other capabilities; refusing revocation", client.name))
 		}
-		_, err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
+		err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
 		return err
 	}
 	// A creation that failed after auth add applied can be revoked as well.
@@ -352,7 +354,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 	if !current.exists || current.key != clientKey(client.keyring, client.name) {
 		return invalid(fmt.Errorf("cephx identity %s has a different key; refusing revocation", client.name))
 	}
-	_, err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
+	err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
 		l.clientDeleted(client)
 	})
 	return err

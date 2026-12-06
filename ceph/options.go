@@ -12,6 +12,7 @@ import (
 type options struct {
 	// monitorVolume keeps every MON store in its own cluster-owned volume
 	// (WithMonitorStorage).
+	monitorCapacity   int64
 	monitorVolume     bool
 	imageSet          *ImageSet
 	osds              int
@@ -27,6 +28,7 @@ type options struct {
 	managers          int
 	noInitialManagers bool
 	blockSize         int64
+	osdCapacity       int64
 	osdMemorySize     int64
 	osdVolumeStorage  bool
 	osdBenchmark      OSDBenchmarkPolicy
@@ -110,10 +112,13 @@ func WithHostNetwork() Option {
 //
 // A port outside 1 to 65535, a repeated port, an empty list, a second
 // WithManagerPorts and the combination with WithHostNetwork, where the
-// managers share the host's ports, are refused.
+// managers share the host's ports, are refused. The option copies the ports
+// when it is created, so a later change to the caller's slice does not reach
+// it; it validates them when it is applied.
 //
 //purpose:construction,handoff
 func WithManagerPorts(ports ...int) Option {
+	ports = slices.Clone(ports)
 	return func(o *options) error {
 		if o.managerPorts != nil {
 			return fmt.Errorf("manager ports set by more than one WithManagerPorts")

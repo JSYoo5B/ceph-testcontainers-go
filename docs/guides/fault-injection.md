@@ -7,13 +7,15 @@ contracts are on the package pages: [`fault`](../../fault/README.md),
 [`override`](../../override/README.md) and [`ceph`](../../ceph/README.md).
 
 Every technique works with the official Ceph image and needs no privileged
-container, with three exceptions. Packet shaping below Ceph is an opt-in
+container, with the following exceptions. Packet shaping below Ceph is an opt-in
 extension whose separate helper image alone gets `NET_ADMIN` (see
 [Delaying packets below Ceph](#delaying-packets-below-ceph)); the boundary of
 a cluster with zones uses the same helper image for its routers and route
 agents (see [A routed boundary between logical zones](#a-routed-boundary-between-logical-zones)).
 Block I/O faults run a privileged keeper container from their own helper
 image, such as `blockio.HelperImage` (see [Delaying or failing an OSD's device](#delaying-or-failing-an-osds-device)).
+I/O throughput limits use a privileged helper from the OSD image, with host
+PID and cgroup namespaces (see [I/O limits](#limiting-an-osds-io)).
 Clock offsets copy a file out of the clock helper, such as
 `fault.ClockHelperImage`, and never run it (see [Offsetting a MON's wall clock](#offsetting-a-mons-wall-clock)).
 
@@ -22,6 +24,7 @@ Clock offsets copy a file out of the clock helper, such as
 | A daemon process exits | `Stop`/`Start` on a daemon handle | Closed connections right away | Yes | `Start` |
 | A daemon or client is alive but silent | `fault.Pause` | No replies, no closed connection; down only after heartbeat grace | Yes | `PauseLease.Resume` |
 | A daemon or client is alive but slow | `fault.ApplyCPULimit` | Replies and heartbeats arrive late; the process, its memory and its connections stay | Yes | `CPULimitLease.Restore` |
+| An OSD has limited IOPS or bandwidth | `fault.ApplyIOLimit` | Writes or reads wait for the device budget; no fixed latency is promised | Not tested | `IOLimitLease.Restore` |
 | A MON's wall clock is wrong | `fault.ApplyClockOffset` on a MON armed with `ceph.ClockConfig` (opt-in clock helper) | `MON_CLOCK_SKEW` after the next timecheck round; the process and its quorum stay | Yes | `ClockOffsetLease.Restore` |
 | A container loses one Docker network | `fault.InterruptNetwork` | The endpoint disappears | No | `NetworkInterruption.Restore` |
 | Packets a container sends are delayed, dropped, rate-limited, reordered, duplicated or corrupted | `fault.ApplyNetworkProfile` (opt-in netem helper) | Slow or lossy replies from that container; connections stay up | No | `NetworkProfileLease.Restore` |
@@ -1192,3 +1195,71 @@ them under a deadline instead of asserting once.
 - [Host network and native clients](host-network.md): which faults work in host mode.
 - [Contexts, ownership and cleanup](contexts-and-cleanup.md): handles returned with errors.
 - [Running native commands](native-commands.md): anything without a typed API.
+
+## Limiting an OSD's I/O
+
+`fault.ApplyIOLimit(ctx, cluster, osd, fault.IOLimit{WriteBytesPerSecond: 1 << 20})`
+constrains I/O attributed to an already-running OSD's cgroup and backing
+block device. `ReadBytesPerSecond`, `WriteBytesPerSecond`, `ReadIOPS` and
+`WriteIOPS` are independent positive limits; zero leaves that key alone.
+A selected limit must be below an existing finite limit. This affects all
+paths on that device in the container, not just the BlueStore file. It
+permits bursts and is not the fixed-delay or EIO injection of `fault/blockio`.
+
+Retain a non-nil lease even when Apply returns an error. `Restore` restores
+only the selected keys to their exact finite or unlimited baseline, then
+removes the helper. It refuses outside changes to those keys and a restarted
+container, preserves unrelated keys, and is retryable after a partial write,
+lost reply or failed helper removal. The cluster retains outstanding leases
+for teardown; restore before stopping, restarting or detaching the OSD.
+Restoration does not restart a daemon or undo application effects. Once
+Restore removes the helper, that lease's `Status` is no longer available.
+
+The operation needs a rootful Linux engine with cgroup v2 `io.max` and
+permission to start a privileged root helper in the host PID and cgroup
+namespaces. The helper runs the OSD's image with Python 3 and sleep, outside
+the constrained cgroup, with no network or Docker socket. It changes only
+the admitted target generation's selected device/keys; it never enables
+controllers, moves processes, changes ancestor cgroups or configures the
+host. No loop device, device-mapper target or pre-cluster setup is used.
+It reuses the existing Ceph image's native-command supervisor and idle
+entrypoint requirements; it introduces no separate helper image or tool
+package. `ImageContractNativeCommand` checks the shared Python requirement.
+
+Device resolution happens inside the Docker engine: a named volume's
+filesystem device, an overlay upper directory's device, or a block-backed
+store's device. A partition resolves to its parent disk for `io.max`.
+MemStore, tmpfs, missing controllers, denied cgroup access and unresolvable
+backing devices are refused. Probe/read failures are not evidence of missing
+engine support. Rootless/delegated engines, remote filesystems and complex
+stacked-device attribution have not been qualified.
+
+`ceph/preflight.CapabilityIOLimit` uses the same helper configuration,
+resolver and live apply/readback/restoration code on its disposable helper.
+An observed prerequisite is not proof that a particular OSD workload reaches
+that device. `Status` returns effective settings, device I/O counters and
+raw cgroup I/O pressure. Compare counters around a bounded workload and
+verify the SUT response and restoration. Asynchronous BlueStore AIO can be
+throttled without increasing `io.pressure`; pressure is not a complete
+oracle for it. The native scenario pairs a synchronous direct-I/O witness
+in the same cgroup/device with a real pending client write, then restores
+both and verifies the client's data.
+
+Qualified configurations use Ceph 20.2.4 official essential/client role
+images, bridge networking and named-volume sparse BlueStore files:
+
+- Linux amd64, Docker 29.9.1, kernel 6.8.0-117-generic, ext4 on LVM.
+- Debian 13 amd64 VM, Docker 26.1.5, kernel
+  6.12.118+deb13-cloud-amd64, ext4 on a virtio disk. Both `loop` and
+  `dm_mod` were absent and blocked from loading throughout the run.
+- Docker Desktop 4.101.0 on macOS arm64, Engine 29.10.1, LinuxKit
+  7.0.14-linuxkit, ext4 on the VM disk. The privileged helper has host PID
+  and cgroup access; restrictive ECI or authorization policies, other
+  Desktop versions/backends and Windows are unqualified.
+
+These runs establish settings, real I/O blocking, client recovery and
+cleanup. They do not establish a throughput benchmark or a fixed time at
+which Ceph must report a slow operation. The Linux kernel
+[cgroup I/O interface](https://docs.kernel.org/admin-guide/cgroup-v2.html#io)
+describes the device-level limits and filesystem-dependent writeback
+attribution.

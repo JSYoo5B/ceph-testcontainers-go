@@ -1,0 +1,46 @@
+name: Block I/O qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  releases:
+    name: Supported releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.releases.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the supported release table
+        id: releases
+        working-directory: .github/scripts
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from run_image_matrix import SUPPORTED_RELEASES
+
+          print('matrix=' + json.dumps({'release': [release for release, _, _ in SUPPORTED_RELEASES]}))
+          PY
+
+  public-api:
+    name: Public block I/O / ${{ matrix.release }}
+    needs: releases
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.releases.outputs.matrix) }}
+    uses: ./.github/workflows/tagged-runtime.yml
+    with:
+      category: optional
+      optional_batch: block_io
+      check_name: Block I/O qualification
+      release: ${{ matrix.release }}

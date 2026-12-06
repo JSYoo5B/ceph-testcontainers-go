@@ -683,6 +683,65 @@ func TestPGPrimaryWaitNamesAReasonWhenReadyNeverMatches(t *testing.T) {
 	}
 }
 
+// A wait whose context ended reports that context, even when the observation
+// running as it ended matched, and an ended context starts no observation.
+func TestPGPrimaryWaitHonorsItsContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// ctx returns the wait's context and the cancellation an
+		// observation runs.
+		ctx       func(t *testing.T) (context.Context, context.CancelFunc)
+		during    bool
+		want      error
+		wantCalls int
+	}{
+		{"already canceled", func(t *testing.T) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, func() {}
+		}, false, context.Canceled, 0},
+		{"already expired", func(t *testing.T) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+			t.Cleanup(cancel)
+			return ctx, func() {}
+		}, false, context.DeadlineExceeded, 0},
+		{"canceled during a matching observation", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithCancel(t.Context())
+		}, true, context.Canceled, 1},
+		{"live context", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithCancel(t.Context())
+		}, false, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := tc.ctx(t)
+			defer cancel()
+			calls := 0
+			err := waitPGPrimaryReady(ctx, "1.0", 1, time.Millisecond, func(context.Context) (bool, error) {
+				calls++
+				if tc.during {
+					cancel()
+				}
+				return true, nil
+			})
+			if calls != tc.wantCalls {
+				t.Fatalf("readiness observed %d times, want %d", calls, tc.wantCalls)
+			}
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("err = %v, want success", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if msg := err.Error(); strings.Contains(msg, "%!") || !strings.Contains(msg, "osd.1") {
+				t.Fatalf("err = %q, want the PG named without a format error", msg)
+			}
+		})
+	}
+}
+
 // Every refusal after the reservation releases it: the same PG can be
 // overridden again once the cause is gone.
 func TestOverridePGPrimaryRefusalsReleaseTheReservation(t *testing.T) {

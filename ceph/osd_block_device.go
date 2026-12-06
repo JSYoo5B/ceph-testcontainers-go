@@ -105,7 +105,7 @@ func (r *osdLaunchRecipe) attachBlockDevice(d osdBlockDevice) error {
 		return errors.New("OSD launch already started; its block device cannot change")
 	case r.memstore:
 		return errors.New("a block device needs the BlueStore object store")
-	case r.memoryVolume != "" || r.dataVolume != "":
+	case r.memoryVolume != "" || r.dataVolume != "" || r.capacityVolume != "":
 		return errors.New("a block device cannot be combined with OSD volume storage")
 	}
 	if !r.blockDevice.CompareAndSwap(nil, &d) {

@@ -153,9 +153,11 @@ auth_config=
 mon_auth_config=
 if [ -n "${CEPH_KEY_TYPE:-}" ]; then
     # A missing tool is the image's, not a limit of its release.
+    # BEGIN image-tools
     for tool in ceph-authtool monmaptool; do
         command -v "$tool" >/dev/null 2>&1 || fail "image: this image has no $tool"
     done
+    # END image-tools
     if ceph-authtool --help 2>&1 | grep -q -- '--key-type' && monmaptool --help 2>&1 | grep -q -- '--auth-service-cipher'; then
         key_type_args="--key-type ${CEPH_KEY_TYPE}"
         monmap_cipher_args="--auth-service-cipher ${CEPH_AUTH_SERVICE_CIPHER} --auth-allowed-ciphers ${CEPH_AUTH_ALLOWED_CIPHERS} --auth-preferred-cipher ${CEPH_AUTH_PREFERRED_CIPHER}"

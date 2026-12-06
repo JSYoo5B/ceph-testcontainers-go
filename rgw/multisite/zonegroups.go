@@ -216,8 +216,11 @@ func (f *Fixture) detachZone(ctx context.Context, master, state *rgwZoneState) e
 		return errors.New("cannot detach a partially initialized RGW zone")
 	}
 	status, err := state.Gateway.State(ctx)
-	if err != nil || status == nil {
-		return fmt.Errorf("inspect leaving RGW zone: %v", err)
+	if err != nil {
+		return fmt.Errorf("inspect leaving RGW zone: %w", err)
+	}
+	if status == nil {
+		return errors.New("inspect leaving RGW zone: no gateway state")
 	}
 	if status.Running {
 		stop := 3 * time.Second

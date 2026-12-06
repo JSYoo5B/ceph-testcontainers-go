@@ -122,7 +122,7 @@ func testRGWSyncWatch(t *testing.T) {
 	seed := syncWatchPayload(-1)
 	sourceS3.Request(t, ctx, http.MethodPut, "/"+syncWatchBucket+"/seed", seed, http.StatusOK)
 	harness.WaitOwnedSyncObject(t, ctx, destinationS3, "/"+syncWatchBucket+"/seed", http.StatusOK, seed)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, link, bucket, "all")
+	harness.WaitOwnedBucketCheckpoint(t, ctx, bucket, "all")
 	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,18 +1,13 @@
 package ceph
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"debug/elf"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
+	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clockimage"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -21,12 +16,8 @@ import (
 // mon.sh and mon-join.sh read the two container paths in their mon-clock
 // block.
 const (
-	clockHelperInterposerPath = "/opt/ceph-testcontainers/clock/libfaketime.so.1"
-	clockHelperManifestPath   = "/opt/ceph-testcontainers/clock/build.json"
-	clockInterposerPath       = "/tc/clock/libfaketime.so.1"
-	clockOffsetPath           = "/tc/clock/offset"
-	// clockHelperFileLimit bounds each file read from the helper.
-	clockHelperFileLimit = 16 << 20
+	clockInterposerPath = "/tc/clock/libfaketime.so.1"
+	clockOffsetPath     = "/tc/clock/offset"
 )
 
 // clockField names one setting of ClockConfig.
@@ -191,137 +182,32 @@ type ClockInterposer struct {
 	Build string
 }
 
-// clockManifest is build.json of contract 1 of the clock helper.
-type clockManifest struct {
-	Schema int `json:"schema"`
-	Source struct {
-		Repository string `json:"repository"`
-		Tag        string `json:"tag"`
-		Commit     string `json:"commit"`
-		Tree       string `json:"tree"`
-	} `json:"source"`
-	Toolchain struct {
-		Compiler string `json:"compiler"`
-		Libc     string `json:"libc"`
-	} `json:"toolchain"`
-	Architecture string `json:"architecture"`
-	Interposer   struct {
-		Path             string  `json:"path"`
-		SHA256           string  `json:"sha256"`
-		Build            string  `json:"build"`
-		InterceptSyscall *bool   `json:"intercept_syscall"`
-		CompileFlags     *string `json:"compile_flags"`
-	} `json:"interposer"`
-}
-
-var (
-	clockGitObject = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	clockSHA256    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
-
-// clockMachines maps the manifest architecture to the ELF machine of the
-// interposer.
-var clockMachines = map[string]elf.Machine{"x86_64": elf.EM_X86_64, "aarch64": elf.EM_AARCH64}
-
-// admitClockInterposer validates the helper's manifest and interposer and
-// returns their identity. Any refusal names the helper image.
+// admitClockInterposer uses the image preflight's admission rule before
+// fixture startup copies any interposer into a daemon.
 func admitClockInterposer(image string, manifestData, interposer []byte) (ClockInterposer, error) {
-	refuse := func(format string, args ...any) (ClockInterposer, error) {
-		return ClockInterposer{}, invalidRequest("clock helper %s: "+format, append([]any{image}, args...)...)
+	identity, err := clockimage.Validate(image, manifestData, interposer)
+	if err != nil {
+		return ClockInterposer{}, classify(ErrImageCapability, err)
 	}
-	var m clockManifest
-	decoder := json.NewDecoder(bytes.NewReader(manifestData))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&m); err != nil {
-		return refuse("build manifest is not one contract-1 JSON object: %v", err)
-	}
-	if decoder.More() {
-		return refuse("build manifest holds more than one JSON value")
-	}
-	switch {
-	case m.Schema != 1:
-		return refuse("build manifest schema %d is not 1", m.Schema)
-	case m.Source.Repository == "" || m.Source.Tag == "":
-		return refuse("build manifest names no source repository or tag")
-	case !clockGitObject.MatchString(m.Source.Commit) || !clockGitObject.MatchString(m.Source.Tree):
-		return refuse("build manifest source commit and tree must be 40 lowercase hexadecimal digits")
-	case m.Interposer.Path != clockHelperInterposerPath:
-		return refuse("build manifest names interposer %q, not %s", m.Interposer.Path, clockHelperInterposerPath)
-	case m.Interposer.InterceptSyscall == nil || *m.Interposer.InterceptSyscall || m.Interposer.Build != "default":
-		return refuse("the interposer is not the libfaketime default build: the intercept-syscall build hangs every process that loads tcmalloc, as Ceph daemons do")
-	case m.Interposer.CompileFlags == nil || *m.Interposer.CompileFlags != "":
-		return refuse("the interposer was built with extra compile flags; only the upstream default flags are accepted")
-	case !clockSHA256.MatchString(m.Interposer.SHA256):
-		return refuse("build manifest interposer hash is not a lowercase SHA-256")
-	}
-	machine, ok := clockMachines[m.Architecture]
-	if !ok {
-		return refuse("build manifest architecture %q is not x86_64 or aarch64", m.Architecture)
-	}
-	sum := sha256.Sum256(interposer)
-	if hex.EncodeToString(sum[:]) != m.Interposer.SHA256 {
-		return refuse("interposer hash differs from its build manifest")
-	}
-	if err := checkClockInterposerELF(interposer, machine); err != nil {
-		return refuse("interposer: %v", err)
-	}
-	return ClockInterposer{
-		HelperImage:      image,
-		SourceRepository: m.Source.Repository, SourceTag: m.Source.Tag, SourceCommit: m.Source.Commit, SourceTree: m.Source.Tree,
-		Compiler: m.Toolchain.Compiler, Libc: m.Toolchain.Libc,
-		Architecture: m.Architecture, SHA256: m.Interposer.SHA256, Build: m.Interposer.Build,
-	}, nil
+	return ClockInterposer(identity), nil
 }
 
-// checkClockInterposerELF requires a little-endian ELF64 shared object for
-// machine that defines no syscall symbol: the intercept-syscall build exports
-// one, whatever its manifest says.
-func checkClockInterposerELF(data []byte, machine elf.Machine) error {
-	file, err := elf.NewFile(bytes.NewReader(data))
-	if err != nil {
-		return fmt.Errorf("not an ELF file: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-	switch {
-	case file.Class != elf.ELFCLASS64 || file.Data != elf.ELFDATA2LSB:
-		return errors.New("not a little-endian ELF64 file")
-	case file.Type != elf.ET_DYN:
-		return errors.New("not a shared object")
-	case file.Machine != machine:
-		return fmt.Errorf("built for %s, not %s", file.Machine, machine)
-	}
-	symbols, err := file.DynamicSymbols()
-	if err != nil {
-		return fmt.Errorf("read dynamic symbols: %w", err)
-	}
-	for _, symbol := range symbols {
-		if symbol.Name == "syscall" && symbol.Section != elf.SHN_UNDEF {
-			return errors.New("exports syscall, as the intercept-syscall build does")
-		}
-	}
-	return nil
-}
-
-// clockHelperRequest creates the helper container of the cluster with owner
-// ID owner. The helper has no executable; its container is created only so
-// that its files can be copied, and never starts.
+// clockHelperRequest creates, but never starts, the helper labelled for its cluster.
 func clockHelperRequest(owner string) []testcontainers.ContainerCustomizer {
-	return []testcontainers.ContainerCustomizer{
-		testcontainers.WithEntrypoint("/clock-helper-is-not-started"), testcontainers.WithCmd(),
-		testcontainers.WithNoStart(), testcontainers.WithLabels(map[string]string{clusterOwnerLabel: owner}),
-	}
+	return append(clockimage.Options(), testcontainers.WithLabels(map[string]string{clusterOwnerLabel: owner}))
 }
 
-// clockHelperFiles copies the interposer and the build manifest out of a
-// created, never started, container of the helper image, labelled for the
-// cluster with owner ID owner, and removes it.
+// clockHelperFiles copies the interposer and manifest with the same bounded
+// reads as image preflight, then removes the created helper.
 //
 //testdouble:dependency-port
 var clockHelperFiles = func(ctx context.Context, image, owner string) (manifest, interposer []byte, err error) {
 	ctr, err := runContainer(ctx, image, clockHelperRequest(owner)...)
 	if ctr != nil {
 		defer func() {
-			if terminateErr := ctr.Terminate(context.WithoutCancel(ctx)); terminateErr != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if terminateErr := ctr.Terminate(cleanupCtx); terminateErr != nil {
 				err = errors.Join(err, fmt.Errorf("remove clock helper container: %w", terminateErr))
 			}
 		}()
@@ -329,29 +215,13 @@ var clockHelperFiles = func(ctx context.Context, image, owner string) (manifest,
 	if err != nil {
 		return nil, nil, classifyDocker(ctx, fmt.Errorf("create clock helper container from %s: %w", image, err))
 	}
-	read := func(path string) ([]byte, error) {
-		r, err := ctr.CopyFileFromContainer(ctx, path)
-		if err != nil {
-			return nil, classify(ErrImageCapability, fmt.Errorf("clock helper %s has no %s: %w", image, path, err))
-		}
-		defer func() { _ = r.Close() }()
-		data, err := clusterutil.ReadLimited(r, clockHelperFileLimit)
-		var tooLarge *clusterutil.LimitError
-		switch {
-		case errors.As(err, &tooLarge):
-			return nil, invalidRequest("clock helper %s: %s is larger than %d bytes", image, path, clockHelperFileLimit)
-		case err != nil:
-			return nil, classifyDocker(ctx, fmt.Errorf("read %s from clock helper %s: %w", path, image, err))
-		}
-		return data, nil
+	manifest, interposer, err = clockimage.ReadFiles(ctx, ctr)
+	if errors.Is(err, clockimage.ErrCapability) {
+		err = classify(ErrImageCapability, err)
+	} else if err != nil {
+		err = classifyDocker(ctx, err)
 	}
-	if manifest, err = read(clockHelperManifestPath); err != nil {
-		return nil, nil, err
-	}
-	if interposer, err = read(clockHelperInterposerPath); err != nil {
-		return nil, nil, err
-	}
-	return manifest, interposer, nil
+	return manifest, interposer, err
 }
 
 // clockState is the clock instrumentation of a cluster: the admitted

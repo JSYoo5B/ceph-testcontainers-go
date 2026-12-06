@@ -20,7 +20,7 @@ type osdBootstrapFixture struct {
 
 func newOSDBootstrapFixture(t *testing.T) *osdBootstrapFixture {
 	t.Helper()
-	root := t.TempDir()
+	root := scriptFixtureRoot(t)
 	f := &osdBootstrapFixture{root: root, store: filepath.Join(root, "var/lib/ceph/osd/ceph-7"), script: filepath.Join(root, "osd.sh"), calls: filepath.Join(root, "calls")}
 	f.env = map[string]string{"CEPH_OSD_ID": "7", "CEPH_OSD_UUID": bootstrapOSDUUID, "CEPH_OSD_HOST": "synthetic-osd-host", "TC_FSID": bootstrapClusterFSID, "TC_CALLS": f.calls, "TC_STORE": f.store, "TC_FAIL_MKFS": "0", "TC_FAIL_CONFIG": "0", "TC_FAIL_BENCHMARK": "0"}
 	for _, dir := range []string{f.store, filepath.Join(root, "bin"), filepath.Join(root, "etc/ceph")} {

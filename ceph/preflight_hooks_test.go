@@ -148,3 +148,44 @@ func TestPreflightZoneConfinementIsTheBoundary(t *testing.T) {
 		t.Fatalf("agent %+v %+v", config, agent)
 	}
 }
+
+// The image check executes the bootstrap's own lookup and classifies its
+// refusal; a missing executable must not become a supported-image verdict.
+func TestPreflightBootstrapToolsUsesOperationLookup(t *testing.T) {
+	argv, err := preflightHooks{}.BootstrapToolsArgv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := scripts.ReadFile("internal/scripts/mon.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(data), "# BEGIN image-tools")
+	block, _, _ := strings.Cut(rest, "# END image-tools")
+	if block == "" || !strings.Contains(argv[2], block) {
+		t.Fatal("the probe does not execute the operation's image lookup")
+	}
+	for _, missing := range []string{"", "ceph-authtool", "monmaptool"} {
+		t.Run("missing="+missing, func(t *testing.T) {
+			bin := t.TempDir()
+			for _, tool := range []string{"ceph-authtool", "monmaptool"} {
+				if tool != missing {
+					if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", argv[1:]...)
+			cmd.Env = append(os.Environ(), "PATH="+bin)
+			out, runErr := cmd.CombinedOutput()
+			kind, refused := preflightHooks{}.BootstrapRefusal(out)
+			if missing == "" {
+				if runErr != nil || refused {
+					t.Fatalf("present tools: err=%v refused=%t", runErr, refused)
+				}
+			} else if runErr == nil || !refused || !errors.Is(kind, ErrImageCapability) {
+				t.Fatalf("missing tool: err=%v refusal=%v %t", runErr, kind, refused)
+			}
+		})
+	}
+}

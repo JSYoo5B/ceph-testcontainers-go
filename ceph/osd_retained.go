@@ -20,14 +20,16 @@ import (
 // container on it once. The cluster owns the store: Terminate discards it
 // with the owned volume, and the MONs keep the registration down meanwhile.
 type DetachedOSD struct {
-	cluster   *Container
-	id        int
-	osdUUID   string
-	fsid      string
-	placement OSDConfig
-	image     string
-	store     osdStoreIdentity
-	reopened  bool
+	cluster     *Container
+	id          int
+	osdUUID     string
+	fsid        string
+	placement   OSDConfig
+	image       string
+	store       osdStoreIdentity
+	reopened    bool
+	offlineTool *OSDOfflineTool
+	checkpoint  *OSDCheckpoint
 	// staleCleanups holds socket cleanups whose end was unconfirmed. A
 	// reopen settles them before it cleans again or creates a container, so
 	// that a late removal cannot unlink the successor's socket. Guarded by
@@ -280,6 +282,15 @@ func (c *Container) reopenOSD(ctx context.Context, detached *DetachedOSD, plan o
 // ID, whose ID another handle owns, or whose cluster has no volume storage
 // left. The caller holds c.mu.
 func (f osdFleet) checkReopenable(detached *DetachedOSD) error {
+	if err := f.checkOfflineHandle(detached); err != nil {
+		return err
+	}
+	return detached.checkCheckpointReopen()
+}
+
+// checkOfflineHandle admits the one parked generation only while it has no
+// tool attachment. The caller holds Container.mu.
+func (f osdFleet) checkOfflineHandle(detached *DetachedOSD) error {
 	id := detached.id
 	if detached.reopened || f.osdHandles.detachedOf(id) != detached {
 		return invalid(fmt.Errorf("osd.%d was already reopened", id))
@@ -289,6 +300,9 @@ func (f osdFleet) checkReopenable(detached *DetachedOSD) error {
 	}
 	if !f.stores.hasVolume() {
 		return errors.New("OSD volume storage is unavailable")
+	}
+	if detached.offlineTool != nil {
+		return invalidRequest("osd.%d has an offline tool attachment; close it before continuing", id)
 	}
 	return nil
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -808,7 +809,11 @@ func admitNetworkProfileTarget(ctx context.Context, c *ceph.Container, target te
 		if plane == ceph.ClusterNetworkPlane {
 			name = facts.ClusterNetworkName
 		}
-		owned = faulthook.Owns(c, target.GetContainerID())
+		var ownsErr error
+		owned, ownsErr = faulthook.Owns(ctx, c, target.GetContainerID())
+		if ownsErr != nil {
+			return fmt.Errorf("resolve the network profile target's ownership: %w", ownsErr)
+		}
 		return nil
 	})
 	if err != nil {
@@ -1061,7 +1066,7 @@ func admitNetemTarget(state nshelper.Target) error {
 func preflightNetem(ctx context.Context, backend netemBackend, image string, preflight netem.Preflight) (string, error) {
 	helper, err := backend.startHelper(ctx, image, "none")
 	if err != nil {
-		return "", errors.Join(faulthook.ClassifyDocker(ctx, fmt.Errorf("start the netem preflight helper: %w", err)), removeNetemHelper(ctx, backend, helper))
+		return "", errors.Join(classifyNetemStart(ctx, "start the netem preflight helper", err), removeNetemHelper(ctx, backend, helper))
 	}
 	imageID, err := func() (string, error) {
 		_, imageID, err := backend.helper(ctx, helper)
@@ -1080,6 +1085,15 @@ func preflightNetem(ctx context.Context, backend netemBackend, image string, pre
 	return imageID, errors.Join(err, removeNetemHelper(ctx, backend, helper))
 }
 
+// classifyNetemStart keeps a proven missing entrypoint an image refusal.
+func classifyNetemStart(ctx context.Context, label string, err error) error {
+	classified := netem.StartError(ctx, err)
+	if errors.Is(classified, netem.ErrImageUnsupported) {
+		return fmt.Errorf("%s: %w", label, classified)
+	}
+	return faulthook.ClassifyDocker(ctx, fmt.Errorf("%s: %w", label, err))
+}
+
 // runNetemScript runs netem.Script in helper.
 func runNetemScript(ctx context.Context, backend netemBackend, helper testcontainers.Container, label string, args ...string) (netem.Report, error) {
 	return netem.RunScript(ctx, func(ctx context.Context, label string, argv ...string) (supervised.Report, error) {
@@ -1092,7 +1106,7 @@ func runNetemScript(ctx context.Context, backend netemBackend, helper testcontai
 func startNetemHelper(ctx context.Context, backend netemBackend, image string, networkMode container.NetworkMode) (testcontainers.Container, error) {
 	helper, err := backend.startHelper(ctx, image, networkMode)
 	if err != nil {
-		return nil, errors.Join(faulthook.ClassifyDocker(ctx, fmt.Errorf("start the netem helper: %w", err)), removeNetemHelper(ctx, backend, helper))
+		return nil, errors.Join(classifyNetemStart(ctx, "start the netem helper", err), removeNetemHelper(ctx, backend, helper))
 	}
 	if _, started, err := backend.helper(ctx, helper); err != nil || started != image {
 		return nil, errors.Join(fmt.Errorf("the netem helper runs image %q instead of %s", started, image), err,
@@ -1375,7 +1389,11 @@ func (dockerNetemBackend) removeHelper(ctx context.Context, helper testcontainer
 }
 
 func (dockerNetemBackend) run(ctx context.Context, helper testcontainers.Container, label string, argv ...string) (supervised.Report, error) {
-	return supervised.Run(ctx, helper, label, netemCommandTimeout, 1<<20, 64<<10, argv...)
+	report, err := supervised.Run(ctx, helper, label, netemCommandTimeout, 1<<20, 64<<10, argv...)
+	if err != nil && imageexec.ContainerFailure(ctx, helper) {
+		return report, fmt.Errorf("%w: the helper image cannot run its entrypoint", netem.ErrImageUnsupported)
+	}
+	return report, err
 }
 
 func (dockerNetemBackend) cancel(ctx context.Context, helper testcontainers.Container, label, marker string) error {

@@ -487,3 +487,51 @@ func TestSetConfigModuleRestoreRefusesAnOutsideEditAfterItsEmptyValue(t *testing
 		t.Fatalf("outside edit overwritten: commands %q entries %+v", got, ctr.entries)
 	}
 }
+
+// TestSetConfigKeepsLocalizedMGRIdentity sets and restores the localized
+// Dashboard port of every form of MGR name, over an existing entry and over
+// absence, and holds node-a and node_a as two overrides at once.
+func TestSetConfigKeepsLocalizedMGRIdentity(t *testing.T) {
+	for _, id := range []string{"node-a", "node.a", "NodeA", "7"} {
+		t.Run(id, func(t *testing.T) {
+			name := "mgr/dashboard/" + id + "/ssl_server_port"
+			existing := ceph.ConfigEntry{Section: "mgr", Name: name, Value: "8080"}
+			ctr := &configFixture{entries: []ceph.ConfigEntry{existing}}
+			c := newConfigFixture(ctr)
+			h, err := SetConfig(t.Context(), c, ceph.ConfigSetting{Section: "mgr", Name: name, Value: "8443"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ctr.entries) != 1 || ctr.entries[0].Name != name || ctr.entries[0].Value != "8443" {
+				t.Fatalf("requested %s, stored %+v", name, ctr.entries)
+			}
+			if err := h.Restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(ctr.entries, []ceph.ConfigEntry{existing}) || len(heldConfig(c)) != 0 {
+				t.Fatalf("restoration left %+v", ctr.entries)
+			}
+		})
+	}
+	ctr := &configFixture{}
+	c := newConfigFixture(ctr)
+	var handles []*ConfigHandle
+	for _, id := range []string{"node-a", "node_a"} {
+		h, err := SetConfig(t.Context(), c, ceph.ConfigSetting{Section: "mgr", Name: "mgr/dashboard/" + id + "/ssl_server_port", Value: "8443"})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		handles = append(handles, h)
+	}
+	if len(ctr.entries) != 2 || len(heldConfig(c)) != 2 {
+		t.Fatalf("node-a and node_a share an entry or a reservation: %+v", ctr.entries)
+	}
+	for _, h := range handles {
+		if err := h.Restore(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ctr.entries) != 0 || len(heldConfig(c)) != 0 {
+		t.Fatalf("restoration left %+v", ctr.entries)
+	}
+}

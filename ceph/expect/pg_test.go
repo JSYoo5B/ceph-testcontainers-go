@@ -171,31 +171,37 @@ func TestPGExpectationSelectionAndCount(t *testing.T) {
 func TestPGExpectationRefusesInvalidExpectations(t *testing.T) {
 	observed := pgClean()
 	for name, e := range map[string]PGs{
-		"selects nothing":        {State: "active+clean"},
-		"negative count":         {Count: -1},
-		"more selected":          {Count: 1, Select: []ceph.PGID{"3.0", "3.1"}},
-		"negative size":          {Count: 1, ActingSize: -1},
-		"negative pool":          {Count: 1, Pool: ceph.PoolState{ID: -1}},
-		"fsid":                   {Count: 1, FSID: "cluster"},
-		"pgid":                   {Select: []ceph.PGID{"3.x"}},
-		"duplicate pgid":         {Select: []ceph.PGID{"3.0", "3.0"}},
-		"pgid of another pool":   {Select: []ceph.PGID{"4.0"}, Pool: ceph.PoolState{ID: 3}},
-		"state":                  {Count: 1, State: "active++clean"},
-		"empty token":            {Count: 1, Require: []string{""}},
-		"compound token":         {Count: 1, Forbid: []string{"active+clean"}},
-		"duplicate token":        {Count: 1, Require: []string{"active", "active"}},
-		"require and forbid":     {Count: 1, Require: []string{"clean"}, Forbid: []string{"clean"}},
-		"require outside state":  {Count: 1, State: "active+clean", Require: []string{"degraded"}},
-		"forbid of state":        {Count: 1, State: "active+clean", Forbid: []string{"clean"}},
-		"negative up":            {Count: 1, Up: []int{-1}},
-		"acting size":            {Count: 1, Acting: []int{0, 1}, ActingSize: 3},
-		"negative in acting":     {Count: 1, InActing: []int{-2}},
-		"duplicate not in up":    {Count: 1, NotInUp: []int{1, 1}},
-		"in and not in acting":   {Count: 1, InActing: []int{1}, NotInActing: []int{1}},
-		"in up outside up":       {Count: 1, Up: []int{0, 1}, InUp: []int{2}},
-		"not in acting of exact": {Count: 1, Acting: []int{0, 1}, NotInActing: []int{1}},
-		"primary below -1":       {Count: 1, ActingPrimary: []int{-2}},
-		"duplicate primary":      {Count: 1, ActingPrimary: []int{0, 0}},
+		"selects nothing":         {State: "active+clean"},
+		"negative count":          {Count: -1},
+		"more selected":           {Count: 1, Select: []ceph.PGID{"3.0", "3.1"}},
+		"negative size":           {Count: 1, ActingSize: -1},
+		"negative pool":           {Count: 1, Pool: ceph.PoolState{ID: -1}},
+		"fsid":                    {Count: 1, FSID: "cluster"},
+		"pgid":                    {Select: []ceph.PGID{"3.x"}},
+		"duplicate pgid":          {Select: []ceph.PGID{"3.0", "3.0"}},
+		"pgid of another pool":    {Select: []ceph.PGID{"4.0"}, Pool: ceph.PoolState{ID: 3}},
+		"state":                   {Count: 1, State: "active++clean"},
+		"duplicate state token":   {Count: 2, State: "active+active"},
+		"state repeats a token":   {Count: 1, State: "active+clean+active"},
+		"empty token":             {Count: 1, Require: []string{""}},
+		"compound token":          {Count: 1, Forbid: []string{"active+clean"}},
+		"duplicate token":         {Count: 1, Require: []string{"active", "active"}},
+		"require and forbid":      {Count: 1, Require: []string{"clean"}, Forbid: []string{"clean"}},
+		"require outside state":   {Count: 1, State: "active+clean", Require: []string{"degraded"}},
+		"forbid of state":         {Count: 1, State: "active+clean", Forbid: []string{"clean"}},
+		"negative up":             {Count: 1, Up: []int{-1}},
+		"acting size":             {Count: 1, Acting: []int{0, 1}, ActingSize: 3},
+		"negative in acting":      {Count: 1, InActing: []int{-2}},
+		"duplicate not in up":     {Count: 1, NotInUp: []int{1, 1}},
+		"in and not in acting":    {Count: 1, InActing: []int{1}, NotInActing: []int{1}},
+		"in up outside up":        {Count: 1, Up: []int{0, 1}, InUp: []int{2}},
+		"not in acting of exact":  {Count: 1, Acting: []int{0, 1}, NotInActing: []int{1}},
+		"primary below -1":        {Count: 1, ActingPrimary: []int{-2}},
+		"duplicate primary":       {Count: 1, ActingPrimary: []int{0, 0}},
+		"primary outside acting":  {Count: 2, Acting: []int{0, 1, 2}, ActingPrimary: []int{7}},
+		"one primary outside":     {Count: 2, Acting: []int{0, 1, 2}, ActingPrimary: []int{0, 7}},
+		"primary not in acting":   {Count: 2, NotInActing: []int{0, 1}, ActingPrimary: []int{0, 1}},
+		"primary of empty acting": {Count: 1, Acting: []int{}, ActingPrimary: []int{0}},
 	} {
 		if got, err := e.Evaluate(observed); !errors.Is(err, ceph.ErrInvalidRequest) || got.Matched || got.Observed.PGs != nil {
 			t.Fatalf("%s: %+v %v", name, got, err)
@@ -266,5 +272,33 @@ func TestPGEvaluationBoundsItsSummaryInPGOrder(t *testing.T) {
 	text := got.String()
 	if !strings.HasSuffix(text, "pg 3.7 required active: observed peering; 12 more") || strings.Contains(text, "pg 3.8") {
 		t.Fatalf("unbounded summary: %q", text)
+	}
+}
+
+// TestPGExpectationKeepsValidPrimaryAndStateBoundaries is the valid side of
+// the primary and state refusals: these expectations are ordinary
+// conditions that a cluster may not have reached yet.
+func TestPGExpectationKeepsValidPrimaryAndStateBoundaries(t *testing.T) {
+	observed := pgClean()
+	observed.PGs = append(observed.PGs,
+		ceph.PGState{PGID: "3.2", State: "unknown", Up: []int{}, Acting: []int{}, UpPrimary: -1, ActingPrimary: -1},
+		ceph.PGState{PGID: "3.3", State: "active+undersized+degraded", Up: []int{1, pgNone, pgNone}, Acting: []int{1, pgNone, pgNone}, UpPrimary: 1, ActingPrimary: 1})
+	for name, c := range map[string]struct {
+		e       PGs
+		matched bool
+	}{
+		"no primary with empty acting":    {PGs{Select: []ceph.PGID{"3.2"}, Acting: []int{}, ActingPrimary: []int{-1}}, true},
+		"no primary or a member":          {PGs{Select: []ceph.PGID{"3.0", "3.2"}, ActingPrimary: []int{-1, 0}}, true},
+		"repeated missing shard slots":    {PGs{Select: []ceph.PGID{"3.3"}, Acting: []int{1, pgNone, pgNone}, ActingPrimary: []int{1}}, true},
+		"alternative primaries in acting": {PGs{Select: []ceph.PGID{"3.0", "3.1"}, Acting: []int{0, 1, 2}, ActingPrimary: []int{0, 1}}, false},
+		"primary not forbidden":           {PGs{Select: []ceph.PGID{"3.0"}, NotInActing: []int{3}, ActingPrimary: []int{0}}, true},
+		"unmet primary":                   {PGs{Select: []ceph.PGID{"3.0"}, Acting: []int{0, 1, 2}, ActingPrimary: []int{1}}, false},
+		"future state token":              {PGs{Select: []ceph.PGID{"3.0"}, State: "active+clean+future_token"}, false},
+		"future required token":           {PGs{Select: []ceph.PGID{"3.0"}, Require: []string{"future_token"}}, false},
+	} {
+		got, err := c.e.Evaluate(observed)
+		if err != nil || got.Matched != c.matched || got.Matched != (len(got.Mismatches) == 0) {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
 	}
 }

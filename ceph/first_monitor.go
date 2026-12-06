@@ -60,6 +60,9 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 		return nil, err
 	}
 	defer c.mu.Unlock()
+	if err := c.prepareMonitorCapacity(ctx, "a"); err != nil {
+		return nil, err
+	}
 	if c.settings.monitorVolume {
 		// The first generation of the store starts the MON.
 		gens := c.monitorGenerations("a", func(ports []int) []testcontainers.ContainerCustomizer {
@@ -113,7 +116,7 @@ var firstMonitorReady = []string{"ceph", "--connect-timeout", "5", "status", "--
 // the bootstrap environment, its ready wait, the run directory, and either the
 // reserved host ports (created, not started) or the kept bridge address, then
 // the caller's options, the Messenger mode and the user configuration. ports is
-// nil on a bridge.
+// nil on a bridge. The caller holds Container.mu.
 func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcontainers.ContainerCustomizer) []testcontainers.ContainerCustomizer {
 	moduleOpts := []testcontainers.ContainerCustomizer{
 		testcontainers.WithEntrypoint("/bin/sh", "/tc/mon.sh"),
@@ -122,6 +125,7 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 		testcontainers.WithFiles(scriptFile("mon")),
 		testcontainers.WithWaitStrategy(wait.ForExec(firstMonitorReady).WithStartupTimeout(c.settings.startupTimeout)),
 	}
+	moduleOpts = append(moduleOpts, c.boundedStores.mount("mon.a", "/var/lib/ceph/mon/ceph-a")...)
 	moduleOpts = append(moduleOpts, c.runDir.mounts()...)
 	if ports == nil {
 		moduleOpts = append(moduleOpts, testcontainers.WithExposedPorts(c.settings.monitorExposedPorts()...), network.WithNetwork([]string{"ceph-mon"}, c.nets.public),

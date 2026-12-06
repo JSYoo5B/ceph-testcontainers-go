@@ -424,8 +424,9 @@ func validateNativeCommand(command NativeCommand) (string, error) {
 // that disappears or stops after the command was sent matches no category,
 // since the command may have run, and neither do context errors,
 // ErrNativeCommandIncomplete, ErrNativeInputClosed or
-// *NativeCommandUnstoppedError. The essential and client roles and the RGW
-// setup runtime provide python3; the cephfs role does not promise it.
+// *NativeCommandUnstoppedError. The project's essential, client, cephfs,
+// rbd-aux and rgw role images provide python3; every call still checks its
+// target, whatever the image.
 //
 //purpose:native
 func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.Container, command NativeCommand) (NativeCommandResult, error) {
@@ -474,13 +475,7 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 		return NativeCommandResult{}, invalidRequest("%s input serves another command", label)
 	}
 
-	var report supervised.Report
-	if in := command.Input; in != nil {
-		report, err = supervised.RunInputWithExecCushion(runCtx, target, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr,
-			supervised.Input{Limit: int64(command.MaxInput), Writes: in.writes, Closed: in.closed, Finished: in.finished}, command.Argv...)
-	} else {
-		report, err = supervised.RunWithExecCushion(runCtx, target, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr, command.Argv...)
-	}
+	report, err := runSupervisedNativeCommand(runCtx, target, label, command)
 	unstopped, _ := supervised.Unconfirmed(err)
 	var notStopped *supervised.NotStoppedError
 	if unstopped != "" && !errors.As(err, &notStopped) {
@@ -493,32 +488,65 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 			unstopped = ""
 		}
 	}
-	var exit *supervised.ExitError
 	c.finishInvocation(inv, unstopped, unstopped != "")
 	if cause := context.Cause(runCtx); err != nil && ctx.Err() == nil &&
 		(errors.Is(cause, errNativeTerminated) || errors.Is(cause, errNativeTargetRemoved)) {
 		err = fmt.Errorf("%s: %w: %w", label, cause, err)
 	}
 	err = safeNativeError(err)
-	switch {
-	case unstopped != "":
+	if unstopped != "" {
 		return NativeCommandResult{}, &NativeCommandUnstoppedError{invocation: inv, err: err}
-	case supervised.MissingPython(err):
-		return NativeCommandResult{}, &OperationError{Kind: ErrImageCapability, Op: label, Capability: "python3",
-			Err: fmt.Errorf("the container cannot run python3, which the supervisor needs: %w", err)}
-	case errors.As(err, &exit) && exit.Code == supervised.LaunchFailedExit:
-		// The program is not named: errors never contain the arguments.
-		return NativeCommandResult{}, &OperationError{Kind: ErrImageCapability, Op: label,
-			Err: errors.New("the program could not be started, for example because it does not exist or is not executable")}
-	case errors.As(err, &exit) && exit.Code == supervised.LaunchUnavailableExit:
-		return NativeCommandResult{}, &OperationError{Kind: ErrEnvironmentUnavailable, Op: label,
-			Err: errors.New("the program could not be started for want of a process or memory, or because a security policy refused it")}
+	}
+	if launchErr := nativeLaunchError(label, "the container", err); launchErr != nil {
+		return NativeCommandResult{}, launchErr
+	}
+	switch {
 	case err != nil && ctx.Err() == nil && !errors.Is(err, errNativeTerminated) && !errors.Is(err, errNativeTargetRemoved):
 		// The command may have run: its outcome is unknown.
 		return NativeCommandResult{}, classifyNativeBackend(err, true)
 	case err != nil:
 		return NativeCommandResult{}, err
 	}
+	return nativeCommandResult(label, report)
+}
+
+// runSupervisedNativeCommand runs a validated command in target under the
+// supervisor, with its Input attached when it has one. Admission, invocation
+// tracking and stopping an unconfirmed command stay with the caller.
+func runSupervisedNativeCommand(ctx context.Context, target testcontainers.Container, label string, command NativeCommand) (supervised.Report, error) {
+	if in := command.Input; in != nil {
+		return supervised.RunInputWithExecCushion(ctx, target, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr,
+			supervised.Input{Limit: int64(command.MaxInput), Writes: in.writes, Closed: in.closed, Finished: in.finished}, command.Argv...)
+	}
+	return supervised.RunWithExecCushion(ctx, target, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr, command.Argv...)
+}
+
+// nativeLaunchError classifies a supervisor that could not start the
+// command: a container without python3, a program that does not exist or is
+// not executable, and one refused for want of a process or memory or by a
+// security policy. It returns nil for any other error. where names the
+// container in the messages, which never name the program: errors never
+// contain the arguments. err must already be safe to show.
+func nativeLaunchError(label, where string, err error) error {
+	var exit *supervised.ExitError
+	switch {
+	case supervised.MissingPython(err):
+		return &OperationError{Kind: ErrImageCapability, Op: label, Capability: "python3",
+			Err: fmt.Errorf("%s cannot run python3, which the supervisor needs: %w", where, err)}
+	case errors.As(err, &exit) && exit.Code == supervised.LaunchFailedExit:
+		return &OperationError{Kind: ErrImageCapability, Op: label,
+			Err: fmt.Errorf("the program could not be started in %s, for example because it does not exist or is not executable", where)}
+	case errors.As(err, &exit) && exit.Code == supervised.LaunchUnavailableExit:
+		return &OperationError{Kind: ErrEnvironmentUnavailable, Op: label,
+			Err: fmt.Errorf("the program could not be started in %s for want of a process or memory, or because a security policy refused it", where)}
+	}
+	return nil
+}
+
+// nativeCommandResult returns the result of a supervisor report. A command
+// that timed out or exceeded an output limit returns its result with an error
+// that wraps ErrNativeCommandIncomplete; a nonzero exit is a result.
+func nativeCommandResult(label string, report supervised.Report) (NativeCommandResult, error) {
 	result := NativeCommandResult{Stdout: report.Stdout, Stderr: report.Stderr, ExitCode: report.ExitCode,
 		TimedOut: report.TimedOut, StdoutTruncated: report.StdoutTruncated, StderrTruncated: report.StderrTruncated,
 		InputWritten: report.InputWritten, InputDelivered: report.InputDelivered, InputEOF: report.InputEOF}

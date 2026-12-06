@@ -7,6 +7,7 @@ The Go AST catalog reads source only. Compiled profile verification belongs to
 from collections import Counter
 import contextlib
 import io
+import json
 from pathlib import Path
 import re
 import shlex
@@ -35,35 +36,38 @@ RELEASE_RETRY = "${{ inputs.require_profiles && matrix.category != 'optional' }}
 FAILED_NATIVE = "failure() || steps.native.outcome == 'failure'"
 
 class PublicBlockIOQualificationTests(unittest.TestCase):
-    def test_disposable_qualification_is_explicit_and_uses_source_owned_batch(self):
-        workflow = (ROOT / '.github/workflows/block-fault-probe.yml').read_text()
+    def test_qualification_matrix_reads_every_supported_release(self):
+        workflow = (ROOT / '.github/workflows/block-io.yml').read_text()
         jobs = dict(blocks(workflow.split('\njobs:\n', 1)[1], r'^  ([\w-]+):$'))
-        self.assertEqual(re.search(r'^    if: (.+)$', jobs['probe'], re.MULTILINE)[1], '${{ !inputs.public_api }}')
+        release_step = next(step for step in steps(jobs['releases']) if 'id: releases' in step)
+        self.assertEqual(scalar(release_step, 'working-directory'), '.github/scripts')
+        program = release_step.split("<<'PY' >> \"$GITHUB_OUTPUT\"\n", 1)[1].rsplit('\n          PY', 1)[0]
+        program = '\n'.join(line[10:] for line in program.splitlines())
+        # A new table row must reach the matrix without changing the workflow.
+        for releases in (runner.SUPPORTED_RELEASES, (*runner.SUPPORTED_RELEASES, ('99.1.2', 'test', 'test-image'))):
+            with self.subTest(releases=releases), mock.patch.object(runner, 'SUPPORTED_RELEASES', releases):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    exec(program, {})
+                key, matrix = output.getvalue().strip().split('=', 1)
+                self.assertEqual(key, 'matrix')
+                self.assertEqual(json.loads(matrix), {'release': [release for release, _, _ in releases]})
+
+    def test_disposable_qualification_is_explicit_and_uses_source_owned_batch(self):
+        workflow = (ROOT / '.github/workflows/block-io.yml').read_text()
+        self.assertIn('\non:\n  workflow_dispatch:\n', workflow)
+        self.assertNotIn('pull_request:', workflow)
+        jobs = dict(blocks(workflow.split('\njobs:\n', 1)[1], r'^  ([\w-]+):$'))
+        self.assertEqual(set(jobs), {'releases', 'public-api'})
         public = jobs['public-api']
-        self.assertEqual(re.search(r'^    if: (.+)$', public, re.MULTILINE)[1],
-                         "github.event_name == 'workflow_dispatch' && inputs.public_api")
-        public_steps = steps(public)
-        prepare = next(step for step in public_steps if 'uses: ./.github/actions/block-io-kernel' in step)
-        self.assertEqual(scalar(prepare, 'prepare_kernel'), "${{ inputs.prepare_kernel && 'true' || 'false' }}")
-        self.assertEqual(set(re.findall(r'(?m)^          (\w+): ', prepare.split('        with:\n', 1)[1])),
-                         {'prepare_kernel'})
+        self.assertEqual(scalar(public, 'needs'), 'releases')
+        self.assertEqual(scalar(public, 'uses'), './.github/workflows/tagged-runtime.yml')
+        self.assertEqual(scalar(public, 'matrix'), '${{ fromJSON(needs.releases.outputs.matrix) }}')
+        self.assertEqual(scalar(public, 'category'), 'optional')
+        self.assertEqual(scalar(public, 'optional_batch'), 'block_io')
+        self.assertEqual(scalar(public, 'release'), '${{ matrix.release }}')
+        self.assertEqual(scalar(public, 'fail-fast'), 'false')
         self.assertKernelPreparation((ROOT / BLOCK_IO_KERNEL).read_text())
-        # The tests name the helper, so it is pulled with the test images,
-        # after compilation and before the native batch, on the role layout.
-        self.assertEqual(scalar(public, 'SCENARIO_IMAGE_LAYOUT'), 'roles')
-        compiled = next(i for i, step in enumerate(public_steps) if 'tag_scenarios.py compile' in step)
-        pulled = next(i for i, step in enumerate(public_steps) if 'in_test_images.py' in step)
-        native = next(i for i, step in enumerate(public_steps) if 'tag_scenarios.py optional' in step)
-        self.assertLess(compiled, pulled)
-        self.assertLess(pulled, native)
-        self.assertEqual(scalar(public_steps[pulled], 'name'), 'Prepare Ryuk and the test images')
-        self.assertIn('--compile artifacts/blockio/compile', public_steps[pulled])
-        self.assertNotIn('continue-on-error', public_steps[pulled])
-        self.assertIn('--category optional', public)
-        self.assertIn('--batch block_io --package ./internal/integration', public)
-        self.assertIn('--binary artifacts/blockio/compile', public)
-        self.assertIn('steps.baseline.outcome ==', public)
-        self.assertNotIn('docker push', public)
         self.assertNotIn('packages: write', workflow)
         self.assertNoHelperBuild(workflow)
         source = (ROOT / 'internal/integration/public_block_io_integration_test.go').read_text()
@@ -213,8 +217,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
     COMMAND = "ci-command.yml"
     # The fixed status of the requested CI that a reviewer required.
     GATE = "requested-ci-gate.yml"
-    # The scratch-device research probe (#7): its own paths only, no scenarios.
-    BLOCK_FAULT_PROBE = "block-fault-probe.yml"
+    # Explicit public block I/O qualification on every supported release.
+    BLOCK_IO = "block-io.yml"
     # The native ARM64 qualification of the source-owned arm64 cohort.
     ARM64 = "arm64.yml"
     PERIODIC_SCHEDULE = "41 4 * * *"
@@ -419,13 +423,13 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_pr_checks_are_separate_workflows_with_independent_entry_points(self):
         expected = {"code.yml", "tagged-runtime.yml", "native-regressions.yml", "experiments.yml", self.PERIODIC,
-                    self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.BLOCK_FAULT_PROBE, self.ARM64,
+                    self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.BLOCK_IO, self.ARM64,
                     "structural-review.yml", "required-short.yml",
                     "structural-collect.yml", *self.ENTRY_POINTS}
         self.assertEqual(set(self.workflows), expected)
-        probe = self.workflows[self.BLOCK_FAULT_PROBE]
-        self.assertIn("\non:\n  pull_request:\n    paths:\n", probe)
-        self.assertNotIn("tagged-runtime.yml", probe)
+        block_io = self.workflows[self.BLOCK_IO]
+        self.assertIn("\non:\n  workflow_dispatch:\n", block_io)
+        self.assertIn("tagged-runtime.yml", block_io)
         self.assertEqual(set(self.ENTRY_POINTS), self.GATING | self.SCOPED)
         self.assertNotIn("test.yml", self.workflows)
         ignored = "".join("      - " + path + "\n" for path in self.RUNTIME_PATHS_IGNORE)
@@ -1063,7 +1067,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         # Plan and runtime check out the source to test. Block I/O also
         # checks out its kernel preparation from the workflow's commit.
         self.assertEqual(reusable.count("uses: actions/checkout@v7"), 3)
-        self.assertEqual(reusable.count("          ref: ${{ inputs.ref }}\n"), 2)
+        self.assertEqual(reusable.count("          ref: ${{ inputs.ref }}\n"), 1)
+        self.assertEqual(reusable.count("          ref: ${{ needs.plan.outputs.checkout }}\n"), 1)
         runtime_steps = steps(runtime)
         prepared = next(step for step in runtime_steps if "uses: ./.github/actions/scenario-images" in step)
         # Every runtime job prepares the role tags of the release that its
@@ -1209,7 +1214,6 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(arm64_input, "options"), supported)
         self.assertEqual(scalar(arm64_input, "default"), default)
         self.assertIn("      release: ${{ inputs.release || " + default + " }}\n", arm64)
-        self.assertRegex(self.workflows["block-fault-probe.yml"], r"(?m)^        release: " + re.escape(supported) + "$")
         runtime_input = self.workflows["tagged-runtime.yml"].split("\n      release:\n", 1)[1].split("\n      changed_since:", 1)[0]
         self.assertEqual(scalar(runtime_input, "default"), default)
         literals = re.findall(r"'(\d+\.\d+\.\d+)'", "\n".join(self.workflows.values()))
@@ -1867,6 +1871,44 @@ class ChangedSelectionIdentityWorkflowTests(unittest.TestCase):
                     self.assertEqual(interpolate(folded(caller, "changed_head"), context), head if selected else "")
         for filename in ("short.yml", "periodic.yml", "release-matrix.yml"):
             self.assertNotIn("changed_head", (ROOT / (".github/workflows/" + filename)).read_text())
+
+    def test_plan_resolves_a_proven_test_merge_that_every_runtime_job_tests(self):
+        reusable = (ROOT / ".github/workflows/tagged-runtime.yml").read_text()
+        jobs = dict(blocks(reusable.split("\njobs:\n", 1)[1], r"^  ([\w-]+):$"))
+        plan_steps = steps(jobs["plan"])
+        resolve = next(step for step in plan_steps if "tag_scenarios.py test-merge" in run_command(step))
+        planned = engine_step(plan_steps, "plan")
+        checkout = next(step for step in plan_steps if "uses: actions/checkout@v7" in step)
+        # Resolved after the full-history checkout and before anything reads the tree.
+        self.assertEqual(plan_steps.index(checkout) + 1, plan_steps.index(resolve))
+        self.assertLess(plan_steps.index(resolve), plan_steps.index(planned))
+        self.assertEqual(scalar(resolve, "if"), "inputs.changed_head != ''")
+        self.assertEqual(scalar(resolve, "SCENARIO_CHANGED_SINCE"), "${{ inputs.changed_since }}")
+        self.assertEqual(scalar(resolve, "SCENARIO_CHANGED_HEAD"), "${{ inputs.changed_head }}")
+        command = run_command(resolve)
+        for option, variable in (("--base", "SCENARIO_CHANGED_SINCE"), ("--head", "SCENARIO_CHANGED_HEAD"),
+                                 ("--github-output", "GITHUB_OUTPUT")):
+            self.assertIn(option + ' "$' + variable + '"', command)
+        self.assertNotIn("--merge-ref", command)
+        outputs = jobs["plan"].split("    steps:", 1)[0]
+        self.assertEqual(scalar(outputs, "ref"), "${{ steps.test_merge.outputs.ref || inputs.ref }}")
+        self.assertEqual(scalar(outputs, "checkout"), "${{ steps.test_merge.outputs.checkout || inputs.ref }}")
+        self.assertEqual(scalar(outputs, "merge_base"), "${{ steps.test_merge.outputs.merge_base }}")
+        runtime_steps = steps(jobs["runtime"])
+        runtime_checkout = next(step for step in runtime_steps if "uses: actions/checkout@v7" in step)
+        self.assertEqual(scalar(runtime_checkout, "ref"), "${{ needs.plan.outputs.checkout }}")
+        # A merge Plan built is rebuilt right after the checkout, before anything reads the tree.
+        rebuild = runtime_steps[runtime_steps.index(runtime_checkout) + 1]
+        self.assertIn("name: Rebuild the test merge Plan selected from", rebuild)
+        self.assertEqual(scalar(rebuild, "if"), "needs.plan.outputs.merge_base != ''")
+        self.assertEqual(scalar(rebuild, "SCENARIO_CHANGED_SINCE"), "${{ inputs.changed_since }}")
+        self.assertEqual(scalar(rebuild, "SCENARIO_CHANGED_HEAD"), "${{ inputs.changed_head }}")
+        self.assertEqual(scalar(rebuild, "SCENARIO_MERGE_BASE"), "${{ needs.plan.outputs.merge_base }}")
+        self.assertEqual(scalar(rebuild, "SCENARIO_TEST_MERGE"), "${{ needs.plan.outputs.ref }}")
+        command = run_command(rebuild)
+        for option, variable in (("--base", "SCENARIO_CHANGED_SINCE"), ("--head", "SCENARIO_CHANGED_HEAD"),
+                                 ("--merge-base", "SCENARIO_MERGE_BASE"), ("--expect", "SCENARIO_TEST_MERGE")):
+            self.assertIn(option + ' "$' + variable + '"', command)
 
 
 class RequiredShortTests(unittest.TestCase):

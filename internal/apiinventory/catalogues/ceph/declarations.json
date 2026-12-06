@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 322,
+  "count": 352,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -625,9 +625,55 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.DetachedMonitor",
+      "kind": "type",
+      "proposed": "ceph.DetachedMonitor",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.ClusterFSID",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.ClusterFSID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.Name",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.Name",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.OpenOfflineTool",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image string) (*MonitorOfflineTool, error)",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.OpenOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitor.Reopen",
+      "kind": "method",
+      "signature": "func(ctx context.Context, opts ...DaemonOptions) (*MonitorContainer, error)",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.Reopen",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.DetachedOSD",
       "kind": "type",
       "proposed": "ceph.DetachedOSD",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedOSD.Checkpoint",
+      "kind": "method",
+      "signature": "func(ctx context.Context, maxBytes int64) (*OSDCheckpoint, error)",
+      "receiver": "*DetachedOSD",
+      "proposed": "ceph.DetachedOSD.Checkpoint",
       "decision": "baseline"
     },
     {
@@ -652,6 +698,14 @@
       "signature": "func() string",
       "receiver": "*DetachedOSD",
       "proposed": "ceph.DetachedOSD.Image",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedOSD.OpenOfflineTool",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image string) (*OSDOfflineTool, error)",
+      "receiver": "*DetachedOSD",
+      "proposed": "ceph.DetachedOSD.OpenOfflineTool",
       "decision": "baseline"
     },
     {
@@ -749,6 +803,46 @@
       "kind": "function",
       "signature": "func(c *Container) (ClusterFacts, error)",
       "proposed": "ceph.FactsOf",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustion",
+      "kind": "type",
+      "proposed": "ceph.FilesystemExhaustion",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustion.Release",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*FilesystemExhaustion",
+      "proposed": "ceph.FilesystemExhaustion.Release",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustion.Status",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (FilesystemExhaustionStatus, error)",
+      "receiver": "*FilesystemExhaustion",
+      "proposed": "ceph.FilesystemExhaustion.Status",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemExhaustionStatus",
+      "kind": "type",
+      "proposed": "ceph.FilesystemExhaustionStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemFill",
+      "kind": "type",
+      "proposed": "ceph.FilesystemFill",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.FilesystemUsage",
+      "kind": "type",
+      "proposed": "ceph.FilesystemUsage",
       "decision": "baseline"
     },
     {
@@ -1058,6 +1152,22 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorContainer.Detach",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*DetachedMonitor, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.Detach",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorContainer.ExhaustFilesystem",
+      "kind": "method",
+      "signature": "func(ctx context.Context, fill FilesystemFill) (*FilesystemExhaustion, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.ExhaustFilesystem",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1090,9 +1200,47 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorOfflineTool",
+      "kind": "type",
+      "proposed": "ceph.MonitorOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool.Close",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool.Run",
+      "kind": "method",
+      "signature": "func(ctx context.Context, command NativeCommand) (NativeCommandResult, error)",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorOfflineTool.StorePath",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.StorePath",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorStorage",
       "kind": "type",
       "proposed": "ceph.MonitorStorage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorStorage.WithFilesystemLimit",
+      "kind": "method",
+      "signature": "func(maxBytes int64) MonitorStorage",
+      "receiver": "MonitorStorage",
+      "proposed": "ceph.MonitorStorage.WithFilesystemLimit",
       "decision": "baseline"
     },
     {
@@ -1321,6 +1469,28 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDCheckpoint",
+      "kind": "type",
+      "proposed": "ceph.OSDCheckpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDCheckpoint.Close",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDCheckpoint",
+      "proposed": "ceph.OSDCheckpoint.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDCheckpoint.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDCheckpoint",
+      "proposed": "ceph.OSDCheckpoint.Restore",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDConfig",
       "kind": "type",
       "proposed": "ceph.OSDConfig",
@@ -1349,6 +1519,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDContainer.ExhaustFilesystem",
+      "kind": "method",
+      "signature": "func(ctx context.Context, fill FilesystemFill) (*FilesystemExhaustion, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.ExhaustFilesystem",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1362,6 +1540,14 @@
       "signature": "func() OSDConfig",
       "receiver": "*OSDContainer",
       "proposed": "ceph.OSDContainer.Placement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDContainer.Release",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Release",
       "decision": "baseline"
     },
     {
@@ -1489,6 +1675,36 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDOfflineTool",
+      "kind": "type",
+      "proposed": "ceph.OSDOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.Close",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.Run",
+      "kind": "method",
+      "signature": "func(ctx context.Context, command NativeCommand) (NativeCommandResult, error)",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.StorePath",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.StorePath",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDOptions",
       "kind": "type",
       "proposed": "ceph.OSDOptions",
@@ -1528,6 +1744,14 @@
       "signature": "func(size int64) OSDStorage",
       "receiver": "OSDStorage",
       "proposed": "ceph.OSDStorage.WithBlockSize",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDStorage.WithFilesystemLimit",
+      "kind": "method",
+      "signature": "func(maxBytes int64) OSDStorage",
+      "receiver": "OSDStorage",
+      "proposed": "ceph.OSDStorage.WithFilesystemLimit",
       "decision": "baseline"
     },
     {

@@ -250,13 +250,7 @@ esac
 case "$op" in
 inspect)
     path=$1 sock=$2
-    if python3 -c 'import ctypes; ctypes.CDLL(None).renameat2' 2>/dev/null; then echo rename=1
-    else echo rename=0; fi
-    if command -v flock >/dev/null 2>&1; then echo flock=1; else echo flock=0; fi
-    if command -v ceph-immutable-object-cache >/dev/null 2>&1; then echo binary=1; else echo binary=0; fi
-    dir=$(ceph-conf --show-config-value plugin_dir 2>/dev/null)
-    if test -n "$dir" && test -f "$dir/librbd/libceph_librbd_parent_cache.so"; then echo plugin=1; else echo plugin=0; fi
-    parent_kind=$(parent_state "$path") && socket_parent=$(parent_state "$sock") || exit 1
+` + ImageProbeScript + `    parent_kind=$(parent_state "$path") && socket_parent=$(parent_state "$sock") || exit 1
     if test "$socket_parent" = invalid; then echo socket=invalid-parent
     elif exists "$sock"; then echo socket=1
     else echo socket=0; fi

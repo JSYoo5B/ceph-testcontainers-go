@@ -54,10 +54,14 @@ values.
    a configuration that holds a slice or map clones it with `slices.Clone` or
    `maps.Clone`, never with `append([]T(nil), v...)`, because the latter turns a
    non-nil empty slice into nil and so erases the explicit-empty distinction that
-   validators such as the messenger mode list rely on. Live handles that the
-   operation is meant to reference (for example the `*ClientConfig` of a tenant
-   attachment, whose identity the ownership check compares by pointer) keep their
-   identity and are never cloned. `OSDOptions` holds only strings, so a struct
+   validators such as the messenger mode list rely on. An option function
+   takes this copy when it is created, not when it is applied: a later change
+   to the caller's slice must not reach an option that already exists, and
+   each application still resolves its own copy. Validation stays at
+   application. Live handles that the operation is meant to reference (for
+   example the `*ClientConfig` of a tenant attachment, whose identity the
+   ownership check compares by pointer) keep their identity and are never
+   cloned. `OSDOptions` holds only strings, so a struct
    copy is already independent.
 8. **No second option surface for the dependency.** The grouped value is the
    primary API. The testcontainers escape stays narrow and is documented per
@@ -169,16 +173,21 @@ cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithOSDStorage(storage))
   refused as explicit invalid settings and never read as the default. Two
   `WithOSDStorage` options that set the same field are refused even when equal;
   different fields compose in any order. Within one value a later call replaces
-  the earlier one. The combination rules (MemStore with in-memory or
-  volume storage, in-memory with volume storage) refuse
-  before any resource is created.
+  the earlier one. The combination rules refuse MemStore with in-memory,
+  volume or bounded filesystem storage, and any two of in-memory
+  (`WithInMemory`), volume (`WithVolume`) and bounded filesystem
+  (`WithFilesystemLimit`) storage, before any resource is created.
 - **Reconciliation with `OSDConfig` and `OSDOptions`.** `OSDConfig` is the
   per-OSD placement and `OSDOptions` (AddOSD) is per-call placement and image.
-  These storage settings are cluster-wide: the runtime keeps one volume or one
-  tmpfs for all OSDs and AddOSD reads the cluster settings. A per-OSD
-  `OSDConfig{}.WithVolume()` would need per-OSD storage plumbing that does not
-  exist, so it is not offered and `OSDConfig` is not made to carry storage.
-  Placement stays in `OSDConfig`; storage stays cluster-wide in `OSDStorage`.
+  These storage settings are cluster-wide, and AddOSD reads the cluster
+  settings. The store each setting creates is a separate matter: by default
+  each OSD keeps its file in its own container, `WithInMemory` and
+  `WithVolume` keep every OSD's file in one volume that the cluster shares,
+  and `WithFilesystemLimit` creates an independent bounded filesystem for each
+  OSD. The selection stays cluster-wide even when the stores are per OSD:
+  there is no per-OSD storage choice such as `OSDConfig{}.WithVolume()`, and
+  `OSDConfig` does not carry storage. Placement stays in `OSDConfig`; storage
+  stays cluster-wide in `OSDStorage`.
 - **No slice or map member**, so a struct copy is independent. A member that holds
   one must use `slices.Clone`, which keeps nil and non-nil empty apart.
 

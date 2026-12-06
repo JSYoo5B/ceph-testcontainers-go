@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 336,
+  "count": 350,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -95,6 +95,26 @@
       "ErasureCodeConfig.AllowOverwrites field bool",
       "ErasureCodeConfig.K field int",
       "ErasureCodeConfig.M field int"
+    ],
+    "ceph.FilesystemExhaustionStatus": [
+      "FilesystemExhaustionStatus.After field FilesystemUsage `json:\"after\"`",
+      "FilesystemExhaustionStatus.AtRefusal field *FilesystemUsage `json:\"at_refusal\"`",
+      "FilesystemExhaustionStatus.Before field FilesystemUsage `json:\"before\"`",
+      "FilesystemExhaustionStatus.Closed field bool `json:\"closed\"`",
+      "FilesystemExhaustionStatus.Errno field int `json:\"errno\"`",
+      "FilesystemExhaustionStatus.Outcome field string `json:\"outcome\"`",
+      "FilesystemExhaustionStatus.Released field bool `json:\"released\"`",
+      "FilesystemExhaustionStatus.WrittenBytes field int64 `json:\"written_bytes\"`"
+    ],
+    "ceph.FilesystemFill": [
+      "FilesystemFill.MaxBytes field int64",
+      "FilesystemFill.Timeout field time.Duration"
+    ],
+    "ceph.FilesystemUsage": [
+      "FilesystemUsage.AvailableBytes field int64 `json:\"available_bytes\"`",
+      "FilesystemUsage.Device field uint64 `json:\"device\"`",
+      "FilesystemUsage.FreeInodes field uint64 `json:\"free_inodes\"`",
+      "FilesystemUsage.TotalBytes field int64 `json:\"total_bytes\"`"
     ],
     "ceph.FullRatioSnapshot": [
       "FullRatioSnapshot.Epoch field uint32",

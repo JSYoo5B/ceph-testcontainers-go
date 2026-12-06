@@ -171,8 +171,16 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 // that a signal killed, or whose cleanup failed, leaves its invocation
 // unconfirmed (see Unconfirmed) also when the run ended meanwhile.
 func RunInputWithExecCushion(ctx context.Context, ctr testcontainers.Container, label string, processLimit, execCushion time.Duration, stdoutLimit, stderrLimit int, input Input, argv ...string) (Report, error) {
+	// An incomplete input is refused below; it may have no Finished channel
+	// to close.
 	var finish sync.Once
-	finished := func() { finish.Do(func() { close(input.Finished) }) }
+	finished := func() {
+		finish.Do(func() {
+			if input.Finished != nil {
+				close(input.Finished)
+			}
+		})
+	}
 	defer finished()
 	if err := ctx.Err(); err != nil {
 		return Report{}, err

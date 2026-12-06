@@ -11,7 +11,7 @@ import (
 
 // runProbe runs ProbeScript with PATH set to a directory of the given
 // executables, each a shell script with the given body.
-func runProbe(t *testing.T, tools map[string]string) Probe {
+func runProbeScript(t *testing.T, tools map[string]string, script string) []byte {
 	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -27,12 +27,18 @@ func runProbe(t *testing.T, tools map[string]string) Probe {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(python, "-I", "-c", ProbeScript)
+	cmd := exec.Command(python, "-I", "-c", script)
 	cmd.Env = []string{"PATH=" + dir}
 	raw, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("probe script: %v", err)
 	}
+	return raw
+}
+
+func runProbe(t *testing.T, tools map[string]string) Probe {
+	t.Helper()
+	raw := runProbeScript(t, tools, ProbeScript)
 	probe, err := ParseProbe(raw)
 	if err != nil {
 		t.Fatalf("%v: %s", err, raw)
@@ -112,5 +118,45 @@ func TestParseProbeRefusesIncompleteOutput(t *testing.T) {
 	}
 	if _, err := ParseProbe([]byte(`{"gates":` + gates("observed", "observed", "observed", "observed") + `,"targets":["linear"]}`)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestImageProbeSharesKeeperToolsGate(t *testing.T) {
+	for _, missing := range append([]string{""}, ProbeTools...) {
+		t.Run("missing-"+missing, func(t *testing.T) {
+			tools := map[string]string{}
+			for _, tool := range ProbeTools {
+				if tool != missing {
+					tools[tool] = "exit 0"
+				}
+			}
+			// A host target command must not run in the image-only probe.
+			tools["dmsetup"] = `[ "$1" = help ] || exit 99; exit 0`
+			if missing == "dmsetup" {
+				delete(tools, "dmsetup")
+			}
+			gate, err := ParseImageProbe(runProbeScript(t, tools, ImageProbeScript))
+			if err != nil {
+				t.Fatal(err)
+			}
+			native := runProbe(t, tools).Gate(GateTools)
+			if gate.State != native.State || gate.Kind != native.Kind || !slices.Equal(gate.Missing, native.Missing) {
+				t.Fatalf("image/keeper differ: %+v / %+v", gate, native)
+			}
+			if missing == "" && gate.State != GateObserved {
+				t.Fatalf("valid image refused: %+v", gate)
+			}
+			if missing != "" && (gate.State != GateUnavailable || gate.Kind != GateImage || !slices.Equal(gate.Missing, []string{missing})) {
+				t.Fatalf("missing tool accepted: %+v", gate)
+			}
+		})
+	}
+}
+
+func TestParseImageProbeRejectsInconclusiveReports(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"key":"drivers","state":"observed"}`, `{"key":"tools","state":"unknown"}`, `{"key":"tools","state":"unavailable","kind":"environment"}`, `{"key":"tools","state":"observed","missing":["sh"]}`} {
+		if _, err := ParseImageProbe([]byte(raw)); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
 	}
 }
