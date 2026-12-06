@@ -29,7 +29,10 @@ retries and assertion failures stay with the test.
   restarted or replaced daemon fail as `gid`.
 - `Owned`: every holder in `Ranks` is one of this fixture's daemons.
 - `AllRanksActive`: every rank below the reported max_mds is up:active.
-- `Exact`: no up:active rank outside `Ranks`.
+- `Exact`: no up:active rank outside `Ranks`. With no `Ranks`, it requires
+  that no rank is up:active. Combined with `AllRanksActive`, `Ranks` must
+  cover every required rank: an empty `Ranks`, or one that misses a rank
+  below a positive `MaxMDS`, is `ceph.ErrInvalidRequest`.
 - `FilesystemID` and `MaxMDS`: the native filesystem ID, so a filesystem
   recreated under the same name fails, and max_mds.
 - `Standby` and `StandbyReplay`: the exact number of owned ordinary or

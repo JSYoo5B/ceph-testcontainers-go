@@ -210,6 +210,42 @@ func TestMDSExpectationExactAndAllRanksActive(t *testing.T) {
 	}
 }
 
+func TestMDSExpectationRefusesExactAllRanksActiveWithoutCover(t *testing.T) {
+	twoRanks := cephfs.FilesystemStatus{FilesystemID: 1, MaxMDS: 2, Active: []cephfs.MDSDaemonStatus{
+		{Name: "a", Rank: 0, GID: 4100, State: "up:active", Owned: true},
+		{Name: "b", Rank: 1, GID: 4200, State: "up:active", Owned: true},
+	}}
+	for name, e := range map[string]MDSs{
+		"no ranks":                   {AllRanksActive: true, Exact: true},
+		"no ranks with max_mds":      {MaxMDS: 2, AllRanksActive: true, Exact: true},
+		"only rank 0 of max_mds 2":   {MaxMDS: 2, AllRanksActive: true, Exact: true, Ranks: []MDSRank{{Rank: 0}}},
+		"ranks 0 and 2 of max_mds 3": {MaxMDS: 3, AllRanksActive: true, Exact: true, Ranks: []MDSRank{{Rank: 0}, {Rank: 2}}},
+	} {
+		if got, err := e.Evaluate(twoRanks); !errors.Is(err, ceph.ErrInvalidRequest) || got.Matched || got.Observed.Active != nil {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+	// Rank bounds and duplicates are still refused first.
+	if _, err := (MDSs{MaxMDS: 2, AllRanksActive: true, Exact: true, Ranks: []MDSRank{{Rank: 0}, {Rank: 0}}}).Evaluate(twoRanks); err == nil ||
+		!strings.Contains(err.Error(), "twice") {
+		t.Fatalf("duplicate rank under Exact and AllRanksActive: %v", err)
+	}
+	for name, e := range map[string]MDSs{
+		"every rank below max_mds": {MaxMDS: 2, AllRanksActive: true, Exact: true, Ranks: []MDSRank{{Rank: 0}, {Rank: 1}}},
+		"unpinned max_mds":         {AllRanksActive: true, Exact: true, Ranks: []MDSRank{{Rank: 0}, {Rank: 1}}},
+		"partial non-exact":        {MaxMDS: 2, AllRanksActive: true, Ranks: []MDSRank{{Rank: 0}}},
+	} {
+		if got, err := e.Evaluate(twoRanks); err != nil || !got.Matched {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+	}
+	// Exact alone with no ranks requests no active rank: a mismatch, not an
+	// invalid request.
+	if got, err := (MDSs{Exact: true}).Evaluate(twoRanks); err != nil || len(got.Mismatches) != 2 {
+		t.Fatalf("exact without ranks: %+v %v", got, err)
+	}
+}
+
 func TestMDSExpectationEmptyStandbysAreACondition(t *testing.T) {
 	got, err := MDSs{Standby: &MDSStandbys{}, StandbyReplay: &MDSStandbys{}}.Evaluate(mdsBaseline())
 	if err != nil || len(got.Mismatches) != 2 || got.Mismatches[0].String() != "standby count: want 0, observed 1" ||
