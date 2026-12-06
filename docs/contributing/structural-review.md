@@ -164,9 +164,11 @@ successfully with both commits in its log. The report is never relabeled as a
 measurement of the other base; a later run measures the current base. A
 malformed `target_base`, or one that differs together with any other identity,
 is refused. A refusal names each differing receipt field with the recorded and
-expected value: run IDs, attempts, commit IDs and the schema are printed, any
-other receipt value only by its type or length, and manifest refusals name
-only archive members from the fixed file set. A run that ends after its PR was merged or closed has no PR association
+expected value. A value is printed only when it matches its field's grammar:
+commit IDs as exactly 40 lowercase hex digits, run IDs and attempts as
+integers, the schema, statuses and archive member names only from their fixed
+sets. Any other value, including a short token or path, appears only by its
+type or length. A run that ends after its PR was merged or closed has no PR association
 any more and publishes nothing, without failing. A newer
 report cannot be overwritten by an older run. The source attempt, completed
 state and PR association are re-read immediately before creating, updating or

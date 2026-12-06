@@ -61,13 +61,13 @@ class EvidenceTests(unittest.TestCase):
 
     def test_identity_refusal_names_each_differing_field_and_its_values(self):
         cases = (({"schema": "ceph-structural-review/v0"},
-                  ["schema receipt=ceph-structural-review/v0 expected=" + reporter.SCHEMA]),
+                  ["schema receipt=<25-character string> expected=" + reporter.SCHEMA]),
                  ({"run_id": 11}, ["run_id receipt=11 expected=10"]),
                  ({"attempt": 1}, ["attempt receipt=1 expected=2"]),
                  ({"head": BASE}, ["head receipt=%s expected=%s" % (BASE, HEAD)]),
-                 ({"base": "short"}, ["base receipt=short expected=40 lowercase hex digits"]),
-                 ({"status": "pass"}, ["status receipt=pass expected=complete|unavailable|not_requested"]),
-                 ({"target_base": "c"*39}, ["target_base receipt=%s expected=%s" % ("c"*39, BASE)]),
+                 ({"base": "short"}, ["base receipt=<5-character string> expected=40 lowercase hex digits"]),
+                 ({"status": "pass"}, ["status receipt=<4-character string> expected=complete|unavailable|not_requested"]),
+                 ({"target_base": "c"*39}, ["target_base receipt=<39-character string> expected=%s" % BASE]),
                  ({"target_base": HEAD, "attempt": 3},
                   ["attempt receipt=3 expected=2", "target_base receipt=%s expected=%s" % (HEAD, BASE)]))
         for change, fields in cases:
@@ -94,6 +94,31 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(reporter.Refusal) as caught:
             reporter.evidence(raw.getvalue(), RUN, LINKED)
         self.assertEqual(str(caught.exception), "evidence identity mismatch: receipt is <list>, expected an object")
+
+    def test_short_tokens_and_paths_are_redacted_in_every_echoed_field(self):
+        # Each field prints only values of its own grammar. A credential-like
+        # token or a short path is redacted even when it is a single word.
+        token, path = "ghp_" + "x"*36, "/home/user/.netrc"
+        for field in ("head", "base", "target_base", "run_id", "attempt", "schema", "status"):
+            for value in (token, path, "ghp_abc", "~/.ssh/id"):
+                with self.subTest(field=field, value=value), self.assertRaises(reporter.Refusal) as caught:
+                    reporter.evidence(archive({field: value}), RUN, LINKED)
+                message = str(caught.exception)
+                self.assertIn("%s receipt=<%d-character string>" % (field, len(value)), message)
+                self.assertNotIn(value, message)
+        for key in (token, path, "ghp_abc"):
+            with self.subTest(key=key), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive({"files": {"summary.md": hashlib.sha256(b"Safe report").hexdigest(), key: "0"*64}}),
+                                  RUN, LINKED)
+            self.assertIn("declared but absent [<%d-character string>]" % len(key), str(caught.exception))
+            self.assertNotIn(key, str(caught.exception))
+        # Values of the field's own grammar are still printed.
+        for field, value in (("run_id", 11), ("attempt", 1), ("head", BASE), ("status", "complete")):
+            self.assertEqual(reporter.shown(field, value), str(value))
+        self.assertEqual(reporter.shown("schema", reporter.SCHEMA), reporter.SCHEMA)
+        self.assertEqual(reporter.shown("member", "summary.md"), "summary.md")
+        self.assertEqual(reporter.shown("run_id", True), "true")
+        self.assertEqual(reporter.shown("head", 5), "<int>")
 
     def test_manifest_refusals_name_the_member(self):
         digest = hashlib.sha256(b"Safe report").hexdigest()
