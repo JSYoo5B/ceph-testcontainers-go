@@ -41,6 +41,25 @@ func TestWithManagerPortsValidation(t *testing.T) {
 	}
 }
 
+// WithManagerPorts owns its ports from its creation: a change to the
+// caller's slice before the first application or between two applications
+// reaches neither, and each application resolves its own slice.
+func TestWithManagerPortsOwnsItsPortsFromCreation(t *testing.T) {
+	ports := []int{8443, 9283}
+	option := WithManagerPorts(ports...)
+	ports[0] = -1
+	var first options
+	if err := option(&first); err != nil || !slices.Equal(first.managerPorts, []int{8443, 9283}) {
+		t.Fatalf("first application: ports %v, %v", first.managerPorts, err)
+	}
+	ports[1] = 8443
+	first.managerPorts[0] = 1
+	var second options
+	if err := option(&second); err != nil || !slices.Equal(second.managerPorts, []int{8443, 9283}) {
+		t.Fatalf("second application: ports %v, %v", second.managerPorts, err)
+	}
+}
+
 // Every MGR container publishes the selected ports: the initial active and
 // standby candidates and a later AddManager, also one with its own image.
 // Without the option a MGR publishes none.
