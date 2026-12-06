@@ -21,7 +21,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func WaitRGWTranslationPolicyReady(t *testing.T, ctx context.Context, link *multisite.Fixture, group *multisite.SyncGroup) {
+func WaitRGWTranslationPolicyReady(t *testing.T, ctx context.Context, group *multisite.SyncGroup) {
 	t.Helper()
 	status, err := group.WaitBucketPolicyReady(ctx, "destination")
 	if err != nil || !status.Imported || !status.PeriodImported || !status.PolicyImported || !status.BucketsImported || status.Bucket.ID == "" || len(status.Buckets) == 0 {
@@ -33,7 +33,7 @@ func WaitRGWTranslationPolicyReady(t *testing.T, ctx context.Context, link *mult
 // Child cleanups run before the next sequential t.Run, including after Fatal.
 // The public removal guard verifies the owned bucket instance and unchanged
 // group, and successful explicit removals make this cleanup idempotent.
-func CleanupRGWTranslationSyncGroup(t *testing.T, link *multisite.Fixture, group *multisite.SyncGroup, pipeIDs ...string) {
+func CleanupRGWTranslationSyncGroup(t *testing.T, group *multisite.SyncGroup, pipeIDs ...string) {
 	t.Helper()
 	pipeIDs = append([]string(nil), pipeIDs...)
 	t.Cleanup(func() {
@@ -239,7 +239,7 @@ func RequireRGWObjectsAbsent(t *testing.T, ctx context.Context, duration time.Du
 	}
 }
 
-func WaitOwnedBucketCheckpoint(t *testing.T, ctx context.Context, link *multisite.Fixture, group *multisite.SyncGroup, pipe string) multisite.BucketSyncStatus {
+func WaitOwnedBucketCheckpoint(t *testing.T, ctx context.Context, group *multisite.SyncGroup, pipe string) multisite.BucketSyncStatus {
 	t.Helper()
 	started := time.Now()
 	status, err := group.WaitBucketSyncReady(ctx, pipe, "source", "destination")

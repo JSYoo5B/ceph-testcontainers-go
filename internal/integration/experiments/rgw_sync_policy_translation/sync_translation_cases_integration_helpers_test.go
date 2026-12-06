@@ -262,7 +262,7 @@ func rgwSyncPriorityTagsOwnerClass(t *testing.T, network string, f *harness.RGWS
 		if err != nil {
 			t.Fatal(err)
 		}
-		harness.CleanupRGWTranslationSyncGroup(t, link, selected, "low-standard", "high-ia")
+		harness.CleanupRGWTranslationSyncGroup(t, selected, "low-standard", "high-ia")
 		base := multisite.SyncPipeConfig{SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, SourceBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(input, "/")}, DestinationBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(output, "/")}, Prefix: "published/", DestinationOwner: ownerB, DestinationPlacements: map[string]*placement.Placement{"destination": secondaryPlacement}}
 		low := base
 		low.ID = "low-standard"
@@ -280,7 +280,7 @@ func rgwSyncPriorityTagsOwnerClass(t *testing.T, network string, f *harness.RGWS
 		if err := selected.CreatePipe(ctx, high); err != nil {
 			t.Fatal(err)
 		}
-		harness.WaitRGWTranslationPolicyReady(t, ctx, link, selected)
+		harness.WaitRGWTranslationPolicyReady(t, ctx, selected)
 		putTagged := func(c harness.S3HTTPClient, path, color string, payload []byte) {
 			var headers http.Header
 			if color != "" {
@@ -307,7 +307,7 @@ func rgwSyncPriorityTagsOwnerClass(t *testing.T, network string, f *harness.RGWS
 		} else {
 			symptoms = append(symptoms, "the red object, which only the higher-priority pipe selects, did not replicate: "+last)
 		}
-		harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, high.ID)
+		harness.WaitOwnedBucketCheckpoint(t, ctx, selected, high.ID)
 		for _, color := range []string{"blue", "red"} {
 			if !arrived[color] {
 				continue
@@ -330,13 +330,13 @@ func rgwSyncPriorityTagsOwnerClass(t *testing.T, network string, f *harness.RGWS
 		if err := selected.RemovePipe(ctx, high.ID); err != nil {
 			t.Fatal(err)
 		}
-		harness.WaitRGWTranslationPolicyReady(t, ctx, link, selected)
+		harness.WaitRGWTranslationPolicyReady(t, ctx, selected)
 		fallback := bytes.Repeat([]byte("new write after priority pipe removal\n"), 2048)
 		putTagged(a, input+"/published/fallback", "blue", fallback)
 		if last, ok := replicated(ctx, destB, output+"/published/fallback", fallback); !ok {
 			symptoms = append(symptoms, "a new write after the higher-priority pipe was removed did not replicate through the lower-priority pipe: "+last)
 		} else {
-			harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, low.ID)
+			harness.WaitOwnedBucketCheckpoint(t, ctx, selected, low.ID)
 			if class := replicaClass(t, ctx, destB, output, "published/fallback"); class != "STANDARD" {
 				symptoms = append(symptoms, fmt.Sprintf("the replica written after the higher-priority pipe was removed has class %q, not the lower-priority pipe's STANDARD", class))
 			} else {
@@ -394,7 +394,7 @@ func rgwSyncOrdinaryUserDenialGrant(t *testing.T, network string, f *harness.RGW
 		if err != nil {
 			t.Fatal(err)
 		}
-		harness.CleanupRGWTranslationSyncGroup(t, link, modeGroup, "authorized-principal")
+		harness.CleanupRGWTranslationSyncGroup(t, modeGroup, "authorized-principal")
 		modePipe := multisite.SyncPipeConfig{ID: "authorized-principal", SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, SourceBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(modeInput, "/")}, DestinationBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(modeOutput, "/")}, Prefix: "auth/", User: ownerB, DestinationOwner: ownerB}
 		if err := modeGroup.CreatePipe(ctx, modePipe); err != nil {
 			t.Fatal(err)
@@ -404,7 +404,7 @@ func rgwSyncOrdinaryUserDenialGrant(t *testing.T, network string, f *harness.RGW
 		// authorization from an earlier GetObjectAcl failure.
 		aclOnlyPolicy, _ := json.Marshal(map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Effect": "Allow", "Principal": map[string]any{"AWS": "arn:aws:iam:::user/" + ownerB.ID()}, "Action": "s3:GetObjectAcl", "Resource": "arn:aws:s3:::" + strings.TrimPrefix(modeInput, "/") + "/*"}}})
 		harness.S3FeatureRequest(t, ctx, a, http.MethodPut, modeInput+"?policy", aclOnlyPolicy, nil, http.StatusNoContent)
-		harness.WaitRGWTranslationPolicyReady(t, ctx, link, modeGroup)
+		harness.WaitRGWTranslationPolicyReady(t, ctx, modeGroup)
 		modePayload := bytes.Repeat([]byte("user-mode read authorization\n"), 2048)
 		a.Request(t, ctx, http.MethodPut, modeInput+"/auth/before-grant", modePayload, http.StatusOK)
 		b.Request(t, ctx, http.MethodGet, modeInput+"/auth/before-grant?acl", nil, http.StatusOK)
@@ -422,7 +422,7 @@ func rgwSyncOrdinaryUserDenialGrant(t *testing.T, network string, f *harness.RGW
 		}
 		// Require native progress while the source still denies this principal.
 		// A worker that merely paused must not satisfy the exclusion proof.
-		harness.WaitOwnedBucketCheckpoint(t, ctx, link, modeGroup, modePipe.ID)
+		harness.WaitOwnedBucketCheckpoint(t, ctx, modeGroup, modePipe.ID)
 		if found := present(t, ctx, time.Second, denial); len(found) != 0 && len(symptoms) == 0 {
 			symptoms = append(symptoms, "the object the source denies the pipe's user replicated by the bucket checkpoint before the grant")
 		}
@@ -436,7 +436,7 @@ func rgwSyncOrdinaryUserDenialGrant(t *testing.T, network string, f *harness.RGW
 		// Control: a write after the grant replicates exactly.
 		a.Request(t, ctx, http.MethodPut, modeInput+"/auth/after-grant", modePayload, http.StatusOK)
 		harness.WaitOwnedSyncObject(t, ctx, destB, modeOutput+"/auth/after-grant", http.StatusOK, modePayload)
-		harness.WaitOwnedBucketCheckpoint(t, ctx, link, modeGroup, modePipe.ID)
+		harness.WaitOwnedBucketCheckpoint(t, ctx, modeGroup, modePipe.ID)
 		if err := modeGroup.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
