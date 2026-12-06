@@ -109,8 +109,10 @@ launch contract.
 ## Volume storage
 
 `OSDStorage.WithVolume()` selects classic BlueStore files in one cluster-owned ordinary Docker local named
-volume. The default is per-container writable-layer files. The tmpfs and
-MemStore options cannot be combined with this option; admission precedes Docker
+volume. The default is per-container writable-layer files. `WithInMemory`,
+which shares one tmpfs volume among all OSDs, `WithFilesystemLimit`, which
+gives each OSD its own bounded tmpfs filesystem, and MemStore cannot be
+combined with this option; admission precedes Docker
 allocation. No existing volume, host mount, device or driver option is adopted.
 
 ### Allocation and ownership
@@ -199,9 +201,10 @@ container, and the owned volume is discarded like that of any other OSD.
 ### Detach
 
 1. Admit the native registration with the captured UUID.
-2. Refuse an instance that a held network delay, network interruption or pause
-   targets. Their undo needs the container that detach removes. A completed
-   delay lease does not count.
+2. Refuse an instance that a network profile, network interruption, container
+   pause, or CPU, I/O or memory limit lease still holds. Their undo needs the
+   container that detach removes, so the caller restores them first. A lease
+   that has completed does not count.
 3. Fence the Docker instance against new native commands and drain its tracked
    ones, as `OSDContainer.Remove` does. The fence is per instance and leaves other
    targets admitted.

@@ -191,7 +191,9 @@ type cephFSPeerIdentity struct {
 // the mirror daemon image and is required: it must meet the cephfs (or all)
 // role requirements, including cephfs-mirror and the ceph CLI used to query its
 // local admin socket, and is refused when it is known to be another role of a
-// cluster. The source's Images().CephFS is the usual choice. The Config comes
+// cluster. The source cluster's CephFS image is the usual choice: it is the
+// Images.CephFS field of the ClusterFacts that [ceph.FactsOf] returns for the
+// source's *ceph.Container, once its error is checked. The Config comes
 // from exactly one WithConfig among opts; the other customizers apply to the
 // daemons. The setup commands run with the Ceph CLI in each cluster's control
 // container, not in this image. MGRs must supply mirroring.

@@ -45,7 +45,7 @@ func RequireRoleImage(image, role string, clusters ...*ceph.Container) error {
 		}
 		for name, other := range map[string]string{"essential": images.Essential, "client": images.Client, RoleCephFS: images.CephFS, RoleRBDAux: images.RBDAux, RoleRGW: images.RGW} {
 			if name != role && other != "" && image == other {
-				return invalid(fmt.Errorf("image %q is the %s image of a cluster, not its %s image; use Images().%s", image, name, role, roleField(role)))
+				return invalid(fmt.Errorf("image %q is the %s image of a cluster, not its %s image; use ClusterFacts.Images.%s", image, name, role, roleField(role)))
 			}
 		}
 	}

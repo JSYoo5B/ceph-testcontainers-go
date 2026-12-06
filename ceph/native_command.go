@@ -424,8 +424,9 @@ func validateNativeCommand(command NativeCommand) (string, error) {
 // that disappears or stops after the command was sent matches no category,
 // since the command may have run, and neither do context errors,
 // ErrNativeCommandIncomplete, ErrNativeInputClosed or
-// *NativeCommandUnstoppedError. The essential and client roles and the RGW
-// setup runtime provide python3; the cephfs role does not promise it.
+// *NativeCommandUnstoppedError. The project's essential, client, cephfs,
+// rbd-aux and rgw role images provide python3; every call still checks its
+// target, whatever the image.
 //
 //purpose:native
 func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.Container, command NativeCommand) (NativeCommandResult, error) {

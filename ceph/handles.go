@@ -222,9 +222,12 @@ func (o *OSDContainer) SetIn(ctx context.Context, in bool) error {
 // the OSD neither out nor purged, but Ceph marks a down OSD out after
 // mon_osd_down_out_interval; hold noout to keep it in.
 //
-// Detach admits the native identity, refuses an OSD that a held network or
-// pause fault targets, fences the instance against new native commands and
-// drains its tracked ones, then stops it, waits for down and removes the
+// Detach admits the native identity and refuses an OSD that a network
+// profile, network interruption, container pause, or CPU, I/O or memory limit
+// lease still holds, because the lease's undo needs the container Detach
+// removes; restore such leases first. A lease that has completed does not
+// count. Detach then fences the instance against new native commands, drains
+// its tracked ones, stops it, waits for down and removes the
 // container. Only after confirmed removal does it read the store's identity
 // and publish the DetachedOSD; this *OSDContainer stays tied to the removed
 // instance. On error the OSD stays owned with its fence: retry Detach with
