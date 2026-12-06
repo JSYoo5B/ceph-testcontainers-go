@@ -1,0 +1,441 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 3669.625,
+  "execution": "47657657876-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "rotate",
+    "plan_sha256": "ed7d2077844d9a23020e5ab531c866152b44c82b897ef8227be2cf4910e22dfd",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "ffecdec9494ca05a169ffc65bed90e0579983f072b7f490c62ac5f7536b41bfe",
+        "cell": "20.2.4/1bea8231410d",
+        "entries": [
+          {
+            "core": false,
+            "id": "recovery-ec_admission-422f15fb-70c770cb22",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "ec_admission",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "recovery",
+              "checker": "none",
+              "id": "recovery-ec_admission-422f15fb",
+              "image_roles": "essential,client",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "recovery/ec_admission/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/ec_admission_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_recovery,ci_batch,ci_batch_ec_admission",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestECPrimaryAdmissionBoundaries"
+            ]
+          },
+          {
+            "core": false,
+            "id": "recovery-rbd_receivers-3686041d-669b31cce1",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "rbd_receivers",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "recovery",
+              "checker": "receivers",
+              "id": "recovery-rbd_receivers-3686041d",
+              "image_roles": "essential,client,rbd-aux",
+              "job_timeout": 100,
+              "network_tests": [
+                "TestMultiClusterRBDReceiverReadiness"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/rbd",
+              "profile": "recovery/rbd_receivers/internal-integration-rbd",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 200,
+              "sources": [
+                "internal/integration/rbd/rbd_receiver_readiness_integration_rbd_receivers_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_recovery,ci_batch,ci_batch_rbd_receivers",
+              "timeout": "90m"
+            },
+            "tests": [
+              "TestMultiClusterRBDReceiverReadiness"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-rbd_namespaces-b9a3d504-868db8479c",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "rbd_namespaces",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-rbd_namespaces-b9a3d504",
+              "image_roles": "essential,client,rbd-aux",
+              "job_timeout": 100,
+              "network_tests": [
+                "TestMultiClusterRBDNamespaceBinding"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/rbd",
+              "profile": "short/rbd_namespaces/internal-integration-rbd",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 200,
+              "sources": [
+                "internal/integration/rbd/rbd_namespace_binding_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_rbd_namespaces",
+              "timeout": "90m"
+            },
+            "tests": [
+              "TestMultiClusterRBDNamespaceBinding"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential",
+            "rbd-aux": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rbd-aux"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "f26bae0007684276fc0ccd823df1281649615c100337ee17b1f864c90fd9eae5",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "20.2.4",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-06T13:54:35.694795+00:00",
+        "source_sha": "4702e2bc2e51abbffb2801b7e830e407f2634f71"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "ffecdec9494ca05a169ffc65bed90e0579983f072b7f490c62ac5f7536b41bfe",
+        "cell": "19.2.5/1bea8231410d",
+        "entries": [
+          {
+            "core": false,
+            "id": "recovery-ec_admission-422f15fb-70c770cb22",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "ec_admission",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "recovery",
+              "checker": "none",
+              "id": "recovery-ec_admission-422f15fb",
+              "image_roles": "essential,client",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "recovery/ec_admission/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/ec_admission_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_recovery,ci_batch,ci_batch_ec_admission",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestECPrimaryAdmissionBoundaries"
+            ]
+          },
+          {
+            "core": false,
+            "id": "recovery-rbd_receivers-3686041d-669b31cce1",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "rbd_receivers",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "recovery",
+              "checker": "receivers",
+              "id": "recovery-rbd_receivers-3686041d",
+              "image_roles": "essential,client,rbd-aux",
+              "job_timeout": 100,
+              "network_tests": [
+                "TestMultiClusterRBDReceiverReadiness"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/rbd",
+              "profile": "recovery/rbd_receivers/internal-integration-rbd",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 200,
+              "sources": [
+                "internal/integration/rbd/rbd_receiver_readiness_integration_rbd_receivers_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_recovery,ci_batch,ci_batch_rbd_receivers",
+              "timeout": "90m"
+            },
+            "tests": [
+              "TestMultiClusterRBDReceiverReadiness"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-rbd_namespaces-b9a3d504-868db8479c",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "rbd_namespaces",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-rbd_namespaces-b9a3d504",
+              "image_roles": "essential,client,rbd-aux",
+              "job_timeout": 100,
+              "network_tests": [
+                "TestMultiClusterRBDNamespaceBinding"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/rbd",
+              "profile": "short/rbd_namespaces/internal-integration-rbd",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 200,
+              "sources": [
+                "internal/integration/rbd/rbd_namespace_binding_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_rbd_namespaces",
+              "timeout": "90m"
+            },
+            "tests": [
+              "TestMultiClusterRBDNamespaceBinding"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-essential",
+            "rbd-aux": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-rbd-aux"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "256475eac12f68828f554fd92aaf075dbf5f2a198a7fd1d2f25b2dace95f54fe",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.5",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-06T13:54:35.694795+00:00",
+        "source_sha": "4702e2bc2e51abbffb2801b7e830e407f2634f71"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "ffecdec9494ca05a169ffc65bed90e0579983f072b7f490c62ac5f7536b41bfe",
+        "cell": "21.2.0/1bea8231410d",
+        "entries": [
+          {
+            "core": false,
+            "id": "recovery-ec_admission-422f15fb-70c770cb22",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "ec_admission",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "recovery",
+              "checker": "none",
+              "id": "recovery-ec_admission-422f15fb",
+              "image_roles": "essential,client",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "recovery/ec_admission/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/ec_admission_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_recovery,ci_batch,ci_batch_ec_admission",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestECPrimaryAdmissionBoundaries"
+            ]
+          },
+          {
+            "core": false,
+            "id": "recovery-rbd_receivers-3686041d-669b31cce1",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "rbd_receivers",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "recovery",
+              "checker": "receivers",
+              "id": "recovery-rbd_receivers-3686041d",
+              "image_roles": "essential,client,rbd-aux",
+              "job_timeout": 100,
+              "network_tests": [
+                "TestMultiClusterRBDReceiverReadiness"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/rbd",
+              "profile": "recovery/rbd_receivers/internal-integration-rbd",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 200,
+              "sources": [
+                "internal/integration/rbd/rbd_receiver_readiness_integration_rbd_receivers_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_recovery,ci_batch,ci_batch_rbd_receivers",
+              "timeout": "90m"
+            },
+            "tests": [
+              "TestMultiClusterRBDReceiverReadiness"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-rbd_namespaces-b9a3d504-868db8479c",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "rbd_namespaces",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-rbd_namespaces-b9a3d504",
+              "image_roles": "essential,client,rbd-aux",
+              "job_timeout": 100,
+              "network_tests": [
+                "TestMultiClusterRBDNamespaceBinding"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration/rbd",
+              "profile": "short/rbd_namespaces/internal-integration-rbd",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 200,
+              "sources": [
+                "internal/integration/rbd/rbd_namespace_binding_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_rbd_namespaces",
+              "timeout": "90m"
+            },
+            "tests": [
+              "TestMultiClusterRBDNamespaceBinding"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {
+            "amd64": "x86-64-v3"
+          },
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-essential",
+            "rbd-aux": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-rbd-aux"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "ba75f2e31cc1534234e9867ba2dff1eaa6a80ac4726a945c8e5a81b4401c5039",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "21.2.0",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-06T13:54:35.694795+00:00",
+        "source_sha": "4702e2bc2e51abbffb2801b7e830e407f2634f71"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v1/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "4702e2bc2e51abbffb2801b7e830e407f2634f71:47657657876:1",
+    "selected_at": "2026-12-06T13:54:35.694795+00:00",
+    "source_sha": "4702e2bc2e51abbffb2801b7e830e407f2634f71"
+  },
+  "receipt_sha256": "fa1761284a4c896f69eb26156605c2d2542cd5663bb8f4c8e342cfc344496b68",
+  "schema": "ceph-periodic-sample/v1/bundle",
+  "source_sha": "4702e2bc2e51abbffb2801b7e830e407f2634f71",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.4"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.5"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "21.2.0"
+    }
+  ]
+}
