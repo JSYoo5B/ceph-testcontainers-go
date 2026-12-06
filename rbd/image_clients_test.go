@@ -67,6 +67,62 @@ func TestImageLockHeader(t *testing.T) {
 	}
 }
 
+func TestParseRBDImageClientsRefusesIncompleteOrAmbiguousIdentity(t *testing.T) {
+	const emptyLock = `{"name":"rbd_lock","type":"none","tag":"","lockers":[]}`
+	const ownedLock = `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2"}]}`
+	for name, docs := range map[string][2]string{
+		"missing cookie":          {`{"watchers":[{"address":"10.0.0.1:0/2","client":1}]}`, emptyLock},
+		"null cookie":             {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"cookie":null}]}`, emptyLock},
+		"missing client":          {`{"watchers":[{"address":"10.0.0.1:0/2","cookie":7}]}`, emptyLock},
+		"duplicate client":        {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"client":2,"cookie":7}]}`, emptyLock},
+		"noncanonical watchers":   {`{"WATCHERS":[{"address":"10.0.0.1:0/2","client":1,"cookie":7}]}`, emptyLock},
+		"duplicate lock cookie":   {`{"watchers":[]}`, `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 1","cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2"}]}`},
+		"noncanonical lock owner": {`{"watchers":[]}`, `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","NAME":"client.4204","addr":"10.0.0.1:0/2"}]}`},
+		"null lock tag":           {`{"watchers":[]}`, `{"name":"rbd_lock","type":"none","tag":null,"lockers":[]}`},
+	} {
+		if status, err := parseImageClients([]byte(docs[0]), []byte(docs[1])); err == nil {
+			t.Errorf("%s: accepted as %+v", name, status)
+		}
+	}
+	for name, docs := range map[string][2]string{
+		"present zero cookie": {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"cookie":0}]}`, emptyLock},
+		"future fields":       {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"cookie":0,"future":null}],"future":{"x":1}}`, `{"name":"rbd_lock","type":"none","tag":"","lockers":[],"future":null}`},
+	} {
+		status, err := parseImageClients([]byte(docs[0]), []byte(docs[1]))
+		if err != nil || !slices.Equal(status.Watchers, []ImageWatcher{{Address: "10.0.0.1:0/2", ClientID: 1, Cookie: 0}}) || len(status.Locks) != 0 {
+			t.Fatalf("%s: status = %+v, err = %v", name, status, err)
+		}
+	}
+	status, err := parseImageClients([]byte(`{"watchers":[]}`), []byte(`{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2","expiration":"0.000000"}]}`))
+	if err != nil || status.ExclusiveOwner() == nil || status.ExclusiveOwner().ID != "auto 92" {
+		t.Fatalf("lock with a future locker field: %+v, %v", status, err)
+	}
+	if _, err := parseImageClients([]byte(`{"watchers":[]}`), []byte(ownedLock)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImageLockHeaderRefusesAmbiguousIdentity(t *testing.T) {
+	for _, info := range []string{
+		`{"format":2,"id":"old","id":"new"}`,
+		`{"FORMAT":2,"ID":"new"}`,
+		`{"format":2,"id":null}`,
+		`{"format":2,"format":1,"id":"abc"}`,
+	} {
+		if got, err := imageLockHeader([]byte(info), "disk"); err == nil {
+			t.Errorf("%s: accepted as %q", info, got)
+		}
+	}
+	for info, want := range map[string]string{
+		`{"name":"disk","format":1,"block_name_prefix":"rb.0.1"}`:                "disk.rbd",
+		`{"name":"disk","format":2,"id":"abc","features":["layering"],"x":null}`: "rbd_header.abc",
+	} {
+		if got, err := imageLockHeader([]byte(info), "disk"); err != nil || got != want {
+			t.Fatalf("%s: got %q, %v", info, got, err)
+		}
+	}
+}
+
 func TestRBDImageClientsRefusesInvalidNamesBeforeCommands(t *testing.T) {
 	// An empty Container has no control CLI, so any command attempt would fail
 	// with a different error than the name validation checked here.
