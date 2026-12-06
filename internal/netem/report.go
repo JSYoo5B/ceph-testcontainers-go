@@ -90,9 +90,8 @@ func (f *FaultMember) UnmarshalJSON(data []byte) error {
 	f.present.valid = true
 	f.numbers, f.other = map[string]float64{}, map[string]bool{}
 	for key, raw := range members {
-		var number float64
-		if json.Unmarshal(raw, &number) == nil {
-			f.numbers[key] = number
+		if value, ok := number(raw); ok {
+			f.numbers[key] = value
 		} else {
 			f.other[key] = true
 		}
@@ -128,8 +127,7 @@ type NumberMember struct {
 
 func (n *NumberMember) UnmarshalJSON(data []byte) error {
 	*n = NumberMember{present: present(data)}
-	var value float64
-	if json.Unmarshal(data, &value) == nil && value == math.Trunc(value) && value >= 0 && value <= math.MaxUint32 {
+	if value, ok := number(data); ok && value == math.Trunc(value) && value >= 0 && value <= math.MaxUint32 {
 		n.Value, n.present.valid = int(value), true
 	}
 	return nil
@@ -162,6 +160,16 @@ func (m member) malformed(name string) error {
 		text = text[:64] + "..."
 	}
 	return fmt.Errorf("netem member %s is malformed: %s", name, text)
+}
+
+// number reads a JSON number. JSON null decodes into a float64 without an
+// error and leaves it zero, so it is refused here rather than read as zero.
+func number(data []byte) (float64, bool) {
+	var value *float64
+	if json.Unmarshal(data, &value) != nil || value == nil {
+		return 0, false
+	}
+	return *value, true
 }
 
 func isObject(data []byte) bool { return strings.HasPrefix(strings.TrimSpace(string(data)), "{") }

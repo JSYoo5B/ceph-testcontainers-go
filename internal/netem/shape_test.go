@@ -23,12 +23,20 @@ func TestInspectRefusesMalformedOwnedNetemMembers(t *testing.T) {
 	shape := Shape{Handle: "c7e1:", Child: "c7e2:"}
 	delay := Params{Delay: time.Millisecond}
 	for name, member := range map[string]string{
-		"corrupt":        `"corrupt":true`,
-		"reorder":        `"reorder":"broken"`,
-		"duplicate":      `"duplicate":{"duplicate":"broken"}`,
-		"gap":            `"gap":"broken"`,
-		"fractional gap": `"gap":1.5`,
-		"rate":           `"rate":"broken"`,
+		"corrupt":          `"corrupt":true`,
+		"reorder":          `"reorder":"broken"`,
+		"duplicate":        `"duplicate":{"duplicate":"broken"}`,
+		"gap":              `"gap":"broken"`,
+		"fractional gap":   `"gap":1.5`,
+		"rate":             `"rate":"broken"`,
+		"null corrupt":     `"corrupt":{"corrupt":null}`,
+		"null duplicate":   `"duplicate":{"duplicate":null}`,
+		"null reorder":     `"reorder":{"reorder":null}`,
+		"null correlation": `"corrupt":{"corrupt":0.1,"correlation":null}`,
+		"null gap":         `"gap":null`,
+		"null member":      `"corrupt":null`,
+		"null rate":        `"rate":null`,
+		"null rate value":  `"rate":{"rate":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			state, err := shape.Inspect(ownedNetemReport(`{"delay":{"delay":0.001},` + member + `}`))
