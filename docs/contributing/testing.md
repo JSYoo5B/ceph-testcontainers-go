@@ -1240,7 +1240,11 @@ other bounds; the package documentation describes each step.
 The run copies the tracked and untracked, not ignored, files of the checkout
 to a temporary directory, so uncommitted edits are measured, and never writes
 to the checkout; the report records the revision and the dirty paths and
-checks that the checkout did not change. In the copy it runs an uncached
+checks that the checkout did not change. A symbolic link is copied only when
+it resolves to a copied file or directory. An absolute link, a link out of
+the checkout or one to an ignored or missing file (a shared fixture outside
+the tree, for example) makes the run incomplete before any command runs,
+because a test that writes through it would change files outside the copy. In the copy it runs an uncached
 `go test -count=1 ./TARGET/...` as the baseline, a Gremlins dry run that lists
 the candidate sites, and the Gremlins run with one worker and one test CPU.
 Each mutant's timeout is the coverage run's duration times 10, and at least

@@ -36,7 +36,10 @@
 //
 // The tracked and untracked, not ignored, files of the caller's checkout are
 // copied to a temporary directory, so uncommitted edits are measured and the
-// checkout is never written. The report records the revision, whether the
+// checkout is never written. A symbolic link is copied as a link only when it
+// resolves to a copied file or directory; an absolute link, one that leaves
+// the checkout or one that does not resolve (for example to an ignored file)
+// makes the run incomplete before any command runs. The report records the revision, whether the
 // checkout was dirty, and the dirty paths. In the copy the command runs, in
 // order and with GOWORK=off, CGO_ENABLED=0 and GOFLAGS=-mod=readonly:
 //

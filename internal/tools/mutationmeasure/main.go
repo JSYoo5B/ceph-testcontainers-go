@@ -375,7 +375,49 @@ func (m *measurement) copyCheckout(repo string) (string, error) {
 			return "", err
 		}
 	}
+	if err := containLinks(m.src, files); err != nil {
+		return "", err
+	}
 	return snapshot(repo)
+}
+
+// containLinks refuses a copied symbolic link that is absolute, leaves the
+// copy, or does not resolve to a copied file or directory. Such a link would
+// let a test write outside the copy, for example into an ignored fixture of
+// the caller's checkout, which the snapshot does not cover.
+func containLinks(src string, files []string) error {
+	root, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return err
+	}
+	for _, rel := range files {
+		copied := filepath.Join(src, filepath.FromSlash(rel))
+		info, err := os.Lstat(copied)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		link, err := os.Readlink(copied)
+		if err != nil {
+			return err
+		}
+		if filepath.IsAbs(link) {
+			return fmt.Errorf("the symbolic link %s points to the absolute path %s; only links inside the checkout are copied", rel, link)
+		}
+		if lexical := path.Join(path.Dir(rel), filepath.ToSlash(link)); lexical == ".." || strings.HasPrefix(lexical, "../") {
+			return fmt.Errorf("the symbolic link %s points to %s, outside the checkout", rel, link)
+		}
+		resolved, err := filepath.EvalSymlinks(copied)
+		if err != nil {
+			return fmt.Errorf("the symbolic link %s (%s) does not resolve to a copied file: %w", rel, link, err)
+		}
+		if inside, err := filepath.Rel(root, resolved); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("the symbolic link %s (%s) resolves outside the checkout", rel, link)
+		}
+	}
+	return nil
 }
 
 // checkoutFiles lists the tracked and untracked, not ignored, files that exist.

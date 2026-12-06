@@ -55,12 +55,16 @@ exit "$(cat "$d/$mode.exit" 2>/dev/null || echo 0)"
 `
 
 // fakeGo answers go env GOVERSION and exits from go test with
-// $FAKE_DIR/test.exit.
+// $FAKE_DIR/test.exit. When $FAKE_DIR/test.write names a path of the working
+// directory, go test writes to it, as a test that rewrites a fixture does.
 const fakeGo = `#!/bin/sh
 d="$FAKE_DIR"
 case "$1" in
 env) echo go1.99-fake ;;
-test) echo "$@" > "$d/test.args"; exit "$(cat "$d/test.exit" 2>/dev/null || echo 0)" ;;
+test)
+  echo "$@" > "$d/test.args"
+  [ -f "$d/test.write" ] && echo written > "$(cat "$d/test.write")"
+  exit "$(cat "$d/test.exit" 2>/dev/null || echo 0)" ;;
 *) exit 3 ;;
 esac
 `
@@ -369,6 +373,71 @@ func TestZeroCandidatesAreUnmeasured(t *testing.T) {
 			f.requireCleanRun(rep)
 		})
 	}
+}
+
+func TestLinksThatLeaveTheCopyAreRefusedBeforeAnyCommand(t *testing.T) {
+	for _, c := range []struct{ name, link, reason string }{
+		{name: "absolute", link: "", reason: "points to the absolute path"},
+		{name: "relative to an ignored file", link: "../../artifacts/keep", reason: "does not resolve to a copied file"},
+		{name: "relative outside the checkout", link: "../../../outside", reason: "outside the checkout"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			backing := filepath.Join(f.repo, "artifacts", "keep")
+			link := c.link
+			if link == "" {
+				link = backing
+			}
+			if err := os.MkdirAll(filepath.Join(f.repo, "pkg", "testdata"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(link, filepath.Join(f.repo, "pkg", "testdata", "shared")); err != nil {
+				t.Fatal(err)
+			}
+			f.set("test.write", "pkg/testdata/shared")
+			f.set("dry.json", engineJSON(t, twoCandidates, nil))
+			f.set("run.json", engineJSON(t, twoResults, nil))
+
+			rep := f.run(context.Background(), time.Minute)
+
+			if rep.Verdict != verdictIncomplete || !strings.Contains(strings.Join(rep.Reasons, "\n"), c.reason) {
+				t.Fatalf("verdict %s, reasons %q, want incomplete with %q", rep.Verdict, rep.Reasons, c.reason)
+			}
+			if got, err := os.ReadFile(backing); err != nil || string(got) != "ignored\n" {
+				t.Errorf("the checkout's backing file is %q (%v)", got, err)
+			}
+			if f.read("test.args") != "" || f.read("dry.args") != "" {
+				t.Error("a command ran with a link that leaves the copy")
+			}
+			f.requireCleanRun(rep)
+		})
+	}
+}
+
+func TestLinksInsideTheCopyStillWork(t *testing.T) {
+	f := newFixture(t)
+	f.write(filepath.Join(f.repo, "pkg/testdata/data.txt"), "fixture\n")
+	for name, target := range map[string]string{"pkg/testdata/shared": "data.txt", "pkg/linked": "sub"} {
+		if err := os.Symlink(target, filepath.Join(f.repo, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.set("test.write", "pkg/testdata/shared")
+	f.set("dry.json", engineJSON(t, twoCandidates, nil))
+	f.set("run.json", engineJSON(t, twoResults, nil))
+
+	rep := f.run(context.Background(), time.Minute)
+
+	if rep.Verdict != verdictComplete || !rep.Source.CheckoutUnchanged {
+		t.Fatalf("verdict %s, reasons %q, source %+v", rep.Verdict, rep.Reasons, rep.Source)
+	}
+	if f.read("test.args") == "" {
+		t.Error("the baseline did not run")
+	}
+	if got, err := os.ReadFile(filepath.Join(f.repo, "pkg/testdata/data.txt")); err != nil || string(got) != "fixture\n" {
+		t.Errorf("the checkout's file behind an in-tree link is %q (%v)", got, err)
+	}
+	f.requireCleanRun(rep)
 }
 
 func TestCheckoutChangeIsIncomplete(t *testing.T) {
