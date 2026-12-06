@@ -46,7 +46,11 @@ func TestPreflightRoleImages(t *testing.T) {
 		{"monmaptool", essential, `RUN rm -f "$(command -v monmaptool)"`, preflight.ImageContractBootstrap, preflight.CheckKeyImageBootstrapTools},
 		// Keep ctypes/renameat2 and every cache tool available while removing
 		// one process primitive required by the actual command supervisor.
-		{"cache-supervisor", cache, `RUN python3 -c 'import pathlib,sysconfig; p=pathlib.Path(sysconfig.get_path("purelib"))/"sitecustomize.py"; p.write_text((p.read_text() if p.exists() else "")+"\nimport os\nif hasattr(os,\"killpg\"): del os.killpg\n")'`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImagePython},
+		// sitecustomize goes next to an existing one, or else into a
+		// site-packages directory already on sys.path: the purelib path of
+		// sysconfig may be absent from the image and from sys.path. The second
+		// command fails the build when the mutation did not take effect.
+		{"cache-supervisor", cache, `RUN python3 -c 'import importlib.util,pathlib,site,sys; s=importlib.util.find_spec("sitecustomize"); p=pathlib.Path(s.origin) if s else next(pathlib.Path(d) for d in site.getsitepackages() if d in sys.path and pathlib.Path(d).is_dir())/"sitecustomize.py"; p.write_text((p.read_text() if p.exists() else "")+"\nimport os\nif hasattr(os,\"killpg\"): del os.killpg\n")' && python3 -c 'import os,sys; sys.exit(hasattr(os,"killpg"))'`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImagePython},
 		{"renameat2", cache, `RUN python3 -c 'import ctypes,pathlib,shutil; shutil.rmtree(pathlib.Path(ctypes.__file__).parent)'`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImageCacheRename},
 		{"flock", cache, `RUN rm -f "$(command -v flock)"`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImageCacheFlock},
 		{"cache-binary", cache, `RUN rm -f "$(command -v ceph-immutable-object-cache)"`, preflight.ImageContractImmutableObjectCache, preflight.CheckKeyImageCacheBinary},
