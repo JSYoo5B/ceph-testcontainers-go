@@ -21,25 +21,42 @@ import (
 // the next reads, both changed by the test while the watch goroutine reads
 // them.
 type setWatchSource struct {
-	mu    sync.Mutex
-	state State
-	fail  error
-	block bool
-	reads int
+	mu      sync.Mutex
+	state   State
+	fail    error
+	block   bool
+	entered chan struct{} // closed by the first read that blocks after blockReads
+	reads   int
 }
 
 func newSetWatchSource() *setWatchSource {
 	return &setWatchSource{state: State{ID: "tc-set", Version: 12, State: "QUIESCED", Timeout: 10, Expiration: 30, Members: []string{"file:/volumes/group/volume/unique-id"}}}
 }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *setWatchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *setWatchSource) read(ctx context.Context) (*State, error) {
 	s.mu.Lock()
 	s.reads++
 	block, fail := s.block, s.fail
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	state := s.state
 	state.Members = slices.Clone(s.state.Members)
 	s.mu.Unlock()
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -77,6 +94,18 @@ func (s *setWatchSource) awaitReads(t *testing.T, n int) {
 			t.Fatal("the watch stopped reading")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// awaitBlockedRead waits until a read has started after blockReads, so that
+// the read the test stops or cancels is the blocked one rather than a later
+// read that a counter snapshot would wait for.
+func awaitBlockedRead(t *testing.T, entered <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no read started after the source was blocked")
 	}
 }
 
@@ -330,8 +359,7 @@ func TestSetWatchStalledConsumerOverflowsWithAnAttributableCause(t *testing.T) {
 func TestSetWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source := newSetWatchSource()
 	w := startTestSetWatch(t, t.Context(), fastSetWatch(1), source)
-	source.update(func(s *setWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
 	select {
@@ -347,8 +375,7 @@ func TestSetWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source = newSetWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w = startTestSetWatch(t, ctx, fastSetWatch(1), source)
-	source.update(func(s *setWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	awaitSetWatchDone(t, w)
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {

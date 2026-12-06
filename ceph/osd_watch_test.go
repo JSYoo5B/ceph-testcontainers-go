@@ -19,14 +19,15 @@ const osdUUID2 = "33333333-3333-4333-8333-333333333333"
 // registrations and the failure of the next reads, all changed by the test
 // while the watch goroutine reads them.
 type watchSource struct {
-	mu    sync.Mutex
-	epoch uint64
-	osds  map[int]OSDState
-	owned map[int]*osdRegistration
-	fail  error
-	block bool
-	delay time.Duration
-	reads int
+	mu      sync.Mutex
+	epoch   uint64
+	osds    map[int]OSDState
+	owned   map[int]*osdRegistration
+	fail    error
+	block   bool
+	entered chan struct{} // closed by the first read that blocks after blockReads
+	delay   time.Duration
+	reads   int
 }
 
 func newWatchSource() *watchSource {
@@ -37,10 +38,23 @@ func newWatchSource() *watchSource {
 	}
 }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *watchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *watchSource) read(ctx context.Context) (osdPolicySnapshot, map[int]*osdRegistration, error) {
 	s.mu.Lock()
 	s.reads++
 	block, fail, delay := s.block, s.fail, s.delay
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	dump := osdPolicySnapshot{epoch: s.epoch, osds: maps.Clone(s.osds)}
 	owned := make(map[int]*osdRegistration, len(s.owned))
 	for id, reg := range s.owned {
@@ -56,6 +70,9 @@ func (s *watchSource) read(ctx context.Context) (osdPolicySnapshot, map[int]*osd
 		}
 	}
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return osdPolicySnapshot{}, nil, ctx.Err()
 	}
@@ -97,6 +114,18 @@ func (s *watchSource) awaitReads(t *testing.T, n int) {
 			t.Fatal("the watch stopped reading")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// awaitBlockedRead waits until a read has started after blockReads, so that
+// the read the test stops or cancels is the blocked one rather than a later
+// read that a counter snapshot would wait for.
+func awaitBlockedRead(t *testing.T, entered <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no read started after the source was blocked")
 	}
 }
 
@@ -265,8 +294,7 @@ func TestOSDWatchFailedBaselineStartsNothing(t *testing.T) {
 func TestOSDWatchStopDuringQuery(t *testing.T) {
 	source := newWatchSource()
 	w := startTestWatch(t, t.Context(), fastWatch(1), source)
-	source.update(func(s *watchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
 	select {
@@ -307,8 +335,7 @@ func TestOSDWatchContextEndDuringQuery(t *testing.T) {
 	source := newWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w := startTestWatch(t, ctx, fastWatch(1), source)
-	source.update(func(s *watchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	awaitDone(t, w)
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {

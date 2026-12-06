@@ -27,6 +27,7 @@ type mgrWatchSource struct {
 	sample        managerSample
 	fail          error
 	block         bool
+	entered       chan struct{} // closed by the first read that blocks after blockReads
 	reads         int
 }
 
@@ -39,15 +40,31 @@ func newMgrWatchSource() *mgrWatchSource {
 
 func (s *mgrWatchSource) originalFSID(context.Context) (string, error) { return daemonWatchFSID, nil }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *mgrWatchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *mgrWatchSource) read(ctx context.Context) (managerMapReport, error) {
 	s.mu.Lock()
 	s.reads++
 	block, fail := s.block, s.fail
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	report := managerMapReport{before: s.before, after: s.after, sample: s.sample}
 	report.sample.status.Standbys = slices.Clone(s.sample.status.Standbys)
 	report.sample.services = maps.Clone(s.sample.services)
 	s.mu.Unlock()
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return managerMapReport{}, ctx.Err()
 	}
@@ -275,8 +292,7 @@ func TestManagerWatchStalledConsumerOverflows(t *testing.T) {
 func TestManagerWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source := newMgrWatchSource()
 	w := startTestMgrWatch(t, t.Context(), fastWatch(1), source)
-	source.update(func(s *mgrWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	if err := w.Stop(); err != nil {
 		t.Fatalf("Stop = %v", err)
 	}
@@ -287,8 +303,7 @@ func TestManagerWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source = newMgrWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w = startTestMgrWatch(t, ctx, fastWatch(1), source)
-	source.update(func(s *mgrWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	daemonWatchEnded(t, w.stream.Done())
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {
