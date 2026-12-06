@@ -3,6 +3,7 @@ package fault
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 	"sync"
@@ -109,7 +110,11 @@ func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testc
 		if ctr == nil || ctr.GetContainerID() == "" {
 			return nshelper.InvalidRequest("a memory limit needs a started owned container")
 		}
-		if !faulthook.Owns(c, ctr.GetContainerID()) {
+		owned, err := faulthook.Owns(ctx, c, ctr.GetContainerID())
+		if err != nil {
+			return fmt.Errorf("resolve the memory limit target's ownership: %w", err)
+		}
+		if !owned {
 			return nshelper.InvalidRequest("a memory limit requires a daemon or client owned by this cluster")
 		}
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.MemoryLimit, ctr.GetContainerID())

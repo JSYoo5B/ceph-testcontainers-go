@@ -809,7 +809,11 @@ func admitNetworkProfileTarget(ctx context.Context, c *ceph.Container, target te
 		if plane == ceph.ClusterNetworkPlane {
 			name = facts.ClusterNetworkName
 		}
-		owned = faulthook.Owns(c, target.GetContainerID())
+		var ownsErr error
+		owned, ownsErr = faulthook.Owns(ctx, c, target.GetContainerID())
+		if ownsErr != nil {
+			return fmt.Errorf("resolve the network profile target's ownership: %w", ownsErr)
+		}
 		return nil
 	})
 	if err != nil {
