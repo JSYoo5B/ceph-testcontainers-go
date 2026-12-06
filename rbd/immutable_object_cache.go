@@ -82,23 +82,24 @@ type ImmutableObjectCacheLease struct {
 	// Status, Stop, Restore and ClientOptions act on its path and socket.
 	config ImmutableObjectCache
 
-	mu          sync.Mutex
-	client      testcontainers.Container
-	adminSocket string
-	pidFile     string
-	pid         int
-	createdPath bool // the cache directory did not exist before startup
-	launchSent  bool // start was submitted after successful reservation
-	// A pending reservation must be canceled before its directory is removed.
-	reserveMarker        string
-	cleanupMarker        string
-	reservations         []string
-	owner                string
-	resourcesRemoved     bool
-	controlsReleased     bool
-	uncertainReservation string
-	claim                string
-	complete             bool
+	mu sync.Mutex
+	// owner is the lease's UUID, the key of every script operation.
+	owner  string
+	client testcontainers.Container
+	// reservation owns the path claim and the reservation directories.
+	reservation immutableCacheReservation
+
+	// The daemon lifecycle: launch, process identity and resource removal.
+	adminSocket      string
+	pidFile          string
+	pid              int
+	createdPath      bool // the cache directory did not exist before startup
+	launchSent       bool // start was submitted after successful reservation
+	resourcesRemoved bool // the socket, admin socket, PID file and cache are gone
+
+	// cleanupMarker fences a cleanup operation whose reply was lost.
+	cleanupMarker string
+	complete      bool
 }
 
 const immutableCacheReserveLabel = "reserve the immutable object cache lease"
@@ -152,98 +153,54 @@ func StartImmutableObjectCache(ctx context.Context, client testcontainers.Contai
 		pidFile:     rbdcache.PIDFile(config.Socket, token),
 		createdPath: state.path == "none",
 	}
-	lease.claim = state.claim
-	claimReport, err := runImmutableCacheCommand(ctx, client, immutableCacheReserveLabel, 0, 0, "sh", "-c", immutableObjectCacheScript, lease.owner, "claim", lease.claim, lease.pidFile+".lease")
-	if err != nil {
-		lease.reserveMarker, _ = supervised.Unconfirmed(err)
-		return lease, fmt.Errorf("claim immutable object cache path: %w", err)
+	lease.reservation = newImmutableCacheReservation(client, lease.owner, config.Path, state.claim, lease.pidFile, lease.createdPath)
+	if outcome, err := lease.reservation.acquire(ctx, state.identity); outcome != cacheStepDone {
+		return lease.endStart(ctx, outcome, err)
 	}
-	if claimReport.TimedOut {
-		return lease.rollbackStart(ctx, errors.New("immutable object cache path claim timed out"))
+	if outcome, err := lease.launch(ctx, state); outcome != cacheStepDone {
+		return lease.endStart(ctx, outcome, err)
 	}
-	if claimReport.ExitCode != 0 {
-		out, inspectErr := immutableObjectCacheOp(ctx, client, lease.owner, "claim-held", lease.claim)
-		if inspectErr != nil {
-			return nil, inspectErr
-		}
-		held, inspectErr := parseImmutableObjectCacheFlag(out, "held")
-		if inspectErr != nil {
-			return nil, inspectErr
-		}
-		if held || claimReport.ExitCode == 3 {
-			return nil, immutableCacheConflict()
-		}
-		return nil, fmt.Errorf("claim immutable object cache path: exit %d", claimReport.ExitCode)
+	return lease, nil
+}
+
+// endStart hands a failed startup step's partial state to its owner: nothing
+// for a refusal, the caller for a lost reply, and the rollback otherwise.
+func (l *ImmutableObjectCacheLease) endStart(ctx context.Context, outcome immutableCacheOutcome, cause error) (*ImmutableObjectCacheLease, error) {
+	switch outcome {
+	case cacheStepRefused:
+		return nil, cause
+	case cacheStepUnsettled:
+		return l, cause
 	}
-	directories := rbdcache.Reservations(lease.pidFile, lease.stageDirectory())
-	for i, directory := range directories {
-		var parentIdentity string
-		if i == 1 && !lease.createdPath {
-			parentIdentity = state.identity
-		}
-		report, err := runImmutableCacheCommand(ctx, client, immutableCacheReserveLabel, 0, 0, "sh", "-c", immutableObjectCacheScript, lease.owner, "reserve", directory, parentIdentity)
-		if err == nil && !report.TimedOut && report.ExitCode != 0 {
-			failure := fmt.Errorf("%s: exit %d", immutableCacheReserveLabel, report.ExitCode)
-			if report.ExitCode == 3 {
-				failure = immutableCacheConflict()
-			} else {
-				lease.reservations = append(lease.reservations, directory)
-				lease.uncertainReservation = directory
-				if report.ExitCode == 4 || report.ExitCode == 5 || report.ExitCode == 6 {
-					failure = cacheRenameProbeError(directory, report)
-				}
-			}
-			return lease.rollbackStart(ctx, failure)
-		}
-		lease.reservations = append(lease.reservations, directory)
-		if err != nil || report.TimedOut {
-			lease.uncertainReservation = directory
-		}
-		if err != nil {
-			lease.reserveMarker, _ = supervised.Unconfirmed(err)
-			return lease, fmt.Errorf("%s: %w", immutableCacheReserveLabel, err)
-		}
-		if report.TimedOut {
-			return lease.rollbackStart(ctx, errors.New("immutable object cache lease reservation timed out"))
-		}
-		out, verifyErr := immutableObjectCacheOp(ctx, client, lease.owner, "confirm-reservation", directory)
-		if verifyErr != nil {
-			return lease.rollbackStart(ctx, verifyErr)
-		}
-		reserved, verifyErr := parseImmutableObjectCacheFlag(out, "reserved")
-		if verifyErr != nil {
-			return lease.rollbackStart(ctx, verifyErr)
-		}
-		if !reserved {
-			failure := immutableCacheConflict()
-			return lease.rollbackStart(ctx, failure)
-		}
-	}
-	lease.launchSent = true
-	started, err := lease.start(ctx, state)
+	return l.rollbackStart(ctx, cause)
+}
+
+// launch starts the daemon on the owned reservation.
+func (l *ImmutableObjectCacheLease) launch(ctx context.Context, state immutableObjectCacheInspection) (immutableCacheOutcome, error) {
+	l.launchSent = true
+	started, err := l.start(ctx, state)
 	if err != nil {
 		failure := fmt.Errorf("start the immutable object cache: %w", err)
 		var native *ceph.NativeFailure
 		if errors.As(err, &native) || started.replied {
-			return lease.rollbackStart(ctx, failure)
+			return cacheStepRollback, failure
 		}
 		// The caller retains the lease after a transport failure with no
 		// terminal reply; Restore can fence even a delayed dispatch.
-		return lease, failure
+		return cacheStepUnsettled, failure
 	}
-	lease.pid = started.pid
+	l.pid = started.pid
 	if started.ready {
-		return lease, nil
+		return cacheStepDone, nil
+	}
+	if started.conflict {
+		return cacheStepRollback, immutableCacheConflict()
 	}
 	cause := errors.New("the daemon did not open its socket")
 	if started.exit != 0 {
 		cause = fmt.Errorf("the daemon exited with status %d", started.exit)
 	}
-	var failure error = &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "start the immutable object cache", Err: cause}
-	if started.conflict {
-		failure = immutableCacheConflict()
-	}
-	return lease.rollbackStart(ctx, failure)
+	return cacheStepRollback, &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "start the immutable object cache", Err: cause}
 }
 
 // immutableObjectCacheRefusal maps the inspected client state to the refusal
@@ -399,13 +356,7 @@ func (l *ImmutableObjectCacheLease) stop(ctx context.Context) error {
 		return nil
 	}
 	if !l.launchSent {
-		if l.reserveMarker != "" {
-			if err := supervised.Cancel(ctx, l.client, immutableCacheReserveLabel, l.reserveMarker); err != nil {
-				return err
-			}
-			l.reserveMarker = ""
-		}
-		return nil
+		return l.reservation.settle(ctx)
 	}
 	out, err := l.cleanupOp(ctx, "stop", strconv.Itoa(l.pid), l.config.Socket, l.pidFile)
 	if err != nil {
@@ -457,79 +408,82 @@ func (l *ImmutableObjectCacheLease) restore(ctx context.Context) error {
 	if err := l.stop(ctx); err != nil {
 		return err
 	}
-	created := "0"
-	if l.createdPath {
-		created = "1"
-	}
 	if l.launchSent && !l.resourcesRemoved {
-		if err := l.confirmRemoval(ctx, "remove", l.config.Path, l.config.Socket, l.adminSocket, l.pidFile, created); err != nil {
+		if err := l.removeResources(ctx); err != nil {
 			return err
 		}
 		l.resourcesRemoved = true
 	}
-	if !l.controlsReleased {
-		var absentStage string
-		if l.resourcesRemoved && !l.createdPath {
-			absentStage = l.stageDirectory()
-		}
-		if err := l.confirmRemoval(ctx, "release-reservation", append([]string{l.uncertainReservation, absentStage}, l.reservations...)...); err != nil {
-			return err
-		}
-		l.controlsReleased = true
-	}
-	if err := l.confirmRemoval(ctx, "forget-reservation", l.reservations...); err != nil {
+	if err := l.reservation.release(ctx, l.removal, l.resourcesRemoved); err != nil {
 		return err
 	}
-	if err := l.confirmRemoval(ctx, "unclaim", l.claim, l.pidFile+".lease"); err != nil {
+	if err := l.reservation.forget(ctx, l.removal); err != nil {
+		return err
+	}
+	if err := l.reservation.unclaim(ctx, l.removal); err != nil {
 		return err
 	}
 	l.complete = true
 	return nil
 }
 
-func (l *ImmutableObjectCacheLease) stageDirectory() string {
-	return rbdcache.StageDirectory(l.config.Path, l.pidFile, l.createdPath)
+// removeResources removes the daemon's socket, admin socket, PID file and
+// cached objects, and the cache directory when the lease created it.
+func (l *ImmutableObjectCacheLease) removeResources(ctx context.Context) error {
+	const op = "remove"
+	created := "0"
+	if l.createdPath {
+		created = "1"
+	}
+	report, err := l.removal(ctx, op, l.config.Path, l.config.Socket, l.adminSocket, l.pidFile, created)
+	if err != nil {
+		return err
+	}
+	switch report.held {
+	case "":
+		if !report.removed {
+			return l.reservation.unverified(op)
+		}
+		return nil
+	case "root", "marker":
+		slot := "reclaimed"
+		if report.held == "root" {
+			slot = "root.handoff"
+		}
+		recovery := path.Join(l.reservation.stage, slot)
+		return fmt.Errorf("immutable cache: retained a conflicting %s entry at %s; inspect it and the cache path before retrying", report.held, recovery)
+	}
+	recovery := path.Join(l.pidFile+".lease", report.held+".handoff")
+	alias := path.Join("/tmp", "tc-ioc-"+path.Base(l.pidFile), report.held+".handoff")
+	return fmt.Errorf("immutable cache: retained a conflicting %s entry at %s (short path %s); inspect it and the public name before retrying", report.held, recovery, alias)
 }
 
-func (l *ImmutableObjectCacheLease) confirmRemoval(ctx context.Context, op string, args ...string) error {
+// removal runs one cleanup operation and validates its report: a held entry
+// is valid only from an incomplete remove.
+func (l *ImmutableObjectCacheLease) removal(ctx context.Context, op string, args ...string) (immutableCacheRemoval, error) {
 	out, err := l.cleanupOp(ctx, op, args...)
 	if err != nil {
-		return fmt.Errorf("remove the immutable object cache files: %w", err)
+		return immutableCacheRemoval{}, fmt.Errorf("remove the immutable object cache files: %w", err)
 	}
 	fields, err := out.fields("removed", "held")
 	if err != nil {
-		return err
+		return immutableCacheRemoval{}, err
 	}
 	removed, err := fields.flag("removed")
 	if err != nil {
-		return err
+		return immutableCacheRemoval{}, err
 	}
-	if _, held := fields.values["held"]; held && (removed || op != "remove") {
-		return fields.errorf("held", "a retained public entry requires an incomplete remove")
+	if _, held := fields.values["held"]; !held {
+		return immutableCacheRemoval{removed: removed}, nil
 	}
-	if !removed {
-		if held, ok := fields.values["held"]; ok {
-			if _, err := fields.oneOf("held", "socket", "admin", "pidfile", "root", "marker"); err != nil {
-				return err
-			}
-			if held == "root" || held == "marker" {
-				slot := "reclaimed"
-				if held == "root" {
-					slot = "root.handoff"
-				}
-				recovery := path.Join(l.stageDirectory(), slot)
-				return fmt.Errorf("immutable cache: retained a conflicting %s entry at %s; inspect it and the cache path before retrying", held, recovery)
-			}
-			recovery := path.Join(l.pidFile+".lease", held+".handoff")
-			alias := path.Join("/tmp", "tc-ioc-"+path.Base(l.pidFile), held+".handoff")
-			return fmt.Errorf("immutable cache: retained a conflicting %s entry at %s (short path %s); inspect it and the public name before retrying", held, recovery, alias)
-		}
-		if op == "release-reservation" && l.uncertainReservation != "" {
-			return fmt.Errorf("restore immutable cache: could not authenticate reservation %s or its unpublished seed %s.pending-%s; preserve any replacement and inspect before retrying", l.uncertainReservation, l.uncertainReservation, l.owner)
-		}
-		return fmt.Errorf("remove the immutable object cache files: %s could not verify ownership; inspect the cache path %s and reservations %s before retrying", op, l.config.Path, strings.Join(l.reservations, ", "))
+	if removed || op != "remove" {
+		return immutableCacheRemoval{}, fields.errorf("held", "a retained public entry requires an incomplete remove")
 	}
-	return nil
+	held, err := fields.oneOf("held", "socket", "admin", "pidfile", "root", "marker")
+	if err != nil {
+		return immutableCacheRemoval{}, err
+	}
+	return immutableCacheRemoval{held: held}, nil
 }
 
 // cleanupOp fences a dispatch that may still arrive after a lost Exec reply.
