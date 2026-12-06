@@ -36,13 +36,57 @@ type requireStoreFixture struct {
 	env                                map[string]string
 }
 
+// scriptFixtureRoot returns a new temporary directory under the one path that
+// names it after symbolic links and dot segments are resolved against the
+// filesystem. The script fixtures splice this root into shell source and
+// environment values and build its descendants with filepath.Join, which
+// removes dot segments lexically, so both must start from the same spelling.
+func scriptFixtureRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// The MON clock and OSD restart fixtures make consistent paths whichever
+// spelling of one temporary directory TMPDIR holds: the canonical path, one
+// with dot segments and a symbolic link to it.
+func TestScriptFixturesAcceptEverySpellingOfTheirTemporaryDirectory(t *testing.T) {
+	parent := scriptFixtureRoot(t)
+	physical := filepath.Join(parent, "physical")
+	if err := os.Mkdir(physical, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(physical, alias); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	for name, dir := range map[string]string{
+		"canonical":     physical,
+		"dot segments":  physical + sep + ".." + sep + "physical",
+		"symbolic link": alias,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TMPDIR", dir)
+			if os.TempDir() != dir {
+				t.Fatalf("os.TempDir() = %q, want %q", os.TempDir(), dir)
+			}
+			t.Run("MON clock", TestMonClockBlockPreloadsOnlyTheDaemon)
+			t.Run("OSD restart", TestOSDBootstrapStartsTheStoreMadeOnItsBlockDeviceAgain)
+		})
+	}
+}
+
 // newRequireStoreFixture prepares the named script ("mon" or "mon-join") with
 // its container paths redirected into a temporary root. mutate may rewrite
 // the script text; it is how the negative controls break the script.
 func newRequireStoreFixture(t *testing.T, name string, mutate func(string) string) *requireStoreFixture {
 	t.Helper()
-	root := t.TempDir()
-	aux := t.TempDir()
+	root := scriptFixtureRoot(t)
+	aux := scriptFixtureRoot(t)
 	f := &requireStoreFixture{root: root, name: name, calls: filepath.Join(aux, "calls"), script: filepath.Join(aux, "script.sh")}
 	mon := "a"
 	f.env = map[string]string{"CEPH_FSID": "synthetic-fsid", "CEPH_OSD_BLOCK_SIZE": "1073741824", "TC_CALLS": f.calls, "TC_HOSTNAME_I": "192.0.2.12"}
