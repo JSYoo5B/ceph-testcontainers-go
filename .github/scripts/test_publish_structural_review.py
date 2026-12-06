@@ -52,10 +52,65 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(text, "Safe report")
 
     def test_mismatched_identity_and_missing_evidence_are_refused(self):
-        for change in ({"base": "invalid"}, {"target_base": HEAD}, {"head": BASE}, {"run_id": 11}, {"attempt": 1}, {"schema": "other"},
+        for change in ({"base": "invalid"}, {"target_base": "invalid"}, {"target_base": HEAD.upper()}, {"target_base": HEAD},
+                       {"target_base": HEAD, "run_id": 11}, {"head": BASE}, {"run_id": 11}, {"run_id": "10"},
+                       {"attempt": 1}, {"attempt": True}, {"schema": "other"},
                        {"status": "pass"}, {"files": {}}, {"status": "complete"}):
             with self.subTest(change=change), self.assertRaises(reporter.Refusal):
                 reporter.evidence(archive(change), RUN, LINKED)
+
+    def test_identity_refusal_names_each_differing_field_and_its_values(self):
+        cases = (({"schema": "ceph-structural-review/v0"},
+                  ["schema receipt=ceph-structural-review/v0 expected=" + reporter.SCHEMA]),
+                 ({"run_id": 11}, ["run_id receipt=11 expected=10"]),
+                 ({"attempt": 1}, ["attempt receipt=1 expected=2"]),
+                 ({"head": BASE}, ["head receipt=%s expected=%s" % (BASE, HEAD)]),
+                 ({"base": "short"}, ["base receipt=short expected=40 lowercase hex digits"]),
+                 ({"status": "pass"}, ["status receipt=pass expected=complete|unavailable|not_requested"]),
+                 ({"target_base": "c"*39}, ["target_base receipt=%s expected=%s" % ("c"*39, BASE)]),
+                 ({"target_base": HEAD, "attempt": 3},
+                  ["attempt receipt=3 expected=2", "target_base receipt=%s expected=%s" % (HEAD, BASE)]))
+        for change, fields in cases:
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive(change), RUN, LINKED)
+            message = str(caught.exception)
+            self.assertTrue(message.startswith("evidence identity mismatch: "), message)
+            self.assertEqual(message.removeprefix("evidence identity mismatch: ").split("; "), fields)
+
+    def test_identity_refusal_never_echoes_arbitrary_artifact_values(self):
+        secret = "token ghp_" + "x"*40 + " /home/user/path"
+        for change, shown in (({"schema": secret}, "<%d-character string>" % len(secret)),
+                              ({"head": ["nested", secret]}, "<list>"), ({"status": {"a": secret}}, "<dict>"),
+                              ({"run_id": None}, "null"), ({"schema": "s"*65}, "<65-character string>")):
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive(change), RUN, LINKED)
+            self.assertIn("receipt=" + shown, str(caught.exception))
+            self.assertNotIn("ghp_", str(caught.exception))
+            self.assertNotIn("/home", str(caught.exception))
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as stream:
+            stream.writestr("summary.md", "x")
+            stream.writestr("receipt.json", json.dumps([secret]))
+        with self.assertRaises(reporter.Refusal) as caught:
+            reporter.evidence(raw.getvalue(), RUN, LINKED)
+        self.assertEqual(str(caught.exception), "evidence identity mismatch: receipt is <list>, expected an object")
+
+    def test_manifest_refusals_name_the_member(self):
+        digest = hashlib.sha256(b"Safe report").hexdigest()
+        for change, message in (({"files": []}, "incomplete digest manifest: files is <list>"),
+                                ({"files": {}}, "incomplete digest manifest: undeclared members [summary.md], declared but absent []"),
+                                ({"files": {"summary.md": digest, "../x y": digest}},
+                                 "incomplete digest manifest: undeclared members [], declared but absent [<6-character string>]"),
+                                ({"files": {"summary.md": "0"*64}}, "evidence digest mismatch: summary.md")):
+            with self.subTest(change=change), self.assertRaises(reporter.Refusal) as caught:
+                reporter.evidence(archive(change), RUN, LINKED)
+            self.assertEqual(str(caught.exception), message)
+        raw = archive({"files": {"summary.md": digest}}, status="complete")
+        with self.assertRaises(reporter.Refusal) as caught:
+            reporter.evidence(archive({"status": "complete"}), RUN, LINKED)
+        self.assertTrue(str(caught.exception).startswith("complete report lacks raw evidence: missing [base-lint.json, "))
+        with self.assertRaises(reporter.Refusal):
+            reporter.evidence(raw, RUN, LINKED)
 
     def test_paths_links_and_duplicate_zip_members_cannot_reach_extraction(self):
         for name in ("../summary.md", "/summary.md", "a/b", "receipt.json/"):
@@ -399,6 +454,18 @@ class CommandFailureTests(unittest.TestCase):
         self.assertIn("publication not confirmed", output.getvalue())
         self.assertNotIn("not published", output.getvalue())
         self.assertNotIn("private transport detail", output.getvalue())
+
+
+    def test_refusal_output_names_the_field_and_exits_nonzero(self):
+        output = io.StringIO()
+        refusal = reporter.Refusal("evidence identity mismatch: run_id receipt=11 expected=10")
+        with mock.patch("sys.argv", ["publisher", "--repository", REPO, "--run", "10", "--attempt", "2"]), \
+                mock.patch.object(reporter, "publish", side_effect=refusal), \
+                mock.patch.dict(reporter.os.environ, {"GITHUB_ACTIONS": "true"}), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(reporter.main(), 1)
+        self.assertEqual(output.getvalue(),
+                         "Structural report refused: evidence identity mismatch: run_id receipt=11 expected=10\n")
 
 
 class WorkflowTests(unittest.TestCase):

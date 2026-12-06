@@ -34,6 +34,40 @@ class Refusal(ValueError):
     """Untrusted or stale evidence; no write is permitted."""
 
 
+SAFE_VALUE = re.compile(r"[A-Za-z0-9._/-]{1,64}")
+
+
+def shown(value):
+    """Bounded, log-safe form of a compared receipt identity value.
+
+    Numbers and short identifier tokens (SHAs, the schema) are printed; any
+    other artifact value is reduced to its type so a refusal never echoes
+    arbitrary artifact content.
+    """
+    if value is None or isinstance(value, (bool, int)):
+        return json.dumps(value)
+    if isinstance(value, str):
+        return value if SAFE_VALUE.fullmatch(value) else "<%d-character string>" % len(value)
+    return "<%s>" % type(value).__name__
+
+
+def identity_mismatches(receipt, run, linked):
+    """Return (field, recorded, expected) for every receipt identity that differs.
+
+    The expected value is already printable: trusted identities from GitHub's
+    responses or a fixed format description.
+    """
+    expected = (("schema", SCHEMA), ("run_id", run["id"]), ("attempt", run["run_attempt"]),
+                ("head", linked["head"]["sha"]), ("target_base", linked["base"]["sha"]))
+    rows = [(field, receipt.get(field), shown(want)) for field, want in expected
+            if type(receipt.get(field)) is not type(want) or receipt.get(field) != want]
+    if not re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("base", ""))):
+        rows.append(("base", receipt.get("base"), "40 lowercase hex digits"))
+    if receipt.get("status") not in ("complete", "unavailable", "not_requested"):
+        rows.append(("status", receipt.get("status"), "complete|unavailable|not_requested"))
+    return rows
+
+
 def api(path, method="GET", body=None, binary=False):
     args = ["gh", "api", "--method", method, path]
     if body is not None:
@@ -94,20 +128,26 @@ def evidence(raw, run, linked):
         if any(stat.S_ISLNK(i.external_attr >> 16) or i.is_dir() or i.flag_bits & 1 for i in infos):
             raise Refusal("archive contains links, directories or encryption")
         receipt = json.loads(archive.read("receipt.json"))
-        if (receipt.get("schema") != SCHEMA or receipt.get("run_id") != run["id"]
-                or receipt.get("attempt") != run["run_attempt"] or receipt.get("head") != linked["head"]["sha"]
-                or receipt.get("target_base") != linked["base"]["sha"]
-                or not re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("base", "")))
-                or receipt.get("status") not in ("complete", "unavailable", "not_requested")):
-            raise Refusal("evidence identity mismatch")
+        if not isinstance(receipt, dict):
+            raise Refusal("evidence identity mismatch: receipt is %s, expected an object" % shown(receipt))
+        mismatches = identity_mismatches(receipt, run, linked)
+        if mismatches:
+            raise Refusal("evidence identity mismatch: " + "; ".join(
+                "%s receipt=%s expected=%s" % (field, shown(got), want) for field, got, want in mismatches))
         declared = receipt.get("files")
-        if not isinstance(declared, dict) or set(declared) != set(names)-{"receipt.json"}:
-            raise Refusal("incomplete digest manifest")
-        for name, digest in declared.items():
+        if not isinstance(declared, dict):
+            raise Refusal("incomplete digest manifest: files is %s" % shown(declared))
+        members = set(names)-{"receipt.json"}
+        if set(declared) != members:
+            missing, unexpected = sorted(members-set(declared)), sorted(set(declared)-members)
+            raise Refusal("incomplete digest manifest: undeclared members [%s], declared but absent [%s]" % (
+                ", ".join(missing), ", ".join(shown(n) for n in unexpected[:5]) + (", ..." if len(unexpected) > 5 else "")))
+        for name, digest in sorted(declared.items()):
+            # name is an archive member, already limited to FILES.
             if not isinstance(digest, str) or hashlib.sha256(archive.read(name)).hexdigest() != digest:
-                raise Refusal("evidence digest mismatch")
+                raise Refusal("evidence digest mismatch: " + name)
         if receipt["status"] == "complete" and set(names) != FILES:
-            raise Refusal("complete report lacks raw evidence")
+            raise Refusal("complete report lacks raw evidence: missing [%s]" % ", ".join(sorted(FILES-set(names))))
         text = archive.read("summary.md").decode("utf-8")
         details = archive.read("details.md").decode("utf-8") if "details.md" in names else ""
         return receipt, text, details
@@ -289,8 +329,10 @@ def main():
     try:
         print(publish(args.repository, args.run, args.attempt, args.dry_run))
     except Refusal as err:
-        # Refusal messages are fixed protocol reasons, never artifact content
-        # or transport responses. They all precede any API write.
+        # Refusal messages are fixed protocol reasons with bounded identity
+        # values (integers, SHA-like tokens, member names from FILES), never
+        # other artifact content or transport responses. They all precede any
+        # API write.
         print("Structural report refused: " + str(err))
         return 1
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, subprocess.SubprocessError):
