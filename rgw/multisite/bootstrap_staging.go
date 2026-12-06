@@ -29,19 +29,8 @@ func (f *Fixture) canonicalizeBootstrapStaging(ctx context.Context) error {
 	if master.Name != f.realm.config.SourceZone || master.ID != f.SourceZoneID {
 		return errors.New("RGW fresh bootstrap staging requires its original owned metadata master")
 	}
-	for _, group := range syncPeriodGroups(current) {
-		name, _ := group["name"].(string)
-		data, err := f.syncPolicyAdmin(ctx, master, name, "zonegroup", "get")
-		if err != nil {
-			return err
-		}
-		stored, err := syncJSON(data)
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(stored, group) {
-			return errors.New("RGW fresh bootstrap stored zonegroup differs from the complete committed policy")
-		}
+	if err := f.checkStoredZonegroups(ctx, master, current); err != nil {
+		return fmt.Errorf("RGW fresh bootstrap stored zonegroups must equal the complete committed period: %w", err)
 	}
 	data, err := f.syncPolicyWrite(ctx, master, master.Zonegroup, "period", "update")
 	if err != nil {
