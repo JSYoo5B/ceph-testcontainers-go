@@ -102,13 +102,13 @@ func TestMemoryLimitRetainsLostApplyAndRestoreReplies(t *testing.T) {
 		return memoryTestSnapshot(), nil
 	}
 	lease, err := applyMemoryLimit(t.Context(), &e.helper, MemoryLimit{MaxBytes: 33554432}, e.backend())
-	if lease == nil || !errors.Is(err, lost) || !lease.sent {
+	if lease == nil || !errors.Is(err, lost) || !lease.cgroup.sent {
 		t.Fatalf("lost apply lost ownership: %v %v", lease, err)
 	}
-	if err := lease.Restore(t.Context()); !errors.Is(err, lost) || lease.complete || e.helper.removed != 0 {
+	if err := lease.Restore(t.Context()); !errors.Is(err, lost) || lease.cgroup.complete || e.helper.removed != 0 {
 		t.Fatalf("lost restore discarded ownership: %v", err)
 	}
-	if err := lease.Restore(t.Context()); err != nil || !lease.complete {
+	if err := lease.Restore(t.Context()); err != nil || !lease.cgroup.complete {
 		t.Fatalf("retry: %v", err)
 	}
 }
@@ -129,7 +129,7 @@ func TestMemoryLimitFencesRestartAndForeignState(t *testing.T) {
 					return memorylimit.Snapshot{}, errors.New("memory.high/max changed outside the lease")
 				}
 			}
-			if err := lease.Restore(t.Context()); err == nil || lease.complete || e.helper.removed != 0 {
+			if err := lease.Restore(t.Context()); err == nil || lease.cgroup.complete || e.helper.removed != 0 {
 				t.Fatalf("unsafe completion: %v", err)
 			}
 			if kind == "restart" && len(e.requests) != calls {
@@ -153,7 +153,7 @@ func TestMemoryLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	}
 	e.cancelErr = errors.New("still running")
 	calls := len(e.requests)
-	if _, err := lease.Status(t.Context()); err == nil || len(e.requests) != calls || lease.pending.Marker != "owned" {
+	if _, err := lease.Status(t.Context()); err == nil || len(e.requests) != calls || lease.cgroup.pending.Marker != "owned" {
 		t.Fatal("status raced or lost pending apply", err)
 	}
 	if err := lease.Restore(t.Context()); err == nil || len(e.requests) != calls {
@@ -172,7 +172,7 @@ func TestMemoryLimitRetainsHelperRemovalFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.helper.err = errors.New("removal unavailable")
-	if err := lease.Restore(t.Context()); err == nil || lease.complete || lease.sent {
+	if err := lease.Restore(t.Context()); err == nil || lease.cgroup.complete || lease.cgroup.sent {
 		t.Fatal("cleanup ownership", err)
 	}
 	calls := len(e.requests)
@@ -223,12 +223,12 @@ func TestMemoryLimitAdmissionAndQueuedCancellationSendNothing(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	lease.mu.Lock()
+	lease.cgroup.mu.Lock()
 	if err := lease.Restore(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("queued cancellation: %v", err)
 	}
-	lease.mu.Unlock()
-	if lease.complete || e.helper.removed != 0 {
+	lease.cgroup.mu.Unlock()
+	if lease.cgroup.complete || e.helper.removed != 0 {
 		t.Fatal("cancellation discarded cleanup")
 	}
 	if err := lease.Restore(t.Context()); err != nil {
@@ -248,11 +248,11 @@ func TestMemoryLimitClusterTeardownRetainsFailedRestoration(t *testing.T) {
 		t.Fatal("overlap did not retain the original lease", err)
 	}
 	e.helper.err = errors.New("remove failed")
-	if err := c.Terminate(t.Context()); err == nil || lease.complete {
+	if err := c.Terminate(t.Context()); err == nil || lease.cgroup.complete {
 		t.Fatal("failed cleanup discarded lease", err)
 	}
 	e.helper.err = nil
-	if err := c.Terminate(t.Context()); err != nil || !lease.complete {
+	if err := c.Terminate(t.Context()); err != nil || !lease.cgroup.complete {
 		t.Fatal("teardown retry", err)
 	}
 }
@@ -287,5 +287,19 @@ func TestMemoryLimitFencesTheOriginalContainerID(t *testing.T) {
 		if request.Container != "original" {
 			t.Fatalf("controller request redirected to %q", request.Container)
 		}
+	}
+}
+
+func TestMemoryLimitPartialStartupOwnsOnlyTheHelper(t *testing.T) {
+	e := newMemoryTestEngine()
+	failed := errors.New("helper did not confirm startup")
+	backend := e.backend()
+	backend.start = func(context.Context, string) (testcontainers.Container, error) { return &e.helper, failed }
+	lease, err := applyMemoryLimit(t.Context(), &e.helper, MemoryLimit{MaxBytes: 33554432}, backend)
+	if lease == nil || !errors.Is(err, failed) || lease.cgroup.sent {
+		t.Fatalf("partial startup lost the helper: %v %v", lease, err)
+	}
+	if err := lease.Restore(t.Context()); err != nil || len(e.requests) != 0 || e.helper.removed != 1 || !lease.cgroup.complete {
+		t.Fatalf("partial startup cleanup: %v, %d requests", err, len(e.requests))
 	}
 }

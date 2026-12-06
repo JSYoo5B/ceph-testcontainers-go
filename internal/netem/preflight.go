@@ -149,8 +149,8 @@ func checkFaults(report Report, faults []string) error {
 			return fmt.Errorf("%w: netem kept %s %v instead of %v", ErrKernelUnsupported, name, got, PreflightFault[name])
 		}
 	}
-	if slices.Contains(faults, "reorder") && options.Gap != 1 {
-		return fmt.Errorf("%w: netem kept a reorder gap of %d instead of 1", ErrKernelUnsupported, options.Gap)
+	if slices.Contains(faults, "reorder") && options.Gap.Value != 1 {
+		return fmt.Errorf("%w: netem kept a reorder gap of %d instead of 1", ErrKernelUnsupported, options.Gap.Value)
 	}
 	if code, text, err = result(report.FaultsDelete, "faults_delete"); err != nil {
 		return err

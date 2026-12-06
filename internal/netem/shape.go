@@ -115,6 +115,11 @@ func (s Shape) Inspect(report Report) (State, error) {
 		state.Applied = state.Mismatch == nil
 	}
 	if state.Applied {
+		if err := netem.CheckNetem(); err != nil {
+			state.Applied, state.Mismatch = false, fmt.Errorf("the netem qdisc %s is unreadable: %w", netem.Handle, err)
+		}
+	}
+	if state.Applied {
 		options := netem.Options
 		state.Delay, state.Jitter = Seconds(options.Delay.Delay), Seconds(options.Delay.Jitter)
 		state.Loss = Percent(options.Loss.Loss)
@@ -122,7 +127,7 @@ func (s Shape) Inspect(report Report) (State, error) {
 		state.Overlimits, state.Requeues, state.Backlog, state.QueueLength = netem.Overlimits, netem.Requeues, netem.Backlog, netem.Qlen
 		state.Rate, state.Limit = options.Rate.Rate*8, options.Limit
 		state.Reorder, state.Duplicate = options.Reorder.Fault("reorder"), options.Duplicate.Fault("duplicate")
-		state.Corrupt, state.Gap = options.Corrupt.Fault("corrupt"), int(options.Gap)
+		state.Corrupt, state.Gap = options.Corrupt.Fault("corrupt"), options.Gap.Value
 	}
 	return state, nil
 }

@@ -90,11 +90,11 @@ func (faultHooks) WithTopologyNoContext(c *Container, fn func()) {
 // Closed reports a terminated cluster. The caller holds the mutex.
 func (faultHooks) Closed(c *Container) bool { return c.closed }
 
-// Owns reports a container of the cluster's own daemons. The caller holds
-// the mutex.
-func (faultHooks) Owns(c *Container, id string) bool {
-	owned, _ := c.monitorTopology().ownsNativeTarget(context.Background(), id)
-	return owned
+// Owns reports a container of the cluster's own daemons or its feature
+// client. The wait for the feature client's publication ends with ctx, and
+// its error leaves ownership undetermined. The caller holds the mutex.
+func (faultHooks) Owns(ctx context.Context, c *Container, id string) (bool, error) {
+	return c.monitorTopology().ownsNativeTarget(ctx, id)
 }
 
 // ClockTarget resolves a container ID to an owned MON and reports whether

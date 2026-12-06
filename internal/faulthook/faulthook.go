@@ -83,7 +83,7 @@ type hooks interface {
 	WithTopology(ctx context.Context, c *ceph.Container, fn func() error) error
 	WithTopologyNoContext(c *ceph.Container, fn func())
 	Closed(c *ceph.Container) bool
-	Owns(c *ceph.Container, id string) bool
+	Owns(ctx context.Context, c *ceph.Container, id string) (bool, error)
 	ClockTarget(c *ceph.Container, id string) (string, bool, bool)
 	ClockFiles() (string, string)
 	OwnedLabel(c *ceph.Container) testcontainers.CustomizeRequestOption
@@ -151,9 +151,13 @@ func WithTopologyNoContext(c *ceph.Container, fn func()) { get().WithTopologyNoC
 // Closed reports a terminated cluster. The caller holds the mutex.
 func Closed(c *ceph.Container) bool { return get().Closed(c) }
 
-// Owns reports a container of the cluster's own daemons. The caller holds
-// the mutex.
-func Owns(c *ceph.Container, id string) bool { return get().Owns(c, id) }
+// Owns reports a container of the cluster's own daemons or its feature
+// client. An error, such as ctx ending while the feature client's
+// publication is awaited, leaves ownership undetermined: it is not a
+// negative result. The caller holds the mutex.
+func Owns(ctx context.Context, c *ceph.Container, id string) (bool, error) {
+	return get().Owns(ctx, c, id)
+}
 
 // ClockTarget resolves a container ID to an owned MON: its daemon name
 // (mon.<name>), whether it is armed for clock offsets and whether the cluster
