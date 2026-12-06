@@ -54,10 +54,14 @@ values.
    a configuration that holds a slice or map clones it with `slices.Clone` or
    `maps.Clone`, never with `append([]T(nil), v...)`, because the latter turns a
    non-nil empty slice into nil and so erases the explicit-empty distinction that
-   validators such as the messenger mode list rely on. Live handles that the
-   operation is meant to reference (for example the `*ClientConfig` of a tenant
-   attachment, whose identity the ownership check compares by pointer) keep their
-   identity and are never cloned. `OSDOptions` holds only strings, so a struct
+   validators such as the messenger mode list rely on. An option function
+   takes this copy when it is created, not when it is applied: a later change
+   to the caller's slice must not reach an option that already exists, and
+   each application still resolves its own copy. Validation stays at
+   application. Live handles that the operation is meant to reference (for
+   example the `*ClientConfig` of a tenant attachment, whose identity the
+   ownership check compares by pointer) keep their identity and are never
+   cloned. `OSDOptions` holds only strings, so a struct
    copy is already independent.
 8. **No second option surface for the dependency.** The grouped value is the
    primary API. The testcontainers escape stays narrow and is documented per

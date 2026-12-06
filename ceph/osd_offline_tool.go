@@ -104,37 +104,21 @@ func (t *offlineStoreTool) run(ctx context.Context, command NativeCommand) (Nati
 	case nativeRefusedClaim:
 		return NativeCommandResult{}, invalidRequest("offline command input serves another command")
 	}
-	var report supervised.Report
-	if in := command.Input; in != nil {
-		report, err = supervised.RunInputWithExecCushion(runCtx, t.container, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr,
-			supervised.Input{Limit: int64(command.MaxInput), Writes: in.writes, Closed: in.closed, Finished: in.finished}, command.Argv...)
-	} else {
-		report, err = supervised.RunWithExecCushion(runCtx, t.container, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr, command.Argv...)
-	}
+	report, err := runSupervisedNativeCommand(runCtx, t.container, label, command)
 	marker, unconfirmed := supervised.Unconfirmed(err)
 	t.marker = marker
 	t.cluster.finishInvocation(inv, marker, unconfirmed)
 	if unconfirmed {
 		t.invocation = inv
 	}
-	var exit *supervised.ExitError
-	switch {
-	case supervised.MissingPython(err):
-		return NativeCommandResult{}, &OperationError{Kind: ErrImageCapability, Op: label, Capability: "python3", Err: errors.New("offline tool image cannot run the command supervisor")}
-	case errors.As(err, &exit) && exit.Code == supervised.LaunchFailedExit:
-		return NativeCommandResult{}, &OperationError{Kind: ErrImageCapability, Op: label, Err: errors.New("offline tool program is missing or not executable")}
-	case errors.As(err, &exit) && exit.Code == supervised.LaunchUnavailableExit:
-		return NativeCommandResult{}, &OperationError{Kind: ErrEnvironmentUnavailable, Op: label, Err: errors.New("offline tool program could not start under the engine's resource or security limits")}
-	case err != nil:
-		return NativeCommandResult{}, safeNativeError(err)
+	err = safeNativeError(err)
+	if launchErr := nativeLaunchError(label, "the offline tool", err); launchErr != nil {
+		return NativeCommandResult{}, launchErr
 	}
-	result := NativeCommandResult{Stdout: report.Stdout, Stderr: report.Stderr, ExitCode: report.ExitCode,
-		TimedOut: report.TimedOut, StdoutTruncated: report.StdoutTruncated, StderrTruncated: report.StderrTruncated,
-		InputWritten: report.InputWritten, InputDelivered: report.InputDelivered, InputEOF: report.InputEOF}
-	if !result.Complete() {
-		return result, fmt.Errorf("%s: %w", label, ErrNativeCommandIncomplete)
+	if err != nil {
+		return NativeCommandResult{}, err
 	}
-	return result, nil
+	return nativeCommandResult(label, report)
 }
 
 // close removes the attachment, including any process outside the supervisor's

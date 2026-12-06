@@ -338,3 +338,49 @@ func TestRunInputInspectsExecAfterOutputEOF(t *testing.T) {
 		})
 	}
 }
+
+// An incomplete input or an ended context is refused before any attachment,
+// without closing a missing Finished channel, and a Finished channel that is
+// there closes once on the refusal.
+func TestRunInputRefusalClosesOnlyAnExistingFinishedChannel(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx      context.Context
+		ctr      testcontainers.Container
+		finished chan struct{}
+		want     func(error) bool
+	}{
+		"incomplete input": {t.Context(), &finishedContainer{}, nil, func(err error) bool {
+			return err != nil && strings.Contains(err.Error(), "probe input is incomplete")
+		}},
+		"incomplete input, canceled": {canceled, &finishedContainer{}, nil, func(err error) bool {
+			return errors.Is(err, context.Canceled)
+		}},
+		"complete input, canceled": {canceled, &finishedContainer{}, make(chan struct{}), func(err error) bool {
+			return errors.Is(err, context.Canceled)
+		}},
+		"complete input, no container": {t.Context(), nil, make(chan struct{}), func(err error) bool {
+			return err != nil && strings.Contains(err.Error(), "container is unavailable")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := Input{Limit: 8, Writes: make(chan InputWrite), Closed: make(chan struct{})}
+			if tc.finished != nil {
+				input.Finished = tc.finished
+			}
+			_, err := RunInputWithExecCushion(tc.ctx, tc.ctr, "probe", time.Second, ExecCushion, 1024, 1024, input, "true")
+			if !tc.want(err) {
+				t.Fatalf("RunInputWithExecCushion returned %v", err)
+			}
+			if tc.finished == nil {
+				return
+			}
+			select {
+			case <-tc.finished:
+			default:
+				t.Fatal("the refusal left its Finished channel open")
+			}
+		})
+	}
+}

@@ -125,8 +125,7 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 	for i := 0; i < len(args); i += 2 {
 		target.caps[args[i]] = args[i+1]
 	}
-	_, err = c.authLedger().changeClient(ctx, client.name, map[string]any{"prefix": "auth caps", "entity": client.name, "caps": args}, nil, current, target, func() {})
-	return err
+	return c.authLedger().changeClient(ctx, client.name, map[string]any{"prefix": "auth caps", "entity": client.name, "caps": args}, nil, current, target, func() {})
 }
 
 // ReplaceKey gives this client identity, which the cluster created, a fresh
