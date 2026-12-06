@@ -131,13 +131,17 @@ func TestFaultMembersOfAForeignQdisc(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"kind":"foreign","options":{"duplicate":3,"corrupt":true,"reorder":"x","gap":"none"}}`), &qdisc); err != nil {
 		t.Fatal(err)
 	}
-	if qdisc.Options.Duplicate.Fault("duplicate") != (Fault{}) || qdisc.Options.Gap != 0 {
+	if qdisc.Options.Duplicate.Fault("duplicate") != (Fault{}) || qdisc.Options.Gap.Value != 0 {
 		t.Fatalf("decoded %+v", qdisc.Options)
 	}
+	// On the shape's own netem a fractional gap is not an absent one.
 	if err := json.Unmarshal([]byte(`{"kind":"netem","options":{"gap":1.5,"reorder":{"reorder":0.25,"correlation":0.5}}}`), &qdisc); err != nil {
 		t.Fatal(err)
 	}
-	if qdisc.Options.Gap != 0 || qdisc.Options.Reorder.Fault("reorder") != (Fault{Percent: 25, Correlation: 50}) {
+	if qdisc.Options.Reorder.Fault("reorder") != (Fault{Percent: 25, Correlation: 50}) {
 		t.Fatalf("decoded %+v", qdisc.Options)
+	}
+	if err := qdisc.CheckNetem(); err == nil || !strings.Contains(err.Error(), "gap") {
+		t.Fatalf("a fractional netem gap read as absent: %v", err)
 	}
 }

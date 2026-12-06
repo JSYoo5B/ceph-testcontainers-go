@@ -1,6 +1,7 @@
 package netem
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,36 +47,54 @@ type Qdisc struct {
 
 // RateMember is netem's rate member, an object whose rate is in bytes per
 // second. Other qdiscs, such as a foreign tbf, print a plain number under
-// the same key; it is not netem's rate, and reads as zero.
+// the same key; it is not netem's rate, and reads as zero. Check tells a
+// present member that is not netem's from an absent one.
 type RateMember struct {
-	Rate uint64 `json:"rate"`
+	Rate    uint64
+	present member
 }
 
 func (r *RateMember) UnmarshalJSON(data []byte) error {
-	if trimmed := strings.TrimSpace(string(data)); !strings.HasPrefix(trimmed, "{") {
-		*r = RateMember{}
-		return nil
+	*r = RateMember{present: present(data)}
+	var object struct {
+		Rate *uint64 `json:"rate"`
 	}
-	type object RateMember
-	return json.Unmarshal(data, (*object)(r))
+	if isObject(data) && json.Unmarshal(data, &object) == nil && object.Rate != nil {
+		r.Rate, r.present.valid = *object.Rate, true
+	}
+	return nil
 }
+
+// Check returns an error for a present member that is not netem's rate
+// object with a whole rate, under the key name.
+func (r RateMember) Check(name string) error { return r.present.check(name) }
 
 // FaultMember is one of netem's reorder, duplicate and corrupt members: an
 // object with the probability under the member's own name and its
 // correlation, both fractions. Another qdisc's member of the same name that
-// is not such an object is not netem's, and reads as no fault.
-type FaultMember map[string]float64
+// is not such an object is not netem's, and reads as no fault. Check tells a
+// present member that is not netem's from an absent one.
+type FaultMember struct {
+	numbers map[string]float64
+	// other are the object's keys whose values are not numbers.
+	other   map[string]bool
+	present member
+}
 
 func (f *FaultMember) UnmarshalJSON(data []byte) error {
-	*f = nil
-	var members map[string]any
-	if json.Unmarshal(data, &members) != nil {
+	*f = FaultMember{present: present(data)}
+	var members map[string]json.RawMessage
+	if !isObject(data) || json.Unmarshal(data, &members) != nil {
 		return nil
 	}
-	*f = FaultMember{}
-	for key, value := range members {
-		if number, ok := value.(float64); ok {
-			(*f)[key] = number
+	f.present.valid = true
+	f.numbers, f.other = map[string]float64{}, map[string]bool{}
+	for key, raw := range members {
+		var number float64
+		if json.Unmarshal(raw, &number) == nil {
+			f.numbers[key] = number
+		} else {
+			f.other[key] = true
 		}
 	}
 	return nil
@@ -83,21 +102,77 @@ func (f *FaultMember) UnmarshalJSON(data []byte) error {
 
 // Fault is the member in percentages; name is its probability's key.
 func (f FaultMember) Fault(name string) Fault {
-	return Fault{Percent: Percent(f[name]), Correlation: Percent(f["correlation"])}
+	return Fault{Percent: Percent(f.numbers[name]), Correlation: Percent(f.numbers["correlation"])}
+}
+
+// Check returns an error for a present member that is not netem's fault
+// object: one without a numeric probability under name, or with a
+// correlation that is not a number.
+func (f FaultMember) Check(name string) error {
+	if err := f.present.check(name); err != nil || f.present.raw == nil {
+		return err
+	}
+	if _, ok := f.numbers[name]; !ok || f.other["correlation"] {
+		return f.present.malformed(name)
+	}
+	return nil
 }
 
 // NumberMember is netem's gap, a whole number; another qdisc's member of the
-// same name that is not one reads as zero.
-type NumberMember int
+// same name that is not one reads as zero. Check tells a present member that
+// is not a whole number from an absent one.
+type NumberMember struct {
+	Value   int
+	present member
+}
 
 func (n *NumberMember) UnmarshalJSON(data []byte) error {
+	*n = NumberMember{present: present(data)}
 	var value float64
-	if json.Unmarshal(data, &value) != nil || value != math.Trunc(value) || math.Abs(value) > math.MaxInt32 {
-		*n = 0
+	if json.Unmarshal(data, &value) == nil && value == math.Trunc(value) && value >= 0 && value <= math.MaxUint32 {
+		n.Value, n.present.valid = int(value), true
+	}
+	return nil
+}
+
+// Check returns an error for a present member that is not a whole number in
+// the kernel's 32-bit range, under the key name.
+func (n NumberMember) Check(name string) error { return n.present.check(name) }
+
+// member is what a tolerant member decoder keeps of a present member: its
+// text, for the error, and whether it had the form that netem prints.
+type member struct {
+	raw   []byte
+	valid bool
+}
+
+func present(data []byte) member { return member{raw: bytes.Clone(data)} }
+
+func (m member) check(name string) error {
+	if m.raw == nil || m.valid {
 		return nil
 	}
-	*n = NumberMember(value)
-	return nil
+	return m.malformed(name)
+}
+
+// malformed names the member and quotes at most 64 bytes of it.
+func (m member) malformed(name string) error {
+	text := strings.TrimSpace(string(m.raw))
+	if len(text) > 64 {
+		text = text[:64] + "..."
+	}
+	return fmt.Errorf("netem member %s is malformed: %s", name, text)
+}
+
+func isObject(data []byte) bool { return strings.HasPrefix(strings.TrimSpace(string(data)), "{") }
+
+// CheckNetem checks the members that only netem prints, for a qdisc that
+// is the shape's own netem: a present rate, packet fault or gap that does
+// not have netem's form cannot be read as an absent or zero setting.
+// Another qdisc's members of the same names are not checked.
+func (q Qdisc) CheckNetem() error {
+	o := q.Options
+	return errors.Join(o.Rate.Check("rate"), o.Reorder.Check("reorder"), o.Duplicate.Check("duplicate"), o.Corrupt.Check("corrupt"), o.Gap.Check("gap"))
 }
 
 // Report is the JSON object that Script prints.
