@@ -271,7 +271,7 @@ func messengerRunScript(t *testing.T, name string, env map[string]string, inheri
 // runEmbeddedScript also places files at container paths before execution.
 func runEmbeddedScript(t *testing.T, name string, env map[string]string, files map[string][]byte) (string, []string) {
 	t.Helper()
-	root := t.TempDir()
+	root := scriptFixtureRoot(t)
 	bin := filepath.Join(root, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatal(err)
