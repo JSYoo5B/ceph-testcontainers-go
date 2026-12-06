@@ -28,7 +28,9 @@ type ConfigEntry struct {
 	CanUpdateAtRuntime bool   `json:"can_update_at_runtime"`
 }
 
-var configNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}(/[a-z][a-z0-9_]{0,127})*$`)
+// configNamePart is one component of an option name or of an MGR module
+// option path.
+var configNamePart = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 var configMaskKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 var configIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
@@ -37,10 +39,11 @@ func normalizeConfigSetting(setting ConfigSetting) (ConfigSetting, error) {
 	if !slices.Contains([]string{"global", "mon", "mgr", "osd", "mds", "client"}, section) || (hasID && (section == "global" || !configIDPattern.MatchString(id))) {
 		return setting, invalid(errors.New("invalid Ceph configuration section"))
 	}
-	setting.Name = strings.ReplaceAll(setting.Name, "-", "_")
-	if !configNamePattern.MatchString(setting.Name) || strings.IndexFunc(setting.Value, unicode.IsControl) != -1 {
+	name, ok := normalizeConfigName(setting.Name)
+	if !ok || strings.IndexFunc(setting.Value, unicode.IsControl) != -1 {
 		return setting, invalid(errors.New("invalid Ceph configuration name or value"))
 	}
+	setting.Name = name
 	if setting.Mask != "" {
 		parts := strings.Split(setting.Mask, "/")
 		if len(parts) > 2 {
@@ -73,6 +76,29 @@ func normalizeConfigSetting(setting ConfigSetting) (ConfigSetting, error) {
 		}
 	}
 	return setting, nil
+}
+
+// normalizeConfigName spells an option name, or each component of an MGR
+// module option path, with underscores for hyphens. The manager component of
+// a localized module option, mgr/<module>/<mgr name>/<option>, is a daemon
+// name: it is kept as given and must be a valid MGR name, so distinct
+// managers keep distinct keys.
+func normalizeConfigName(name string) (string, bool) {
+	parts := strings.Split(name, "/")
+	localized := len(parts) == 4 && parts[0] == "mgr"
+	for i, part := range parts {
+		if localized && i == 2 {
+			if validateDaemonName("MGR", part) != nil {
+				return "", false
+			}
+			continue
+		}
+		parts[i] = strings.ReplaceAll(part, "-", "_")
+		if !configNamePart.MatchString(parts[i]) {
+			return "", false
+		}
+	}
+	return strings.Join(parts, "/"), true
 }
 
 func configWho(setting ConfigSetting) string {

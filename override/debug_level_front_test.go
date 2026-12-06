@@ -171,7 +171,7 @@ func TestDebugLevelAfterTerminate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake.edit(func(f *debugLevelFake) { f.gen.owned = false })
+	fake.edit(func(f *debugLevelFake) { f.gen.Owned = false })
 	err = h.Restore(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "no longer owned by this cluster") || h.Receipt().State != DebugLevelTargetChanged ||
 		h.Receipt().Restored != "" || len(fake.setCalls()) != 1 || slotHeld(registry) {

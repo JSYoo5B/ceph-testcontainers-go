@@ -324,11 +324,7 @@ func (s *state) hostListeners(ctx context.Context, observer *ceph.Observer, addr
 			err = errors.Join(err, fmt.Errorf("release dashboard host ports: %w", releaseErr))
 		}
 	}()
-	settings := []ceph.ConfigSetting{{Section: "mgr", Name: "mgr/dashboard/server_addr", Value: address}}
-	for i, name := range names {
-		settings = append(settings, ceph.ConfigSetting{Section: "mgr", Name: "mgr/dashboard/" + name + "/ssl_server_port", Value: strconv.Itoa(ports[i])})
-	}
-	for _, setting := range settings {
+	for _, setting := range hostListenerSettings(address, names, ports) {
 		handle, setErr := override.SetConfig(ctx, s.cluster, setting)
 		s.settings = append(s.settings, handle)
 		if setErr != nil {
@@ -336,6 +332,17 @@ func (s *state) hostListeners(ctx context.Context, observer *ceph.Observer, addr
 		}
 	}
 	return nil
+}
+
+// hostListenerSettings are the module settings of hostListeners: the
+// advertised address, and the port of each manager in names, localized to
+// that manager's name.
+func hostListenerSettings(address string, names []string, ports []int) []ceph.ConfigSetting {
+	settings := []ceph.ConfigSetting{{Section: "mgr", Name: "mgr/dashboard/server_addr", Value: address}}
+	for i, name := range names {
+		settings = append(settings, ceph.ConfigSetting{Section: "mgr", Name: "mgr/dashboard/" + name + "/ssl_server_port", Value: strconv.Itoa(ports[i])})
+	}
+	return settings
 }
 
 // waitCommands waits until the loaded module accepts its commands; a module

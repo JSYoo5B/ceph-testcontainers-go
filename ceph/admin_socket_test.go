@@ -107,7 +107,7 @@ func TestOSDDaemonAccessSharesOneOwnershipRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.fleet.osdHandles.get(0).detaching = true
-	if gen, err := target.generation(t.Context()); err != nil || gen.owned {
+	if gen, err := target.generation(t.Context()); err != nil || gen.Owned {
 		t.Fatalf("debug generation of a detaching OSD = %+v, %v", gen, err)
 	}
 }
