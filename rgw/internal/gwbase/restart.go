@@ -256,8 +256,11 @@ func (t RestartTarget) start(ctx context.Context, record *restartRecord, id stri
 	}
 	record.startConfirmed = true
 	state, err = t.Container.State(ctx)
-	if err != nil || state == nil || !state.Running || state.Paused || state.Restarting || state.StartedAt == record.originalStart {
-		return fmt.Errorf("confirm the restarted RGW generation: %v", err)
+	if err != nil {
+		return fmt.Errorf("confirm the restarted RGW generation: %w", err)
+	}
+	if state == nil || !state.Running || state.Paused || state.Restarting || state.StartedAt == record.originalStart {
+		return errors.New("confirm the restarted RGW generation: no new running generation after Start")
 	}
 	t.confirmed(record, id, state.StartedAt)
 	return nil

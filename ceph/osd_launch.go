@@ -26,6 +26,7 @@ type osdLaunchRecipe struct {
 	publicAddress, publicNetwork            string
 	clusterNetwork, runVolume, memoryVolume string
 	dataVolume                              string
+	capacityVolume                          string
 	owner                                   string
 	timeout                                 time.Duration
 	memstore                                bool
@@ -55,6 +56,7 @@ func (c *Container) newOSDLaunchRecipe(osd *OSDContainer, keyring []byte) *osdLa
 	if c.nets.cluster != nil {
 		r.clusterNetwork = c.nets.cluster.Name
 	}
+	r.capacityVolume = c.boundedStores.volume(fmt.Sprintf("osd.%d", osd.ID))
 	r.runVolume = c.runDir.volumeName()
 	r.memoryVolume, r.dataVolume = c.fleet.stores.launchVolumes()
 	return r
@@ -87,6 +89,9 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 	}
 	if r.dataVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.dataVolume, "/var/lib/ceph/osd", true))
+	}
+	if r.capacityVolume != "" {
+		opts = append(opts, osdLaunchVolume(r.capacityVolume, "/var/lib/ceph/osd", true))
 	}
 	if r.runVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.runVolume, adminSocketDir, false))

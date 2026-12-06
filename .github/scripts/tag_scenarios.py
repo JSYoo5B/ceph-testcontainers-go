@@ -1050,13 +1050,15 @@ def select_changed_plan(plan, changed):
             "changed_files": sorted(changed), "selected_profiles": len(selected)}
 
 
-def changed_comparison(base, root=ROOT, requested_head=""):
+def changed_comparison(base, root=ROOT, requested_head="", checkout="HEAD"):
     """Changed paths with explicit checkout/PR-parent provenance.
 
     An event's base can precede the first parent of the tested PR merge.
     Attribute only the merge result relative to that actual base parent, but
     only after proving the requested PR head is the other parent and the
-    supplied base belongs to the actual base parent's history.
+    supplied base belongs to the actual base parent's history. checkout
+    names the tested commit; it is the working tree's HEAD unless a caller
+    proves another commit before checking it out.
     """
     def git(*arguments):
         result = subprocess.run(["git", *arguments], cwd=root, text=True, capture_output=True, timeout=60)
@@ -1070,7 +1072,7 @@ def changed_comparison(base, root=ROOT, requested_head=""):
             raise ValueError("changed-file comparison needs one resolved commit")
         return resolved
 
-    supplied, actual = commit(base), commit("HEAD")
+    supplied, actual = commit(base), commit(checkout)
     headers = git("cat-file", "-p", actual).split("\n\n", 1)[0]
     parents = [line.split(" ", 1)[1] for line in headers.splitlines() if line.startswith("parent ")]
     requested = commit(requested_head) if requested_head else None
@@ -1097,6 +1099,106 @@ def changed_comparison(base, root=ROOT, requested_head=""):
                      "resolved_supplied_base": supplied, "checkout_commit": actual, "checkout_parents": parents,
                      "comparison_base": comparison_base, "comparison_head": actual,
                      "comparison_range": comparison_range}
+
+
+COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+# The fixed metadata of a test merge that Plan builds. Every runtime job
+# rebuilds the same commit from the same parents and merge base, so the
+# commit ID itself shows that both tested the same tree.
+TEST_MERGE_IDENTITY = {"GIT_AUTHOR_NAME": "ceph-tag-scenarios", "GIT_AUTHOR_EMAIL": "test-merge@invalid",
+                       "GIT_COMMITTER_NAME": "ceph-tag-scenarios", "GIT_COMMITTER_EMAIL": "test-merge@invalid",
+                       "GIT_AUTHOR_DATE": "@0 +0000", "GIT_COMMITTER_DATE": "@0 +0000"}
+
+
+def _test_merge_git(root, timeout=120):
+    def git(*arguments, env=None):
+        result = subprocess.run(["git", *arguments], cwd=root, text=True, capture_output=True, timeout=timeout,
+                                env=None if env is None else {**os.environ, **env})
+        if result.returncode:
+            raise ValueError("cannot build the test merge: git " + arguments[0])
+        return result.stdout.strip()
+    return git
+
+
+def _commit_ids(**commits):
+    for name, value in commits.items():
+        if not COMMIT_ID.fullmatch(value or ""):
+            raise ValueError("test merge " + name + " must be a full commit ID")
+
+
+def _fetch_missing(git, root, commits, depth=None):
+    """Fetch the commits the repository lacks; a shallow runtime checkout
+    needs only the commits themselves."""
+    missing = [commit for commit in commits
+               if subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=root,
+                                 capture_output=True, timeout=60).returncode]
+    if missing:
+        git("fetch", "--no-tags", "--quiet", *(["--depth=" + str(depth)] if depth else []), "origin", *missing)
+
+
+def build_test_merge(base, head, merge_base, root=ROOT):
+    """The two-parent merge of head into base over merge_base, as one
+    deterministic commit. A conflict refuses the pair."""
+    _commit_ids(base=base, head=head, merge_base=merge_base)
+    git = _test_merge_git(root)
+    result = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", "--merge-base=" + merge_base,
+                             base, head], cwd=root, text=True, capture_output=True, timeout=120)
+    if result.returncode:
+        raise ValueError("the PR head does not merge into the base without conflicts")
+    tree = result.stdout.split("\n", 1)[0].strip()
+    return git("commit-tree", tree, "-p", base, "-p", head, "-m", "Test merge of " + head + " into " + base,
+               env=TEST_MERGE_IDENTITY)
+
+
+def resolve_test_merge(base, requested_head, root=ROOT):
+    """Check out a commit whose ancestry proves the PR base and head pair.
+
+    A pull_request event carries the test merge GitHub had when it sent the
+    event. After a retarget that can be the merge with the previous base,
+    which changed_comparison rejects, and GitHub may keep that merge as the
+    pull request's merge ref. Keep the event's checkout when it is proven;
+    otherwise build the merge of the requested head into the supplied base
+    over their only merge base, and check it out once changed_comparison
+    proves it. The proof itself is unchanged: unrelated or ambiguous
+    histories and conflicts are refused.
+    """
+    git = _test_merge_git(root)
+    event = git("rev-parse", "--verify", "HEAD^{commit}")
+    try:
+        changed_comparison(base, root, requested_head)
+        return {"checkout_commit": event, "event_commit": event, "built": False}
+    except ValueError as error:
+        refused = "event checkout " + event + ": " + str(error)
+    try:
+        _commit_ids(base=base, head=requested_head)
+        _fetch_missing(git, root, (base, requested_head))
+        # merge-base exits 1 for histories without a common commit.
+        found = subprocess.run(["git", "merge-base", "--all", base, requested_head], cwd=root, text=True,
+                               capture_output=True, timeout=120)
+        if found.returncode not in (0, 1):
+            raise ValueError("cannot build the test merge: git merge-base")
+        bases = found.stdout.split()
+        if len(bases) != 1:
+            raise ValueError("the base and head have no unique merge base")
+        merge = build_test_merge(base, requested_head, bases[0], root)
+        changed_comparison(base, root, requested_head, checkout=merge)
+    except ValueError as error:
+        raise ValueError("no checkout proves the PR base and head: " + refused + "; built merge: " + str(error))
+    git("checkout", "--quiet", "--detach", merge)
+    return {"checkout_commit": merge, "event_commit": event, "built": True, "merge_base": bases[0]}
+
+
+def reproduce_test_merge(base, requested_head, merge_base, expected, root=ROOT):
+    """Rebuild the test merge Plan built and check it out, refusing any
+    other commit than the one Plan selected from."""
+    _commit_ids(base=base, head=requested_head, merge_base=merge_base, expected=expected)
+    git = _test_merge_git(root)
+    _fetch_missing(git, root, (base, requested_head, merge_base), depth=1)
+    merge = build_test_merge(base, requested_head, merge_base, root)
+    if merge != expected:
+        raise ValueError("the rebuilt test merge " + merge + " is not the commit Plan selected from, " + expected)
+    git("checkout", "--quiet", "--detach", merge)
+    return {"checkout_commit": merge, "merge_base": merge_base}
 
 
 def run_batchselect(batches, base, root=ROOT, head=None, tool=None, package=INTEGRATION_ROOT, goarch=DEFAULT_GOARCH):
@@ -2128,6 +2230,13 @@ def main(argv=None):
     command.add_argument("--directory", required=True, type=Path)
     command = commands.add_parser("modules")
     command.add_argument("--directory", required=True, type=Path)
+    command = commands.add_parser("test-merge",
+                                  help="Check out a test merge whose parents prove the PR base and head")
+    command.add_argument("--base", required=True, help="Base commit of the pull request event")
+    command.add_argument("--head", required=True, help="Requested PR head")
+    command.add_argument("--merge-base", help="Rebuild Plan's test merge over this merge base (with --expect)")
+    command.add_argument("--expect", help="The test merge Plan selected from (with --merge-base)")
+    command.add_argument("--github-output", type=Path)
     command = commands.add_parser("buildcache", parents=[selection])
     command.add_argument("--directory", required=True, type=Path)
     command = commands.add_parser("optional", parents=[selection, entry])
@@ -2183,6 +2292,22 @@ def main(argv=None):
                                             or args.changed_files is not None or args.changed_since):
                 raise ValueError("plan --apply-declarations requires --select-declarations and --category, "
                                  "and excludes --verify and a changed-file selection")
+        if args.command == "test-merge":
+            if (args.merge_base is None) != (args.expect is None):
+                raise ValueError("test-merge --merge-base and --expect go together")
+            if args.merge_base is not None:
+                report = reproduce_test_merge(args.base, args.head, args.merge_base, args.expect)
+            else:
+                report = resolve_test_merge(args.base, args.head)
+                if args.github_output is not None:
+                    # A built merge exists only in this job: runtime jobs
+                    # check out the base and rebuild it over merge_base.
+                    with args.github_output.open("a", encoding="utf-8") as output:
+                        output.write("ref=" + report["checkout_commit"] + "\n")
+                        output.write("checkout=" + (args.base if report["built"] else report["checkout_commit"]) + "\n")
+                        output.write("merge_base=" + report.get("merge_base", "") + "\n")
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0
         if args.command == "modules":
             report = prepare_modules(args.directory)
             print(json.dumps(report, indent=2, sort_keys=True))

@@ -188,6 +188,7 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 		"Phase":           {"Create", "dispatch", "ready", "release"},
 		"createRequested": {"Create"},
 		"generation":      {"dispatch"},
+		"offlineHeld":     {"AcquireOffline", "ReleaseOffline"},
 		"Attachment":      {"dispatch", "confirmGone"},
 		"RemoveRequested": {"StopGeneration"},
 		"createdAt":       {"Create"},
@@ -196,7 +197,7 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 		"VolumeCreate":     {"Create"},
 		"VolumeRemove":     {"release"},
 		"ContainerInspect": {"confirmGone"},
-		"ContainerList":    {"confirmGone"},
+		"ContainerList":    {"confirmGone", "OfflineVolume"},
 	}
 	var problems []string
 	assigned := map[string]map[string]bool{}

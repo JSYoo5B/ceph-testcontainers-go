@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -106,7 +107,7 @@ func (c CommandResult) parts() (int, string, bool) {
 	code, ok := c[0].(float64)
 	stdout, ok1 := c[1].(string)
 	stderr, ok2 := c[2].(string)
-	return int(code), strings.TrimSpace(stdout + "\n" + stderr), ok && ok1 && ok2
+	return int(code), strings.TrimSpace(stdout + "\n" + stderr), ok && ok1 && ok2 && math.Trunc(code) == code && code >= -255 && code <= 255
 }
 
 // Report is the probe's report.
@@ -122,17 +123,30 @@ type Report struct {
 	MACError  string        `json:"mac_error"`
 }
 
-// Parse reads the probe's report from its last line of output. A probe
-// that printed none could not run python3 or the script.
+// Parse reads a successfully completed probe's last output line. Only an
+// explicit missing interpreter proves an image failure; abnormal execution
+// and invalid reports are inconclusive.
 func Parse(result Result) (Report, error) {
+	text := strings.TrimSpace(string(result.Stderr))
+	if result.ExitCode != 0 {
+		switch {
+		case result.ExitCode < 0 || result.ExitCode >= 128:
+			return Report{}, fmt.Errorf("%w: the capture probe exited with status %d", ceph.ErrNativeFailure, result.ExitCode)
+		case PermissionDenied(text):
+			return Report{}, fmt.Errorf("%w: the capture probe exited with status %d: %s", ErrPermissionDenied, result.ExitCode, text)
+		case result.ExitCode == 126 || result.ExitCode == 127:
+			return Report{}, fmt.Errorf("%w: the capture probe cannot run python3", ErrImageUnsupported)
+		default:
+			return Report{}, fmt.Errorf("%w: the capture probe exited with status %d", ceph.ErrNativeFailure, result.ExitCode)
+		}
+	}
 	lines := bytes.Split(bytes.TrimSpace(result.Stdout), []byte("\n"))
 	var report Report
 	if err := json.Unmarshal(lines[len(lines)-1], &report); err != nil {
-		text := strings.TrimSpace(string(result.Stderr))
 		if PermissionDenied(text) {
 			return report, fmt.Errorf("%w: the capture probe exited with status %d: %s", ErrPermissionDenied, result.ExitCode, text)
 		}
-		return report, fmt.Errorf("%w: the capture probe exited with status %d without a report: %s", ErrImageUnsupported, result.ExitCode, text)
+		return report, fmt.Errorf("%w: the capture probe returned no valid report", ceph.ErrNativeFailure)
 	}
 	return report, nil
 }
@@ -140,34 +154,8 @@ func Parse(result Result) (Report, error) {
 // Check applies the contract to the report of a probe of iface on network,
 // whose endpoint has endpointMAC.
 func (r Report) Check(iface, network, endpointMAC string) error {
-	switch {
-	case r.Missing == nil || r.UID == nil || r.EUID == nil:
-		return fmt.Errorf("%w: the capture probe report is incomplete", ErrImageUnsupported)
-	case len(r.Missing) > 0:
-		return fmt.Errorf("%w: missing %s", ErrImageUnsupported, strings.Join(r.Missing, ", "))
-	case *r.UID == 0 || *r.EUID == 0:
-		return fmt.Errorf("%w: the helper runs as root; the contract needs the image's own non-root user", ErrImageUnsupported)
-	}
-	code, text, ok := r.Version.parts()
-	switch {
-	case !ok:
-		return fmt.Errorf("%w: the capture probe did not run tcpdump --version", ErrImageUnsupported)
-	case code == -1 || (code != 0 && PermissionDenied(text)):
-		return fmt.Errorf("%w: tcpdump --version: %s", ErrPermissionDenied, text)
-	case code != 0 || !strings.Contains(text, "tcpdump version"):
-		return fmt.Errorf("%w: tcpdump --version exited with status %d: %s", ErrImageUnsupported, code, text)
-	}
-	code, text, ok = r.Filter.parts()
-	switch {
-	case !ok:
-		return fmt.Errorf("%w: the capture probe did not compile the filter", ErrImageUnsupported)
-	case code == 0:
-	case strings.Contains(text, "can't parse filter expression") || strings.Contains(text, "syntax error"):
-		return nshelper.InvalidRequest("the capture filter does not compile: %s", text)
-	case code == -1 || PermissionDenied(text):
-		return fmt.Errorf("%w: compile the filter: %s", ErrPermissionDenied, text)
-	default:
-		return fmt.Errorf("%w: compile the filter: exit status %d: %s", ErrImageUnsupported, code, text)
+	if err := r.CheckImage(); err != nil {
+		return err
 	}
 	switch {
 	case r.MACError != "" || r.MAC == "":
@@ -185,7 +173,7 @@ func (r Report) CheckOpen() error {
 	code, text, ok := r.Open.parts()
 	switch {
 	case !ok:
-		return fmt.Errorf("%w: the capture probe did not open a capture", ErrImageUnsupported)
+		return fmt.Errorf("%w: the capture probe did not open a capture", ceph.ErrNativeFailure)
 	case code == 0 && strings.Contains(text, "listening on"):
 		return nil
 	case code == -1 || PermissionDenied(text):
@@ -199,3 +187,47 @@ func (r Report) ToolVersion() string {
 	_, text, _ := r.Version.parts()
 	return strings.Join(strings.Fields(text), " ")
 }
+
+// CheckImage judges the helper image contract without interpreting interface
+// ownership or opening a capture. Check uses this same rule before its
+// interface ownership checks.
+func (r Report) CheckImage() error {
+	switch {
+	case r.Missing == nil || r.UID == nil || r.EUID == nil:
+		return fmt.Errorf("%w: the capture probe report is incomplete", ceph.ErrNativeFailure)
+	case len(r.Missing) > 0:
+		return fmt.Errorf("%w: missing %s", ErrImageUnsupported, strings.Join(r.Missing, ", "))
+	case *r.UID == 0 || *r.EUID == 0:
+		return fmt.Errorf("%w: the helper runs as root; the contract needs the image's own non-root user", ErrImageUnsupported)
+	}
+	code, text, ok := r.Version.parts()
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: the capture probe did not run tcpdump --version", ceph.ErrNativeFailure)
+	case code < -1 || code >= 128:
+		return fmt.Errorf("%w: tcpdump --version did not complete", ceph.ErrNativeFailure)
+	case code == -1 || (code != 0 && PermissionDenied(text)):
+		return fmt.Errorf("%w: tcpdump --version: %s", ErrPermissionDenied, text)
+	case code != 0 || !strings.Contains(text, "tcpdump version"):
+		return fmt.Errorf("%w: tcpdump --version exited with status %d: %s", ErrImageUnsupported, code, text)
+	}
+	code, text, ok = r.Filter.parts()
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: the capture probe did not compile the filter", ceph.ErrNativeFailure)
+	case code < -1 || code >= 128:
+		return fmt.Errorf("%w: filter compilation did not complete", ceph.ErrNativeFailure)
+	case code == 0:
+	case strings.Contains(text, "can't parse filter expression") || strings.Contains(text, "syntax error"):
+		return nshelper.InvalidRequest("the capture filter does not compile: %s", text)
+	case code == -1 || PermissionDenied(text):
+		return fmt.Errorf("%w: compile the filter: %s", ErrPermissionDenied, text)
+	default:
+		return fmt.Errorf("%w: compile the filter: exit status %d: %s", ErrImageUnsupported, code, text)
+	}
+	return nil
+}
+
+// ImageArgv runs the shared contract probe without opening a capture. The
+// loopback and fixed filter require no target fixture or NET_RAW operation.
+func ImageArgv() []string { return Argv("lo", "tcp", false) }

@@ -10,7 +10,9 @@ package ceph
 //
 // Run refuses a second WithMonitorStorage that sets the volume again.
 type MonitorStorage struct {
-	volume bool
+	volume      bool
+	capacity    int64
+	capacitySet bool
 }
 
 // WithVolume keeps each MON's store in a Docker volume of its own that the
@@ -34,6 +36,12 @@ func (s MonitorStorage) WithVolume() MonitorStorage {
 //purpose:construction
 func WithMonitorStorage(storage MonitorStorage) Option {
 	return func(o *options) error {
+		if storage.capacitySet {
+			if storage.capacity <= 0 || o.monitorCapacity != 0 {
+				return invalidRequest("MON filesystem limit must be positive and set once")
+			}
+			o.monitorCapacity = storage.capacity
+		}
 		if !storage.volume {
 			return nil
 		}
@@ -43,4 +51,18 @@ func WithMonitorStorage(storage MonitorStorage) Option {
 		o.monitorVolume = true
 		return nil
 	}
+}
+
+// WithFilesystemLimit gives each MON an independent size-limited tmpfs store.
+// maxBytes must be positive. A network-isolated essential-image keeper retains
+// bytes across Stop/Start; keeper or engine loss can lose them. It cannot be
+// combined with WithVolume, retained replacement or offline tools. The ceiling
+// does not reserve RAM or limit daemon RSS; budget engine memory separately.
+// Use MonitorContainer.ExhaustFilesystem to fill a selected store. Terminate
+// discards the stores. No privileged container or host mount is required.
+//
+//purpose:construction
+func (s MonitorStorage) WithFilesystemLimit(maxBytes int64) MonitorStorage {
+	s.capacity, s.capacitySet = maxBytes, true
+	return s
 }

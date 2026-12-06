@@ -1,6 +1,7 @@
 package netem
 
-// Script reports, as one JSON object, what a helper sees. "preflight"
+// Script reports, as one JSON object, what a helper sees. "image" checks
+// only the executable contract without changing the network; "preflight"
 // checks the contract and netem on the loopback of the helper's own
 // namespace, with "rate" also netem's rate, with "reorder", "duplicate" or
 // "corrupt" those packet faults with a correlation, and with "peers" the prio
@@ -20,14 +21,16 @@ def pairs(items):
  return d
 def run(*argv):
  p=subprocess.run(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ if p.returncode<0 or p.returncode>=128: raise RuntimeError("tool probe did not complete")
  return p.returncode,p.stdout.decode(errors="replace"),p.stderr.decode(errors="replace").strip()[-400:]
 def net_admin():
  with open("/proc/self/status") as f:
   for line in f:
    if line.startswith("CapEff:"): return bool(int(line.split()[1],16)>>12&1)
  return False
-out={"namespace":os.readlink("/proc/self/ns/net"),"net_admin":net_admin()}
-if sys.argv[1]=="preflight":
+out={}
+if sys.argv[1]!="image": out.update(namespace=os.readlink("/proc/self/ns/net"),net_admin=net_admin())
+if sys.argv[1] in ("preflight","image"):
  out["missing"]=[n for n in ("sh","sleep","tc","ip") if shutil.which(n) is None]
  if not out["missing"]:
   broken=[]
@@ -40,7 +43,7 @@ if sys.argv[1]=="preflight":
    try: json.loads(o)
    except ValueError: broken.append(" ".join(argv))
   out["broken"]=broken
-  if not broken:
+  if not broken and sys.argv[1]=="preflight":
    out["add"]=run("tc","qdisc","add","dev","lo","root","handle","c7e1:","netem","delay","1ms")[0::2]
    if out["add"][0]==0:
     out["shown"]=run("tc","-j","qdisc","show","dev","lo")[1]

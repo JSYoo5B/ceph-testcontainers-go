@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"io"
 	"slices"
@@ -240,7 +241,7 @@ func TestDebugHooks(t *testing.T) {
 		"stopped":   {true, false, false, "id", nil, true, "is stopped"},
 		"paused":    {true, true, true, "id", nil, false, "is paused"},
 	} {
-		changed, err := overridehook.CheckDebugGeneration(test.owned, test.identity, test.running, test.paused, test.err, "id", "osd.0")
+		changed, err := overridehook.CheckDebugGeneration(hookreg.DebugGeneration{Owned: test.owned, Identity: test.identity, Running: test.running, Paused: test.paused}, test.err, "id", "osd.0")
 		if changed != test.changed || (test.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), test.want)) {
 			t.Errorf("%s: changed %v err %v", name, changed, err)
 		}

@@ -71,6 +71,8 @@ EVENTS = ("pull_request", "push")
 PHASES = (
     ("setup", ("Set up job", "Run actions/checkout", "Run actions/setup-go", "Restore the Go module cache",
                "Restore the Go build cache", "Prepare Go modules", "Verify the release candidate checkout",
+               "Resolve the test merge of the pull request base and head",
+               "Rebuild the test merge Plan selected from",
                "Check out the Block I/O kernel preparation from the workflow commit",
                "Prepare the Block I/O kernel")),
     ("compile", ("Compile selected tagged suite",)),

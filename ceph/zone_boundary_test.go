@@ -14,7 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -447,5 +449,70 @@ func TestZoneBoundaryRetainsUninspectedMemberUntilCleanupRetry(t *testing.T) {
 	}
 	if len(docker.containers) != 1 || docker.containers[id] == nil || len(b.enrolled) != 0 || agent.stops != 1 || len(agent.calls) != 4 || !strings.Contains(strings.Join(agent.calls[0], " "), zoneRouteCommand(record.removal(id, dest))) {
 		t.Fatalf("retry did not remove the owned route and agent: calls %v, stops %d", agent.calls, agent.stops)
+	}
+}
+
+// zoneImageContainer supplies only lookup command receipts. It does not model
+// any routing or Docker behavior; native controls exercise those operations.
+//
+//testdouble:unit-substitute
+type zoneImageContainer struct {
+	testcontainers.Container
+	code    int
+	output  string
+	failure error
+	argv    []string
+}
+
+func (c *zoneImageContainer) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	c.argv = slices.Clone(args)
+	return c.code, multiplexed(stdcopy.Stdout, c.output), c.failure
+}
+func (*zoneImageContainer) Inspect(context.Context) (*container.InspectResponse, error) {
+	return &container.InspectResponse{State: &container.State{Running: true}}, nil
+}
+
+func TestZoneOperationUsesSharedImagePrerequisites(t *testing.T) {
+	for _, role := range []zoneimage.Role{zoneimage.Router, zoneimage.Agent} {
+		roleTool := "cat"
+		if role == zoneimage.Agent {
+			roleTool = "wc"
+		}
+		good := "sleep 1\nsh 1\n" + roleTool + " 1\nip 1\n"
+		for _, tc := range []struct {
+			name    string
+			code    int
+			output  string
+			failure error
+			kind    error
+		}{
+			{name: "present", output: good},
+			{name: "missing role tool", output: strings.Replace(good, roleTool+" 1", roleTool+" 0", 1), kind: ErrImageCapability},
+			{name: "missing interpreter", code: 127, kind: ErrImageCapability},
+			{name: "malformed", output: "unexpected", kind: ErrNativeFailure},
+			{name: "interrupted process", code: 137, output: good, kind: ErrNativeFailure},
+			{name: "canceled exec", failure: context.Canceled, kind: context.Canceled},
+			{name: "transport", failure: errors.New("transport disconnected"), kind: ErrEnvironmentUnavailable},
+		} {
+			t.Run(string(role)+"-"+tc.name, func(t *testing.T) {
+				ctr := &zoneImageContainer{code: tc.code, output: tc.output, failure: tc.failure}
+				err := (&zoneBoundary{}).checkImage(t.Context(), ctr, role)
+				if !slices.Equal(ctr.argv, zoneimage.Argv(role)) {
+					t.Fatalf("operation did not use shared argv: %q", ctr.argv)
+				}
+				if tc.kind == nil {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if !errors.Is(err, tc.kind) {
+					t.Fatalf("got %v want %v", err, tc.kind)
+				}
+				if tc.kind != ErrImageCapability && errors.Is(err, ErrImageCapability) {
+					t.Fatalf("inconclusive command became image failure: %v", err)
+				}
+			})
+		}
 	}
 }

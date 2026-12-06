@@ -19,6 +19,7 @@ type healthWatchSource struct {
 	snapshot HealthSnapshot
 	fail     error
 	block    bool
+	entered  chan struct{} // closed by the first read that blocks after blockReads
 	reads    int
 }
 
@@ -32,12 +33,28 @@ func newHealthWatchSource() *healthWatchSource {
 		Mutes: []HealthMute{{Code: "FUTURE_Code_x", Count: 2, Sticky: true}, {Code: "AUTH_INSECURE", ExpiresAt: "2026-11-04T10:00:00.000000+0000"}}}}
 }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *healthWatchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *healthWatchSource) read(ctx context.Context) (HealthSnapshot, error) {
 	s.mu.Lock()
 	s.reads++
 	snapshot, fail, block := cloneHealthSnapshot(s.snapshot), s.fail, s.block
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	s.mu.Unlock()
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return HealthSnapshot{}, ctx.Err()
 	}
@@ -222,10 +239,7 @@ func TestHealthWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 	source := newHealthWatchSource()
 	w := startTestHealthWatch(t, t.Context(), fastWatch(1), source)
 	source.update(func(*HealthSnapshot) {})
-	source.mu.Lock()
-	source.block = true
-	source.mu.Unlock()
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
 	select {
@@ -243,10 +257,7 @@ func TestHealthWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 	source = newHealthWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w = startTestHealthWatch(t, ctx, fastWatch(1), source)
-	source.mu.Lock()
-	source.block = true
-	source.mu.Unlock()
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	awaitEnded(t, w.stream.Done())
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {

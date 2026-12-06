@@ -11,6 +11,71 @@ networking, packet capture, the IPv6 address families and the RBD immutable
 object cache. Preflight is something the test asks for: no fixture runs it,
 and a fixture's own operation-time checks still decide.
 
+For kernel modules that you build and supply, the explicit
+[module setup](../../docs/guides/desktop-modules.md) `check` command
+additionally checks your module files against the selected engine's kernel
+and reports the loading prerequisites. That host tool never inserts a module
+during `check`; loading is a separate setup action.
+
+## Image requirements
+
+`ObserveImages` checks an explicitly selected operation contract against an
+image reference. Its verdict concerns the image; `Observe` continues to judge
+the engine. An image that cannot run an engine probe still leaves that engine
+check unknown.
+
+```go
+report, err := preflight.ObserveImages(ctx,
+    preflight.ImageRequest{Image: blockio.HelperImage, Contract: preflight.ImageContractBlockIO},
+    preflight.ImageRequest{Image: clientImage, Contract: preflight.ImageContractImmutableObjectCache},
+)
+```
+
+Each `ImageResult` contains the supplied reference, the observed subject image
+ID when readable, and the requirement checks. `Verdict()` is `observed` when
+all requirements were observed, `unavailable` when one was proved missing, or
+`unknown` when a probe did not conclude. An unavailable image check has
+`KindImage`; a failed pull, interrupted command, denied helper configuration
+or failed native lookup proves no missing image requirement. Such failures
+return an error with fixed text. Reports contain no raw probe output or
+registry credentials. `ImageReport.Helpers` records confirmed removal and
+retains unconfirmed cleanup as a failure.
+
+| Contract | Image requirements and shared operation |
+| --- | --- |
+| `ImageContractBlockIO` | The keeper's tool gate, using its root/privileged helper configuration; retains `blockio.image-tools`. No loop device or dm table is allocated by the image probe. |
+| `ImageContractNetem` | The network helper's tools, root user and command behavior. No qdisc or route is changed by the image probe. |
+| `ImageContractZoneBoundary` | The zone router and route agent executable lookups, using their respective image user and root user. Checks sleep, sh, cat, wc and ip without changing routes. |
+| `ImageContractCapture` | The capture helper's own non-root user, tools, tcpdump version and filter compilation. No capture is opened. |
+| `ImageContractClock` | The same manifest, checksum and ELF admission as clock instrumentation. Its temporary container is created but never started. |
+| `ImageContractNativeCommand` | The actual Python supervisor running a no-op command, including its required Linux process primitives. |
+| `ImageContractBootstrap` | The first MON bootstrap's executable lookup, without bootstrapping a MON. |
+| `ImageContractRGWMetadata` | The supervised curl lookup used for multisite metadata comparison. Other multisite observations can still use their existing fallback when curl is absent. |
+| `ImageContractImmutableObjectCache` | The native-command Python supervisor, Python ctypes/renameat2 binding, flock, cache executable and parent_cache plugin, reported separately. Engine filesystem rename support remains an engine check. |
+| `ImageContractDashboard` | Native module metadata from a minimal temporary MON/MGR fixture, through the same lookup and refusal as Dashboard startup. No OSD or service is started. |
+
+Dashboard needs `BootstrapImage`, an explicitly supplied matching essential
+image for its MON; `Image` is the MGR image under test. Other contracts refuse
+`BootstrapImage`. A normal Python interpreter lacks the MGR's native binding,
+so file presence or a substitute Python binding cannot establish the native
+`CanRun` observation. The `dashboard.cluster` helper entry records the fixture's
+aggregate lifetime, including its bridge, run volume and internal version
+probe; separate entries identify the observed MON and MGR containers.
+
+```go
+report, err := preflight.ObserveImages(ctx, preflight.ImageRequest{
+    Image: managerImage, Contract: preflight.ImageContractDashboard,
+    BootstrapImage: essentialImage,
+})
+```
+
+Each request has a two-minute observation budget and a separate 30-second
+cleanup budget. The caller can shorten observation with its context.
+Operation contracts select only the requirements the named operation uses;
+they do not certify the entire role image or predict a successful fixture,
+fault or recovery. The [requirement source and cross-repository comparison](../../docs/guides/image-requirements.md)
+describe how these contracts correspond to the images repository.
+
 ## Order of use
 
 1. **Observe** with `preflight.Observe` and the capabilities the test needs.
@@ -40,6 +105,8 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `network.peers` | `CapabilityNetworkPeers` | A profile with a `Peer` or `Peers`. | `Netem` |
 | `zone.boundary` | `CapabilityZoneBoundary` | `ceph.WithZoneConfig`: its routers and route agents. | `Zone` |
 | `cpu.limit` | `CapabilityCPULimit` | `fault.ApplyCPULimit`. | `Ceph` |
+| `io.limit` | `CapabilityIOLimit` | `fault.ApplyIOLimit`. | `Ceph` |
+| `memory.limit` | `CapabilityMemoryLimit` | `fault.ApplyMemoryLimit`: `memory.high` and `memory.max`. | `Ceph` |
 | `host-network` | `CapabilityHostNetwork` | `ceph.WithHostNetwork` with `Request.HostAddress`. | `Ceph` |
 | `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
 | `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
@@ -72,6 +139,7 @@ What each capability's helper does:
 | network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, a network namespace of its own. | The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
 | `zone.boundary` | A router-shaped container with the router's sysctls (`net.ipv4.ip_forward=1`, `send_redirects=0`) and no capability, and a route agent with `NET_ADMIN` only in the router's namespace. | The agent runs `ip` and adds and removes a route on the router's loopback. |
 | `cpu.limit` | An idle container of the Ceph image with a limit of half a CPU. | `fault.ApplyCPULimit`'s read of `/proc/1/cgroup`, `cpu.max` and `cpu.stat`, which must show a cgroup namespace of its own and the limit. |
+| `io.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's backing-device resolver and guarded `io.max` apply/read/restore path, on the disposable helper's own cgroup. Removal also clears an interrupted probe. This checks access and settings, not a workload's attribution. |
 | `host-network` | A host-network container of the Ceph image that binds the host address on a port the kernel chooses: `ceph.Run`'s host port reservation, answering each connection with a fixed banner. | This process connects to it with `ceph.Run`'s banner probe and its five-second window. |
 | `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
 | `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
@@ -120,6 +188,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `cpu.cgroup-v2` | `cpu.limit` | The engine reports cgroup v2. |
 | `cpu.cfs-quota` | `cpu.limit` | The engine reports CFS bandwidth control. |
 | `cpu.controller` | `cpu.limit` | A limited container has a cgroup namespace of its own whose `cpu.max` shows the limit. |
+| `io.controller` | `io.limit` | A backing device is resolved and all four `io.max` keys are applied, read back and restored through the operation's helper path. |
 | `host-network.address` | `host-network` | A host-network container binds the host address on the Docker host. |
 | `host-network.reach` | `host-network` | This process reaches that listener and reads its banner. |
 | `capture.helper-start` | `capture` | The capture helper started with `NET_RAW`. |
@@ -233,3 +302,11 @@ what a report finds missing:
 See [Fault injection](../../docs/guides/fault-injection.md) for the faults
 themselves and [Host networking](../../docs/guides/host-network.md) for the
 host-mode path.
+
+`CapabilityMemoryLimit` checks the privileged helper's generation-bound
+`memory.high` and `memory.max` write/read/restore path on its own disposable
+cgroup at helper level. It uses `Images.Ceph` with Python 3 and sleep and
+requires cgroup v2 plus host PID/cgroup namespace access. Missing controls or
+positively denied access are unavailable; failed or incomplete probes are
+unknown. This prerequisite check does not claim that a workload experienced
+reclaim or OOM, which needs native workload and outcome evidence.

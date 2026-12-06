@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 72,
+  "count": 104,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -41,6 +41,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CapabilityIOLimit",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityIOLimit",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CapabilityIPv6",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityIPv6",
@@ -50,6 +56,12 @@
       "current": "ceph/preflight.CapabilityImmutableObjectCache",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityMemoryLimit",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityMemoryLimit",
       "decision": "baseline"
     },
     {
@@ -197,6 +209,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyIOLimitController",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyIOLimitController",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyIPv6Address",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyIPv6Address",
@@ -206,6 +224,78 @@
       "current": "ceph/preflight.CheckKeyIPv6Bridge",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyIPv6Bridge",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageBootstrapTools",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageBootstrapTools",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageCacheBinary",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCacheBinary",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageCacheFlock",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCacheFlock",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageCachePlugin",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCachePlugin",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageCacheRename",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCacheRename",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageCapture",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCapture",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageClock",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageClock",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageCurl",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCurl",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageDashboard",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageDashboard",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageNetemTools",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageNetemTools",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImagePython",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImagePython",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageZoneTools",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageZoneTools",
       "decision": "baseline"
     },
     {
@@ -224,6 +314,12 @@
       "current": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyMemoryController",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyMemoryController",
       "decision": "baseline"
     },
     {
@@ -293,6 +389,98 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.ImageContract",
+      "kind": "type",
+      "proposed": "ceph/preflight.ImageContract",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractBlockIO",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractBlockIO",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractBootstrap",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractBootstrap",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractCapture",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractCapture",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractClock",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractClock",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractDashboard",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractDashboard",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractImmutableObjectCache",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractNativeCommand",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractNativeCommand",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractNetem",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractNetem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractRGWMetadata",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractRGWMetadata",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractZoneBoundary",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractZoneBoundary",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageReport",
+      "kind": "type",
+      "proposed": "ceph/preflight.ImageReport",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageRequest",
+      "kind": "type",
+      "proposed": "ceph/preflight.ImageRequest",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageResult",
+      "kind": "type",
+      "proposed": "ceph/preflight.ImageResult",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageResult.Verdict",
+      "kind": "method",
+      "signature": "func() State",
+      "receiver": "ImageResult",
+      "proposed": "ceph/preflight.ImageResult.Verdict",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.Images",
       "kind": "type",
       "proposed": "ceph/preflight.Images",
@@ -339,6 +527,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, request Request) (*Report, error)",
       "proposed": "ceph/preflight.Observe",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ObserveImages",
+      "kind": "function",
+      "signature": "func(ctx context.Context, requests ...ImageRequest) (*ImageReport, error)",
+      "proposed": "ceph/preflight.ObserveImages",
       "decision": "baseline"
     },
     {

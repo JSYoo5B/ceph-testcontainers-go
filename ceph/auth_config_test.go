@@ -72,6 +72,30 @@ func TestNormalizeAuthConfigKeepsCallerSlice(t *testing.T) {
 	}
 }
 
+// WithAuth owns AllowedCiphers from its creation: a change to the caller's
+// slice before the first application or between two applications reaches
+// neither, and each application resolves its own slice. An explicit empty
+// list still takes the defaults.
+func TestWithAuthOwnsItsCiphersFromCreation(t *testing.T) {
+	allowed := []CephxCipher{CipherAES256K, CipherAES}
+	option := WithAuth(AuthConfig{KeyType: CipherAES, AllowedCiphers: allowed})
+	allowed[1] = "none"
+	var first options
+	if err := option(&first); err != nil || !slices.Equal(first.auth.AllowedCiphers, []CephxCipher{CipherAES256K, CipherAES}) {
+		t.Fatalf("first application: ciphers %v, %v", first.auth.AllowedCiphers, err)
+	}
+	allowed[0] = CipherAES
+	first.auth.AllowedCiphers[0] = "none"
+	var second options
+	if err := option(&second); err != nil || !slices.Equal(second.auth.AllowedCiphers, []CephxCipher{CipherAES256K, CipherAES}) {
+		t.Fatalf("second application: ciphers %v, %v", second.auth.AllowedCiphers, err)
+	}
+	var empty options
+	if err := WithAuth(AuthConfig{KeyType: CipherAES, AllowedCiphers: []CephxCipher{}})(&empty); err != nil || !slices.Equal(empty.auth.AllowedCiphers, []CephxCipher{CipherAES}) {
+		t.Fatalf("explicit empty list: ciphers %v, %v", empty.auth.AllowedCiphers, err)
+	}
+}
+
 func TestAuthConfigEnvironment(t *testing.T) {
 	config, err := normalizeAuthConfig(AuthConfig{KeyType: CipherAES256K, ServiceCipher: CipherAES,
 		MonTicketTTL: 1500 * time.Millisecond, ServiceTicketTTL: 2 * time.Minute})

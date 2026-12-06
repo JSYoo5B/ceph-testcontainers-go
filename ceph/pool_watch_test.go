@@ -88,6 +88,7 @@ type pgWatchSource struct {
 	snapshot PoolPGSnapshot
 	fail     error
 	block    bool
+	entered  chan struct{} // closed by the first read that blocks after blockReads
 	reads    int
 }
 
@@ -102,12 +103,28 @@ func newPGWatchSource() *pgWatchSource {
 		OSDMapEpochBefore: 20, OSDMapEpochAfter: 20, PGReady: true, PGs: []PGState{watchPGRow("7.10"), watchPGRow("7.2"), watchPGRow("7.a")}}}
 }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *pgWatchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *pgWatchSource) read(ctx context.Context) (PoolPGSnapshot, error) {
 	s.mu.Lock()
 	s.reads++
 	snapshot, fail, block := clonePoolPGSnapshot(s.snapshot), s.fail, s.block
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	s.mu.Unlock()
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return PoolPGSnapshot{}, ctx.Err()
 	}
@@ -325,10 +342,7 @@ func TestPoolPGWatchStalledConsumerOverflows(t *testing.T) {
 func TestPoolPGWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 	source := newPGWatchSource()
 	w := startTestPGWatch(t, t.Context(), fastWatch(1), source)
-	source.mu.Lock()
-	source.block = true
-	source.mu.Unlock()
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
 	select {
@@ -346,10 +360,7 @@ func TestPoolPGWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 	source = newPGWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w = startTestPGWatch(t, ctx, fastWatch(1), source)
-	source.mu.Lock()
-	source.block = true
-	source.mu.Unlock()
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	awaitEnded(t, w.stream.Done())
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {

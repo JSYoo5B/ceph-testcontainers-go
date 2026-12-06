@@ -11,6 +11,7 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
@@ -29,24 +30,11 @@ func (e *debugLevelRefusal) Unwrap() error { return e.err }
 // an interface, because it cannot name this type.
 func (e *debugLevelRefusal) Changed() bool { return e.changed }
 
-type debugLevelGeneration struct {
-	// owned is false when the cluster no longer owns the same daemon
-	// descriptor, or has terminated.
-	owned bool
-	// identity is the container ID and start time, followed for an MDS or
-	// MGR by its process incarnation; see debugTarget.
-	identity string
-	// gid is the native GID of a running MDS or MGR, the one its identity
-	// names; it is 0 for an OSD and for a daemon that cannot answer.
-	gid             uint64
-	running, paused bool
-}
-
 // checkDebugLevelGeneration compares a reported generation with identity.
 // A paused daemon cannot report its process incarnation, so only its
 // container part is compared, and the full comparison waits for a later
 // check.
-func checkDebugLevelGeneration(gen debugLevelGeneration, err error, identity, daemon string) (changed bool, _ error) {
+func checkDebugLevelGeneration(gen hookreg.DebugGeneration, err error, identity, daemon string) (changed bool, _ error) {
 	containerPart := func(identity string) string {
 		part, _, _ := strings.Cut(identity, "/")
 		return part
@@ -54,15 +42,15 @@ func checkDebugLevelGeneration(gen debugLevelGeneration, err error, identity, da
 	switch {
 	case err != nil:
 		return false, fmt.Errorf("inspect %s: %w", daemon, err)
-	case !gen.owned:
+	case !gen.Owned:
 		return true, fmt.Errorf("%s is no longer owned by this cluster", daemon)
-	case gen.identity == "" || containerPart(gen.identity) != containerPart(identity):
+	case gen.Identity == "" || containerPart(gen.Identity) != containerPart(identity):
 		return true, fmt.Errorf("%s runs in another container generation", daemon)
-	case !gen.running:
+	case !gen.Running:
 		return true, fmt.Errorf("%s is stopped; its runtime level is gone", daemon)
-	case gen.paused:
+	case gen.Paused:
 		return false, fmt.Errorf("%s is paused", daemon)
-	case gen.identity != identity:
+	case gen.Identity != identity:
 		return true, fmt.Errorf("%s runs another daemon process: its native GID or admin socket changed", daemon)
 	}
 	return false, nil
@@ -213,9 +201,9 @@ func (t *debugTarget) execTarget(ctx context.Context) (testcontainers.Container,
 	return control, nil
 }
 
-func (t *debugTarget) generation(ctx context.Context) (debugLevelGeneration, error) {
+func (t *debugTarget) generation(ctx context.Context) (hookreg.DebugGeneration, error) {
 	if err := t.c.lockTopology(ctx); err != nil {
-		return debugLevelGeneration{}, err
+		return hookreg.DebugGeneration{}, err
 	}
 	defer t.c.mu.Unlock()
 	return t.generationLocked(ctx)
@@ -224,26 +212,26 @@ func (t *debugTarget) generation(ctx context.Context) (debugLevelGeneration, err
 // generationLocked is generation for a caller that holds c.mu. The
 // incarnation of a stopped or paused MDS or MGR is not read: it cannot
 // answer.
-func (t *debugTarget) generationLocked(ctx context.Context) (debugLevelGeneration, error) {
+func (t *debugTarget) generationLocked(ctx context.Context) (hookreg.DebugGeneration, error) {
 	c := t.c
 	if c.closed || !t.ownedLocked() {
-		return debugLevelGeneration{}, nil
+		return hookreg.DebugGeneration{}, nil
 	}
 	ctr := t.container()
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return debugLevelGeneration{}, err
+		return hookreg.DebugGeneration{}, err
 	}
-	gen := debugLevelGeneration{owned: true, identity: daemonIdentity(ctr, state), running: state.Running, paused: state.Paused}
-	if t.kind == "osd" || gen.identity == "" || !gen.running || gen.paused {
+	gen := hookreg.DebugGeneration{Owned: true, Identity: daemonIdentity(ctr, state), Running: state.Running, Paused: state.Paused}
+	if t.kind == "osd" || gen.Identity == "" || !gen.Running || gen.Paused {
 		return gen, nil
 	}
 	incarnation, gid, err := t.incarnationLocked(ctx)
 	if err != nil {
-		return debugLevelGeneration{}, err
+		return hookreg.DebugGeneration{}, err
 	}
-	gen.identity += incarnation
-	gen.gid = gid
+	gen.Identity += incarnation
+	gen.GID = gid
 	return gen, nil
 }
 
@@ -381,11 +369,10 @@ func (t *debugTarget) set(ctx context.Context, identity, name, value string) (fu
 	}, err
 }
 
-// Generation reports the target's current incarnation as plain values, for
-// the override package.
-func (t *debugTarget) Generation(ctx context.Context) (owned bool, identity string, gid uint64, running, paused bool, err error) {
-	gen, err := t.generation(ctx)
-	return gen.owned, gen.identity, gen.gid, gen.running, gen.paused, err
+// Generation reports the target's current incarnation, for the override
+// package.
+func (t *debugTarget) Generation(ctx context.Context) (hookreg.DebugGeneration, error) {
+	return t.generation(ctx)
 }
 
 // Get reads the daemon's effective level of option name.

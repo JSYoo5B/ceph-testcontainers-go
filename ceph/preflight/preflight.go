@@ -57,6 +57,14 @@ const (
 	// control and a cgroup namespace of the container's own with the cpu
 	// controller.
 	CapabilityCPULimit Capability = "cpu.limit"
+	// CapabilityIOLimit is fault.ApplyIOLimit: a privileged helper can resolve
+	// a backing block device and apply/read/restore cgroup v2 io.max.
+	// Actual workload attribution remains the consumer's native test.
+	CapabilityIOLimit Capability = "io.limit"
+	// CapabilityMemoryLimit checks the guarded helper access and round-trip
+	// writes used by fault.ApplyMemoryLimit for memory.high and memory.max.
+	// It does not establish a workload effect or OOM attribution.
+	CapabilityMemoryLimit Capability = "memory.limit"
 	// CapabilityHostNetwork is ceph.WithHostNetwork: an address
 	// on the Docker host that a host-network container binds and that this
 	// process reaches.
@@ -79,7 +87,7 @@ const (
 var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
-	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityHostNetwork, CapabilityPacketCapture,
+	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityPacketCapture,
 	CapabilityIPv6, CapabilityImmutableObjectCache,
 }
 
@@ -117,8 +125,8 @@ type Images struct {
 	// of the packet-capture extension, for CapabilityPacketCapture.
 	Capture string
 	// Ceph is the Ceph image of the fixture, such as ceph.DefaultImage or a
-	// role image that carries python3, for CapabilityCPULimit,
-	// CapabilityHostNetwork, CapabilityIPv6 and
+	// role image that carries python3, for CapabilityCPULimit, CapabilityIOLimit,
+	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6 and
 	// CapabilityImmutableObjectCache, whose operations run in a Ceph
 	// container.
 	Ceph string
@@ -139,7 +147,7 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
+	case CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
 		return "Ceph"
 	}
 	return ""
@@ -194,10 +202,11 @@ const (
 	// KindEnvironment is a missing engine, kernel or privilege prerequisite,
 	// which an operation reports as ceph.ErrEnvironmentUnavailable.
 	KindEnvironment Kind = "environment"
-	// KindImage is a missing prerequisite of the block I/O helper image,
-	// which an operation reports as ceph.ErrImageCapability. The other
-	// capabilities judge the engine only: an image that cannot run their
-	// probe leaves their checks StateUnknown.
+	// KindImage is a missing image prerequisite, which an operation reports
+	// as ceph.ErrImageCapability. ObserveImages judges its requested image
+	// contracts; Observe retains its released block I/O image gate and its
+	// other capabilities judge the engine only. An image that cannot run
+	// those engine probes leaves their checks StateUnknown.
 	KindImage Kind = "image"
 )
 
@@ -271,6 +280,11 @@ const (
 	// CheckKeyCPUController is a CPU-limited container's own cgroup v2
 	// namespace with the cpu controller, its cpu.max and cpu.stat.
 	CheckKeyCPUController CheckKey = "cpu.controller"
+	// CheckKeyIOLimitController is the shared backing-device resolver and
+	// live apply/readback/restoration of the helper's io.max keys.
+	CheckKeyIOLimitController CheckKey = "io.controller"
+	// CheckKeyMemoryController is the shared memory.high/max write/read/restore probe.
+	CheckKeyMemoryController CheckKey = "memory.controller"
 
 	// CheckKeyHostNetworkAddress is a host-network container's bind of the
 	// host address on the Docker host.

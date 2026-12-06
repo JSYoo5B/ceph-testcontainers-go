@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault",
-  "count": 63,
+  "count": 76,
   "entries": [
     {
       "current": "fault.AllPackets",
@@ -25,10 +25,24 @@
       "decision": "baseline"
     },
     {
+      "current": "fault.ApplyIOLimit",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (lease *IOLimitLease, err error)",
+      "proposed": "fault.ApplyIOLimit",
+      "decision": "baseline"
+    },
+    {
       "current": "fault.ApplyLinkProfile",
       "kind": "function",
       "signature": "func(ctx context.Context, ctr testcontainers.Container, network string, profile NetworkProfile) (*NetworkProfileLease, error)",
       "proposed": "fault.ApplyLinkProfile",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ApplyMemoryLimit",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, limit MemoryLimit) (*MemoryLimitLease, error)",
+      "proposed": "fault.ApplyMemoryLimit",
       "decision": "baseline"
     },
     {
@@ -198,6 +212,40 @@
       "decision": "baseline"
     },
     {
+      "current": "fault.IOLimit",
+      "kind": "type",
+      "proposed": "fault.IOLimit",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitLease",
+      "kind": "type",
+      "proposed": "fault.IOLimitLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitLease.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*IOLimitLease",
+      "proposed": "fault.IOLimitLease.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitLease.Status",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (IOLimitStatus, error)",
+      "receiver": "*IOLimitLease",
+      "proposed": "fault.IOLimitLease.Status",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IOLimitStatus",
+      "kind": "type",
+      "proposed": "fault.IOLimitStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "fault.Inbound",
       "kind": "const",
       "proposed": "fault.Inbound",
@@ -258,6 +306,46 @@
       "current": "fault.MegabitPerSecond",
       "kind": "const",
       "proposed": "fault.MegabitPerSecond",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.MemoryLimit",
+      "kind": "type",
+      "proposed": "fault.MemoryLimit",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.MemoryLimitLease",
+      "kind": "type",
+      "proposed": "fault.MemoryLimitLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.MemoryLimitLease.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*MemoryLimitLease",
+      "proposed": "fault.MemoryLimitLease.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.MemoryLimitLease.Status",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (MemoryLimitStatus, error)",
+      "receiver": "*MemoryLimitLease",
+      "proposed": "fault.MemoryLimitLease.Status",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.MemoryLimitReading",
+      "kind": "type",
+      "proposed": "fault.MemoryLimitReading",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.MemoryLimitStatus",
+      "kind": "type",
+      "proposed": "fault.MemoryLimitStatus",
       "decision": "baseline"
     },
     {

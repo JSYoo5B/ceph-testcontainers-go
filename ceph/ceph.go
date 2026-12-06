@@ -31,7 +31,7 @@ import (
 // exact build. Explicit ImageSet selections avoid unused feature roles.
 const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 
-//go:embed internal/scripts/*.sh
+//go:embed internal/scripts/*.sh internal/scripts/capacity.py
 var scripts embed.FS
 
 // Container embeds the container of MON a and owns the other MONs, the
@@ -83,6 +83,8 @@ type Container struct {
 	// retired or Terminate releases it.
 	//testdouble:nil-default-hook
 	monStores monstore.State
+	// boundedStores owns independently bounded daemon filesystems under mu.
+	boundedStores capacityStores
 	// runDir is the shared admin-socket run directory; see runDirState for
 	// what guards each part.
 	runDir runDirState
@@ -118,8 +120,10 @@ type Container struct {
 
 // OSDContainer is one storage daemon backed by a sparse BlueStore file by
 // default, or by process memory with OSDStorage.WithObjectStore(OSDMemStore).
-// The file is container-local unless OSDStorage.WithInMemory or
-// OSDStorage.WithVolume is selected.
+// The file is container-local by default. OSDStorage.WithInMemory and
+// OSDStorage.WithVolume place every OSD's file in one volume that the cluster
+// shares, and OSDStorage.WithFilesystemLimit gives each OSD its own bounded
+// filesystem.
 // Stop/Start can be used for failure injection; OSDContainer.Remove drains and purges it.
 type OSDContainer struct {
 	testcontainers.Container
@@ -135,6 +139,9 @@ type OSDContainer struct {
 	removing    bool
 	purged      bool
 	purgeIssued bool
+	// releasing retains cleanup after an externally observed purge; released
+	// makes a completed Release a no-op without looking up a successor.
+	releasing, released bool
 	// detaching marks an OSD that OSDContainer.Detach fenced; detachRemoved marks
 	// one whose container it removed. Both keep the OSD owned for retry.
 	detaching, detachRemoved bool
@@ -190,6 +197,12 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 	}
 	if settings.osdVolumeStorage && (settings.osdMemorySize != 0 || settings.osdObjectStore == OSDMemStore) {
 		return options{}, invalidRequest("OSDStorage.WithVolume requires classic BlueStore and cannot be combined with OSDStorage.WithInMemory")
+	}
+	if settings.osdCapacity != 0 && (settings.osdMemorySize != 0 || settings.osdVolumeStorage || settings.objectStore() == OSDMemStore) {
+		return options{}, invalidRequest("bounded OSD filesystems require standalone BlueStore storage")
+	}
+	if settings.monitorCapacity != 0 && settings.monitorVolume {
+		return options{}, invalidRequest("bounded MON filesystems cannot be combined with WithVolume")
 	}
 	if err := validateZones(settings); err != nil {
 		return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure ceph zones: %w", err))
@@ -331,7 +344,14 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 			planes[ClusterNetworkPlane] = c.nets.cluster.Name
 		}
 		if c.boundary, err = newZoneBoundary(ctx, settings.zones, owner, planes); err != nil {
-			return c, classifyDocker(ctx, fmt.Errorf("start the zone boundary: %w", err))
+			err = fmt.Errorf("start the zone boundary: %w", err)
+			// Boundary image admission already identifies its operation failure.
+			// Only unclassified Docker failures describe the engine environment.
+			var operation *OperationError
+			if errors.As(err, &operation) {
+				return c, err
+			}
+			return c, classifyDocker(ctx, err)
 		}
 	}
 	// create publishes before creating: an interrupted create may have committed,
@@ -595,6 +615,11 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	// stay unconfirmed are retried after the teardown, which ends the ones in
 	// the cluster's own containers.
 	_ = c.native.stopAll(ctx)
+	// Offline attachments must be gone before their stores can be released.
+	// Failed cleanup retains its reservation and is retried after the owner
+	// label scan, which also finds a helper whose creation reply was lost.
+	osdOfflineErr := c.closeOfflineOSDResources(ctx)
+	monOfflineErr := c.closeOfflineMonitorTools(ctx)
 	// The routes live in the daemons' namespaces and the routers on the
 	// bridges: release the boundary while both still exist.
 	boundaryErrs, retainedAgents := c.boundary.close(ctx)
@@ -604,7 +629,8 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	errs = append(errs, c.monitorTopology().terminateServices(ctx, opts)...)
 	errs = append(errs, c.osdFleet().terminateOSDs(ctx, opts)...)
 	memoryErr := c.fleet.stores.releaseMemory(ctx, c.fleet.osdHandles.count() == 0)
-	volumeErr := c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0)
+	volumeErr := c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)
+	volumeErr = errors.Join(volumeErr, osdOfflineErr)
 	errs = append(errs, c.monitorTopology().terminateMembers(ctx, opts)...)
 	// The added and the primary MON containers are the users of the MON store
 	// volumes; release the stores whose attachment is gone.
@@ -627,12 +653,21 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 
 	scanErr := c.startup.removeLabeledContainers(ctx, retainedAgents)
 	errs = append(errs, scanErr)
+	if scanErr == nil {
+		errs = append(errs, c.boundedStores.release(ctx))
+	}
+	if osdOfflineErr != nil {
+		osdOfflineErr = c.closeOfflineOSDResources(ctx)
+	}
+	if monOfflineErr != nil {
+		monOfflineErr = c.closeOfflineMonitorTools(ctx)
+	}
 	// The removed containers can include a storage user whose create reply
 	// was lost, such as an OSD or an owned storage helper.
 	memoryErr = c.fleet.stores.retryMemory(ctx, memoryErr, c.fleet.osdHandles.count() == 0)
-	volumeErr = c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0)
+	volumeErr = c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)
 	monStoreErr = c.monStores.RetryStores(ctx, monStoreErr)
-	errs = append(errs, memoryErr, volumeErr, monStoreErr,
+	errs = append(errs, memoryErr, volumeErr, monStoreErr, osdOfflineErr, monOfflineErr,
 		c.fleet.deviceClaims.settle(scanErr == nil && c.startup.ownerID() != ""))
 	if err := c.runDir.release(ctx); err != nil {
 		errs = append(errs, err)

@@ -20,6 +20,7 @@ import (
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -222,6 +223,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	request.Labels[ownerLabel] = b.name
 	b.Container, err = testcontainers.GenericContainer(ctx, request)
 	if err != nil {
+		if ctx.Err() == nil && imageexec.MissingExecutable(err) {
+			return b, failure(ceph.ErrImageCapability, "the helper image cannot run its entrypoint")
+		}
 		return b, faulthook.ClassifyDocker(ctx, err)
 	}
 	probe, err := b.owner(ctx, "probe")

@@ -109,6 +109,7 @@ func TestPortLeaseStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 //	"hook"   its doc comment says the caller holds the lock or the cluster is
 //	         not shared (the exported test state view)
 var portLeaseCallers = map[string]stateCaller{
+	"detachMonitor":               {"holds", nil},
 	"reserveTrackedHostPortsWith": {"takes", []string{"track"}},
 	"startOnLeasedPorts":          {"holds", []string{"track"}},
 	"startJoiningMonitor":         {"holds", nil},

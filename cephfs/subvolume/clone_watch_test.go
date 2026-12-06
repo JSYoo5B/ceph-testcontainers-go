@@ -24,25 +24,42 @@ import (
 // failure of the next reads, both changed by the test while the watch
 // goroutine reads them.
 type cloneWatchSource struct {
-	mu     sync.Mutex
-	status CloneStatus
-	fail   error
-	block  bool
-	reads  int
+	mu      sync.Mutex
+	status  CloneStatus
+	fail    error
+	block   bool
+	entered chan struct{} // closed by the first read that blocks after blockReads
+	reads   int
 }
 
 func newCloneWatchSource() *cloneWatchSource {
 	return &cloneWatchSource{status: CloneStatus{State: "pending", SourceFilesystem: "fixture", SourceSubvolume: "volume", SourceGroup: "group", SourceSnapshot: "checkpoint"}}
 }
 
+// blockReads makes every later read wait for its context. The returned
+// channel is closed once the first of those reads has started.
+func (s *cloneWatchSource) blockReads() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.block, s.entered = true, make(chan struct{})
+	return s.entered
+}
+
 func (s *cloneWatchSource) read(ctx context.Context) (*CloneStatus, error) {
 	s.mu.Lock()
 	s.reads++
 	block, fail := s.block, s.fail
+	entered := s.entered
+	if block {
+		s.entered = nil
+	}
 	status := s.status
 	status.Progress = maps.Clone(s.status.Progress)
 	s.mu.Unlock()
 	if block {
+		if entered != nil {
+			close(entered)
+		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -82,6 +99,18 @@ func (s *cloneWatchSource) awaitReads(t *testing.T, n int) {
 			t.Fatal("the watch stopped reading")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// awaitBlockedRead waits until a read has started after blockReads, so that
+// the read the test stops or cancels is the blocked one rather than a later
+// read that a counter snapshot would wait for.
+func awaitBlockedRead(t *testing.T, entered <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no read started after the source was blocked")
 	}
 }
 
@@ -363,8 +392,7 @@ func TestCloneWatchStalledConsumerOverflowsWithAnAttributableCause(t *testing.T)
 func TestCloneWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source := newCloneWatchSource()
 	w := startTestCloneWatch(t, t.Context(), fastCloneWatch(1), source)
-	source.update(func(s *cloneWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
 	select {
@@ -382,8 +410,7 @@ func TestCloneWatchStopAndContextEndDuringQuery(t *testing.T) {
 	source = newCloneWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
 	w = startTestCloneWatch(t, ctx, fastCloneWatch(1), source)
-	source.update(func(s *cloneWatchSource) { s.block = true })
-	source.awaitReads(t, 1)
+	awaitBlockedRead(t, source.blockReads())
 	cancel()
 	awaitCloneWatchDone(t, w)
 	if err := w.Stop(); !errors.Is(err, context.Canceled) {

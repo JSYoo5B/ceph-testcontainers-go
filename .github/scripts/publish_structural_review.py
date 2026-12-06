@@ -34,6 +34,75 @@ class Refusal(ValueError):
     """Untrusted or stale evidence; no write is permitted."""
 
 
+class TargetMoved(Exception):
+    """Verified evidence of the associated head measured against another target.
+
+    Raised only when every other receipt identity, the manifest and the digests
+    are valid. The report is never relabeled as a measurement of the
+    association's base, so nothing is published for this attempt.
+    """
+
+    def __init__(self, recorded, associated):
+        super().__init__("receipt target_base %s, associated PR base %s" % (recorded, associated))
+
+
+STATUSES = ("complete", "unavailable", "not_requested")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# What a refusal may print for each kind of value: only a value that matches
+# its own field's grammar. Commit identities are exactly 40 lowercase hex
+# digits, counts are non-boolean integers, and the schema, status and archive
+# member names come from fixed sets.
+GRAMMAR = {
+    "head": lambda v: isinstance(v, str) and COMMIT.fullmatch(v) is not None,
+    "base": lambda v: isinstance(v, str) and COMMIT.fullmatch(v) is not None,
+    "target_base": lambda v: isinstance(v, str) and COMMIT.fullmatch(v) is not None,
+    "run_id": is_count,
+    "attempt": is_count,
+    "schema": lambda v: v == SCHEMA,
+    "status": lambda v: v in STATUSES,
+    "member": lambda v: v in FILES,
+}
+
+
+def shown(kind, value):
+    """Log-safe form of a compared receipt value of the given kind.
+
+    A value is printed only when it matches its kind's grammar; any other
+    value, including short tokens or paths, is reduced to its type or length,
+    so a refusal never echoes arbitrary artifact content.
+    """
+    if GRAMMAR.get(kind, lambda v: False)(value):
+        return str(value)
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    if isinstance(value, str):
+        return "<%d-character string>" % len(value)
+    return "<%s>" % type(value).__name__
+
+
+def identity_mismatches(receipt, run, linked):
+    """Return (field, recorded, expected) for every receipt identity that differs.
+
+    The expected value is already printable: trusted identities from GitHub's
+    responses or a fixed format description.
+    """
+    expected = (("schema", SCHEMA), ("run_id", run["id"]), ("attempt", run["run_attempt"]),
+                ("head", linked["head"]["sha"]), ("target_base", linked["base"]["sha"]))
+    rows = [(field, receipt.get(field), shown(field, want)) for field, want in expected
+            if type(receipt.get(field)) is not type(want) or receipt.get(field) != want]
+    if not GRAMMAR["base"](receipt.get("base")):
+        rows.append(("base", receipt.get("base"), "40 lowercase hex digits"))
+    if not GRAMMAR["status"](receipt.get("status")):
+        rows.append(("status", receipt.get("status"), "|".join(STATUSES)))
+    return rows
+
+
 def api(path, method="GET", body=None, binary=False):
     args = ["gh", "api", "--method", method, path]
     if body is not None:
@@ -94,20 +163,33 @@ def evidence(raw, run, linked):
         if any(stat.S_ISLNK(i.external_attr >> 16) or i.is_dir() or i.flag_bits & 1 for i in infos):
             raise Refusal("archive contains links, directories or encryption")
         receipt = json.loads(archive.read("receipt.json"))
-        if (receipt.get("schema") != SCHEMA or receipt.get("run_id") != run["id"]
-                or receipt.get("attempt") != run["run_attempt"] or receipt.get("head") != linked["head"]["sha"]
-                or receipt.get("target_base") != linked["base"]["sha"]
-                or not re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("base", "")))
-                or receipt.get("status") not in ("complete", "unavailable", "not_requested")):
-            raise Refusal("evidence identity mismatch")
+        if not isinstance(receipt, dict):
+            raise Refusal("evidence identity mismatch: receipt is %s, expected an object" % shown(None, receipt))
+        mismatches = identity_mismatches(receipt, run, linked)
+        # A target base that differs while every other identity matches is a
+        # different measurement, decided only after the whole archive verifies.
+        # A malformed target base, or one combined with any other mismatch, is
+        # refused like every other identity mismatch.
+        moved = (len(mismatches) == 1 and mismatches[0][0] == "target_base"
+                 and GRAMMAR["target_base"](receipt["target_base"]))
+        if mismatches and not moved:
+            raise Refusal("evidence identity mismatch: " + "; ".join(
+                "%s receipt=%s expected=%s" % (field, shown(field, got), want) for field, got, want in mismatches))
         declared = receipt.get("files")
-        if not isinstance(declared, dict) or set(declared) != set(names)-{"receipt.json"}:
-            raise Refusal("incomplete digest manifest")
-        for name, digest in declared.items():
+        if not isinstance(declared, dict):
+            raise Refusal("incomplete digest manifest: files is %s" % shown(None, declared))
+        members = set(names)-{"receipt.json"}
+        if set(declared) != members:
+            missing, unexpected = sorted(members-set(declared)), sorted(set(declared)-members)
+            raise Refusal("incomplete digest manifest: undeclared members [%s], declared but absent [%s]" % (
+                ", ".join(shown("member", n) for n in missing), ", ".join(shown("member", n) for n in unexpected[:5]) + (", ..." if len(unexpected) > 5 else "")))
+        for name, digest in sorted(declared.items()):
             if not isinstance(digest, str) or hashlib.sha256(archive.read(name)).hexdigest() != digest:
-                raise Refusal("evidence digest mismatch")
+                raise Refusal("evidence digest mismatch: " + shown("member", name))
         if receipt["status"] == "complete" and set(names) != FILES:
-            raise Refusal("complete report lacks raw evidence")
+            raise Refusal("complete report lacks raw evidence: missing [%s]" % ", ".join(shown("member", n) for n in sorted(FILES-set(names))))
+        if moved:
+            raise TargetMoved(shown("target_base", receipt["target_base"]), shown("target_base", linked["base"]["sha"]))
         text = archive.read("summary.md").decode("utf-8")
         details = archive.read("details.md").decode("utf-8") if "details.md" in names else ""
         return receipt, text, details
@@ -181,23 +263,23 @@ def write_boundary(root, number, run, linked, repository, outcome):
     return None
 
 
-def withdraw(root, number, run, linked, repository, dry_run):
-    """Remove the bot's report of an earlier run when this run measured nothing."""
+def withdraw(root, number, run, linked, repository, dry_run, reason="no structural artifact for this attempt"):
+    """Remove the bot's report of an earlier run when this run publishes nothing."""
     existing = bot_report(root, number)
     if existing is None:
-        return "no structural artifact for this attempt; nothing published"
+        return reason + "; nothing published"
     stamp = STAMP.search(existing["body"])
     if stamp is None:
         raise Refusal("existing report lacks a run identity")
     if tuple(map(int, stamp.groups())) >= (run["id"], run["run_attempt"]):
-        return "no structural artifact for this attempt; a newer report is kept"
+        return reason + "; a newer report is kept"
     stale = write_boundary(root, number, run, linked, repository, "nothing withdrawn")
     if stale:
         return stale
     if dry_run:
-        return "would withdraw the report of run %s attempt %s" % stamp.groups()
+        return reason + "; would withdraw the report of run %s attempt %s" % stamp.groups()
     api(root+"/issues/comments/%d" % existing["id"], "DELETE", binary=True)
-    return "no structural artifact for this head; the earlier head's report was withdrawn"
+    return reason + "; the earlier run's report was withdrawn"
 
 
 def publish(repository, run_id, attempt, dry_run=False):
@@ -227,7 +309,16 @@ def publish(repository, run_id, attempt, dry_run=False):
     raw = api(root+"/actions/artifacts/%d/zip" % artifact["id"], binary=True)
     if artifact.get("digest") != "sha256:"+hashlib.sha256(raw).hexdigest():
         raise Refusal("downloaded archive digest mismatch")
-    receipt, text, details = evidence(raw, run, linked)
+    try:
+        receipt, text, details = evidence(raw, run, linked)
+    except TargetMoved as moved:
+        # Same run, attempt, PR head and target branch, but GitHub's association
+        # names another target commit than the one the evidence measured, for
+        # example after a retarget or a target push between the event and this
+        # read. Neither report can be bound to the other base, so nothing is
+        # published and an earlier run's report is withdrawn as for an
+        # unmeasured head. A rerun of the evidence workflow measures afresh.
+        return withdraw(root, number, run, linked, repository, dry_run, "target base moved (%s)" % moved)
     comparison = api(root+"/compare/"+linked["base"]["sha"]+"..."+linked["head"]["sha"])
     if comparison["merge_base_commit"]["sha"] != receipt["base"]:
         raise Refusal("report baseline is not the PR merge base")
@@ -289,8 +380,11 @@ def main():
     try:
         print(publish(args.repository, args.run, args.attempt, args.dry_run))
     except Refusal as err:
-        # Refusal messages are fixed protocol reasons, never artifact content
-        # or transport responses. They all precede any API write.
+        # Refusal messages are fixed protocol reasons with values that match
+        # their field's grammar (counts, commit IDs, the schema, statuses,
+        # member names from FILES), never other artifact content or
+        # transport responses. They all precede any
+        # API write.
         print("Structural report refused: " + str(err))
         return 1
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, subprocess.SubprocessError):

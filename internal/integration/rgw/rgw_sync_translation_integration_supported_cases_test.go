@@ -38,12 +38,12 @@ func rgwSyncTagOwnerClass(t *testing.T, f *harness.RGWSyncTranslationFixture) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		harness.CleanupRGWTranslationSyncGroup(t, link, selected, "tag-ia")
+		harness.CleanupRGWTranslationSyncGroup(t, selected, "tag-ia")
 		pipe := multisite.SyncPipeConfig{ID: "tag-ia", SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, SourceBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(input, "/")}, DestinationBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(output, "/")}, Prefix: "published/", Tags: []multisite.SyncObjectTag{{Key: "color", Value: "blue"}, {Key: "color", Value: "red"}}, DestinationOwner: ownerB, DestinationStorageClass: "STANDARD_IA", DestinationPlacements: map[string]*placement.Placement{"destination": secondaryPlacement}}
 		if err := selected.CreatePipe(ctx, pipe); err != nil {
 			t.Fatal(err)
 		}
-		harness.WaitRGWTranslationPolicyReady(t, ctx, link, selected)
+		harness.WaitRGWTranslationPolicyReady(t, ctx, selected)
 		putTagged := func(c harness.S3HTTPClient, path, color string, payload []byte) {
 			var headers http.Header
 			if color != "" {
@@ -62,7 +62,7 @@ func rgwSyncTagOwnerClass(t *testing.T, f *harness.RGWSyncTranslationFixture) {
 			harness.WaitOwnedSyncObject(t, ctx, destB, output+"/"+key, http.StatusOK, payload)
 			harness.AssertRGWSyncClass(t, ctx, destB, output, key, "STANDARD_IA")
 		}
-		harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, pipe.ID)
+		harness.WaitOwnedBucketCheckpoint(t, ctx, selected, pipe.ID)
 		harness.RGWPlacementPoolPayload(t, ctx, destination, "tc-sync-ia", "single-pipe translated STANDARD_IA", payload)
 		// The old source owner must lose object access; a missing principal or
 		// signing error must not count as the owner-translation denial.
@@ -70,7 +70,7 @@ func rgwSyncTagOwnerClass(t *testing.T, f *harness.RGWSyncTranslationFixture) {
 		harness.RequireRGWUserPlacementDenied(t, denied)
 		putTagged(destB, output+"/published/reverse", "blue", payload)
 		harness.RequireRGWObjectsAbsent(t, ctx, 35*time.Second, harness.RGWAbsentObject{Client: destB, Path: output + "/published/green"}, harness.RGWAbsentObject{Client: destB, Path: output + "/published/untagged"}, harness.RGWAbsentObject{Client: destB, Path: output + "/private/blue"}, harness.RGWAbsentObject{Client: destB, Path: output + "/published/from-other-bucket"}, harness.RGWAbsentObject{Client: b, Path: output + "/published/reverse"})
-		harness.WaitOwnedBucketCheckpoint(t, ctx, link, selected, pipe.ID)
+		harness.WaitOwnedBucketCheckpoint(t, ctx, selected, pipe.ID)
 		if err := selected.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +114,7 @@ func rgwSyncTenantSystemUserIsolation(t *testing.T, f *harness.RGWSyncTranslatio
 		if err != nil {
 			t.Fatal(err)
 		}
-		harness.CleanupRGWTranslationSyncGroup(t, link, tenantGroup, "tenant-system", "tenant-user")
+		harness.CleanupRGWTranslationSyncGroup(t, tenantGroup, "tenant-system", "tenant-user")
 		tenantPipe := multisite.SyncPipeConfig{ID: "tenant-system", SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, SourceBucket: &multisite.SyncBucketSelector{Name: "tc-sync-tenant-input", Tenant: "tenant_sync_alpha"}, DestinationBucket: &multisite.SyncBucketSelector{Name: "tc-sync-tenant-output", Tenant: "tenant_sync_alpha"}, Prefix: "system/", DestinationOwner: tenantUsers[0]}
 		if err := tenantGroup.CreatePipe(ctx, tenantPipe); err != nil {
 			t.Fatal(err)
@@ -129,12 +129,12 @@ func rgwSyncTenantSystemUserIsolation(t *testing.T, f *harness.RGWSyncTranslatio
 		if err := tenantGroup.CreatePipe(ctx, crossTenant); err == nil {
 			t.Fatal("unproven cross-tenant principal translation was accepted")
 		}
-		harness.WaitRGWTranslationPolicyReady(t, ctx, link, tenantGroup)
+		harness.WaitRGWTranslationPolicyReady(t, ctx, tenantGroup)
 		tenantPayload := bytes.Repeat([]byte("same-tenant canonical user and exact bucket instance\n"), 1024)
 		for _, prefix := range []string{"system", "user"} {
 			tenantSources[0].Request(t, ctx, http.MethodPut, "/tc-sync-tenant-input/"+prefix+"/selected", tenantPayload, http.StatusOK)
 			harness.WaitOwnedSyncObject(t, ctx, tenantDestinations[0], "/tc-sync-tenant-output/"+prefix+"/selected", http.StatusOK, tenantPayload)
-			harness.WaitOwnedBucketCheckpoint(t, ctx, link, tenantGroup, "tenant-"+prefix)
+			harness.WaitOwnedBucketCheckpoint(t, ctx, tenantGroup, "tenant-"+prefix)
 		}
 		tenantSources[1].Request(t, ctx, http.MethodPut, "/tc-sync-tenant-input/system/other-tenant", []byte("unselected beta namespace"), http.StatusOK)
 		if _, err := link.WaitSyncReady(ctx, "destination"); err != nil {

@@ -27,7 +27,9 @@ import (
 // shows. Owned additionally requires every holder in Ranks to be one of this
 // fixture's daemons. AllRanksActive requires every rank below the observed
 // MaxMDS to be up:active, and Exact requires no up:active rank outside
-// Ranks.
+// Ranks. Exact with no Ranks requires that no rank is up:active. Exact and
+// AllRanksActive together need Ranks that cover every required rank: at
+// least one rank, and every rank below MaxMDS when MaxMDS is positive.
 //
 // Standby and StandbyReplay, when non-nil, state the fixture's ordinary and
 // replay standbys of this filesystem: the exact count and daemons that must
@@ -244,7 +246,9 @@ func (e MDSEvaluation) String() string {
 //
 // An expectation that states nothing, has a negative FilesystemID, MaxMDS,
 // rank or standby count, names a rank twice or at or above its own MaxMDS,
-// sets Owned without Ranks, pins a GID equal to its NotGID, selects a
+// sets Owned without Ranks, sets Exact and AllRanksActive without Ranks or,
+// with a positive MaxMDS, without selecting every rank below it, pins a GID
+// equal to its NotGID, selects a
 // standby by neither name nor GID, expects more standbys than its Count, or
 // names one daemon or GID in two places is ceph.ErrInvalidRequest. An
 // observation with a negative filesystem ID, a max_mds below 1 (such as the
@@ -411,6 +415,18 @@ func (e MDSs) validate() error {
 		ranks[r.Rank] = true
 		if err := claim(where, MDSDaemon{Name: r.Name, GID: r.GID, NotGID: r.NotGID}); err != nil {
 			return err
+		}
+	}
+	// Exact forbids an up:active rank outside Ranks, and AllRanksActive
+	// requires every rank below the observed max_mds, which is at least 1,
+	// to be up:active. Ranks are distinct and below a positive MaxMDS here,
+	// so they cover every required rank only when there are MaxMDS of them.
+	if e.Exact && e.AllRanksActive {
+		switch {
+		case len(e.Ranks) == 0:
+			return invalid("sets Exact and AllRanksActive without Ranks, so rank 0 must be both up:active and not")
+		case e.MaxMDS > 0 && len(e.Ranks) < e.MaxMDS:
+			return invalid("sets Exact and AllRanksActive but selects %d of the %d ranks below its max_mds", len(e.Ranks), e.MaxMDS)
 		}
 	}
 	for _, list := range []struct {

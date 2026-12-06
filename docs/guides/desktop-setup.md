@@ -19,6 +19,12 @@ python3 scripts/desktop/desktop_setup.py            # plan: reads only
 
 It needs Python 3.9 or later and the `docker` CLI, and nothing else.
 
+The separate `scripts/desktop/module_setup.py` loads kernel modules that you
+build and supply, and reports what stays resident; see
+[Loading your own kernel modules](desktop-modules.md). It never runs through
+ordinary fixture startup, and on the investigated Desktop target only a VM
+restart removes what it loaded.
+
 ## Find the engine your tests use
 
 Three things are easy to confuse:
@@ -347,9 +353,11 @@ engine VM, and that is the part this step prepares.
 | Block faults on an OSD device | `dmsetup` and `losetup` in the block fault helper image (`blockio.HelperImage`) | loop devices and device-mapper with its `linear`, `error` and `delay` targets | `loop`, `dm`, `dm-delay` |
 | OSD on a LUKS2 store | `cryptsetup` in the client role image | loop devices and the device-mapper `crypt` target | `loop`, `dm`, `dm-crypt` |
 
-No fixture maps an image through krbd, and only the kernel subtest of the
-`cephfs_fscrypt` experiment uses the kernel CephFS client; the features exist
-so that an engine that ships those modules can be prepared for your own tests.
+No fixture maps an image through krbd or mounts CephFS with the kernel by
+itself. The `desktop_kernel_clients` optional batch and the kernel subtest of
+the `cephfs_fscrypt` experiment use the kernel clients from client containers
+they start; the features exist so that an engine that ships those modules can
+be prepared for them and for your own tests.
 
 The profiles that carry these features, all with the resources of
 `single-cluster`:
@@ -361,7 +369,7 @@ The profiles that carry these features, all with the resources of
 | `encrypted-osd` | `loop`, `dm`, `dm-crypt` | the `osd_encrypted_store` batch |
 | `cephfs-fuse` | `fuse` | the `cephfs_fuse` batch |
 | `rbd-nbd` | `nbd` | `TestDesktopRBDOverNBD` |
-| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | the kernel subtest of the `cephfs_fscrypt` experiment; krbd for your own tests |
+| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | the `desktop_kernel_clients` batch and the kernel subtest of the `cephfs_fscrypt` experiment |
 | `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | an ordinary CI batch |
 
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or
@@ -467,7 +475,16 @@ or boot another kernel. On the Docker Desktop kernel listed in
 `apply-kernel` has no module to load there, and every other feature in the
 table above is built in. Preparing that kernel therefore makes no additional
 fixture test runnable; the `rbd-nbd` path already works because NBD is built
-in, and the krbd and kernel CephFS paths stay out of reach.
+in, and `apply-kernel` cannot make the krbd and kernel CephFS paths
+available.
+
+Building such a module for the VM is up to you; the explicit
+[module setup](desktop-modules.md) loads the files you supply into a
+disposable, restartable VM, which is how the kernel RBD and CephFS clients
+run on Docker Desktop (see
+[The kernel RBD and CephFS clients](desktop-modules.md#the-kernel-rbd-and-cephfs-clients)).
+`apply-kernel` neither builds nor loads them.
+Existing distribution-provided modules remain the Linux setup path.
 
 To check a build option by hand:
 

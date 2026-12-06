@@ -319,6 +319,15 @@ class ScenarioImageTests(unittest.TestCase):
         self.assertEqual(scalar(job_steps[prep_index], "roles"), "${{ matrix.image_roles }}")
         self.assertNotIn("continue-on-error", job_steps[prep_index])
 
+    def test_block_io_qualification_uses_the_shared_role_image_runtime(self):
+        workflow = (ROOT / '.github/workflows/block-io.yml').read_text()
+        jobs = dict(blocks(workflow.split('\njobs:\n', 1)[1], r'^  ([\w-]+):$'))
+        public = jobs['public-api']
+        self.assertEqual(scalar(public, 'uses'), './.github/workflows/tagged-runtime.yml')
+        self.assertEqual(scalar(public, 'category'), 'optional')
+        self.assertEqual(scalar(public, 'optional_batch'), 'block_io')
+        self.assertEqual(scalar(public, 'release'), '${{ matrix.release }}')
+
     def test_generated_profiles_use_fresh_runner_resources_and_distinct_artifact_namespaces(self):
         self.assertEqual(set(self.jobs), {"plan", "runtime"})
         block = self.jobs["runtime"]
@@ -328,7 +337,7 @@ class ScenarioImageTests(unittest.TestCase):
         job_steps = steps(block)
         checkouts = [step for step in job_steps if "uses: actions/checkout@v7" in step]
         self.assertEqual([scalar(step, "ref") for step in checkouts],
-                         ["${{ inputs.ref }}", "${{ github.workflow_sha }}"])
+                         ["${{ needs.plan.outputs.checkout }}", "${{ github.workflow_sha }}"])
         self.assertNotIn("        if: ", checkouts[0])
         self.assertEqual(scalar(checkouts[1], "if"), "matrix.category == 'optional' && matrix.batch == 'block_io'")
         prep = next(step for step in job_steps if "uses: " + PREP in step)

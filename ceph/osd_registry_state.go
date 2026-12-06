@@ -74,6 +74,18 @@ func (r *osdRegistry) forget(id int) { delete(r.owned, id) }
 // detachedOf returns the detached OSD of id, or nil.
 func (r *osdRegistry) detachedOf(id int) *DetachedOSD { return r.detached[id] }
 
+// eachDetached iterates retained handles while the caller holds Container.mu.
+// Cleanup may clear a handle's resources but does not consume its generation.
+func (r *osdRegistry) eachDetached() iter.Seq[*DetachedOSD] {
+	return func(yield func(*DetachedOSD) bool) {
+		for _, detached := range r.detached {
+			if !yield(detached) {
+				return
+			}
+		}
+	}
+}
+
 // park records detached under id and drops the owned descriptor of id in one
 // step: the detach transition.
 func (r *osdRegistry) park(id int, detached *DetachedOSD) {

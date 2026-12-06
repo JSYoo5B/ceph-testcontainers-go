@@ -1,4 +1,4 @@
-.PHONY: test test-all check race vet lint tag-compile vulncheck integration hostnetwork multicluster
+.PHONY: test test-all check race vet lint tag-compile vulncheck mutation integration hostnetwork multicluster
 .PHONY: scenario scenario-default scenario-goceph-linux goceph-linux image-compatibility image-matrix
 
 MULTICLUSTER_TIMEOUT ?= 60m
@@ -136,6 +136,20 @@ vulncheck:
 		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -scan module) > $(VULNCHECK_DIR)/awssdk-probe-module.json || status=1; \
 	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/awssdk-probe-module.json || status=1; \
 	exit $$status
+
+# Opt-in mutation measurement of selected unit-tested files with the pinned
+# Gremlins release (docs/contributing/testing.md#measuring-mutations-of-selected-code).
+# No check or CI job runs it. MUTATION_TARGET is a package directory and
+# MUTATION_FILES the comma-separated files under it to mutate.
+MUTATION_TARGET ?=
+MUTATION_FILES ?=
+MUTATION_TIMEOUT ?= 10m
+MUTATION_OUTPUT ?= artifacts/mutation/report.json
+
+mutation:
+	@test -n '$(MUTATION_TARGET)' || { echo 'MUTATION_TARGET is required' >&2; exit 1; }
+	@test -n '$(MUTATION_FILES)' || { echo 'MUTATION_FILES is required' >&2; exit 1; }
+	go run -mod=readonly ./internal/tools/mutationmeasure -target '$(MUTATION_TARGET)' -files '$(MUTATION_FILES)' -timeout '$(MUTATION_TIMEOUT)' -o '$(MUTATION_OUTPUT)'
 
 # golangci-lint v2.15.0 with .golangci.yml, as in the Code checks workflow.
 lint:
