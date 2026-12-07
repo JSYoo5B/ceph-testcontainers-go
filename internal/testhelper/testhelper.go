@@ -1,9 +1,9 @@
-// Package testhelper gives unit tests of the ceph, rbd, cephfs, rgw, fault,
-// override and internal packages the synthetic cluster constructor, the
-// privileged state accessors and the registry snapshots they need. Only
-// _test.go files import it: internal/tools/testsupportcheck fails when a
-// non-test file does. The rest of the module has no Test* function or method
-// and no test-config or test-state struct in a non-test file.
+// Package testhelper gives repository tests shared image configuration, the
+// synthetic cluster constructor, privileged state accessors and registry
+// snapshots. Only test files and test-only packages such as the integration
+// harness may import it; internal/tools/testsupportcheck enforces this.
+// The rest of the module has no Test* function or method and no test-config
+// or test-state struct in a non-test file.
 //
 // The package reaches unexported cluster state through one registered seam,
 // hookreg.Test, which package ceph sets to its unitAccess value (ceph/unit_access.go).

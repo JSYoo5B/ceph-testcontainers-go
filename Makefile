@@ -15,8 +15,8 @@ SCENARIO_BATCH ?=
 SCENARIO_PACKAGE ?=
 SCENARIO_DIRECTORY ?= artifacts/scenario-$(SCENARIO_CATEGORY)-$(SCENARIO_BATCH)
 
-# The default clears inherited image overrides and exercises ceph.DefaultImage.
-# CI can explicitly select prepared role images without changing module defaults.
+# The default clears inherited image overrides and uses the test aggregate.
+# CI can explicitly select prepared role images without changing test defaults.
 ifeq ($(SCENARIO_IMAGE_LAYOUT),roles)
 $(foreach name,CEPH_TEST_ESSENTIAL_IMAGE CEPH_TEST_CLIENT_IMAGE CEPH_TEST_CEPHFS_IMAGE CEPH_TEST_RBD_AUX_IMAGE CEPH_TEST_RGW_IMAGE,$(if $(strip $($(name))),,$(error $(name) is required for SCENARIO_IMAGE_LAYOUT=roles)))
 SCENARIO_TEST_ENV = env CGO_ENABLED=0

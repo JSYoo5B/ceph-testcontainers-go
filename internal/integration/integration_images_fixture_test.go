@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 func TestIntegrationImage(t *testing.T) {
@@ -22,7 +22,7 @@ func TestIntegrationImage(t *testing.T) {
 	}{
 		"essential":         {map[string]string{"CEPH_TEST_ESSENTIAL_IMAGE": essential}, "CEPH_TEST_ESSENTIAL_IMAGE", essential, ""},
 		"missing feature":   {map[string]string{"CEPH_TEST_ESSENTIAL_IMAGE": essential}, "CEPH_TEST_CEPHFS_IMAGE", "", "CEPH_TEST_CEPHFS_IMAGE is required"},
-		"local default":     {map[string]string{}, "CEPH_TEST_CLIENT_IMAGE", ceph.DefaultImage, ""},
+		"local default":     {map[string]string{}, "CEPH_TEST_CLIENT_IMAGE", testhelper.CephImage, ""},
 		"aggregate":         {map[string]string{"CEPH_TEST_IMAGE": essential}, "CEPH_TEST_CLIENT_IMAGE", essential, ""},
 		"selected client":   {map[string]string{"CEPH_TEST_ESSENTIAL_IMAGE": essential, "CEPH_TEST_CLIENT_IMAGE": client}, "CEPH_TEST_CLIENT_IMAGE", client, ""},
 		"undeclared role":   {map[string]string{"SCENARIO_IMAGE_LAYOUT": "roles", "CEPH_TEST_ESSENTIAL_IMAGE": essential}, "CEPH_TEST_RGW_IMAGE", "", "CEPH_TEST_RGW_IMAGE is required"},

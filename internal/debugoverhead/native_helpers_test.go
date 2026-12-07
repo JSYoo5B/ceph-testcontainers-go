@@ -18,6 +18,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -51,7 +52,7 @@ func runDebugOverhead(t *testing.T, option string) {
 	defer cancel()
 	image := os.Getenv("CEPH_TEST_IMAGE")
 	if image == "" {
-		image = ceph.DefaultImage
+		image = testhelper.CephImage
 	}
 	images := ceph.ImageSet{All: image}
 	if os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || os.Getenv("SCENARIO_IMAGE_LAYOUT") == "roles" {
