@@ -1,0 +1,321 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 2214.455,
+  "execution": "47863190961-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "rotate",
+    "plan_sha256": "a08131d0c612015d6b19ef3fb9016948b02b36f70fd2b1385159ca401b242753",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "6f980a9a410e115020deb9d0d5dfa282b548fa999901c1efabe098ea43fc4f5b",
+        "cell": "20.2.4/4191130c37cd",
+        "entries": [
+          {
+            "core": false,
+            "id": "topology-topology_extensions_network_recovery-c30bb4c3-6210ef00a6",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "topology_extensions_network_recovery",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-topology_extensions_network_recovery-c30bb4c3",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/topology_extensions_network_recovery/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/network_topology_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_topology_extensions_network_recovery",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestFiveMonitorQuorumAndNetworkRecovery",
+              "TestOSDHeartbeatFailure",
+              "TestSeparateClusterNetworksAndInterruptions",
+              "TestSeparateIPv6ClusterNetworksAndInterruptions"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-bootstrap_combinations-04c41d18-f039894c4e",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "bootstrap_combinations",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-bootstrap_combinations-04c41d18",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/bootstrap_combinations/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/bootstrap_combinations_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_bootstrap_combinations",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestBootstrapOptionCombinations"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-topology-070a6672-05a8c09721",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "topology",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-topology-070a6672",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [
+                "TestMonitorManagerTopology",
+                "TestMonitorRollingReplacement"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "topology/topology/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/composition_integration_test.go",
+                "internal/integration/manager_lifecycle_integration_test.go",
+                "internal/integration/mon_watch_integration_test.go",
+                "internal/integration/monitor_rolling_integration_test.go",
+                "internal/integration/topology_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_topology",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestInitialClusterComposition",
+              "TestManagerLifecycle",
+              "TestMapPropagationReceipt",
+              "TestMonitorManagerTopology",
+              "TestMonitorRollingReplacement",
+              "TestMonitorWatchReportsQuorumLossAndRejoin"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "cephfs": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-cephfs",
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential",
+            "rgw": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rgw"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "5978f79e8bde41a15ef35123dc10a32bc8eb27a27ae0aabe10db55d5f33a4c7a",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "20.2.4",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-07T16:11:47.451447+00:00",
+        "source_sha": "20487d2e68b2c925cce3bbcdbf77f9721210b857"
+      },
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "6f980a9a410e115020deb9d0d5dfa282b548fa999901c1efabe098ea43fc4f5b",
+        "cell": "21.2.0/4191130c37cd",
+        "entries": [
+          {
+            "core": false,
+            "id": "topology-topology_extensions_network_recovery-c30bb4c3-6210ef00a6",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "topology_extensions_network_recovery",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-topology_extensions_network_recovery-c30bb4c3",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/topology_extensions_network_recovery/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/network_topology_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_topology_extensions_network_recovery",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestFiveMonitorQuorumAndNetworkRecovery",
+              "TestOSDHeartbeatFailure",
+              "TestSeparateClusterNetworksAndInterruptions",
+              "TestSeparateIPv6ClusterNetworksAndInterruptions"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-bootstrap_combinations-04c41d18-f039894c4e",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "bootstrap_combinations",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-bootstrap_combinations-04c41d18",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/bootstrap_combinations/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/bootstrap_combinations_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_bootstrap_combinations",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestBootstrapOptionCombinations"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-topology-070a6672-05a8c09721",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "topology",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-topology-070a6672",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [
+                "TestMonitorManagerTopology",
+                "TestMonitorRollingReplacement"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "topology/topology/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/composition_integration_test.go",
+                "internal/integration/manager_lifecycle_integration_test.go",
+                "internal/integration/mon_watch_integration_test.go",
+                "internal/integration/monitor_rolling_integration_test.go",
+                "internal/integration/topology_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_topology",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestInitialClusterComposition",
+              "TestManagerLifecycle",
+              "TestMapPropagationReceipt",
+              "TestMonitorManagerTopology",
+              "TestMonitorRollingReplacement",
+              "TestMonitorWatchReportsQuorumLossAndRejoin"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {
+            "amd64": "x86-64-v3"
+          },
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "cephfs": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-cephfs",
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-essential",
+            "rgw": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-rgw"
+          }
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "rotate",
+        "plan_sha256": "df4ea543a15262e1afdaef86104266818eb4038630a17f14f40cd19cb63b9bfd",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "21.2.0",
+        "schema": "ceph-periodic-sample/v1",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-07T16:11:47.451447+00:00",
+        "source_sha": "20487d2e68b2c925cce3bbcdbf77f9721210b857"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v1/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "20487d2e68b2c925cce3bbcdbf77f9721210b857:47863190961:1",
+    "selected_at": "2026-12-07T16:11:47.451447+00:00",
+    "source_sha": "20487d2e68b2c925cce3bbcdbf77f9721210b857"
+  },
+  "receipt_sha256": "a4a337638d2b8aa6811411a69e3be9603e9aa0756779400b0f45abe49e54edc8",
+  "schema": "ceph-periodic-sample/v1/bundle",
+  "source_sha": "20487d2e68b2c925cce3bbcdbf77f9721210b857",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.4"
+    },
+    {
+      "classification": "passed",
+      "complete": true,
+      "release": "21.2.0"
+    }
+  ]
+}
