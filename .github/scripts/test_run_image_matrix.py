@@ -659,8 +659,8 @@ class MatrixTests(unittest.TestCase):
 
 class RoleSelectionTests(unittest.TestCase):
     def test_internal_default_and_all_variants_are_release_role_tags(self):
-        source = (SCRIPT.parents[2] / "internal/testhelper/images.go").read_text()
-        self.assertIn('const CephImage = "' + runner.DEFAULT_IMAGE + '"', source)
+        source = (SCRIPT.parents[2] / "internal/integration/harness/services_integration.go").read_text()
+        self.assertIn('return "' + runner.DEFAULT_IMAGE + '", nil', source)
         tag = re.compile(re.escape(runner.REGISTRY) + r":(official|debian|ubuntu)-[0-9]+\.[0-9]+\.[0-9]+-[a-z-]+\Z")
         self.assertRegex(runner.DEFAULT_IMAGE, tag)
         for release in runner.RELEASES:

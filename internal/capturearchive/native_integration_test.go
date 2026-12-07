@@ -23,7 +23,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -122,7 +121,7 @@ func TestCaptureFailureArchive(t *testing.T) {
 			}
 			image := os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE")
 			if image == "" {
-				image = testhelper.CephImage
+				image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 			}
 			cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
 			if cluster != nil {

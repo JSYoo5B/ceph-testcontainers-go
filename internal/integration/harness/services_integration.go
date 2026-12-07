@@ -14,7 +14,6 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -32,7 +31,7 @@ func IntegrationImage(getenv func(string) string, name string) (string, error) {
 	if image := getenv("CEPH_TEST_IMAGE"); image != "" {
 		return image, nil
 	}
-	return testhelper.CephImage, nil
+	return "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", nil
 }
 
 func EssentialImage(t *testing.T) string {
