@@ -210,7 +210,7 @@ one MON that `AddMonitor` adds:
 
 ```golang
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)),
 	ceph.WithClockConfig(clock))
 // ...

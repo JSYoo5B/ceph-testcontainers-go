@@ -13,7 +13,7 @@ import (
 // a check that the SUT reconnects. This example is compiled, not run.
 func ExampleObserver_WatchManagers() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

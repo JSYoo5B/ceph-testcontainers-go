@@ -15,7 +15,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
 
 ## Order of use
 
-1. **Start a cluster** with `rbd.Run(ctx, ceph.DefaultImage, opts...)`. It is a
+1. **Start a cluster** with `rbd.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", opts...)`. It is a
    `ceph` cluster (MON, MGR, two OSDs by default) with an initialized pool
    named `rbd` by default. `rbd.WithPools` replaces that selection, and
    `rbd.WithPools()` selects no RBD pools. On a cluster started by
@@ -39,7 +39,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
    cache before removing the caller-owned container they run in.
 
 ```golang
-cluster, err := rbd.Run(ctx, ceph.DefaultImage)
+cluster, err := rbd.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)
@@ -67,7 +67,7 @@ if err != nil {
   Pure evaluations of `rbd.ImageClients` lock and watcher observations and of
   the mirror receiver and image replay observations are in
   [`rbd/expect`](expect/README.md).
-- Images: `ceph.DefaultImage` (Ceph Tentacle) supplies every role. With an
+- Images: the example's Tentacle aggregate supplies every role. With an
   explicit image set, essential supplies the daemons, client the ordinary
   `rbd` commands, and rbd-aux the immutable object cache and mirroring; see
   [Releases and images](../docs/guides/releases-and-images.md).

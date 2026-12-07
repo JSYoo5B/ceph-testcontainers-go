@@ -18,7 +18,7 @@ func ExampleRun() {
 	if err != nil {
 		panic(err)
 	}
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
 		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)))
 	if cluster != nil {

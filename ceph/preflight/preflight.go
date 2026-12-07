@@ -124,7 +124,7 @@ type Images struct {
 	// Capture is capture.Request.HelperImage, an image that meets contract 1
 	// of the packet-capture extension, for CapabilityPacketCapture.
 	Capture string
-	// Ceph is the Ceph image of the fixture, such as ceph.DefaultImage or a
+	// Ceph is the caller-selected Ceph image of the fixture, such as an aggregate or a
 	// role image that carries python3, for CapabilityCPULimit, CapabilityIOLimit,
 	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6 and
 	// CapabilityImmutableObjectCache, whose operations run in a Ceph

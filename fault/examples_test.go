@@ -10,7 +10,7 @@ import (
 
 func ExampleApplyNetworkProfile() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(ctx) }()
 	}
@@ -35,7 +35,7 @@ func ExampleApplyNetworkProfile() {
 
 func ExampleInterruptNetwork() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(ctx) }()
 	}
@@ -58,7 +58,7 @@ func ExampleInterruptNetwork() {
 
 func ExamplePause() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(ctx) }()
 	}

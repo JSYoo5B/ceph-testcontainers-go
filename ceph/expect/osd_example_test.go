@@ -36,7 +36,7 @@ func ExampleOSDs_Evaluate() {
 // This example is compiled, not run.
 func ExampleOSDs_Evaluate_polling() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

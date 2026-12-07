@@ -131,7 +131,7 @@ variadic is the only place for configuration.
 
 ```go
 cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
-c, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithClusterConfig(cluster))
+c, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithClusterConfig(cluster))
 ```
 
 The group holds the MON count, the managers, the initial OSDs, the default
@@ -165,7 +165,7 @@ a blank image is refused.
 
 ```go
 storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithOSDStorage(storage))
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithOSDStorage(storage))
 ```
 
 - **Rules applied.** The zero value changes nothing. Every field records that it
@@ -195,7 +195,7 @@ cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithOSDStorage(storage))
 
 ```go
 network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithNetworkConfig(network))
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithNetworkConfig(network))
 ```
 
 The group holds the address family, the separate cluster network, the host
@@ -226,7 +226,7 @@ before any resource is created.
 
 ```go
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithZoneConfig(zones),
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithZoneConfig(zones),
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
 ```
 
@@ -245,7 +245,7 @@ an OSD zone needs zones. A container's zone is not a `Run` setting:
 
 ```go
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
 ```
 
@@ -268,7 +268,7 @@ operation, not of `Run`.
 
 ```go
 storage := ceph.MonitorStorage{}.WithVolume()
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithMonitorStorage(storage))
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithMonitorStorage(storage))
 ```
 
 The group holds where every MON of the cluster, including MONs added later,

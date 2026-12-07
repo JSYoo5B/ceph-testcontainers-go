@@ -34,7 +34,7 @@ const (
 // value arms nothing and starts every daemon unchanged.
 //
 //	clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-//	c, err := ceph.Run(ctx, ceph.DefaultImage,
+//	c, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
 //		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
 //
 // An armed MON container receives the helper's libfaketime interposer and a

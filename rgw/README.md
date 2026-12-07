@@ -20,7 +20,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 
 ## Order of use
 
-1. **Start a cluster with a gateway**: `rgw.Run(ctx, ceph.DefaultImage,
+1. **Start a cluster with a gateway**: `rgw.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
    opts...)`; `rgw.WithGateways(rgw.Config{...})` selects other gateways (also
    on `ceph.Run`, `rbd.Run` and `cephfs.Run`), and `rgw.Start` adds one to a
    running cluster. When the test needs server-side RGW options (lifecycle
@@ -69,7 +69,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 The smallest S3 fixture keeps one daemon of each kind and single-copy pools:
 
 ```golang
-cluster, err := rgw.Run(ctx, ceph.DefaultImage,
+cluster, err := rgw.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(1).WithManagerCount(1).WithOSDCount(1).WithPoolDefaults(1, 1)),
 )
 testcontainers.CleanupContainer(t, cluster)
@@ -99,12 +99,12 @@ recovery need the default two OSDs or more.
   (one realm across clusters, zones, zonegroups, sync policy) is in
   [`rgw/multisite`](multisite/README.md).
 - Images: gateways use the cluster's RGW role. That is the `Run` image, such
-  as the aggregate `ceph.DefaultImage`, unless `ceph.ImageOptions.WithImageSet`
+  as the example's Tentacle aggregate, unless `ceph.ImageOptions.WithImageSet`
   selects an `ImageSet` whose `RGW` role differs, and
   `ceph.ImageOptions.WithRGWImage` replaces either. The gateway image must
   contain `radosgw` and `radosgw-admin` (`Gateway.Admin` runs inside the
   gateway). Keep every role on the same Ceph
-  release and architecture. `ceph.DefaultImage` is Tentacle 20.2.4; Squid
+  release and architecture. The examples select Tentacle 20.2.4; Squid
   19.2.5 is supported. See
   [Releases and images](../docs/guides/releases-and-images.md#supported-releases).
 - Identities belong to the cluster and scope that created them, not to one
@@ -228,7 +228,7 @@ has: `override.SetConfig` for the RGW options and
 `testcontainers.WithFiles` on `rgw.Start` for the token and CA files.
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

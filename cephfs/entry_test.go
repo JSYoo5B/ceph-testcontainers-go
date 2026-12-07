@@ -40,7 +40,7 @@ func TestFilesystemOptionsRejectInvalidCompositionBeforeRuntime(t *testing.T) {
 			// context separates a rejection from an attempt to start.
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			cluster, err := ceph.Run(ctx, ceph.DefaultImage, opts...)
+			cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", opts...)
 			if cluster != nil || err == nil || errors.Is(err, context.Canceled) || customizers.Load() != 0 {
 				t.Fatalf("invalid filesystem composition reached runtime: cluster=%v err=%v customizers=%d", cluster, err, customizers.Load())
 			}

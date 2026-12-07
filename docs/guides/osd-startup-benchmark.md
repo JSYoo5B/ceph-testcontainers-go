@@ -7,7 +7,7 @@ benchmark without switching schedulers:
 storage := ceph.OSDStorage{}.
     WithBlockSize(256 << 20).
     WithStartupBenchmark(ceph.OSDBenchmarkSkip)
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithOSDStorage(storage))
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithOSDStorage(storage))
 if cluster != nil {
     testcontainers.CleanupContainer(t, cluster)
 }

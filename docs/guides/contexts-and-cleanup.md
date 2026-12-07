@@ -336,12 +336,12 @@ call it before checking the error: a non-nil cluster returned with an error
 still needs to be terminated.
 
 ```golang
-source, err := ceph.Run(ctx, ceph.DefaultImage, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
+source, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, source)
 if err != nil {
 	t.Fatal(err)
 }
-destination, err := ceph.Run(ctx, ceph.DefaultImage, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
+destination, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, destination)
 if err != nil {
 	t.Fatal(err)
@@ -369,7 +369,7 @@ if err != nil {
 it up with `t.Cleanup`:
 
 ```golang
-site, err := multisite.Run(ctx, ceph.DefaultImage, multisite.WithConfig(multisite.Config{
+site, err := multisite.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 }))
 if site != nil {
@@ -628,7 +628,7 @@ var shared *ceph.Container
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 	if err != nil {
 		if cluster != nil {
 			_ = cluster.Terminate(ctx)

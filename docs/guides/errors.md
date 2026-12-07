@@ -66,7 +66,7 @@ The narrower errors of the module belong to a category:
 `capture.ErrFailed` to `ErrNativeFailure`. Both forms match:
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithHostNetwork())
+cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithHostNetwork())
 testcontainers.CleanupContainer(t, cluster)
 switch {
 case errors.Is(err, ceph.ErrHostNetworkUnavailable): // also ErrEnvironmentUnavailable

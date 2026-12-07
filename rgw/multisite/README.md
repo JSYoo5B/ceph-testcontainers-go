@@ -47,7 +47,7 @@ quotas) stays in [`rgw`](../README.md), accounts in
    `*Fixture` returned with an error must still be terminated.
 
 ```golang
-ms, err := multisite.Run(ctx, ceph.DefaultImage, multisite.WithConfig(multisite.Config{
+ms, err := multisite.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 	SourceZone: "east", DestinationZone: "west",
 }))

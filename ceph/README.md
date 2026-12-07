@@ -23,7 +23,7 @@ and the versioning policy are in the [root README](../README.md#requirements).
 
 ## Usual order of use
 
-1. **Start the cluster.** `ceph.Run(ctx, img, opts...)` with `ceph.DefaultImage`
+1. **Start the cluster.** `ceph.Run(ctx, img, opts...)` with your chosen image
    (or role images through `WithImageOptions`) builds and waits for the whole
    topology. Settings are grouped values, each passed through one option:
    `WithClusterConfig` (MON/MGR/OSD counts, OSD layout, CRUSH root, pool
@@ -81,7 +81,7 @@ and the versioning policy are in the [root README](../README.md#requirements).
 ```golang
 func TestRADOSRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados"})),
 	)
 	testcontainers.CleanupContainer(t, cluster) // also owns a partial cluster
@@ -97,7 +97,7 @@ func TestRADOSRoundTrip(t *testing.T) {
 	}
 	// The client image must contain the tools the test uses. WithClient joins
 	// the cluster network and copies ceph.conf and the admin keyring.
-	client, err := testcontainers.Run(ctx, ceph.DefaultImage, cluster.WithClient(), ceph.WithIdleEntrypoint())
+	client, err := testcontainers.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", cluster.WithClient(), ceph.WithIdleEntrypoint())
 	testcontainers.CleanupContainer(t, client) // registered later, so removed first
 	if err != nil {
 		t.Fatal(err)

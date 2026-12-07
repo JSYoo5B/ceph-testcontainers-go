@@ -36,7 +36,7 @@ package starts no container. See
    mid-test.
 
 ```golang
-cluster, err := cephfs.Run(ctx, ceph.DefaultImage)
+cluster, err := cephfs.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

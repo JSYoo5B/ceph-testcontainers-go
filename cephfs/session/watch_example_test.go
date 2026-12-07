@@ -18,7 +18,7 @@ import (
 // compiled, not run.
 func ExampleWatch() {
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, ceph.DefaultImage)
+	cluster, err := cephfs.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}
