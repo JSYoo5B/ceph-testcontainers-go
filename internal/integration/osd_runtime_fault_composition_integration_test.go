@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -92,9 +91,7 @@ func TestOSDRuntimeFaultComposition(t *testing.T) {
 	if err != nil || result.ExitCode == 0 || !strings.Contains(string(result.Stderr), "(110)") {
 		t.Fatalf("a client write succeeded through the blackhole: %v %+v %s", err, result, result.Stderr)
 	}
-	if !strings.Contains(osdLogSince(t, ctx, osd, mark), ".handle_message blackhole osd_op(") {
-		t.Fatal("the OSD logged no dropped MOSDOp at debug_ms 10")
-	}
+	waitOSDLog(t, ctx, osd, mark, ".handle_message blackhole osd_op(")
 	if err := fence.restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +143,7 @@ func TestOSDRuntimeFaultComposition(t *testing.T) {
 	if result, err := rados(2*time.Minute, "rados -p "+pool+" cp copy-src copy-injected"); err != nil || result.ExitCode == 0 || !strings.Contains(string(result.Stderr), "(5) Input/output error") {
 		t.Fatalf("injected copy did not report EIO: exit %d, %v: %s", result.ExitCode, err, result.Stderr)
 	}
-	if !strings.Contains(osdLogSince(t, ctx, osd, mark), "injecting copyfrom failure") {
-		t.Fatal("no copy-from injection in the target OSD's log during the failed copy")
-	}
+	waitOSDLog(t, ctx, osd, mark, "injecting copyfrom failure")
 	if result, err := rados(time.Minute, "rados -p "+pool+" stat copy-injected"); err != nil || result.ExitCode == 0 || !strings.Contains(string(result.Stderr), "(2) No such file or directory") {
 		t.Fatalf("stat of failed copy did not report ENOENT: exit %d, %v: %s", result.ExitCode, err, result.Stderr)
 	}
@@ -337,32 +332,6 @@ func (j *runtimeJournal) dump() {
 	for _, line := range j.lines {
 		j.t.Log(line)
 	}
-}
-
-func osdLog(t *testing.T, ctx context.Context, osd *ceph.OSDContainer) string {
-	t.Helper()
-	reader, err := osd.Logs(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = reader.Close() }()
-	data, err := io.ReadAll(io.LimitReader(reader, 256<<20))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
-func osdLogLength(t *testing.T, ctx context.Context, osd *ceph.OSDContainer) int {
-	return len(osdLog(t, ctx, osd))
-}
-
-func osdLogSince(t *testing.T, ctx context.Context, osd *ceph.OSDContainer, mark int) string {
-	log := osdLog(t, ctx, osd)
-	if len(log) < mark {
-		t.Fatalf("the OSD log shrank from %d to %d bytes", mark, len(log))
-	}
-	return log[mark:]
 }
 
 // copyGetChunks reads the OSD's operation history until it attributes at
