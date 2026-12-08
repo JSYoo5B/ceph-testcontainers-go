@@ -260,8 +260,11 @@ behaviours natively.
 
 - All daemons run on one Docker engine. CRUSH hosts and racks are logical; they
   test placement rules, not physical failure tolerance.
-- OSDs use sparse files. Low full ratios simulate fullness; nothing fills a real
-  device.
+- Default OSDs use sparse files. Low full ratios exercise Ceph admission
+  policy without filling storage. `OSDStorage.WithFilesystemLimit` and
+  `MonitorStorage.WithFilesystemLimit` instead prepare isolated tmpfs stores
+  that `ExhaustFilesystem` can fill to ENOSPC; they never fill the engine
+  disk. See [bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems).
 - Kernel RBD mapping and kernel or FUSE CephFS mounts are not part of the module.
   Test data paths with user-space clients (librados, librbd, libcephfs, S3).
 - The module prepares and observes server-side conditions. It is not an

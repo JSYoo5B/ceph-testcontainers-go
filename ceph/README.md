@@ -135,8 +135,10 @@ give `go test` a generous `-timeout` when several clusters run in one package.
   a process on a Linux Docker host connect directly. IPv6, dual-stack and a
   separate cluster network are bridge-mode options.
 - **Placement is logical.** All daemons share one Docker engine; CRUSH hosts,
-  racks and zones test placement rules, not physical failure tolerance, and OSD
-  files are sparse, so fullness is simulated with full ratios.
+  racks and zones test placement rules, not physical failure tolerance. Default
+  OSD files are sparse; full ratios exercise Ceph admission policy. For actual
+  filesystem ENOSPC, select an
+  [independently bounded daemon filesystem](#independently-bounded-daemon-filesystems).
 - **Regional zones.** `WithZoneConfig` places one cluster's daemons and clients
   in logical availability zones with an owned routed boundary between them,
   which `fault.ApplyZoneProfile` delays or cuts and `Container.Zones` reports;
