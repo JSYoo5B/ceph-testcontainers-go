@@ -113,8 +113,11 @@ Use `detached.OpenOfflineTool(ctx, toolImage)` and its `StorePath`, `Run` and
 `Close` methods as above, with `ceph-kvstore-tool` arguments for the MON's
 RocksDB store. Close the attachment before `detached.Reopen(ctx)`. Reopen
 uses the existing store and address and waits for the MON to rejoin; it does
-not bootstrap a new cluster or remove and re-add the member. Assert the
-cluster FSID, MON identity, quorum and recovered native state in the test.
+not bootstrap a new cluster or remove and re-add the member. Its return
+confirms that the reopened MON is in quorum; other members may rejoin later.
+If the next step requires every MON, wait for that full quorum explicitly.
+Assert the cluster FSID, MON identity, quorum and recovered native state in
+the test.
 
 ```go
 toolImage := "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential"

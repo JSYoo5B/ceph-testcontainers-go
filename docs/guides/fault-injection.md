@@ -38,7 +38,7 @@ Clock offsets copy a file out of the clock helper, such as
 | One client session is fenced | `override.AddBlocklist` | The OSDs reject that session | Yes | `BlocklistHandle.Restore` |
 | A failed OSD stays up or in | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
 | The cluster reports nearfull, backfillfull or full | `override.SetFullRatios` | `OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL` | Yes | `FullRatiosHandle.Restore` |
-| One OSD or MON filesystem runs out of bytes | `WithFilesystemLimit`, then the daemon's `ExhaustFilesystem` | Native ENOSPC; daemon failure and recovery need separate observations | Not tested | `FilesystemExhaustion.Release`, then explicit daemon recovery |
+| One OSD or MON filesystem runs out of bytes | `WithFilesystemLimit`, then the daemon's `ExhaustFilesystem` | Native ENOSPC; daemon failure and recovery need separate observations | Yes | `FilesystemExhaustion.Release`, then explicit daemon recovery |
 | A chosen OSD serves one PG, so a fault hits the serving target | `Pool.OverridePGPrimary`, then `OSDContainer.Stop` or `fault.Pause` of that OSD | The PG's acting primary is the chosen OSD; once that OSD is down, a survivor serves the PG | Yes | `PGPrimaryOverrideHandle.Restore` |
 | An OSD's main device is slow or returns I/O errors | `fault/blockio`: `Container.AttachOSD`, then `Container.Apply` | Slow OSD operations; with EIO the OSD can abort and clients see timeouts | Not tested | `Container.Restore`, then restart the OSD |
 | A replica is damaged | `fault.InjectObjectDataError`, `DeepScrubPG`, `RepairPG` | Scrub errors, `PG_DAMAGED` | Yes | `RepairPG` or OSD restart |

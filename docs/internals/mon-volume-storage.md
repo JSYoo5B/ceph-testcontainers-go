@@ -23,7 +23,12 @@ the old container is stopped and removed, and a new container, possibly from a
 new image, mounts the same volume of that MON and rejoins. Nothing else is
 needed for the data to persist.
 
-Only these choices follow from it:
+For isolated filesystem exhaustion, `MonitorStorage.WithFilesystemLimit`
+selects a different tmpfs backend with a keeper. It cannot be combined with
+`WithVolume` and does not support retained replacement or offline tools; see
+[bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems).
+
+Only these choices follow from the ordinary volume model:
 
 - One volume per MON.
 - The replacement mounts the volume of that MON, only after the old container is
@@ -37,9 +42,9 @@ Only these choices follow from it:
 | Fact | Source | Consequence |
 | --- | --- | --- |
 | The first MON runs `mon.sh`; an added MON runs `mon-join.sh`. Both run mkfs only when `<data>/store.db` is absent, otherwise they `exec ceph-mon -f`. | `ceph/internal/scripts/mon.sh`, `mon-join.sh` | A fresh empty volume mounted where a retained store was required would silently format a new store and join as a new member. The retained launch needs a mode that fails closed when `store.db` is missing. |
-| Without `MonitorStorage.WithVolume`, neither MON path mounts a data volume; the only mount is the run volume. | `runMonitor` in `ceph/ceph.go`, `AddMonitor` in `ceph/topology.go` | Without the volume the store lives in the container's writable layer, and a new container starts empty. |
+| Without `MonitorStorage.WithVolume` or `WithFilesystemLimit`, neither MON path mounts a data volume; the only mount is the run volume. | `runMonitor` in `ceph/ceph.go`, `AddMonitor` in `ceph/topology.go` | Without the volume the store lives in the container's writable layer, and a new container starts empty. |
 | `ceph-mon --mkfs` refuses a data directory that holds anything except `kv_backend`; `ceph-mon` without mkfs exits when the directory is missing or empty. | `ceph_mon.cc` (`check_mon_data_empty`, `check_mon_data_exists`) | A half-formatted store is detectable by shape, and a failed first start cannot be retried on the same bytes without inspection. |
-| `Monitor::mkfs` writes the cluster UUID, the seed monmap and the mon. key into the store, and moves the mon. key into `<data>/keyring`. | `Monitor.cc` (`mkfs`, `write_fsid`, `extract_save_mon_key`) | The identity inside `store.db` (`cluster_uuid`, monmap) is not readable with plain file operations. Offline file checks can bind the `keyring` bytes and the store shape; fsid and rank binding come from the live monmap while the member is down. Whether an image tool can read `store.db` offline is not established. |
+| `Monitor::mkfs` writes the cluster UUID, the seed monmap and the mon. key into the store, and moves the mon. key into `<data>/keyring`. | `Monitor.cc` (`mkfs`, `write_fsid`, `extract_save_mon_key`) | The identity inside `store.db` (`cluster_uuid`, monmap) is not readable with plain file operations. Offline file checks can bind the `keyring` bytes and the store shape; fsid and rank binding come from the live monmap while the member is down. A detached volume-backed MON can expose `store.db` to `ceph-kvstore-tool` through an exclusive `OpenOfflineTool` attachment; see [Offline daemon stores](../guides/offline-stores.md#retained-mon-tools). Replacement admission still uses file shape and live membership, not an offline database identity read. |
 | The first MON is the embedded `testcontainers.Container` of `*ceph.Container`. `Terminate` on it is cluster-wide, and `MonitorContainer.Remove` or `Replace` on MON a only marks it terminated (`monitorTerminated`). | `ceph/ceph.go`, `ceph/handles.go`, `ceph/monitor_topology.go` | The initial MON cannot be replaced by swapping a container into that field without a data race on a field users read without a lock. |
 | OSD storage is one cluster-owned volume with a persistent helper, per-ID directories, publish-before-create, owner labels, a creation timestamp check, non-forced release and a second release stage after the label scan. | `ceph/osd_volume_storage.go`, `ceph/osd_storage_state.go`, `ceph/osd_storage_release.go`, [OSD volume storage](osd-storage.md#volume-storage) | The ownership vocabulary is reused. The topology (one volume, one helper) is not: a MON store has one volume per MON and no helper. |
 
