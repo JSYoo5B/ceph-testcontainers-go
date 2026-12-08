@@ -12,8 +12,9 @@ import (
 )
 
 func ExampleRun() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)))
+	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)))
 	defer func() {
 		if err := testcontainers.TerminateContainer(cluster); err != nil {
 			log.Printf("failed to terminate container: %s", err)
@@ -34,8 +35,9 @@ func ExampleRun() {
 // Options from several service packages start one cluster that serves RBD,
 // CephFS and S3 clients together.
 func ExampleRun_services() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)),
 		rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 		cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
@@ -74,9 +76,10 @@ func ExampleWithImageOptions() {
 // OSD storage is one OSDStorage value, passed to Run once through the grouped
 // option function WithOSDStorage. Compiled, not run.
 func ExampleWithOSDStorage() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
 	storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithOSDStorage(storage), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	defer func() {
 		if err := testcontainers.TerminateContainer(cluster); err != nil {
 			log.Printf("failed to terminate container: %s", err)
@@ -90,9 +93,10 @@ func ExampleWithOSDStorage() {
 // Network and Messenger settings are one NetworkConfig value, passed to Run once
 // through the grouped option function WithNetworkConfig. Compiled, not run.
 func ExampleWithNetworkConfig() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
 	network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithNetworkConfig(network), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	defer func() {
 		if err := testcontainers.TerminateContainer(cluster); err != nil {
 			log.Printf("failed to terminate container: %s", err)
@@ -104,9 +108,10 @@ func ExampleWithNetworkConfig() {
 }
 
 func ExampleWithClusterConfig() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
 	topology := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithClusterConfig(topology))
+	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(topology))
 	defer func() {
 		if err := testcontainers.TerminateContainer(cluster); err != nil {
 			log.Printf("failed to terminate container: %s", err)
@@ -118,8 +123,9 @@ func ExampleWithClusterConfig() {
 }
 
 func ExampleObserver() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app"})),
 	)
 	defer func() { _ = testcontainers.TerminateContainer(cluster) }()

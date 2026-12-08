@@ -16,6 +16,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+
 var _ testcontainers.Container = (*Gateway)(nil)
 
 func TestGatewayOptionsRejectInvalidCompositionBeforeRuntime(t *testing.T) {
@@ -38,7 +40,7 @@ func TestGatewayOptionsRejectInvalidCompositionBeforeRuntime(t *testing.T) {
 			// context separates a rejection from an attempt to start.
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", opts...)
+			cluster, err := ceph.Run(ctx, testImage, opts...)
 			if cluster != nil || err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), test.want) || customizers.Load() != 0 {
 				t.Fatalf("invalid gateway composition reached runtime: cluster=%v err=%v customizers=%d", cluster, err, customizers.Load())
 			}

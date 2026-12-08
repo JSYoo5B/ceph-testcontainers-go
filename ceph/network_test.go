@@ -8,7 +8,7 @@ import (
 )
 
 func TestSeparateClusterNetworkRejectsHostBeforeCreation(t *testing.T) {
-	cluster, err := Run(t.Context(), "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), WithHostNetwork())
+	cluster, err := Run(t.Context(), testImage, WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), WithHostNetwork())
 	if cluster != nil || err == nil {
 		t.Fatal("incompatible traffic planes allocated resources")
 	}

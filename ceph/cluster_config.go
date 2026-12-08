@@ -27,7 +27,8 @@ const (
 // different from an unspecified one.
 //
 //	cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
-//	c, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithClusterConfig(cluster))
+//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+//	c, err := ceph.Run(ctx, image, ceph.WithClusterConfig(cluster))
 //
 // The managers (WithManagerCount, WithNoInitialManagers) are one field, and so
 // are the initial OSDs (WithOSDCount, WithInitialOSDs, WithNoInitialOSDs).

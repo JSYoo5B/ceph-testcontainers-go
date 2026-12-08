@@ -45,7 +45,8 @@ it starts each container, so any image that meets the
 [requirements](#role-images) can be selected.
 
 ```golang
-cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image)
 ```
 
 ## Supported releases

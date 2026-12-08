@@ -24,6 +24,8 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+
 type debugOverheadArm struct {
 	Trial             int                         `json:"trial"`
 	Position          int                         `json:"position"`
@@ -51,7 +53,7 @@ func runDebugOverhead(t *testing.T, option string) {
 	defer cancel()
 	image := os.Getenv("CEPH_TEST_IMAGE")
 	if image == "" {
-		image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+		image = testImage
 	}
 	images := ceph.ImageSet{All: image}
 	if os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || os.Getenv("SCENARIO_IMAGE_LAYOUT") == "roles" {

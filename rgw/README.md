@@ -20,7 +20,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 
 ## Order of use
 
-1. **Start a cluster with a gateway**: `rgw.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
+1. **Start a cluster with a gateway**: `rgw.Run(ctx, img,
    opts...)`; `rgw.WithGateways(rgw.Config{...})` selects other gateways (also
    on `ceph.Run`, `rbd.Run` and `cephfs.Run`), and `rgw.Start` adds one to a
    running cluster. When the test needs server-side RGW options (lifecycle
@@ -69,7 +69,8 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 The smallest S3 fixture keeps one daemon of each kind and single-copy pools:
 
 ```golang
-cluster, err := rgw.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := rgw.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(1).WithManagerCount(1).WithOSDCount(1).WithPoolDefaults(1, 1)),
 )
 testcontainers.CleanupContainer(t, cluster)
@@ -228,7 +229,8 @@ has: `override.SetConfig` for the RGW options and
 `testcontainers.WithFiles` on `rgw.Start` for the token and CA files.
 
 ```golang
-cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

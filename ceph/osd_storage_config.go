@@ -25,7 +25,8 @@ const (
 // setting is different from an unspecified one.
 //
 //	storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
-//	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithOSDStorage(storage))
+//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+//	cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 //
 // Within one value a later call of the same method replaces the earlier one.
 // Run refuses a field that two WithOSDStorage options both set, even when they

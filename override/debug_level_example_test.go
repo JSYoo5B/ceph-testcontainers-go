@@ -14,8 +14,9 @@ import (
 // ceph mds fail, Restore reports target-changed and sets nothing. This
 // example is compiled, not run.
 func ExampleSetDebugLevel_mds() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", cephfs.WithFilesystems(cephfs.Config{}))
+	cluster, err := cephfs.Run(ctx, image, cephfs.WithFilesystems(cephfs.Config{}))
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

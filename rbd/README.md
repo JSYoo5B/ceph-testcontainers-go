@@ -15,7 +15,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
 
 ## Order of use
 
-1. **Start a cluster** with `rbd.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", opts...)`. It is a
+1. **Start a cluster** with `rbd.Run(ctx, img, opts...)`. It is a
    `ceph` cluster (MON, MGR, two OSDs by default) with an initialized pool
    named `rbd` by default. `rbd.WithPools` replaces that selection, and
    `rbd.WithPools()` selects no RBD pools. On a cluster started by
@@ -39,7 +39,8 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
    cache before removing the caller-owned container they run in.
 
 ```golang
-cluster, err := rbd.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := rbd.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

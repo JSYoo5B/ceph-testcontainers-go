@@ -80,8 +80,9 @@ and the versioning policy are in the [root README](../README.md#requirements).
 
 ```golang
 func TestRADOSRoundTrip(t *testing.T) {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := t.Context()
-	cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados"})),
 	)
 	testcontainers.CleanupContainer(t, cluster) // also owns a partial cluster
@@ -97,7 +98,7 @@ func TestRADOSRoundTrip(t *testing.T) {
 	}
 	// The client image must contain the tools the test uses. WithClient joins
 	// the cluster network and copies ceph.conf and the admin keyring.
-	client, err := testcontainers.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", cluster.WithClient(), ceph.WithIdleEntrypoint())
+	client, err := testcontainers.Run(ctx, image, cluster.WithClient(), ceph.WithIdleEntrypoint())
 	testcontainers.CleanupContainer(t, client) // registered later, so removed first
 	if err != nil {
 		t.Fatal(err)

@@ -19,7 +19,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
 
 ## Order of use
 
-1. **Start a cluster with filesystems**: `cephfs.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
+1. **Start a cluster with filesystems**: `cephfs.Run(ctx, img,
    opts...)` creates the default filesystem `tc-cephfs` with one active MDS;
    `cephfs.WithFilesystems(cephfs.Config{...})` selects others (also on
    `ceph.Run`, `rbd.Run` and `rgw.Run`), and `cephfs.Start` adds one to a
@@ -46,7 +46,8 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    mid-test.
 
 ```golang
-cluster, err := cephfs.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

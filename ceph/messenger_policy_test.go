@@ -61,7 +61,7 @@ func TestWithMessengerPolicyKeepsCallerSlices(t *testing.T) {
 }
 
 func TestMessengerPolicyRefusesMessengerV2Secure(t *testing.T) {
-	cluster, err := Run(context.Background(), "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", WithNetworkConfig(NetworkConfig{}.WithMessengerMode(MessengerV2Secure).WithMessengerPolicy(MessengerPolicy{Monitors: []MessengerConnectionMode{MessengerSecure}})))
+	cluster, err := Run(context.Background(), testImage, WithNetworkConfig(NetworkConfig{}.WithMessengerMode(MessengerV2Secure).WithMessengerPolicy(MessengerPolicy{Monitors: []MessengerConnectionMode{MessengerSecure}})))
 	if err == nil || cluster != nil || !strings.Contains(err.Error(), "MessengerV2Secure") {
 		t.Fatalf("Run accepted a policy with MessengerV2Secure: %v", err)
 	}

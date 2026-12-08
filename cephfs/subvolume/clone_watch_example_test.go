@@ -16,8 +16,9 @@ import (
 // clone that completed first ends the watch with a complete status instead.
 // This example is compiled, not run.
 func ExampleClone_Watch() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

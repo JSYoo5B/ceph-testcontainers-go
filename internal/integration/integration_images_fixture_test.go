@@ -11,6 +11,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+
 func TestIntegrationImage(t *testing.T) {
 	const essential, client = "sha256:" + "1111111111111111111111111111111111111111111111111111111111111111", "sha256:" + "2222222222222222222222222222222222222222222222222222222222222222"
 	for name, test := range map[string]struct {
@@ -21,7 +23,7 @@ func TestIntegrationImage(t *testing.T) {
 	}{
 		"essential":         {map[string]string{"CEPH_TEST_ESSENTIAL_IMAGE": essential}, "CEPH_TEST_ESSENTIAL_IMAGE", essential, ""},
 		"missing feature":   {map[string]string{"CEPH_TEST_ESSENTIAL_IMAGE": essential}, "CEPH_TEST_CEPHFS_IMAGE", "", "CEPH_TEST_CEPHFS_IMAGE is required"},
-		"local default":     {map[string]string{}, "CEPH_TEST_CLIENT_IMAGE", "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ""},
+		"local default":     {map[string]string{}, "CEPH_TEST_CLIENT_IMAGE", testImage, ""},
 		"aggregate":         {map[string]string{"CEPH_TEST_IMAGE": essential}, "CEPH_TEST_CLIENT_IMAGE", essential, ""},
 		"selected client":   {map[string]string{"CEPH_TEST_ESSENTIAL_IMAGE": essential, "CEPH_TEST_CLIENT_IMAGE": client}, "CEPH_TEST_CLIENT_IMAGE", client, ""},
 		"undeclared role":   {map[string]string{"SCENARIO_IMAGE_LAYOUT": "roles", "CEPH_TEST_ESSENTIAL_IMAGE": essential}, "CEPH_TEST_RGW_IMAGE", "", "CEPH_TEST_RGW_IMAGE is required"},

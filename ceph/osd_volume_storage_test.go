@@ -37,7 +37,7 @@ func TestOSDVolumeStorageAdmissionBeforeAllocation(t *testing.T) {
 		{WithOSDStorage(OSDStorage{}.WithVolume().WithInMemory(1))}, {WithOSDStorage(OSDStorage{}.WithInMemory(1).WithVolume())},
 		{WithOSDStorage(OSDStorage{}.WithVolume().WithObjectStore(OSDMemStore))}, {WithOSDStorage(OSDStorage{}.WithObjectStore(OSDMemStore).WithVolume())},
 	} {
-		c, err := Run(t.Context(), "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", opts...)
+		c, err := Run(t.Context(), testImage, opts...)
 		if c != nil || !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("incompatible storage allocated resources: %v", err)
 		}

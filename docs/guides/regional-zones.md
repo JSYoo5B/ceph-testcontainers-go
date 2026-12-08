@@ -8,18 +8,19 @@ policy picks, what it does when the cross-zone path is slow or gone. It is
 opt-in; a cluster without `WithZoneConfig` has no zones and no boundary.
 
 ```golang
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 layout := ceph.ClusterConfig{}.WithInitialOSDs(
 	ceph.OSDConfig{Zone: "a", Host: "a-0"}, ceph.OSDConfig{Zone: "a", Host: "a-1"},
 	ceph.OSDConfig{Zone: "b", Host: "b-0"},
 ).WithPoolDefaults(2, 1)
-cluster, err := ceph.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout),
+cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout),
 	ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)
 }
-client, err := testcontainers.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", cluster.WithClient(), cluster.WithZone("a"), ceph.WithIdleEntrypoint())
+client, err := testcontainers.Run(ctx, image, cluster.WithClient(), cluster.WithZone("a"), ceph.WithIdleEntrypoint())
 testcontainers.CleanupContainer(t, client)
 if err != nil {
 	t.Fatal(err)

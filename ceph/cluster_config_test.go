@@ -159,7 +159,7 @@ func TestRunClusterConfigRefusesBeforeEffectsAndKeepsOtherSettings(t *testing.T)
 		opts = append(opts, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		cluster, err := Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", opts...)
+		cluster, err := Run(ctx, testImage, opts...)
 		if cluster != nil || !errors.Is(err, ErrInvalidRequest) || customizers.Load() != 0 {
 			t.Errorf("%s: cluster=%v err=%v customizers=%d", name, cluster, err, customizers.Load())
 		}
@@ -168,7 +168,7 @@ func TestRunClusterConfigRefusesBeforeEffectsAndKeepsOtherSettings(t *testing.T)
 	capture := Option(func(o *options) error { effective = o; return nil })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", WithClusterConfig(ClusterConfig{}.WithOSDCount(3).WithPoolDefaults(3, 2)), WithOSDStorage(OSDStorage{}.WithBlockSize(128<<20)),
+	_, err := Run(ctx, testImage, WithClusterConfig(ClusterConfig{}.WithOSDCount(3).WithPoolDefaults(3, 2)), WithOSDStorage(OSDStorage{}.WithBlockSize(128<<20)),
 		WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), capture)
 	if !errors.Is(err, context.Canceled) || effective == nil || effective.osds != 3 || effective.poolReplicas != 3 || effective.blockSize != 128<<20 || !effective.separateClusterNetwork {
 		t.Fatalf("a setting was lost: %+v %v", effective, err)

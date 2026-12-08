@@ -8,22 +8,23 @@ import (
 )
 
 func ExampleTimingProfile() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	source, err := rbd.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+	source, err := rbd.Run(ctx, image)
 	if source != nil {
 		defer func() { _ = source.Terminate(context.Background()) }()
 	}
 	if err != nil {
 		panic(err)
 	}
-	destination, err := rbd.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all")
+	destination, err := rbd.Run(ctx, image)
 	if destination != nil {
 		defer func() { _ = destination.Terminate(context.Background()) }()
 	}
 	if err != nil {
 		panic(err)
 	}
-	link, err := rbdmirror.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", rbdmirror.WithConfig(rbdmirror.Config{
+	link, err := rbdmirror.Run(ctx, image, rbdmirror.WithConfig(rbdmirror.Config{
 		Source: source.Container, Destination: destination.Container, Pool: "rbd", Mode: rbdmirror.ModeJournal,
 		Timing: rbdmirror.TimingProfile{JournalPolling: true},
 	}))

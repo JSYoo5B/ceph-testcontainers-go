@@ -24,7 +24,7 @@ import (
 
 func TestOSDMemorySizeAdmission(t *testing.T) {
 	for _, size := range []int64{0, -1} {
-		cluster, err := Run(t.Context(), "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", WithOSDStorage(OSDStorage{}.WithInMemory(size)))
+		cluster, err := Run(t.Context(), testImage, WithOSDStorage(OSDStorage{}.WithInMemory(size)))
 		if err == nil || cluster != nil {
 			t.Fatalf("invalid RAM ceiling allocated a cluster: size=%d cluster=%v err=%v", size, cluster, err)
 		}

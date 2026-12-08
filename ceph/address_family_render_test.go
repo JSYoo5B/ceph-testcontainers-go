@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+
 // temporaryRoot matches the test directory that runEmbeddedScript redirects
 // container paths into.
 var temporaryRoot = regexp.MustCompile(`/\S*?/\d{3}/`)
@@ -47,7 +49,7 @@ func TestAddressFamilyBootstrapRenderingGolden(t *testing.T) {
 							// rather than treating cancellation as proof of configuration refusal.
 							ctx, cancel := context.WithCancel(t.Context())
 							cancel()
-							refused, err := Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all", WithNetworkConfig(NetworkConfig{}.WithAddressFamily(family).WithSeparateClusterNetwork().WithMessengerMode(mode)))
+							refused, err := Run(ctx, testImage, WithNetworkConfig(NetworkConfig{}.WithAddressFamily(family).WithSeparateClusterNetwork().WithMessengerMode(mode)))
 							if refused != nil || !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "cannot be combined with NetworkConfig.WithSeparateClusterNetwork") {
 								t.Fatalf("unsupported address-family/layout admission: container=%v error=%v", refused != nil, err)
 							}
