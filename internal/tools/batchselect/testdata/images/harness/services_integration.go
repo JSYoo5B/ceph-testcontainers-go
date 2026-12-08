@@ -2,8 +2,9 @@ package harness
 
 import "example.com/images/lib"
 
-// Only the fallback function, rather than the image reference itself, is
-// replaceable by roles. The constant comes from a dependency's export data.
-func IntegrationImage() string { return lib.Published }
+// The private constant is replaceable only along the fallback path.
+const defaultImage = lib.Published
 
-func ExplicitImage() string { return lib.Published }
+func IntegrationImage() string { return defaultImage }
+
+func ExplicitImage() string { return defaultImage }

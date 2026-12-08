@@ -177,6 +177,13 @@ func testImages(opts options, tags string, tests []string) (imagesResult, error)
 			forward[from] = append(forward[from], to)
 		}
 	}
+	// Crossing this function makes its image dependencies a replaceable
+	// fallback. A constant can also be reached along an explicit path.
+	fallbackBoundary := make([]bool, len(g.nodes))
+	for i, declaration := range g.nodes {
+		fallbackBoundary[i] = declaration.display == "func IntegrationImage" &&
+			strings.HasSuffix("/"+declaration.file, "/harness/services_integration.go")
+	}
 	uses := map[string]*imageUse{}
 	for _, name := range tests {
 		root := -1
@@ -188,6 +195,23 @@ func testImages(opts options, tags string, tests []string) (imagesResult, error)
 		}
 		if root < 0 {
 			return out, fmt.Errorf("test %s is not declared in %s under tags %s", name, opts.pattern, tags)
+		}
+		// Find dependencies reachable without entering the fallback. A
+		// constant reached by both paths still requires an explicit pull.
+		explicit := map[int]bool{root: true}
+		pending := []int{root}
+		for len(pending) > 0 {
+			n := pending[0]
+			pending = pending[1:]
+			if fallbackBoundary[n] {
+				continue
+			}
+			for _, to := range forward[n] {
+				if !explicit[to] {
+					explicit[to] = true
+					pending = append(pending, to)
+				}
+			}
 		}
 		seen := map[int]bool{root: true}
 		queue := []int{root}
@@ -208,8 +232,7 @@ func testImages(opts options, tags string, tests []string) (imagesResult, error)
 				key := kind + "\x00" + reference
 				use := uses[key]
 				declaration := g.nodes[n]
-				fallback := kind == "image" && declaration.display == "func IntegrationImage" &&
-					strings.HasSuffix("/"+declaration.file, "/harness/services_integration.go")
+				fallback := kind == "image" && (fallbackBoundary[n] || !explicit[n])
 				if use == nil {
 					position := g.fset.Position(v.pos)
 					use = &imageUse{Kind: kind, Reference: reference, Declaration: declaration.display,
