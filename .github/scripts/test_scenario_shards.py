@@ -18,6 +18,7 @@ from unittest import mock
 
 import ci_command
 import periodic_gate
+import periodic_selection
 import report_test_failures as failure_reporter
 import required_ci as command_gate
 import run_image_matrix as runner
@@ -221,7 +222,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
     BLOCK_IO = "block-io.yml"
     # The native ARM64 qualification of the source-owned arm64 cohort.
     ARM64 = "arm64.yml"
-    PERIODIC_SCHEDULE = "41 4 * * *"
+    PERIODIC_SCHEDULE = periodic_selection.SCHEDULE_CRON
     CAMPAIGN_SCHEDULE = "23 4 * * *"
 
     @staticmethod

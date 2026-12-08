@@ -1,19 +1,20 @@
 name: Periodic
 
-# One daily allocation: random supported-release batches on
-# five days; historical/new patch discovery on Tuesday and Friday (UTC).
-# Full matrices and repeated representative campaigns require manual dispatch.
-# Every sample publishes one frozen source/image/test plan before execution.
+# Four bounded samples a day, each drawn the same way: release-matrix
+# profiles on supported and historical cells from the pruned or the upstream
+# image. Full matrices and repeated representative campaigns require manual
+# dispatch. Every sample publishes one frozen source/image/test plan before
+# execution.
 on:
   schedule:
-    - cron: '41 4 * * *'
+    - cron: '41 */6 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: rotate/discovery flaky samples; targeted reproduces selected tests; full/representative/storage are explicit investigations
+        description: sample draws like the schedule; targeted reproduces selected tests; full/representative/storage are explicit investigations
         type: choice
-        options: [rotate, discovery, targeted, full, representative, storage]
-        default: rotate
+        options: [sample, targeted, full, representative, storage]
+        default: sample
       storage_policy:
         description: Storage qualification only; auto skips when safe, always is the control, pressure exercises reclamation; pressure-supplemental exhausts standard cleanup first
         type: choice
@@ -40,6 +41,11 @@ on:
         description: Exact catalogued patch for targeted runs; historical patches are not support declarations
         type: string
         default: ''
+      source:
+        description: Image source of a targeted run; pruned is the role or aggregate image of ceph-testcontainers-images, upstream the official Ceph image
+        type: choice
+        options: [pruned, upstream]
+        default: pruned
       profiles:
         description: Comma-separated exact profile IDs (targeted only)
         type: string
@@ -91,7 +97,7 @@ jobs:
   sample-plan:
     name: Sample plan
     needs: yield
-    if: needs.yield.outputs.clear == 'true' && (github.event_name == 'schedule' || inputs.mode == 'rotate' || inputs.mode == 'discovery' || inputs.mode == 'targeted')
+    if: needs.yield.outputs.clear == 'true' && (github.event_name == 'schedule' || inputs.mode == 'sample' || inputs.mode == 'targeted')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -111,18 +117,34 @@ jobs:
         with:
           path: ~/go/pkg/mod
           key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      # The execution counters order the draw only. A branch without them is
+      # the normal first draw; a failed read is recorded in the plan, which
+      # then draws without the balancing share instead of failing.
+      - name: Read the execution counters
+        id: counters
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p artifacts
+          status=read
+          if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/periodic/counters.json?ref=scenario-history" > artifacts/periodic-counters.json 2> artifacts/periodic-counters.err; then
+            if grep -q 'HTTP 404' artifacts/periodic-counters.err; then status=absent; else status=unavailable; fi
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Freeze source, images and selected contracts
         id: plan
         env:
-          SAMPLE_MODE: ${{ github.event_name == 'schedule' && 'auto' || inputs.mode }}
+          SAMPLE_MODE: ${{ github.event_name == 'schedule' && 'sample' || inputs.mode }}
           SAMPLE_RELEASE: ${{ inputs.patch || inputs.release }}
+          SAMPLE_SOURCE: ${{ inputs.source || 'pruned' }}
           SAMPLE_PROFILES: ${{ inputs.profiles }}
           SAMPLE_TESTS: ${{ inputs.tests }}
           SAMPLE_NETWORK: ${{ inputs.network }}
+          COUNTERS_STATUS: ${{ steps.counters.outputs.status }}
         run: |
           sha=$(git rev-parse HEAD)
           python3 .github/scripts/tag_scenarios.py modules --directory artifacts/plan-modules
-          python3 .github/scripts/periodic_selection.py --mode "$SAMPLE_MODE" --source "$sha" --release "$SAMPLE_RELEASE" --profiles "$SAMPLE_PROFILES" --tests "$SAMPLE_TESTS" --network "$SAMPLE_NETWORK" --output artifacts/periodic-plan.json
+          python3 .github/scripts/periodic_selection.py --mode "$SAMPLE_MODE" --source "$sha" --release "$SAMPLE_RELEASE" --image-source "$SAMPLE_SOURCE" --profiles "$SAMPLE_PROFILES" --tests "$SAMPLE_TESTS" --network "$SAMPLE_NETWORK" --counters artifacts/periodic-counters.json --counters-status "$COUNTERS_STATUS" --output artifacts/periodic-plan.json
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Publish the plan before native work
         if: always()

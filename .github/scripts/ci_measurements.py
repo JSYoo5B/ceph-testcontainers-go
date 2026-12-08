@@ -1409,6 +1409,7 @@ def periodic_samples(directory):
                             for entry in row["entries"]) for name in ("compile", "test_images", "native")}
         samples.append({"execution": row["execution"], "source_sha": row["source_sha"],
                         "source_provenance": row.get("source_provenance"), "release": row["release"],
+                        "image_source": row["images"]["source"],
                         "cell": row["cell"], "classification": row.get("classification"),
                         "complete": row["complete"], "advances": row["advances"],
                         "executor_seconds": row.get("elapsed_seconds"),

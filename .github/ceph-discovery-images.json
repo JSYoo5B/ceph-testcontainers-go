@@ -1,100 +1,218 @@
 {
-  "schema": 1,
+  "schema": 2,
   "scope": "patch_discovery_not_support",
   "releases": {
     "19.2.0": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.0"
+        }
+      }
     },
     "19.2.1": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.1-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.1-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.1"
+        }
+      }
     },
     "19.2.2": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.2"
+        }
+      }
     },
     "19.2.3": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.3-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.3-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.3"
+        }
+      }
     },
     "19.2.4": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.4"
+        }
+      }
     },
     "19.2.5": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.5"
+        }
+      }
     },
     "19.2.6": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.6-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.6-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.6"
+        }
+      }
     },
     "19.2.7": {
       "codename": "squid",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.7"
+        }
+      }
     },
     "20.2.0": {
       "codename": "tentacle",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.0-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.0-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.0"
+        }
+      }
     },
     "20.2.1": {
       "codename": "tentacle",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.1"
+        }
+      }
     },
     "20.2.2": {
       "codename": "tentacle",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.2"
+        }
+      }
     },
     "20.2.3": {
       "codename": "tentacle",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.3-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.3-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.3"
+        }
+      }
     },
     "20.2.4": {
       "codename": "tentacle",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all",
-      "cpu_baseline": {}
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.4"
+        }
+      }
     },
     "21.2.0": {
       "codename": "umbrella",
-      "eligibility": "available",
-      "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-all",
       "cpu_baseline": {
         "amd64": "x86-64-v3"
+      },
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v21.2.0"
+        }
       }
     },
     "20.2.5": {
       "codename": "tentacle",
-      "eligibility": "available",
-      "variant": "upstream_aggregate",
-      "reference": "quay.io/ceph/ceph:v20.2.5",
       "cpu_baseline": {},
-      "publication": "The official-20.2.5-all role aggregate is not published; this is the upstream aggregate.",
+      "sources": {
+        "pruned": {
+          "eligibility": "artifact_unavailable",
+          "publication": "The official-20.2.5-all role aggregate is not published."
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.5"
+        }
+      },
       "release_notes": "https://docs.ceph.com/en/latest/releases/tentacle/#v20-2-5-tentacle"
     }
   }

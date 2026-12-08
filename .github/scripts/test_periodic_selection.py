@@ -3,6 +3,7 @@ import copy
 import datetime as dt
 import json
 import os
+import random
 from pathlib import Path
 import sys
 import tempfile
@@ -18,11 +19,11 @@ NOW = dt.datetime(2026, 11, 4, tzinfo=dt.timezone.utc)
 SHA = 'a' * 40
 
 
-def history(cell, mode='rotate', date='2026-11-01T00:00:00+00:00', advances=True,
-            complete=False, reason='random_sample'):
+def history(cell, mode='sample', date='2026-11-01T00:00:00+00:00', advances=True,
+            complete=False, reason='random_sample', source='pruned'):
     row = {'schema': sample.SCHEMA, 'source_sha': SHA, 'execution': '1-1',
            'mode': mode, 'cell': cell, 'release': '20.2.4', 'selected_at': date, 'advances': advances,
-           'complete': complete, 'reason': reason, 'entries': []}
+           'complete': complete, 'reason': reason, 'entries': [], 'images': {'source': source}}
     row['receipt_sha256'] = sample.digest(row)
     return row
 
@@ -32,11 +33,27 @@ class SelectionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.catalog = tags.load_catalog()
 
-    def bundle(self, mode='rotate', **kwargs):
-        return sample.sample_plan(self.catalog, SHA, mode, NOW, seed='control', **kwargs)
+    def bundle(self, mode='sample', seed='control', **kwargs):
+        return sample.sample_plan(self.catalog, SHA, mode, NOW, seed=seed, **kwargs)
 
-    def plan(self, mode='rotate', **kwargs):
+    def plan(self, mode='targeted', **kwargs):
+        if mode == 'targeted' and 'release' not in kwargs:
+            return self.roles_plan()
         return self.bundle(mode, **kwargs)['runs'][0]
+
+    def drawn_cell(self, accept):
+        for number in range(200):
+            for plan in self.bundle(seed='cell-' + str(number))['runs']:
+                if accept(plan):
+                    return plan
+        raise AssertionError('no seeded draw produced the wanted cell')
+
+    def roles_plan(self):
+        return self.drawn_cell(lambda plan: plan['images']['layout'] == 'roles')
+
+    def historical_plan(self, source):
+        return self.drawn_cell(lambda plan: plan['release'] not in sample.images.RELEASES
+                               and plan['source'] == source and plan['images']['eligibility'] == 'available')
 
     def test_published_role_plans_supply_exactly_the_declared_roles(self):
         order = list(executor.images.DECLARABLE_ROLE_ENV)
@@ -54,7 +71,8 @@ class SelectionTests(unittest.TestCase):
 
         # A plan whose entries need no optional role references none: its
         # tag is neither pulled nor able to fail the sample.
-        plan = self.plan()
+        plan = self.drawn_cell(lambda plan: plan['images']['layout'] == 'roles'
+                               and not any(sample.optional_roles(e) for e in plan['entries']))
         self.assertEqual(list(plan['images']['references']), declared(plan))
         self.assertNotIn('mgr-modules', plan['images']['references'])
         self.assertEqual(plan['images']['references'],
@@ -82,58 +100,113 @@ class SelectionTests(unittest.TestCase):
         # no optional role, so a test that needs one fails instead of falling
         # back to the aggregate.
         tag = executor.images.role_tag('official', '19.2.2', 'all')
-        aggregate = {'images': {'reference': tag}}
+        aggregate = {'images': {'layout': 'aggregate', 'reference': tag}}
         environment = executor.role_environment(aggregate, {'all': {'reference': tag, 'image_id': 'sha256:' + 'f' * 64}})
         self.assertEqual(environment['SCENARIO_IMAGE_ROLES'], 'essential,client,cephfs,rbd-aux,rgw')
         self.assertEqual({environment[name] for name in executor.images.ROLE_ENV.values()}, {tag})
         self.assertNotIn('CEPH_TEST_MGR_MODULES_IMAGE', environment)
 
-    def test_draw_is_small_distinct_and_reproducible(self):
-        for mode in ('rotate','discovery'):
-            first = self.bundle(mode)
-            self.assertEqual(first, self.bundle(mode))
-            self.assertIn(len(first['runs']), (2,3))
-            self.assertEqual(len({r['release'] for r in first['runs']}),len(first['runs']))
-            self.assertTrue(all(2 <= len(r['entries']) <= 4 for r in first['runs']))
-            sample.validate_bundle(first,self.catalog)
-            other = sample.sample_plan(self.catalog,SHA,mode,NOW,seed='another draw')
-            self.assertNotEqual(first['plan_sha256'],other['plan_sha256'])
+    def test_draw_is_distinct_reproducible_and_starts_on_a_supported_release(self):
+        first = self.bundle()
+        self.assertEqual(first, self.bundle())
+        self.assertEqual(len(first['runs']), sample.CELLS)
+        self.assertEqual(len({sample.cell_name(r) for r in first['runs']}), len(first['runs']))
+        self.assertIn(first['runs'][0]['release'], sample.images.RELEASES)
+        sample.validate_bundle(first, self.catalog)
+        other = self.bundle(seed='another draw')
+        self.assertNotEqual(first['plan_sha256'], other['plan_sha256'])
+        # The frozen selection explains the draw: its seed, the counter
+        # snapshot of every candidate and which share each entry came from.
+        selection = first['selection']
+        self.assertEqual(set(selection['snapshot']), set(sample.candidates(self.catalog)))
+        drawn = {d['key'] for d in selection['drawn']}
+        self.assertEqual(len(drawn), selection['size'])
+        planned = {sample.selection_key(e) for plan in first['runs'] for e in plan['entries']
+                   if e['id'] not in plan.get('directed', [])}
+        self.assertEqual(planned, drawn - {d['key'] for d in selection['drawn']
+                                           if sample.candidates(self.catalog)[d['key']]['id']
+                                           in {i['id'] for plan in first['runs'] for i in plan.get('ineligible', [])}})
 
-    def test_schedule_has_five_rotation_and_two_discovery_days(self):
-        # Only the weekday routing is under test; no native work is claimed.
-        with mock.patch.object(sample.tags,'discover',wraps=tags.discover):
-            modes = [sample.sample_plan(self.catalog,SHA,'auto',NOW+dt.timedelta(days=d),seed='control')['mode'] for d in range(7)]
-        self.assertEqual((modes.count('rotate'),modes.count('discovery')),(5,2))
+    def test_every_firing_draws_the_same_way_whatever_the_date(self):
+        # No weekday picks a mode or a pool: a draw differs only by its seed.
+        days = [sample.sample_plan(self.catalog, SHA, 'sample', NOW + dt.timedelta(days=d), seed='control')
+                for d in range(7)]
+        def strip(value):
+            if isinstance(value, dict):
+                return {k: strip(v) for k, v in value.items() if k not in ('selected_at', 'plan_sha256')}
+            return [strip(v) for v in value] if isinstance(value, list) else value
+        self.assertTrue(all(strip(day) == strip(days[0]) for day in days))
+        self.assertEqual({day['mode'] for day in days}, {'sample'})
+        hours, rest = sample.SCHEDULE_CRON.split()[1], sample.SCHEDULE_CRON.split()[2:]
+        self.assertEqual((hours, rest), ('*/' + str(24 // sample.FIRINGS_PER_DAY), ['*', '*', '*']))
+        with self.assertRaisesRegex(ValueError, 'unknown sample mode'):
+            sample.sample_plan(self.catalog, SHA, 'rotate', NOW, seed='control')
+
+    def test_candidates_are_every_release_matrix_profile_in_each_network(self):
+        # The release matrix runs every required runtime profile in each
+        # declared network mode; the sample draws from exactly those, plus
+        # the declared once-per-draw optional batches.
+        expected = {p['id'] + '@' + (network or 'default')
+                    for p in tags.discover(self.catalog)['include'] if p['category'] in tags.RUNTIME_CATEGORIES
+                    for network in p.get('networks') or ['']}
+        optional = {p['id'] + '@default' for p in tags.discover_optional(self.catalog)['include']
+                    if p['batch'] in sample.ONCE_PER_DRAW}
+        self.assertEqual(len(optional), len(sample.ONCE_PER_DRAW))
+        items = sample.candidates(self.catalog)
+        self.assertEqual(set(items), expected | optional)
+        self.assertTrue(all(e['core'] is False for e in items.values()))
+        for item in items.values():
+            full = tags.selected_tests(self.catalog, item['profile']['package'], item['profile']['tags'])
+            networks = item['profile'].get('networks') or ['']
+            if item['network'] in ('', networks[0]):
+                self.assertEqual(item['tests'], sorted(full))
+
+    def test_release_independent_entries_run_on_one_cell(self):
+        for number in range(40):
+            bundle = self.bundle(seed='once-' + str(number))
+            for index, plan in enumerate(bundle['runs']):
+                once = [e for e in plan['entries'] if sample.once_per_draw(e)]
+                if index:
+                    self.assertEqual(once, [])
+        environment = [k for k, e in sample.candidates(self.catalog).items() if not e['profile']['requires_ceph']]
+        self.assertTrue(environment)
 
     def test_bundle_rejects_mixed_sources_duplicate_versions_and_budgets(self):
         original = self.bundle()
-        for kind in ('source','duplicate','budget'):
+        for kind in ('source','duplicate','budget','cells'):
             bad = copy.deepcopy(original)
             if kind == 'source':
                 bad['source_sha'] = 'b'*40
             elif kind == 'duplicate':
                 bad['runs'][1] = bad['runs'][0]
+            elif kind == 'cells':
+                bad['runs'] = bad['runs'] + [bad['runs'][0]] * sample.MAX_CELLS
             else:
                 bad['budget_seconds'] += 1
             bad['plan_sha256'] = sample.digest({k:v for k,v in bad.items() if k != 'plan_sha256'})
             with self.subTest(kind=kind),self.assertRaises(ValueError):
                 sample.validate_bundle(bad,self.catalog)
 
-    def test_discovery_does_not_expand_ordinary_supported_releases(self):
+    def test_historical_cells_do_not_expand_ordinary_supported_releases(self):
         supported = tuple(sample.images.RELEASES)
         inventory = sample.patch_inventory()
         self.assertEqual(len(inventory), 15)
         self.assertNotIn('19.2.2', supported)
         self.assertNotIn('20.2.5', supported)
-        self.assertEqual(inventory['20.2.5']['variant'], 'upstream_aggregate')
-        plan = self.plan('discovery')
-        self.assertIn('reference', plan['images'])
+        self.assertEqual(inventory['20.2.5']['sources']['pruned']['eligibility'], 'artifact_unavailable')
+        self.assertEqual(inventory['20.2.5']['sources']['upstream']['reference'], 'quay.io/ceph/ceph:v20.2.5')
+        plan = self.historical_plan('pruned')
+        self.assertEqual(plan['images']['layout'], 'aggregate')
         self.assertEqual(tuple(sample.images.RELEASES), supported)
         self.assertEqual(plan['scope'], 'flaky_discovery_sample_not_support')
+        supported_cells, historical = sample.cell_pools()
+        self.assertEqual({release for release, _ in supported_cells}, set(supported))
+        self.assertNotIn(('20.2.5', 'pruned'), historical)
+        self.assertIn(('20.2.5', 'upstream'), historical)
 
     def test_targeted_same_sha_keeps_requested_patch_and_tests(self):
-        first = self.plan()
-        e = next(e for e in first['entries'] if e['profile']['checker'] == 'none')
+        first = self.roles_plan()
+        e = next(e for e in first['entries'] if e['profile']['checker'] == 'none' and e['profile']['requires_ceph'])
         plan = self.plan('targeted', release='19.2.2', profiles=e['profile']['id'], tests=e['tests'][0])
         self.assertEqual((plan['release'], plan['source_sha'], len(plan['entries'])), ('19.2.2', SHA, 1))
         self.assertEqual(plan['entries'][0]['tests'], [e['tests'][0]])
@@ -157,7 +230,7 @@ class SelectionTests(unittest.TestCase):
                 mock.patch.object(executor, 'read_command', return_value=info), \
                 mock.patch.object(executor, 'cpu_eligible', return_value=True), \
                 mock.patch.object(executor, 'role_environment') as environment, \
-                self.assertRaisesRegex(RuntimeError, 'artifact_unavailable: the historical aggregate supplies no mgr-modules role'):
+                self.assertRaisesRegex(RuntimeError, 'artifact_unavailable: the aggregate supplies no mgr-modules role'):
             executor.prepare_images(plan, Path(directory) / 'images')
         environment.assert_not_called()
         # The same profile on a published release keeps its role images, and
@@ -165,13 +238,14 @@ class SelectionTests(unittest.TestCase):
         published = self.plan('targeted', release='20.2.4', profiles=mgr['id'], tests='TestManagerMetrics')
         self.assertEqual(published['images']['eligibility'], 'available')
         self.assertIn('mgr-modules', published['images']['references'])
-        other = next(e for e in self.plan()['entries'] if e['profile']['checker'] == 'none' and 'mgr-modules' not in e['profile']['image_roles'])
+        other = next(e for e in self.roles_plan()['entries'] if e['profile']['checker'] == 'none'
+                     and e['profile']['requires_ceph'] and 'mgr-modules' not in e['profile']['image_roles'])
         historical = self.plan('targeted', release='19.2.2', profiles=other['profile']['id'], tests=other['tests'][0])
         self.assertEqual(historical['images']['eligibility'], 'available')
         self.assertNotIn('unavailable_roles', historical['images'])
 
     def test_plan_rejects_changed_source_images_selection_and_native_budget(self):
-        original = self.plan()
+        original = self.roles_plan()
         sample.validate_plan(original, self.catalog)
         for change in ('digest', 'selection', 'native_budget', 'images', 'total_budget'):
             bad = copy.deepcopy(original)
@@ -194,9 +268,11 @@ class SelectionTests(unittest.TestCase):
     def test_a_plan_names_images_by_tag_and_needs_no_registry_digest(self):
         # Every mode: the plan holds tags only, validates as it is, and
         # nothing in it waits for a digest that a registry would supply.
-        for mode in ('rotate', 'discovery'):
-            for plan in self.bundle(mode)['runs']:
-                with self.subTest(mode=mode, release=plan['release']):
+        for number in range(20):
+            for plan in self.bundle(seed='tags-' + str(number))['runs']:
+                if plan['images']['eligibility'] != 'available':
+                    continue
+                with self.subTest(cell=sample.cell_name(plan)):
                     self.assertNotIn('test_images', plan)
                     self.assertNotIn('test_images_error', plan)
                     references = ([plan['images']['reference']] if 'reference' in plan['images']
@@ -212,7 +288,8 @@ class SelectionTests(unittest.TestCase):
         # An engine that holds an image with no RepoDigests (a tag pulled
         # from a mirror, a local build) prepares it like any other: the
         # tests get the tags, the summary records what the engine reported.
-        cases = {'published roles': self.plan(), 'historical aggregate': self.plan('discovery')}
+        cases = {'published roles': self.roles_plan(), 'historical aggregate': self.historical_plan('pruned'),
+                 'upstream aggregate': self.drawn_cell(lambda plan: plan['source'] == 'upstream')}
         self.assertIn('references', cases['published roles']['images'])
         self.assertIn('reference', cases['historical aggregate']['images'])
         for name, plan in cases.items():
@@ -262,11 +339,15 @@ class SelectionTests(unittest.TestCase):
         inventory = sample.patch_inventory()
         for release, row in inventory.items():
             with self.subTest(release=release):
-                self.assertEqual(set(row) - {'variant', 'publication', 'release_notes'},
-                                 {'codename', 'eligibility', 'reference', 'cpu_baseline'})
-                expected = ('quay.io/ceph/ceph:v' + release if row.get('variant') == 'upstream_aggregate'
-                            else sample.images.role_tag('official', release, 'all'))
-                self.assertEqual(row['reference'], expected)
+                self.assertEqual(set(row) - {'release_notes'}, {'codename', 'cpu_baseline', 'sources'})
+                self.assertEqual(set(row['sources']), set(sample.SOURCES))
+                for source, chosen in row['sources'].items():
+                    if chosen['eligibility'] == 'available':
+                        expected = ('quay.io/ceph/ceph:v' + release if source == 'upstream'
+                                    else sample.images.role_tag('official', release, 'all'))
+                        self.assertEqual(chosen['reference'], expected)
+                    else:
+                        self.assertNotIn('reference', chosen)
         document = json.loads((sample.ROOT / '.github/ceph-discovery-images.json').read_text())
 
         def load(change):
@@ -280,26 +361,32 @@ class SelectionTests(unittest.TestCase):
 
         self.assertEqual(load(lambda rows: None), inventory)
         digest = 'sha256:' + 'a' * 64
+        pruned = lambda rows, release='19.2.2': rows[release]['sources']['pruned']
+        upstream = lambda rows, release='19.2.2': rows[release]['sources']['upstream']
         for name, change in {
-                'digest reference': lambda rows: rows['19.2.2'].update(reference=sample.images.REGISTRY + '@' + digest),
-                'tag with digest': lambda rows: rows['19.2.2'].update(reference=rows['19.2.2']['reference'] + '@' + digest),
-                'upstream digest': lambda rows: rows['20.2.5'].update(reference='quay.io/ceph/ceph@' + digest),
-                'tag of another patch': lambda rows: rows['19.2.2'].update(reference=rows['19.2.3']['reference']),
-                'role of the same patch': lambda rows: rows['19.2.2'].update(
+                'digest reference': lambda rows: pruned(rows).update(reference=sample.images.REGISTRY + '@' + digest),
+                'tag with digest': lambda rows: pruned(rows).update(reference=pruned(rows)['reference'] + '@' + digest),
+                'upstream digest': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph@' + digest),
+                'upstream of another patch': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph:v19.2.3'),
+                'sources swapped': lambda rows: rows['19.2.2'].update(sources={'pruned': upstream(rows), 'upstream': pruned(rows)}),
+                'tag of another patch': lambda rows: pruned(rows).update(reference=pruned(rows, '19.2.3')['reference']),
+                'role of the same patch': lambda rows: pruned(rows).update(
                     reference=sample.images.role_tag('official', '19.2.2', 'essential')),
-                'absent reference': lambda rows: rows['19.2.2'].pop('reference'),
-                'null reference': lambda rows: rows['19.2.2'].update(reference=None),
-                'absent eligibility': lambda rows: rows['19.2.2'].pop('eligibility'),
+                'absent reference': lambda rows: pruned(rows).pop('reference'),
+                'null reference': lambda rows: pruned(rows).update(reference=None),
+                'absent eligibility': lambda rows: pruned(rows).pop('eligibility'),
+                'unavailable with a reference': lambda rows: pruned(rows).update(eligibility='artifact_unavailable'),
+                'one source only': lambda rows: rows['19.2.2']['sources'].pop('upstream'),
+                'unknown source': lambda rows: rows['19.2.2']['sources'].update(mirror=pruned(rows)),
         }.items():
             with self.subTest(name=name), self.assertRaises(ValueError):
                 load(change)
-        # A patch without an artifact needs no reference at all.
-        unavailable = load(lambda rows: rows.update({'19.2.2': {'codename': 'squid', 'eligibility': 'artifact_unavailable',
-                                                                'cpu_baseline': {}}}))
-        self.assertEqual(unavailable['19.2.2']['eligibility'], 'artifact_unavailable')
+        # A source without an artifact needs no reference at all.
+        unavailable = load(lambda rows: rows['19.2.2']['sources'].update(pruned={'eligibility': 'artifact_unavailable'}))
+        self.assertEqual(unavailable['19.2.2']['sources']['pruned']['eligibility'], 'artifact_unavailable')
 
     def test_sample_selection_is_refused_before_native_on_unknown_tests_or_expanded_budget(self):
-        item = self.plan()['entries'][0]
+        item = next(e for e in self.roles_plan()['entries'] if e['profile']['requires_ceph'])
         profile = item['profile']
         for selection, timeout in [('TestAbsent', 1), (item['tests'][0], 1000000)]:
             with mock.patch.object(tags.subprocess, 'Popen') as popen, self.assertRaises(ValueError):
@@ -375,7 +462,9 @@ class ExecutionControls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = tags.load_catalog()
-        cls.plan = sample.sample_plan(cls.catalog, SHA, 'rotate', NOW, seed='control')['runs'][0]
+        cls.plan = next(plan for number in range(200)
+                        for plan in sample.sample_plan(cls.catalog, SHA, 'sample', NOW, seed='cell-' + str(number))['runs']
+                        if plan['images']['layout'] == 'roles')
 
     def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False):
         """Fake commands test admission/checkpoints only; they run no Ceph."""
@@ -500,6 +589,289 @@ class ExecutionControls(unittest.TestCase):
             result = executor.command([sys.executable, '-c', 'import time; time.sleep(30)'], Path(directory)/'log', 0.02)
         self.assertTrue(result['timed_out'])
         self.assertFalse(result['passed'])
+
+
+def started(entry, seconds=None, native_started=True):
+    record = {'id': entry['id'], 'native_started': native_started, 'phases': {}}
+    if seconds is not None:
+        record['phases']['native'] = {'elapsed_seconds': seconds}
+    return record
+
+
+class HybridDrawTests(unittest.TestCase):
+    """The draw's arithmetic on plain counters; no Ceph or Docker."""
+
+    def test_split_keeps_three_random_to_two_balancing(self):
+        self.assertEqual([sample.split(n) for n in range(1, 11)],
+                         [(1, 0), (1, 1), (2, 1), (2, 2), (3, 2), (4, 2), (4, 3), (5, 3), (5, 4), (6, 4)])
+
+    def test_example_draw_of_five(self):
+        counters = {'k' + str(n): 10 for n in range(20)}
+        counters.update(low1=0, low2=1)
+        drawn = sample.hybrid_draw(random.Random('five'), counters, 5)
+        shares = [d['component'] for d in drawn]
+        self.assertEqual((shares.count('random'), shares.count('balancing')), (3, 2))
+        self.assertEqual(len({d['key'] for d in drawn}), 5)
+        balancing = {d['key'] for d in drawn if d['component'] == 'balancing'}
+        randoms = {d['key'] for d in drawn if d['component'] == 'random'}
+        # The balancing share takes the lowest counters the random share left.
+        lowest = sorted((k for k in counters if k not in randoms), key=counters.get)[:2]
+        self.assertEqual({counters[k] for k in balancing}, {counters[k] for k in lowest})
+
+    def test_random_share_ignores_counters_and_ties_break_at_random(self):
+        counters = {'high': 1000, **{'k' + str(n): 0 for n in range(9)}}
+        random_keys, balancing_firsts = set(), set()
+        for seed in range(400):
+            drawn = sample.hybrid_draw(random.Random(seed), counters, 2)
+            random_keys |= {d['key'] for d in drawn if d['component'] == 'random'}
+            balancing_firsts |= {d['key'] for d in drawn if d['component'] == 'balancing'}
+        # Every candidate stays reachable by the random share, the most
+        # executed one too, and no fixed name order decides a tie.
+        self.assertEqual(random_keys, set(counters))
+        self.assertNotIn('high', balancing_firsts)
+        self.assertGreater(len(balancing_firsts), 3)
+
+    def test_order_is_shuffled_so_balancing_is_not_always_last(self):
+        counters = {'k' + str(n): n for n in range(30)}
+        positions = set()
+        for seed in range(50):
+            drawn = sample.hybrid_draw(random.Random(seed), counters, 5)
+            positions |= {i for i, d in enumerate(drawn) if d['component'] == 'balancing'}
+        self.assertIn(0, positions)
+
+    def test_small_pools_draw_each_candidate_at_most_once(self):
+        for size in (1, 2, 5, 9):
+            drawn = sample.hybrid_draw(random.Random(size), {'a': 3, 'b': 0}, size)
+            self.assertEqual(len(drawn), min(size, 2))
+            self.assertEqual(len({d['key'] for d in drawn}), len(drawn))
+
+    def test_draw_is_reproducible_from_its_seed(self):
+        counters = {'k' + str(n): n % 4 for n in range(40)}
+        self.assertEqual(sample.hybrid_draw(random.Random('s'), counters, 7),
+                         sample.hybrid_draw(random.Random('s'), counters, 7))
+
+    def test_new_candidates_start_at_the_active_minimum(self):
+        rows = {'old': {'attempts': 7}, 'older': {'attempts': 4}, 'gone': {'attempts': 1}}
+        counters, baseline, initialized = sample.initialize(['old', 'older', 'new1', 'new2'], rows)
+        # gone is not a current candidate, so its count is not the minimum.
+        self.assertEqual(baseline, 4)
+        self.assertEqual(counters, {'old': 7, 'older': 4, 'new1': 4, 'new2': 4})
+        self.assertEqual(initialized, ['new1', 'new2'])
+        self.assertEqual(sample.initialize(['a', 'b'], {}), ({'a': 0, 'b': 0}, 0, ['a', 'b']))
+        # A low counter takes balancing slots, while the random share can
+        # still choose the others.
+        counters = {'new': 0, **{'k' + str(n): 9 for n in range(10)}}
+        seen = set()
+        for seed in range(100):
+            drawn = sample.hybrid_draw(random.Random(seed), counters, 2)
+            self.assertIn('new', {d['key'] for d in drawn})
+            seen |= {d['key'] for d in drawn}
+        self.assertEqual(seen, set(counters))
+
+    def test_size_follows_the_budget_and_observed_costs(self):
+        bound = {'native_seconds': 1200}
+        items = {'k' + str(n): bound for n in range(100)}
+        cheap = sample.expected_seconds(items, {k: {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 200}
+                                               for k in items})
+        dear = sample.expected_seconds(items, {k: {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 1600}
+                                              for k in items})
+        sizes = {sample.draw_size(cheap, cells) for cells in (1, 2, 3)}
+        self.assertEqual(len(sizes), 3)
+        self.assertGreater(sample.draw_size(cheap, 3), sample.draw_size(dear, 3))
+        per_cell = sample.TARGET_NATIVE_SECONDS / 3 - sample.CELL_OVERHEAD_SECONDS
+        self.assertEqual(sample.draw_size(cheap, 3), int(per_cell // 100))
+        # An unobserved candidate costs the median observed mean, and nothing
+        # more than its native bound; with no observation at all, the
+        # measured fallback.
+        mixed = sample.expected_seconds({'seen': bound, 'other': bound, 'new': {'native_seconds': 60}},
+                                        {'seen': {'attempts': 1, 'timed_attempts': 1, 'native_seconds': 300},
+                                         'other': {'attempts': 3, 'timed_attempts': 3, 'native_seconds': 300}})
+        self.assertEqual(mixed, {'seen': 300, 'other': 100, 'new': 60})
+        self.assertEqual(sample.expected_seconds({'a': bound}, {}), {'a': sample.FALLBACK_NATIVE_SECONDS})
+        self.assertEqual(sample.draw_size({'a': 10, 'b': 10}, 1), 2)
+        self.assertEqual(sample.draw_size({'a': 100000}, 3), 1)
+
+
+class CounterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = tags.load_catalog()
+        cls.items = sample.candidates(cls.catalog)
+
+    def receipt(self, entries, records, mode='sample', execution='1-1', release='20.2.4', source='pruned', **plan):
+        row = history('cell', mode=mode, source=source)
+        row.update(execution=execution, release=release, entries=records,
+                   plan={'entries': entries, **plan})
+        row['receipt_sha256'] = sample.digest({k: v for k, v in row.items() if k != 'receipt_sha256'})
+        return row
+
+    def test_only_started_whole_profile_draws_count(self):
+        a, b, c = list(self.items.values())[:3]
+        receipts = [
+            self.receipt([a, b, c], [started(a, 30), started(b, None), started(c, native_started=False)]),
+            # A failed or timed-out native attempt still started.
+            self.receipt([a], [dict(started(a, 50), classification='native-test-failure')], execution='2-1'),
+            # A directed characterization, a targeted reproduction and a
+            # parent-only discovery cell of the earlier schema add nothing.
+            self.receipt([a], [started(a, 5)], execution='3-1', directed=[a['id']]),
+            self.receipt([a], [started(a, 5)], mode='targeted', execution='4-1'),
+            self.receipt([a], [started(a, 5)], mode='discovery', execution='5-1'),
+            'not a receipt', {'mode': 'sample', 'entries': [{'id': 'x', 'native_started': True}], 'plan': {}},
+        ]
+        counters = sample.validate_counters(sample.counter_projection(receipts))['counters']
+        key = sample.selection_key
+        self.assertEqual(counters, {
+            key(a): {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 80},
+            key(b): {'attempts': 1, 'timed_attempts': 0, 'native_seconds': 0}})
+
+    def test_collection_is_idempotent_and_keeps_concurrent_runs(self):
+        a, b = list(self.items.values())[:2]
+        first = self.receipt([a], [started(a, 10)], execution='10-1')
+        second = self.receipt([b], [started(b, 20)], execution='11-1', release='21.2.0', source='upstream')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, receipt in (('one', first), ('two', second)):
+                sample.write(root / name / 'periodic-run.json', receipt)
+            # Two history jobs: each starts from the branch it fetched. The
+            # second lost the push race, fetched the first's result and
+            # recomputes the counters from both runs' stored receipts.
+            scenario_history.collect(root / 'history', root / 'one')
+            scenario_history.collect(root / 'history', root / 'one')
+            scenario_history.collect(root / 'history', root / 'two')
+            scenario_history.collect(root / 'history', root / 'two')
+            saved = json.loads((root / 'history' / scenario_history.PERIODIC_COUNTERS).read_text())
+            names = sorted(p.name for p in (root / 'history/periodic').iterdir())
+        self.assertEqual(saved['counters'], {
+            sample.selection_key(a): {'attempts': 1, 'timed_attempts': 1, 'native_seconds': 10},
+            sample.selection_key(b): {'attempts': 1, 'timed_attempts': 1, 'native_seconds': 20}})
+        self.assertEqual(names, ['10-1-20.2.4-pruned.json', '11-1-21.2.0-upstream.json', 'counters.json'])
+
+    def test_counter_problems_never_fail_planning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stale = {'schema': sample.COUNTER_SCHEMA, 'counters': {
+                'deleted-profile@host': {'attempts': 99, 'timed_attempts': 1, 'native_seconds': 3},
+                next(iter(self.items)): {'attempts': 5, 'timed_attempts': 5, 'native_seconds': 500}}}
+            documents = {'stale': json.dumps(stale), 'garbage': '{"schema": 1', 'wrong': json.dumps({'schema': 'x'}),
+                         'negative': json.dumps({'schema': sample.COUNTER_SCHEMA,
+                                                 'counters': {'a': {'attempts': -1, 'timed_attempts': 0, 'native_seconds': 0}}})}
+            for name, text in documents.items():
+                (root / name).write_text(text)
+            outcomes = {}
+            for name in documents:
+                bundle = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='drift',
+                                            counters_path=root / name, counters_status='read')
+                sample.validate_bundle(bundle, self.catalog)
+                outcomes[name] = bundle['selection']
+            for status in ('absent', 'unavailable'):
+                bundle = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='drift', counters_status=status)
+                sample.validate_bundle(bundle, self.catalog)
+                outcomes[status] = bundle['selection']
+        self.assertEqual(outcomes['stale']['counters'], 'read')
+        # A deleted key is ignored and cannot be drawn; current candidates
+        # without a row start at the minimum of those that have one.
+        self.assertNotIn('deleted-profile@host', outcomes['stale']['snapshot'])
+        self.assertEqual(outcomes['stale']['baseline'], 5)
+        self.assertEqual(set(outcomes['stale']['snapshot'].values()), {5})
+        for name in ('garbage', 'wrong', 'negative'):
+            self.assertEqual(outcomes[name]['counters'], 'invalid')
+            self.assertFalse(outcomes[name]['balancing_applied'])
+        self.assertTrue(outcomes['absent']['balancing_applied'])
+        self.assertFalse(outcomes['unavailable']['balancing_applied'])
+        with self.assertRaises(ValueError):
+            sample.read_counters(None, 'guessed')
+
+
+class ImageSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = tags.load_catalog()
+        cls.bundles = [sample.sample_plan(cls.catalog, SHA, 'sample', NOW, seed='source-' + str(n)) for n in range(60)]
+
+    def test_both_sources_are_drawn_for_supported_and_historical_releases(self):
+        cells = {(p['release'], p['source']) for b in self.bundles for p in b['runs']}
+        supported = [(r, s) for r, s in cells if r in sample.images.RELEASES]
+        historical = [(r, s) for r, s in cells if r not in sample.images.RELEASES]
+        self.assertEqual({s for _, s in supported}, set(sample.SOURCES))
+        self.assertEqual({s for _, s in historical}, set(sample.SOURCES))
+        # Quay is a candidate for releases that also have GHCR images.
+        both = {r for r, s in cells if s == 'upstream'} & {r for r, s in cells if s == 'pruned'}
+        self.assertTrue(both - {'20.2.5'})
+        for plan in (p for b in self.bundles for p in b['runs'] if p['source'] == 'upstream'):
+            self.assertEqual(plan['images']['reference'], 'quay.io/ceph/ceph:v' + plan['release'])
+            self.assertEqual(plan['images']['layout'], 'aggregate')
+
+    def test_validation_rejects_a_changed_source_or_reference(self):
+        plan = next(p for b in self.bundles for p in b['runs']
+                    if p['source'] == 'upstream' and p['release'] in sample.images.RELEASES)
+        sample.validate_plan(plan, self.catalog)
+        for change in ('source', 'images source', 'reference', 'both sources'):
+            bad = copy.deepcopy(plan)
+            if change == 'source':
+                bad['source'] = 'pruned'
+            elif change == 'images source':
+                bad['images']['source'] = 'pruned'
+            elif change == 'reference':
+                bad['images']['reference'] = sample.images.role_tag('official', plan['release'], 'all')
+            else:
+                bad['source'] = bad['images']['source'] = 'pruned'
+            bad['plan_sha256'] = sample.digest({k: v for k, v in bad.items() if k != 'plan_sha256'})
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                sample.validate_plan(bad, self.catalog)
+
+    def test_targeted_replay_keeps_the_upstream_image_and_cells_stay_apart(self):
+        item = next(e for e in sample.candidates(self.catalog).values()
+                    if e['profile']['requires_ceph'] and not sample.optional_roles(e))
+        runs = []
+        for source in sample.SOURCES:
+            bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.4',
+                                        profiles=item['profile']['id'], source=source)
+            sample.validate_bundle(bundle, self.catalog)
+            runs.append(bundle['runs'][0])
+        self.assertEqual([r['images']['layout'] for r in runs], ['roles', 'aggregate'])
+        self.assertEqual(runs[1]['images']['reference'], 'quay.io/ceph/ceph:v20.2.4')
+        self.assertNotEqual(runs[0]['cell'], runs[1]['cell'])
+        self.assertEqual([sample.cell_name(r) for r in runs], ['20.2.4-pruned', '20.2.4-upstream'])
+        # One bundle may hold both sources of a release: distinct cells.
+        both = dict(self.bundles[0], runs=runs, mode='targeted')
+        both['plan_sha256'] = sample.digest({k: v for k, v in both.items() if k != 'plan_sha256'})
+        sample.validate_bundle(both, self.catalog)
+        with self.assertRaises(ValueError):
+            sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.4',
+                               profiles=item['profile']['id'], source='mirror')
+
+    def test_an_aggregate_cell_leaves_out_only_optional_role_entries(self):
+        mgr = next(k for k, e in sample.candidates(self.catalog).items() if sample.optional_roles(e))
+        plain = [k for k, e in sample.candidates(self.catalog).items()
+                 if not sample.optional_roles(e) and e['profile']['requires_ceph']][:3]
+        counters = {mgr: 0, **{k: 0 for k in plain}}
+        with mock.patch.object(sample, 'hybrid_draw', return_value=[{'key': k, 'component': 'random'} for k in counters]), \
+                mock.patch.object(sample, 'draw_cells', return_value=[('20.2.4', 'pruned'), ('20.2.4', 'upstream'), ('19.2.2', 'pruned')]):
+            bundle = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='mgr')
+        sample.validate_bundle(bundle, self.catalog)
+        roles, upstream, historical = bundle['runs']
+        self.assertIn('mgr-modules', roles['images']['references'])
+        for plan in (upstream, historical):
+            self.assertEqual(plan['images']['eligibility'], 'available')
+            self.assertEqual([i['roles'] for i in plan['ineligible']], [['mgr-modules']])
+            self.assertEqual(len([e for e in plan['entries'] if e['id'] not in plan.get('directed', [])]), len(plain))
+            tampered = copy.deepcopy(plan)
+            tampered['ineligible'][0]['roles'] = []
+            tampered['plan_sha256'] = sample.digest({k: v for k, v in tampered.items() if k != 'plan_sha256'})
+            with self.assertRaises(ValueError):
+                sample.validate_plan(tampered, self.catalog)
+        # A missing upstream artifact stays a visible outcome: the executor
+        # refuses it before any pull, with no fallback to another source.
+        unavailable = copy.deepcopy(upstream)
+        unavailable['images'] = {'source': 'upstream', 'layout': 'aggregate', 'eligibility': 'artifact_unavailable',
+                                 'cpu_baseline': {}}
+        info = mock.Mock(returncode=0, stdout=json.dumps({'OSType': 'linux', 'Architecture': 'x86_64'}))
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(executor, 'read_command', return_value=info), \
+                mock.patch.object(executor, 'command') as command, \
+                self.assertRaisesRegex(RuntimeError, 'artifact_unavailable: catalogue has no usable image'):
+            executor.prepare_images(unavailable, Path(directory) / 'images')
+        command.assert_not_called()
 
 
 if __name__ == '__main__':

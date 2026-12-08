@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze a small random periodic sample for flaky/patch discovery, not certification."""
+"""Freeze a random periodic sample for flaky and patch-difference discovery, not certification."""
 import argparse
 import datetime as dt
 import hashlib
@@ -13,17 +13,60 @@ import run_image_matrix as images
 import tag_scenarios as tags
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA = 'ceph-periodic-sample/v1'
+SCHEMA = 'ceph-periodic-sample/v2'
 BUNDLE_SCHEMA = SCHEMA + '/bundle'
-DAILY_CRON = '41 4 * * *'
+COUNTER_SCHEMA = 'ceph-periodic-counters/v1'
+# Four firings a day (see "Cadence and volume" in docs/contributing/ci.md).
+SCHEDULE_CRON = '41 */6 * * *'
+FIRINGS_PER_DAY = 4
 BUDGET_SECONDS = 110 * 60
 RUNNER_MINUTES = {'plan': 15, 'sample_including_upload': 120, 'history': 15}
 NATIVE_SECONDS = 20 * 60
-CORE = ('TestClusterLifecycle', 'TestRBDLifecycle', 'TestCephFSFilesystem',
-        'TestRGWS3', 'TestClientIdentities', 'TestCephFSOSDRecovery')
+# The expected native time a draw is sized to, out of BUDGET_SECONDS: the
+# rest absorbs long tails, image preparation and cleanup reserves.
+TARGET_NATIVE_SECONDS = 60 * 60
+# Measured image pull, test-image preparation and compilation of one cell.
+CELL_OVERHEAD_SECONDS = 120
+# Measured mean native seconds of a started periodic entry, for a draw
+# without any observed cost (no counters, or counters that cannot be read).
+FALLBACK_NATIVE_SECONDS = 185
+# Cells (release and image source) a draw takes: one supported-release
+# cell, the others from every cell, supported or historical.
+CELLS = 3
+MAX_CELLS = CELLS
+# Random to balancing share of a draw: 3 of every 5 entries are uniform.
+RANDOM_SHARE = (3, 5)
+# Optional batches that a sample draws like the release matrix's profiles.
+# Each runs on one cell of a draw: it does not depend on the release or
+# image source, like a profile that needs no Ceph.
+ONCE_PER_DRAW = ('process_interruption',)
 SHA = re.compile(r'[a-f0-9]{40}\Z')
 UPSTREAM = 'quay.io/ceph/ceph'
+# pruned: the ceph-testcontainers-images role or aggregate tags; upstream:
+# the release tag of the official Ceph image, an aggregate.
+SOURCES = ('pruned', 'upstream')
+COUNTER_STATUSES = ('read', 'absent', 'unavailable', 'invalid')
 
+
+_DERIVED = {}
+
+
+def derived(catalog, name, compute):
+    """compute(catalog), once per catalogue object: discovery takes seconds
+    and a draw and its validation ask for it once per cell."""
+    held = _DERIVED.get((id(catalog), name))
+    if held is None or held[0] is not catalog:
+        held = _DERIVED[(id(catalog), name)] = (catalog, compute(catalog))
+    return held[1]
+
+def required_profiles(catalog):
+    return derived(catalog, 'required', lambda c: tags.discover(c)['include'])
+
+def optional_profiles(catalog):
+    return derived(catalog, 'optional', lambda c: tags.discover_optional(c)['include'])
+
+def catalogue_digest(catalog):
+    return derived(catalog, 'digest', digest)
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'))
@@ -38,45 +81,67 @@ def write(path, value):
     temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
     temporary.replace(path)
 
+def source_reference(release, source):
+    return (UPSTREAM + ':v' + release if source == 'upstream'
+            else images.role_tag('official', release, images.AGGREGATE))
+
 def patch_inventory():
+    """Every catalogued patch with its two aggregate sources, each named by
+    the release tag of that source or marked unavailable."""
     data = json.loads((ROOT / '.github/ceph-discovery-images.json').read_text())
-    if data.get('schema') != 1 or data.get('scope') != 'patch_discovery_not_support':
+    if data.get('schema') != 2 or data.get('scope') != 'patch_discovery_not_support':
         raise ValueError('invalid discovery image inventory')
     for release, row in data['releases'].items():
         if not re.fullmatch(r'\d+\.\d+\.\d+', release):
             raise ValueError('invalid discovery release')
-        if row.get('eligibility') == 'available':
-            # The aggregate of a patch is named by its tag: the published
-            # official-<release>-all, or the upstream image of a release
-            # that has no published aggregate.
-            expected = (UPSTREAM + ':v' + release if row.get('variant') == 'upstream_aggregate'
-                        else images.role_tag('official', release, images.AGGREGATE))
-            if row.get('reference') != expected:
-                raise ValueError('a discovery image is not the release tag of its patch')
-        elif row.get('eligibility') != 'artifact_unavailable':
-            raise ValueError('unknown image eligibility')
+        if not isinstance(row.get('cpu_baseline'), dict) or set(row.get('sources') or ()) != set(SOURCES):
+            raise ValueError('a discovery row needs a CPU baseline and both image sources')
+        for source, chosen in row['sources'].items():
+            if chosen.get('eligibility') == 'available':
+                if chosen.get('reference') != source_reference(release, source):
+                    raise ValueError('a discovery image is not the release tag of its patch and source')
+            elif chosen.get('eligibility') != 'artifact_unavailable' or 'reference' in chosen:
+                raise ValueError('unknown image eligibility')
     return data['releases']
 
-def image_selection(release, discovery, entries=()):
-    """The images of a plan, by tag. A historical aggregate serves only the
-    five dependency roles: whether one ships the modules of an optional role
-    is not established, so a plan whose entries declare one is not eligible
-    on it rather than run on a guessed image. A published release supplies
-    the role images that the plan's entries declare, and no other: a role
-    that no selected entry uses is neither pulled nor able to fail the
-    sample. Essential is always one of them, because image preparation reads
-    the native build from it."""
+def aggregate_plan(release, source):
+    """Whether a plan runs one aggregate for every role: the upstream source
+    and a release without published role images."""
+    return source == 'upstream' or release not in images.RELEASES
+
+def optional_roles(item):
+    return sorted(set(images.parse_roles(item['profile']['image_roles'] or 'essential')) & set(images.OPTIONAL_ROLE_ENV))
+
+def image_selection(release, source, aggregate, entries=()):
+    """The images of a plan, by tag. An aggregate (a historical patch, or the
+    upstream image of any release) serves only the five dependency roles:
+    whether one ships the modules of an optional role is not established, so
+    a plan whose entries declare one is not eligible on it rather than run on
+    a guessed image. Published role images supply the roles that the plan's
+    entries declare, and no other: a role that no selected entry uses is
+    neither pulled nor able to fail the sample. Essential is always one of
+    them, because image preparation reads the native build from it."""
+    if source not in SOURCES:
+        raise ValueError('unknown image source')
     inventory = patch_inventory()
     declared = {role for item in entries if item['profile']['image_roles']
                 for role in images.parse_roles(item['profile']['image_roles'])}
-    if discovery:
-        row = dict(inventory[release])
+    if aggregate:
+        if release not in inventory:
+            raise ValueError('release has no catalogued aggregate')
+        row, chosen = inventory[release], inventory[release]['sources'][source]
+        result = {'source': source, 'layout': 'aggregate', 'eligibility': chosen['eligibility'],
+                  'cpu_baseline': row['cpu_baseline']}
+        if 'reference' in chosen:
+            result['reference'] = chosen['reference']
         optional = sorted(declared & set(images.OPTIONAL_ROLE_ENV))
-        if optional and row['eligibility'] == 'available':
-            row.update(eligibility='artifact_unavailable', unavailable_roles=optional)
-        return row
+        if optional and result['eligibility'] == 'available':
+            result.update(eligibility='artifact_unavailable', unavailable_roles=optional)
+        return result
+    if source != 'pruned':
+        raise ValueError('only the pruned source publishes role images')
     roles = tuple(role for role in images.DECLARABLE_ROLE_ENV if role in declared | {'essential'})
-    return {'eligibility': 'available', 'layout': 'roles',
+    return {'source': 'pruned', 'eligibility': 'available', 'layout': 'roles',
             'references': images.image_references('official', 'roles', release, roles),
             'cpu_baseline': inventory.get(release, {}).get('cpu_baseline', {})}
 
@@ -87,32 +152,163 @@ def entry(profile, tests, network, core=False):
             'tests': tests, 'network': network, 'core': core,
             'native_seconds': min(600 if core else NATIVE_SECONDS, tags.duration_seconds(profile['timeout']))}
 
+def selection_key(item):
+    """What one execution counter counts: native starts of this draw
+    candidate, a profile in one network mode, on any cell."""
+    return item['profile']['id'] + '@' + (item['network'] or 'default')
+
+def once_per_draw(item):
+    return item['profile']['batch'] in ONCE_PER_DRAW or not item['profile']['requires_ceph']
+
+def counter_projection(receipts):
+    """Fold stored per-cell receipts into one counter row per selection key.
+    Only an entry whose native start checkpoint was reached counts, whether
+    it then passed, failed or timed out. A receipt counts once however often
+    it is collected, because the fold reads each stored receipt file once.
+    Receipts that cannot be read as whole-profile draws are skipped: the
+    counters order the draw and never admit or validate a test."""
+    rows = {}
+    for receipt in receipts:
+        # A rotate cell of the previous sample schema ran whole profiles like a
+        # sample; discovery and targeted cells ran chosen parents.
+        if not isinstance(receipt, dict) or receipt.get('mode') not in ('sample', 'rotate'):
+            continue
+        plan = receipt.get('plan') if isinstance(receipt.get('plan'), dict) else {}
+        directed = set(plan.get('directed') or ())
+        planned = {e.get('id'): e for e in plan.get('entries') or ()
+                   if isinstance(e, dict) and e.get('id') not in directed}
+        for record in receipt.get('entries') or ():
+            if not isinstance(record, dict) or record.get('native_started') is not True:
+                continue
+            try:
+                key = selection_key(planned[record.get('id')])
+            except (KeyError, TypeError, IndexError):
+                continue
+            row = rows.setdefault(key, {'attempts': 0, 'timed_attempts': 0, 'native_seconds': 0})
+            row['attempts'] += 1
+            native = ((record.get('phases') or {}).get('native') or {}).get('elapsed_seconds')
+            if isinstance(native, (int, float)) and not isinstance(native, bool) and native >= 0:
+                row['timed_attempts'] += 1
+                row['native_seconds'] = round(row['native_seconds'] + native, 3)
+    return {'schema': COUNTER_SCHEMA, 'counters': dict(sorted(rows.items())),
+            'meaning': 'native starts of a periodic draw candidate on any release and image source'}
+
+def validate_counters(projection):
+    if not isinstance(projection, dict) or projection.get('schema') != COUNTER_SCHEMA \
+            or not isinstance(projection.get('counters'), dict):
+        raise ValueError('invalid counter projection')
+    for key, row in projection['counters'].items():
+        values = [row.get(name) for name in ('attempts', 'timed_attempts')] if isinstance(row, dict) else [None]
+        if (not isinstance(key, str) or any(type(v) is not int or v < 0 for v in values)
+                or values[1] > values[0] or not isinstance(row.get('native_seconds'), (int, float))
+                or isinstance(row['native_seconds'], bool) or row['native_seconds'] < 0):
+            raise ValueError('invalid counter row')
+    return projection
+
+def read_counters(path, status):
+    """The counter rows and how they were obtained. absent is the normal
+    first draw; unavailable and invalid fall back to equal counters, and the
+    draw then records that its balancing share was not applied."""
+    if status not in COUNTER_STATUSES:
+        raise ValueError('unknown counter status')
+    if status != 'read':
+        return status, {}
+    try:
+        return 'read', validate_counters(json.loads(Path(path).read_text()))['counters']
+    except (OSError, ValueError):
+        return 'invalid', {}
+
+def split(size):
+    """Random and balancing entries of a draw of size: 3/5 random, rounded
+    half up, so 1 -> 1+0, 2 -> 1+1, 3 -> 2+1, 4 -> 2+2, 5 -> 3+2."""
+    random_count = (2 * RANDOM_SHARE[0] * size + RANDOM_SHARE[1]) // (2 * RANDOM_SHARE[1])
+    return random_count, size - random_count
+
+def expected_seconds(candidates, rows):
+    """Expected native seconds of each candidate: its observed mean, else the
+    median observed mean of the other candidates, else
+    FALLBACK_NATIVE_SECONDS; never more than its native bound."""
+    observed = {key: rows[key]['native_seconds'] / rows[key]['timed_attempts']
+                for key in candidates if key in rows and rows[key]['timed_attempts']}
+    means = sorted(observed.values())
+    fallback = means[len(means) // 2] if means else FALLBACK_NATIVE_SECONDS
+    return {key: round(min(item['native_seconds'], observed.get(key, fallback)), 3)
+            for key, item in candidates.items()}
+
+def draw_size(costs, cells):
+    """Entries per cell that fit TARGET_NATIVE_SECONDS at the mean expected
+    cost of the candidates, at least one and at most all of them."""
+    mean = sum(costs.values()) / len(costs)
+    per_cell = TARGET_NATIVE_SECONDS / cells - CELL_OVERHEAD_SECONDS
+    return max(1, min(len(costs), int(per_cell // mean)))
+
+def hybrid_draw(rng, counters, size):
+    """Draw size distinct keys: the random share uniformly from every
+    candidate, then the balancing share from the lowest counters of the
+    rest, with ties broken at random. The order is shuffled, so neither share
+    is always admitted last under the shared deadline."""
+    keys = sorted(counters)
+    size = min(size, len(keys))
+    random_count, balancing_count = split(size)
+    drawn = rng.sample(keys, random_count)
+    rest = [key for key in keys if key not in set(drawn)]
+    ties = {key: rng.random() for key in rest}
+    balancing = sorted(rest, key=lambda key: (counters[key], ties[key]))[:balancing_count]
+    order = [{'key': key, 'component': 'random'} for key in drawn]
+    order += [{'key': key, 'component': 'balancing'} for key in balancing]
+    rng.shuffle(order)
+    return order
+
+def initialize(keys, rows):
+    """Counters of the active candidates: a candidate without a row starts at
+    the minimum of those that have one (zero when none has), taken once
+    before any candidate is initialized."""
+    known = {key: rows[key]['attempts'] for key in keys if key in rows}
+    baseline = min(known.values()) if known else 0
+    return {key: known.get(key, baseline) for key in keys}, baseline, sorted(set(keys) - set(known))
+
 def validate_receipt(receipt):
     if (receipt.get('schema') != SCHEMA or not SHA.fullmatch(receipt.get('source_sha', ''))
             or receipt.get('receipt_sha256') != digest({k: v for k, v in receipt.items() if k != 'receipt_sha256'})
             or not isinstance(receipt.get('entries'), list)
-            or receipt.get('mode') not in ('rotate', 'discovery', 'targeted')
+            or receipt.get('mode') not in ('sample', 'targeted')
             or not re.fullmatch(r'\d+-\d+', receipt.get('execution', ''))
-            or not re.fullmatch(r'\d+\.\d+\.\d+', receipt.get('release', ''))):
+            or not re.fullmatch(r'\d+\.\d+\.\d+', receipt.get('release', ''))
+            or (receipt.get('images') or {}).get('source') not in SOURCES):
         raise ValueError('invalid periodic sample receipt')
     dt.datetime.fromisoformat(receipt['selected_at'])
     if not isinstance(receipt.get('advances'), bool) or not isinstance(receipt.get('complete'), bool):
         raise ValueError('receipt lacks attempt/completion state')
     return receipt
 
+def cell_name(plan):
+    """The file and directory name of one cell: release and image source, so
+    both sources of one release never collide in a bundle or in history."""
+    return plan['release'] + '-' + plan['images']['source']
+
 def validate_plan(plan, catalog):
     if (plan.get('schema') != SCHEMA or not SHA.fullmatch(plan.get('source_sha', ''))
             or plan.get('plan_sha256') != digest({k: v for k, v in plan.items() if k != 'plan_sha256'})
-            or plan.get('catalogue_sha256') != digest(catalog)
+            or plan.get('catalogue_sha256') != catalogue_digest(catalog)
             or plan.get('maximum_runner_minutes') != sum(RUNNER_MINUTES.values())
             or plan.get('budget_seconds') != BUDGET_SECONDS or not plan.get('entries')):
         raise ValueError('invalid, stale or unbounded periodic plan')
-    expected_images = image_selection(plan['release'], 'reference' in plan['images'], plan['entries'])
+    source = (plan.get('images') or {}).get('source')
+    if source not in SOURCES or plan.get('source') != source:
+        raise ValueError('planned image source is missing or differs from its images')
+    aggregate = aggregate_plan(plan['release'], source)
+    expected_images = image_selection(plan['release'], source, aggregate, plan['entries'])
     if plan['images'] != expected_images:
         raise ValueError('planned images differ from the source-declared references')
-    profiles = {p['id']: p for p in tags.discover(catalog)['include'] + tags.discover_optional(catalog)['include']}
+    profiles = {p['id']: p for p in required_profiles(catalog) + optional_profiles(catalog)}
     if len({e['id'] for e in plan['entries']}) != len(plan['entries']):
         raise ValueError('duplicate planned entry')
+    if not set(plan.get('directed', [])) <= {e['id'] for e in plan['entries']}:
+        raise ValueError('a directed entry is not planned')
+    for item in plan.get('ineligible', []):
+        if not aggregate or plan['mode'] == 'targeted' or item.get('roles') != optional_roles(item.get('entry') or {'profile': {'image_roles': ''}}) \
+                or not item['roles'] or item.get('reason') != 'optional_role_unavailable':
+            raise ValueError('an entry was left out of an aggregate plan without an optional role')
     for item in plan['entries']:
         profile = profiles.get(item['profile']['id'])
         if profile != item['profile'] or not item['tests']:
@@ -144,21 +340,58 @@ def selected_entry(catalog, profile, chosen=None, network='', core=False):
         network = modes[0]
     return entry(profile, chosen, network, core)
 
+def candidates(catalog):
+    """The draw candidates by selection key: every required profile of the
+    release matrix in each network mode it declares, plus ONCE_PER_DRAW. The
+    source catalogue alone decides what exists: counters cannot add or
+    revive a candidate."""
+    def compute(catalog):
+        profiles = [p for p in required_profiles(catalog) if p['category'] in tags.RUNTIME_CATEGORIES]
+        profiles += [p for p in optional_profiles(catalog) if p['batch'] in ONCE_PER_DRAW]
+        items = [selected_entry(catalog, p, network=network) for p in profiles for network in p.get('networks') or ['']]
+        return {selection_key(item): item for item in items}
+    return dict(derived(catalog, 'candidates', compute))
 
-def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='', network='', seed=''):
+def cell_pools():
+    """The (release, image source) cells: supported releases from their role
+    images or the upstream image, and every other catalogued patch from
+    either aggregate it has, or its unavailable row when it has none, which
+    then stays a visible outcome."""
+    inventory = patch_inventory()
+    supported = [(release, 'pruned') for release in images.RELEASES]
+    supported += [(release, 'upstream') for release in images.RELEASES if release in inventory
+                  and inventory[release]['sources']['upstream']['eligibility'] == 'available']
+    historical = []
+    for release, row in inventory.items():
+        if release in images.RELEASES:
+            continue
+        available = [s for s in SOURCES if row['sources'][s]['eligibility'] == 'available']
+        historical += [(release, source) for source in available or ['pruned']]
+    return sorted(supported), sorted(historical)
+
+def draw_cells(rng):
+    supported, historical = cell_pools()
+    first = rng.choice(supported)
+    rest = [cell for cell in supported + historical if cell != first]
+    return [first] + rng.sample(rest, min(len(rest), CELLS - 1))
+
+
+def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='', network='', seed='',
+                counters_path=None, counters_status='absent', source='pruned'):
     if not SHA.fullmatch(source_sha):
         raise ValueError('source must be an exact commit SHA')
-    if mode == 'auto':
-        mode = 'discovery' if now.weekday() in (1, 4) else 'rotate'
-    if mode not in ('rotate', 'discovery', 'targeted'):
+    if mode not in ('sample', 'targeted'):
         raise ValueError('unknown sample mode')
     seed = seed or source_sha + ':' + os.environ.get('GITHUB_RUN_ID', 'local') + ':' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
     rng = random.Random(seed)
-    required = tags.discover(catalog)['include']
-    optional = tags.discover_optional(catalog)['include']
+    required = required_profiles(catalog)
+    optional = optional_profiles(catalog)
+    selection = None
     if mode == 'targeted':
         if release not in patch_inventory() or not profiles:
             raise ValueError('targeted requires a catalogued patch and profile IDs')
+        if source not in SOURCES:
+            raise ValueError('unknown image source')
         identifiers = profiles.split(',')
         available = {p['id']:p for p in required + optional}
         if len(set(identifiers)) != len(identifiers) or set(identifiers) - set(available):
@@ -173,44 +406,71 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
             entries.append(selected_entry(catalog, profile, chosen, network))
         if tests and set(tests.split(',')) != {t for e in entries for t in e['tests']}:
             raise ValueError('targeted test selection names unknown parents')
-        versions = [release]
+        cells = [(release, source)]
     else:
-        pool = list(patch_inventory()) if mode == 'discovery' else list(images.RELEASES)
-        versions = rng.sample(pool, min(len(pool), rng.randint(2, 3)))
-        if mode == 'rotate':
-            candidates = [p for p in required if p['requires_ceph'] and p['category'] in ('short','topology','multicluster','recovery')]
-            chosen_profiles = rng.sample(candidates, min(len(candidates), rng.randint(2, 3)))
-            entries = [selected_entry(catalog, p, network=rng.choice(p.get('networks') or [''])) for p in chosen_profiles]
-        else:
-            core = []
-            for name in CORE:
-                owners = [p for p in required if name in tags.selected_tests(catalog,p['package'],p['tags'])]
-                if len(owners) != 1:
-                    raise ValueError('discovery core test has no unique owner')
-                core.append(selected_entry(catalog, owners[0], [name], core=True))
-            entries = rng.sample(core, rng.randint(2, 3))
+        cells = draw_cells(rng)
+        items = candidates(catalog)
+        status, rows = read_counters(counters_path, counters_status)
+        counters, baseline, initialized = initialize(items, rows if status == 'read' else {})
+        costs = expected_seconds(items, rows if status == 'read' else {})
+        size = draw_size(costs, len(cells))
+        drawn = hybrid_draw(rng, counters, size)
+        entries = [items[d['key']] for d in drawn]
+        random_count, balancing_count = split(min(size, len(items)))
+        selection = {'counters': status, 'balancing_applied': status in ('read', 'absent'),
+                     'baseline': baseline, 'initialized': initialized, 'snapshot': counters,
+                     'expected_seconds': costs, 'size': len(drawn), 'random': random_count,
+                     'balancing': balancing_count, 'cells': len(cells), 'drawn': drawn,
+                     'target_native_seconds': TARGET_NATIVE_SECONDS,
+                     'cell_overhead_seconds': CELL_OVERHEAD_SECONDS}
     runs = []
-    for version in versions:
-        chosen = list(entries)
-        if mode == 'discovery' and version in ('19.2.2','19.2.3'):
+    for index, (version, chosen_source) in enumerate(cells):
+        chosen = [e for e in entries if index == 0 or mode == 'targeted' or not once_per_draw(e)]
+        if not chosen:
+            # A draw of only once-per-draw entries takes one cell.
+            continue
+        # Directed characterizations of known patch differences; they are
+        # not draw candidates and add no counter.
+        directed = []
+        if mode == 'sample' and version in ('19.2.2','19.2.3'):
             p = next(p for p in required if p['batch'] == 'discovery_schedule')
-            chosen.append(selected_entry(catalog,p,['TestDiscoveryTrashScheduleBoundary']))
-        if mode == 'discovery' and version in ('19.2.5','19.2.6','19.2.7'):
+            directed.append(selected_entry(catalog,p,['TestDiscoveryTrashScheduleBoundary']))
+        if mode == 'sample' and version in ('19.2.5','19.2.6','19.2.7'):
             name = 'TestMultiClusterRGWMultisite'
             p = next(p for p in required if name in tags.selected_tests(catalog,p['package'],p['tags']))
-            chosen.append(selected_entry(catalog,p,[name]))
+            directed.append(selected_entry(catalog,p,[name]))
+        directed = [e for e in directed if e['id'] not in {c['id'] for c in chosen}]
+        chosen += directed
+        directed = [e['id'] for e in directed]
+        aggregate = aggregate_plan(version, chosen_source)
+        ineligible = []
+        if aggregate and mode != 'targeted' and any(optional_roles(e) for e in chosen) \
+                and not all(optional_roles(e) for e in chosen):
+            # An aggregate supplies no optional role: those entries are left
+            # out of this cell, recorded, and the others still run on it.
+            ineligible = [{'id': e['id'], 'entry': e, 'roles': optional_roles(e),
+                           'reason': 'optional_role_unavailable'} for e in chosen if optional_roles(e)]
+            chosen = [e for e in chosen if not optional_roles(e)]
         plan = {'schema':SCHEMA,'mode':mode,'source_sha':source_sha,'selected_at':now.isoformat(),
-                'cell':version+'/'+digest([e['id'] for e in chosen])[:12],
+                'cell':version+'/'+chosen_source+'/'+digest([e['id'] for e in chosen])[:12],
                 'reason':'explicit_target' if mode == 'targeted' else 'random_sample',
-                'release':version,'images':image_selection(version,mode == 'discovery' or version not in images.RELEASES,chosen),
-                'platform':'linux/amd64','entries':chosen,'catalogue_sha256':digest(catalog),
+                'release':version,'source':chosen_source,
+                'images':image_selection(version,chosen_source,aggregate,chosen),
+                'platform':'linux/amd64','entries':chosen,'catalogue_sha256':catalogue_digest(catalog),
                 'budget_seconds':BUDGET_SECONDS,'maximum_runner_minutes':sum(RUNNER_MINUTES.values()),
                 'scope':'flaky_discovery_sample_not_support'}
+        directed = [i for i in directed if i in {e['id'] for e in chosen}]
+        if directed:
+            plan['directed'] = directed
+        if ineligible:
+            plan['ineligible'] = ineligible
         plan['plan_sha256'] = digest(plan)
         runs.append(plan)
     bundle = {'schema':BUNDLE_SCHEMA,'source_sha':source_sha,'mode':mode,'seed':seed,
               'budget_seconds':BUDGET_SECONDS,'maximum_runner_minutes':sum(RUNNER_MINUTES.values()),
               'selected_at':now.isoformat(),'runs':runs,'scope':'flaky_discovery_sample_not_support'}
+    if selection is not None:
+        bundle['selection'] = selection
     bundle['plan_sha256'] = digest(bundle)
     return bundle
 
@@ -218,8 +478,8 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
 def validate_bundle(bundle,catalog):
     if (bundle.get('schema') != BUNDLE_SCHEMA or not SHA.fullmatch(bundle.get('source_sha',''))
             or bundle.get('plan_sha256') != digest({k:v for k,v in bundle.items() if k != 'plan_sha256'})
-            or bundle.get('budget_seconds') != BUDGET_SECONDS or not 1 <= len(bundle.get('runs',[])) <= 3
-            or len({p['release'] for p in bundle['runs']}) != len(bundle['runs'])):
+            or bundle.get('budget_seconds') != BUDGET_SECONDS or not 1 <= len(bundle.get('runs',[])) <= MAX_CELLS
+            or len({cell_name(p) for p in bundle['runs']}) != len(bundle['runs'])):
         raise ValueError('invalid frozen periodic sample')
     for plan in bundle['runs']:
         if plan['source_sha'] != bundle['source_sha'] or plan['mode'] != bundle['mode']:
@@ -238,30 +498,45 @@ def validate_bundle_receipt(receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode',choices=('auto','rotate','discovery','targeted'),default='auto')
+    parser.add_argument('--mode',choices=('sample','targeted'),default='sample')
     parser.add_argument('--source',required=True)
     parser.add_argument('--release',default='')
     parser.add_argument('--profiles',default='')
     parser.add_argument('--tests',default='')
     parser.add_argument('--network',choices=('','default','host','bridge'),default='')
     parser.add_argument('--seed',default='',help='Recorded reproducible random draw; normally derived from run identity')
+    parser.add_argument('--image-source',choices=SOURCES,default='pruned',help='Image source of a targeted run')
+    parser.add_argument('--counters',type=Path,help='Counter projection read from the scenario-history branch')
+    parser.add_argument('--counters-status',choices=COUNTER_STATUSES,default='absent',
+                        help='read when --counters was fetched, absent when the branch has none, unavailable when it could not be read')
     parser.add_argument('--output',required=True,type=Path)
     args = parser.parse_args()
     catalog = tags.load_catalog()
     bundle = sample_plan(catalog,args.source,args.mode,dt.datetime.now(dt.timezone.utc),args.release,
-                         args.profiles,args.tests,'' if args.network == 'default' else args.network,args.seed)
+                         args.profiles,args.tests,'' if args.network == 'default' else args.network,args.seed,
+                         args.counters,args.counters_status,args.image_source)
     validate_bundle(bundle,catalog)
     write(args.output,bundle)
-    print(canonical({'mode':bundle['mode'],'versions':[p['release'] for p in bundle['runs']],'seed':bundle['seed']}))
+    print(canonical({'mode':bundle['mode'],'cells':[cell_name(p) for p in bundle['runs']],'seed':bundle['seed'],
+                     'counters':bundle.get('selection',{}).get('counters')}))
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary,'a') as out:
+            selection = bundle.get('selection')
             out.write('### Frozen flaky/discovery sample\n\nSource `'+bundle['source_sha']+'`; seed `'+bundle['seed']
-                      +'`. This random sample does not certify complete coverage or release support.\n\n'
-                      +'| Release | Profile | Tests | Network |\n| --- | --- | --- | --- |\n')
+                      +'`. This random sample does not certify complete coverage or release support.\n\n')
+            if selection:
+                out.write('Counters: `'+selection['counters']+'`; balancing '
+                          +('applied' if selection['balancing_applied'] else '**not applied**')
+                          +'; '+str(selection['random'])+' random and '+str(selection['balancing'])
+                          +' balancing entries on '+str(selection['cells'])+' cells.\n\n')
+            components = {d['key']: d['component'] for d in (selection or {}).get('drawn', [])}
+            out.write('| Release | Source | Profile | Tests | Network | Share |\n| --- | --- | --- | --- | --- | --- |\n')
             for plan in bundle['runs']:
                 for e in plan['entries']:
-                    out.write('| '+plan['release']+' | '+e['profile']['id']+' | '+', '.join(e['tests'])+' | '+(e['network'] or 'default')+' |\n')
+                    share = components.get(selection_key(e), 'directed') if selection else 'explicit'
+                    out.write('| '+plan['release']+' | '+plan['source']+' | '+e['profile']['id']+' | '+', '.join(e['tests'])
+                              +' | '+(e['network'] or 'default')+' | '+share+' |\n')
 
 
 if __name__ == '__main__':
