@@ -80,8 +80,9 @@ manual input.
 
 Pushes to `develop` run Code checks, Docker checks and Short. PRs targeting
 `main` or `support/*` and pushes to those branches receive
-[release candidate validation](#release-candidate-validation). Development
-continues under ordinary CI while a candidate is frozen.
+[release candidate validation](#release-candidate-validation). During feature candidate qualification, freeze unrelated develop merges;
+only reviewed blocking corrections advance the promotion PR. Ordinary
+development resumes after publication.
 
 To run any other batch on a pull request, such as one batch of another
 category or a batch on Squid, use `/ci run <batch>`. The command adds a run
