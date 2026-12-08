@@ -15,7 +15,7 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | Multicluster | `multicluster.yml` | development PR, manual | The `multicluster` category on Tentacle 20.2.4 |
 | Recovery | `recovery.yml` | development PR, manual | The `recovery` category on Tentacle 20.2.4 |
 | Periodic | `periodic.yml` | daily at 04:41 UTC; manual | Random flaky samples on supported releases or historical patches; explicit full matrices and repeated investigations |
-| Release matrix | `release-matrix.yml` | PR targeting `main`, `release/*` or `support/*`, push to `main` or `support/*`; manual | Environment and every required runtime category on every supported Ceph release |
+| Release matrix | `release-matrix.yml` | PR targeting `main` or `support/*`, push to `main` or `support/*`; manual | Environment and every required runtime category on every supported Ceph release |
 | Structural review evidence | `structural-collect.yml` | pull request | Report-only structure and lint deltas of library changes, published as one PR comment by `structural-review.yml`; not a required check |
 | Experiments | `experiments.yml` | manual only | One known-defect case with `go test`: every result line `REPRODUCED` on its default image, then, when a fixed image is given, the same results `NOT_REPRODUCED` with it injected |
 | Native regressions | `native-regressions.yml` | manual only | One optional batch chosen from the workflow's `batch` input, taking only its pass or failure: an experiment case, another optional native check or the `failure_archive` proof (see [Native regressions](#native-regressions) for how to list and dispatch the choices) |
@@ -79,9 +79,10 @@ Without `--changed-head` the planner uses a plain merge-base comparison
 manual input.
 
 Pushes to `develop` run Code checks, Docker checks and Short. PRs targeting
-`main`, `release/*` or `support/*` and pushes to those branches receive
-[release candidate validation](#release-candidate-validation). Development
-continues under ordinary CI while a candidate is frozen.
+`main` or `support/*` and pushes to those branches receive
+[release candidate validation](#release-candidate-validation). During feature candidate qualification, freeze unrelated develop merges;
+only reviewed blocking corrections advance the promotion PR. Ordinary
+development resumes after publication.
 
 To run any other batch on a pull request, such as one batch of another
 category or a batch on Squid, use `/ci run <batch>`. The command adds a run
@@ -168,7 +169,8 @@ Consequences:
   also emits `edited` for title and body changes. Those edits rerun candidate
   validation, so prepare the description before opening the promotion PR.
 - Push runs are scoped to their own branch. A change on `develop` cannot
-  cancel a release candidate on another branch.
+  cancel a support candidate on another branch. A develop merge does update
+  its open promotion PR and replaces that PR's candidate run.
 
 ## Code checks
 
@@ -622,8 +624,7 @@ with a personal token, not that.
 #### Enabling the branch rule
 
 The rule is the ruleset `Git Flow / requested CI`, which requires the
-context from GitHub Actions on `main`, `develop` and every release and
-support line. Those are the branches whose pull requests start Code checks,
+context from GitHub Actions on `main`, `develop` and every support line. Those are the branches whose pull requests start Code checks,
 and that request is what makes the gate publish the status on a new head.
 The ruleset is optional: `.github/scripts/git_flow.py` creates it only when
 asked, beside the other rulesets and without changing them, and `verify`
@@ -673,7 +674,7 @@ architecture, because it warms the build cache that the jobs restore.
 | Prepare runner storage | Runner storage preparation | Ceph batches only. `runner_storage.py prepare` skips the existing fixed-directory cleanup only when the exact workload, on its qualified release, roles and platform, and the actual storage layout have a qualification and sufficient headroom. Otherwise it removes the unused runner toolchains. Writes `runner-storage/storage-prepare.json` and, when reclamation ran, `storage-free.json`. Cleanup remains GitHub-hosted-only and never removes Docker resources. |
 | Docker baseline and engine identity | Docker baseline | Records the engine identity and every resource labelled `org.testcontainers=true`. |
 | Resolve native published Ceph roles | Published image preparation | Ceph batches only. Pulls the declared role images from `ghcr.io/jsyoo5b/ceph-testcontainers-images` by their `official-<release>-<role>` tags (see [Role images of a run](#role-images-of-a-run)), for the entry's `linux/<goarch>`, refusing a Docker engine of another platform, records the image ID and the platform child that Docker selected from each index and exports the selected `CEPH_TEST_*_IMAGE` variables, which name the tags. A pull that fails on a registry transport error (TLS handshake or DNS timeout, reset, EOF, any 5xx answer to a manifest, blob or token request) is retried twice, after 10 and 30 seconds; a registry refusal (unknown manifest, denied, unauthorized, rate limit, any 4xx answer) is never retried. Never builds. |
-| Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (`ceph.DefaultImage`) is skipped. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
+| Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
 | Record runner storage with the images | n/a | Ceph batches only. Writes `runner-storage/storage-images.json`. Its failure never changes the job result. |
 | Verify post-image runner headroom | Post-image runner headroom | Ceph batches only. `runner_storage.py ready` refuses the job before the tests when the pulled images left too little headroom for the workload. Writes `runner-storage/storage-ready.json`. |
 | Native assertions and completion proof | Native assertions and completion | `tag_scenarios.py run` (or `optional`) with `--binary` runs the compiled binary and applies the pass rules below. |
@@ -1070,7 +1071,7 @@ every release-limited row of the test expectation table (see
 [Release differences](testing.md#release-differences)). A release that is not
 a row is refused. The default release (`RELEASE`, the `release` defaults of
 `tagged-runtime.yml`, `periodic.yml` and the scenario-images action, and
-`ceph.DefaultImage`) changes only with the current release.
+the internal test aggregate) changes only with the current release.
 
 ### Role images of a run
 
@@ -1082,7 +1083,7 @@ here. The next job that pulls the tag uses it.
 
 - `image_references` in `.github/scripts/run_image_matrix.py` names the
   images: `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-  with `all` for the aggregate. `ceph.DefaultImage` is `official-20.2.4-all`.
+  with `all` for the aggregate. The internal test aggregate uses `official-20.2.4-all`.
 - Each runtime job pulls the tags of the roles that its batch declares
   (`image_roles`) and runs the tests by those tags. A role that no selected
   batch uses, such as the optional `mgr-modules` when its tag is
@@ -1113,19 +1114,21 @@ here. The next job that pulls the tag uses it.
 
 ### Release candidate validation
 
-The release matrix runs for each PR targeting `main`, `release/*` or
-`support/*` and for a push to `main` or `support/*`; a push to `main` that
+The release matrix runs for each PR targeting `main` or
+`support/*` and for a push to `main` or `support/*`; a publication push that
 is the merge of a validated promotion PR [reuses that PR's run](#promotion-reuse).
-A push to `release/*` runs none: a release line follows `develop`, and
-its candidate is validated once, by its promotion PR to `main`, instead of a
-second time on the same tree.
+The feature candidate is the develop-to-main promotion PR. A reviewed
+correction merged to develop emits `synchronize` and runs the entire matrix
+for the new test merge, without a candidate-ref update PR. Freeze unrelated
+develop merges during this window. The `release/*` namespace is unused;
+published-line maintenance uses `support/*`. See the [branch flow](git-flow.md).
 It runs the environment profile and the required release-bound profiles on
 every supported Ceph release. Neither documentation-only selection nor an
 ordinary development PR changes this matrix. The target-specific check (for example,
-`Release candidate validated (release/1.2)`) gives each branch rule a single
+`Release candidate validated (main)`) gives each branch rule a single
 result for its own complete matrix. A manual dispatch emits a different
 check name. The six Code checks also apply to each candidate.
-A release or support line requires that result on an up-to-date head;
+A support line requires that result on an up-to-date head;
 `main` does not, because each promotion leaves a merge commit that only
 `main` has, and the push validation of the actual merge checks it against
 the tested commit instead ([branch rules](git-flow.md)).
@@ -1139,7 +1142,7 @@ validation succeeds, by its own matrix or by a verified
 
 ### Promotion reuse
 
-A promotion PR to `main` runs the full matrix on GitHub's test merge. The
+A promotion PR to `main` or a patch PR to `support/X.Y` runs the full matrix on GitHub's test merge. The
 protected merge that follows usually has the same tree and the same two
 parents, and a second matrix on its push would test the same content again
 with hundreds of native jobs. The push run therefore asks first whether the
@@ -1147,7 +1150,7 @@ promotion run already qualifies the pushed commit:
 
 1. `Releases` plans the matrix as always and writes its coverage: the
    required cells, the image references, and one digest of both.
-2. On a promotion PR to `main`, once `Release candidate validated (main)` has
+2. On a production or support PR, once its target-specific candidate gate has
    passed, the `Candidate receipt` job writes the artifact
    `release-candidate-receipt-<attempt>` with two files. The receipt names
    the commit that the workflow checked out with its tree and parents, the
@@ -1159,13 +1162,17 @@ promotion run already qualifies the pushed commit:
    check and the hashes of its logs and reports) and the report of each
    retry. The jobs' own artifacts expire after 7 to 14 days; the receipt and
    this evidence are kept for 90.
-   The job fetches the rows through the API, page by page, because a
+   The job lists attempt jobs with `per_page=50` and follows every page;
+   an API failure prints the CLI diagnostic, including its HTTP status. Only on HTTP 5xx does it restart pagination with 30, then 10 jobs per
+   page, discarding partial results. Other errors fail immediately; three
+   failed page sizes stop the read. It fetches artifact rows
+   through the API, page by page, because a
    release run writes more artifacts than `actions/download-artifact`
    lists, and it fails when the record does not account for every runtime
    job or the checked-out commit is not a merge of two parents. The gate's
    result stays as it is; the failed job says before the merge that the
    push will run the full matrix.
-3. On a push to `main`, `Promotion reuse` runs
+3. On a push to `main` or `support/X.Y`, `Promotion reuse` runs
    `.github/scripts/promotion_reuse.py verify` and writes
    `promotion-reuse-receipt-<attempt>` with its decision and, on a reuse, its
    own copy of the evidence file.
@@ -1244,8 +1251,9 @@ decision:
    reason, and the callers must start; cancel that run once they have.
 5. Delete the ruleset and the branch.
 
-A push to `support/*` always runs its full matrix. The six Code checks run
-on the pushed commit in either case.
+Support merges use the same receipt proof, with their own target-specific
+gate. A main receipt cannot qualify support, nor can a support receipt qualify
+a different line. The six Code checks always run on the pushed commit.
 
 ### Release retry
 

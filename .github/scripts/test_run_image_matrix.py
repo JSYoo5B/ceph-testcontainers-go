@@ -93,7 +93,7 @@ class MatrixTests(unittest.TestCase):
         self.write("go.sum", "example\n")
         self.write(".github/scripts/run_image_matrix.py", SCRIPT.read_text())
         self.write(".github/scripts/registry_pull.py", SCRIPT.with_name("registry_pull.py").read_text())
-        self.write("ceph/ceph.go", 'package ceph\nconst DefaultImage = "' + runner.DEFAULT_IMAGE + '"\n')
+        self.write("ceph/ceph.go", 'package ceph\n')
         self.write("internal/integration/lifecycle.go", "package integration\n")
         self.write("ceph/internal/scripts/essential.sh", "#!/bin/sh\n")
         self.runtime = Runtime()
@@ -658,9 +658,9 @@ class MatrixTests(unittest.TestCase):
 
 
 class RoleSelectionTests(unittest.TestCase):
-    def test_library_default_and_all_variants_are_release_role_tags(self):
-        source = (SCRIPT.parents[2] / "ceph/ceph.go").read_text()
-        self.assertIn('const DefaultImage = "' + runner.DEFAULT_IMAGE + '"', source)
+    def test_internal_default_and_all_variants_are_release_role_tags(self):
+        source = (SCRIPT.parents[2] / "internal/integration/harness/services_integration.go").read_text()
+        self.assertIn('const defaultImage = "' + runner.DEFAULT_IMAGE + '"', source)
         tag = re.compile(re.escape(runner.REGISTRY) + r":(official|debian|ubuntu)-[0-9]+\.[0-9]+\.[0-9]+-[a-z-]+\Z")
         self.assertRegex(runner.DEFAULT_IMAGE, tag)
         for release in runner.RELEASES:

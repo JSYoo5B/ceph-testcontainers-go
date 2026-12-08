@@ -56,6 +56,7 @@ shorten:
 | `cephfsmirror.Run` waiting for the MGR `mirroring` module | 90 seconds |
 | `diagnostics.Collect` | `diagnostics.Config.Timeout` (1 minute by default) |
 | `preflight.Observe` | 2 minutes; each helper container or bridge it started is removed with a fresh 30-second context when yours has ended |
+| `preflight.ObserveImages` | 2 minutes per image request, with a separate 30-second cleanup budget |
 
 These bounds are upper limits for the fixture, not a budget for your test.
 Pass a context deadline that fits the condition you wait for, so that a
@@ -291,6 +292,9 @@ resources from calls that failed halfway:
 | Network delays and their netem helper containers | `ApplyNetworkProfile` (removed first, also on your client containers) |
 | Container pauses | `fault.Pause` (resumed before the teardown) |
 | Network interruptions | `fault.InterruptNetwork` (restored before the teardown, also on your client containers) |
+| CPU, I/O and memory limit leases and their helpers | `fault.ApplyCPULimit`, `fault.ApplyIOLimit`, `fault.ApplyMemoryLimit` (restored before daemon teardown) |
+| Retained OSD/MON stores, offline tool attachments and OSD checkpoints | Volume-backed `Detach`, `OpenOfflineTool`, `DetachedOSD.Checkpoint` (attachments and copies settled before store release) |
+| Per-daemon bounded filesystems, keepers and unclosed fillers | `WithFilesystemLimit`, `ExhaustFilesystem` (released after their users are confirmed gone) |
 | Native commands that are still running or not confirmed as stopped | `RunNativeCommand` (canceled and stopped, also in your client containers) |
 
 Everything stored inside Ceph (pools, Cephx identities, configuration
@@ -299,15 +303,19 @@ metadata) disappears with the containers. `Terminate` does not restore
 override handles one by one; it discards the whole cluster.
 
 `Terminate` works in a fixed order: it cancels the running native commands,
-then removes network delays, restores network interruptions, resumes paused
-containers and stops the cancelled commands, releases host-port reservations,
-stops gateways and MDS daemons while the OSDs are still running, then removes
+then removes network delays, restores block I/O faults and network
+interruptions, resumes paused containers, restores clock offsets and CPU,
+I/O and memory limits, and stops the cancelled commands. It settles offline
+tool attachments and checkpoint operations before releasing their stores,
+closes zone boundaries while their namespaces still exist, releases host-port
+reservations, stops gateways and MDS daemons while the OSDs are still running, then removes
 OSDs, the OSD memory or volume storage, MGRs, MONs, the MON store volumes, the
 control container, the client toolkit container, then any container left with
 the cluster's label `org.testcontainers.ceph.cluster` (one that Docker created
-although the create reply was lost), the shared run volume, and finally the
-networks. Each
-container gets a 2-second stop timeout unless you pass
+although the create reply was lost). After that scan it releases bounded
+filesystems and retries uncertain offline/store cleanup, then removes the
+shared run volume and networks and retries native-command stop confirmation.
+Each container gets a 2-second stop timeout unless you pass
 `testcontainers.StopTimeout`. A container or network that fails to go away
 stays tracked and is reported in the joined error; calling `Terminate` again
 retries only what is left. A network whose interruption could not be restored
@@ -336,12 +344,13 @@ call it before checking the error: a non-nil cluster returned with an error
 still needs to be terminated.
 
 ```golang
-source, err := ceph.Run(ctx, ceph.DefaultImage, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+source, err := ceph.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, source)
 if err != nil {
 	t.Fatal(err)
 }
-destination, err := ceph.Run(ctx, ceph.DefaultImage, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
+destination, err := ceph.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, destination)
 if err != nil {
 	t.Fatal(err)
@@ -369,7 +378,8 @@ if err != nil {
 it up with `t.Cleanup`:
 
 ```golang
-site, err := multisite.Run(ctx, ceph.DefaultImage, multisite.WithConfig(multisite.Config{
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+site, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 }))
 if site != nil {
@@ -587,6 +597,13 @@ to its interface and qdisc. It removes only its own qdisc and is restored
 before daemon teardown. Its kernel-state checks and helper requirements are
 described in [Fault injection](fault-injection.md#delaying-packets-below-ceph).
 
+`ApplyIOLimit` and `ApplyMemoryLimit` also retain non-nil leases returned
+with an error. Restore them with a fresh context before restarting or
+replacing the target; an outside change or a different container generation
+is not authority to overwrite its controls. Restoration does not restart a
+daemon or undo data loss. For offline attachments and checkpoints, retry
+`Close` before reopening the store; see [Offline daemon stores](offline-stores.md).
+
 ## Partial failures and retries
 
 Operations made of several native steps can fail in the middle. None of them
@@ -627,8 +644,10 @@ tests:
 var shared *ceph.Container
 
 func TestMain(m *testing.M) {
+
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+	cluster, err := ceph.Run(ctx, image)
 	if err != nil {
 		if cluster != nil {
 			_ = cluster.Terminate(ctx)

@@ -14,7 +14,13 @@ and the Python supervisor. The tool container has no cluster network or
 credentials supplied by the fixture. Its store path is inside that container,
 not on the client machine or Docker host.
 
+The updated project `essential` and `all` images include
+`ceph-objectstore-tool` and `ceph-kvstore-tool`, as well as the supervisor
+requirements. Select a tag compatible with the retained store; for a Ceph
+20.2.4 cluster, for example:
+
 ```go
+toolImage := "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential"
 detached, err := osd.Detach(ctx)
 if err != nil {
     return err
@@ -107,10 +113,14 @@ Use `detached.OpenOfflineTool(ctx, toolImage)` and its `StorePath`, `Run` and
 `Close` methods as above, with `ceph-kvstore-tool` arguments for the MON's
 RocksDB store. Close the attachment before `detached.Reopen(ctx)`. Reopen
 uses the existing store and address and waits for the MON to rejoin; it does
-not bootstrap a new cluster or remove and re-add the member. Assert the
-cluster FSID, MON identity, quorum and recovered native state in the test.
+not bootstrap a new cluster or remove and re-add the member. Its return
+confirms that the reopened MON is in quorum; other members may rejoin later.
+If the next step requires every MON, wait for that full quorum explicitly.
+Assert the cluster FSID, MON identity, quorum and recovered native state in
+the test.
 
 ```go
+toolImage := "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential"
 detached, err := monitor.Detach(ctx)
 if err != nil {
     return err
@@ -133,10 +143,18 @@ if !result.Complete() || result.ExitCode != 0 {
 reopened, err := detached.Reopen(ctx)
 ```
 
-The essential role image does not promise recovery utilities such as
-`ceph-kvstore-tool`. Supply an explicit tool image that has them, for example
-the matching official Ceph image, instead of assuming the cluster's bootstrap
-image also provides offline recovery tools.
+The example uses the updated project `essential` image for a Ceph 20.2.4
+store. A caller using the corresponding project `all` image may pass
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` instead. Both
+provide the OSD and MON tools; a compatible official image such as
+`quay.io/ceph/ceph:v20.2.4`, or a custom toolkit, remains supported.
+
+Older or custom role images may lack these utilities. Select an image that
+actually supplies the requested tools and is compatible with the retained
+store version. Missing capabilities fail explicitly; neither the fixture nor
+the test harness silently substitutes an official image. Repository tests
+reuse their selected essential/aggregate image unless
+`CEPH_TEST_OFFLINE_TOOL_IMAGE` explicitly selects another toolkit.
 
 ## Ownership and failure
 

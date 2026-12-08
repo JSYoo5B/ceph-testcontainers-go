@@ -9,6 +9,7 @@ import (
 )
 
 func ExampleRun() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
 	// HelperImage is the published helper; any image that meets its contract works.
 	backend, err := blockio.Run(ctx, blockio.HelperImage, blockio.WithConfig(blockio.Config{Size: 1 << 30}))
@@ -18,7 +19,7 @@ func ExampleRun() {
 	if err != nil {
 		panic(err)
 	}
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
 		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)))
 	if cluster != nil {

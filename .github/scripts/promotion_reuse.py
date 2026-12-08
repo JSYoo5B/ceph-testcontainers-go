@@ -45,8 +45,7 @@ WORKFLOW = ".github/workflows/release-matrix.yml"
 # publication branch: nothing is tagged or published from it.
 REHEARSAL = "rehearsal/promotion"
 # Branches whose push may reuse a promotion run: the publication branch and
-# its rehearsal. A support line keeps full push validation until its
-# protected path has been demonstrated.
+# its rehearsal. publication_branch also recognizes protected support lines.
 BRANCHES = ("main", REHEARSAL)
 CANDIDATE = "release-candidate-receipt"
 REUSE = "promotion-reuse-receipt"
@@ -63,6 +62,26 @@ PLAN_JOB = "Plan"
 REUSE_JOB = "Promotion reuse"
 RETRY_STEP = "Retry the failed tests once"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
+
+
+def publication_branch(branch):
+    return branch in BRANCHES or re.fullmatch(r"support/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", branch) is not None
+
+
+def attempt_jobs(api, run_id, attempt):
+    """Read a large attempt without reusing partial pages after a server error.
+
+    The jobs endpoint can return a repeatable 5xx for a particular page
+    size. Restart pagination with smaller pages, at most three requests to
+    gh. Authentication and other client errors are not size failures.
+    """
+    for size in (50, 30, 10):
+        try:
+            return api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page={size}", pages="jobs")
+        except subprocess.CalledProcessError as error:
+            if size == 10 or not re.search(r"HTTP 5[0-9]{2}\b", error.stderr or ""):
+                raise
+            print(f"::notice::Jobs API returned a server error at page size {size}; restarting with smaller pages")
 
 
 def gate(branch):
@@ -282,7 +301,7 @@ def qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, c
             reasons.append(reason)
         return condition
 
-    check(branch in BRANCHES, branch + " does not reuse a promotion run")
+    check(publication_branch(branch), branch + " does not reuse a promotion run")
     parents = [parent["sha"] for parent in merged.get("parents", ())]
     check(merged.get("sha") == sha, "the pushed commit was not read")
     check(len(parents) == 2, "the pushed commit is not a merge of two parents")
@@ -377,8 +396,7 @@ def decide(api, download, repository, branch, sha, coverage=None):
                        + "&per_page=100", pages="workflow_runs")
             run = promotion_run(runs, head)
         if run:
-            attempt = "actions/runs/{}/attempts/{}".format(run["id"], run["run_attempt"])
-            jobs = api(attempt + "/jobs?per_page=100", pages="jobs")
+            jobs = attempt_jobs(api, run["id"], run["run_attempt"])
             name = artifact_name(CANDIDATE, run["run_attempt"])
             artifacts = [artifact for artifact in api("actions/runs/{}/artifacts?per_page=100".format(run["id"]),
                                                       pages="artifacts")
@@ -458,7 +476,7 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=True)
     if args.command == "record":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
-        jobs = git_flow.api("actions/runs/{}/attempts/{}/jobs?per_page=100".format(run_id, attempt), pages="jobs")
+        jobs = attempt_jobs(git_flow.api, run_id, attempt)
         content = encode_evidence(collect_evidence(args.rows) if args.rows
                                   else fetch_evidence(git_flow.api, fetch_archive, run_id))
         receipt = candidate_receipt(repository, event["number"], event["base"]["ref"], event["head"]["sha"],

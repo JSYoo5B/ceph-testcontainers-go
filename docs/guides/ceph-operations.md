@@ -9,13 +9,14 @@ partial results and restoration handles.
 
 ## Removing, detaching and reopening an OSD
 
-Three handle methods take an OSD out of service, with different outcomes:
+Choose the operation by who changes Ceph registration and what must survive:
 
 | Call | Container | Store and registration | Next step |
 | --- | --- | --- | --- |
 | `Stop` / `Start` on the `OSDContainer` | stopped, kept | kept; Ceph marks the OSD down, then out unless `noout` is held | `Start` the same container |
 | `OSDContainer.Detach` (only with `OSDStorage.WithVolume`) | removed | store kept in the owned volume, registration kept; Ceph marks the OSD down, then out unless `noout` is held | `DetachedOSD.Reopen` starts a new container on the store and returns a new handle |
 | `OSDContainer.Remove` | removed | drained, purged from Ceph, directory discarded | none; `AddOSD` creates a new OSD |
+| `OSDContainer.Release` after the SUT purges it | removed | fresh OSDMap absence required; owned store discarded without another purge | `AddOSD` can reuse the numeric ID after cleanup completes |
 
 `Stop` and `Start` act on the Docker container embedded in the OSD handle.
 `Remove` and `Detach` check the Ceph registration UUID, fence the Docker
@@ -25,6 +26,11 @@ refuses an OSD during and after detachment. Use the handle returned by
 launch recipe recorded, or from the image of `OSDOptions.WithImage`; it refuses
 `WithPlacement`. See [OSD storage](../internals/osd-storage.md) for the store
 checks.
+
+`Release` is cleanup after an external purge, not a way to perform one. Keep
+the original handle; an uncertain container or store deletion keeps ownership
+and blocks new registrations until a retry completes. See
+[After the SUT purges an OSD](../../ceph/README.md#after-the-sut-purges-an-osd).
 
 For native recovery tools while the daemon is detached, and for copying and
 restoring one offline OSD store before reopening it, see

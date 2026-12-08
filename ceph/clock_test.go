@@ -148,7 +148,7 @@ func TestClockInterposerAdmission(t *testing.T) {
 
 func TestClockConfigValidation(t *testing.T) {
 	resolve := func(opts ...testcontainers.ContainerCustomizer) error {
-		_, err := resolveOptions(DefaultImage, opts)
+		_, err := resolveOptions(testImage, opts)
 		return err
 	}
 	three := WithClusterConfig(ClusterConfig{}.WithMonitorCount(3))
@@ -230,11 +230,11 @@ func TestClockHelperIsAdmittedBeforeAnythingStarts(t *testing.T) {
 	clockHelperFiles = func(context.Context, string, string) ([]byte, []byte, error) {
 		return clockTestManifest(t, good, func(m map[string]any) { m["interposer"].(map[string]any)["intercept_syscall"] = true }), good, nil
 	}
-	c, err := Run(t.Context(), DefaultImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a")))
+	c, err := Run(t.Context(), testImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a")))
 	if c != nil || !errors.Is(err, ErrImageCapability) || !strings.Contains(err.Error(), "default build") {
 		t.Fatalf("an intercept-syscall helper reached the cluster: %v, %v", c, err)
 	}
-	settings, err := resolveOptions(DefaultImage, []testcontainers.ContainerCustomizer{WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a"))})
+	settings, err := resolveOptions(testImage, []testcontainers.ContainerCustomizer{WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestInitialMonitorsAreArmedByAddMonitor(t *testing.T) {
 	clockHelperFiles = func(context.Context, string, string) ([]byte, []byte, error) {
 		return clockTestManifest(t, good, nil), good, nil
 	}
-	settings, err := resolveOptions(DefaultImage, []testcontainers.ContainerCustomizer{
+	settings, err := resolveOptions(testImage, []testcontainers.ContainerCustomizer{
 		WithClusterConfig(ClusterConfig{}.WithMonitorCount(3)),
 		WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a", "b")),
 	})

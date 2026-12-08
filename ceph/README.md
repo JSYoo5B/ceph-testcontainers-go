@@ -23,7 +23,7 @@ and the versioning policy are in the [root README](../README.md#requirements).
 
 ## Usual order of use
 
-1. **Start the cluster.** `ceph.Run(ctx, img, opts...)` with `ceph.DefaultImage`
+1. **Start the cluster.** `ceph.Run(ctx, img, opts...)` with your chosen image
    (or role images through `WithImageOptions`) builds and waits for the whole
    topology. Settings are grouped values, each passed through one option:
    `WithClusterConfig` (MON/MGR/OSD counts, OSD layout, CRUSH root, pool
@@ -80,8 +80,9 @@ and the versioning policy are in the [root README](../README.md#requirements).
 
 ```golang
 func TestRADOSRoundTrip(t *testing.T) {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := t.Context()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados"})),
 	)
 	testcontainers.CleanupContainer(t, cluster) // also owns a partial cluster
@@ -97,7 +98,7 @@ func TestRADOSRoundTrip(t *testing.T) {
 	}
 	// The client image must contain the tools the test uses. WithClient joins
 	// the cluster network and copies ceph.conf and the admin keyring.
-	client, err := testcontainers.Run(ctx, ceph.DefaultImage, cluster.WithClient(), ceph.WithIdleEntrypoint())
+	client, err := testcontainers.Run(ctx, image, cluster.WithClient(), ceph.WithIdleEntrypoint())
 	testcontainers.CleanupContainer(t, client) // registered later, so removed first
 	if err != nil {
 		t.Fatal(err)
@@ -134,8 +135,10 @@ give `go test` a generous `-timeout` when several clusters run in one package.
   a process on a Linux Docker host connect directly. IPv6, dual-stack and a
   separate cluster network are bridge-mode options.
 - **Placement is logical.** All daemons share one Docker engine; CRUSH hosts,
-  racks and zones test placement rules, not physical failure tolerance, and OSD
-  files are sparse, so fullness is simulated with full ratios.
+  racks and zones test placement rules, not physical failure tolerance. Default
+  OSD files are sparse; full ratios exercise Ceph admission policy. For actual
+  filesystem ENOSPC, select an
+  [independently bounded daemon filesystem](#independently-bounded-daemon-filesystems).
 - **Regional zones.** `WithZoneConfig` places one cluster's daemons and clients
   in logical availability zones with an owned routed boundary between them,
   which `fault.ApplyZoneProfile` delays or cuts and `Container.Zones` reports;

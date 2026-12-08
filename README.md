@@ -28,7 +28,8 @@ Documentation for a published release is available at its Git tag.
 ## Packages
 
 - [`ceph`](ceph/README.md): the cluster. MON, MGR and OSD topology, pools,
-  Cephx identities, configuration and health.
+  Cephx identities, configuration and health, retained offline stores and
+  independently bounded daemon filesystems.
   - [`ceph/diagnostics`](ceph/diagnostics/README.md): read-only diagnostics
     reports, crash metadata and secret redaction for a cluster.
   - [`ceph/expect`](ceph/expect/README.md): pure evaluations of captured
@@ -38,9 +39,9 @@ Documentation for a published release is available at its Git tag.
     post-test checks, log and crash verification, a failure archive and
     `Terminate`.
   - [`ceph/preflight`](ceph/preflight/README.md): a shareable report, before
-    any fixture starts, of whether the selected Docker engine meets the
-    prerequisites of the engine-dependent features: block I/O and network
-    faults, zone boundaries, CPU limits, host networking, packet capture,
+    any fixture starts, of Docker engine prerequisites and operation-specific
+    image requirements. Engine checks cover block I/O and network faults, zone
+    boundaries, CPU, I/O and memory limits, host networking, packet capture,
     IPv6 bridges and the RBD immutable object cache.
 - [`rbd`](rbd/README.md): RBD pools and namespaces, image watchers and locks,
   backup and restore.
@@ -77,8 +78,8 @@ Documentation for a published release is available at its Git tag.
 - [`dashboard`](dashboard/README.md): the Ceph Dashboard of a cluster whose
   managers ship it, with an owned HTTPS listener and account, and the Object
   Gateway pages of one owned gateway.
-- [`fault`](fault/README.md): container pause, CPU limits, network delay,
-  loss, rate, packet faults and endpoint interruption, zone-boundary profiles
+- [`fault`](fault/README.md): container pause, CPU, I/O and memory limits,
+  network delay, loss, rate, packet faults and endpoint interruption, zone-boundary profiles
   and damaged replicas on existing fixtures.
   [`fault/blockio`](fault/blockio/README.md) prepares an owned disposable OSD
   main device for bounded delay and EIO faults.
@@ -111,8 +112,9 @@ exist.
   [the host network guide](docs/guides/host-network.md).
 - Access to pull the Ceph image and the Ryuk image.
 
-The default image, `ceph.DefaultImage`, is the release tag of the published,
-pruned official Tentacle 20.2.4 aggregate for AMD64 and ARM64. A compatible
+Choose the Ceph image for your test and pass it to `Run`. The examples use
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`,
+a published, pruned Tentacle 20.2.4 aggregate for AMD64 and ARM64. A compatible
 rebuild is published under the same tag; pass a digest reference to `Run`
 when a test needs one exact build.
 Explicit `ceph.ImageSet` selections use essential + client for ordinary
@@ -144,8 +146,10 @@ import (
 )
 
 func TestWithCeph(t *testing.T) {
+
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := t.Context()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app"})),
 	)
 	testcontainers.CleanupContainer(t, cluster)
@@ -176,7 +180,8 @@ test user. Like `ceph.Run`, each returns a partially started fixture together
 with its error, so register its cleanup before checking the error:
 
 ```golang
-objects, err := rgw.Run(ctx, ceph.DefaultImage)
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+objects, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, objects)
 if err != nil {
 	t.Fatal(err)
@@ -195,7 +200,8 @@ if err != nil {
 To serve several services from one cluster, pass their options to `ceph.Run`:
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image,
 	rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 	cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
 	rgw.WithGateways(rgw.Config{Name: "s3"}),
@@ -212,13 +218,17 @@ Guides for tasks that span packages:
   [Ceph cluster operations](docs/guides/ceph-operations.md): the `ceph`
   concepts that span several APIs; each API is documented in its godoc.
 - [Fault injection](docs/guides/fault-injection.md): stopping, pausing and
-  disconnecting daemons and clients, delaying or dropping messages, fencing,
-  full clusters and damaged replicas.
+  disconnecting daemons and clients, limiting resources, delaying or dropping
+  messages, fencing, full clusters and damaged replicas.
+- [Offline daemon stores](docs/guides/offline-stores.md): detach an OSD or MON,
+  run native tools on its retained store, checkpoint an OSD and reopen it.
 - [Host network](docs/guides/host-network.md): bridge and host networking, and
   connecting native clients from the test process.
 - [Docker Desktop setup](docs/guides/desktop-setup.md): finding the engine the
   tests use on macOS and Windows, sizing its VM, and an opt-in script that
   plans, applies, verifies and undoes the settings.
+- [Docker Desktop modules](docs/guides/desktop-modules.md): check and load
+  operator-supplied modules for kernel clients and device-mapper targets.
 - [Regional zones](docs/guides/regional-zones.md): one cluster with logical
   availability zones on a single Docker engine, and delaying or cutting the
   network between the zones.

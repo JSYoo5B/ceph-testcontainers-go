@@ -6,8 +6,8 @@ meets its prerequisites. The report is safe to share: keep it in the test
 output, a CI artifact or an issue. It covers the engine itself and every
 fixture feature whose success depends on the engine: the block I/O faults of
 [`fault/blockio`](../../fault/blockio/README.md), the network profiles and
-CPU limits of [`fault`](../../fault/README.md), zone boundaries, host
-networking, packet capture, the IPv6 address families and the RBD immutable
+CPU, I/O and memory limits of [`fault`](../../fault/README.md), zone boundaries,
+host networking, packet capture, the IPv6 address families and the RBD immutable
 object cache. Preflight is something the test asks for: no fixture runs it,
 and a fixture's own operation-time checks still decide.
 
@@ -125,7 +125,7 @@ takes: `BlockIO` is `blockio.Run`'s image (`blockio.HelperImage`), `Netem` is
 of `ZoneConfig.WithHelperImage` (`fault.NetemHelperImage` qualifies),
 `Capture` is `capture.Request.HelperImage` (an image of contract 1 of the
 packet-capture extension, such as `extension-capture-v1`), and `Ceph` is the
-Ceph image of the fixture, such as `ceph.DefaultImage` or a role image with
+Ceph image of the fixture, such as your aggregate or a role image with
 `python3`. A helper level call needs the field of every requested capability
 and refuses a field that no requested capability uses; an inspect call
 refuses every field. One call can therefore observe block I/O and network
@@ -140,6 +140,7 @@ What each capability's helper does:
 | `zone.boundary` | A router-shaped container with the router's sysctls (`net.ipv4.ip_forward=1`, `send_redirects=0`) and no capability, and a route agent with `NET_ADMIN` only in the router's namespace. | The agent runs `ip` and adds and removes a route on the router's loopback. |
 | `cpu.limit` | An idle container of the Ceph image with a limit of half a CPU. | `fault.ApplyCPULimit`'s read of `/proc/1/cgroup`, `cpu.max` and `cpu.stat`, which must show a cgroup namespace of its own and the limit. |
 | `io.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's backing-device resolver and guarded `io.max` apply/read/restore path, on the disposable helper's own cgroup. Removal also clears an interrupted probe. This checks access and settings, not a workload's attribution. |
+| `memory.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's guarded `memory.high` and `memory.max` apply/read/restore path, on the disposable helper's own cgroup. It establishes access and settings, not reclaim, OOM or recovery under a workload. |
 | `host-network` | A host-network container of the Ceph image that binds the host address on a port the kernel chooses: `ceph.Run`'s host port reservation, answering each connection with a fixed banner. | This process connects to it with `ceph.Run`'s banner probe and its five-second window. |
 | `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
 | `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
@@ -154,8 +155,8 @@ fixture.
 Each helper is removed on success, failure, timeout and cancellation, with a
 fresh 30-second context when the caller's has ended. `Report.Helpers` records
 each temporary resource by a fixed name (`blockio.helper`, `network.helper`,
-`zone.router`, `zone.agent`, `cpu.helper`, `host-network.listener`,
-`capture.helper`, `ipv6.bridge`, `ipv6.helper`,
+`zone.router`, `zone.agent`, `cpu.helper`, `io.helper`, `memory.helper`,
+`host-network.listener`, `capture.helper`, `ipv6.bridge`, `ipv6.helper`,
 `immutable-object-cache.helper`) and whether its removal was confirmed; when
 it was not, it names the container or bridge and `Observe` returns an error
 along with the report.
@@ -189,6 +190,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `cpu.cfs-quota` | `cpu.limit` | The engine reports CFS bandwidth control. |
 | `cpu.controller` | `cpu.limit` | A limited container has a cgroup namespace of its own whose `cpu.max` shows the limit. |
 | `io.controller` | `io.limit` | A backing device is resolved and all four `io.max` keys are applied, read back and restored through the operation's helper path. |
+| `memory.controller` | `memory.limit` | `memory.high` and `memory.max` are applied, read back and restored through the operation's guarded helper path. |
 | `host-network.address` | `host-network` | A host-network container binds the host address on the Docker host. |
 | `host-network.reach` | `host-network` | This process reaches that listener and reads its banner. |
 | `capture.helper-start` | `capture` | The capture helper started with `NET_RAW`. |

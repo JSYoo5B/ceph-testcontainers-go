@@ -15,10 +15,11 @@ import (
 // advances the test while the SUT keeps writing checkpoints. The destination
 // bytes are still compared separately. This example is compiled, not run.
 func ExampleContainer_WatchDirectory() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
 	var clusters [2]*cephfs.Container
 	for i := range clusters {
-		cluster, err := cephfs.Run(ctx, ceph.DefaultImage)
+		cluster, err := cephfs.Run(ctx, image)
 		if cluster != nil {
 			defer func() { _ = cluster.Terminate(context.Background()) }()
 		}

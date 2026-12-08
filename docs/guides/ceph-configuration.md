@@ -58,7 +58,8 @@ Their options are `ceph.Option` values that `ceph.Run` accepts, so one cluster c
 serve RBD, CephFS and S3 clients together:
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)),
 	rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 	cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
@@ -122,7 +123,8 @@ then has one entry of each family for each enabled Messenger protocol: v2,
 and v1 unless [NetworkConfig.WithMessengerMode](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#NetworkConfig.WithMessengerMode) removes it.
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image,
 	ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack)))
 observer, err := ceph.Observe(cluster)
 if err != nil {
@@ -258,8 +260,11 @@ behaviours natively.
 
 - All daemons run on one Docker engine. CRUSH hosts and racks are logical; they
   test placement rules, not physical failure tolerance.
-- OSDs use sparse files. Low full ratios simulate fullness; nothing fills a real
-  device.
+- Default OSDs use sparse files. Low full ratios exercise Ceph admission
+  policy without filling storage. `OSDStorage.WithFilesystemLimit` and
+  `MonitorStorage.WithFilesystemLimit` instead prepare isolated tmpfs stores
+  that `ExhaustFilesystem` can fill to ENOSPC; they never fill the engine
+  disk. See [bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems).
 - Kernel RBD mapping and kernel or FUSE CephFS mounts are not part of the module.
   Test data paths with user-space clients (librados, librbd, libcephfs, S3).
 - The module prepares and observes server-side conditions. It is not an
@@ -317,10 +322,10 @@ a helper applies or restores it.
 
 ### Ceph releases
 
-- Tentacle 20.2.4 (`DefaultImage`) is the default and is tested on every change.
+- Repository tests select Tentacle 20.2.4 by default and run it on every change.
 - Umbrella 21.2.0 and Squid 19.2.5 are supported. A full Periodic run
   covers every runtime category on their role images, and the release matrix
-  runs them on PRs and pushes to production, release and support branches.
+  runs them on PRs and pushes to production and support branches.
   Ordinary development checks use Tentacle (see
   [Supported releases](../contributing/ci.md#supported-releases)).
 - Most release-specific behaviour is in the [rbd](../../rbd/README.md),

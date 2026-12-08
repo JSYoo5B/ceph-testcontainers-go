@@ -16,8 +16,9 @@ Project planning calls the three positions **product.major.minor**. In a Go
 tag such as `v1.3.2` they are the Go major (1), minor (3) and patch (2).
 A new stable feature release increments the middle number for new features
 or compatible public APIs. A patch increments the last number for bug or
-security fixes. Reserve a new product for a substantial redesign of the
-product itself. A planned API removal does not need one.
+security fixes and may introduce deprecation notices while retaining the
+existing APIs and their behavior. Reserve a new product for a substantial
+redesign of the product itself. A planned API removal does not need one.
 
 By default, preserve import paths, public signatures and documented behavior
 throughout a product line. Move implementation behind the existing entry
@@ -41,20 +42,22 @@ To replace an API, ship the replacement alongside the old entry point, add a
 Go `Deprecated:` paragraph naming the replacement to the old API's
 documentation, and keep the old API, its documented behavior and its tests.
 
-The paragraph starts with `As of vX.Y.0,`, naming the declaration release
-defined below: the stable feature release the change ships in, which for a
-change on `develop` is the next one. The replacement follows, as in
-`Deprecated: As of v1.1.0, use Namespace.Remove, ...`. The paragraph names
-no removal release or date, because removal eligibility depends on later
-releases and is not a schedule.
+The paragraph starts with `As of vX.Y.Z,`, naming the actual stable declaration
+release that ships the notice. A stable patch release may introduce a notice
+while retaining the existing API and its behavior. The replacement follows,
+as in `Deprecated: As of v1.2.1, supply your own Ceph image to Run, ...`. The
+paragraph names no removal release or date, because removal eligibility
+depends on later releases and is not a schedule.
 
-The grace period starts with the declaration release: the first stable
-release that contains both the replacement and the deprecation notice. The
-old API stays through the next two stable feature releases of that product
-line. Removal becomes eligible in a later stable feature release only when
-both conditions hold at that release's publication:
+The grace period starts at publication of the declaration release: the first
+stable release that contains both the replacement path and the deprecation
+notice. Issue creation, merge and an unreleased version label do not start
+the period. The old API stays through the next two stable feature releases
+of that product line. Removal becomes eligible in a later stable feature
+release only when both conditions hold at that release's publication:
 
-- three calendar months have elapsed since the declaration release, and
+- three calendar months have elapsed since the declaration release was
+  published, and
 - two stable feature releases after the declaration release have already
   shipped with the old API still present.
 
@@ -78,12 +81,13 @@ GitHub Release notes of the release that ships it.
 
 ### Worked example
 
-An API is deprecated in v1.1.0, the declaration release.
+An API is deprecated in the stable patch v1.1.1, the declaration release.
+Its publication starts the grace period.
 
 | Situation | Result |
 | --- | --- |
-| v1.1.0 (declaration) | The old API and its tests stay beside the replacement. |
-| v1.1.1, v1.2.0-rc.1 | Patches and prereleases neither count nor remove anything. |
+| v1.1.1 (declaration) | The old API and its tests stay beside the replacement. |
+| v1.1.2, v1.2.0-rc.1 | Patches and prereleases neither count nor remove anything. |
 | v1.2.0 and v1.3.0 | The old API is still present in both. They are the two feature releases that must ship with it. |
 | Three months have elapsed, but only v1.2.0 has shipped | Not eligible. v1.3.0 keeps the API. |
 | v1.2.0 and v1.3.0 have shipped, but v1.4.0 would be published before three months have elapsed | Not eligible. v1.4.0 keeps the API; reconsider at v1.5.0. |
@@ -104,11 +108,11 @@ ongoing development.
 
 A line's routine maintenance ends when the next stable feature release or
 product version is published. A prerelease, an open promotion PR or a
-stabilization branch of the next line does not end it.
+candidate of the next line does not end it.
 
 | Moment | Line receiving routine fixes | Earlier lines |
 | --- | --- | --- |
-| v1.0.0 is the latest stable release; `release/1.1` is being stabilized | 1.0.x | None yet. |
+| v1.0.0 is the latest stable release; the v1.1 candidate is being stabilized | 1.0.x | None yet. |
 | v1.1.0-rc.1 is published | 1.0.x | A prerelease changes nothing. |
 | v1.1.0 is published | 1.1.x | 1.0.x stops receiving routine patches. Its tags stay usable. |
 | v2.0.0 is published | 2.0.x | The final 1.N.x stops receiving routine patches. |
@@ -125,9 +129,10 @@ API or tag.
 For each fix, identify from the shipped code and tests whether the
 maintained line is affected, and record the affected versions or the
 evidence that the defect is absent. The correction and its regression
-coverage land on `develop`. The maintained line's release branch and any
-release under stabilization follow `develop` to a commit that has them;
-nothing is applied to a release line first. Verify the correction on the
+coverage land on `develop` when affected. The feature candidate advances
+with its develop-to-main PR. A published-line patch starts at its published
+tag or `support/X.Y` maintenance tip and carries only the reviewed correction,
+excluding next-version features on develop. Verify the correction on the
 line's candidate, including the original failing condition and the corrected
 result, and publish a patch tag. The
 [branch flow](git-flow.md#stabilization-hotfixes-and-propagation) describes
@@ -139,7 +144,7 @@ A patch on a line that is no longer maintained is a maintainer's decision for
 that one case, not a standing commitment. When one is approved, record the
 affected version, the reason, the validation and the publication target in
 the issue that asks for it and in the patch's release notes. Register the
-line's `support/X.Y` branch from its latest stable tag as the
+line's `support/X.Y` branch from its latest stable tag if it does not exist, as the
 [branch flow](git-flow.md#stabilization-hotfixes-and-propagation) describes,
 adapt the correction to that line's API and dependencies, verify it on that
 line's own candidate and publish it from there. The patch does not make that
@@ -153,7 +158,10 @@ way.
    Review the diff from the prior tag, including exported signatures,
    `go.mod`/`go.sum`, bootstrap defaults and failure/cleanup contracts.
    Before freezing, confirm that every `Deprecated:` notice new since the
-   prior tag names this release in its `As of vX.Y.0,` prefix.
+   prior tag names this stable declaration release in its `As of vX.Y.Z,`
+   prefix, including when it is a patch. For a prerelease candidate, name its
+   intended stable release; the grace period begins only when that stable
+   release containing the notice and replacement path is published.
 2. Write concise final release notes from the previous release and the final
    source. Describe the net changes users receive compared with the previous
    published release, not the intermediate states of unreleased work; a feature
@@ -168,7 +176,7 @@ way.
    and compile new examples. Compilation is not a native run.
 4. Verify Code checks and the complete release matrix for the exact
    production or support branch push commit that will receive the tag. On
-   `main` the matrix is either the push run's own or the promotion PR's,
+   `main` or `support/X.Y` the matrix is either the push run's own or the promotion PR's,
    through a verified [promotion reuse](ci.md#promotion-reuse); the
    `git_flow.py evidence` command says which and names the source run.
    Record the branch, full SHA, workflow runs, attempts, job conclusions and
@@ -201,10 +209,13 @@ retry passed. The kind of failure decides whether it blocks the candidate:
 | A test that failed in its retry too | The same test failed twice in one job | Blocked until it is diagnosed. |
 | A defect of the library's behaviour | A public function returns a wrong result or leaks a resource | Blocked, unless the release notes name it as a known issue with its limit. |
 
-A fix of a test or of CI alone does not change the candidate: the release
-line keeps the validated commit and the fix lands on `develop` only. A
-library fix that blocks the candidate lands on `develop`, the release line
-follows `develop` again, and the new commit is validated anew.
+A nonblocking test or CI fix waits until after publication so the candidate
+stays frozen. A blocking correction lands on develop through review. The
+existing develop-to-main promotion PR then receives a new head and a
+`synchronize` event that runs the complete matrix again. Record the old/new
+candidate SHAs, correction PR and validation run/attempt. No release-target
+synchronization PR or protection change is involved. For a support candidate,
+update its patch PR with the reviewed correction and qualify that new head.
 
 Once a failure is confirmed to block the candidate, cancel that candidate's
 Release matrix run: its remaining results decide nothing, the new commit is

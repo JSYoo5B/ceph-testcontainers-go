@@ -3,14 +3,16 @@
 ## Introduction
 
 The module runs real Ceph daemons from a Ceph container image and configures
-them at run time. This guide explains which image is used by default, which
+them at run time. This guide explains how to choose an image, which
 Ceph releases are supported and how they differ, how to select a separate image
 for each daemon role, and what an image must contain.
 
-## Default image
+## Choosing an image
 
-`ceph.DefaultImage` is the published, pruned Tentacle dependency-role
-aggregate, named by its release tag:
+The consumer selects the Ceph release, distribution, registry and build,
+then passes that reference to `Run` or supplies role images through
+`ImageOptions.WithImageSet`. For example, this published, pruned Tentacle
+aggregate supplies every baseline role:
 
 ```text
 ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all
@@ -21,8 +23,8 @@ The tag is a multi-architecture manifest for `linux/amd64` and
 [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
 publishes every image as `<variant>-<release>-<role>` and replaces a
 published image under the same tag when it is rebuilt, for example after a
-packaging correction or when a role gains a binary the module needs. The
-default therefore follows compatible rebuilds without a new module version.
+packaging correction or when a role gains a binary the module needs. A
+selected tag therefore follows compatible rebuilds without a new module version.
 
 Which build a host runs is the caller's choice, as for any image reference:
 
@@ -31,27 +33,36 @@ Which build a host runs is the caller's choice, as for any image reference:
   (`docker pull`), so refreshing and caching follow your own pull policy.
 - For one exact build, pass its digest reference
   (`ghcr.io/jsyoo5b/ceph-testcontainers-images@sha256:...`) or a local image
-  ID to `Run` instead of the default. Tags, digests and local image IDs are
+  ID to `Run`. Tags, digests and local image IDs are
   all accepted, for `Run` and for every `ImageSet` role.
-- The module neither resolves a tag to a digest, checks that an image is
-  current, nor reports which build ran. Record `docker image inspect` output
-  in your own test run when you need that evidence.
+- The module neither resolves a tag to a digest nor checks that an image is
+  current. `preflight.ObserveImages` records the supplied reference and the
+  observed image ID when readable; that snapshot describes its probe, not a
+  later fixture container. Record `docker image inspect` output for the
+  containers in your own test run when you need exact-build evidence.
+
+Use [`preflight.ObserveImages`](../../ceph/preflight/README.md#image-requirements)
+to check the image requirements of selected operations before starting the
+fixture. An observed contract does not certify every role requirement or
+predict a successful fault or recovery. Engine prerequisites have their own
+`preflight.Observe` report.
 
 The module needs no image of its own. It supplies the FSID, keys,
 configuration, daemon IDs, addresses, bootstrap commands and entrypoints when
 it starts each container, so any image that meets the
-[requirements](#role-images) can replace the default.
+[requirements](#role-images) can be selected.
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image)
 ```
 
 ## Supported releases
 
 | Release | Status | Tested image |
 | --- | --- | --- |
-| Tentacle 20.2.x | Default; every feature on 20.2.4. 20.2.0 to 20.2.3 have no `aes256k` keys | Pruned official aggregate that `ceph.DefaultImage` names, and the `official-20.2.4-<role>` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.0, with the [known issues](known-release-issues.md) of that release; the default remains Tentacle | Published official role images, the `official-21.2.0-<role>` tags; official amd64 requires x86-64-v3 |
+| Tentacle 20.2.x | Repository test default; every feature on 20.2.4. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.4-all` aggregate and the `official-20.2.4-<role>` role tags |
+| Umbrella 21.2.x | Periodic CI on 21.2.0, with the [known issues](known-release-issues.md) of that release; repository tests default to Tentacle | Published official role images, the `official-21.2.0-<role>` tags; official amd64 requires x86-64-v3 |
 | Squid 19.2.x | Supported on 19.2.5, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.5-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.5` |
 
 Support is established on the patch each row names: the repository's
@@ -505,7 +516,7 @@ None of these runs makes another pairing, another role or a downgrade supported.
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `DefaultImage`, `Run`, `FactsOf`,
+- [`ceph`](../../ceph/README.md): `Run`, `FactsOf`,
   `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`),
   `DaemonOptions.WithImage`, the error categories.
 - [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and

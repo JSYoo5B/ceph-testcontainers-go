@@ -16,6 +16,8 @@ Block I/O faults run a privileged keeper container from their own helper
 image, such as `blockio.HelperImage` (see [Delaying or failing an OSD's device](#delaying-or-failing-an-osds-device)).
 I/O throughput limits use a privileged helper from the OSD image, with host
 PID and cgroup namespaces (see [I/O limits](#limiting-an-osds-io)).
+Memory limits use the same privileges with the target container's image
+(see [Memory limits](#limiting-a-containers-memory)).
 Clock offsets copy a file out of the clock helper, such as
 `fault.ClockHelperImage`, and never run it (see [Offsetting a MON's wall clock](#offsetting-a-mons-wall-clock)).
 
@@ -25,6 +27,7 @@ Clock offsets copy a file out of the clock helper, such as
 | A daemon or client is alive but silent | `fault.Pause` | No replies, no closed connection; down only after heartbeat grace | Yes | `PauseLease.Resume` |
 | A daemon or client is alive but slow | `fault.ApplyCPULimit` | Replies and heartbeats arrive late; the process, its memory and its connections stay | Yes | `CPULimitLease.Restore` |
 | An OSD has limited IOPS or bandwidth | `fault.ApplyIOLimit` | Writes or reads wait for the device budget; no fixed latency is promised | Not tested | `IOLimitLease.Restore` |
+| A daemon is under reclaim pressure or a hard memory ceiling | `fault.ApplyMemoryLimit` | Throttling or cgroup OOM under a workload; no fixed delay or death time | Not tested | `MemoryLimitLease.Restore`, then explicit restart if needed |
 | A MON's wall clock is wrong | `fault.ApplyClockOffset` on a MON armed with `ceph.ClockConfig` (opt-in clock helper) | `MON_CLOCK_SKEW` after the next timecheck round; the process and its quorum stay | Yes | `ClockOffsetLease.Restore` |
 | A container loses one Docker network | `fault.InterruptNetwork` | The endpoint disappears | No | `NetworkInterruption.Restore` |
 | Packets a container sends are delayed, dropped, rate-limited, reordered, duplicated or corrupted | `fault.ApplyNetworkProfile` (opt-in netem helper) | Slow or lossy replies from that container; connections stay up | No | `NetworkProfileLease.Restore` |
@@ -35,6 +38,7 @@ Clock offsets copy a file out of the clock helper, such as
 | One client session is fenced | `override.AddBlocklist` | The OSDs reject that session | Yes | `BlocklistHandle.Restore` |
 | A failed OSD stays up or in | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
 | The cluster reports nearfull, backfillfull or full | `override.SetFullRatios` | `OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL` | Yes | `FullRatiosHandle.Restore` |
+| One OSD or MON filesystem runs out of bytes | `WithFilesystemLimit`, then the daemon's `ExhaustFilesystem` | Native ENOSPC; daemon failure and recovery need separate observations | Yes | `FilesystemExhaustion.Release`, then explicit daemon recovery |
 | A chosen OSD serves one PG, so a fault hits the serving target | `Pool.OverridePGPrimary`, then `OSDContainer.Stop` or `fault.Pause` of that OSD | The PG's acting primary is the chosen OSD; once that OSD is down, a survivor serves the PG | Yes | `PGPrimaryOverrideHandle.Restore` |
 | An OSD's main device is slow or returns I/O errors | `fault/blockio`: `Container.AttachOSD`, then `Container.Apply` | Slow OSD operations; with EIO the OSD can abort and clients see timeouts | Not tested | `Container.Restore`, then restart the OSD |
 | A replica is damaged | `fault.InjectObjectDataError`, `DeepScrubPG`, `RepairPG` | Scrub errors, `PG_DAMAGED` | Yes | `RepairPG` or OSD restart |
@@ -193,6 +197,36 @@ first), a container that was restarted while limited, and settings changed
 outside the lease, which it does not overwrite. A stopped container only gets
 its settings back. Restore before stopping, restarting or pausing the target.
 
+## Limiting a container's memory
+
+`fault.ApplyMemoryLimit` sets `memory.high` (`MemoryLimit.HighBytes`) for
+reclaim/throttling, `memory.max` (`MaxBytes`) for a hard ceiling, or both.
+Zero leaves a control unchanged; selected values must be positive,
+page-aligned and below the current baseline. The target must be a running
+container owned by the cluster. Limits cover every process in that container.
+
+The helper uses the target image's Python 3 and sleep, runs privileged as
+root with host PID and cgroup namespaces, and has no network or Docker
+socket. It changes only the admitted cgroup v2 generation's selected runtime
+controls; it does not change Docker configuration, ancestors, swap or
+protection settings. `preflight.CapabilityMemoryLimit` checks the same
+write/read/restore path on a disposable helper before the fixture starts.
+An observed prerequisite does not establish a workload effect.
+
+Compare `MemoryLimitLease.Status().Kernel.Events` around a bounded SUT
+workload to attribute reclaim or OOM. A hard ceiling can kill a process;
+`memory.high` alone is not an OOM request. After the target stops, `Kernel`
+is nil and `Status` retains Docker's `OOMKilled` and exit outcome.
+`LastKernel` is historical, and exit 137 alone never proves OOM.
+
+Keep a non-nil lease returned with an error and restore it with a fresh
+context. `Restore` puts back exact finite or unlimited baselines and removes
+the helper; it refuses foreign selected values or a restarted generation.
+Restore before restarting the daemon. It does not restart the daemon or
+recover lost data. Cluster teardown also restores outstanding leases.
+See [Live memory pressure and hard ceilings](../../fault/README.md#live-memory-pressure-and-hard-ceilings)
+for the qualified engine configurations and their limits.
+
 ## Offsetting a MON's wall clock
 
 [`fault.ApplyClockOffset`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyClockOffset)
@@ -209,8 +243,9 @@ never selected implicitly; `ceph.DaemonOptions.WithClockInstrumentation` arms
 one MON that `AddMonitor` adds:
 
 ```golang
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)),
 	ceph.WithClockConfig(clock))
 // ...
@@ -938,6 +973,31 @@ Two other storage layers stop differently:
   space. Setting one above the current share (`override.SetConfig`, section
   `mon`) raises `MON_DISK_LOW` or `MON_DISK_CRIT` without writing anything.
 
+### Exhausting an isolated daemon filesystem
+
+For a real filesystem ENOSPC condition, select
+`OSDStorage.WithFilesystemLimit` or `MonitorStorage.WithFilesystemLimit`
+before cluster startup, then call that daemon's `ExhaustFilesystem` with
+positive byte and time budgets. Each daemon gets a separate bounded tmpfs
+volume and keeper. This fills neither the engine disk nor a sibling daemon's
+store, and it differs from the full-ratio policy and BlueStore allocator
+exhaustion above.
+
+Retain the returned `FilesystemExhaustion`, including on error. Only
+`Status().Outcome == "byte-ceiling"` establishes a write that returned
+ENOSPC with no available bytes and free inodes. Budget exhaustion, OOM,
+inode exhaustion or an incomplete result does not establish that condition.
+`Release` removes the owned filler after its writer has stopped; retry
+uncertain cleanup with a fresh context. It does not restart a failed daemon
+or restore quorum. Perform recovery explicitly and check the SUT's data.
+
+These tmpfs ceilings reserve no RAM and may encounter memory pressure before
+ENOSPC; budget total store and process memory against the engine. Ordinary
+volume-backed offline tools/checkpoints, shared OSD in-memory storage and
+MemStore cannot be combined with this backend. See
+[Independently bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems)
+for allocation limits, keeper lifetime and cleanup.
+
 ## Damaging a replica
 
 [`fault.InjectObjectDataError`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#InjectObjectDataError)
@@ -1184,11 +1244,12 @@ them under a deadline instead of asserting once.
 
 ## Related APIs
 
-- [`fault`](../../fault/README.md): `Pause`, `ApplyCPULimit`, `InterruptNetwork`, `ApplyNetworkProfile`, `ApplyZoneProfile`, `InjectObjectDataError`.
+- [`fault`](../../fault/README.md): `Pause`, `ApplyCPULimit`, `ApplyIOLimit`, `ApplyMemoryLimit`, `InterruptNetwork`, `ApplyNetworkProfile`, `ApplyZoneProfile`, `InjectObjectDataError`.
 - [`fault/blockio`](../../fault/blockio/README.md): delay and EIO faults on an owned OSD device.
 - [Regional zones](regional-zones.md): `ceph.WithZoneConfig`, `Container.Zones`, `Container.WithZone`.
 - [`override`](../../override/README.md): `SetConfig`, `SetMessengerPolicy`, `AddBlocklist`, `SetFullRatios`, `SetOSDFlag`.
-- [`ceph`](../../ceph/README.md): scrub helpers, `OSDContainer.Remove`, `OSDContainer.SetIn`.
+- [`ceph`](../../ceph/README.md): scrub helpers, `OSDContainer.Remove`, `OSDContainer.Release`,
+  `OSDContainer.SetIn`, bounded filesystems and `ExhaustFilesystem`.
 - [`rbd`](../../rbd/README.md), [`rbd/mirror`](../../rbd/mirror/README.md),
   [`cephfs`](../../cephfs/README.md), [`cephfs/mirror`](../../cephfs/mirror/README.md),
   [`rgw/multisite`](../../rgw/multisite/README.md).

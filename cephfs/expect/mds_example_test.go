@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 )
@@ -42,8 +41,9 @@ func ExampleMDSs_Evaluate() {
 // mismatch, so a timeout reports both instead of an empty "not ready".
 // This example is compiled, not run.
 func ExampleMDSs_Evaluate_polling() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, ceph.DefaultImage, cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1}))
+	cluster, err := cephfs.Run(ctx, image, cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1}))
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

@@ -27,9 +27,10 @@ the acceptance can be agreed before the work. A pull request follows the
 consumer of the modules, how it was verified, and what was not.
 
 Use the repository default, `develop`, for features, fixes and CI changes, including a fix
-for a line under stabilization or for the maintained release line: that line follows `develop`
-as described in the [branch flow](docs/contributing/git-flow.md). Only an approved patch on an
-earlier line targets its `support/X.Y` branch. Public API changes follow the
+for a line under stabilization. Published-line patches target `support/X.Y`,
+from its published tag or maintenance tip, excluding unrelated develop changes.
+Only the latest stable line receives routine patches; an older-line patch
+needs approval for that case. See the [branch flow](docs/contributing/git-flow.md). Public API changes follow the
 [stable version and deprecation policy](docs/contributing/releasing.md#stable-versions-and-public-apis).
 When replacing an API, ship and test both entry points and name the replacement
 in the old entry point's Go `Deprecated:` notice.

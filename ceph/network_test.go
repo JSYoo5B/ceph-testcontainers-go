@@ -8,7 +8,7 @@ import (
 )
 
 func TestSeparateClusterNetworkRejectsHostBeforeCreation(t *testing.T) {
-	cluster, err := Run(t.Context(), DefaultImage, WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), WithHostNetwork())
+	cluster, err := Run(t.Context(), testImage, WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), WithHostNetwork())
 	if cluster != nil || err == nil {
 		t.Fatal("incompatible traffic planes allocated resources")
 	}

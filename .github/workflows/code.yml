@@ -2,9 +2,9 @@ name: Code checks
 
 on:
   push:
-    branches: [develop, main, 'release/**', 'support/**']
+    branches: [develop, main, 'support/**']
   pull_request:
-    branches: [develop, main, 'release/**', 'support/**']
+    branches: [develop, main, 'support/**']
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
   # A weekly scan catches new advisories without a source change.

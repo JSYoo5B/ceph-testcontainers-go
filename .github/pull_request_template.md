@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- Check the base: develop for changes and fixes, including fixes for a release line, which follows develop; a release line only for its synchronization from develop; a support line for an approved patch on an earlier line; and main for production promotions. What changes and why. Link the issue: "Closes #N" only when this pull request completes it, "Refs #N" otherwise. -->
+<!-- Check the base: develop for changes and candidate corrections; support/X.Y for a published-line patch (older lines require case-specific approval); main for a develop promotion. What changes and why. Link the issue: "Closes #N" only when this pull request completes it, "Refs #N" otherwise. -->
 
 ## Consumer-visible changes
 

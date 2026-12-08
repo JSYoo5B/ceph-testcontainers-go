@@ -20,6 +20,8 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
+const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+
 // IntegrationImage selects a role, or the aggregate image for a local run.
 func IntegrationImage(getenv func(string) string, name string) (string, error) {
 	if image := getenv(name); image != "" {
@@ -31,7 +33,7 @@ func IntegrationImage(getenv func(string) string, name string) (string, error) {
 	if image := getenv("CEPH_TEST_IMAGE"); image != "" {
 		return image, nil
 	}
-	return ceph.DefaultImage, nil
+	return defaultImage, nil
 }
 
 func EssentialImage(t *testing.T) string {
