@@ -58,7 +58,8 @@ Their options are `ceph.Option` values that `ceph.Run` accepts, so one cluster c
 serve RBD, CephFS and S3 clients together:
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)),
 	rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 	cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
@@ -122,7 +123,8 @@ then has one entry of each family for each enabled Messenger protocol: v2,
 and v1 unless [NetworkConfig.WithMessengerMode](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#NetworkConfig.WithMessengerMode) removes it.
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image,
 	ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack)))
 observer, err := ceph.Observe(cluster)
 if err != nil {
@@ -317,7 +319,7 @@ a helper applies or restores it.
 
 ### Ceph releases
 
-- Tentacle 20.2.4 (`DefaultImage`) is the default and is tested on every change.
+- Repository tests select Tentacle 20.2.4 by default and run it on every change.
 - Umbrella 21.2.0 and Squid 19.2.5 are supported. A full Periodic run
   covers every runtime category on their role images, and the release matrix
   runs them on PRs and pushes to production, release and support branches.

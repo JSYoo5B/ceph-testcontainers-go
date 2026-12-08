@@ -357,8 +357,9 @@ CI supplies the published role tags through `CEPH_TEST_ESSENTIAL_IMAGE`,
 `CEPH_TEST_RGW_IMAGE` and `CEPH_TEST_MGR_MODULES_IMAGE`, only for the roles
 the batch declares. A missing selected role never falls back to essential.
 
-Without role variables a local run uses `ceph.DefaultImage` for every role, or
-the aggregate image in `CEPH_TEST_IMAGE`. `ceph.DefaultImage` is a release
+Without role variables a local run uses the internal test aggregate for every role, or
+the aggregate image in `CEPH_TEST_IMAGE`. The internal default is
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`, a release
 tag: an engine that already has it keeps its local image, so run
 `docker pull` on it to pick up a republished build. Every image variable
 takes whatever reference you give it (a tag, a local image, a digest
@@ -379,7 +380,7 @@ are covered only as far as
 says (RGW multisite cannot start on 19.2.6).
 
 `scenario-default` and `scenario` default to `SCENARIO_IMAGE_LAYOUT=all`, which unsets
-the role variables and runs `ceph.DefaultImage` even if `CEPH_TEST_IMAGE` is
+the role variables and runs the internal test aggregate even if `CEPH_TEST_IMAGE` is
 exported. To use your own images, set all five role variables and
 `SCENARIO_IMAGE_LAYOUT=roles`; a missing variable stops Make.
 

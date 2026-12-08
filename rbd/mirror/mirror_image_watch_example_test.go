@@ -16,22 +16,23 @@ import (
 // test. The event does not attest that a write arrived: compare the
 // destination data afterwards. This example is compiled, not run.
 func ExampleContainer_WatchImage() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	source, err := rbd.Run(ctx, ceph.DefaultImage)
+	source, err := rbd.Run(ctx, image)
 	if source != nil {
 		defer func() { _ = source.Terminate(context.Background()) }()
 	}
 	if err != nil {
 		panic(err)
 	}
-	destination, err := rbd.Run(ctx, ceph.DefaultImage)
+	destination, err := rbd.Run(ctx, image)
 	if destination != nil {
 		defer func() { _ = destination.Terminate(context.Background()) }()
 	}
 	if err != nil {
 		panic(err)
 	}
-	link, err := rbdmirror.Run(ctx, ceph.DefaultImage, rbdmirror.WithConfig(rbdmirror.Config{
+	link, err := rbdmirror.Run(ctx, image, rbdmirror.WithConfig(rbdmirror.Config{
 		Source: source.Container, Destination: destination.Container, Pool: "rbd", DaemonCount: 2,
 	}))
 	if link != nil {

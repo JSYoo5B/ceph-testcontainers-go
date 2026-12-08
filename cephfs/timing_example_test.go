@@ -5,13 +5,13 @@ import (
 	"errors"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 )
 
 func ExampleFilesystem_OverrideTiming() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, ceph.DefaultImage, cephfs.WithFilesystems(cephfs.Config{Name: "pins", ActiveMDS: 2}))
+	cluster, err := cephfs.Run(ctx, image, cephfs.WithFilesystems(cephfs.Config{Name: "pins", ActiveMDS: 2}))
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

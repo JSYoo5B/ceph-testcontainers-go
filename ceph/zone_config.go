@@ -23,7 +23,8 @@ const (
 //
 //	zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 //	layout := ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})
-//	cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout))
+//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+//	cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout))
 //
 // A zone is at once a CRUSH bucket of type zone below the OSDs' root and a
 // set of endpoints on the cluster's bridges. The cluster keeps its one public

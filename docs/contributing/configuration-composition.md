@@ -130,8 +130,9 @@ variadic is the only place for configuration.
 ### Topology and placement group
 
 ```go
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
-c, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithClusterConfig(cluster))
+c, err := ceph.Run(ctx, image, ceph.WithClusterConfig(cluster))
 ```
 
 The group holds the MON count, the managers, the initial OSDs, the default
@@ -164,8 +165,9 @@ a blank image is refused.
 ### OSD storage group
 
 ```go
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithOSDStorage(storage))
+cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ```
 
 - **Rules applied.** The zero value changes nothing. Every field records that it
@@ -194,8 +196,9 @@ cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithOSDStorage(storage))
 ### Network and messenger group
 
 ```go
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithNetworkConfig(network))
+cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network))
 ```
 
 The group holds the address family, the separate cluster network, the host
@@ -225,8 +228,9 @@ before any resource is created.
 ### Zone group
 
 ```go
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithZoneConfig(zones),
+cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
 ```
 
@@ -244,8 +248,9 @@ an OSD zone needs zones. A container's zone is not a `Run` setting:
 ### Clock group
 
 ```go
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
 ```
 
@@ -267,8 +272,9 @@ operation, not of `Run`.
 ### MON storage group
 
 ```go
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 storage := ceph.MonitorStorage{}.WithVolume()
-cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithMonitorStorage(storage))
+cluster, err := ceph.Run(ctx, image, ceph.WithMonitorStorage(storage))
 ```
 
 The group holds where every MON of the cluster, including MONs added later,

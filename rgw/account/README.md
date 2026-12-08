@@ -26,7 +26,8 @@ owns. Gateways, ordinary users and their credentials stay in the
    and data. Use `Account.Remove` and `User.Remove` only to test those steps.
 
 ```golang
-cluster, err := rgw.Run(ctx, ceph.DefaultImage)
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

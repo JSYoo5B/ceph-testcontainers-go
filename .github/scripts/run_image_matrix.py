@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # once ceph-testcontainers-images publishes its role images. A release or
 # patch that is not a row is refused, never mapped to a neighbouring one.
 # RELEASE is the default Ceph version; DEFAULT_IMAGE, its official aggregate
-# tag, matches ceph.DefaultImage.
+# tag, matches the internal test aggregate.
 SUPPORTED_RELEASES = (
     ("20.2.4", "tentacle",
      "quay.io/ceph/ceph:v20.2.4"),

@@ -29,7 +29,8 @@ fits.
 4. **Run the SUT.** The registered cleanup does the rest.
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image)
 finalization, ferr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})
 if err != nil { // a partially started cluster is still finalized
 	t.Fatal(err)

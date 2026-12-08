@@ -35,7 +35,8 @@ Gateways, users and pools stay in the [rgw](../README.md) and
    rolled back by this package.
 
 ```golang
-cluster, err := rgw.Run(ctx, ceph.DefaultImage)
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)

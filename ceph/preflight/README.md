@@ -125,7 +125,7 @@ takes: `BlockIO` is `blockio.Run`'s image (`blockio.HelperImage`), `Netem` is
 of `ZoneConfig.WithHelperImage` (`fault.NetemHelperImage` qualifies),
 `Capture` is `capture.Request.HelperImage` (an image of contract 1 of the
 packet-capture extension, such as `extension-capture-v1`), and `Ceph` is the
-Ceph image of the fixture, such as `ceph.DefaultImage` or a role image with
+Ceph image of the fixture, such as your aggregate or a role image with
 `python3`. A helper level call needs the field of every requested capability
 and refuses a field that no requested capability uses; an inspect call
 refuses every field. One call can therefore observe block I/O and network

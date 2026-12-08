@@ -28,7 +28,8 @@ const (
 // from an unspecified one.
 //
 //	network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
-//	cluster, err := ceph.Run(ctx, ceph.DefaultImage, ceph.WithNetworkConfig(network))
+//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+//	cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network))
 //
 // Within one value a later call of the same method replaces the earlier one.
 // Run refuses a field that two WithNetworkConfig options both set, even when

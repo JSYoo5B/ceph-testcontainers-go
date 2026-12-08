@@ -9,22 +9,23 @@ import (
 )
 
 func ExampleTimingProfile() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	source, err := ceph.Run(ctx, ceph.DefaultImage)
+	source, err := ceph.Run(ctx, image)
 	if source != nil {
 		defer func() { _ = source.Terminate(context.Background()) }()
 	}
 	if err != nil {
 		panic(err)
 	}
-	destination, err := ceph.Run(ctx, ceph.DefaultImage)
+	destination, err := ceph.Run(ctx, image)
 	if destination != nil {
 		defer func() { _ = destination.Terminate(context.Background()) }()
 	}
 	if err != nil {
 		panic(err)
 	}
-	link, err := multisite.Run(ctx, ceph.DefaultImage, multisite.WithConfig(multisite.Config{
+	link, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 		Source: source, Destination: destination,
 		Timing: multisite.TimingProfile{IncrementalSync: true},
 	}))

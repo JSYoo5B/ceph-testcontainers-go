@@ -111,8 +111,9 @@ exist.
   [the host network guide](docs/guides/host-network.md).
 - Access to pull the Ceph image and the Ryuk image.
 
-The default image, `ceph.DefaultImage`, is the release tag of the published,
-pruned official Tentacle 20.2.4 aggregate for AMD64 and ARM64. A compatible
+Choose the Ceph image for your test and pass it to `Run`. The examples use
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`,
+a published, pruned Tentacle 20.2.4 aggregate for AMD64 and ARM64. A compatible
 rebuild is published under the same tag; pass a digest reference to `Run`
 when a test needs one exact build.
 Explicit `ceph.ImageSet` selections use essential + client for ordinary
@@ -144,8 +145,10 @@ import (
 )
 
 func TestWithCeph(t *testing.T) {
+
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := t.Context()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app"})),
 	)
 	testcontainers.CleanupContainer(t, cluster)
@@ -176,7 +179,8 @@ test user. Like `ceph.Run`, each returns a partially started fixture together
 with its error, so register its cleanup before checking the error:
 
 ```golang
-objects, err := rgw.Run(ctx, ceph.DefaultImage)
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+objects, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, objects)
 if err != nil {
 	t.Fatal(err)
@@ -195,7 +199,8 @@ if err != nil {
 To serve several services from one cluster, pass their options to `ceph.Run`:
 
 ```golang
-cluster, err := ceph.Run(ctx, ceph.DefaultImage,
+const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+cluster, err := ceph.Run(ctx, image,
 	rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 	cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
 	rgw.WithGateways(rgw.Config{Name: "s3"}),

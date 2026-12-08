@@ -29,6 +29,9 @@ import (
 // the same tag, and the Docker engine's pull and cache policy decides when a
 // host picks it up. Pass a digest reference or a local image ID to Run for an
 // exact build. Explicit ImageSet selections avoid unused feature roles.
+//
+// Deprecated: As of v1.3.0, supply your own Ceph image to Run or select
+// role images through ImageOptions.WithImageSet.
 const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 
 //go:embed internal/scripts/*.sh internal/scripts/capacity.py
@@ -466,7 +469,7 @@ func (o options) monitorJoinEnvironment(name string) map[string]string {
 // /etc/ceph/ceph.client.admin.keyring into the container and joins it to the
 // cluster's public network (the host network in host mode). The container must
 // already contain the Ceph clients it uses; WithClient installs nothing, and
-// ceph.DefaultImage or ClusterFacts.Images.Client work for CLI and Python
+// ClusterFacts.Images.Client supplies the selected image for CLI and Python
 // clients. Combine it with WithIdleEntrypoint for a container driven with
 // Exec. Ceph clients connect directly to the OSD addresses the MONs advertise,
 // which in bridge mode are container addresses, so a process on the Docker

@@ -35,8 +35,9 @@ func ExampleOSDs_Evaluate() {
 // mismatch, so a timeout reports both instead of an empty "not ready".
 // This example is compiled, not run.
 func ExampleOSDs_Evaluate_polling() {
+	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, ceph.DefaultImage)
+	cluster, err := ceph.Run(ctx, image)
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}
