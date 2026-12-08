@@ -550,9 +550,13 @@ func TestRGWNoSuchBucketAnswerRecognizesOnlyThatAnswer(t *testing.T) {
 // the error chain, the absent-bucket decision included.
 func TestRGWNativeFailureKeepsNoOutput(t *testing.T) {
 	_, cli, _ := newRGWPolicyImportFixture(t)
-	const marker = "secret-marker"
-	// The Go-syntax bytes of the marker, as %#v prints a byte slice field.
-	goBytes := strings.TrimSuffix(strings.TrimPrefix(fmt.Sprintf("%#v", []byte(marker)), "[]byte{"), "}")
+	// Match actual payloads in their text, hex and Go byte-slice forms. A
+	// short status number can also occur in a pointer address printed by %#v.
+	var forbidden []string
+	for _, payload := range []string{"secret-marker", "failure: (2002) Unknown error 2002:"} {
+		goBytes := strings.TrimSuffix(strings.TrimPrefix(fmt.Sprintf("%#v", []byte(payload)), "[]byte{"), "}")
+		forbidden = append(forbidden, payload, fmt.Sprintf("%x", payload), goBytes)
+	}
 	args := []string{"radosgw-admin", "--zone-id", "dest-id", "--format", "json", "bucket", "stats", "--bucket", "bucket"}
 	for name, set := range map[string]func(){
 		"absent": func() {
@@ -575,9 +579,11 @@ func TestRGWNativeFailureKeepsNoOutput(t *testing.T) {
 		}
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 			for chained := error(err); chained != nil; chained = errors.Unwrap(chained) {
-				if text := fmt.Sprintf(verb, chained); strings.Contains(text, marker) || strings.Contains(text, fmt.Sprintf("%x", marker)) ||
-					strings.Contains(text, "2002") || strings.Contains(text, goBytes) {
-					t.Fatalf("%s: %s of %T shows native output: %s", name, verb, chained, text)
+				text := fmt.Sprintf(verb, chained)
+				for _, payload := range forbidden {
+					if strings.Contains(text, payload) {
+						t.Fatalf("%s: %s of %T shows native output: %s", name, verb, chained, text)
+					}
 				}
 			}
 		}
