@@ -12,7 +12,10 @@ import (
 // closes outstanding tools during Terminate. A tool image needs sleep, python3
 // and the native programs the caller selects; it gets no admin credentials
 // or network and cannot see sibling OSD directories. The OSD's own keyring
-// remains in its store. The selected store is
+// remains in its store. Updated project essential/all images provide
+// ceph-objectstore-tool and ceph-kvstore-tool. A compatible official or custom
+// toolkit is also supported; its tools must match the retained store version.
+// The selected store is
 // mounted at /store, on the Docker engine rather than the caller's filesystem.
 type OSDOfflineTool struct {
 	detached *DetachedOSD
@@ -33,6 +36,10 @@ func (t *OSDOfflineTool) StorePath() string { return "/store" }
 // before Reopen, another tool or checkpoint work can start. Ordinary named
 // volume BlueStore is the supported backend, as for Detach; container-local,
 // tmpfs, MemStore and device-backed stores are not implied.
+//
+// Supply a caller-selected tool image, such as a project essential/all image
+// with offline tools, compatible with the retained store version. Missing tools
+// fail explicitly; no alternate image is selected.
 //
 // Native tools may change PG or object data. Reopen still validates whoami,
 // OSD/cluster UUIDs, keyring and the block file's inode/size; replacing those
