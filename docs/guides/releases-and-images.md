@@ -35,9 +35,17 @@ Which build a host runs is the caller's choice, as for any image reference:
   (`ghcr.io/jsyoo5b/ceph-testcontainers-images@sha256:...`) or a local image
   ID to `Run`. Tags, digests and local image IDs are
   all accepted, for `Run` and for every `ImageSet` role.
-- The module neither resolves a tag to a digest, checks that an image is
-  current, nor reports which build ran. Record `docker image inspect` output
-  in your own test run when you need that evidence.
+- The module neither resolves a tag to a digest nor checks that an image is
+  current. `preflight.ObserveImages` records the supplied reference and the
+  observed image ID when readable; that snapshot describes its probe, not a
+  later fixture container. Record `docker image inspect` output for the
+  containers in your own test run when you need exact-build evidence.
+
+Use [`preflight.ObserveImages`](../../ceph/preflight/README.md#image-requirements)
+to check the image requirements of selected operations before starting the
+fixture. An observed contract does not certify every role requirement or
+predict a successful fault or recovery. Engine prerequisites have their own
+`preflight.Observe` report.
 
 The module needs no image of its own. It supplies the FSID, keys,
 configuration, daemon IDs, addresses, bootstrap commands and entrypoints when

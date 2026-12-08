@@ -24,6 +24,10 @@ after the cluster.
    - `fault.Pause`: freeze every process of a daemon or client container.
    - `fault.ApplyCPULimit`: lower the CPU bandwidth of a running daemon or
      client container, so it answers late instead of not at all.
+   - `fault.ApplyIOLimit`: lower read/write IOPS or bandwidth of a running
+     owned BlueStore OSD.
+   - `fault.ApplyMemoryLimit`: lower `memory.high` for reclaim/throttling or
+     `memory.max` for a hard ceiling on a running cluster container.
    - `fault.ApplyClockOffset`: move the wall clock of one MON process by
      whole seconds, for a MON started armed with `ceph.ClockConfig` (opt-in
      clock helper, `fault.ClockHelperImage`).
@@ -41,7 +45,8 @@ after the cluster.
 3. **Run the SUT** under the fault.
 4. **Observe** the effect with the cluster's observation APIs
    (`ceph.Observer`, `Pool.PGs`, `NetworkProfileLease.Status`,
-   `CPULimitLease.Status`, `ClockOffsetLease.Status`, ...). A restored
+   `CPULimitLease.Status`, `IOLimitLease.Status`, `MemoryLimitLease.Status`,
+   `ClockOffsetLease.Status`, ...). A restored
    `NetworkProfileLease` or `ClockOffsetLease` has nothing left to measure,
    and its `Status` is refused with `ceph.ErrInvalidRequest`.
 5. **Restore** with the handle's `Resume` / `Restore` when the scenario needs
@@ -71,9 +76,10 @@ if err != nil {
 ## Concepts and limits
 
 - Ownership: cluster-bound handles are restored by `Terminate` (shaping first,
-  then endpoints, then paused containers, then clock offsets, then CPU
-  limits), also when the target is a
-  caller-owned container; restore those before removing the container.
+  then block I/O faults, endpoints, paused containers, clock offsets and
+  finally CPU, I/O and memory limits). Faults that accept caller-owned
+  containers must be restored before those containers are removed. I/O
+  limits require an owned OSD; memory limits require an owned cluster container.
   Standalone link faults are the caller's: restore them before removing the
   bridge.
 - Whole endpoint versus selected paths: `InterruptNetwork` cuts a whole
