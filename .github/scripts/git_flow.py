@@ -45,8 +45,14 @@ def api(path, *, method="GET", body=None, pages=False):
         args.extend(["--paginate", "--slurp"])
     if body is not None:
         args.extend(["--input", "-"])
-    result = subprocess.run(args, input=json.dumps(body) if body is not None else None,
-                            check=True, capture_output=True, text=True)
+    try:
+        result = subprocess.run(args, input=json.dumps(body) if body is not None else None,
+                                check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        # Callers may catch the exception to fall back to a full matrix. Keep
+        # the server's diagnostic visible even on that path; do not print bodies.
+        print(f"gh api {method} {path}: {error.stderr or error}", file=sys.stderr)
+        raise
     data = json.loads(result.stdout)
     if pages:
         return [item for page in data for item in (page if pages is True else page[pages])]
@@ -293,8 +299,7 @@ def candidate_evidence(branch, sha):
         run = max(runs, key=lambda r: r["run_number"])
         require(run["status"] == "completed" and run["conclusion"] == "success",
                 f"{filename} run {run['id']} attempt {run['run_attempt']} has not passed")
-        attempt = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}"
-        jobs = api(f"{attempt}/jobs?per_page=100", pages="jobs")
+        jobs = promotion_reuse.attempt_jobs(api, run["id"], run["run_attempt"])
         for name in names:
             observed = [job for job in jobs if job["name"] == name]
             require(len(observed) == 1 and observed[0]["head_sha"] == sha
