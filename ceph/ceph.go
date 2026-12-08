@@ -30,7 +30,7 @@ import (
 // host picks it up. Pass a digest reference or a local image ID to Run for an
 // exact build. Explicit ImageSet selections avoid unused feature roles.
 //
-// Deprecated: As of v1.3.0, supply your own Ceph image to Run or select
+// Deprecated: As of v1.2.1, supply your own Ceph image to Run or select
 // role images through ImageOptions.WithImageSet.
 const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 

@@ -16,8 +16,9 @@ Project planning calls the three positions **product.major.minor**. In a Go
 tag such as `v1.3.2` they are the Go major (1), minor (3) and patch (2).
 A new stable feature release increments the middle number for new features
 or compatible public APIs. A patch increments the last number for bug or
-security fixes. Reserve a new product for a substantial redesign of the
-product itself. A planned API removal does not need one.
+security fixes and may introduce deprecation notices while retaining the
+existing APIs and their behavior. Reserve a new product for a substantial
+redesign of the product itself. A planned API removal does not need one.
 
 By default, preserve import paths, public signatures and documented behavior
 throughout a product line. Move implementation behind the existing entry
@@ -41,20 +42,22 @@ To replace an API, ship the replacement alongside the old entry point, add a
 Go `Deprecated:` paragraph naming the replacement to the old API's
 documentation, and keep the old API, its documented behavior and its tests.
 
-The paragraph starts with `As of vX.Y.0,`, naming the declaration release
-defined below: the stable feature release the change ships in, which for a
-change on `develop` is the next one. The replacement follows, as in
-`Deprecated: As of v1.1.0, use Namespace.Remove, ...`. The paragraph names
-no removal release or date, because removal eligibility depends on later
-releases and is not a schedule.
+The paragraph starts with `As of vX.Y.Z,`, naming the actual stable declaration
+release that ships the notice. A stable patch release may introduce a notice
+while retaining the existing API and its behavior. The replacement follows,
+as in `Deprecated: As of v1.2.1, supply your own Ceph image to Run, ...`. The
+paragraph names no removal release or date, because removal eligibility
+depends on later releases and is not a schedule.
 
-The grace period starts with the declaration release: the first stable
-release that contains both the replacement and the deprecation notice. The
-old API stays through the next two stable feature releases of that product
-line. Removal becomes eligible in a later stable feature release only when
-both conditions hold at that release's publication:
+The grace period starts at publication of the declaration release: the first
+stable release that contains both the replacement path and the deprecation
+notice. Issue creation, merge and an unreleased version label do not start
+the period. The old API stays through the next two stable feature releases
+of that product line. Removal becomes eligible in a later stable feature
+release only when both conditions hold at that release's publication:
 
-- three calendar months have elapsed since the declaration release, and
+- three calendar months have elapsed since the declaration release was
+  published, and
 - two stable feature releases after the declaration release have already
   shipped with the old API still present.
 
@@ -78,12 +81,13 @@ GitHub Release notes of the release that ships it.
 
 ### Worked example
 
-An API is deprecated in v1.1.0, the declaration release.
+An API is deprecated in the stable patch v1.1.1, the declaration release.
+Its publication starts the grace period.
 
 | Situation | Result |
 | --- | --- |
-| v1.1.0 (declaration) | The old API and its tests stay beside the replacement. |
-| v1.1.1, v1.2.0-rc.1 | Patches and prereleases neither count nor remove anything. |
+| v1.1.1 (declaration) | The old API and its tests stay beside the replacement. |
+| v1.1.2, v1.2.0-rc.1 | Patches and prereleases neither count nor remove anything. |
 | v1.2.0 and v1.3.0 | The old API is still present in both. They are the two feature releases that must ship with it. |
 | Three months have elapsed, but only v1.2.0 has shipped | Not eligible. v1.3.0 keeps the API. |
 | v1.2.0 and v1.3.0 have shipped, but v1.4.0 would be published before three months have elapsed | Not eligible. v1.4.0 keeps the API; reconsider at v1.5.0. |
@@ -153,7 +157,10 @@ way.
    Review the diff from the prior tag, including exported signatures,
    `go.mod`/`go.sum`, bootstrap defaults and failure/cleanup contracts.
    Before freezing, confirm that every `Deprecated:` notice new since the
-   prior tag names this release in its `As of vX.Y.0,` prefix.
+   prior tag names this stable declaration release in its `As of vX.Y.Z,`
+   prefix, including when it is a patch. For a prerelease candidate, name its
+   intended stable release; the grace period begins only when that stable
+   release containing the notice and replacement path is published.
 2. Write concise final release notes from the previous release and the final
    source. Describe the net changes users receive compared with the previous
    published release, not the intermediate states of unreleased work; a feature
