@@ -20,7 +20,8 @@ class Repository:
         self.default_branch = "main"
         self.admin = True
         self.extra = []
-        self.releases = [{"tag_name": "v1.0.0", "draft": False, "prerelease": False}]
+        self.releases = [{"tag_name": tag, "draft": False, "prerelease": False}
+                         for tag in ("v1.0.0", "v1.1.0", "v1.2.0")]
         self.pulls = []
         self.statuses = {}
 
@@ -34,7 +35,10 @@ class Repository:
                     raise AssertionError("duplicate seed")
                 self.branches[name] = body["sha"]
                 return {"object": {"sha": body["sha"]}}
-            key = len(self.policies) + 1 if method == "POST" else int(path.split("/")[1])
+            key = max(self.policies, default=0) + 1 if method == "POST" else int(path.split("/")[1])
+            if method == "DELETE":
+                del self.policies[key]
+                return None
             self.policies[key] = dict(body, id=key, source=flow.REPO, source_type="Repository")
             return self.policies[key]
         if not path:
@@ -96,7 +100,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(tags["rules"], [{"type": "update"}, {"type": "deletion"}])
         self.assertTrue(all(not p["bypass_actors"] for p in self.repo.policies.values()))
 
-    def test_only_release_and_support_candidates_require_an_up_to_date_head(self):
+    def test_only_support_candidates_require_an_up_to_date_head(self):
         """A promotion merge exists only on main, so a strict main rule
         would report every later promotion as out of date."""
         def strict(branch):
@@ -106,7 +110,7 @@ class CutoverTests(unittest.TestCase):
             return rule["parameters"]["strict_required_status_checks_policy"]
 
         self.assertIs(strict("main"), False)
-        for line in ("release/1.0", "release/1.1", "support/1.0"):
+        for line in ("support/1.1", "support/1.0"):
             self.assertIs(strict(line), True, line)
 
     def test_develop_default_after_bootstrap(self):
@@ -114,12 +118,12 @@ class CutoverTests(unittest.TestCase):
         self.repo.default_branch = "develop"
         self.repo.writes.clear()
         flow.main(["verify"])
-        args = ["--line", "release/1.1", "--from", "develop"]
+        args = ["--line", "support/1.1", "--from", "v1.1.0"]
         flow.main(["plan", *args])
         with self.assertRaisesRegex(ValueError, "initial cutover"):
             self.cutover()
         self.assertFalse(self.repo.writes)
-        flow.main(["apply", *args, "--at", self.repo.branches["develop"]])
+        flow.main(["apply", *args, "--at", flow.BASE_SHA])
         flow.main(["verify"])
         self.repo.default_branch = "topic"
         with self.assertRaisesRegex(ValueError, "default branch"):
@@ -127,7 +131,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_registration_installs_gate_before_releasing_name_and_seeding(self):
         self.cutover()
-        for line, source, sha in (("release/1.1", "develop", self.repo.branches["develop"]),
+        for line, source, sha in (("support/1.1", "v1.1.0", flow.BASE_SHA),
                                   ("support/1.0", "v1.0.0", flow.BASE_SHA)):
             args = ["--line", line, "--from", source]
             self.repo.writes.clear()
@@ -146,9 +150,9 @@ class CutoverTests(unittest.TestCase):
 
     def test_registration_can_resume_after_gate_install(self):
         self.cutover()
-        self.repo.api("rulesets", method="POST", body=flow.candidate("release/1.1"))
+        self.repo.api("rulesets", method="POST", body=flow.candidate("support/1.1"))
         self.repo.writes.clear()
-        flow.main(["apply", "--line", "release/1.1", "--from", "develop", "--at", self.repo.branches["develop"]])
+        flow.main(["apply", "--line", "support/1.1", "--from", "v1.1.0", "--at", flow.BASE_SHA])
         self.assertEqual([op[1] for op in self.repo.writes], ["PUT", "POST"])
 
     def test_retry_after_guard_update_preserves_a_conflicting_branch(self):
@@ -220,7 +224,7 @@ class RequestedCITests(unittest.TestCase):
             self.addCleanup(cm.__exit__, None, None, None)
         flow.main(["apply", "--policy-pr", "42"])
         self.repo.default_branch = "develop"
-        flow.main(["apply", "--line", "release/1.1", "--from", "develop", "--at", self.repo.branches["develop"]])
+        flow.main(["apply", "--line", "support/1.1", "--from", "v1.1.0", "--at", flow.BASE_SHA])
         self.repo.writes.clear()
         self.before = deepcopy(self.repo.policies)
 
@@ -244,9 +248,9 @@ class RequestedCITests(unittest.TestCase):
         root = Path(flow.__file__).resolve().parents[2]
         self.assertIn('\nCONTEXT = "' + flow.REQUESTED + '"\n', (root / ".github/scripts/required_ci.py").read_text())
         code = (root / ".github/workflows/code.yml").read_text()
-        self.assertIn("  pull_request:\n    branches: [develop, main, 'release/**', 'support/**']\n", code)
+        self.assertIn("  pull_request:\n    branches: [develop, main, 'support/**']\n", code)
         self.assertEqual(sorted(ref.removeprefix("refs/heads/").removesuffix("/*") for ref in flow.MAINTAINED),
-                         sorted(["develop", "main", "release/**", "support/**"]))
+                         sorted(["develop", "main", "support/**"]))
         self.assertIn("workflows: [Code checks]", (root / ".github/workflows/requested-ci-gate.yml").read_text())
 
     def test_required_short_rule_checks_only_develop(self):
@@ -260,8 +264,8 @@ class RequestedCITests(unittest.TestCase):
 
     def test_without_the_option_nothing_installs_or_expects_the_rule(self):
         flow.main(["verify"])
-        flow.main(["plan", "--line", "release/1.2", "--from", "develop"])
-        flow.main(["apply", "--line", "release/1.2", "--from", "develop", "--at", self.repo.branches["develop"]])
+        flow.main(["plan", "--line", "support/1.2", "--from", "v1.2.0"])
+        flow.main(["apply", "--line", "support/1.2", "--from", "v1.2.0", "--at", flow.BASE_SHA])
         flow.main(["verify"])
         self.assertFalse(self.installed())
         self.assertNotIn(flow.REQUESTED_RULE, [write[2].get("name") for write in self.repo.writes])
@@ -323,17 +327,17 @@ class RequestedCITests(unittest.TestCase):
 
     def test_an_installed_rule_does_not_stop_a_line_registration(self):
         flow.main(["apply", *self.ARGS])
-        args = ["--line", "release/1.2", "--from", "develop"]
+        args = ["--line", "support/1.2", "--from", "v1.2.0"]
         flow.main(["plan", *args])
-        flow.main(["apply", *args, "--at", self.repo.branches["develop"]])
+        flow.main(["apply", *args, "--at", flow.BASE_SHA])
         flow.main(["verify"])
         self.assertEqual(len(self.installed()), 1)
-        active = self.repo.api("rules/branches/release%2F1.2")
+        active = self.repo.api("rules/branches/support%2F1.2")
         self.assertIn(self.installed()[0]["id"], [rule["ruleset_id"] for rule in active])
 
     def test_apply_refuses_while_an_open_pull_request_has_no_status(self):
         self.pull(7, "develop", "1" * 40, flow.REQUESTED, "Unit tests")
-        self.pull(8, "release/1.1", "2" * 40, "Unit tests")
+        self.pull(8, "support/1.1", "2" * 40, "Unit tests")
         self.pull(9, "main", "3" * 40)
         self.pull(10, "scratch/base", "4" * 40)
         self.pull(11, "release/next", "5" * 40)
@@ -341,7 +345,7 @@ class RequestedCITests(unittest.TestCase):
         with redirect_stdout(out):
             flow.main(["plan", *self.ARGS])
         lines = [line for line in out.getvalue().splitlines() if line.startswith("No ")]
-        self.assertEqual(lines, ["No Required requested CI status: #8 (release/1.1, 222222222222)",
+        self.assertEqual(lines, ["No Required requested CI status: #8 (support/1.1, 222222222222)",
                                  "No Required requested CI status: #9 (main, 333333333333)"])
         with self.assertRaisesRegex(ValueError, "2 open pull request.*Requested CI gate"):
             flow.main(["apply", *self.ARGS])
@@ -359,7 +363,7 @@ class RequestedCITests(unittest.TestCase):
     def test_the_option_is_its_own_operation_on_sound_rules(self):
         for arguments in (["verify", *self.ARGS], ["evidence", *self.ARGS, "--branch", "main", "--sha", "a" * 40],
                           ["apply", *self.ARGS, "--policy-pr", "42"],
-                          ["plan", *self.ARGS, "--line", "release/1.2", "--from", "develop"]):
+                          ["plan", *self.ARGS, "--line", "support/1.2", "--from", "v1.2.0"]):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 flow.main(arguments)
         self.repo.admin = False
@@ -378,7 +382,7 @@ class RequestedCITests(unittest.TestCase):
 
     def test_before_the_cutover_the_rule_cannot_be_planned(self):
         self.repo.policies.clear()
-        del self.repo.branches["develop"], self.repo.branches["release/1.1"]
+        del self.repo.branches["develop"], self.repo.branches["support/1.1"]
         with self.assertRaisesRegex(ValueError, "cutover first"):
             flow.main(["plan", *self.ARGS])
 
@@ -411,12 +415,12 @@ class BootstrapTests(unittest.TestCase):
 
 class EvidenceTests(unittest.TestCase):
     def collect(self, *, change_run=None, change_job=None):
-        branch, sha = "release/1.1", "d" * 40
+        branch, sha = "support/1.1", "d" * 40
 
         def request(path, *, pages):
             if pages == "workflow_runs":
                 filename = path.split("/")[2]
-                self.assertIn("event=push&branch=release%2F1.1&head_sha=" + sha, path)
+                self.assertIn("event=push&branch=support%2F1.1&head_sha=" + sha, path)
                 run = dict(event="push", head_branch=branch, head_sha=sha, path=".github/workflows/" + filename,
                            run_number=9, run_attempt=2, status="completed", conclusion="success",
                            id=1 if filename == "code.yml" else 2, html_url="https://example.org/run")
@@ -428,7 +432,7 @@ class EvidenceTests(unittest.TestCase):
                          conclusion="success") for n in names]
             return change_job(jobs) if change_job else jobs
 
-        with patch.object(flow, "api", side_effect=request), redirect_stdout(StringIO()):
+        with patch.object(flow, "api", side_effect=request), patch.object(flow, "promotion_evidence"), redirect_stdout(StringIO()):
             flow.candidate_evidence(branch, sha)
 
     def test_matching_push_and_jobs(self):
@@ -450,6 +454,109 @@ class EvidenceTests(unittest.TestCase):
                        lambda j: [dict(i, conclusion="skipped") for i in j]):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "missing or unsuccessful"):
                 self.collect(change_job=change)
+
+
+class RetirementTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repository()
+        self.repo.default_branch = 'develop'
+        self.repo.branches.update({'develop': 'd' * 40, 'release/1.0': 'a' * 40, 'support/1.0': flow.BASE_SHA})
+        core, main, tags = flow.baseline()
+        core['conditions']['ref_name']['include'].insert(2, 'refs/heads/release/**/*')
+        requested = flow.requested()
+        requested['conditions']['ref_name']['include'].insert(2, 'refs/heads/release/**/*')
+        for policy in (core, main, tags, flow.reserved({'release/1.0', 'support/1.0'}),
+                       flow.candidate('release/1.0'), flow.candidate('support/1.0'), requested):
+            self.repo.api('rulesets', method='POST', body=policy)
+        self.repo.writes.clear()
+        self.before = deepcopy(self.repo.branches)
+        self.protected = {p['name']: deepcopy(p) for p in self.repo.policies.values()
+                          if p['name'] in {flow.PREFIX + 'main', flow.PREFIX + 'support/1.0',
+                                           flow.PREFIX + 'immutable version tags'}}
+        for cm in (redirect_stdout(StringIO()), patch.object(flow, 'api', self.api)):
+            cm.__enter__()
+            self.addCleanup(cm.__exit__, None, None, None)
+
+    def api(self, path, **kwargs):
+        if path == 'pulls/42':
+            return {'merged': True, 'base': {'ref': 'develop'}, 'merge_commit_sha': 'd' * 40}
+        if path.startswith('compare/'):
+            return {'status': 'identical'}
+        if path.startswith('contents/'):
+            return {'content': base64.b64encode(Path(flow.__file__).read_bytes()).decode()}
+        return self.repo.api(path, **kwargs)
+
+    def apply(self):
+        flow.main(['apply', '--retire-release-lines', '--policy-pr', '42'])
+
+    def test_plan_apply_verify_preserves_refs_tags_and_active_maintenance(self):
+        flow.main(['plan', '--retire-release-lines'])
+        self.assertEqual(self.repo.writes, [])
+        self.apply()
+        flow.main(['verify'])
+        self.assertEqual(self.repo.writes[0][2], flow.archived())
+        self.assertFalse(any(path.startswith('git/') for path, _, _ in self.repo.writes))
+        self.assertEqual(self.repo.branches, self.before)
+        for policy in self.repo.policies.values():
+            self.assertFalse(policy['bypass_actors'])
+            if policy['name'] in self.protected:
+                self.assertEqual(policy, self.protected[policy['name']])
+        rules = self.repo.api('rules/branches/release%2F1.0')
+        self.assertEqual({r['type'] for r in rules}, {'update', 'deletion', 'non_fast_forward'})
+        count = len(self.repo.writes)
+        self.apply()
+        self.assertEqual(len(self.repo.writes), count)
+        with self.assertRaisesRegex(ValueError, 'only support'):
+            flow.main(['apply', '--line', 'release/1.3', '--from', 'develop', '--at', 'd' * 40])
+
+    def test_interrupted_migration_resumes_without_unlocking_refs(self):
+        original = self.api
+        writes = 0
+
+        def interrupted(path, **kwargs):
+            nonlocal writes
+            if kwargs.get('method', 'GET') != 'GET':
+                writes += 1
+                if writes == 4:
+                    raise RuntimeError('lost connection')
+            return original(path, **kwargs)
+
+        with patch.object(flow, 'api', interrupted), self.assertRaisesRegex(RuntimeError, 'lost connection'):
+            self.apply()
+        self.assertIn('update', [r['type'] for r in self.repo.api('rules/branches/release%2F1.0')])
+        self.apply()
+        flow.main(['verify'])
+        self.assertEqual(self.repo.branches, self.before)
+
+    def test_open_candidate_or_policy_drift_refuses_before_writes(self):
+        self.repo.pulls = [{'head': {'ref': 'release/1.0'}, 'base': {'ref': 'main'}}]
+        with self.assertRaisesRegex(ValueError, 'open release-line'):
+            self.apply()
+        self.assertEqual(self.repo.writes, [])
+        self.repo.pulls.clear()
+        next(p for p in self.repo.policies.values() if p['name'] == flow.PREFIX + 'main')['bypass_actors'] = [1]
+        with self.assertRaisesRegex(ValueError, 'drift'):
+            self.apply()
+        self.assertEqual(self.repo.writes, [])
+
+    def test_unreviewed_migration_refuses_before_writes(self):
+        with self.assertRaisesRegex(ValueError, 'merged --policy-pr'):
+            flow.main(['apply', '--retire-release-lines'])
+        self.assertEqual(self.repo.writes, [])
+
+    def test_concurrent_ref_change_stops_before_removing_protection(self):
+        original = self.api
+
+        def change(path, **kwargs):
+            result = original(path, **kwargs)
+            if kwargs.get('body', {}).get('name') == flow.ARCHIVED:
+                self.repo.branches['develop'] = 'e' * 40
+            return result
+
+        with patch.object(flow, 'api', change), self.assertRaisesRegex(ValueError, 'refs changed'):
+            self.apply()
+        self.assertEqual(len(self.repo.writes), 1)
+        self.assertEqual(self.repo.writes[0][2], flow.archived())
 
 
 if __name__ == "__main__":

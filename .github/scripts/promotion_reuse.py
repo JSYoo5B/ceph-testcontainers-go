@@ -45,8 +45,7 @@ WORKFLOW = ".github/workflows/release-matrix.yml"
 # publication branch: nothing is tagged or published from it.
 REHEARSAL = "rehearsal/promotion"
 # Branches whose push may reuse a promotion run: the publication branch and
-# its rehearsal. A support line keeps full push validation until its
-# protected path has been demonstrated.
+# its rehearsal. publication_branch also recognizes protected support lines.
 BRANCHES = ("main", REHEARSAL)
 CANDIDATE = "release-candidate-receipt"
 REUSE = "promotion-reuse-receipt"
@@ -63,6 +62,10 @@ PLAN_JOB = "Plan"
 REUSE_JOB = "Promotion reuse"
 RETRY_STEP = "Retry the failed tests once"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
+
+
+def publication_branch(branch):
+    return branch in BRANCHES or re.fullmatch(r"support/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", branch) is not None
 
 
 def attempt_jobs(api, run_id, attempt):
@@ -298,7 +301,7 @@ def qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, c
             reasons.append(reason)
         return condition
 
-    check(branch in BRANCHES, branch + " does not reuse a promotion run")
+    check(publication_branch(branch), branch + " does not reuse a promotion run")
     parents = [parent["sha"] for parent in merged.get("parents", ())]
     check(merged.get("sha") == sha, "the pushed commit was not read")
     check(len(parents) == 2, "the pushed commit is not a merge of two parents")

@@ -264,3 +264,19 @@ execution and downstream-consumer validation separate.
 Image production belongs to `ceph-testcontainers-images`. Verify registry pulls
 and Actions publication permissions separately. Module downloads do not prove
 image publication or native test success.
+
+## Candidate and patch operations
+
+Qualify feature candidates through a develop-to-main promotion PR. During its
+merge window, merge only reviewed blocking corrections to develop; each new
+head starts full qualification through the promotion PR's synchronize event.
+Do not create or advance release branches or open release-target synchronization
+PRs. Defer unrelated changes and nonblocking CI fixes until publication.
+
+Published-line patches use support/X.Y from the latest published tag or its
+maintenance tip, with only the relevant correction carried from develop. Do
+not merge whole develop into a patch. Earlier-line patches still need explicit
+approval; no support branch is created before a patch is needed. Follow the
+reviewed, one-time rules migration and evidence commands in
+[Branch flow](docs/contributing/git-flow.md); candidate corrections do not
+change rules or require a bypass.

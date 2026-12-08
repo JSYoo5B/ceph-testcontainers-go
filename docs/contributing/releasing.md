@@ -108,11 +108,11 @@ ongoing development.
 
 A line's routine maintenance ends when the next stable feature release or
 product version is published. A prerelease, an open promotion PR or a
-stabilization branch of the next line does not end it.
+candidate of the next line does not end it.
 
 | Moment | Line receiving routine fixes | Earlier lines |
 | --- | --- | --- |
-| v1.0.0 is the latest stable release; `release/1.1` is being stabilized | 1.0.x | None yet. |
+| v1.0.0 is the latest stable release; the v1.1 candidate is being stabilized | 1.0.x | None yet. |
 | v1.1.0-rc.1 is published | 1.0.x | A prerelease changes nothing. |
 | v1.1.0 is published | 1.1.x | 1.0.x stops receiving routine patches. Its tags stay usable. |
 | v2.0.0 is published | 2.0.x | The final 1.N.x stops receiving routine patches. |
@@ -129,9 +129,10 @@ API or tag.
 For each fix, identify from the shipped code and tests whether the
 maintained line is affected, and record the affected versions or the
 evidence that the defect is absent. The correction and its regression
-coverage land on `develop`. The maintained line's release branch and any
-release under stabilization follow `develop` to a commit that has them;
-nothing is applied to a release line first. Verify the correction on the
+coverage land on `develop` when affected. The feature candidate advances
+with its develop-to-main PR. A published-line patch starts at its published
+tag or `support/X.Y` maintenance tip and carries only the reviewed correction,
+excluding next-version features on develop. Verify the correction on the
 line's candidate, including the original failing condition and the corrected
 result, and publish a patch tag. The
 [branch flow](git-flow.md#stabilization-hotfixes-and-propagation) describes
@@ -175,7 +176,7 @@ way.
    and compile new examples. Compilation is not a native run.
 4. Verify Code checks and the complete release matrix for the exact
    production or support branch push commit that will receive the tag. On
-   `main` the matrix is either the push run's own or the promotion PR's,
+   `main` or `support/X.Y` the matrix is either the push run's own or the promotion PR's,
    through a verified [promotion reuse](ci.md#promotion-reuse); the
    `git_flow.py evidence` command says which and names the source run.
    Record the branch, full SHA, workflow runs, attempts, job conclusions and
@@ -208,10 +209,13 @@ retry passed. The kind of failure decides whether it blocks the candidate:
 | A test that failed in its retry too | The same test failed twice in one job | Blocked until it is diagnosed. |
 | A defect of the library's behaviour | A public function returns a wrong result or leaks a resource | Blocked, unless the release notes name it as a known issue with its limit. |
 
-A fix of a test or of CI alone does not change the candidate: the release
-line keeps the validated commit and the fix lands on `develop` only. A
-library fix that blocks the candidate lands on `develop`, the release line
-follows `develop` again, and the new commit is validated anew.
+A nonblocking test or CI fix waits until after publication so the candidate
+stays frozen. A blocking correction lands on develop through review. The
+existing develop-to-main promotion PR then receives a new head and a
+`synchronize` event that runs the complete matrix again. Record the old/new
+candidate SHAs, correction PR and validation run/attempt. No release-target
+synchronization PR or protection change is involved. For a support candidate,
+update its patch PR with the reviewed correction and qualify that new head.
 
 Once a failure is confirmed to block the candidate, cancel that candidate's
 Release matrix run: its remaining results decide nothing, the new commit is

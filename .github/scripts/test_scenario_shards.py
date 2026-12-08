@@ -584,8 +584,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         with self.subTest(workflow=self.RELEASE_MATRIX):
             workflow = self.workflows[self.RELEASE_MATRIX]
             self.assertRegex(workflow, r"(?m)^name: Release matrix$")
-            branches = "    branches: [main, 'release/**', 'support/**', rehearsal/promotion]\n"
-            # A release line's push runs no second matrix of its candidate.
+            branches = "    branches: [main, 'support/**', rehearsal/promotion]\n"
+            # Only publication targets run release qualification.
             pushed = "    branches: [main, 'support/**', rehearsal/promotion]\n"
             self.assertIn("\non:\n  push:\n" + pushed + "  pull_request:\n" + branches +
                           "    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:\n", workflow)
@@ -605,7 +605,6 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertEqual(scalar(gate.split("    steps:", 1)[0], "if"), "always()")
             name = scalar(gate.split("    steps:", 1)[0], "name")
             for event, base, ref, want in (
-                ("pull_request", "release/1.0", "7/merge", "Release candidate validated (release/1.0)"),
                 ("pull_request", "support/1.0", "7/merge", "Release candidate validated (support/1.0)"),
                 ("push", "", "main", "Release candidate validated (main)"),
                 ("workflow_dispatch", "", "main", "Manual release matrix (main)"),
@@ -639,7 +638,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             header = reuse.split("    steps:", 1)[0]
             self.assertEqual(scalar(header, "needs"), "releases")
             self.assertEqual(scalar(header, "if"), "github.event_name == 'push' && (github.ref == 'refs/heads/main' || "
-                             "github.ref == 'refs/heads/rehearsal/promotion')")
+                             "startsWith(github.ref, 'refs/heads/support/') || github.ref == 'refs/heads/rehearsal/promotion')")
             self.assertEqual(scalar(header, "reused"), "${{ steps.verify.outputs.reused }}")
             self.assertIn("python3 .github/scripts/promotion_reuse.py verify --coverage artifacts/release-coverage.json "
                           "--output artifacts/promotion-reuse\n", reuse)
@@ -659,7 +658,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             header = receipt.split("    steps:", 1)[0]
             self.assertEqual(scalar(header, "needs"), "[releases, validated]")
             self.assertEqual(scalar(header, "if"), "${{ !cancelled() && github.event_name == 'pull_request' && "
-                                                   "(github.base_ref == 'main' || "
+                                                   "(github.base_ref == 'main' || startsWith(github.base_ref, 'support/') || "
                                                    "github.base_ref == 'rehearsal/promotion') "
                                                    "&& needs.validated.result == 'success' }}")
             self.assertEqual(scalar(header, "name"), "Candidate receipt")
@@ -852,7 +851,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         # event of every maintained branch, documentation-only ones included.
         code = self.workflows["code.yml"]
         self.assertRegex(code, r"(?m)^name: Code checks$")
-        self.assertIn("  pull_request:\n    branches: [develop, main, 'release/**', 'support/**']\n"
+        self.assertIn("  pull_request:\n    branches: [develop, main, 'support/**']\n"
                       "    types: [opened, synchronize, reopened, edited]\n", code)
         self.assertNotIn("paths", code.split("\njobs:\n", 1)[0])
         self.assertEqual(set(jobs), {"evaluate"})
@@ -1241,7 +1240,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                           "Compiled tag coverage and helpers", "Vulnerability check (Go ${{ matrix.go }})"})
         for event in ("push", "pull_request", "workflow_dispatch"):
             self.assertRegex(workflow, r"(?m)^  " + event + r":")
-        self.assertIn("  push:\n    branches: [develop, main, 'release/**', 'support/**']\n  pull_request:\n    branches: [develop, main, 'release/**', 'support/**']\n    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:", workflow)
+        self.assertIn("  push:\n    branches: [develop, main, 'support/**']\n  pull_request:\n    branches: [develop, main, 'support/**']\n    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:", workflow)
         self.assertEqual(scalar(workflow, "group"),
                          "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}")
         self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
