@@ -10,7 +10,10 @@ import (
 // store. The supplied image must contain python3, sleep and the native tools
 // requested by Run. It receives only this MON's volume, mounted at StorePath,
 // and has no network or separately supplied admin credentials. The retained
-// store includes its MON keyring. Close it before Reopen.
+// store includes its MON keyring. Close it before Reopen. Updated project
+// essential/all images provide ceph-kvstore-tool and ceph-objectstore-tool; a
+// compatible official or custom toolkit may also be supplied. Its tools must
+// match the retained store version.
 type MonitorOfflineTool struct {
 	detached *DetachedMonitor
 	tool     *offlineStoreTool
@@ -21,6 +24,10 @@ type MonitorOfflineTool struct {
 // can be open. The handle is returned with an error after partial or uncertain
 // creation so Close can settle it; the store cannot restart or be discarded
 // until that cleanup is confirmed. Only MonitorStorage.WithVolume is supported.
+//
+// Supply a caller-selected tool image, such as a project essential/all image
+// with offline tools, compatible with the retained store version. Missing tools
+// fail explicitly; no alternate image is selected.
 //
 //purpose:native,lifetime
 func (d *DetachedMonitor) OpenOfflineTool(ctx context.Context, image string) (*MonitorOfflineTool, error) {

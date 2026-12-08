@@ -134,14 +134,17 @@ maintained field list; do not copy their fields here.
 Keep published release tags immutable. Preserve public import paths, signatures
 and documented behavior within a stable product by default. Retain the old entry
 point and its tests when introducing a replacement, and give it a Go
-`Deprecated:` notice that starts with `As of vX.Y.0,`, naming the stable
-feature release that ships the deprecation (the next one for a change on
-`develop`), followed by the replacement. The notice names no removal release
-or date. A deprecated API may be removed only in a stable feature
-release after its grace period (three calendar months and two later stable
-feature releases that still ship it), never in a patch: then at once if it
-blocks needed work, otherwise when a release raises the `go` directive of
-`go.mod`.
+`Deprecated:` notice that starts with `As of vX.Y.Z,`, naming the actual stable
+release that ships the deprecation, followed by the replacement. A stable patch
+release may introduce the notice while retaining the API and its behavior. The
+notice names no removal release or date. The grace period starts when the stable
+release containing both the notice and replacement path is published, not at
+issue creation, merge or an unreleased version label. A deprecated API may be
+removed only in a later stable feature release after both three calendar months
+and two later stable feature releases that still ship it. Patches and prereleases
+do not count toward those two feature releases, and a patch never removes an API.
+After eligibility, remove at once only if it blocks needed work; otherwise retain
+it until an eligible stable feature release raises the `go` directive of `go.mod`.
 Only the latest published stable line receives routine fixes; a patch on an
 earlier line needs the maintainer's approval for that case. Follow the
 [stable version and maintained-line policy](docs/contributing/releasing.md)

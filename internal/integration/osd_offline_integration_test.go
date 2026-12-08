@@ -98,8 +98,8 @@ func TestOSDOfflineTools(t *testing.T) {
 	if err := failed.Close(ctx); err != nil {
 		t.Fatal("close failed image setup", err)
 	}
-	// The role images intentionally omit ceph-objectstore-tool. This explicit
-	// native toolkit is independent of the split-role fixture under test.
+	// Reuse the selected essential/aggregate image unless an explicit toolkit
+	// override is supplied. OpenOfflineTool still receives the chosen image.
 	toolImage := harness.OfflineToolImage(t, c)
 	tool, err := d.OpenOfflineTool(ctx, toolImage)
 	if err != nil {
