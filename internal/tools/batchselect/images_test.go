@@ -103,7 +103,7 @@ func TestImageReferenceShapes(t *testing.T) {
 func TestRoleFallbackProvenanceAndExplicitUses(t *testing.T) {
 	const reference = "image ghcr.io/example-org/ceph@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	fallback := imagesOf(t, "TestRoleFallback")[reference]
-	if !fallback.RoleFallback || fallback.Declaration != "const defaultImage" || !strings.HasPrefix(fallback.Position, "harness/services_integration.go:") {
+	if !fallback.RoleFallback || fallback.Declaration != "func IntegrationImage" || !strings.HasPrefix(fallback.Position, "harness/services_integration.go:") {
 		t.Fatalf("fallback provenance = %+v", fallback)
 	}
 	other := imagesOf(t, "TestOtherIntegrationImage")[reference]
@@ -113,7 +113,7 @@ func TestRoleFallbackProvenanceAndExplicitUses(t *testing.T) {
 	for _, tests := range [][]string{{"TestExplicitImage"}, {"TestFallbackThenExplicit"}, {"TestExplicitThenFallback"}, {"TestRoleFallback", "TestExplicitImage"}, {"TestExplicitImage", "TestRoleFallback"}} {
 		found := imagesOf(t, tests...)
 		use := found[reference]
-		if len(found) != 1 || use.RoleFallback || use.Declaration != "const defaultImage" || !slices.Equal(use.Tests, tests) {
+		if len(found) != 1 || use.RoleFallback || use.Declaration != "func ExplicitImage" || !slices.Equal(use.Tests, tests) {
 			t.Fatalf("%v: explicit image requirement = %+v", tests, found)
 		}
 	}
