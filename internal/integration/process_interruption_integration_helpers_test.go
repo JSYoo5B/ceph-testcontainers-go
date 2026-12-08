@@ -93,9 +93,9 @@ const interruptionPanicText = "injected fixture owner panic"
 
 // qualifyInterruption accepts an outcome only when the intended termination
 // happened at a reached checkpoint and the owned resources were released
-// without the controller's rescue. An absent checkpoint (an image or start
-// failure before it), another exit, an uninspectable engine or a rescue is
-// no qualification.
+// without the victim's own cleanup or the controller's rescue. An absent
+// checkpoint (an image or start failure before it), another exit, cleanup
+// that ran, an uninspectable engine or a rescue is no qualification.
 func qualifyInterruption(termination string, o interruptionOutcome) error {
 	var problems []string
 	if !o.Reached {
@@ -117,6 +117,11 @@ func qualifyInterruption(termination string, o interruptionOutcome) error {
 		problems = append(problems, "no owned resource was recorded at the checkpoint")
 	} else if len(o.Owned.Containers) == 0 || len(o.Owned.Networks) == 0 || len(o.Owned.Volumes) == 0 {
 		problems = append(problems, "the checkpoint did not hold a container, a network and a volume: "+o.Owned.String())
+	}
+	if o.CleanupRan {
+		// The victim's own Cleanup released what it owned: that is ordinary
+		// teardown, not the owner-loss boundary Ryuk must cover.
+		problems = append(problems, "the victim's cleanup ran")
 	}
 	if o.Verdict != interruptionReleased {
 		problems = append(problems, "resources "+string(o.Verdict)+": "+o.Detail)

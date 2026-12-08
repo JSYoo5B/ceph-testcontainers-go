@@ -58,6 +58,8 @@ func TestProcessInterruptionJudgementRejectsFalseCleanResults(t *testing.T) {
 		{"retained resource", "panic", "resources retained", func(o *interruptionOutcome) { o.Verdict = interruptionRetained }},
 		{"unknown inventory", "sigkill", "resources unknown", func(o *interruptionOutcome) { o.Verdict = interruptionUnknown }},
 		{"controller rescue", "sigkill", "removed leftovers", func(o *interruptionOutcome) { o.Rescued = true }},
+		{"victim cleanup ran", "sigkill", "cleanup ran", func(o *interruptionOutcome) { o.CleanupRan = true }},
+		{"cleanup then panic", "panic", "cleanup ran", func(o *interruptionOutcome) { o.CleanupRan = true }},
 		{"no volume at the checkpoint", "sigkill", "did not hold", func(o *interruptionOutcome) { o.Owned.Volumes = nil }},
 		{"nothing recorded", "sigkill", "no owned resource", func(o *interruptionOutcome) { o.Owned = interruptionResources{} }},
 	} {
