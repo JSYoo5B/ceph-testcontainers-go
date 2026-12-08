@@ -104,7 +104,7 @@ func TestFixtureProcessInterruption(t *testing.T) {
 		// baseline, then a fresh fixture with real I/O on this engine, and
 		// the same comparison after its ordinary cleanup.
 		checker.check(t, baseline, filepath.Join(work, fmt.Sprintf("after-round-%d", round+1)))
-		fresh := runFreshWorkload(t, ctx, filepath.Join(work, fmt.Sprintf("fresh-%d", round+1)))
+		fresh := runFreshWorkload(t, ctx, docker, filepath.Join(work, fmt.Sprintf("fresh-%d", round+1)))
 		sessions = append(sessions, fresh)
 		if err := distinctInterruptionSessions(sessions); err != nil {
 			t.Fatal(err)
@@ -134,6 +134,24 @@ func interruptVictim(t *testing.T, ctx context.Context, docker *testcontainers.D
 		timeout = interruptionTestTimeout
 	}
 	victim, output := startInterruptionChild(t, dir, c.termination+":"+c.checkpoint, timeout)
+	// Emergency cleanup for every path that leaves before the verdict: a
+	// failed inventory, the controller deadline or any other fatal error.
+	// It runs after the deferred kill below, removes only what carries the
+	// victim's session label or was recorded as owned, and never turns the
+	// failure into a pass. The normal path judges the reaper window first.
+	judged := false
+	defer func() {
+		if judged {
+			return
+		}
+		session := outcome.Session
+		if session == "" {
+			session = victimSession(dir)
+		}
+		if session != "" || !outcome.Owned.empty() {
+			rescueVictimResources(t, docker, session, outcome.Owned)
+		}
+	}()
 	exited := make(chan error, 1)
 	go func() { exited <- victim.Wait() }()
 	waited := false
@@ -199,8 +217,9 @@ wait:
 		last := observeRelease(ctx, docker, outcome.Session, outcome.Owned)
 		outcome.Verdict, outcome.Detail = judgeInterruptionResources(last)
 		if outcome.Verdict != interruptionReleased {
-			outcome.Rescued = rescueVictimResources(t, docker, outcome.Session)
+			outcome.Rescued = rescueVictimResources(t, docker, outcome.Session, outcome.Owned)
 		}
+		judged = true
 	}
 	return outcome
 }
@@ -305,34 +324,71 @@ func recordedInventory(ctx context.Context, docker *testcontainers.DockerClient,
 }
 
 // rescueVictimResources removes what still carries the victim's session
-// label, and nothing else, so later work on this engine is safe. It never
-// prunes. It reports whether it removed anything; a rescue never turns the
-// verdict into a pass.
-func rescueVictimResources(t *testing.T, docker *testcontainers.DockerClient, session string) bool {
+// label and the identities recorded as its own, and nothing else, so later
+// work on this engine is safe. It never prunes and is bounded. It reports
+// whether it removed anything; a rescue never turns the verdict into a pass.
+func rescueVictimResources(t *testing.T, docker *testcontainers.DockerClient, session string, owned interruptionResources) bool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	left, err := sessionInventory(ctx, docker, session)
-	if err != nil {
-		t.Errorf("rescue inventory of session %s: %v", session, err)
-		return false
-	}
-	for _, id := range left.Containers {
-		if _, err := docker.ContainerRemove(ctx, id, mobycl.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			t.Errorf("rescue container %s: %v", id, err)
+	targets := owned
+	if session != "" {
+		left, err := sessionInventory(ctx, docker, session)
+		if err != nil {
+			t.Errorf("rescue inventory of session %s: %v", session, err)
+		}
+		targets = interruptionResources{
+			Containers: unionIDs(owned.Containers, left.Containers),
+			Networks:   unionIDs(owned.Networks, left.Networks),
+			Volumes:    unionIDs(owned.Volumes, left.Volumes),
 		}
 	}
-	for _, id := range left.Networks {
-		if _, err := docker.NetworkRemove(ctx, id, mobycl.NetworkRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
-			t.Errorf("rescue network %s: %v", id, err)
+	removed := false
+	note := func(kind, id string, err error) {
+		switch {
+		case err == nil:
+			removed = true
+			t.Logf("rescue removed %s %s", kind, id)
+		case !errdefs.IsNotFound(err):
+			t.Errorf("rescue %s %s: %v", kind, id, err)
 		}
 	}
-	for _, name := range left.Volumes {
-		if _, err := docker.VolumeRemove(ctx, name, mobycl.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
-			t.Errorf("rescue volume %s: %v", name, err)
+	for _, id := range targets.Containers {
+		_, err := docker.ContainerRemove(ctx, id, mobycl.ContainerRemoveOptions{Force: true})
+		note("container", id, err)
+	}
+	for _, id := range targets.Networks {
+		_, err := docker.NetworkRemove(ctx, id, mobycl.NetworkRemoveOptions{})
+		note("network", id, err)
+	}
+	for _, name := range targets.Volumes {
+		_, err := docker.VolumeRemove(ctx, name, mobycl.VolumeRemoveOptions{})
+		note("volume", name, err)
+	}
+	return removed
+}
+
+func unionIDs(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range append(append([]string{}, a...), b...) {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
 		}
 	}
-	return !left.empty()
+	return out
+}
+
+// victimSession is the session a child recorded at its start, or empty when
+// it recorded none; the emergency cleanup reads it without failing again.
+func victimSession(dir string) string {
+	var s interruptionSession
+	data, err := os.ReadFile(filepath.Join(dir, "session.json"))
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return ""
+	}
+	return s.Session
 }
 
 // createInterruptionBystander creates a container, a network and a volume
@@ -421,7 +477,7 @@ func startInterruptionChild(t *testing.T, dir, mode string, timeout time.Duratio
 
 // runFreshWorkload runs one ordinary fixture with real I/O in a child and
 // requires it to pass; its own cleanup releases its resources.
-func runFreshWorkload(t *testing.T, ctx context.Context, dir string) string {
+func runFreshWorkload(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, dir string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -437,6 +493,9 @@ func runFreshWorkload(t *testing.T, ctx context.Context, dir string) string {
 	case <-ctx.Done():
 		_ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
 		_ = <-done
+		if session := victimSession(dir); session != "" {
+			rescueVictimResources(t, docker, session, interruptionResources{})
+		}
 		t.Fatalf("fresh fixture did not finish: %v\n%s", ctx.Err(), output)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "checkpoint-ready.json")); err != nil {
@@ -463,12 +522,12 @@ func readInterruptionSession(t *testing.T, dir string) interruptionSession {
 	return s
 }
 
-// runInterruptionVictim is the child: it owns one fixture, reaches its
-// checkpoint, and then stops as its mode says. fresh returns normally.
 // interruptionObservedMark is the file the controller writes once it has
 // recorded what the victim's session owns at the checkpoint.
 const interruptionObservedMark = "observed"
 
+// runInterruptionVictim is the child: it owns one fixture, reaches its
+// checkpoint, and then stops as its mode says. fresh returns normally.
 func runInterruptionVictim(t *testing.T, mode, dir string) {
 	termination, checkpoint, _ := strings.Cut(mode, ":")
 	if mode == "fresh" {
