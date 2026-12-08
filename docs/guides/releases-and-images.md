@@ -74,8 +74,8 @@ only what has been run on it is known:
 - Squid 19.2.6: RGW multisite cannot start, because the master gateway
   refuses a secondary zone's `realm pull`; see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926),
-  which holds the guidance. When Periodic `discovery` draws 19.2.6, it runs
-  `TestMultiClusterRGWMultisite` there as a control next to its sampled core
+  which holds the guidance. When a Periodic sample draws 19.2.6, it runs
+  `TestMultiClusterRGWMultisite` there as a control next to its sampled
   tests. The CephFS entries of the known issues that name 19.2.6
   were run on it and behaved as on 19.2.5. Nothing else of the fixture has
   been run on 19.2.6, so its other behaviour is untested.
@@ -84,7 +84,8 @@ only what has been run on it is known:
   The key-type tests run the official 20.2.3 image.
 - Other patches, such as Tentacle 20.2.5 and Squid 19.2.7, appear as fixed or
   affected releases in the known issues and the experiment cases, and
-  Periodic `discovery` can sample a few core tests on them (see
+  a Periodic sample can draw release-matrix tests on them, from the pruned
+  aggregate or the upstream image (see
   [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.7 it also
   runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
   sample is not support.

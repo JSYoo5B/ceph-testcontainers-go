@@ -869,7 +869,7 @@ any prerequisite of its own.
   existing `--directory`, so give every run, such as each release of a
   comparison, its own (for example with a timestamp).
 - **CI triggers.** A required case runs on a pull request only when a file of
-  its directory changes, or with `ci:full`, and Periodic `rotate` can draw
+  its directory changes, or with `ci:full`, and a Periodic sample can draw
   it. Any case's batch runs on a pull request's head with
   `/ci run <batch> [on <release>]` (see
   [Running chosen batches from a comment](ci.md#running-chosen-batches-from-a-comment)).

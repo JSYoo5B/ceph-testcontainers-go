@@ -14,7 +14,7 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | Topology | `topology.yml` | development PR, manual | The `topology` category on Tentacle 20.2.4 |
 | Multicluster | `multicluster.yml` | development PR, manual | The `multicluster` category on Tentacle 20.2.4 |
 | Recovery | `recovery.yml` | development PR, manual | The `recovery` category on Tentacle 20.2.4 |
-| Periodic | `periodic.yml` | daily at 04:41 UTC; manual | Random flaky samples on supported releases or historical patches; explicit full matrices and repeated investigations |
+| Periodic | `periodic.yml` | four times a day (every six hours from 00:41 UTC); manual | Random flaky samples of release-matrix profiles on supported releases and historical patches, from pruned or upstream images; explicit full matrices and repeated investigations |
 | Release matrix | `release-matrix.yml` | PR targeting `main` or `support/*`, push to `main` or `support/*`; manual | Environment and every required runtime category on every supported Ceph release |
 | Structural review evidence | `structural-collect.yml` | pull request | Report-only structure and lint deltas of library changes, published as one PR comment by `structural-review.yml`; not a required check |
 | Experiments | `experiments.yml` | manual only | One known-defect case with `go test`: every result line `REPRODUCED` on its default image, then, when a fixed image is given, the same results `NOT_REPRODUCED` with it injected |
@@ -149,7 +149,7 @@ lists renames as a deletion and an addition.
 | Workflows | Concurrency group | Effect |
 | --- | --- | --- |
 | Code checks, Docker checks, Short, Topology, Multicluster, Recovery, Release matrix | workflow name, event, then the PR number (pull requests), the ref (pushes) or the run ID (manual runs) | A new commit on a PR cancels that PR's previous run of the same workflow. A new push to `main` cancels the previous `main` push run. Manual runs are never cancelled. |
-| Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Rotate, discovery, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
+| Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
@@ -838,7 +838,7 @@ that already blocks the candidate; in the second case the candidate's run is
 cancelled (see [Candidate failures](releasing.md#candidate-failures)), which
 frees its runners.
 
-**Periodic.** The daily sample is one job. A full matrix runs
+**Periodic.** Each sample is one job. A full matrix runs
 `PERIODIC_CALLERS` callers at once with one runtime job each beside the
 environment caller, five runners; a storage qualification dispatch and the
 sample wait in the same concurrency group. The representative campaign has a
@@ -897,73 +897,146 @@ read as a hit or a write, and a missing log is `unknown`.
 ## Periodic runs
 
 Periodic primarily searches for flaky tests and patch-dependent differences.
-The daily `04:41 UTC` firing runs one bounded native allocation. Tuesday and
-Friday use `discovery`; the other five days use `rotate`. The scheduled run uses
-the default branch independently of candidate validation. No mode starts
-native work while a Release matrix run is queued or in progress
+It fires four times a day (`41 */6 * * *`, UTC), and every firing draws the
+same way: no weekday or slot picks a mode, a pool or a release set. The
+scheduled run uses the default branch independently of candidate validation.
+No mode starts native work while a Release matrix run is queued or in progress
 ([Runner budget](#runner-budget)); that firing is skipped.
 
 | Mode | Selection | Invocation |
 | --- | --- | --- |
-| `rotate` | Random 2–3 supported releases and 2–3 native batches/network selections | Five scheduled slots per week; manual default |
-| `discovery` | Random 2–3 historical/new patches and 2–3 compact parents, plus applicable directed characterization | Two scheduled slots per week; manual |
-| `targeted` | Explicit source ref, catalogued patch, profile IDs and optional parent tests/network | Manual failure comparison |
+| `sample` | A hybrid draw of release-matrix profiles on three release and image source cells | Every scheduled firing; manual default |
+| `targeted` | Explicit source ref, catalogued patch, image source, profile IDs and optional parent tests/network | Manual failure comparison |
 | `full` | Every required profile/network on every supported release, plus environment checks | Manual only |
 | `representative` | Source-owned representative batches with explicit repetitions | Manual only; default one repetition |
 | `storage` | Existing runner-storage qualification | Manual only |
 
+### What a sample draws
+
+**Candidates.** A candidate is one required runtime profile (`short`,
+`topology`, `multicluster`, `recovery` and `environment`, the profiles the
+Release matrix runs) in one network mode it declares, plus the optional
+`process_interruption` batch. The source catalogue and compiled inventory
+decide what exists; nothing else adds a candidate. A profile that needs no
+Ceph release (`environment`, `process_interruption`) runs on one cell of a
+draw, every other drawn profile on each cell. Checker profiles keep their
+complete parent set, and an alternate network mode runs only the tests that
+declare it, as in the Release matrix.
+
+**Cells.** A cell is a release from one image source:
+
+| Source | Supported release | Other catalogued patch |
+| --- | --- | --- |
+| `pruned` | The ceph-testcontainers-images role tags the drawn profiles declare | `official-<release>-all` |
+| `upstream` | `quay.io/ceph/ceph:v<release>` | `quay.io/ceph/ceph:v<release>` |
+
+The first cell of a draw is a supported release from either source; the
+other two come uniformly from every remaining cell. An aggregate (the
+upstream image, or a historical patch) serves the five dependency roles; a
+drawn profile that declares an optional role (`mgr-modules`) is left out of
+that cell and recorded under `ineligible` rather than run on a guessed image.
+`.github/ceph-discovery-images.json` lists every catalogued patch with both
+sources, each named by its release tag or marked `artifact_unavailable`
+(20.2.5 has no published `official-20.2.5-all`); the inventory refuses any
+other reference. A cell never falls back to the other source: a missing
+image, a refused pull or an unavailable optional contract stays that cell's
+outcome.
+
+**Hybrid draw.** `periodic_selection.py` takes the draw size `n` from the
+budget, then draws `n` distinct candidates:
+
+1. The random share, `round_half_up(3n/5)` candidates, uniformly from every
+   candidate, whatever its counter (`n` = 1, 2, 3, 4, 5 gives 1+0, 1+1, 2+1,
+   2+2, 3+2).
+2. The balancing share, the rest, from the lowest execution counters of the
+   candidates the random share left, ties broken at random.
+
+The draw's order is shuffled, so balancing entries are not always admitted
+last under the shared deadline. A pool smaller than `n` is drawn once each.
+
+**Size.** `n = (TARGET_NATIVE_SECONDS / cells - CELL_OVERHEAD_SECONDS) /
+mean expected seconds`, at least one and at most every candidate. A
+candidate's expected seconds are its observed mean native time, else the
+median observed mean of the others, else `FALLBACK_NATIVE_SECONDS`, never
+more than its native bound. With the current receipts that is five or six
+entries a cell and about fifteen native starts a firing.
+
+**Execution counters.** One counter is the number of native starts of a
+candidate, on any cell, in a `sample` draw: a start whose native checkpoint
+was reached counts whether it then passed, failed or timed out; a candidate
+that was planned but never started, failed preparation or was cancelled
+before native work does not. Directed characterizations and `targeted` runs
+add nothing. Completed and passed results stay in the receipts. The
+`History` job recomputes `periodic/counters.json` on `scenario-history` from
+every stored cell receipt, each read once, so collecting the same receipt
+again adds nothing and a history job that lost the push race and retried
+recomputes with the other run's receipts included. `Sample plan` reads only
+that projection. A candidate without a row starts at the minimum counter of
+the current candidates that have one (zero when none has), one baseline for
+every new candidate of the draw.
+
+Counters order the draw and nothing else. A row for a deleted or renamed
+profile is ignored; a renamed or regrouped profile is a new candidate. When
+the branch has no projection the draw is the normal first one; when it cannot
+be read or interpreted the plan records `unavailable` or `invalid`, draws
+every candidate at an equal counter and states that the balancing share was
+not applied. Neither ever fails planning, a native test or Required CI. The
+plan records the seed, the counter status, the snapshot and baseline, the
+expected costs and each drawn entry's share, so the draw can be explained and
+reproduced.
+
 ### Frozen plan and bounded execution
 
-`Sample plan` freezes the exact checkout SHA, the Ceph image references (the
-tags of the selected release), parent test names, tags, network modes and the
-random seed. It resolves no image: the worker pulls the tags, and Ryuk and
-the images the tests name themselves, when it runs. The run identity seeds the draw, so later
-runs can select a different combination even at the same source SHA. The plan is uploaded before `Sequential
-sample` starts. Every native case consumes that plan and the compiled binary's
-existing source/inventory receipt; an unknown test, expanded timeout or changed
-source/image selection is refused. The worker records the actual native build
-string and local image/platform IDs before tests.
+`Sample plan` freezes the exact checkout SHA, each cell's release, image
+source and references (tags), parent test names, tags, network modes and the
+selection record above. It resolves no image: the worker pulls the tags, and
+Ryuk and the images the tests name themselves, when it runs. The run
+identity seeds the draw, so later runs can select a different combination
+even at the same source SHA. The plan is uploaded before `Sequential sample`
+starts. Every native case consumes that plan and the compiled binary's
+existing source/inventory receipt; an unknown test, expanded timeout or
+changed source, image source or reference is refused. The worker records the
+actual native build string and local image/platform IDs before tests.
 
-The worker executes batches sequentially, with independent test-owned fixtures.
-There is no shared-cluster manager. Module/image preparation is amortized;
-verified binaries can be reused only for the same source profile in this run.
-Only inadequate disk admission permits the existing standard hosted cleanup;
-sufficient headroom causes no deletion. Every actual Docker storage filesystem
-must pass admission, including post-image and per-batch checks. A dirty cleanup
-stops further native admission; the executor never prunes other resources.
+The worker executes the cells sequentially, with independent test-owned
+fixtures. There is no shared-cluster manager. Module/image preparation is
+amortized; verified binaries can be reused only for the same source profile
+in this run. Only inadequate disk admission permits the existing standard
+hosted cleanup; sufficient headroom causes no deletion. Every actual Docker
+storage filesystem must pass admission, including post-image and per-batch
+checks. A dirty cleanup stops further native admission; the executor never
+prunes other resources.
 
-All selected versions share one 110-minute deadline; the executor reserves cleanup time, and does
-not start a case without its full bounded native window. Core selections have
-a ten-minute cap and extensions at most twenty minutes, each no greater than
-the source timeout. A case that times out, skips, panics or fails its existing
-completion/checker assertions remains failed or incomplete. The source timeout
-and complete compiled inventory of ordinary CI are unchanged.
+All cells share one 110-minute deadline; the executor reserves cleanup time,
+and does not start a case without its full bounded native window. A case has
+at most twenty minutes and no more than its source timeout. A case that times
+out, skips, panics or fails its existing completion/checker assertions
+remains failed or incomplete. The source timeout and complete compiled
+inventory of ordinary CI are unchanged.
 
-Workflow limits include preparation and reporting: plan 15 minutes, worker
-120 minutes (including upload margin), history 15 minutes; at most **150 summed
-runner-minutes** and three allocations per scheduled execution. This is an upper
-bound, not a latency measurement. Runner queue/dependency delay is separate.
-Full and repeated manual investigations retain their existing larger bounds.
+### Cadence and volume
 
-### Core and extension inventory
+| Setting | Value |
+| --- | --- |
+| Firings | 4 a day (`SCHEDULE_CRON`, `FIRINGS_PER_DAY`) |
+| Cells a firing | 3 (`CELLS`): one supported release, two from every cell |
+| Expected native time a firing | 60 minutes (`TARGET_NATIVE_SECONDS`) |
+| Cell overhead in the size | 120 seconds (`CELL_OVERHEAD_SECONDS`) |
+| Fallback native estimate | 185 seconds (`FALLBACK_NATIVE_SECONDS`) |
+| Deadline a firing | 110 minutes |
+| Runner minutes a firing, upper bound | 150: plan 15, worker 120 (upload margin included), history 15 |
+| Runner minutes a day, upper bound | 600 (4200 a week) |
 
-The core reuses these existing parent tests in their declared default network:
-
-- `TestClusterLifecycle`: identity/readiness, RADOS bytes and topology/removal.
-- `TestRBDLifecycle`: native RBD operations and data.
-- `TestCephFSFilesystem`: native filesystem I/O and topology/removal.
-- `TestRGWS3`: real S3 operations through RGW.
-- `TestClientIdentities`: authentication/capability refusal and working controls.
-- `TestCephFSOSDRecovery`: OSD interruption/recovery and retained exact bytes.
-
-`rotate` draws from required native batches; `discovery` draws from the six
-compact parents above. Each draw uses the same selected batches/parents across
-its 2–3 versions, with the declared network selection frozen before execution.
-Alternate network modes keep the existing network-test scope, and checker
-profiles retain their complete parent set. Environment/code checks remain in
-their existing workflows. There are no cost bins, exhaustive rotation ledger,
-or fixed coverage/revisit guarantees. A random sample can repeat or miss a
-version, batch or network across successive executions.
+The target is about half the deadline because native times are skewed: the
+measured median start is under two minutes, but a tenth take over six and the
+longest twenty, and a draw that admits on its expected time must still leave
+the long ones their full window. The receipts show preparation (modules and
+image pulls) of 6 to 42 seconds a cell, compilation of a few seconds a
+profile, and plan and history jobs of under a minute each, so four firings
+spend little on per-firing overhead; one larger firing a day would instead
+leave more drawn work unadmitted at its deadline. The upper bounds are what
+the workflow timeouts allow, not a measurement; queue and dependency delay
+are separate. Full and repeated manual investigations keep their own bounds.
 
 ### Selection, evidence and failure routing
 
@@ -971,44 +1044,40 @@ A Go-process start checkpoint distinguishes an actual native attempt from a
 preparation failure or cancellation before execution. Native failures, timeouts,
 incomplete work, unavailable artifacts and ineligible environments remain
 separate outcomes. The first failure remains recorded; there is no automatic
-retry until green. Dirty cleanup stops the remaining versions too.
+retry until green. Dirty cleanup stops the remaining cells too.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
-`scenario-history` branch, keyed by run, attempt and release, with a separate
-bundle receipt retaining unstarted versions. They retain the source and build
-identities, the image references with what the engine reported for them, the
+`scenario-history` branch, keyed by run, attempt, release and image source
+(`<run>-<attempt>-<release>-<source>.json`), with a separate bundle receipt
+retaining unstarted cells. They retain the source and build identities, the
+image source and references with what the engine reported for them, the
 selected tests and the preparation/native/cleanup outcomes. They are not
-ingested as full-profile passes by the ordinary same-configuration classifier.
-Every execution uses its selected source; an old SHA is not held while waiting
-for coverage. A sample is never proof that current main passed every version.
+ingested as full-profile passes by the ordinary same-configuration
+classifier. Every execution uses its selected source; an old SHA is not held
+while waiting for coverage. A sample is never proof that current main passed
+every release, source or profile.
 
-Historical discovery uses a separate inventory in
-`.github/ceph-discovery-images.json`: official aggregate images for Squid
-19.2.0–19.2.7, Tentacle 20.2.0–20.2.5 and Umbrella 21.2.0, each named by its
-release tag. The 20.2.5 row is the upstream aggregate
-(`quay.io/ceph/ceph:v20.2.5`) until a role aggregate is published; other
-patches use the published `official-<release>-all` tag, and the inventory
-refuses a row whose reference is anything else. Each cell keeps one
-release for every role/client.
+Historical patches are catalogued for discovery, not support: Squid
+19.2.0–19.2.7, Tentacle 20.2.0–20.2.5 and Umbrella 21.2.0. A draw does not
+add them to `SUPPORTED_RELEASES` or change support policy. Add a newly
+published patch to the inventory to make it eligible; use `targeted` for an
+immediate check. Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
-CPU/platform preflight is an environment result, not a Ceph failure. Missing
-artifacts and inapplicable extra-image contracts remain
-preparation/eligibility outcomes rather than native passes.
+CPU/platform preflight is an environment result, not a Ceph failure.
 
-Discovery does not add historical patches to `SUPPORTED_RELEASES` or change
-support policy. Add a newly published patch to the discovery inventory to make
-it eligible for random selection; use `targeted` for an immediate check.
-The `discovery_schedule` characterization on 19.2.2/19.2.3
+Two directed characterizations ride on their patches whenever a draw takes
+them, outside the counters. The `discovery_schedule` characterization on
+19.2.2/19.2.3
 ([`rbd_schedule_remove`](../../internal/integration/experiments/rbd_schedule_remove/README.md)) records
 malformed schedule removal with empty and populated schedules for both
 `rbd_support` schedule handlers, trash purge and mirror snapshot, which share
 one removal path. It asserts the refusal with a schedule present and preserves
 native exit codes and unchanged-state controls in the durable receipt:
 characterizing an old success on invalid input is not claiming that behavior is
-correct. Discovery also samples the existing RGW multisite bootstrap contract on
-19.2.5/19.2.6/19.2.7. On 19.2.6 the test fails on a documented release
-limitation
+correct. A cell on 19.2.5/19.2.6/19.2.7 also runs the RGW multisite bootstrap
+contract (`TestMultiClusterRGWMultisite`). On 19.2.6 the test fails on a
+documented release limitation
 ([known release issues](../guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)),
 and the failure is kept as a control rather than classified away: the receipt
 records an ordinary `native-test-failure` and the Periodic run fails. A 19.2.6
@@ -1019,15 +1088,16 @@ is a meaningful difference.
 
 Investigate meaningful differences with scoped issues. Preserve the first
 failure, then compare the same test at the recorded source with an adjacent
-patch or control. No automatic full-matrix expansion, retry-until-green,
-support-policy change or compatibility workaround follows a discovery result.
+patch, the other image source or a control. No automatic full-matrix
+expansion, retry-until-green, support-policy change or compatibility
+workaround follows a sample result.
 
 ```sh
 # Profile IDs come from the plan or the source-owned vocabulary.
 gh workflow run "Periodic" -f mode=targeted -f ref=<original-sha> \
-  -f patch=19.2.2 -f profiles=<exact-profile-id> -f tests=<parent-test> -f network=host
+  -f patch=19.2.2 -f source=upstream -f profiles=<exact-profile-id> -f tests=<parent-test> -f network=host
 gh workflow run "Periodic" -f mode=targeted -f ref=<same-original-sha> \
-  -f patch=19.2.3 -f profiles=<same-profile-id> -f tests=<same-parent-test> -f network=host
+  -f patch=19.2.2 -f source=pruned -f profiles=<same-profile-id> -f tests=<same-parent-test> -f network=host
 # Complete release work is explicit:
 gh workflow run "Periodic" -f mode=full
 ```
@@ -1041,7 +1111,7 @@ the existing tooling:
 python3 .github/scripts/ci_measurements.py periodic --receipts <artifact-directory> --output <report.json>
 ```
 
-This reports observed preparation/compile/native times per version; shared
+This reports observed preparation/compile/native times per cell; shared
 runner allocation and queue timing remain unknown in these receipts.
 
 ### Supported releases
@@ -1105,7 +1175,7 @@ here. The next job that pulls the tag uses it.
   nothing else reads them, and an image without a registry digest (a tag
   pulled through a mirror, a local build) is recorded with an empty list and
   runs like any other.
-- A periodic sample (`rotate`, `targeted`) references the role tags that
+- A periodic sample cell on a supported release's pruned source references the role tags that
   its selected entries declare, with essential always among them, pulls
   each once, in its single job, and records the same observations in its
   `images/summary.json`.
@@ -1507,6 +1577,23 @@ fails naming it and never loads a module, except on a GitHub-hosted runner.
 Outside the tag runner, build it with `go test -tags all,osd_encrypted_store`
 (see [Testing](testing.md#one-ci-batch-exactly-as-ci-runs-it)).
 
+`process_interruption` (`TestFixtureProcessInterruption`) interrupts the
+process that owns a fixture: a child test process is killed with SIGKILL
+while a container is being created and after the cluster served a RADOS write
+and read, and is ended by a Go test timeout and by an unrecovered panic after
+that. Each time the controller records the child's session and the
+containers, networks and volumes labeled with it, and requires Ryuk to remove
+all of them within two minutes without the child's cleanup running; a
+foreign-session bystander must survive, the engine must then start a fresh
+fixture, and the runtime cleanup checker must find nothing left over. A
+resource Ryuk left is a failure, removed afterwards by the controller only by
+its recorded identity. It needs Ryuk enabled and pulls the essential and
+client role images. A Periodic sample can draw it, on one cell of a draw.
+It covers Docker resources of one Ryuk-enabled engine when the owning test
+process ends; a workflow cancellation, a lost runner, a Docker daemon or VM
+restart and kernel state (mappings and mounts) are not covered, and a clean
+Docker inventory says nothing about the kernel.
+
 `failure_archive` is described in
 [Controlled failed-native download proof](#controlled-failed-native-download-proof).
 
@@ -1544,7 +1631,7 @@ here.
   `/ci run <batch> on <release>` still run the batch, but take only its pass
   or failure.
 - An expensive case that passes on the published images would be scheduled
-  through the periodic `discovery` selection (`periodic_selection.py`), not
+  through the periodic sample (`periodic_selection.py`), not
   through pull requests. No current case is in that tier.
 
 ## Reading a failing batch

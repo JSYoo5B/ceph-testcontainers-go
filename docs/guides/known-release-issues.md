@@ -754,7 +754,7 @@ the release under test.
   unsigned header, and Squid 19.2.7, whose `radosgw-admin` signs it.
 - Guidance: use 19.2.5 for multisite tests on Squid.
 - Evidence: `TestMultiClusterRGWMultisite` (`internal/integration/rgw`), which
-  Periodic `discovery` runs on 19.2.5, 19.2.6 and 19.2.7 with the 19.2.6
+  a Periodic sample runs on 19.2.5, 19.2.6 and 19.2.7 with the 19.2.6
   failure kept as a control (see
   [Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing));
   no case manual.
