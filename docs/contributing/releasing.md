@@ -144,7 +144,7 @@ A patch on a line that is no longer maintained is a maintainer's decision for
 that one case, not a standing commitment. When one is approved, record the
 affected version, the reason, the validation and the publication target in
 the issue that asks for it and in the patch's release notes. Register the
-line's `support/X.Y` branch from its latest stable tag as the
+line's `support/X.Y` branch from its latest stable tag if it does not exist, as the
 [branch flow](git-flow.md#stabilization-hotfixes-and-propagation) describes,
 adapt the correction to that line's API and dependencies, verify it on that
 line's own candidate and publish it from there. The patch does not make that
