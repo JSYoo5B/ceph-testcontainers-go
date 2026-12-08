@@ -1,49 +1,159 @@
-# Maintained branches and release lines
+# Maintained branches and release candidates
 
 | Branch | Change path | Release responsibility |
 | --- | --- | --- |
-| `develop` | Repository default and base for ordinary feature, fix and CI pull requests. Keep topic branches short lived. | Next feature line, ordinary CI and trusted default-branch workflows. |
-| `release/X.Y` | Seed from a reviewed `develop` commit when the feature set freezes. Changes land on `develop`, and the line follows `develop` by a synchronization PR. | Qualify the candidate with the full release matrix of its promotion PR to `main` while development continues. |
-| `main` | Promote a reviewed release branch by pull request. | Production history and publication point for the latest stable line. |
-| `support/X.Y` | Exists only for an [approved patch on an earlier line](releasing.md#a-patch-on-an-earlier-line). Seed it from that line's latest published stable tag and make the patch by PR. | Publish that one patch. Keep its tags on that line. The line does not become the latest and gets no routine fixes. |
+| `develop` | Default branch and base for feature, fix and CI pull requests. | The next feature release; freeze unrelated merges during candidate qualification. |
+| `main` | Promote the reviewed `develop` tip by pull request. | Production history and publication point for feature releases. |
+| `support/X.Y` | Register from that line's latest published stable tag only when a patch is needed. Patch by PR from the maintenance tip. | Independent patch qualification and publication, without next-version features. |
+| `release/*` | Immutable historical refs; no new candidates or updates. | No ongoing qualification or maintenance responsibility. Published tags remain immutable. |
 
-A maintainer records a COMMENT review of the exact PR head, addresses findings and resolves review threads before merge. The repository has a single maintainer. GitHub requires a pull request and resolved conversations, with the minimum approval count set to zero. Checking that the COMMENT review exists and still applies is the maintainer's responsibility. A reviewer who needs extra native coverage before the merge requires it with `/ci require` and checks the `Required requested CI` status of the exact head, as described in [Requiring requested CI before a merge](ci.md#requiring-requested-ci-before-a-merge). Every maintained branch requires the six GitHub Actions Code check contexts. Where the optional ruleset `Git Flow / requested CI` is installed, every maintained branch also requires `Required requested CI` from GitHub Actions; `git_flow.py plan --requested-ci` and `apply --requested-ci` install it as described in [Enabling the branch rule](ci.md#enabling-the-branch-rule), and `verify` checks it only when it exists. Main and each registered release and support branch also require a successful `Release candidate validated (<target branch>)` from GitHub Actions. A release or support branch requires its candidate to be up to date with the branch, so moving its base invalidates stale candidate CI. Main does not. Each promotion merges with a merge commit that exists only on main, so the next promotion would always be reported as out of date even when its test merge has the candidate's exact tree. Main moves only through promotion merges, and the push validation of the actual merge compares it with the commit the promotion PR tested: a [promotion reuse](ci.md#promotion-reuse) requires the same tree and parents, and anything else runs the full matrix. No ruleset grants a bypass.
+A maintainer records a COMMENT review of the exact PR head, addresses findings
+and resolves review threads before merge. The repository has one maintainer:
+rules require a PR, resolved conversations and zero approvals. The maintainer
+checks the review comment; GitHub does not enforce it through approval count.
+Use merge commits and the expected head SHA when merging. No rule grants a bypass.
 
-## Registering a line and checking the rules
+Every active maintained branch requires the six GitHub Actions Code contexts.
+The optional `Git Flow / requested CI` rule also requires `Required requested CI`;
+`plan --requested-ci`, `apply --requested-ci` and `verify` manage it as described
+in [CI](ci.md#enabling-the-branch-rule). `main` and each registered support line
+require `Release candidate validated (<target>)`. Support PRs must be up to date.
+Main is non-strict because its production merges need not be on develop; the
+publication push must prove that its tree and parents equal the tested merge
+before [reusing qualification](ci.md#promotion-reuse).
 
-Run `git_flow.py` from this repository with an authenticated `gh`. Planning reads GitHub and prints the proposed API payloads. Applying requires repository administration and permission to create refs. Run one line-registration operation at a time. Keep existing protections in place.
+## Select and correct a candidate
 
-The catch-all maintained-branch rule blocks force pushes and deletion. The tag rule blocks updates and deletion of `v*` tags and permits creation of a new release tag. A creation guard prohibits unregistered release and support lines. `verify` reads back active repository rulesets and each maintained branch's effective rules, including the unregistered-line creation guard. GitHub exposes effective rules for branch names; tag protection is checked through the active tag ruleset's target, exact pattern, rules and empty bypass list. Use `verify` for routine rules checks after a branch advances.
+A separate release branch is unnecessary. A promotion PR already identifies
+the reviewed head, target, test merge, complete required matrix and publication
+merge. It uses the existing PR event and Actions read token, without a
+privileged ref-update workflow. A separate candidate branch would isolate
+ongoing development, but would require another ref-update policy and event
+handoff. An explicit dispatch would require a separate target-bound required
+check and evidence handoff. The chosen flow uses the existing merge window:
+freeze unrelated develop merges until publication. The cost is that next-version
+features wait during qualification. No candidate-only branch is registered.
 
-To freeze a feature line, use `plan` and `apply` with the same line and source, then run `verify`. The plan shows the current seed SHA. Pass this exact SHA to apply with `--at`. A changed source requires a new plan. A line's exact candidate rule is installed and inspected before its name is released from the wildcard creation guard. Unregistered names remain reserved.
+1. Review the intended develop tip and main tip as full SHAs. Open the promotion
+   PR with `gh pr create --base main --head develop --title '<version> candidate'
+   --body-file <prepared-description>`. Prepare the template body first. Use the
+   maintainer's authenticated CLI or a normally authorized App token, not a
+   workflow's `GITHUB_TOKEN`. GitHub's [event/token rules](https://docs.github.com/en/actions/concepts/security/github_token)
+   can suppress push runs or require approval for PR events from that token.
+2. Record the PR's head, base and test-merge SHAs. Its `opened` event runs the
+   complete matrix on `github.sha`, the immutable test merge. Keep native,
+   retry and cleanup records. A manual run's different gate cannot qualify it.
+3. If a defect blocks the candidate, record the failed run/attempt and old
+   candidate SHA. Review and merge the correction to develop through an ordinary
+   PR. That merge advances the promotion's head and emits `synchronize`, which
+   runs the complete matrix for the new test merge. Record the old/new head,
+   correction PR and new run/attempt in the promotion PR. No second PR to move
+   a candidate ref, protection change or new permission exception is needed.
+   Repeat the same operation for another correction.
+4. Check the actual event, head, target and tested merge in the new run. An
+   unexpected develop update is a changed candidate, never permission to reuse
+   the old run. Review that update and qualify again. A conflicting merge must
+   be resolved through a reviewed develop PR before qualification can start.
+5. Review the final exact head again and merge with
+   `gh pr merge <promotion> --merge --match-head-commit <reviewed-head-sha>`.
+   Freeze the actual main merge SHA and collect its publication evidence below.
 
-```sh
-python3 .github/scripts/git_flow.py plan --line release/1.1 --from develop
-python3 .github/scripts/git_flow.py apply --line release/1.1 --from develop --at <planned-seed-sha>
-python3 .github/scripts/git_flow.py verify
-```
-
-If an API write fails, rerun the same command after checking its plan and the live refs. Equal rulesets and matching branch seeds are reused. A registration retry checks the existing ref against the requested seed, including after the creation guard has been updated. A conflicting ruleset, existing ref at another SHA, or unexpected managed line requires reconciliation. The tool never resets a branch, rewrites the main or history rulesets, publishes a tag, or retargets a PR.
+Only blocking corrections merge during the window. Nonblocking CI/test fixes
+wait until after publication, because any develop merge changes this candidate.
+The full matrix includes every supported Ceph release, required profile and
+network mode. A candidate change always needs fresh qualification. Mere
+publication ref movement reuses the PR result only with matching tree, parents,
+target, trusted run/attempt, coverage and complete native/cleanup evidence.
 
 ## Stabilization, hotfixes and propagation
 
-Every fix lands on `develop` with its regression coverage, including a fix for the [maintained line](releasing.md#maintained-line-and-patches) or for a line under stabilization. The maintainer checks the maintained line, the latest published stable one, and any active stabilization line against the original defect, and records the affected versions or the evidence that the defect is absent. An affected `release/X.Y` line then follows `develop`: a synchronization PR from a branch pinned at the reviewed `develop` commit advances the line to that commit, of which the line is an ancestor. A fix is never made on a release line first, and nothing is cherry-picked from `develop` into `release/X.Y`. An API removal ships only in a stable feature release under the [compatibility policy](releasing.md#stable-versions-and-public-apis).
+Routine patches cover only the latest published stable line. An older-line
+patch needs the maintainer's approval for that case; a support branch does not
+expand eligibility. Do not seed support branches preemptively.
 
-A patch of the latest published line takes the same path. The fix merges to `develop`, the line's `release/X.Y` follows `develop`, and a release-to-main PR promotes it. If the line has no release branch, register it from its latest tag with e.g. `--line release/1.1 --from v1.1.0`; the tag is an ancestor of `develop` once `main` has been merged into `develop` after its publication. Keep released branches protected after promotion, and reuse the line for later patches without resetting it.
+Check the published code to identify affected versions. Land the correction
+and regression on develop when affected. If the original defect exists only
+on the maintenance line, correct it there and record why newer code needs no
+change. For an affected published version, register `support/X.Y` from its
+latest stable tag, or use its existing maintenance tip. Branch from that tip,
+cherry-pick the relevant fix with `git cherry-pick -x <fix-commit>`, adapt and
+review it in a PR targeting `support/X.Y`. Never synchronize the whole develop
+tree into a patch: it can contain next-version features. Inspect the patch's
+diff from the previous published tag and prove the original failing condition
+and its correction on that line. Carry corrections to each affected newer
+line through its own reviewed PR; record when they are already present.
 
-When the next feature release becomes production, the preceding line stops receiving routine patches and no support branch is seeded for it. Its tags, refs and protections stay. Only an [approved patch on an earlier line](releasing.md#a-patch-on-an-earlier-line) registers that line, with e.g. `--line support/1.0 --from v1.0.4`, substituting its actual last stable tag. Both plan and apply check the highest published stable patch number on that line. If a new patch ships between them, plan again from its tag. A support line is the one place a fix is carried by cherry-pick: branch from the support line's tip, apply the fix that landed on `develop` with `git cherry-pick -x <fix-commit>`, adapt it to that line, and open a PR against `support/X.Y`. Record the original fix commit and the support PR. Publish the patch from its checked support merge and do not mark its GitHub Release as the latest. Afterwards keep the support branch's refs and protections for provenance and stop accepting updates. An older line may predate these workflows. Its initial reviewed tooling PR must bring in the candidate validation before it can pass the line's required checks.
+A support merge receives its own Code checks and Release matrix. It may reuse
+its patch PR's complete qualification with exactly the same proof as main.
+Publish from that support merge after `evidence` succeeds. A patch of the latest
+stable line may be marked latest; an approved earlier-line patch must not be.
+After routine eligibility ends, stop updates except for individually approved
+patches. Existing maintenance refs retain their protections and tags.
+
+## Register maintenance and verify rules
+
+`git_flow.py` uses authenticated `gh`. Planning is read-only; applying needs
+repository administration and ref-creation permission. Run one administrative
+operation at a time. A registration installs and verifies the exact support
+gate before releasing the name from the creation guard and seeding the ref.
+Use the SHA printed by the plan. Plan and apply both require the highest
+published stable patch on that line; changed source or tags require a new plan.
+
+```sh
+python3 .github/scripts/git_flow.py plan --line support/1.2 --from v1.2.0
+python3 .github/scripts/git_flow.py apply --line support/1.2 --from v1.2.0 --at <planned-tag-sha>
+python3 .github/scripts/git_flow.py verify
+```
+
+Retries reuse matching rules and seeds and refuse conflicting ones. An existing
+advanced support branch is updated by PR, never registered again or reset.
+`verify` checks active rulesets and effective branch rules, including unregistered
+names. `v*` tag rules block update and deletion while permitting new tags.
+
+### Retire candidate-only refs
+
+After the policy PR has merged to develop, with no open PR using a release
+line as head or target, run the reviewed tool:
+
+```sh
+python3 .github/scripts/git_flow.py plan --retire-release-lines
+python3 .github/scripts/git_flow.py apply --retire-release-lines --policy-pr <merged-policy-pr>
+python3 .github/scripts/git_flow.py verify
+```
+
+The plan accepts only known old/new rules. Apply verifies the tool against the
+reviewed merge and its presence on develop. It first installs a no-bypass rule
+blocking update, deletion and force-push of all `release/*` refs, then removes
+their candidate gates and excludes them from the active maintained-branch Code
+and requested-CI rules. Existing refs and all tags are unchanged; production
+and support protections stay active. Unregistered release names remain reserved
+and tooling refuses new release registrations. This is a one-time migration,
+not a step of candidate correction. An interrupted apply can resume; concurrent
+ref/ruleset changes or unknown drift require inspection and a fresh plan.
+Deploy the workflow changes before preparing the next candidate. An older
+support tag may lack the validation tooling; include the necessary tooling in
+the first reviewed patch PR so its required checks can run.
 
 ## Publish the checked commit
 
-Use merge commits for maintained-branch PRs so the promoted branch remains in history. A publication PR's test merge, its head, and the actual production or support merge can have different SHAs. Freeze the **post-merge** SHA on the publishing branch and qualify that exact SHA via its own push workflows. Its Code checks always run on it. Its Release matrix push run either executes the full matrix or, on `main`, [reuses the promotion PR's run](ci.md#promotion-reuse) when the test merge and the protected merge have the same tree and parents. The read-only evidence command requires that the SHA is still the branch tip, confirms the workflow path, push event, branch, commit, run and attempt, and checks the successful named jobs on that attempt. For `main` it also reports which of the two qualified the commit, and for a reuse it verifies the promotion run, its candidate receipt, the preserved job records and the tested commit again from the repository, requires the publication run's own copy of those records to be the file that qualified it, and prints the source run, the tested commit, the number of job records and the number of first failures that a retry passed. Review native artifacts and earlier failed attempts as described in [Preparing a release](releasing.md).
+Run the evidence command on the exact post-merge tip of the publication branch:
 
 ```sh
 python3 .github/scripts/git_flow.py evidence --branch main --sha <full-production-merge-sha>
-# For an approved patch on an earlier line use --branch support/X.Y and its actual merge SHA.
+python3 .github/scripts/git_flow.py evidence --branch support/1.2 --sha <full-support-merge-sha>
 ```
 
-Create the new tag on that literal full SHA and publish its GitHub Release following the release guide. Verify the peeled remote tag equals the qualified commit. If the candidate changes, repeat qualification. Preserve every previously published tag.
+It verifies push event, workflow path, branch, SHA, run/attempt and successful
+named jobs. For a reuse it rechecks the promotion receipt and native records
+against the repository and requires the publication run's own preserved copy.
+It reports tested commit, source run, job records and first failures passed on
+retry. Missing, failed, cancelled, stale or unclean evidence cannot qualify reuse.
+Review native artifacts and failed attempts under [Preparing a release](releasing.md).
 
-After publishing a production tag, merge `main` into `develop` by PR (`gh pr create --base develop --head main`). The tag is on the production merge, which only `main` has, and Go derives the pseudo-version of a commit from the latest tag among its ancestors. Without this merge, a `develop` commit after v1.0.2 resolves to a `v1.0.1-0.<time>-<hash>` pseudo-version that sorts below the published v1.0.2, and `git describe` on `develop` names an older release. It also carries into `develop` any change that reached production without passing through it. A release line receives the merge the next time it follows `develop`. A support patch is not the latest release and is not merged into `develop`.
-
-The administrative API semantics are described in [GitHub repository rulesets](https://docs.github.com/en/rest/repos/rules) and [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs).
+Publication needs separate authorization. Tag the literal qualified SHA and
+verify the peeled remote tag matches; preserve existing tags. After a feature
+release, merge main into develop by PR so its published tag is in develop's
+ancestry for Go pseudo-versions. After a latest-line support patch, similarly
+merge that support tip into develop by PR when its changes remain applicable,
+so the latest tag is an ancestor. For an older-line exception, port only needed
+corrections instead of merging the old maintenance history wholesale.

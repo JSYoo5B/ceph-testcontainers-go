@@ -4,6 +4,7 @@
 import argparse
 import base64
 import json
+from copy import deepcopy
 from pathlib import Path
 import re
 import subprocess
@@ -30,7 +31,8 @@ REQUESTED = "Required requested CI"
 REQUESTED_RULE = PREFIX + "requested CI"
 REQUIRED_SHORT = "Required Short checks"
 REQUIRED_SHORT_RULE = PREFIX + "required Short"
-MAINTAINED = ["refs/heads/main", "refs/heads/develop", "refs/heads/release/**/*", "refs/heads/support/**/*"]
+MAINTAINED = ["refs/heads/main", "refs/heads/develop", "refs/heads/support/**/*"]
+ARCHIVED = PREFIX + "archived release refs"
 
 
 def require(condition, message):
@@ -45,9 +47,15 @@ def api(path, *, method="GET", body=None, pages=False):
         args.extend(["--paginate", "--slurp"])
     if body is not None:
         args.extend(["--input", "-"])
-    result = subprocess.run(args, input=json.dumps(body) if body is not None else None,
-                            check=True, capture_output=True, text=True)
-    data = json.loads(result.stdout)
+    try:
+        result = subprocess.run(args, input=json.dumps(body) if body is not None else None,
+                                check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        # Callers may catch the exception to fall back to a full matrix. Keep
+        # the server's diagnostic visible even on that path; do not print bodies.
+        print(f"gh api {method} {path}: {error.stderr or error}", file=sys.stderr)
+        raise
+    data = json.loads(result.stdout) if result.stdout.strip() else None
     if pages:
         return [item for page in data for item in (page if pages is True else page[pages])]
     return data
@@ -74,14 +82,7 @@ def checks(names, *, strict=False):
 
 
 def candidate(branch):
-    """Require the branch's own release candidate result.
-
-    A release or support line also requires an up-to-date head: its pull
-    requests are the line's update from develop or a patch, and the matrix
-    must qualify the line as it would be merged. main does not. Each
-    promotion leaves a merge commit that only main has, so the next
-    promotion is never up to date, and the push validation of the actual
-    merge already compares it with the commit the promotion tested."""
+    """Require full qualification of a production or maintenance PR."""
     return ruleset(PREFIX + branch, "branch", ["refs/heads/" + branch],
                    [checks([gate(branch)], strict=branch != "main")])
 
@@ -124,6 +125,11 @@ def baseline():
         ruleset(PREFIX + "immutable version tags", "tag", ["refs/tags/v*"],
                 [rule("update"), rule("deletion")]),
     ]
+
+
+def archived():
+    return ruleset(ARCHIVED, "branch", ["refs/heads/release/**/*"],
+                   [rule("update"), rule("deletion"), rule("non_fast_forward")])
 
 
 def covers(actual, desired):
@@ -175,10 +181,12 @@ def effective(branch):
     return api("rules/branches/" + quote(branch, safe="") + "?per_page=100", pages=True)
 
 
-def verify_branch(managed, branch, expected):
+def verify_branch(managed, branch, expected, *, legacy=False):
     active = effective(branch)
-    expected = [*expected, *optional(managed, branch)]
-    contexts = set(CODE)
+    extras = optional(managed, branch) if legacy or branch in {"main", "develop"} or branch.startswith("support/") else []
+    expected = [*expected, *extras]
+    contexts = {check["context"] for policy in expected for rule in policy["rules"]
+                for check in rule.get("parameters", {}).get("required_status_checks", [])}
     if any(policy["name"] == PREFIX + branch for policy in expected):
         contexts.add(gate(branch))
     if any(policy["name"] == REQUESTED_RULE for policy in expected):
@@ -201,20 +209,30 @@ def verify_branch(managed, branch, expected):
                     f"{branch}: missing effective {required['type']} from {policy['name']}")
 
 
-def verify(managed, lines):
+def verify(managed, lines, *, legacy=False):
     core, main, tags = baseline()
-    desired = [core, main, tags, reserved(lines)] + [candidate(line) for line in sorted(lines)] + optional(managed)
+    extras = optional(managed)
+    if legacy:
+        core["conditions"]["ref_name"]["include"].insert(2, "refs/heads/release/**/*")
+        for policy in extras:
+            if policy["name"] == REQUESTED_RULE:
+                policy["conditions"]["ref_name"]["include"].insert(2, "refs/heads/release/**/*")
+    active = lines if legacy else {line for line in lines if line.startswith("support/")}
+    desired = [core, main, tags, reserved(lines)] + [candidate(line) for line in sorted(active)] + extras
+    if not legacy:
+        desired.append(archived())
     require(set(managed) == {p["name"] for p in desired}, "unexpected managed ruleset or incomplete line setup")
     for policy in desired:
         ensure(managed, policy, "verify")
-    verify_branch(managed, "main", [core, main])
-    verify_branch(managed, "develop", [core])
+    verify_branch(managed, "main", [core, main], legacy=legacy)
+    verify_branch(managed, "develop", [core], legacy=legacy)
     for line in lines:
-        verify_branch(managed, line, [core, candidate(line)])
+        verify_branch(managed, line, [core, candidate(line)] if line in active else [archived()], legacy=legacy)
         require(not any(r.get("ruleset_id") == managed[GUARD]["id"] for r in effective(line)),
                 f"creation rule still applies to registered line {line}")
     for branch in ["release/unregistered", "support/unregistered"]:
-        verify_branch(managed, branch, [core, reserved(lines)])
+        policies = [core] if legacy or branch.startswith("support/") else [archived()]
+        verify_branch(managed, branch, [*policies, reserved(lines)], legacy=legacy)
 
 
 def without_requested_status():
@@ -224,7 +242,7 @@ def without_requested_status():
     waiting = []
     for pull in api("pulls?state=open&per_page=100", pages=True):
         base, sha = pull["base"]["ref"], pull["head"]["sha"]
-        if base not in {"main", "develop"} and not re.fullmatch(LINE, base):
+        if base not in {"main", "develop"} and not re.fullmatch(r"support/[0-9]+\.[0-9]+", base):
             continue
         statuses = api(f"commits/{sha}/status?per_page=100", pages="statuses")
         if not any(status["context"] == REQUESTED for status in statuses):
@@ -293,8 +311,7 @@ def candidate_evidence(branch, sha):
         run = max(runs, key=lambda r: r["run_number"])
         require(run["status"] == "completed" and run["conclusion"] == "success",
                 f"{filename} run {run['id']} attempt {run['run_attempt']} has not passed")
-        attempt = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}"
-        jobs = api(f"{attempt}/jobs?per_page=100", pages="jobs")
+        jobs = promotion_reuse.attempt_jobs(api, run["id"], run["run_attempt"])
         for name in names:
             observed = [job for job in jobs if job["name"] == name]
             require(len(observed) == 1 and observed[0]["head_sha"] == sha
@@ -302,7 +319,7 @@ def candidate_evidence(branch, sha):
                     and observed[0]["status"] == "completed" and observed[0]["conclusion"] == "success",
                     f"{name}: missing or unsuccessful in run {run['id']} attempt {run['run_attempt']}")
         print(f"{branch}@{sha}: {run['html_url']}/attempts/{run['run_attempt']} ({filename})")
-        if filename == "release-matrix.yml" and branch in promotion_reuse.BRANCHES:
+        if filename == "release-matrix.yml" and promotion_reuse.publication_branch(branch):
             promotion_evidence(branch, sha, run, jobs)
 
 
@@ -359,30 +376,104 @@ def cutover_ready(pr_number, branches):
     return sha
 
 
+def retire_release_lines(mode, policy_pr=None):
+    """One-time, reviewed migration; never change a branch or a published tag."""
+    managed, branches = managed_rules(), refs()
+    lines = installed_lines(managed)
+    require(lines <= branches.keys(), "finish interrupted line registration first")
+    require(not any(p["base"]["ref"].startswith("release/") or p["head"]["ref"].startswith("release/")
+                    for p in api("pulls?state=open&per_page=100", pages=True)),
+            "finish or replace open release-line PRs before retirement")
+    if ARCHIVED in managed:
+        # A complete migration is idempotent; partial writes are reconciled below.
+        ensure(managed, archived(), "verify")
+    else:
+        verify(managed, lines, legacy=True)
+    current = [*baseline(), reserved(lines), archived(), *optional(managed),
+               *(candidate(line) for line in sorted(lines) if line.startswith("support/"))]
+    desired = {p["name"]: p for p in current}
+    # Accept only the known old and new policies, also on an interrupted retry.
+    require({p["name"] for p in baseline()} | {GUARD} <= managed.keys(), "missing core ruleset")
+    for name, policy in managed.items():
+        if name == ARCHIVED:
+            continue
+        expected = desired.get(name)
+        require(expected is not None or (name.removeprefix(PREFIX) in lines and name.startswith(PREFIX + "release/")),
+                f"unexpected managed ruleset: {name}")
+        old = deepcopy(expected) if expected else candidate(name.removeprefix(PREFIX))
+        if name in {PREFIX + "reviewed changes", REQUESTED_RULE}:
+            old["conditions"]["ref_name"]["include"].insert(2, "refs/heads/release/**/*")
+        require((expected and covers(policy, expected)) or covers(policy, old), f"ruleset drift: {name}")
+    if mode == "apply":
+        require(api("")["permissions"]["admin"], "the actor needs repository administration permission")
+        require(policy_pr is not None, "migration requires the merged --policy-pr")
+        pull = api(f"pulls/{policy_pr}")
+        sha = pull.get("merge_commit_sha")
+        require(pull.get("merged") and pull["base"]["ref"] == "develop" and sha,
+                "migration requires a policy PR merged to develop")
+        require(api(f"compare/{sha}...{branches['develop']}")["status"] in {"identical", "ahead"},
+                "develop does not contain the reviewed policy")
+        path = ".github/scripts/git_flow.py"
+        content = api(f"contents/{path}?ref={sha}")
+        require(base64.b64decode(content["content"]) == Path(__file__).read_bytes(),
+                "run the tool from the reviewed policy merge")
+    # Freeze all old candidate refs before removing their maintenance checks.
+    ensure(managed, archived(), mode)
+    if mode == "apply":
+        for branch in [*(line for line in lines if line.startswith("release/")), "release/unregistered"]:
+            actual = [r for r in effective(branch) if r.get("ruleset_id") == managed[ARCHIVED]["id"]]
+            require(all(any(covers(r, wanted) for r in actual) for wanted in archived()["rules"]),
+                    f"{branch}: archival protection is not effective")
+    for name, policy in list(managed.items()):
+        if name == ARCHIVED:
+            continue
+        expected = desired.get(name)
+        if expected and covers(policy, expected):
+            continue
+        require(expected is not None or re.fullmatch(r"Git Flow / release/[0-9]+\.[0-9]+", name),
+                f"unexpected managed ruleset: {name}")
+        print("Replace" if expected else "Remove", name, json.dumps(expected, sort_keys=True))
+        if mode == "apply":
+            require(refs() == branches, "refs changed during migration; inspect and plan again")
+            live = api(f"rulesets/{policy['id']}")
+            require(covers(live, policy), f"concurrent ruleset change: {name}")
+            api(f"rulesets/{policy['id']}", method="PUT" if expected else "DELETE", body=expected)
+    if mode == "apply":
+        require(refs() == branches, "refs changed during migration")
+        verify(managed_rules(), lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["plan", "apply", "verify", "evidence"])
     parser.add_argument("--policy-pr", type=int, help="merged cutover PR, for the initial apply")
-    parser.add_argument("--line", help="prepare and seed release/X.Y or support/X.Y")
-    parser.add_argument("--from", dest="source", help="develop or a published stable tag, for --line")
+    parser.add_argument("--line", help="register maintenance at support/X.Y from its latest stable tag")
+    parser.add_argument("--retire-release-lines", action="store_true", help="migrate candidate refs to immutable archives")
+    parser.add_argument("--from", dest="source", help="latest published stable tag of the support line")
     parser.add_argument("--at", help="reviewed seed SHA from the line registration plan")
     parser.add_argument("--requested-ci", action="store_true",
                         help="plan or apply the rule that requires the requested CI status on maintained branches")
     parser.add_argument("--branch", help="target branch for evidence")
     parser.add_argument("--sha", help="full candidate commit for evidence")
     args = parser.parse_args(argv)
+    if args.retire_release_lines:
+        require(args.mode in {"plan", "apply"} and not (args.line or args.source or args.at or args.requested_ci
+                or args.branch or args.sha), "retirement is a separate plan or apply")
+        retire_release_lines(args.mode, args.policy_pr)
+        return
     require(not args.at or (args.mode == "apply" and args.line), "--at is for applying a line registration")
     if args.mode == "evidence":
         require(not (args.line or args.source or args.policy_pr or args.requested_ci),
                 "evidence takes --branch and --sha")
-        require(args.branch == "main" or re.fullmatch(LINE, args.branch or ""), "expected a maintained candidate branch")
+        require(args.branch == "main" or re.fullmatch(r"support/[0-9]+\.[0-9]+", args.branch or ""), "expected a publication branch")
         require(re.fullmatch("[a-f0-9]{40}", args.sha or ""), "expected a full commit SHA")
         require(refs().get(args.branch) == args.sha, "candidate is not the current branch tip")
         candidate_evidence(args.branch, args.sha)
         return
     require(not (args.branch or args.sha), "--branch and --sha apply only to evidence")
     require(bool(args.line) == bool(args.source), "--line and --from must be supplied together")
-    require(not args.line or re.fullmatch(LINE, args.line), "invalid release/support line")
+    require(not args.line or re.fullmatch(r"support/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.line),
+            "only support lines are registered; qualify develop through a promotion PR")
     require(not (args.line and args.policy_pr), "separate cutover from opening a line")
     require(args.mode != "verify" or not (args.line or args.policy_pr), "verify checks all managed lines")
     require(not args.requested_ci or (args.mode in {"plan", "apply"} and not (args.line or args.policy_pr)),
@@ -412,17 +503,11 @@ def main(argv=None):
         require_requested(managed, lines, args.mode)
     elif args.line:
         require("develop" in branches, "apply the cutover first")
-        require(args.line.split("/")[0] == "release" or args.source != "develop",
-                "support lines start from their published stable tag")
-        if args.source == "develop":
-            sha = branches["develop"]
-        else:
-            require(re.fullmatch(VERSION, args.source) and args.source[1:].rsplit(".", 1)[0] == args.line.split("/")[1],
-                    "a patch or support branch must start from a stable tag on that line")
-            if args.line.startswith("support/"):
-                latest = latest_stable_patch(args.line.split("/")[1])
-                require(args.source == latest, f"{args.line} must start from the latest stable patch {latest}")
-            sha = published_commit(args.source)
+        require(re.fullmatch(VERSION, args.source) and args.source[1:].rsplit(".", 1)[0] == args.line.split("/")[1],
+                "a support branch must start from a stable tag on that line")
+        latest = latest_stable_patch(args.line.split("/")[1])
+        require(args.source == latest, f"{args.line} must start from the latest stable patch {latest}")
+        sha = published_commit(args.source)
         if args.mode == "apply":
             require(args.at == sha, "supply the current reviewed seed SHA from the plan with --at")
         # A previous interrupted attempt may already have installed the exact
@@ -448,9 +533,9 @@ def main(argv=None):
         else:
             sha = branches["main"]
             print("Preview only. The merged policy SHA and its checks are required by apply.")
-        policies = [reserved(lines), *baseline()]
+        policies = [reserved(lines), *baseline(), archived()]
         require(set(managed) <= {p["name"] for p in policies} | {candidate(line)["name"] for line in lines}
-                | {REQUESTED_RULE, REQUIRED_SHORT_RULE}, "unexpected managed ruleset")
+                | {REQUESTED_RULE, REQUIRED_SHORT_RULE, ARCHIVED}, "unexpected managed ruleset")
         for policy in policies:
             if policy["name"] in managed:
                 ensure(managed, policy, "verify")

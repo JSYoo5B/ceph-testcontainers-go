@@ -322,7 +322,7 @@ a helper applies or restores it.
 - Repository tests select Tentacle 20.2.4 by default and run it on every change.
 - Umbrella 21.2.0 and Squid 19.2.5 are supported. A full Periodic run
   covers every runtime category on their role images, and the release matrix
-  runs them on PRs and pushes to production, release and support branches.
+  runs them on PRs and pushes to production and support branches.
   Ordinary development checks use Tentacle (see
   [Supported releases](../contributing/ci.md#supported-releases)).
 - Most release-specific behaviour is in the [rbd](../../rbd/README.md),

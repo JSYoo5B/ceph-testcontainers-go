@@ -29,7 +29,7 @@ class Facts:
         self.commits = {MERGE: self.commit(MERGE, TREE, [BASE, HEAD]), TEST: self.commit(TEST, TREE, [BASE, HEAD])}
         self.pulls = [{"number": 7, "merged_at": "2026-11-20T12:35:52Z", "merge_commit_sha": MERGE,
                        "base": {"ref": "main", "repo": {"full_name": REPO}},
-                       "head": {"ref": "release/1.0", "sha": HEAD, "repo": {"full_name": REPO}}}]
+                       "head": {"ref": "develop", "sha": HEAD, "repo": {"full_name": REPO}}}]
         self.runs = [self.run(40, 9, 2)]
         self.jobs = {40: [self.job(1, "Releases"), self.job(2, "Promotion reuse", "skipped"),
                           self.job(3, "Tentacle short / Plan"),
@@ -87,7 +87,7 @@ class Facts:
     @staticmethod
     def run(number, run_number, attempt, **fields):
         return dict({"id": number, "run_number": run_number, "run_attempt": attempt, "event": "pull_request",
-                     "path": reuse.WORKFLOW, "head_sha": HEAD, "head_branch": "release/1.0",
+                     "path": reuse.WORKFLOW, "head_sha": HEAD, "head_branch": "develop",
                      "head_repository": {"full_name": REPO}, "status": "completed", "conclusion": "success",
                      "html_url": "https://example.org/runs/" + str(number)}, **fields)
 
@@ -165,10 +165,32 @@ class QualifyTests(unittest.TestCase):
         facts.jobs[40][-1] = facts.job(6, reuse.gate("main"))
         self.assert_refused(facts, "is missing or unsuccessful", branch=reuse.REHEARSAL)
 
+    def test_support_reuse_is_bound_to_its_own_line_and_run(self):
+        for branch in ("support/1.0", "support/1.2"):
+            with self.subTest(branch=branch):
+                facts = Facts()
+                facts.pulls[0]["base"]["ref"] = branch
+                facts.pulls[0]["head"]["ref"] = "fix/patch"
+                facts.runs[0]["head_branch"] = "fix/patch"
+                facts.jobs[40][-1]["name"] = reuse.gate(branch)
+                facts.receipts[40]["base"] = branch
+                receipt, reasons = facts.decide(branch=branch)
+                self.assertEqual(reasons, [])
+                self.assertEqual(receipt["publication"]["branch"], branch)
+                self.assertEqual(receipt["source"], {"run_id": 40, "run_attempt": 2,
+                                                    "url": "https://example.org/runs/40"})
+                self.assertEqual(len(receipt["retried"]), 1)
+                for other in ("main", "support/9.9"):
+                    self.assert_refused(facts, "another branch or repository", branch=other)
+                facts.jobs[40][-1]["conclusion"] = "cancelled"
+                self.assert_refused(facts, "is missing or unsuccessful", branch=branch)
+
     def test_the_workflow_asks_for_a_reuse_on_exactly_the_reusing_branches(self):
         workflow = (Path(__file__).resolve().parents[2] / reuse.WORKFLOW).read_text()
-        refs = " || ".join("github.ref == 'refs/heads/" + branch + "'" for branch in reuse.BRANCHES)
-        bases = " || ".join("github.base_ref == '" + branch + "'" for branch in reuse.BRANCHES)
+        refs = ("github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/support/') || "
+                "github.ref == 'refs/heads/rehearsal/promotion'")
+        bases = ("github.base_ref == 'main' || startsWith(github.base_ref, 'support/') || "
+                 "github.base_ref == 'rehearsal/promotion'")
         self.assertIn("    if: github.event_name == 'push' && (" + refs + ")\n", workflow)
         self.assertIn("    if: ${{ !cancelled() && github.event_name == 'pull_request' && (" + bases + ") && ", workflow)
         for trigger in ("  push:\n    branches: [", "  pull_request:\n    branches: ["):
@@ -484,9 +506,9 @@ class QualifyTests(unittest.TestCase):
         facts = Facts()
         facts.pulls[0]["base"]["ref"] = "develop"
         self.assert_refused(facts, "another branch or repository")
-        self.assert_refused(Facts(), "does not reuse a promotion run", branch="support/1.0")
+        self.assert_refused(Facts(), "does not reuse a promotion run", branch="release/1.0")
         facts = Facts()
-        facts.receipts[40]["base"] = "release/1.0"
+        facts.receipts[40]["base"] = "develop"
         self.assert_refused(facts, "another PR, target or head")
 
     def test_a_recorded_head_without_checkout_proof_is_refused(self):
