@@ -276,7 +276,8 @@ PRs. Defer unrelated changes and nonblocking CI fixes until publication.
 Published-line patches use support/X.Y from the latest published tag or its
 maintenance tip, with only the relevant correction carried from develop. Do
 not merge whole develop into a patch. Earlier-line patches still need explicit
-approval; no support branch is created before a patch is needed. Follow the
-reviewed, one-time rules migration and evidence commands in
+approval; do not create new support lines before a patch is needed. Existing
+maintenance branches use support/X.Y; do not retain duplicate release/X.Y
+refs. Follow the registration and evidence commands in
 [Branch flow](docs/contributing/git-flow.md); candidate corrections do not
 change rules or require a bypass.

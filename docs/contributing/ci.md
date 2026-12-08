@@ -1120,8 +1120,8 @@ is the merge of a validated promotion PR [reuses that PR's run](#promotion-reuse
 The feature candidate is the develop-to-main promotion PR. A reviewed
 correction merged to develop emits `synchronize` and runs the entire matrix
 for the new test merge, without a candidate-ref update PR. Freeze unrelated
-develop merges during this window. Historical `release/*` refs are immutable
-and run no checks; see the [branch flow](git-flow.md).
+develop merges during this window. The `release/*` namespace is unused;
+published-line maintenance uses `support/*`. See the [branch flow](git-flow.md).
 It runs the environment profile and the required release-bound profiles on
 every supported Ceph release. Neither documentation-only selection nor an
 ordinary development PR changes this matrix. The target-specific check (for example,

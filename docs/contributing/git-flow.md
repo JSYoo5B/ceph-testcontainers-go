@@ -5,7 +5,7 @@
 | `develop` | Default branch and base for feature, fix and CI pull requests. | The next feature release; freeze unrelated merges during candidate qualification. |
 | `main` | Promote the reviewed `develop` tip by pull request. | Production history and publication point for feature releases. |
 | `support/X.Y` | Register from that line's latest published stable tag only when a patch is needed. Patch by PR from the maintenance tip. | Independent patch qualification and publication, without next-version features. |
-| `release/*` | Immutable historical refs; no new candidates or updates. | No ongoing qualification or maintenance responsibility. Published tags remain immutable. |
+| `release/*` | Reserved names; no branches or new registrations. | Candidates use the promotion PR; published-line patches use `support/X.Y`. |
 
 A maintainer records a COMMENT review of the exact PR head, addresses findings
 and resolves review threads before merge. The repository has one maintainer:
@@ -110,29 +110,14 @@ advanced support branch is updated by PR, never registered again or reset.
 `verify` checks active rulesets and effective branch rules, including unregistered
 names. `v*` tag rules block update and deletion while permitting new tags.
 
-### Retire candidate-only refs
+Published tags preserve release history. Keep published-line maintenance refs
+under `support/X.Y`; do not retain duplicate `release/X.Y` refs. An existing
+support branch does not authorize a patch on an older line. The reserved-name
+and archived-release rules keep the unused release namespace protected.
 
-After the policy PR has merged to develop, with no open PR using a release
-line as head or target, run the reviewed tool:
-
-```sh
-python3 .github/scripts/git_flow.py plan --retire-release-lines
-python3 .github/scripts/git_flow.py apply --retire-release-lines --policy-pr <merged-policy-pr>
-python3 .github/scripts/git_flow.py verify
-```
-
-The plan accepts only known old/new rules. Apply verifies the tool against the
-reviewed merge and its presence on develop. It first installs a no-bypass rule
-blocking update, deletion and force-push of all `release/*` refs, then removes
-their candidate gates and excludes them from the active maintained-branch Code
-and requested-CI rules. Existing refs and all tags are unchanged; production
-and support protections stay active. Unregistered release names remain reserved
-and tooling refuses new release registrations. This is a one-time migration,
-not a step of candidate correction. An interrupted apply can resume; concurrent
-ref/ruleset changes or unknown drift require inspection and a fresh plan.
-Deploy the workflow changes before preparing the next candidate. An older
-support tag may lack the validation tooling; include the necessary tooling in
-the first reviewed patch PR so its required checks can run.
+An older support tag may lack the current validation tooling; include the
+necessary tooling in the first reviewed patch PR so its required checks can
+run.
 
 ## Publish the checked commit
 
