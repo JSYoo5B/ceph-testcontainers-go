@@ -140,7 +140,7 @@ Some changes need more:
 - A change under `.github/workflows`: run actionlint as Code checks does:
 
   ```sh
-  go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 \
+  go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
     -shellcheck= -pyflakes= -ignore 'property "check_run_id" is not defined'
   ```
 
