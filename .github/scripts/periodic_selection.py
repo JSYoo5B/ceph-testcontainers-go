@@ -166,8 +166,15 @@ def counter_projection(receipts):
     it then passed, failed or timed out. A receipt counts once however often
     it is collected, because the fold reads each stored receipt file once.
     Receipts that cannot be read as whole-profile draws are skipped: the
-    counters order the draw and never admit or validate a test."""
+    counters order the draw and never admit or validate a test.
+
+    attempts stays the honest number of native starts. baseline is the
+    minimum counter a new candidate was given when it was drawn, taken from
+    the plan of its earliest started execution, so a candidate keeps that
+    starting point once its receipts exist instead of falling back to zero.
+    The counter a draw uses is baseline + attempts."""
     rows = {}
+    first = {}
     for receipt in receipts:
         # A rotate cell of the previous sample schema ran whole profiles like a
         # sample; discovery and targeted cells ran chosen parents.
@@ -184,8 +191,16 @@ def counter_projection(receipts):
                 key = selection_key(planned[record.get('id')])
             except (KeyError, TypeError, IndexError):
                 continue
-            row = rows.setdefault(key, {'attempts': 0, 'timed_attempts': 0, 'native_seconds': 0})
+            row = rows.setdefault(key, {'attempts': 0, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0})
             row['attempts'] += 1
+            order = execution_order(receipt.get('execution'))
+            initialized = plan.get('initialized') if isinstance(plan.get('initialized'), dict) else {}
+            baseline = initialized.get(key, 0)
+            if type(baseline) is not int or baseline < 0:
+                baseline = 0
+            if key not in first or order < first[key]:
+                first[key] = order
+                row['baseline'] = baseline
             native = ((record.get('phases') or {}).get('native') or {}).get('elapsed_seconds')
             if isinstance(native, (int, float)) and not isinstance(native, bool) and native >= 0:
                 row['timed_attempts'] += 1
@@ -193,12 +208,24 @@ def counter_projection(receipts):
     return {'schema': COUNTER_SCHEMA, 'counters': dict(sorted(rows.items())),
             'meaning': 'native starts of a periodic draw candidate on any release and image source'}
 
+def execution_order(execution):
+    """Run and attempt of an execution id, for choosing the earliest; an
+    unreadable id sorts last."""
+    try:
+        run, attempt = str(execution).split('-')
+        return (int(run), int(attempt))
+    except ValueError:
+        return (float('inf'), float('inf'))
+
+def counter_value(row):
+    return row['baseline'] + row['attempts']
+
 def validate_counters(projection):
     if not isinstance(projection, dict) or projection.get('schema') != COUNTER_SCHEMA \
             or not isinstance(projection.get('counters'), dict):
         raise ValueError('invalid counter projection')
     for key, row in projection['counters'].items():
-        values = [row.get(name) for name in ('attempts', 'timed_attempts')] if isinstance(row, dict) else [None]
+        values = [row.get(name) for name in ('attempts', 'timed_attempts', 'baseline')] if isinstance(row, dict) else [None, None]
         if (not isinstance(key, str) or any(type(v) is not int or v < 0 for v in values)
                 or values[1] > values[0] or not isinstance(row.get('native_seconds'), (int, float))
                 or isinstance(row['native_seconds'], bool) or row['native_seconds'] < 0):
@@ -263,7 +290,7 @@ def initialize(keys, rows):
     """Counters of the active candidates: a candidate without a row starts at
     the minimum of those that have one (zero when none has), taken once
     before any candidate is initialized."""
-    known = {key: rows[key]['attempts'] for key in keys if key in rows}
+    known = {key: counter_value(rows[key]) for key in keys if key in rows}
     baseline = min(known.values()) if known else 0
     return {key: known.get(key, baseline) for key in keys}, baseline, sorted(set(keys) - set(known))
 
@@ -305,6 +332,12 @@ def validate_plan(plan, catalog):
         raise ValueError('duplicate planned entry')
     if not set(plan.get('directed', [])) <= {e['id'] for e in plan['entries']}:
         raise ValueError('a directed entry is not planned')
+    if 'initialized' in plan:
+        drawn = {selection_key(e) for e in plan['entries'] if e['id'] not in set(plan.get('directed', []))}
+        values = plan['initialized'].values() if isinstance(plan['initialized'], dict) else [None]
+        if plan['mode'] != 'sample' or not set(plan['initialized']) <= drawn \
+                or any(type(v) is not int or v < 0 for v in values):
+            raise ValueError('an initialized counter is not a drawn candidate of this sample')
     for item in plan.get('ineligible', []):
         if not aggregate or plan['mode'] == 'targeted' or item.get('roles') != optional_roles(item.get('entry') or {'profile': {'image_roles': ''}}) \
                 or not item['roles'] or item.get('reason') != 'optional_role_unavailable':
@@ -462,6 +495,13 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
         directed = [i for i in directed if i in {e['id'] for e in chosen}]
         if directed:
             plan['directed'] = directed
+        if selection is not None:
+            # The starting counter of each new candidate of this cell, kept
+            # with the receipt so the projection preserves it.
+            fresh = {selection_key(e): baseline for e in chosen
+                     if e['id'] not in directed and selection_key(e) in set(initialized)}
+            if fresh:
+                plan['initialized'] = dict(sorted(fresh.items()))
         if ineligible:
             plan['ineligible'] = ineligible
         plan['plan_sha256'] = digest(plan)

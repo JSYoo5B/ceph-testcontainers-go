@@ -651,7 +651,8 @@ class HybridDrawTests(unittest.TestCase):
                          sample.hybrid_draw(random.Random('s'), counters, 7))
 
     def test_new_candidates_start_at_the_active_minimum(self):
-        rows = {'old': {'attempts': 7}, 'older': {'attempts': 4}, 'gone': {'attempts': 1}}
+        rows = {'old': {'attempts': 7, 'baseline': 0}, 'older': {'attempts': 1, 'baseline': 3},
+                'gone': {'attempts': 1, 'baseline': 0}}
         counters, baseline, initialized = sample.initialize(['old', 'older', 'new1', 'new2'], rows)
         # gone is not a current candidate, so its count is not the minimum.
         self.assertEqual(baseline, 4)
@@ -721,8 +722,8 @@ class CounterTests(unittest.TestCase):
         counters = sample.validate_counters(sample.counter_projection(receipts))['counters']
         key = sample.selection_key
         self.assertEqual(counters, {
-            key(a): {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 80},
-            key(b): {'attempts': 1, 'timed_attempts': 0, 'native_seconds': 0}})
+            key(a): {'attempts': 2, 'baseline': 0, 'timed_attempts': 2, 'native_seconds': 80},
+            key(b): {'attempts': 1, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0}})
 
     def test_collection_is_idempotent_and_keeps_concurrent_runs(self):
         a, b = list(self.items.values())[:2]
@@ -742,19 +743,62 @@ class CounterTests(unittest.TestCase):
             saved = json.loads((root / 'history' / scenario_history.PERIODIC_COUNTERS).read_text())
             names = sorted(p.name for p in (root / 'history/periodic').iterdir())
         self.assertEqual(saved['counters'], {
-            sample.selection_key(a): {'attempts': 1, 'timed_attempts': 1, 'native_seconds': 10},
-            sample.selection_key(b): {'attempts': 1, 'timed_attempts': 1, 'native_seconds': 20}})
+            sample.selection_key(a): {'attempts': 1, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 10},
+            sample.selection_key(b): {'attempts': 1, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 20}})
         self.assertEqual(names, ['10-1-20.2.4-pruned.json', '11-1-21.2.0-upstream.json', 'counters.json'])
+
+    def test_a_new_candidate_keeps_its_starting_counter_across_draws(self):
+        # Draw, start, collect, recompute, draw again: a candidate introduced
+        # next to one with 100 starts must not drop to 1 after its first run.
+        keys = list(self.items)
+        old, new = keys[0], keys[1]
+        others = {k: {'attempts': 100, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0} for k in keys[2:]}
+        receipts = []
+        rows = {old: {'attempts': 100, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0}, **others}
+        with tempfile.TemporaryDirectory() as directory:
+            counters = Path(directory) / 'counters.json'
+            for draw in range(1, 4):
+                sample.write(counters, {'schema': sample.COUNTER_SCHEMA, 'counters': rows})
+                bundle = None
+                for seed in range(400):
+                    candidate = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed=f'{draw}-{seed}',
+                                                   counters_path=counters, counters_status='read')
+                    plans = [p for p in candidate['runs']
+                             if any(sample.selection_key(e) == new for e in p['entries'])]
+                    if plans:
+                        bundle = candidate
+                        break
+                self.assertIsNotNone(bundle, 'no draw took the new candidate')
+                sample.validate_bundle(bundle, self.catalog)
+                self.assertEqual(bundle['selection']['snapshot'][new], 100 + draw - 1)
+                plan = plans[0]
+                if draw == 1:
+                    self.assertEqual(plan['initialized'], {new: 100})
+                else:
+                    self.assertNotIn('initialized', plan)
+                entry = next(e for e in plan['entries'] if sample.selection_key(e) == new)
+                receipts.append(self.receipt(plan['entries'], [started(entry, 10)], execution=f'{draw + 1}-1',
+                                             initialized=plan.get('initialized', {})))
+                rows = {**others, old: rows[old],
+                        **sample.counter_projection(reversed(receipts))['counters']}
+        self.assertEqual(rows[new], {'attempts': 3, 'baseline': 100, 'timed_attempts': 3, 'native_seconds': 30})
+        # A plan cannot claim a starting counter for an entry it did not draw.
+        plan = dict(plans[0], initialized={'not-drawn@host': 1})
+        plan['plan_sha256'] = sample.digest({k: v for k, v in plan.items() if k != 'plan_sha256'})
+        with self.assertRaises(ValueError):
+            sample.validate_plan(plan, self.catalog)
 
     def test_counter_problems_never_fail_planning(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stale = {'schema': sample.COUNTER_SCHEMA, 'counters': {
-                'deleted-profile@host': {'attempts': 99, 'timed_attempts': 1, 'native_seconds': 3},
-                next(iter(self.items)): {'attempts': 5, 'timed_attempts': 5, 'native_seconds': 500}}}
+                'deleted-profile@host': {'attempts': 99, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 3},
+                next(iter(self.items)): {'attempts': 5, 'baseline': 0, 'timed_attempts': 5, 'native_seconds': 500}}}
             documents = {'stale': json.dumps(stale), 'garbage': '{"schema": 1', 'wrong': json.dumps({'schema': 'x'}),
                          'negative': json.dumps({'schema': sample.COUNTER_SCHEMA,
-                                                 'counters': {'a': {'attempts': -1, 'timed_attempts': 0, 'native_seconds': 0}}})}
+                                                 'counters': {'a': {'attempts': -1, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0}}}),
+                         'no-baseline': json.dumps({'schema': sample.COUNTER_SCHEMA,
+                                                    'counters': {'a': {'attempts': 1, 'timed_attempts': 0, 'native_seconds': 0}}})}
             for name, text in documents.items():
                 (root / name).write_text(text)
             outcomes = {}
@@ -773,7 +817,7 @@ class CounterTests(unittest.TestCase):
         self.assertNotIn('deleted-profile@host', outcomes['stale']['snapshot'])
         self.assertEqual(outcomes['stale']['baseline'], 5)
         self.assertEqual(set(outcomes['stale']['snapshot'].values()), {5})
-        for name in ('garbage', 'wrong', 'negative'):
+        for name in ('garbage', 'wrong', 'negative', 'no-baseline'):
             self.assertEqual(outcomes[name]['counters'], 'invalid')
             self.assertFalse(outcomes[name]['balancing_applied'])
         self.assertTrue(outcomes['absent']['balancing_applied'])

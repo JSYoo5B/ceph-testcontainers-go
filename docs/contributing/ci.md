@@ -973,7 +973,11 @@ again adds nothing and a history job that lost the push race and retried
 recomputes with the other run's receipts included. `Sample plan` reads only
 that projection. A candidate without a row starts at the minimum counter of
 the current candidates that have one (zero when none has), one baseline for
-every new candidate of the draw.
+every new candidate of the draw. Each cell plan records that starting value
+under `initialized`, and the projection keeps it as the row's `baseline`
+from the candidate's earliest started execution, so the counter a draw uses,
+`baseline + attempts`, continues from it instead of falling back to the
+candidate's own few starts; `attempts` stays the actual number of starts.
 
 Counters order the draw and nothing else. A row for a deleted or renamed
 profile is ignored; a renamed or regrouped profile is a new candidate. When
