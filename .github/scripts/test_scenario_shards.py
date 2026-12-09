@@ -372,6 +372,15 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertNotEqual(report["coverage"]["digest"], full["coverage"]["digest"])
         self.assertLess(report["cells"], full["cells"])
         self.assertEqual(len(full["include"]), len(runner.SUPPORTED_RELEASES) * (len(engine.RUNTIME_CATEGORIES) - 1))
+        # The job outputs carry the digest, so that a later attempt can check
+        # the coverage artifact that an earlier one uploaded.
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()) as printed:
+            output = Path(temporary) / "github-output"
+            self.assertEqual(engine.main(["releases", "--scope", "rehearsal", "--allocation", "release",
+                                          "--check-prefix", "Release matrix", "--github-output", str(output)]), 0)
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(outputs["coverage_digest"], json.loads(printed.getvalue())["coverage"]["digest"])
+        self.assertEqual(outputs["coverage_digest"], report["coverage"]["digest"])
 
     def test_coverage_difference_names_missing_duplicate_and_unknown_release_cells(self):
         required = engine.required_cells(self.plan, runner.RELEASES)
