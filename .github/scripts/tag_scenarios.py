@@ -2324,6 +2324,7 @@ def main(argv=None):
                 with args.github_output.open("a", encoding="utf-8") as output:
                     output.write("matrix=" + json.dumps({"include": report["include"]}, separators=(",", ":")) + "\n")
                     output.write("count=" + str(len(report["include"])) + "\n")
+                    output.write("coverage_digest=" + report["coverage"]["digest"] + "\n")
             print(json.dumps(report, indent=2, sort_keys=True))
             return 0 if report["passed"] else 1
         if args.command == "vocabulary":

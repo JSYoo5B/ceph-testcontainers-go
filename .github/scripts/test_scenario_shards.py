@@ -372,6 +372,15 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertNotEqual(report["coverage"]["digest"], full["coverage"]["digest"])
         self.assertLess(report["cells"], full["cells"])
         self.assertEqual(len(full["include"]), len(runner.SUPPORTED_RELEASES) * (len(engine.RUNTIME_CATEGORIES) - 1))
+        # The job outputs carry the digest, so that a later attempt can check
+        # the coverage artifact that an earlier one uploaded.
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()) as printed:
+            output = Path(temporary) / "github-output"
+            self.assertEqual(engine.main(["releases", "--scope", "rehearsal", "--allocation", "release",
+                                          "--check-prefix", "Release matrix", "--github-output", str(output)]), 0)
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(outputs["coverage_digest"], json.loads(printed.getvalue())["coverage"]["digest"])
+        self.assertEqual(outputs["coverage_digest"], report["coverage"]["digest"])
 
     def test_coverage_difference_names_missing_duplicate_and_unknown_release_cells(self):
         required = engine.required_cells(self.plan, runner.RELEASES)
@@ -660,8 +669,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertEqual(scalar(header, "if"), "github.event_name == 'push' && (github.ref == 'refs/heads/main' || "
                              "startsWith(github.ref, 'refs/heads/support/') || github.ref == 'refs/heads/rehearsal/promotion')")
             self.assertEqual(scalar(header, "reused"), "${{ steps.verify.outputs.reused }}")
-            self.assertIn("python3 .github/scripts/promotion_reuse.py verify --coverage artifacts/release-coverage.json "
-                          "--output artifacts/promotion-reuse\n", reuse)
+            self.assertIn("python3 .github/scripts/promotion_reuse.py verify --coverage-attempt \"$COVERAGE_ATTEMPT\" "
+                          "--coverage-digest \"$COVERAGE_DIGEST\" --output artifacts/promotion-reuse\n", reuse)
             self.assertIn("name: promotion-reuse-receipt-${{ github.run_attempt }}", reuse)
             self.assertEqual(scalar(steps(reuse)[-1], "path"), "artifacts/promotion-reuse/")
             condition = ("${{ !cancelled() && needs.releases.result == 'success' && "
@@ -688,8 +697,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             # actions/download-artifact lists, so no step downloads them
             # by pattern.
             self.assertNotIn("pattern:", receipt)
-            self.assertIn("python3 .github/scripts/promotion_reuse.py record --coverage artifacts/coverage/release-coverage.json "
-                          "--output artifacts/release-candidate\n", receipt)
+            self.assertIn("python3 .github/scripts/promotion_reuse.py record --coverage-attempt \"$COVERAGE_ATTEMPT\" "
+                          "--coverage-digest \"$COVERAGE_DIGEST\" --output artifacts/release-candidate\n", receipt)
             upload = steps(receipt)[-1]
             self.assertEqual(scalar(upload, "name"), "release-candidate-receipt-${{ github.run_attempt }}")
             self.assertEqual(scalar(upload, "path"), "artifacts/release-candidate/")
@@ -697,6 +706,17 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 self.assertEqual(scalar(kept, "retention-days"), "90")
             self.assertEqual(scalar(workflow.split("\nconcurrency:", 1)[0], "actions"), "read")
             self.assertIn("name: release-coverage-${{ github.run_attempt }}", jobs["releases"])
+            # A re-run of failed jobs keeps a successful Releases job and its
+            # artifact from an earlier attempt: both receipts locate the
+            # coverage by the producer's attempt, never by their own.
+            self.assertEqual(scalar(jobs["releases"].split("    steps:", 1)[0], "coverage_attempt"),
+                             "${{ github.run_attempt }}")
+            self.assertEqual(scalar(jobs["releases"].split("    steps:", 1)[0], "coverage_digest"),
+                             "${{ steps.releases.outputs.coverage_digest }}")
+            for consumer in (reuse, receipt):
+                self.assertNotIn("release-coverage", consumer)
+                self.assertEqual(scalar(consumer, "COVERAGE_ATTEMPT"), "${{ needs.releases.outputs.coverage_attempt }}")
+                self.assertEqual(scalar(consumer, "COVERAGE_DIGEST"), "${{ needs.releases.outputs.coverage_digest }}")
             self.assertIn("set -o pipefail", jobs["releases"])
         for source in self.workflows.values():
             self.assertNotIn("vars.CI_RELEASE_PHASE", source)

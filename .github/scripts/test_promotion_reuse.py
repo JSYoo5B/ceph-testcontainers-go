@@ -614,6 +614,165 @@ class QualifyTests(unittest.TestCase):
                                                {"id": 3, "name": "c", "retry": "failure"}])
 
 
+class CoverageTests(unittest.TestCase):
+    """A receipt job reads the coverage that this run's Releases job
+    uploaded, also when a re-run of failed jobs kept that job from an
+    earlier attempt."""
+
+    RUN, PUSHED = 60, "9" * 40
+
+    def facts(self, *artifacts, report=None):
+        """This run's artifacts named in the listing, each holding report
+        (by default a passed report of DIGEST)."""
+        report = {"passed": True, "coverage": {"cells": 3, "callers": 2, "digest": DIGEST},
+                  "images": {"20.2.4": {"official": "image"}}} if report is None else report
+        requests = []
+
+        def api(path, *, pages=False):
+            requests.append(path)
+            self.assertEqual(pages, "artifacts")
+            name = re.search(r"[?&]name=([^&]+)", path)[1]
+            self.assertTrue(path.startswith("actions/runs/{}/artifacts?".format(self.RUN)), path)
+            return [artifact for artifact in artifacts if artifact["name"] == name]
+
+        def download(artifact):
+            if artifact.get("gone"):
+                raise subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)")
+            return artifact.get("files", {reuse.COVERAGE_FILE: json.dumps(report).encode()})
+
+        return api, download, requests
+
+    def artifact(self, attempt, run=None, head=None, **fields):
+        return dict({"id": 600 + attempt, "name": reuse.artifact_name(reuse.COVERAGE, attempt), "expired": False,
+                     "workflow_run": {"id": self.RUN if run is None else run, "head_sha": head or HEAD}}, **fields)
+
+    def coverage(self, api, download, attempt=3, producer=1, digest=DIGEST, head=HEAD):
+        return reuse.run_coverage(api, download, self.RUN, attempt, head, producer, digest)
+
+    def assert_rejected(self, pattern, *artifacts, report=None, **arguments):
+        api, download, _ = self.facts(*artifacts, report=report)
+        report, problems = self.coverage(api, download, **arguments)
+        self.assertIsNone(report)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(pattern, problems[0])
+
+    def test_a_retried_receipt_reads_the_coverage_of_the_attempt_that_ran_releases(self):
+        api, download, requests = self.facts(self.artifact(1))
+        report, problems = self.coverage(api, download, attempt=3, producer=1)
+        self.assertEqual(problems, [])
+        self.assertEqual(report["coverage"]["digest"], DIGEST)
+        self.assertEqual(requests, ["actions/runs/60/artifacts?name=release-coverage-1&per_page=100"])
+        # The first attempt reads its own.
+        self.assertEqual(self.coverage(api, download, attempt=1, producer=1)[1], [])
+        # The receipt's own attempt uploaded no coverage: naming it, as
+        # before, finds nothing.
+        self.assert_rejected("has 0 live release-coverage-3 artifacts", self.artifact(1), producer=3)
+
+    def test_a_producer_attempt_or_digest_that_this_run_cannot_have_is_refused(self):
+        for producer in (0, 4, None, "1"):
+            with self.subTest(producer=producer):
+                self.assert_rejected("names no attempt of this run", self.artifact(1), producer=producer)
+        for digest in ("", None, "F" * 64, DIGEST[:-1]):
+            with self.subTest(digest=digest):
+                self.assert_rejected("reported no coverage digest", self.artifact(1), digest=digest)
+
+    def test_missing_expired_and_ambiguous_coverage_is_refused(self):
+        self.assert_rejected("has 0 live release-coverage-1 artifacts")
+        self.assert_rejected("has 0 live release-coverage-1 artifacts", self.artifact(1, expired=True))
+        self.assert_rejected("has 2 live release-coverage-1 artifacts", self.artifact(1), self.artifact(1, id=611))
+        # Another attempt's coverage does not stand in for the producer's.
+        self.assert_rejected("has 0 live release-coverage-1 artifacts", self.artifact(2), self.artifact(3))
+
+    def test_coverage_of_another_run_or_head_is_refused(self):
+        self.assert_rejected("of another run", self.artifact(1, run=59))
+        self.assert_rejected("of another run", self.artifact(1, workflow_run=None))
+        self.assert_rejected("of another head", self.artifact(1, head=TEST))
+        self.assert_rejected("of another head", self.artifact(1), head=MERGE)
+
+    def test_coverage_that_does_not_match_its_producer_is_refused(self):
+        self.assert_rejected("not hold the coverage that the Releases job computed", self.artifact(1),
+                             digest="0" * 64)
+        self.assert_rejected("does not prove the required coverage", self.artifact(1),
+                             report={"passed": False, "coverage": {"digest": DIGEST}})
+        self.assert_rejected("does not prove the required coverage", self.artifact(1), report=[])
+        self.assert_rejected("does not hold exactly release-coverage.json",
+                             self.artifact(1, files={"other.json": b"{}"}))
+        self.assert_rejected("does not hold exactly release-coverage.json",
+                             self.artifact(1, files={reuse.COVERAGE_FILE: b"{}", "other.json": b"{}"}))
+
+    def main(self, command, artifacts, facts=None, attempt=3, producer=1, digest=DIGEST):
+        """Run promotion_reuse.py command as attempt of run 60 of a push of
+        MERGE or of the promotion PR, against facts and this run's
+        artifacts. Returns (exit code, output directory contents, stdout)."""
+        facts = facts or Facts()
+        api, download, _ = self.facts(*artifacts)
+
+        def any_api(path, *, pages=False):
+            if path.startswith("actions/runs/{}/artifacts?name=".format(self.RUN)):
+                return api(path, pages=pages)
+            return facts.api(path, pages=pages)
+
+        def any_download(artifact):
+            if artifact["name"].startswith(reuse.COVERAGE + "-"):
+                return download(artifact)
+            return facts.download(artifact)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            event = Path(temporary) / "event.json"
+            event.write_text(json.dumps({"pull_request": {"number": 7, "base": {"ref": "main"},
+                                                          "head": {"sha": HEAD}}}))
+            environment = {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": str(self.RUN),
+                           "GITHUB_RUN_ATTEMPT": str(attempt), "GITHUB_EVENT_PATH": str(event),
+                           "GITHUB_REF_NAME": "main", "GITHUB_SHA": MERGE,
+                           "GITHUB_OUTPUT": str(Path(temporary) / "output")}
+            output, printed = Path(temporary) / "out", StringIO()
+            with patch.dict(os.environ, environment), patch.object(flow, "api", side_effect=any_api), \
+                    patch.object(reuse, "download_files", side_effect=any_download), redirect_stdout(printed):
+                code = reuse.main([command, "--coverage-attempt", str(producer), "--coverage-digest", digest,
+                                   "--output", str(output)])
+            written = {path.name: path.read_text() for path in output.iterdir()} if output.exists() else {}
+            if (Path(temporary) / "output").exists():
+                written["GITHUB_OUTPUT"] = (Path(temporary) / "output").read_text()
+            return code, written, printed.getvalue()
+
+    def test_a_retried_reuse_job_verifies_with_the_retained_coverage(self):
+        code, written, _ = self.main("verify", [self.artifact(1, head=MERGE)])
+        self.assertEqual(code, 0)
+        self.assertEqual(written["GITHUB_OUTPUT"], "reused=true\n")
+        self.assertEqual(json.loads(written[reuse.RECEIPT_FILE[reuse.REUSE]])["disposition"], "reused")
+
+    def test_a_reuse_job_without_usable_coverage_runs_the_full_matrix(self):
+        for artifacts, producer, pattern in (([], 1, "has 0 live"), ([self.artifact(1)], 1, "of another head"),
+                                             ([self.artifact(1, head=MERGE)], 3, "has 0 live")):
+            with self.subTest(pattern=pattern, producer=producer):
+                code, written, printed = self.main("verify", artifacts, producer=producer)
+                self.assertEqual(code, 0)
+                self.assertEqual(written["GITHUB_OUTPUT"], "reused=false\n")
+                receipt = json.loads(written[reuse.RECEIPT_FILE[reuse.REUSE]])
+                self.assertEqual(receipt["disposition"], "full-matrix")
+                self.assertIn("the coverage of this push is unusable", receipt["reasons"][0])
+                self.assertIn(pattern, receipt["reasons"][0])
+                self.assertNotIn(reuse.EVIDENCE_FILE, written)
+                self.assertIn("::notice::Full Release matrix", printed)
+
+    def test_a_candidate_record_without_usable_coverage_fails_before_reading_the_run(self):
+        for artifacts, digest in (([], DIGEST), ([self.artifact(1)], "0" * 64)):
+            with self.subTest(artifacts=len(artifacts), digest=digest):
+                code, written, printed = self.main("record", artifacts, digest=digest)
+                self.assertEqual(code, 1)
+                self.assertEqual(written, {})
+                self.assertIn("::error::No candidate record without the run's coverage", printed)
+
+    def test_an_unreadable_coverage_artifact_is_a_problem_not_a_coverage(self):
+        code, written, printed = self.main("record", [self.artifact(1, gone=True)])
+        self.assertEqual((code, written), (1, {}))
+        self.assertIn("the coverage could not be read: Command 'gh' returned non-zero exit status 1", printed)
+        code, written, _ = self.main("verify", [self.artifact(1, head=MERGE, gone=True)])
+        self.assertEqual(written["GITHUB_OUTPUT"], "reused=false\n")
+        self.assertIn("the coverage could not be read",
+                      json.loads(written[reuse.RECEIPT_FILE[reuse.REUSE]])["reasons"][0])
+
+
 class EvidenceTests(unittest.TestCase):
     """git_flow evidence audits how the push run of main was qualified."""
 
