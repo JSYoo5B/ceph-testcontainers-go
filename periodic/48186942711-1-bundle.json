@@ -1,0 +1,121 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 533.197,
+  "execution": "48186942711-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "targeted",
+    "plan_sha256": "2081871039ed8c0e2990b1eb1e98684831c96adc673a092f4a56c3b9277c63e5",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "007d093a61f7f43d3263b5c5349e971479b2d54619d7a67058c4081c294882cd",
+        "cell": "20.2.4/upstream/28ba708eaffe",
+        "entries": [
+          {
+            "core": false,
+            "id": "short-rados_fixtures_watchers-52f45dc3-8a9ea53996",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "rados_fixtures_watchers",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-rados_fixtures_watchers-52f45dc3",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "network_tests": [
+                "TestPausedObjectWatcher"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "short/rados_fixtures_watchers/internal-integration",
+              "representative": "flaky",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/object_watchers_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_rados_fixtures_watchers",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestPausedObjectWatcher"
+            ]
+          },
+          {
+            "core": false,
+            "id": "optional-process_interruption-6799bbf3-958f910dcf",
+            "native_seconds": 1140,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "process_interruption",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "optional",
+              "checker": "none",
+              "id": "optional-process_interruption-6799bbf3",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "package": "./internal/integration",
+              "profile": "optional/process_interruption/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,native_regression,role_images,ci,ci_optional,ci_batch,ci_batch_process_interruption",
+              "timeout": "19m"
+            },
+            "tests": [
+              "TestFixtureProcessInterruption"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "aggregate",
+          "reference": "quay.io/ceph/ceph:v20.2.4",
+          "source": "upstream"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "targeted",
+        "plan_sha256": "3aba8d4576fdb8870be50fa932a3604e8c1907457fbab28fed32b884e6f836da",
+        "platform": "linux/amd64",
+        "reason": "explicit_target",
+        "release": "20.2.4",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-09T00:33:52.386909+00:00",
+        "source": "upstream",
+        "source_sha": "b3a1b555d2abae8a9d9b631dae21a8fcba73c612"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v2/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "b3a1b555d2abae8a9d9b631dae21a8fcba73c612:48186942711:1",
+    "selected_at": "2026-12-09T00:33:52.386909+00:00",
+    "source_sha": "b3a1b555d2abae8a9d9b631dae21a8fcba73c612"
+  },
+  "receipt_sha256": "1b5be7f927435c809835111bb73744a9d0a672ed0cbcb95d313f8a2a9894f2d9",
+  "schema": "ceph-periodic-sample/v2/bundle",
+  "source_sha": "b3a1b555d2abae8a9d9b631dae21a8fcba73c612",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "cell": "20.2.4-upstream",
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.4",
+      "source": "upstream"
+    }
+  ]
+}
