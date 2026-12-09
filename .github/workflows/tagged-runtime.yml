@@ -80,7 +80,7 @@ on:
         default: amd64
         type: string
       save_caches:
-        description: Save a missing module or build cache from Plan. A caller whose checkout is not trusted at the cache scope it saves into, such as an issue_comment run of a pull request head, passes false
+        description: Save a missing module or build cache from Plan. A caller whose checkout is not trusted at the cache scope it saves into, such as an issue_comment run of a pull request head, passes false and caps the call with cache-mode read
         default: true
         type: boolean
 
@@ -246,6 +246,9 @@ jobs:
     needs: plan
     # A changed-file selection can be empty; the plan artifact records why.
     if: needs.plan.outputs.count != '0'
+    # Runtime jobs only restore what Plan saved. A caller that caps the call
+    # at read stays compatible with this job.
+    cache-mode: read
     # The Plan job gave every entry its native architecture; the compile
     # step refuses a runner of another one.
     runs-on: ${{ matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
