@@ -41,11 +41,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The pushed, pull request or dispatched commit. Its Plan may save a missing
+  # module or build cache into the run's own cache scope.
   scenarios:
     name: Scenarios
     if: >-
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      github.event.label.name == 'ci:selected-batches'
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      github.event.label.name == 'ci:selected-batches') &&
+      (github.event_name != 'workflow_dispatch' || inputs.ref == '' || inputs.ref == github.sha)
     uses: ./.github/workflows/tagged-runtime.yml
     with:
       category: short
@@ -59,5 +62,18 @@ jobs:
         contains(github.event.pull_request.labels.*.name, 'ci:selected-batches') &&
         github.event.pull_request.base.sha || '' }}
       storage_policy: ${{ github.event_name == 'workflow_dispatch' && inputs.storage_policy || 'auto' }}
-      ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}
-      save_caches: ${{ inputs.ref == '' || inputs.ref == github.sha }}
+  # A dispatch that names another commit runs that commit's code with a
+  # cache token that can restore but never save (docs/contributing/ci.md,
+  # "Cache access").
+  selected-scenarios:
+    name: Scenarios
+    if: github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref != github.sha
+    cache-mode: read
+    uses: ./.github/workflows/tagged-runtime.yml
+    with:
+      category: short
+      max_parallel: 8
+      check_name: Short
+      storage_policy: ${{ inputs.storage_policy }}
+      ref: ${{ inputs.ref }}
+      save_caches: false

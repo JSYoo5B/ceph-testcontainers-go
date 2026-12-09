@@ -10,18 +10,21 @@ import (
 )
 
 func TestTaggedRuntimeCachePolicyByCaller(t *testing.T) {
-	const directRef = "${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}"
-	const directPolicy = "${{ inputs.ref == '' || inputs.ref == github.sha }}"
 	type policy struct {
 		ref  string
 		save any // Workflow inputs can be expressions or literal booleans.
 	}
+	// A caller that runs the dispatched commit may save; one that runs
+	// another commit passes save_caches false, and TestCacheTokenPolicy
+	// requires its cache-mode read.
 	expected := map[string]policy{
-		"short.yml/scenarios":         {directRef, directPolicy},
-		"arm64.yml/scenarios":         {directRef, directPolicy},
-		"periodic.yml/storage":        {"${{ inputs.ref || github.sha }}", directPolicy},
-		"periodic.yml/representative": {"${{ needs.pin.outputs.sha }}", "${{ needs.pin.outputs.sha == github.sha }}"},
-		"ci-command.yml/runtime":      {"${{ needs.command.outputs.sha }}", false},
+		"short.yml/selected-scenarios":         {"${{ inputs.ref }}", false},
+		"arm64.yml/selected-scenarios":         {"${{ inputs.ref }}", false},
+		"periodic.yml/storage":                 {"${{ github.sha }}", nil},
+		"periodic.yml/selected-storage":        {"${{ inputs.ref }}", false},
+		"periodic.yml/representative":          {"${{ github.sha }}", nil},
+		"periodic.yml/selected-representative": {"${{ needs.pin.outputs.sha }}", false},
+		"ci-command.yml/runtime":               {"${{ needs.command.outputs.sha }}", false},
 	}
 
 	dir := filepath.Join("..", "..", "..", ".github", "workflows")

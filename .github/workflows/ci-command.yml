@@ -15,9 +15,10 @@ name: CI command
 #
 # issue_comment runs this file and its scripts from the default branch.
 # Native Command and Report check out only the default branch; Validate and the
-# runtime jobs check out the recorded head commit with a read-only token and
-# no persisted credentials. Pull requests from forks are refused before any
-# of their code is checked out.
+# runtime jobs check out the recorded head commit with a read-only token, a
+# cache token that can restore but never save, and no persisted
+# credentials. Pull requests from forks are refused before any of their code
+# is checked out.
 #
 # The jobs of an issue_comment run belong to the default branch's commit, so
 # Acknowledge and Report set a commit status on the head commit to show the
@@ -84,6 +85,8 @@ jobs:
     # drop names a selection as it was required; its names may no longer
     # resolve, which is one reason to drop it.
     if: needs.command.outputs.accepted == 'true' && needs.command.outputs.verb != 'drop'
+    # Runs the head commit's planner: restore only.
+    cache-mode: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -226,6 +229,9 @@ jobs:
       && (needs.command.outputs.verb == 'run' || needs.register.outputs.run == 'true')
     permissions:
       contents: read
+    # The called workflow can never save, whatever its jobs declare: an
+    # explicit write there would stop the run from starting.
+    cache-mode: read
     strategy:
       fail-fast: false
       matrix:

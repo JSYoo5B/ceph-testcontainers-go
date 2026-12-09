@@ -94,10 +94,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/periodic_gate.py --yield-to release-matrix.yml
+  # Sample plan and Sequential sample run the code of the selected ref, so
+  # their cache token can restore but never save.
   sample-plan:
     name: Sample plan
     needs: yield
     if: needs.yield.outputs.clear == 'true' && (github.event_name == 'schedule' || inputs.mode == 'sample' || inputs.mode == 'targeted')
+    cache-mode: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -157,6 +160,7 @@ jobs:
   sample:
     name: Sequential sample
     needs: sample-plan
+    cache-mode: read
     runs-on: ubuntu-24.04
     # The executor admits work within 110 minutes, leaving upload/cleanup margin.
     timeout-minutes: 120
@@ -298,9 +302,13 @@ jobs:
           fi
           echo "Campaign commit: $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+  # A pinned commit other than the dispatched one runs with a cache token
+  # that can restore but never save (docs/contributing/ci.md, "Cache
+  # access"); only the dispatched commit's Plan may save a missing cache.
   representative:
     name: Representative
     needs: pin
+    if: needs.pin.outputs.sha == github.sha
     uses: ./.github/workflows/tagged-runtime.yml
     with:
       networks: default
@@ -313,14 +321,30 @@ jobs:
       # The dispatch input reaches the call as a string; the reusable
       # workflow's number input refuses it unless converted.
       repetitions: ${{ fromJSON(inputs.repetitions || 1) }}
+      ref: ${{ github.sha }}
+  selected-representative:
+    name: Representative
+    needs: pin
+    if: needs.pin.outputs.sha != github.sha
+    cache-mode: read
+    uses: ./.github/workflows/tagged-runtime.yml
+    with:
+      networks: default
+      max_parallel: 3
+      category: representative
+      check_name: Periodic representative
+      release: ${{ inputs.release || '20.2.4' }}
+      repetitions: ${{ fromJSON(inputs.repetitions || 1) }}
       ref: ${{ needs.pin.outputs.sha }}
-      save_caches: ${{ needs.pin.outputs.sha == github.sha }}
+      save_caches: false
   # One bounded workload per explicitly requested run. Dispatch the same ref
   # repeatedly with auto/always/pressure for equivalent-source comparisons.
+  # Another ref than the dispatched commit runs with a cache token that can
+  # restore but never save.
   storage:
     name: Storage qualification
     needs: yield
-    if: needs.yield.outputs.clear == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'storage'
+    if: needs.yield.outputs.clear == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'storage' && (inputs.ref == '' || inputs.ref == github.sha)
     uses: ./.github/workflows/tagged-runtime.yml
     with:
       category: selected
@@ -329,8 +353,23 @@ jobs:
       max_parallel: 5
       networks: default
       release: ${{ inputs.release }}
-      ref: ${{ inputs.ref || github.sha }}
-      save_caches: ${{ inputs.ref == '' || inputs.ref == github.sha }}
+      ref: ${{ github.sha }}
+      storage_policy: ${{ inputs.storage_policy }}
+  selected-storage:
+    name: Storage qualification
+    needs: yield
+    if: needs.yield.outputs.clear == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'storage' && inputs.ref != '' && inputs.ref != github.sha
+    cache-mode: read
+    uses: ./.github/workflows/tagged-runtime.yml
+    with:
+      category: selected
+      profiles: ${{ inputs.storage_profiles }}
+      check_name: Runner storage qualification
+      max_parallel: 5
+      networks: default
+      release: ${{ inputs.release }}
+      ref: ${{ inputs.ref }}
+      save_caches: false
       storage_policy: ${{ inputs.storage_policy }}
   # Durable history: the rows of this run's jobs go to the scenario-history
   # branch, one append-only file per run attempt, and summary.json there is
@@ -339,7 +378,7 @@ jobs:
   # is a commit. The runtime jobs read summary.json for their failure notes.
   history:
     name: History
-    needs: [yield, gate, environment, releases, runtime, pin, representative, storage, sample-plan, sample]
+    needs: [yield, gate, environment, releases, runtime, pin, representative, selected-representative, storage, selected-storage, sample-plan, sample]
     if: always() && (needs.gate.outputs.run == 'true' || needs.gate.outputs.campaign == 'true' || needs.sample-plan.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
