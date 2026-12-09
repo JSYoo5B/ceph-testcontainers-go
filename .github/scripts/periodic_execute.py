@@ -298,6 +298,8 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                         '--tests', ','.join(item['tests']), '--release', plan['release'],
                         '--directory', str(work / 'test-images')]
                 if plan['images']['layout'] == 'aggregate':
+                    # One release and source for every Ceph role; helpers
+                    # and services under test are still prepared.
                     args += ['--discovery']
                 record['phases']['test_images'] = runner(args, work / 'test-images.log', 300, environment)
                 if not record['phases']['test_images']['passed']:

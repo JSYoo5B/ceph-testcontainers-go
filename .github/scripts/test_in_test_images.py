@@ -16,6 +16,9 @@ import tag_scenarios
 
 OLD = "quay.io/ceph/ceph:v20.2.3"
 REAPER = "testcontainers/ryuk:0.14.0"
+VAULT = "hashicorp/vault:1.21.4"
+NETEM = matrix.REGISTRY + ":extension-netem-v1"
+FALLBACK = "harness/services_integration.go:36"
 TIMEOUT = 'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout\n'
 
 
@@ -86,8 +89,9 @@ class PreparationTests(unittest.TestCase):
             use["role_fallback"] = role_fallback
         self.engine.analysis.append(use)
 
-    def run_preparation(self, tests="", release="20.2.4", layout="roles"):
-        arguments = argparse.Namespace(compile=self.compile, tests=tests, release=release, directory=self.output)
+    def run_preparation(self, tests="", release="20.2.4", layout="roles", discovery=False):
+        arguments = argparse.Namespace(compile=self.compile, tests=tests, release=release, directory=self.output,
+                                       discovery=discovery)
         sleeps = []
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             code = prepare.prepare(arguments, environ={"SCENARIO_IMAGE_LAYOUT": layout} if layout else {},
@@ -264,6 +268,82 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(len(summary["pulls"]["reaper"]), 1)
         self.assertNotIn("classification", summary)
         self.assertEqual(self.sleeps, [])
+
+    def test_discovery_prepares_helper_images_beside_the_aggregate(self):
+        # The recorded rgw_fixtures and cephfs_mirror_path_fault analyses on
+        # supported and historical aggregate cells: Vault and the netem
+        # extension hold no Ceph, and the harness fallback stays replaced.
+        for release in ("19.2.7", "20.2.3", "19.2.4", "19.2.5", "20.2.4"):
+            with self.subTest(release=release):
+                self.engine.analysis = []
+                self.use("image", matrix.DEFAULT_IMAGE, position=FALLBACK, role_fallback=True)
+                self.use("image", VAULT, position="rgw/rgw_protocol_backends_integration_helpers_test.go:420")
+                self.use("image", NETEM, position="harness/network_delay_integration_helpers.go:16")
+                self.engine.missing |= {VAULT, NETEM}
+                self.output = self.root / ("discovery-" + release)
+                code, summary = self.run_preparation(release=release, discovery=True)
+                self.assertEqual(code, 0, summary)
+                self.assertEqual(self.references(summary), [VAULT, NETEM])
+                self.assertEqual([item["reference"] for item in summary["skipped"]], [matrix.DEFAULT_IMAGE])
+                self.assertNotIn("classification", summary)
+
+    def test_discovery_refuses_a_ceph_image_of_another_release_or_source(self):
+        refused = {"upstream tag": "quay.io/ceph/ceph:v19.2.2",
+                   "role tag": matrix.role_tag("official", "19.2.5", "essential"),
+                   "aggregate tag": matrix.DEFAULT_IMAGE,
+                   "registry digest": matrix.REGISTRY + "@sha256:" + "c" * 64}
+        for name, reference in refused.items():
+            for fallback in (None, False):
+                with self.subTest(use=name, role_fallback=fallback):
+                    self.engine.analysis = []
+                    self.use("image", VAULT)
+                    self.use("image", reference, position="pkg/upgrade.go:9", role_fallback=fallback)
+                    self.output = self.root / ("refused-" + name.replace(" ", "-") + "-" + str(fallback))
+                    code, summary = self.run_preparation(release="19.2.7", discovery=True)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(summary["classification"], "contract_inapplicable")
+                    self.assertIn(reference + " (pkg/upgrade.go:9)", summary["error"])
+                    self.assertNotIn("reaper", summary)
+                    self.assertFalse(any(c[:2] == ["docker", "pull"] for c in self.engine.commands))
+        # A run-time prefix would name the release's image from another source.
+        self.engine.analysis = []
+        self.use("prefix", "quay.io/ceph/ceph:v")
+        self.output = self.root / "refused-prefix"
+        code, summary = self.run_preparation(release="19.2.5", discovery=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["classification"], "contract_inapplicable")
+
+    def test_an_unavailable_helper_is_a_preparation_failure_not_a_refusal(self):
+        self.use("image", matrix.DEFAULT_IMAGE, position=FALLBACK, role_fallback=True)
+        self.use("image", VAULT)
+        self.engine.missing |= {VAULT}
+        self.engine.pulls[VAULT] = [(1, "Error response from daemon: manifest unknown\n")]
+        code, summary = self.run_preparation(release="20.2.3", discovery=True)
+        self.assertEqual(code, 1)
+        # The receipt keeps the refused helper pull and its exit code.
+        self.assertNotIn("classification", summary)
+        self.assertEqual(summary["commands"][-1]["argv"][-1], VAULT)
+        self.assertEqual(summary["commands"][-1]["exit_code"], 1)
+        self.assertEqual(summary["error"], "image-1 image pull failed (exit 1)")
+        self.engine.pulls[VAULT] = [(1, TIMEOUT)]
+        self.output = self.root / "helper-transport"
+        code, summary = self.run_preparation(release="20.2.3", discovery=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["classification"], "registry-transport")
+        self.assertEqual(summary["registry_failure"]["reference"], VAULT)
+
+    def test_discovery_refuses_an_uncatalogued_patch(self):
+        code, summary = self.run_preparation(release="19.2.99", discovery=True)
+        self.assertEqual(code, 1)
+        self.assertIn("unknown discovery patch", summary["error"])
+
+    def test_ceph_dependency_names_the_ceph_repositories_only(self):
+        for reference in ("quay.io/ceph/ceph:v20.2.4", "quay.io/ceph/ceph@sha256:" + "d" * 64,
+                          matrix.role_tag("debian", "21.2.0", "rgw"), matrix.REGISTRY):
+            self.assertTrue(prepare.ceph_dependency(reference), reference)
+        for reference in (VAULT, NETEM, matrix.REGISTRY + ":extension-clock-v1", "busybox:1.37.0",
+                          "localhost:5000/ceph", "ghcr.io/other/images:official-20.2.4-all"):
+            self.assertFalse(prepare.ceph_dependency(reference), reference)
 
     def test_receipts_and_analysis_are_validated(self):
         self.compile_report("./internal/integration", [], passed=False)
