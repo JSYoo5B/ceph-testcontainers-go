@@ -465,21 +465,32 @@ class ExecutionControls(unittest.TestCase):
         cls.plan = next(plan for number in range(200)
                         for plan in sample.sample_plan(cls.catalog, SHA, 'sample', NOW, seed='cell-' + str(number))['runs']
                         if plan['images']['layout'] == 'roles')
+        cls.aggregate = next(plan for number in range(200)
+                             for plan in sample.sample_plan(cls.catalog, SHA, 'sample', NOW, seed='cell-' + str(number))['runs']
+                             if plan['images']['layout'] == 'aggregate')
 
-    def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False):
-        """Fake commands test admission/checkpoints only; they run no Ceph."""
-        calls, clock = [], [0.0]
+    def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False, plan=None, test_images=None):
+        """Fake commands test admission/checkpoints only; they run no Ceph.
+        test_images, when given, is the summary the fake preparation writes."""
+        plan = self.plan if plan is None else plan
+        calls, clock, arguments = [], [0.0], []
         def fake(argv, log, seconds, env=None):
             phase = 'native' if 'native' in argv else 'test_images' if any('in_test_images.py' in s for s in argv) else 'compile' if 'compile' in argv else 'modules'
             calls.append(phase)
+            if phase == 'test_images':
+                arguments.append(argv)
+                if test_images is not None:
+                    sample.write(Path(argv[argv.index('--directory') + 1])/'summary.json', test_images)
+                    if not test_images['passed']:
+                        return {'passed': False, 'exit_code': 1, 'timed_out': False, 'elapsed_seconds': 1}
             if phase == 'test_images' and exhaust_after_images:
-                clock[0] = (self.plan['budget_seconds'] - self.plan['entries'][0]['native_seconds']
+                clock[0] = (plan['budget_seconds'] - plan['entries'][0]['native_seconds']
                             - executor.CLEANUP_RESERVE + 1)
             if phase == 'native' and failure == 'interrupt_before_native':
                 raise InterruptedError()
             if phase == 'native':
                 path = Path(argv[argv.index('--directory') + 1])
-                item = next(e for e in self.plan['entries'] if e['id'] == argv[argv.index('--entry') + 1])
+                item = next(e for e in plan['entries'] if e['id'] == argv[argv.index('--entry') + 1])
                 sample.write(path/'started.json', {'tests': sorted(item['tests'])})
                 sample.write(path/'report.json', {'passed': True, 'classification': 'passed'})
             if failure == 'interrupt_' + phase:
@@ -487,7 +498,7 @@ class ExecutionControls(unittest.TestCase):
             return {'passed': phase != failure, 'exit_code': int(phase == failure), 'timed_out': False, 'elapsed_seconds': 1}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            sample.write(root/'plan.json', self.plan)
+            sample.write(root/'plan.json', plan)
             with mock.patch.object(tags, 'load_catalog', return_value=self.catalog), \
                     mock.patch.object(executor.time, 'monotonic', side_effect=lambda: clock[0]), \
                     mock.patch.object(executor.images, 'source_manifest', return_value={}), \
@@ -502,7 +513,43 @@ class ExecutionControls(unittest.TestCase):
                 code = executor.execute(root/'plan.json', root/'results', trial=True, runner=fake)
             result = json.loads((root/'results/periodic-run.json').read_text())
         sample.validate_receipt(result)
+        self.arguments = arguments
         return code, result, calls
+
+    def test_aggregate_cell_runs_entries_whose_helper_images_were_prepared(self):
+        prepared = {'passed': True, 'images': [{'reference': 'hashicorp/vault:1.21.4'}], 'skipped': []}
+        code, result, calls = self.run_control(plan=self.aggregate, test_images=prepared)
+        self.assertEqual(code, 0)
+        self.assertTrue(all('--discovery' in argv for argv in self.arguments))
+        self.assertEqual(calls.count('native'), len(self.aggregate['entries']))
+        self.assertTrue(all(e['native_started'] and e['classification'] == 'passed' for e in result['entries']))
+        self.assertEqual(result['unstarted_entries'], [])
+
+    def test_aggregate_preparation_outcomes_never_become_native_credit(self):
+        # A refused Ceph image and an unavailable helper each stop the entry
+        # before native work, with the preparation receipt retained; the
+        # entry's own cleanup check is recorded separately.
+        outcomes = {'contract_inapplicable': {'passed': False, 'classification': 'contract_inapplicable',
+                                              'error': 'discovery contract needs a Ceph image outside its '
+                                                       'single-release aggregate: quay.io/ceph/ceph:v19.2.2 (x)'},
+                    'image_preparation_failure': {'passed': False, 'error': 'image-1 image pull failed (exit 1)',
+                                                  'commands': [{'argv': ['docker', 'pull', 'hashicorp/vault:1.21.4'],
+                                                                'exit_code': 1}]}}
+        for classification, summary in outcomes.items():
+            for clean in (True, False):
+                with self.subTest(classification=classification, clean=clean):
+                    code, result, calls = self.run_control(plan=self.aggregate, test_images=summary,
+                                                           cleanup_pass=clean)
+                    self.assertEqual(code, 1)
+                    self.assertNotIn('native', calls)
+                    entry = result['entries'][0]
+                    self.assertEqual(entry['classification'], classification)
+                    self.assertEqual(entry['image_preparation'], summary)
+                    self.assertFalse(entry['native_started'])
+                    self.assertEqual(entry['cleanup']['passed'], clean)
+                    self.assertFalse(result['complete'])
+                    self.assertIn(entry['id'], result['unstarted_entries'])
+                    self.assertEqual(result['classification'], 'incomplete_or_failed' if clean else 'cleanup_failure')
 
     def test_failed_preparation_has_no_native_credit_but_advances_attempt(self):
         code, result, calls = self.run_control('modules')
