@@ -1,0 +1,148 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 368.935,
+  "execution": "48356061191-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "targeted",
+    "plan_sha256": "0885bd4baf67ab93967c7ff377766917ecda738da934b99bc81895eae09696a1",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "catalogue_sha256": "4f9838b8f97ec2f4ce09e36baaebd38b08f138c33725bb62fafcf338702a26c9",
+        "cell": "19.2.7/pruned/61206c93b905",
+        "entries": [
+          {
+            "core": false,
+            "id": "multicluster-cephfs_mirror_path_fault-583577b6-8903b5fe89",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_mirror_path_fault",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-cephfs_mirror_path_fault-583577b6",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestCephFSMirrorPeerPathCut"
+              ],
+              "networks": [
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "multicluster/cephfs_mirror_path_fault/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/cephfs/cephfs_mirror_path_fault_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_cephfs_mirror_path_fault",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMirrorPeerPathCut"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-rgw_fixtures-1b87492c-c66da195ef",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "rgw_fixtures",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-rgw_fixtures-1b87492c",
+              "image_roles": "essential,client,rgw",
+              "job_timeout": 130,
+              "network_tests": [
+                "TestRGWAdminRecordsAndRateLimit",
+                "TestRGWBucketMaintenance",
+                "TestRGWNativeTLS",
+                "TestRGWProtocolBackends",
+                "TestRGWS3ClientFeatures",
+                "TestRGWTLSReplacement"
+              ],
+              "networks": [
+                "bridge",
+                "host"
+              ],
+              "package": "./internal/integration/rgw",
+              "profile": "short/rgw_fixtures/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 260,
+              "sources": [
+                "internal/integration/rgw/rgw_admin_lifecycle_integration_test.go",
+                "internal/integration/rgw/rgw_admin_records_integration_test.go",
+                "internal/integration/rgw/rgw_bucket_maintenance_integration_test.go",
+                "internal/integration/rgw/rgw_protocol_backends_integration_test.go",
+                "internal/integration/rgw/rgw_rate_limit_integration_test.go",
+                "internal/integration/rgw/rgw_roles_integration_test.go",
+                "internal/integration/rgw/rgw_s3_client_features_integration_test.go",
+                "internal/integration/rgw/rgw_s3_keys_integration_test.go",
+                "internal/integration/rgw/rgw_sdk_consumer_integration_test.go",
+                "internal/integration/rgw/rgw_stable_endpoint_integration_test.go",
+                "internal/integration/rgw/rgw_tenants_accounts_integration_test.go",
+                "internal/integration/rgw/rgw_tls_integration_test.go",
+                "internal/integration/rgw/rgw_tls_replacement_integration_test.go",
+                "internal/integration/rgw/rgw_user_placement_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_rgw_fixtures",
+              "timeout": "120m"
+            },
+            "tests": [
+              "TestRGWProtocolBackends"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "aggregate",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-all",
+          "source": "pruned"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "targeted",
+        "plan_sha256": "be1eef6cf35c3c30988309f7b067398e83413c7dacbcc05e85487d082b26eb36",
+        "platform": "linux/amd64",
+        "reason": "explicit_target",
+        "release": "19.2.7",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-09T17:00:32.499045+00:00",
+        "source": "pruned",
+        "source_sha": "af1eba840085bd4d35a883cf35ee2c0808cea8e3"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v2/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "af1eba840085bd4d35a883cf35ee2c0808cea8e3:48356061191:1",
+    "selected_at": "2026-12-09T17:00:32.499045+00:00",
+    "source_sha": "af1eba840085bd4d35a883cf35ee2c0808cea8e3"
+  },
+  "receipt_sha256": "6f3566d109358d8254f2d436d196e349c120d8743faa5aa1b9aa064479b72bad",
+  "schema": "ceph-periodic-sample/v2/bundle",
+  "source_sha": "af1eba840085bd4d35a883cf35ee2c0808cea8e3",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "cell": "19.2.7-pruned",
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.7",
+      "source": "pruned"
+    }
+  ]
+}
