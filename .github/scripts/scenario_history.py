@@ -763,17 +763,25 @@ def collect(history_dir, rows_dir):
     # Packed periodic executions keep their sampled scope and attempt state
     # in this same history branch. They are never normalized as full-profile
     # passes or mixed into the existing same-configuration classifier.
-    from periodic_selection import validate_receipt, validate_bundle_receipt
+    from periodic_selection import validate_receipt, validate_bundle_receipt, counter_projection
     paths = sorted(rows_dir.rglob("periodic-run.json")) + sorted(rows_dir.rglob("periodic-bundle.json"))
     for path in paths:
         bundle = path.name == "periodic-bundle.json"
         receipt = (validate_bundle_receipt if bundle else validate_receipt)(json.loads(path.read_text()))
-        suffix = "bundle" if bundle else receipt["release"]
+        # A cell is a release from one image source: both sources of one
+        # release in a bundle keep separate receipts.
+        suffix = "bundle" if bundle else receipt["release"] + "-" + receipt["images"]["source"]
         target = history_dir / "periodic" / (receipt["execution"] + "-" + suffix + ".json")
         if target.exists() and json.loads(target.read_text()) != receipt:
             raise ValueError("conflicting periodic receipt for " + receipt["execution"])
         if not target.exists():
             write_atomic(target, json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    # The draw reads this projection instead of the receipts. It is
+    # recomputed from every stored cell receipt, each counted once, so a
+    # collection that runs again or retries after a lost push race neither
+    # adds nor loses a start.
+    write_atomic(history_dir / PERIODIC_COUNTERS,
+                 json.dumps(counter_projection(periodic_receipts(history_dir)), indent=1, sort_keys=True) + "\n")
     incoming, rejected = {}, []
     for path in sorted(rows_dir.rglob("history-row.json")):
         try:
@@ -795,6 +803,23 @@ def collect(history_dir, rows_dir):
     summary = classify(stored_rows(history_dir))
     write_atomic(history_dir / "summary.json", json.dumps(summary, indent=1, sort_keys=True) + "\n")
     return {"added": added, "duplicates": duplicates, "rejected": rejected, "rows": summary["rows"]}
+
+
+PERIODIC_COUNTERS = "periodic/counters.json"
+
+
+def periodic_receipts(history_dir):
+    """The stored per-cell periodic receipts. An unreadable file is skipped:
+    it can only cost the draw its order, never a test."""
+    receipts = []
+    for path in sorted((Path(history_dir) / "periodic").glob("*.json")):
+        if path.name == "counters.json" or path.name.endswith("-bundle.json"):
+            continue
+        try:
+            receipts.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return receipts
 
 
 def stored_rows(history_dir):

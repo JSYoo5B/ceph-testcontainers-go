@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Route explicit full-matrix and representative dispatches.
 
-The daily bounded rotate/discovery planner is periodic_selection.py. This
+The bounded scheduled sample planner is periodic_selection.py. This
 helper retains its history-based matrix decision for explicit callers; it
 is not the scheduled default of periodic.yml.
 """

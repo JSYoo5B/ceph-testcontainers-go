@@ -103,12 +103,12 @@ def cpu_eligible(baseline, architecture, run=read_command):
 
 
 def role_environment(plan, prepared):
-    """The CEPH_TEST_* variables of the prepared images. A historical
-    aggregate serves the five dependency roles; the published role images
+    """The CEPH_TEST_* variables of the prepared images. An aggregate (a
+    historical patch, or the upstream image) serves the five dependency roles; the published role images
     serve the roles the plan references, which are the ones its entries
     declare, optional ones too, and SCENARIO_IMAGE_ROLES names exactly the
     roles supplied."""
-    if 'reference' in plan['images']:
+    if plan['images']['layout'] == 'aggregate':
         roles = tuple(images.ROLE_ENV)
     else:
         roles = images.parse_roles(','.join(plan['images']['references']))
@@ -136,10 +136,10 @@ def prepare_images(plan, directory, deadline=None):
         raise RuntimeError('environment_ineligible: image CPU baseline is unavailable')
     if plan['images']['eligibility'] != 'available':
         if plan['images'].get('unavailable_roles'):
-            raise RuntimeError('artifact_unavailable: the historical aggregate supplies no '
+            raise RuntimeError('artifact_unavailable: the aggregate supplies no '
                                + ','.join(plan['images']['unavailable_roles']) + ' role')
         raise RuntimeError('artifact_unavailable: catalogue has no usable image')
-    if 'reference' in plan['images']:
+    if plan['images']['layout'] == 'aggregate':
         references = {'all': plan['images']['reference']}
     else:
         references = dict(plan['images']['references'])
@@ -152,15 +152,16 @@ def prepare_images(plan, directory, deadline=None):
         prepared[role] = registry_pull.resolve(role, reference, platform,
                 lambda ref: read(['docker', 'image', 'inspect', ref]), attempt, pulls)
     environment = role_environment(plan, prepared)
-    result = {'schema': 1, 'release': plan['release'], 'platform': platform, 'images': prepared,
+    result = {'schema': 1, 'release': plan['release'], 'source': plan['images']['source'],
+              'platform': platform, 'images': prepared,
               'pulls': pulls, 'prepared_environment': environment, 'preparation_passed': True}
     selection.write(directory / 'summary.json', result)
     # Record the native build string that the selected image reports.
     name = 'ctg-periodic-version-' + uuid.uuid4().hex
     try:
         probe = ['ceph', '--version']
-        if 'reference' in plan['images']:
-            # A historical aggregate must satisfy this compact core's tools;
+        if plan['images']['layout'] == 'aggregate':
+            # An aggregate must satisfy this compact core's tools;
             # manifest availability alone is not artifact eligibility.
             probe = ['python3', '-c',
                      'import shutil,subprocess,sys\n'
@@ -219,7 +220,8 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                'execution': os.environ.get('GITHUB_RUN_ID', '0') + '-' + os.environ.get('GITHUB_RUN_ATTEMPT', '1'),
                'mode': plan['mode'], 'cell': plan['cell'], 'reason': plan['reason'],
                'selected_at': plan['selected_at'], 'plan_sha256': plan['plan_sha256'],
-               'release': plan['release'], 'images': plan['images'], 'plan': plan, 'entries': [],
+               'release': plan['release'], 'source': plan['images']['source'], 'images': plan['images'],
+               'plan': plan, 'entries': [],
                'advances': False, 'complete': False, 'classification': 'not_started'}
     result_path = directory / 'periodic-run.json'
     persist(result_path, receipt)
@@ -295,7 +297,7 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                 args = [sys.executable, '.github/scripts/in_test_images.py', '--compile', str(compiled),
                         '--tests', ','.join(item['tests']), '--release', plan['release'],
                         '--directory', str(work / 'test-images')]
-                if 'reference' in plan['images']:
+                if plan['images']['layout'] == 'aggregate':
                     args += ['--discovery']
                 record['phases']['test_images'] = runner(args, work / 'test-images.log', 300, environment)
                 if not record['phases']['test_images']['passed']:
@@ -385,7 +387,8 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
         if summary:
             with open(summary, 'a') as out:
                 out.write('### Periodic sample outcome\n\n`' + receipt['classification'] + '`; source `'
-                          + plan['source_sha'] + '`; release `' + plan['release'] + '`.\n\n'
+                          + plan['source_sha'] + '`; release `' + plan['release'] + '` from the `'
+                          + plan['images']['source'] + '` image source.\n\n'
                           + str(len(receipt['unstarted_entries'])) + ' planned entries never started native work. '
                           'Failed/interrupted attempts remain incomplete; later passes do not erase them.\n')
     return 0 if receipt['complete'] else 1
@@ -409,12 +412,13 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
             if deadline - time.monotonic() < min(e['native_seconds'] for e in plan['entries']) + CLEANUP_RESERVE + 570:
                 receipt['classification'] = 'budget_not_started'
                 break
-            path = directory / (plan['release'] + '-plan.json')
+            cell = selection.cell_name(plan)
+            path = directory / (cell + '-plan.json')
             selection.write(path, plan)
-            execute(path, directory / plan['release'], trial, runner, deadline, binaries)
-            outcome = json.loads((directory / plan['release'] / 'periodic-run.json').read_text())
-            receipt['versions'].append({'release': plan['release'], 'complete': outcome['complete'],
-                                        'classification': outcome['classification']})
+            execute(path, directory / cell, trial, runner, deadline, binaries)
+            outcome = json.loads((directory / cell / 'periodic-run.json').read_text())
+            receipt['versions'].append({'release': plan['release'], 'source': plan['images']['source'], 'cell': cell,
+                                        'complete': outcome['complete'], 'classification': outcome['classification']})
             persist(result_path, receipt)
             if outcome['classification'] in ('cleanup_failure', 'interrupted'):
                 receipt['classification'] = outcome['classification']
@@ -426,8 +430,8 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
     except InterruptedError:
         receipt['classification'] = 'interrupted'
     finally:
-        receipt['unstarted_versions'] = [p['release'] for p in bundle['runs']
-                                         if p['release'] not in {r['release'] for r in receipt['versions']}]
+        receipt['unstarted_versions'] = [selection.cell_name(p) for p in bundle['runs']
+                                         if selection.cell_name(p) not in {r['cell'] for r in receipt['versions']}]
         receipt['elapsed_seconds'] = round(time.monotonic() - started, 3)
         persist(result_path, receipt)
     return 0 if receipt['complete'] else 1
