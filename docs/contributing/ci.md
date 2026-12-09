@@ -1306,7 +1306,17 @@ with hundreds of native jobs. The push run therefore asks first whether the
 promotion run already qualifies the pushed commit:
 
 1. `Releases` plans the matrix as always and writes its coverage: the
-   required cells, the image references, and one digest of both.
+   required cells, the image references, and one digest of both. It
+   uploads the coverage as `release-coverage-<attempt>` and names that
+   attempt and the digest in its outputs. A re-run of failed jobs keeps a
+   successful `Releases` job of an earlier attempt with its outputs and its
+   artifact, so both receipt jobs read the coverage of the attempt that
+   `Releases` names, not of their own attempt. They read it through the
+   API and use it only when it is the one live artifact of that name in
+   this run, belongs to this run's head, proves the required coverage and
+   has the digest that `Releases` reported. Otherwise `Candidate receipt`
+   fails before it records anything, and `Promotion reuse` runs the full
+   matrix with the reason.
 2. On a production or support PR, once its target-specific candidate gate has
    passed, the `Candidate receipt` job writes the artifact
    `release-candidate-receipt-<attempt>` with two files. The receipt names
