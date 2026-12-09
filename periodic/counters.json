@@ -1,5 +1,11 @@
 {
  "counters": {
+  "multicluster-cephfs_mirror_path_fault-583577b6@bridge": {
+   "attempts": 1,
+   "baseline": 2,
+   "native_seconds": 191.243,
+   "timed_attempts": 1
+  },
   "multicluster-multicluster_topology_rgw_endpoints_host-8266f619@default": {
    "attempts": 5,
    "baseline": 0,
@@ -163,10 +169,10 @@
    "timed_attempts": 3
   },
   "short-rgw_fixtures-1b87492c@bridge": {
-   "attempts": 3,
+   "attempts": 4,
    "baseline": 0,
-   "native_seconds": 2012.073,
-   "timed_attempts": 3
+   "native_seconds": 2735.799,
+   "timed_attempts": 4
   },
   "short-rgw_notifications-86874b7e@bridge": {
    "attempts": 3,
@@ -185,6 +191,12 @@
    "baseline": 0,
    "native_seconds": 247.834,
    "timed_attempts": 2
+  },
+  "topology-ec_reconstruction-1cfcd861@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 380.099,
+   "timed_attempts": 3
   },
   "topology-messenger_client_cohorts-35379b66@host": {
    "attempts": 2,
@@ -246,6 +258,12 @@
    "native_seconds": 468.551,
    "timed_attempts": 4
   },
+  "topology-osd_volume_storage-096d8798@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 879.199,
+   "timed_attempts": 3
+  },
   "topology-rbd_encrypted_clone_flatten-7f97b6d8@default": {
    "attempts": 2,
    "baseline": 0,
@@ -275,6 +293,12 @@
    "baseline": 0,
    "native_seconds": 610.112,
    "timed_attempts": 2
+  },
+  "topology-topology_extensions_cephfs_mirror_bridge-6684e5c5@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 1108.054,
+   "timed_attempts": 3
   },
   "topology-topology_extensions_cephfs_mirror_host-53a2f032@default": {
    "attempts": 4,
