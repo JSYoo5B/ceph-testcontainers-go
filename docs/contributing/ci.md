@@ -96,11 +96,94 @@ cache keyed by `go.sum`, and the runtime jobs share one build cache keyed by
 the installed Go version and `go.sum`. Each runtime `Plan` job fills a missing
 module cache with `tag_scenarios.py modules` and a missing build cache with
 `tag_scenarios.py buildcache` (one batch per package); runtime jobs and Code
-checks only restore them. A [comment run](#running-chosen-batches-from-a-comment)
-passes `save_caches: false` and saves neither: it belongs to the default
-branch, whose caches every later run restores, but checks out an unmerged
-head. `setup-go`'s own cache is off. A cache only speeds up a build: each job
-still compiles, records and verifies its own binary.
+checks only restore them. A run of another commit than the workflow's own
+saves neither, and its cache token cannot save either (see
+[Cache access](#cache-access)). `setup-go`'s own cache is off. A cache only
+speeds up a build: each job still compiles, records and verifies its own
+binary.
+
+### Cache access
+
+Three things are separate in every run: the workflow revision (the commit
+whose workflow file and scripts GitHub runs), the checked-out commit a job
+builds and tests, and the cache scope (the branch or pull request ref that a
+saved entry belongs to). A run restores entries of its own scope and of the
+default branch, and saves only into its own scope. GitHub gives each job a
+cache token whose mode it enforces in the cache service: `read` restores
+only, `none` does neither, and an omitted `cache-mode` gets `write` on
+trusted triggers (`push`, `schedule`, `workflow_dispatch`) and `read` on
+low-trust ones such as `issue_comment` and `workflow_run`. `save_caches` and
+the restore-only actions decide which steps save; the token decides what any
+code in the job can save, including code that calls the cache service
+without those steps.
+
+A job that runs a commit selected independently of the workflow revision
+declares `cache-mode: read`, so nothing it runs can publish into the scope
+that later runs restore. A caller of a reusable workflow declares it on the
+calling job; GitHub then caps every job of the called workflow, and refuses
+to start the run when a called job declares more. The jobs that run the
+workflow revision keep the trigger's default, so the intended producers still
+save.
+
+Where one dispatch can run either the dispatched commit or another one, the
+workflow has two calling jobs with the same display name and complementary
+conditions. The writer passes no other commit (an empty `ref` or
+`github.sha`), so a condition that matched wrongly would only run the
+workflow revision; the `selected-*` job passes the selected commit, declares
+`cache-mode: read` and passes `save_caches: false`. When neither condition
+holds, nothing runs. `cache-mode` takes a literal value, not an expression,
+which is why the choice is made by the job condition.
+
+| Event and path | Checked-out commit | Cache scope | Cache token |
+| --- | --- | --- | --- |
+| `pull_request` (Short, Docker checks, the scoped categories, ARM64, Required Short, Code checks) | The pull request's test merge | The pull request's merge ref, which the base branch never restores | `write` (trigger default); `Plan` saves, runtime jobs `read` |
+| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves a missing build cache on the default branch; runtime jobs `read` |
+| `workflow_dispatch` that runs the dispatched commit (Code checks, Docker checks, the scoped categories, Native regressions, Block I/O qualification, Periodic `full`) | The dispatched commit | The dispatched branch | `write` (trigger default); runtime jobs `read` |
+| Short or ARM64 `workflow_dispatch` with an empty `ref` or the dispatched commit | The dispatched commit | The dispatched branch | `write` in `Scenarios` (the `scenarios` job); runtime jobs `read` |
+| Short or ARM64 `workflow_dispatch` with another `ref` | That `ref` | The dispatched branch | `read` for the whole call (the `selected-scenarios` job); `save_caches: false` |
+| Periodic `Representative` or `Storage qualification`, pinned commit equal to the dispatched one | The dispatched commit | The dispatched branch | `write` in `representative` and `storage`; runtime jobs `read` |
+| Periodic `Representative` or `Storage qualification` of another commit | The pinned or given `ref` | The dispatched branch | `read` for the whole call (`selected-representative`, `selected-storage`); `save_caches: false` |
+| Periodic `Sample plan` and `Sequential sample`, scheduled or dispatched | The `ref` input, or the run's commit | The branch of the run | `read` |
+| `/ci` on `issue_comment` | The pull request head recorded by `Command` | The default branch | `read` in `Validate` and on the `Scenarios <release>` call (explicit, although `read` is also the trigger's default); `save_caches: false` |
+
+The `/ci` command runs only for comment authors whose association with the
+repository is `OWNER`, `MEMBER` or `COLLABORATOR`, as the comment event
+reports it (not a live lookup of the author's current permission), and only
+for pull requests whose head is in this repository; the head commit
+is captured once and checked out without persisted credentials. Its other
+jobs check out the default branch only.
+
+`TestCacheTokenPolicy` in `internal/tools/workflowcheck` parses every
+workflow file and fails when a job checks out, or passes as a reusable
+workflow's `ref`, any commit other than `github.sha`, `github.workflow_sha`
+or the default branch without `cache-mode: read` or `none`, whatever its
+`save_caches` says. A reusable workflow's checkout of its own `ref` input is
+covered by that rule on its callers. It also fails when a capped
+call reaches a job that declares more than the cap, when a value is not one
+of the documented modes (an expression is not accepted), and when an
+intended producer loses its default. actionlint does not know the key yet,
+so Code checks ignores only its unknown-key report for `cache-mode`.
+
+The protection rests on these assumptions and limits:
+
+- A workflow revision on a protected branch and the people who can change it
+  are trusted; an administrator who changes the workflows, a compromised
+  trusted producer, an action with write access, or code already merged into
+  the trusted source is outside it.
+- The scope of a pull request run is its merge ref, which `develop` and the
+  other branches never restore. A pull request can still restore the
+  default branch's entries and save into its own scope.
+- A run selected by an authorized dispatch or comment still runs the selected
+  commit's code, with the job's other permissions. Only its cache capability
+  is limited here.
+- The check reads only `actions/checkout` steps and the `ref` input of local
+  reusable workflows. A job that fetches and runs another commit in a `run`
+  step is not detected.
+- The test checks declarations, not the token a job receives. GitHub
+  enforces the mode, and a run whose `cache-mode` it does not accept fails to
+  start. A save that the token refuses is logged and skipped, and the job
+  stays green, so a green job does not show that a save happened.
+- GitHub Packages and registry image caches are a separate boundary.
 
 ### Documentation-only changes
 
@@ -181,7 +264,7 @@ The local commands for these jobs are in
 | --- | --- | --- |
 | Unit tests | 15 min | `make test` |
 | Race detector | 15 min | `make race` |
-| Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` and `scripts/desktop` (`test_*.py`), actionlint and the go-ceph harness test |
+| Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` and `scripts/desktop` (`test_*.py`), actionlint (which ignores its unknown-key report for `cache-mode`; see [Cache access](#cache-access)) and the go-ceph harness test |
 | Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`, then `tag_scenarios.py code` (the Docker-free `code` batch); uploads `code-tag-coverage` |
 | Vulnerability check (Go 1.26.x and 1.27.x) | 20 min | `make vulncheck`; uploads `vulncheck-go-<version>` |
 
@@ -1398,7 +1481,9 @@ gh workflow run "Periodic" -f mode=representative -f ref=<commit>
 ```
 
 `ref` must contain the campaign tooling, because every job runs the pinned
-commit's scripts.
+commit's scripts. A pinned commit other than the dispatched one runs in the
+`selected-representative` job, whose [cache token](#cache-access) cannot
+save.
 
 ## Native ARM64 cohort
 
