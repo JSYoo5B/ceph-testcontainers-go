@@ -483,6 +483,20 @@ func runFreshWorkload(t *testing.T, ctx context.Context, docker *testcontainers.
 		t.Fatal(err)
 	}
 	child, output := startInterruptionChild(t, dir, "fresh", 8*time.Minute)
+	// Any exit but a pass leaves the child's fixture to Ryuk alone: its own
+	// test timeout, a panic or a failure skips or interrupts its cleanup,
+	// and the controller deadline kills it. One deferred rescue covers all
+	// of them; a passed child keeps its ordinary cleanup, which the runtime
+	// cleanup checker judges.
+	passed := false
+	defer func() {
+		if passed {
+			return
+		}
+		if session := victimSession(dir); session != "" {
+			rescueVictimResources(t, docker, session, interruptionResources{})
+		}
+	}()
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
 	select {
@@ -490,12 +504,10 @@ func runFreshWorkload(t *testing.T, ctx context.Context, docker *testcontainers.
 		if err != nil {
 			t.Fatalf("fresh fixture on the reused engine: %v\n%s", err, output)
 		}
+		passed = true
 	case <-ctx.Done():
 		_ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
 		_ = <-done
-		if session := victimSession(dir); session != "" {
-			rescueVictimResources(t, docker, session, interruptionResources{})
-		}
 		t.Fatalf("fresh fixture did not finish: %v\n%s", ctx.Err(), output)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "checkpoint-ready.json")); err != nil {
