@@ -274,6 +274,7 @@ func TestStartupContextRedactsAndBoundsTheLogTail(t *testing.T) {
 	}
 	log.WriteString("\tkey = " + key + "\n")
 	log.WriteString("secret_key=0123456789opaque access_key: ABCDEF\n")
+	log.WriteString("+ radosgw-admin user create --access-key AKIAEXAMPLESYNTHETIC --secret-key syntheticSecret0123456789abcdefghijklmnopqrstuvwxyz\n")
 	log.WriteString("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n")
 	log.WriteString("bell\a and escape \x1b[31m end\n")
 	docker := &startupDockerFake{
@@ -283,7 +284,7 @@ func TestStartupContextRedactsAndBoundsTheLogTail(t *testing.T) {
 	err := startupContext(t.Context(), time.Second, docker.fixed(), "", errors.New("run ceph rgw.default: failed"),
 		[]startupTarget{{"rgw.default", &startupContainer{id: "rgw"}}})
 	got := startupFailureOf(t, err).Targets[0]
-	for _, secret := range []string{key, key[:20], "0123456789opaque", "ABCDEF", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "\a", "\x1b"} {
+	for _, secret := range []string{key, key[:20], "0123456789opaque", "ABCDEF", "AKIAEXAMPLESYNTHETIC", "syntheticSecret", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "\a", "\x1b"} {
 		if strings.Contains(got.Logs, secret) || strings.Contains(err.Error(), secret) {
 			t.Fatalf("%q is not redacted:\n%s", secret, got.Logs)
 		}
@@ -343,5 +344,35 @@ func TestQuietKeepsTheStartupContext(t *testing.T) {
 	var kept *NativeFailure
 	if failure.Targets[0].Target != "mds.fs-a" || !errors.Is(err, ErrNativeFailure) || !errors.As(err, &kept) || kept.Reason != "" {
 		t.Fatalf("quiet error = %#v", err)
+	}
+}
+
+func TestNativeRedactionMasksSeparateCredentialArguments(t *testing.T) {
+	const secret = "syntheticSecret0123456789"
+	for _, line := range []string{
+		"--secret-key " + secret,
+		"+ radosgw-admin user create --uid u --access-key " + secret + " --secret-key " + secret,
+		"radosgw-admin realm pull --url http://gw:8080 --access-key " + secret + " --secret " + secret,
+		"radosgw-admin user modify --access_key " + secret + " --secret_key '" + secret + " x'",
+		`radosgw-admin key create --secret-key "` + secret + ` x" --uid u`,
+		"ceph --name client.admin --key " + secret + " status",
+		"tool -password\t" + secret,
+		"tool --token " + secret + " --TOKEN " + secret,
+		`tool --secret-key "` + secret,
+	} {
+		got := redactNativeLine(line)
+		if strings.Contains(got, "synthetic") || !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("redactNativeLine(%q) = %q", line, got)
+		}
+	}
+	for _, line := range []string{
+		"ceph --keyring /etc/ceph/ceph.client.admin.keyring status",
+		"rbd create --key-type aes pool/image",
+		"radosgw-admin user info --uid secret",
+		"monkey token-bucket accesskey",
+	} {
+		if got := redactNativeLine(line); got != line {
+			t.Errorf("redactNativeLine(%q) = %q, want it unchanged", line, got)
+		}
 	}
 }

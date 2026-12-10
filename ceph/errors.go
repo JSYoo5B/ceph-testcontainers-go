@@ -314,6 +314,11 @@ var (
 		regexp.MustCompile(`\bA[Qg][A-Za-z0-9+/]{14,}={0,2}`),
 		regexp.MustCompile(`[A-Za-z0-9+/]{38,}={1,2}`),
 	}
+	// credentialOptionPattern matches the value of a credential command-line
+	// option written as a separate argument, such as a shell trace of
+	// "radosgw-admin ... --secret-key <value>" or "ceph --key <value>",
+	// quoted or not. The "=" form is already covered by the shared redactor.
+	credentialOptionPattern = regexp.MustCompile(`(?i)(\s-{1,2}(?:access[-_]key|secret[-_]key|secret|key|password|passwd|token)\s+)("[^"]*"?|'[^']*'?|\S+)`)
 )
 
 // knownErrno reports whether name is an errno of linuxErrnos.
@@ -412,6 +417,7 @@ func nativeReason(lines []string) string {
 // characters replaced with spaces.
 func redactNativeLine(line string) string {
 	line = evidence.Redactor(nil)(line)
+	line = credentialOptionPattern.ReplaceAllString(" "+line, "${1}[REDACTED]")[1:]
 	line = evidence.KeyringPattern.ReplaceAllString(line, "key = [REDACTED]")
 	for _, pattern := range nativeKeyPatterns {
 		line = pattern.ReplaceAllString(line, "[REDACTED]")
