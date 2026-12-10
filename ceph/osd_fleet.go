@@ -172,8 +172,8 @@ func (f osdFleet) bringUpOSD(ctx context.Context, launch osdLaunch) error {
 	if err := f.startOSD(ctx, launch); err != nil {
 		return err
 	}
-	if err := (osdMap{f.conn}).waitUp(ctx, []int{launch.osd.ID}); err != nil {
-		return err
+	if pending, err := (osdMap{f.conn}).waitUpPending(ctx, []int{launch.osd.ID}); err != nil {
+		return withStartupContext(ctx, "readiness", err, osdStartupTargets([]osdLaunch{launch}, pending)...)
 	}
 	if err := (osdMap{f.conn}).assignDeviceClass(ctx, launch.osd); err != nil {
 		return err
@@ -321,7 +321,7 @@ func (f osdFleet) startOSD(ctx context.Context, launch osdLaunch) error {
 		launch.osd.Container = ctr
 	}
 	if err != nil {
-		return fmt.Errorf("run ceph osd.%d: %w", launch.osd.ID, err)
+		return withStartupContext(ctx, "", fmt.Errorf("run ceph osd.%d: %w", launch.osd.ID, err), startupTarget{fmt.Sprintf("osd.%d", launch.osd.ID), ctr})
 	}
 	return nil
 }
@@ -569,6 +569,14 @@ func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error 
 // retried; a dump that the policy decoder refuses ends the wait at once. Its
 // error names the OSDs that were not up and in.
 func (om osdMap) waitUp(ctx context.Context, ids []int) error {
+	_, err := om.waitUpPending(ctx, ids)
+	return err
+}
+
+// waitUpPending is waitUp that also returns, with an error, the OSDs of ids
+// that the last dump did not show up and in: all of them when no dump was
+// read.
+func (om osdMap) waitUpPending(ctx context.Context, ids []int) ([]int, error) {
 	pending := slices.Clone(ids)
 	pollCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -593,7 +601,7 @@ func (om osdMap) waitUp(ctx context.Context, ids []int) error {
 		return len(pending) == 0, nil
 	})
 	if err == nil {
-		return nil
+		return nil, nil
 	}
 	names := make([]string, len(pending))
 	for i, id := range pending {
@@ -602,7 +610,19 @@ func (om osdMap) waitUp(ctx context.Context, ids []int) error {
 	if malformed != nil && ctx.Err() == nil {
 		err = malformed
 	}
-	return fmt.Errorf("wait for %s up/in: %w", strings.Join(names, ", "), err)
+	return pending, fmt.Errorf("wait for %s up/in: %w", strings.Join(names, ", "), err)
+}
+
+// osdStartupTargets are the startup targets of the OSDs of launches whose
+// IDs are in pending.
+func osdStartupTargets(launches []osdLaunch, pending []int) []startupTarget {
+	var targets []startupTarget
+	for _, launch := range launches {
+		if slices.Contains(pending, launch.osd.ID) {
+			targets = append(targets, startupTarget{fmt.Sprintf("osd.%d", launch.osd.ID), launch.osd.Container})
+		}
+	}
+	return targets
 }
 
 // startOSDs starts the containers of launches, at most initialOSDStarts at

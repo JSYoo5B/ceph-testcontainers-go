@@ -433,7 +433,11 @@ func (c *Container) waitForInitialDaemons(ctx context.Context) error {
 		s, err := readStatus(ctx, c.conn().ceph)
 		return s.MgrMap.Available, err
 	}); err != nil {
-		return fmt.Errorf("wait for ceph manager: %w", err)
+		// Run has not shared the cluster yet, so the lock is free.
+		c.mu.Lock()
+		target := c.managerStartupTarget(daemonName(0))
+		c.mu.Unlock()
+		return withStartupContext(ctx, "readiness", fmt.Errorf("wait for ceph manager: %w", err), target)
 	}
 	return nil
 }
@@ -531,23 +535,34 @@ func (c *Container) Ceph(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // startService registers partial failures too, so callers can always terminate
-// the cluster after a failed RGW/MDS bootstrap.
+// the cluster after a failed RGW/MDS bootstrap. A failure carries the startup
+// context of the service's container, collected after the lock is released.
 func (c *Container) startService(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	ctr, created, err := c.startServiceLocked(ctx, name, image, opts...)
+	if !created {
+		return ctr, err
+	}
+	return ctr, withStartupContext(ctx, "", err, startupTarget{name, ctr})
+}
+
+// startServiceLocked is startService under the topology lock. created
+// reports that it asked Docker for the container.
+func (c *Container) startServiceLocked(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (_ testcontainers.Container, created bool, _ error) {
 	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return nil, errClusterTerminated
+		return nil, false, errClusterTerminated
 	}
 	if strings.TrimSpace(image) == "" {
-		return nil, invalidRequest("image is required for service %s", name)
+		return nil, false, invalidRequest("image is required for service %s", name)
 	}
 	if c.members.roster.hasService(name) {
-		return nil, fmt.Errorf("ceph service %s already started", name)
+		return nil, false, fmt.Errorf("ceph service %s already started", name)
 	}
 	if !c.bootstrap.isComplete() {
-		return nil, errors.New("ceph cluster bootstrap is incomplete")
+		return nil, false, errors.New("ceph cluster bootstrap is incomplete")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
@@ -560,9 +575,9 @@ func (c *Container) startService(ctx context.Context, name, image string, opts .
 		c.members.roster.setService(name, ctr)
 	}
 	if err != nil {
-		return ctr, fmt.Errorf("run ceph %s: %w", name, err)
+		return ctr, true, fmt.Errorf("run ceph %s: %w", name, err)
 	}
-	return ctr, nil
+	return ctr, true, nil
 }
 
 // Terminate removes all owned daemons before removing the isolated network.

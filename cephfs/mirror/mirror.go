@@ -615,7 +615,12 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 		}
 	}
 	if err != nil {
-		return daemon, fmt.Errorf("run CephFS snapshot mirror daemon %q: %w", daemonName, err)
+		var started testcontainers.Container
+		if container != nil {
+			started = container
+		}
+		return daemon, servicehook.StartupContext(ctx, "cephfs-mirror."+daemonName, started,
+			fmt.Errorf("run CephFS snapshot mirror daemon %q: %w", daemonName, err))
 	}
 	return daemon, nil
 }

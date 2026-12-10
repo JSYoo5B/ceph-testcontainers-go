@@ -432,6 +432,11 @@ t.Cleanup(func() {
 })
 ```
 
+A failed start already returns a bounded context of the failed daemons,
+their state and a redacted log tail, without registration; see
+[Startup failure context](errors.md#startup-failure-context). Collect
+diagnostics when you need more than that.
+
 A report is returned together with an error when some observations failed;
 keep it. See [Running native commands](native-commands.md#diagnostics) for the
 options. `diagnostics.CollectCrashMetadata` works the same way for the crash

@@ -228,8 +228,13 @@ func (e *quietError) Unwrap() []error { return []error{e.visible, e.kept} }
 
 // quiet returns visible, keeping the classification of native and its
 // context.Canceled or context.DeadlineExceeded; with a nil visible, only
-// those.
+// those. A startup context of native, which is already redacted and
+// bounded, wraps visible.
 func quiet(visible, native error) error {
+	var startup *StartupFailure
+	if visible != nil && errors.As(native, &startup) && !errors.As(visible, new(*StartupFailure)) {
+		visible = &StartupFailure{Phase: startup.Phase, Targets: startup.Targets, Err: visible}
+	}
 	kept := classificationOf(native)
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(native, cause) && !errors.Is(visible, cause) {
@@ -389,17 +394,7 @@ func nativeReasonLines(output string) []string {
 func nativeReason(lines []string) string {
 	redacted := make([]string, len(lines))
 	for i, line := range lines {
-		line = evidence.Redactor(nil)(line)
-		line = evidence.KeyringPattern.ReplaceAllString(line, "key = [REDACTED]")
-		for _, pattern := range nativeKeyPatterns {
-			line = pattern.ReplaceAllString(line, "[REDACTED]")
-		}
-		redacted[i] = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, strings.ToValidUTF8(line, "?"))
+		redacted[i] = redactNativeLine(line)
 	}
 	reason := strings.Join(redacted, "; ")
 	if len(reason) > MaxNativeFailureReason {
@@ -410,6 +405,25 @@ func nativeReason(lines []string) string {
 		reason = reason[:cut] + "..."
 	}
 	return reason
+}
+
+// redactNativeLine returns one line of native output with keys, the
+// complete values of credential arguments and quoted credential fields (see
+// redactCredentialWords) and the secrets that diagnostics.Redact recognizes
+// replaced, and control characters replaced with spaces.
+func redactNativeLine(line string) string {
+	line = redactCredentialWords(line)
+	line = evidence.Redactor(nil)(line)
+	line = evidence.KeyringPattern.ReplaceAllString(line, "key = [REDACTED]")
+	for _, pattern := range nativeKeyPatterns {
+		line = pattern.ReplaceAllString(line, "[REDACTED]")
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(line, "?"))
 }
 
 // invalid marks err as a refused request.

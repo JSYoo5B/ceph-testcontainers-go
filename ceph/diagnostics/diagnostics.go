@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -410,44 +409,13 @@ func diagnosticNetworkInspection(nw dockernetwork.Inspect, ids map[string]bool) 
 	return result
 }
 
-type diagnosticTail struct {
-	data      []byte
-	limit     int
-	truncated bool
-}
-
-func (tail *diagnosticTail) Write(data []byte) (int, error) {
-	n := len(data)
-	if len(tail.data)+n > tail.limit {
-		tail.truncated = true
-	}
-	if n >= tail.limit {
-		tail.data = append(tail.data[:0], data[n-tail.limit:]...)
-	} else {
-		if excess := len(tail.data) + n - tail.limit; excess > 0 {
-			tail.data = append(tail.data[:0], tail.data[excess:]...)
-		}
-		tail.data = append(tail.data, data...)
-	}
-	return n, nil
-}
-
 func diagnosticLogs(ctx context.Context, docker diagnosticsDocker, id string, config Config) (string, bool, error) {
 	inspection, err := docker.ContainerInspect(ctx, id, dockerclient.ContainerInspectOptions{})
 	if err != nil {
 		return "", false, err
 	}
-	reader, err := docker.ContainerLogs(ctx, id, dockerclient.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(config.LogTail)})
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = reader.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = reader.Close() })
-	defer stop()
-	tail := &diagnosticTail{limit: config.MaxOutputBytes}
 	tty := inspection.Container.Config != nil && inspection.Container.Config.Tty
-	err = evidence.DemuxLogs(reader, tty, tail, tail)
-	return string(tail.data), tail.truncated, errors.Join(err, ctx.Err())
+	return evidence.ReadLogTail(ctx, docker, id, tty, config.LogTail, config.MaxOutputBytes)
 }
 
 var diagnosticCephQueries = []struct {

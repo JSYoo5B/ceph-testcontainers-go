@@ -150,7 +150,9 @@ give `go test` a generous `-timeout` when several clusters run in one package.
   lists them.
 - **Errors** carry categories (`ErrInvalidRequest`, `ErrUnsupported`,
   `ErrImageCapability`, `ErrEnvironmentUnavailable`, `ErrNativeFailure`) and
-  `OperationError` / `NativeFailure` details; see [Errors](../docs/guides/errors.md).
+  `OperationError` / `NativeFailure` details. A failed daemon start carries a
+  `StartupFailure` with the daemon's state and a redacted log tail; see
+  [Errors](../docs/guides/errors.md).
 
 ## Reference
 
