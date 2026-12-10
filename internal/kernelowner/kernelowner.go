@@ -100,7 +100,7 @@ func HelperOptions(record string) []testcontainers.ContainerCustomizer {
 // unreachable cluster after timeout, once for each request the release waits
 // for. It matches bound() in owner.py.
 func ReleaseBound(timeout time.Duration) time.Duration {
-	return 3*timeout.Truncate(time.Second) + 30*time.Second
+	return 6*timeout.Truncate(time.Second) + 30*time.Second
 }
 
 // Run runs one command of owner.py in helper. limit bounds the command; the

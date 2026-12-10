@@ -90,7 +90,7 @@ that has not completed after `Timeout` fails, which the consumer sees as an
 I/O error. Keep it longer than any fault the test injects into the OSDs. It
 is what lets an unmap end after the cluster is gone: without it, the kernel
 waits for the cluster forever, in a state that no signal ends, to release the
-image's exclusive lock. Each unmap is bounded by three times `Timeout` plus
+image's exclusive lock. Each unmap is bounded by six times `Timeout` plus
 30 seconds.
 
 ## Limits

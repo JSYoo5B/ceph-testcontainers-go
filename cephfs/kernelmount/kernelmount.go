@@ -66,7 +66,7 @@ type Config struct {
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
 	// unmount after the cluster is gone ends. Keep it longer than any fault
-	// the test injects into the OSDs. The unmount is bounded by three times
+	// the test injects into the OSDs. The unmount is bounded by six times
 	// Timeout plus 30 seconds. Zero is two minutes.
 	Timeout time.Duration
 }

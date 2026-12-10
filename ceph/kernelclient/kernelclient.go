@@ -246,7 +246,7 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 // Recover releases the resources of owners that are gone: it unmounts each
 // orphaned CephFS mount, then unmaps each orphaned kernel RBD mapping, after
 // checking that its native identity is still the recorded one, and confirms
-// its absence. Each release is bounded by three times the Timeout of the
+// its absence. Each release is bounded by six times the Timeout of the
 // fixture that made the resource plus 30 seconds: the kernel client gives up
 // on a cluster that is gone after that Timeout. Bound the whole call with
 // ctx. It retires the records of released and stale resources. It
