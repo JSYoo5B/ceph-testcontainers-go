@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 352,
+  "count": 359,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -1081,6 +1081,18 @@
       "current": "ceph.MaxNativeFailureReason",
       "kind": "const",
       "proposed": "ceph.MaxNativeFailureReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MaxStartupLogBytes",
+      "kind": "const",
+      "proposed": "ceph.MaxStartupLogBytes",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MaxStartupTargets",
+      "kind": "const",
+      "proposed": "ceph.MaxStartupTargets",
       "decision": "baseline"
     },
     {
@@ -2313,6 +2325,40 @@
       "kind": "function",
       "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error)",
       "proposed": "ceph.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupEvidence",
+      "kind": "type",
+      "proposed": "ceph.StartupEvidence",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupFailure",
+      "kind": "type",
+      "proposed": "ceph.StartupFailure",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupFailure.Error",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*StartupFailure",
+      "proposed": "ceph.StartupFailure.Error",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupFailure.Unwrap",
+      "kind": "method",
+      "signature": "func() error",
+      "receiver": "*StartupFailure",
+      "proposed": "ceph.StartupFailure.Unwrap",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupLogLines",
+      "kind": "const",
+      "proposed": "ceph.StartupLogLines",
       "decision": "baseline"
     },
     {

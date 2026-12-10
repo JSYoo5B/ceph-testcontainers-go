@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 350,
+  "count": 361,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -432,6 +432,21 @@
       "QuorumStatus.MonMap.Mons[].PublicAddrs.Addrvec[].Type field string `json:\"type\"`",
       "QuorumStatus.MonMapEpoch field uint64 `json:\"-\"`",
       "QuorumStatus.QuorumNames field []string `json:\"quorum_names\"`"
+    ],
+    "ceph.StartupEvidence": [
+      "StartupEvidence.ContainerID field string",
+      "StartupEvidence.ExitCode field int",
+      "StartupEvidence.Logs field string",
+      "StartupEvidence.LogsTruncated field bool",
+      "StartupEvidence.OOMKilled field bool",
+      "StartupEvidence.Status field string",
+      "StartupEvidence.Target field string",
+      "StartupEvidence.Unavailable field string"
+    ],
+    "ceph.StartupFailure": [
+      "StartupFailure.Err field error",
+      "StartupFailure.Phase field string",
+      "StartupFailure.Targets field []StartupEvidence"
     ],
     "ceph.Status": [
       "Status.FSID field string `json:\"fsid\"`",
