@@ -12,7 +12,7 @@ import (
 )
 
 func ExampleRun() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)))
 	defer func() {
@@ -35,7 +35,7 @@ func ExampleRun() {
 // Options from several service packages start one cluster that serves RBD,
 // CephFS and S3 clients together.
 func ExampleRun_services() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)),
@@ -57,8 +57,11 @@ func ExampleRun_services() {
 
 // Role images are one ImageOptions value, passed to Run once through the grouped
 // option function WithImageOptions. The image argument is empty because the set
-// is the one image configuration. This example is compiled, so the snippet it
-// shows cannot drift from the API; it is not run.
+// is the one image configuration. The subject is the composition of separate,
+// smaller role images, so the references are placeholders for such builds; a
+// test that does not need smaller pulls passes one official image to Run
+// instead. This example is compiled, so the snippet it shows cannot drift from
+// the API; it is not run.
 func ExampleWithImageOptions() {
 	ctx := context.Background()
 	images := ceph.ImageSet{Essential: "registry.example.com/ceph-core:20.2.4", Client: "registry.example.com/ceph-client:20.2.4"}
@@ -76,7 +79,7 @@ func ExampleWithImageOptions() {
 // OSD storage is one OSDStorage value, passed to Run once through the grouped
 // option function WithOSDStorage. Compiled, not run.
 func ExampleWithOSDStorage() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
 	cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -93,7 +96,7 @@ func ExampleWithOSDStorage() {
 // Network and Messenger settings are one NetworkConfig value, passed to Run once
 // through the grouped option function WithNetworkConfig. Compiled, not run.
 func ExampleWithNetworkConfig() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
 	cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -108,7 +111,7 @@ func ExampleWithNetworkConfig() {
 }
 
 func ExampleWithClusterConfig() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	topology := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(topology))
@@ -123,7 +126,7 @@ func ExampleWithClusterConfig() {
 }
 
 func ExampleObserver() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app"})),

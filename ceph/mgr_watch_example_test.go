@@ -12,7 +12,7 @@ import (
 // that names another available active GID advances the test, for example to
 // a check that the SUT reconnects. This example is compiled, not run.
 func ExampleObserver_WatchManagers() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
 	if cluster != nil {

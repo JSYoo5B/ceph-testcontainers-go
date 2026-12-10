@@ -9,7 +9,7 @@ import (
 )
 
 func ExampleTimingProfile() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	source, err := ceph.Run(ctx, image)
 	if source != nil {
