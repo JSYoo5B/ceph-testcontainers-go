@@ -72,6 +72,12 @@
    "native_seconds": 650.129,
    "timed_attempts": 2
   },
+  "recovery-container_pause-b288784c@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 580.281,
+   "timed_attempts": 3
+  },
   "recovery-container_pause-b288784c@host": {
    "attempts": 3,
    "baseline": 0,
@@ -121,10 +127,10 @@
    "timed_attempts": 3
   },
   "short-daemon_operations-51a1bb92@host": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 0,
-   "native_seconds": 1588.966,
-   "timed_attempts": 3
+   "native_seconds": 2770.563,
+   "timed_attempts": 6
   },
   "short-default-0b24074f@host": {
    "attempts": 2,
@@ -187,10 +193,10 @@
    "timed_attempts": 7
   },
   "topology-correlated_outage-cb5fb3ab@default": {
-   "attempts": 2,
+   "attempts": 5,
    "baseline": 0,
-   "native_seconds": 247.834,
-   "timed_attempts": 2
+   "native_seconds": 649.205,
+   "timed_attempts": 5
   },
   "topology-ec_reconstruction-1cfcd861@default": {
    "attempts": 3,
@@ -264,11 +270,23 @@
    "native_seconds": 879.199,
    "timed_attempts": 3
   },
+  "topology-rados_compound_tuple-ed7bae3d@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 65.167,
+   "timed_attempts": 3
+  },
   "topology-rbd_encrypted_clone_flatten-7f97b6d8@default": {
    "attempts": 2,
    "baseline": 0,
    "native_seconds": 144.514,
    "timed_attempts": 2
+  },
+  "topology-rbd_zone_locality-f1b93223@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 183.687,
+   "timed_attempts": 3
   },
   "topology-rgw_zone_ingress-eaae4f15@default": {
    "attempts": 2,
