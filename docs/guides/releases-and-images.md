@@ -71,12 +71,13 @@ continuous integration runs its test suites on 20.2.4, 21.2.0 and 19.2.5 (see
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
 
-- Squid 19.2.6: RGW multisite cannot start, because the master gateway
-  refuses a secondary zone's `realm pull`; see
+- Squid 19.2.6: RGW multisite starts only in a test binary built with the
+  `ceph_bug_79803` tag, because the master gateway refuses a secondary zone's
+  `realm pull` otherwise; see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926),
-  which holds the guidance. When a Periodic sample draws 19.2.6, it runs
-  `TestMultiClusterRGWMultisite` there as a control next to its sampled
-  tests. The CephFS entries of the known issues that name 19.2.6
+  which holds the guidance. When a Periodic sample draws 19.2.6, it builds
+  that cell with the tag and runs `TestMultiClusterRGWMultisite` there next
+  to its sampled tests. The CephFS entries of the known issues that name 19.2.6
   were run on it and behaved as on 19.2.5. Nothing else of the fixture has
   been run on 19.2.6, so its other behaviour is untested.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see

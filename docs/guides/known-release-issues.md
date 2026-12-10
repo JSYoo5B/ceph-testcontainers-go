@@ -742,20 +742,33 @@ answers it with the key's description.
 On a secondary zone, `radosgw-admin realm pull` is rejected by the master
 gateway with HTTP 403, and `radosgw-admin` exits 13 (`EACCES`). The RGW debug
 log gives the reason
-`'x-amz-content-sha256' supplied, but not in CanonicalHeaders`: the release's
-`radosgw-admin` sends that header without signing it, and its RGW rejects
-such requests. No setting disables the check, so `multisite.Run` cannot start
-a secondary zone. The fixture cannot adapt: the request is signed by the
-release's own `radosgw-admin`, and using another release's client would change
-the release under test.
+`'x-amz-content-sha256' supplied, but not in CanonicalHeaders`. The
+release's RGW refuses an AWS signature version 4 request that carries an
+`x-amz-` header outside its signed headers, and the same release's
+`radosgw-admin` sends `x-amz-content-sha256` that way on every request
+without a payload. The period commit that a secondary forwards to the
+metadata master is refused the same way. The defect is Ceph Tracker 79803.
+
+The release's `rgw_sigv4_insecure` option turns the check off in a gateway,
+and its release notes tell multisite deployments to set it while they
+upgrade. The fixture does not set it: the option would also turn the check
+off for the requests of the SUT. Its compatibility path signs the requests
+of its own `radosgw-admin` commands differently instead.
 
 - Affected: Squid 19.2.6.
 - Not affected: Squid 19.2.5, the Squid release CI runs, whose RGW accepts the
-  unsigned header, and Squid 19.2.7, whose `radosgw-admin` signs it.
-- Guidance: use 19.2.5 for multisite tests on Squid.
-- Evidence: `TestMultiClusterRGWMultisite` (`internal/integration/rgw`), which
-  a Periodic sample runs on 19.2.5, 19.2.6 and 19.2.7 with the 19.2.6
-  failure kept as a control (see
+  unsigned header; Squid 19.2.7, whose `radosgw-admin` signs it; Tentacle
+  20.2.4, which starts a secondary zone although its RGW has the same check.
+- Guidance: for an image of the affected release, build the test binary with
+  the [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) tag, for
+  example `go test -tags=all,ceph_bug_79803`. `multisite.Run` then starts a
+  secondary zone there, and the gateways verify every request, the SUT's
+  included, as the release does. Without the tag `multisite.Run` fails on
+  19.2.6 with the error above. Leave the tag out for every other release.
+- Evidence: `TestMultiClusterRGWMultisite` and `TestHostNetworkRGWMultisite`
+  (`internal/integration/rgw`), in builds with and without the tag; a
+  Periodic sample runs the first on 19.2.5, 19.2.6 and 19.2.7, and builds
+  the 19.2.6 cell with the tag (see
   [Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing));
   no case manual.
 

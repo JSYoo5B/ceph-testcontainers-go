@@ -389,8 +389,10 @@ selection fails before any runtime job. Each runtime job passes it to
 `compile`, `run` or `optional` with `--profile-tags` set to its matrix
 entry's tags, and fails before building when the recomputed profile differs.
 The selection reaches commands only as an argument; `tag_scenarios.py` reads
-none from the environment. No caller sets the input, so every workflow runs
-the empty selection.
+none from the environment. No caller sets the input, so every workflow that
+calls `tagged-runtime.yml` runs the empty selection. Periodic selects per
+cell instead (see
+[Selection, evidence and failure routing](#selection-evidence-and-failure-routing)).
 
 ### Advisory declaration selection
 
@@ -1143,7 +1145,8 @@ Frozen plans and packed receipts live under `periodic/` on the existing
 (`<run>-<attempt>-<release>-<source>.json`), with a separate bundle receipt
 retaining unstarted cells. They retain the source and build identities, the
 image source and references with what the engine reported for them, the
-selected tests and the preparation/native/cleanup outcomes. They are not
+bug compatibility selection, the selected tests and the
+preparation/native/cleanup outcomes. They are not
 ingested as full-profile passes by the ordinary same-configuration
 classifier. Every execution uses its selected source; an old SHA is not held
 while waiting for coverage. A sample is never proof that current main passed
@@ -1168,15 +1171,20 @@ one removal path. It asserts the refusal with a schedule present and preserves
 native exit codes and unchanged-state controls in the durable receipt:
 characterizing an old success on invalid input is not claiming that behavior is
 correct. A cell on 19.2.5/19.2.6/19.2.7 also runs the RGW multisite bootstrap
-contract (`TestMultiClusterRGWMultisite`). On 19.2.6 the test fails on a
-documented release limitation
-([known release issues](../guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)),
-and the failure is kept as a control rather than classified away: the receipt
-records an ordinary `native-test-failure` and the Periodic run fails. A 19.2.6
-failure that shows the documented symptom (`radosgw-admin` exit 13 on the
-secondary and a 403 for `GET /admin/realm` in the master gateway log) needs no
-new issue; a pass there, a different failure, or a failure on 19.2.5 or 19.2.7
-is a meaningful difference.
+contract (`TestMultiClusterRGWMultisite`).
+
+A patch whose official images carry a registered Ceph bug compiles every
+binary of its cells with that bug's tag (`BUG_COMPATIBILITY` in
+`periodic_selection.py`); the cells of every other patch keep the ordinary
+build. Squid 19.2.6 selects
+[`ceph_bug_79803`](../guides/bug-compatibility.md#ceph_bug_79803), under
+which a secondary zone starts there
+([known release issues](../guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
+The plan, the cell receipt and its bundle row record the selection beside the
+images, and the plan and outcome job summaries show it. A multisite failure on
+19.2.6 is a meaningful difference like any other, including `radosgw-admin`
+exit 13 on the secondary with a 403 for `GET /admin/realm` in the master
+gateway log, which means the compatibility path no longer works there.
 
 Investigate meaningful differences with scoped issues. Preserve the first
 failure, then compare the same test at the recorded source with an adjacent
