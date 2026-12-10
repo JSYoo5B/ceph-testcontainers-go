@@ -224,6 +224,22 @@ runs in rgw without requiring a generic client. Cache daemon/plugin/socket
 stay with their consuming librbd client. OSD plugins stay with essential, and
 MGR modules with the MGR image. Caller-owned external clients remain caller-owned.
 
+### The OSD implementation
+
+Every OSD runs the classic implementation through the image's `ceph-osd`
+command: the initial OSDs, `AddOSD` and every restart. The official Umbrella
+21.2.0 image also ships the Crimson implementation, `ceph-osd-crimson`, but
+its `ceph-osd` alternatives link points to `ceph-osd-classic`, so the module
+runs the classic OSD there as well. The published essential role images keep
+only the classic implementation.
+
+The module offers no Crimson selection. Its bootstrap sets none of the MON
+settings a Crimson OSD needs (the `allow_crimson` OSDMap flag, the `crimson`
+pool flag and `crimson_cpu_num`), and its OSD script uses classic
+command-line queries. An image whose `ceph-osd` runs Crimson is therefore not
+a usable essential or OSD image: the Crimson OSD refuses to start without
+`crimson_cpu_num` and never joins the cluster.
+
 ### The MGR image
 
 `ImageSet.MGR` is the image of every manager the cluster starts: the initial
