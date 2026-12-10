@@ -325,7 +325,14 @@ func startupLogText(raw string, clipped, failed bool) (string, bool) {
 		}
 		raw = rest
 	}
-	raw = evidence.RedactLog(raw, nil, clipped, failed, evidence.Redactor(nil))
+	// Mask credential values whole before the shared redactor, whose
+	// markers would otherwise cut a quoted value in the middle.
+	var masked []string
+	for line := range strings.SplitAfterSeq(raw, "\n") {
+		text := strings.TrimRight(line, "\r\n")
+		masked = append(masked, redactCredentialWords(text)+line[len(text):])
+	}
+	raw = evidence.RedactLog(strings.Join(masked, ""), nil, clipped, failed, evidence.Redactor(nil))
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimRight(raw, "\r\n"), "\n") {
 		lines = append(lines, redactNativeLine(strings.TrimRight(line, "\r")))

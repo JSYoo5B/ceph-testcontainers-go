@@ -275,6 +275,7 @@ func TestStartupContextRedactsAndBoundsTheLogTail(t *testing.T) {
 	log.WriteString("\tkey = " + key + "\n")
 	log.WriteString("secret_key=0123456789opaque access_key: ABCDEF\n")
 	log.WriteString("+ radosgw-admin user create --access-key AKIAEXAMPLESYNTHETIC --secret-key syntheticSecret0123456789abcdefghijklmnopqrstuvwxyz\n")
+	log.WriteString("+ true --password 'syntheticPrefix'\\''unmaskedTail' --secret-key=\"syntheticValue\\\" unmaskedTail\"\n")
 	log.WriteString("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n")
 	log.WriteString("bell\a and escape \x1b[31m end\n")
 	docker := &startupDockerFake{
@@ -284,7 +285,7 @@ func TestStartupContextRedactsAndBoundsTheLogTail(t *testing.T) {
 	err := startupContext(t.Context(), time.Second, docker.fixed(), "", errors.New("run ceph rgw.default: failed"),
 		[]startupTarget{{"rgw.default", &startupContainer{id: "rgw"}}})
 	got := startupFailureOf(t, err).Targets[0]
-	for _, secret := range []string{key, key[:20], "0123456789opaque", "ABCDEF", "AKIAEXAMPLESYNTHETIC", "syntheticSecret", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "\a", "\x1b"} {
+	for _, secret := range []string{key, key[:20], "0123456789opaque", "ABCDEF", "AKIAEXAMPLESYNTHETIC", "syntheticSecret", "syntheticPrefix", "syntheticValue", "unmaskedTail", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "\a", "\x1b"} {
 		if strings.Contains(got.Logs, secret) || strings.Contains(err.Error(), secret) {
 			t.Fatalf("%q is not redacted:\n%s", secret, got.Logs)
 		}
@@ -292,6 +293,9 @@ func TestStartupContextRedactsAndBoundsTheLogTail(t *testing.T) {
 	if len(got.Logs) > MaxStartupLogBytes || !got.LogsTruncated || strings.HasPrefix(got.Logs, "partial") ||
 		!strings.Contains(got.Logs, "key = [REDACTED]") || !strings.HasSuffix(got.Logs, "bell  and escape  [31m end") {
 		t.Fatalf("logs (%d bytes, truncated %v):\n%s", len(got.Logs), got.LogsTruncated, got.Logs)
+	}
+	if !strings.Contains(got.Logs, "--secret-key [REDACTED]\n+ true --password [REDACTED] --secret-key=[REDACTED]\n") {
+		t.Fatalf("credential lines are not masked whole on their own lines:\n%s", got.Logs)
 	}
 	if !strings.HasPrefix(got.Logs, "line ") {
 		t.Fatalf("the bounded tail does not start with a whole line:\n%s", got.Logs)
@@ -347,22 +351,44 @@ func TestQuietKeepsTheStartupContext(t *testing.T) {
 	}
 }
 
-func TestNativeRedactionMasksSeparateCredentialArguments(t *testing.T) {
+func TestNativeRedactionMasksCompleteCredentialValues(t *testing.T) {
 	const secret = "syntheticSecret0123456789"
 	for _, line := range []string{
 		"--secret-key " + secret,
 		"+ radosgw-admin user create --uid u --access-key " + secret + " --secret-key " + secret,
 		"radosgw-admin realm pull --url http://gw:8080 --access-key " + secret + " --secret " + secret,
-		"radosgw-admin user modify --access_key " + secret + " --secret_key '" + secret + " x'",
-		`radosgw-admin key create --secret-key "` + secret + ` x" --uid u`,
+		"radosgw-admin user modify --access_key " + secret + " --secret_key '" + secret + " unmaskedTail'",
+		`radosgw-admin key create --secret-key "` + secret + ` unmaskedTail" --uid u`,
 		"ceph --name client.admin --key " + secret + " status",
 		"tool -password\t" + secret,
 		"tool --token " + secret + " --TOKEN " + secret,
-		`tool --secret-key "` + secret,
+		// An unterminated quote masks to the end of the line.
+		`tool --secret-key "` + secret + " unmaskedTail",
+		// The xtrace form of a value that contains an apostrophe.
+		`+ true --password '` + secret + `'\''unmaskedTail'`,
+		`+ tool --secret-key "` + secret + `\" unmaskedTail"`,
+		`+ tool --secret-key=` + secret + `\ unmaskedTail`,
+		"+ tool --secret-key='" + secret + " unmaskedTail'",
+		`+ tool --key="` + secret + ` unmaskedTail"'more unmaskedTail'`,
+		"+ SECRET_KEY='" + secret + " unmaskedTail' radosgw-admin user list",
+		`{"user": "u", "password": "` + secret + ` unmaskedTail", "token": "` + secret + `"}`,
+		"secret_key: '" + secret + " unmaskedTail'",
 	} {
 		got := redactNativeLine(line)
-		if strings.Contains(got, "synthetic") || !strings.Contains(got, "[REDACTED]") {
+		if strings.Contains(got, "synthetic") || strings.Contains(got, "unmaskedTail") || !strings.Contains(got, "[REDACTED]") {
 			t.Errorf("redactNativeLine(%q) = %q", line, got)
+		}
+	}
+	for line, want := range map[string]string{
+		`radosgw-admin key create --secret-key "a b" --uid u`: `radosgw-admin key create --secret-key [REDACTED] --uid u`,
+		`+ true --password 'a'\''b' --uid u`:                  `+ true --password [REDACTED] --uid u`,
+		"+ tool --secret-key='a b' --uid u":                   "+ tool --secret-key=[REDACTED] --uid u",
+		"+ SECRET_KEY='a b' radosgw-admin user list":          "+ SECRET_KEY=[REDACTED] radosgw-admin user list",
+		`{"user": "u", "password": "a b", "pool": "p"}`:       `{"user": "u", "password": [REDACTED] "pool": "p"}`,
+		"--access-key A --secret-key B --uid u":               "--access-key [REDACTED] --secret-key [REDACTED] --uid u",
+	} {
+		if got := redactNativeLine(line); got != want {
+			t.Errorf("redactNativeLine(%q) = %q, want %q", line, got, want)
 		}
 	}
 	for _, line := range []string{
@@ -370,6 +396,7 @@ func TestNativeRedactionMasksSeparateCredentialArguments(t *testing.T) {
 		"rbd create --key-type aes pool/image",
 		"radosgw-admin user info --uid secret",
 		"monkey token-bucket accesskey",
+		`{"user": "u", "pool": "p"}`,
 	} {
 		if got := redactNativeLine(line); got != line {
 			t.Errorf("redactNativeLine(%q) = %q, want it unchanged", line, got)
