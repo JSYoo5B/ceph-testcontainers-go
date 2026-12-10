@@ -1647,16 +1647,30 @@ bytes through the device and through librbd. It skips when the engine kernel
 has no loaded NBD driver or no `/dev/nbd` nodes, and never loads a module. It
 has been run on Docker Desktop, whose kernel has NBD built in.
 
-`desktop_kernel_clients` (`TestDesktopRBDKernelClient`,
-`TestDesktopCephFSKernelMount`, `TestPreflightKernelClientsMatchRegistration`)
-uses the engine kernel's RBD and CephFS clients from a privileged client
-container: it maps a fixture image and mounts a fixture filesystem, checks
-their identity, writes and reads back a payload, and unmaps and unmounts
-while a second mapping and mount stay. Each of those two tests skips when the
-engine kernel has no RBD bus or no ceph filesystem type registered, and
-neither loads a module. The preflight test runs on any engine: it checks that
-the kernel client preflight agrees with that registration and leaves the
-engine's modules and mappings unchanged. On Docker Desktop, load
+`desktop_kernel_clients` (`TestPreflightKernelClientsMatchRegistration`) runs
+on any engine: it checks that the kernel client preflight agrees with the
+engine kernel's registration of the RBD bus and the ceph filesystem type and
+leaves the engine's modules and mappings unchanged.
+
+`krbd_fixture` (`TestKRBDFixture`, `TestHostNetworkKRBDFixture`,
+`TestKRBDRefusals`) and `cephfs_kernel_mount` (`TestCephFSKernelMount`,
+`TestHostNetworkCephFSKernelMount`, `TestCephFSKernelMountRefusals`,
+`TestCephFSKernelMountKeyType`) exercise `rbd/krbd` and `cephfs/kernelmount`:
+two independent mappings or mounts, their native identity, a payload that an
+ordinary consumer writes and flushes and that librbd or RADOS reads back, a
+read-only snapshot mapping or mount that refuses writes, a release refused
+while a consumer holds the device or mount, a bystander that keeps its
+identity, session and I/O after the subject's release, and refusals that
+leave nothing behind. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
+SIGKILLs separate go test processes that own mappings and mounts after
+creation, after SUT hand-off and while the kernel is still creating them,
+lets Ryuk remove their helpers, consumers and clusters, and requires
+`kernelclient.Recover` in a later process to release exactly what they left
+after a refused conflicting allocation and a retained busy device, while this
+process's own live mapping and mount stay; it confirms each release from the
+engine kernel and does fresh I/O afterwards. Every test of the three batches
+skips when the engine kernel has no RBD bus or no ceph filesystem type
+registered, and none loads a module. On Docker Desktop, load
 operator-supplied modules first with the
 [module setup](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients).
 

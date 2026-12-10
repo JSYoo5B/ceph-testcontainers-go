@@ -353,11 +353,12 @@ engine VM, and that is the part this step prepares.
 | Block faults on an OSD device | `dmsetup` and `losetup` in the block fault helper image (`blockio.HelperImage`) | loop devices and device-mapper with its `linear`, `error` and `delay` targets | `loop`, `dm`, `dm-delay` |
 | OSD on a LUKS2 store | `cryptsetup` in the client role image | loop devices and the device-mapper `crypt` target | `loop`, `dm`, `dm-crypt` |
 
-No fixture maps an image through krbd or mounts CephFS with the kernel by
-itself. The `desktop_kernel_clients` optional batch and the kernel subtest of
-the `cephfs_fscrypt` experiment use the kernel clients from client containers
-they start; the features exist so that an engine that ships those modules can
-be prepared for them and for your own tests.
+Only the opt-in [`rbd/krbd`](../../rbd/krbd/README.md) and
+[`cephfs/kernelmount`](../../cephfs/kernelmount/README.md) fixtures map an
+image or mount CephFS through the kernel; their optional batches and the
+kernel subtest of the `cephfs_fscrypt` experiment use the kernel clients. The
+features exist so that an engine that ships those modules can be prepared for
+them and for your own tests.
 
 The profiles that carry these features, all with the resources of
 `single-cluster`:
@@ -369,7 +370,7 @@ The profiles that carry these features, all with the resources of
 | `encrypted-osd` | `loop`, `dm`, `dm-crypt` | the `osd_encrypted_store` batch |
 | `cephfs-fuse` | `fuse` | the `cephfs_fuse` batch |
 | `rbd-nbd` | `nbd` | `TestDesktopRBDOverNBD` |
-| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | the `desktop_kernel_clients` batch and the kernel subtest of the `cephfs_fscrypt` experiment |
+| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches and the kernel subtest of the `cephfs_fscrypt` experiment |
 | `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | an ordinary CI batch |
 
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or

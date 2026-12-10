@@ -85,6 +85,7 @@ if err != nil {
   race them with raw `ceph fs` edits on the same resources.
 - Clients: no kernel or FUSE mount. Clients are userspace libraries in Linux
   containers, or the test process with host networking on a Linux Docker host.
+  A kernel mount is the opt-in [`cephfs/kernelmount`](kernelmount/README.md).
   The fixture's own libcephfs probes appear briefly in `session.List`.
 - Encrypted (fscrypt) directories: the SUT sets the policy and holds the key;
   the fixture adds no encryption API. The kernel client decodes only AES CephX
