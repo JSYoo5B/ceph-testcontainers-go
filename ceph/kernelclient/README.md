@@ -73,7 +73,7 @@ inventory, err = kernelclient.Recover(ctx, clientImage)
 ```
 
 `clientImage` is any image with `python3`, such as a cluster's client image
-(`ceph.FactsOf(cluster).Images.Client`). `Recover` unmounts every orphaned
+(`Images.Client` of `ceph.FactsOf(cluster)`). `Recover` unmounts every orphaned
 mount first and then unmaps every orphaned mapping, each bounded by three
 times the `Timeout` of the fixture that made it plus 30 seconds; bound the
 whole call with its context. It never lazily detaches a mount, never forces an unmap, never kills

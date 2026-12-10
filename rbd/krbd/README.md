@@ -24,7 +24,11 @@ The [rbd package](../README.md) itself never maps through the kernel. See
    cluster still runs.
 
 ```golang
-mapping, err := krbd.Run(ctx, ceph.FactsOf(cluster).Images.Client, krbd.WithConfig(krbd.Config{
+facts, err := ceph.FactsOf(cluster)
+if err != nil {
+	t.Fatal(err)
+}
+mapping, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	Cluster: cluster, Client: identity, Pool: "krbd", Image: "volume",
 }))
 if mapping != nil {

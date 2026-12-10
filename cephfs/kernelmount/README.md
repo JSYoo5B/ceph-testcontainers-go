@@ -28,7 +28,11 @@ never mounts through the kernel. See
    cluster still runs.
 
 ```golang
-mounted, err := kernelmount.Run(ctx, ceph.FactsOf(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{
+facts, err := ceph.FactsOf(cluster)
+if err != nil {
+	t.Fatal(err)
+}
+mounted, err := kernelmount.Run(ctx, facts.Images.Client, kernelmount.WithConfig(kernelmount.Config{
 	Filesystem: fs, Client: grant.Client, Root: volume.Path,
 }))
 if mounted != nil {
