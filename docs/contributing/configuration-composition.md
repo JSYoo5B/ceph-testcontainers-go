@@ -130,7 +130,7 @@ variadic is the only place for configuration.
 ### Topology and placement group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
 c, err := ceph.Run(ctx, image, ceph.WithClusterConfig(cluster))
 ```
@@ -165,7 +165,7 @@ a blank image is refused.
 ### OSD storage group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
 cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ```
@@ -196,7 +196,7 @@ cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ### Network and messenger group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network))
 ```
@@ -228,7 +228,7 @@ before any resource is created.
 ### Zone group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
@@ -248,7 +248,7 @@ an OSD zone needs zones. A container's zone is not a `Run` setting:
 ### Clock group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
@@ -272,7 +272,7 @@ operation, not of `Run`.
 ### MON storage group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 storage := ceph.MonitorStorage{}.WithVolume()
 cluster, err := ceph.Run(ctx, image, ceph.WithMonitorStorage(storage))
 ```

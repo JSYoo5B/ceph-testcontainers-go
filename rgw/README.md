@@ -69,7 +69,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 The smallest S3 fixture keeps one daemon of each kind and single-copy pools:
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := rgw.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(1).WithManagerCount(1).WithOSDCount(1).WithPoolDefaults(1, 1)),
 )
@@ -229,7 +229,7 @@ has: `override.SetConfig` for the RGW options and
 `testcontainers.WithFiles` on `rgw.Start` for the token and CA files.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
