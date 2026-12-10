@@ -558,14 +558,24 @@ def engine_mounts(engine):
         raise Unreadable("cannot read the mount table of the engine daemon (process %s): %s" % (engine, e.strerror or e)) from e
 
 
+def same_mount(entry, native):
+    """Whether a mountinfo entry is the confirmed mount: mount IDs and
+    anonymous devices are reused, so the source and options must match too."""
+    return all(entry.get(k) == native.get(k) for k in ("mount_id", "dev", "root", "fstype", "source", "options"))
+
+
 def cephfs_state(record, engine):
-    """present, absent or replaced; the engine mount; and the holders."""
+    """present, covered, held, replaced or absent; the engine mount; and the
+    holders. covered is the confirmed mount under another one at its point."""
     native = record.get("native") or {}
     entries = engine_mounts(engine)
     here = [e for e in entries if e["point"] == native.get("point")]
     held = holders(native.get("dev", ""), ns(engine, "mnt")) if native.get("dev") else []
-    if here and here[-1]["mount_id"] == native.get("mount_id") and here[-1]["dev"] == native.get("dev"):
+    mine = [e for e in here if same_mount(e, native)]
+    if mine and here[-1] is mine[-1]:
         return "present", here[-1], held
+    if mine:
+        return "covered", mine[-1], held
     if held:
         return "held", None, held
     return ("replaced" if here else "absent"), None, []
@@ -651,6 +661,8 @@ def cephfs_release(record, engine, lockfd):
 def cephfs_release_readable(record, engine, lockfd):
     state, _, held = cephfs_state(record, engine)
     point = record["native"]["point"]
+    if state == "covered":
+        return {"outcome": "ambiguous", "detail": "another mount covers the mount at its point; unmounting the point would remove that one", "holders": held}
     if state == "held":
         return {"outcome": "retained", "detail": "the engine mount is gone but other mount namespaces still use its superblock", "holders": held}
     if state != "present":
@@ -665,6 +677,8 @@ def cephfs_release_readable(record, engine, lockfd):
     if after in ("absent", "replaced"):
         remove_point(engine, point)
         return {"outcome": "released", "detail": "unmounted"}
+    if after == "covered":
+        return {"outcome": "ambiguous", "detail": "another mount covered the mount at its point during the unmount", "holders": held}
     if after == "held":
         return {"outcome": "retained", "detail": "a consumer took a reference during the unmount", "holders": held}
     if how == "timeout":
@@ -673,7 +687,9 @@ def cephfs_release_readable(record, engine, lockfd):
 
 
 def cephfs_candidate(record, engine):
-    """The mount an unconfirmed record made, if one is at its own point."""
+    """The mount an unconfirmed record made: the only mount at the record's
+    own point, whose cluster, client, filesystem and root are the intent's.
+    Anything else at the point is ambiguous and stays mounted."""
     spec = record["spec"]
     point = "%s/%s" % (MOUNTS, record["id"])
     entries = [e for e in engine_mounts(engine) if e["point"] == point]
@@ -681,7 +697,8 @@ def cephfs_candidate(record, engine):
         return "absent", None
     e = entries[-1]
     options = e["options"].split(",")
-    if (e["fstype"] == "ceph" and e["source"].endswith(":" + spec["root"]) and "name=" + spec["user"] in options
+    if (len(entries) == 1 and e["fstype"] == "ceph" and e["root"] == "/" and e["source"].endswith(":" + spec["root"])
+            and "fsid=" + spec["fsid"] in options and "name=" + spec["user"] in options
             and ("mds_namespace=" + spec["filesystem"] in options or "fs=" + spec["filesystem"] in options)):
         return "present", e
     return "ambiguous", e
@@ -856,6 +873,8 @@ def verdict(record, boot, claimed, engine, unreadable):
             state, _, held = cephfs_state(record, engine)
             if state == "present" and not held:
                 return dict(base, outcome="orphaned", detail="the owner is gone and the mount is present")
+            if state == "covered":
+                return dict(base, outcome="ambiguous", holders=held, detail="another mount covers the mount at its point")
             if state in ("present", "held"):
                 return dict(base, outcome="retained", holders=held, detail="consumers still hold the mount")
             return dict(base, outcome="released", detail="the mount is absent")

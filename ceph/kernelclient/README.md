@@ -47,7 +47,7 @@ the same verdicts.
 | `orphaned` | The owner is gone and the recorded mapping or mount is present, with the same identity. | Unmounts or unmaps it, confirms its absence, retires the record. |
 | `released` | The owner is gone and the resource is absent, or its device number now maps another image or client instance. | Retires the record. |
 | `retained` | A consumer still holds the mount, or the device is open. | Leaves it and names the holders. |
-| `ambiguous` | The owner died before it confirmed its mapping and a new mapping of the same image exists that no record claims, or another mount sits at the record's mount point. | Leaves it: ownership is not established. |
+| `ambiguous` | The owner died before it confirmed its mapping and a new mapping of the same image exists that no record claims, a mount at the record's mount point is not the intent's (another cluster FSID, client, filesystem or root, or several mounts stacked), or another mount covers the record's confirmed mount. | Leaves it: ownership is not established, and unmounting the point would remove the other mount. |
 | `pending` | A kernel command still holds the engine lock. | Fails with `ErrBusy` within its bound. |
 | `inaccessible` | The record, or the kernel state it is judged by (boot ID, RBD bus, mount tables), cannot be read. | Leaves it. |
 | `stale` | The record belongs to an earlier boot of the engine kernel. | Retires the record. |

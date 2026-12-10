@@ -45,8 +45,10 @@ const (
 	OutcomeRetained Outcome = "retained"
 	// OutcomeAmbiguous is a record whose owner died before it confirmed
 	// what it created while a matching resource exists whose owner cannot be
-	// established. Nothing destructive happens; release the resource
-	// yourself and run Recover again.
+	// established, a record whose mount point holds a mount that is not its
+	// intent's, or a confirmed mount that another mount covers at its point.
+	// Nothing destructive happens; release the resource yourself and run
+	// Recover again.
 	OutcomeAmbiguous Outcome = "ambiguous"
 	// OutcomePending is a command that may still run in the kernel: a
 	// release that did not end after it was killed, or a command that still

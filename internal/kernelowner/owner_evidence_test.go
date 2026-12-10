@@ -161,3 +161,65 @@ func TestUnreadableRBDAttributeKeepsRecord(t *testing.T) {
 	}
 	requireKept(t, e, orphaned)
 }
+
+const otherFsid = "0b75ba8c-fed5-4473-9d33-2f4a4a1b2c3d"
+
+// TestCandidateRequiresClusterIdentity leaves an unconfirmed mount record
+// ambiguous when the mount at its point has the intent's names but another
+// cluster's FSID, and when two mounts are stacked there.
+func TestCandidateRequiresClusterIdentity(t *testing.T) {
+	for name, table := range map[string]string{
+		"other cluster": mountLine("60", "0:60", cephfsMounted, otherFsid),
+		"stacked":       mountLine("60", "0:60", cephfsMounted, fsid) + mountLine("61", "0:61", cephfsMounted, fsid),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			write(t, e.dockerd(t), table)
+			e.cephfsRecord(t, cephfsMounted, "intent")
+			if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" {
+				t.Errorf("inspect: %v", got)
+			}
+			if got := e.run(t, "umount", cephfsMounted, "5"); got["outcome"] != "ambiguous" {
+				t.Errorf("umount: %v", got)
+			}
+			if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" || got["action"] != "none" {
+				t.Errorf("recover: %v", got)
+			}
+			requireKept(t, e, cephfsMounted)
+		})
+	}
+	e := newEngine(t)
+	write(t, e.dockerd(t), mountLine("60", "0:60", cephfsMounted, fsid))
+	e.cephfsRecord(t, cephfsMounted, "intent")
+	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "orphaned" {
+		t.Errorf("the intent's own mount: %v", got)
+	}
+}
+
+// TestDisplacedMount keeps a confirmed mount that another mount covers at
+// its point as ambiguous, since unmounting the point would remove the
+// cover. A mount that took the point after the record's mount went, or a
+// reused mount ID and device with another cluster, is not the record's.
+func TestDisplacedMount(t *testing.T) {
+	e := newEngine(t)
+	engineMounts := e.dockerd(t)
+	e.cephfsRecord(t, cephfsMounted, "confirmed")
+	write(t, engineMounts, mountLine("50", "0:50", cephfsMounted, fsid)+mountLine("60", "0:60", cephfsMounted, otherFsid))
+	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" {
+		t.Errorf("covered: inspect %v", got)
+	}
+	if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" || got["action"] != "none" {
+		t.Errorf("covered: recover %v", got)
+	}
+	requireKept(t, e, cephfsMounted)
+
+	for name, table := range map[string]string{
+		"replaced":  mountLine("60", "0:60", cephfsMounted, otherFsid),
+		"reused id": mountLine("50", "0:50", cephfsMounted, otherFsid),
+	} {
+		write(t, engineMounts, table)
+		if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "released" {
+			t.Errorf("%s: inspect %v", name, got)
+		}
+	}
+}
