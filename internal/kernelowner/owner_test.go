@@ -246,3 +246,37 @@ func TestRefusesInvalidRecordID(t *testing.T) {
 		t.Fatalf("leased with a path as its ID: %s", out)
 	}
 }
+
+// TestRecoverRemovesUnusedPoint retires an unconfirmed CephFS record whose
+// mount never happened and removes the empty point its mount made.
+func TestRecoverRemovesUnusedPoint(t *testing.T) {
+	e := newEngine(t)
+	root := filepath.Join(filepath.Dir(e.root), "engine-root")
+	point := "/run/ctg-kernel-clients/mounts/" + absent
+	if err := os.MkdirAll(filepath.Join(root, point), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.root, "state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(e.root, "state"), filepath.Join(root, "run/ctg-kernel-clients/state")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(e.proc, "100/comm"), "dockerd\n")
+	write(t, filepath.Join(e.proc, "100/mountinfo"), "")
+	if err := os.Symlink(root, filepath.Join(e.proc, "100/root")); err != nil {
+		t.Fatal(err)
+	}
+	record := map[string]any{"version": 1, "id": absent, "kind": "cephfs", "boot": boot, "phase": "intent", "created": "2026-12-10T00:00:00Z",
+		"point": point, "spec": map[string]any{"fsid": fsid, "user": "kmount", "filesystem": "kmount", "root": "/"}}
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", absent+".json"), string(data))
+
+	got := verdicts(t, e.run(t, "recover", "5"))
+	if got[absent]["outcome"] != "released" || got[absent]["action"] != "retired" {
+		t.Fatalf("the unused mount record: %v", got[absent])
+	}
+	if _, err := os.Stat(filepath.Join(root, point)); !os.IsNotExist(err) {
+		t.Errorf("the empty point was kept: %v", err)
+	}
+}

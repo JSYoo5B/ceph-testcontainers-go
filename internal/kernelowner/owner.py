@@ -782,6 +782,12 @@ def cmd_recover(lock_seconds):
         record = items.get(verdict["id"])
         if verdict["outcome"] in ("released", "stale"):
             retire(record)
+            if verdict["outcome"] == "released" and record.get("kind") == "cephfs":
+                # An unconfirmed mount that never happened leaves its empty
+                # point behind.
+                if engine is None:
+                    engine = engine_pid()
+                remove_point(engine, record.get("point") or "%s/%s" % (MOUNTS, record["id"]))
             out.append(dict(verdict, action="retired"))
             continue
         if verdict["outcome"] != "orphaned":
