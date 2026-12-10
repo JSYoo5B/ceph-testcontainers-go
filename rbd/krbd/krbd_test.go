@@ -52,7 +52,7 @@ func TestRunNeedsOneConfig(t *testing.T) {
 }
 
 func TestMapFailure(t *testing.T) {
-	unsupported := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 6, "error": "rbd: sysfs write failed\nRBD image feature set mismatch. You can disable features unsupported by the kernel\nrbd: map failed: (6) No such device or address: unsupported features"}`)}
+	unsupported := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 6, "error": "rbd: sysfs write failed\nrbd: map failed: (6) No such device or address"}`)}
 	if err := mapFailure(unsupported); !errors.Is(err, ceph.ErrUnsupported) {
 		t.Errorf("unsupported features: %v", err)
 	}

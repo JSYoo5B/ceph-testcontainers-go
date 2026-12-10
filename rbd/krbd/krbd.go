@@ -312,14 +312,20 @@ func imageIdentity(ctx context.Context, helper testcontainers.Container, config 
 	return image.ID, nil
 }
 
+// enxio is Linux's ENXIO.
+const enxio = 6
+
 func mapFailure(reply kernelowner.Reply) error {
 	var failed struct {
 		Code  int    `json:"code"`
 		Error string `json:"error"`
 	}
 	_ = reply.Decode(&failed)
+	// The kernel refuses an image with features it does not support with
+	// ENXIO, which rbd device map returns as its exit code; the reason is
+	// only in the kernel log.
 	kind := ceph.ErrNativeFailure
-	if strings.Contains(failed.Error, "unsupported features") {
+	if failed.Code == enxio {
 		kind = ceph.ErrUnsupported
 	}
 	return &ceph.OperationError{Kind: kind, Op: operation, Target: "kernel RBD client",
