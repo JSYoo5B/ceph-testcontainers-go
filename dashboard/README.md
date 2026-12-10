@@ -11,11 +11,12 @@ no Dashboard client and wraps no Dashboard operation. See
 
 ## Order of use
 
-1. **Start a cluster whose managers ship the dashboard module.** The
-   essential role image does not; select a manager image that does, such as
-   the official image of the same release, with `ceph.ImageSet.MGR` (see
-   [Releases and images](../docs/guides/releases-and-images.md)). The other
-   daemons keep their role images.
+1. **Start a cluster whose managers ship the dashboard module.** The official
+   image does, and the example below runs every daemon from it. The smaller
+   essential role image does not: a cluster that runs its other daemons from
+   role images selects a manager image that ships the module, such as the
+   official image of the same release, with `ceph.ImageSet.MGR` (see
+   [Releases and images](../docs/guides/releases-and-images.md#the-mgr-image)).
 2. **Prepare the Dashboard** with `dashboard.Start(ctx, cluster, cfg)`.
    `cfg.TLS` is the certificate chain and RSA key the listener presents; the
    test keeps the CA. The module's certificate check rejects other key types,
@@ -40,9 +41,8 @@ no Dashboard client and wraps no Dashboard operation. See
    cluster.
 
 ```golang
-images := ceph.ImageSet{Essential: essential, Client: client, MGR: "quay.io/ceph/ceph:v20.2.4"}
-cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)),
-	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
+const image = "quay.io/ceph/ceph:v20.2.5"
+cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
 	t.Fatal(err)
