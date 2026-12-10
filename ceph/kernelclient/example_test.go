@@ -14,7 +14,7 @@ import (
 // still held, pending or of unclear ownership stays and is named. This
 // example is compiled, not run.
 func ExampleRecover() {
-	const helperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client"
+	const helperImage = "quay.io/ceph/ceph:v20.2.5"
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	inventory, err := kernelclient.Inspect(ctx, helperImage)

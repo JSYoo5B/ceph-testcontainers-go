@@ -80,7 +80,7 @@ func ExampleObserve_kernelClients() {
 	report, err := preflight.Observe(ctx, preflight.Request{
 		Capabilities: []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS},
 		Level:        preflight.LevelHelper,
-		Images:       preflight.Images{Ceph: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client"},
+		Images:       preflight.Images{Ceph: "quay.io/ceph/ceph:v20.2.5"},
 	})
 	if err != nil {
 		fmt.Println("preflight incomplete:", err)

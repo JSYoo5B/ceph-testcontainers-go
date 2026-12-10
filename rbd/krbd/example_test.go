@@ -18,7 +18,7 @@ import (
 // needs no Ceph tool, configuration or credential. The engine kernel must
 // register the RBD driver. This example is compiled, not run.
 func ExampleRun() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	if cluster != nil {
