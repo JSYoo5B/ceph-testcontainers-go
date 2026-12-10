@@ -8,7 +8,9 @@ import (
 )
 
 func ExampleTimingProfile() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	// The journal polling profile is qualified only for Ceph 20.2.4 and refuses
+	// other releases, so this example names the official 20.2.4 image.
+	const image = "quay.io/ceph/ceph:v20.2.4"
 	ctx := context.Background()
 	source, err := rbd.Run(ctx, image)
 	if source != nil {

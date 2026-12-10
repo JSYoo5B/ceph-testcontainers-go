@@ -66,7 +66,7 @@ The narrower errors of the module belong to a category:
 `capture.ErrFailed` to `ErrNativeFailure`. Both forms match:
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image, ceph.WithHostNetwork())
 testcontainers.CleanupContainer(t, cluster)
 switch {

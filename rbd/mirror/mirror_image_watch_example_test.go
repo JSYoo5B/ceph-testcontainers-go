@@ -16,7 +16,7 @@ import (
 // test. The event does not attest that a write arrived: compare the
 // destination data afterwards. This example is compiled, not run.
 func ExampleContainer_WatchImage() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	source, err := rbd.Run(ctx, image)
 	if source != nil {

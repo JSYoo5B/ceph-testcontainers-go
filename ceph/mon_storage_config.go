@@ -6,7 +6,7 @@ package ceph
 // Run through its one grouped option function, WithMonitorStorage. The zero
 // value changes nothing.
 //
-//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+//	const image = "quay.io/ceph/ceph:v20.2.5"
 //	cluster, err := ceph.Run(ctx, image, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()))
 //
 // Run refuses a second WithMonitorStorage that sets the volume again.

@@ -112,7 +112,7 @@ Daemons advertise an address of the Docker host, so a process on that host can
 reach all of them.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithHostNetwork(),
 	// ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress("192.0.2.10")), // a remote Linux Docker host
@@ -330,7 +330,7 @@ Linux processes. When the setting is off, `Run` fails with
 replication, recovery and heartbeat traffic. Docker selects both subnets.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 if cluster != nil {
 	testcontainers.CleanupContainer(t, cluster)

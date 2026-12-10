@@ -9,7 +9,7 @@ import (
 )
 
 func ExampleRun() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := rgw.Run(ctx, image,
 		rgw.WithGateways(rgw.Config{Name: "s3", SkipUserCreation: true}),

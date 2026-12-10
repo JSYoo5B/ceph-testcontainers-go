@@ -10,7 +10,7 @@ import (
 )
 
 func ExampleRun() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	// Without WithPools, Run creates and initializes the replicated pool rbd.
 	cluster, err := rbd.Run(ctx, image,
@@ -28,7 +28,7 @@ func ExampleRun() {
 }
 
 func ExampleInitPool() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "images", Application: "rbd"})),

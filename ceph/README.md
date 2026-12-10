@@ -80,7 +80,7 @@ and the versioning policy are in the [root README](../README.md#requirements).
 
 ```golang
 func TestRADOSRoundTrip(t *testing.T) {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := t.Context()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados"})),
