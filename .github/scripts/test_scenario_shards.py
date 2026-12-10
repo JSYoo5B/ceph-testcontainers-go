@@ -2239,10 +2239,11 @@ class BugCompatibilityWorkflowTests(unittest.TestCase):
         jobs = dict(blocks(self.reusable.split("\njobs:\n", 1)[1], r"^  ([\w-]+):$"))
         self.assertEqual(scalar(jobs["runtime"], "needs"), "plan")
 
-    def test_the_checked_in_registry_allows_only_the_empty_selection(self):
+    def test_the_checked_in_registry_allows_only_its_registered_selections(self):
         registry = engine.load_bug_registry()
-        self.assertEqual(registry["tags"], {})
+        self.assertEqual(set(registry["tags"]), {"ceph_bug_79803"})
         self.assertEqual(engine.bug_selection(registry, "")["selected"], ())
+        self.assertEqual(engine.bug_selection(registry, "ceph_bug_79803")["selected"], ("ceph_bug_79803",))
         with contextlib.redirect_stderr(io.StringIO()) as error, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(engine.main(["plan", "--bug-compatibility", "ceph_bug_synthetic_a"]), 1)
         self.assertIn("unregistered bug compatibility tag", error.getvalue())
