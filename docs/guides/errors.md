@@ -246,6 +246,77 @@ A non-nil handle returned with an error keeps its meaning whatever the
 category: restore it, because the change may have been applied. See
 [Contexts, ownership and cleanup](contexts-and-cleanup.md#handles-returned-with-errors).
 
+## Startup failure context
+
+When a daemon or service container fails to start or to become ready, the
+returned error carries a `*ceph.StartupFailure` that you read with
+`errors.As`. No option or registration is needed. It covers `Run` (the first
+MON, the initial MGRs and OSDs and the wait for an available MGR),
+`AddMonitor`, `AddManager`, `AddOSD`, `rgw.Start` and `cephfs.Start` with
+their MDS daemons, and the daemons of `rbdmirror.Run`, `cephfsmirror.Run` and
+their `AddDaemon`.
+
+| Field | Content |
+| --- | --- |
+| `Phase` | `create` (no container exists), `start` (the container was created but never started), `readiness` (it started and did not become ready), or empty when not known |
+| `Targets` | One `ceph.StartupEvidence` per failed daemon, at most `ceph.MaxStartupTargets` |
+| `Err` | The original failure, which `errors.Unwrap` returns |
+
+Each `StartupEvidence` names the daemon (`Target`, such as `mon.a` or
+`osd.2`) and its `ContainerID`, and holds what one Docker inspection showed:
+`Status`, `ExitCode` and `OOMKilled`. `Logs` holds the last
+`ceph.StartupLogLines` lines of the container's output, at most
+`ceph.MaxStartupLogBytes` bytes, with `LogsTruncated` set when lines were
+dropped. `Unavailable` explains a gap: no container was created, the
+container was already removed, or the inspection or the log read failed.
+
+```golang
+cluster, err := ceph.Run(ctx, image)
+if cluster != nil {
+	testcontainers.CleanupContainer(t, cluster)
+}
+var startup *ceph.StartupFailure
+if errors.As(err, &startup) {
+	for _, target := range startup.Targets {
+		t.Logf("%s: %s, exit %d\n%s", target.Target, target.Status, target.ExitCode, target.Logs)
+	}
+}
+if err != nil {
+	t.Fatal(err)
+}
+```
+
+The error's text starts with the original failure's text and then shows the
+same context. Before the log lines leave the container, they are redacted
+with the patterns of `NativeFailure.Reason` (Cephx keys, secret and access
+keys, tokens, PEM blocks) and control characters are replaced; a partial
+first line is dropped when the tail was cut. Patterns cannot recognize every
+secret, so do not print credentials of your own from a daemon you start.
+
+The context is limited on purpose:
+
+- It is collected only after a failure, once per failure, and never on
+  success. It reads the container's state and log tail and changes nothing:
+  it does not restart, retry, remove or reconcile anything.
+- The collection has its own bound of 10 seconds, so it still runs when the
+  failure was your context ending, and a slow or unreachable Docker engine
+  leaves a gap in `Unavailable` instead of delaying the error further.
+- The failure keeps its contracts: `errors.Is` and `errors.As` find the
+  original error, its category and a context error as before. An exit or a
+  readiness timeout alone is not classified. Only a container that Docker
+  reports as killed for lack of memory turns an otherwise unclassified
+  failure into `ceph.ErrEnvironmentUnavailable` with `Capability` `memory`,
+  unless your context had ended.
+- The partial result returned with the error keeps its ownership. Terminate
+  it as usual; the context does not remove the failed container.
+
+For a richer record, such as every container's full inspection, longer logs
+and Ceph queries, collect `diagnostics.Collect` before cleanup or register
+`finalize.TerminateOnCleanup`; see
+[Collect diagnostics before cleanup](contexts-and-cleanup.md#collect-diagnostics-before-cleanup).
+The startup context does not make retrying safe: see [Retrying](#retrying)
+and [Partial failures and retries](contexts-and-cleanup.md#partial-failures-and-retries).
+
 ## Retrying
 
 The module does not replay mutations after an uncertain send or lost reply,
@@ -297,7 +368,8 @@ refusal before any change is the contract on that release.
 ## Related APIs
 
 - [`ceph`](#the-categories): the categories,
-  `OperationError`, `NativeFailure` and `MaxNativeFailureReason`.
+  `OperationError`, `NativeFailure` and `MaxNativeFailureReason`;
+  [`StartupFailure`](#startup-failure-context) and `StartupEvidence`.
 - [Running native commands](native-commands.md): `Ceph`, `RunNativeCommand`
   and reading native output.
 - [Releases and images](releases-and-images.md): release differences and
