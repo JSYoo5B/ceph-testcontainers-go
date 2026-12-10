@@ -354,18 +354,18 @@ def rbd_state(record):
     return "absent", None
 
 
-def claims(items, boot):
-    """The mappings that confirmed records of this boot describe."""
-    return {(r["native"]["id"], r["native"]["client_id"]) for r in items
-            if r.get("kind") == "krbd" and r.get("phase") == "confirmed" and r.get("native") and r.get("boot") == boot}
-
-
-def rbd_candidates(record, claimed):
-    """Mappings of an unconfirmed record: new since its intent, matching its
-    spec and claimed by no other record."""
-    before = {(b["id"], b["client_id"]) for b in record.get("before") or []}
-    return [m for m in mappings() if (m["id"], m["client_id"]) not in before and matches_spec(m, record["spec"])
-            and (m["id"], m["client_id"]) not in claimed]
+def rbd_candidates(record, items):
+    """Mappings of an unconfirmed record: on the bus now, matching its spec,
+    new since its intent and claimed by no other record. A stored mapping
+    excludes a current one only when the current one has its whole recorded
+    identity: device IDs are reused after an unmap, and client IDs are
+    allocated per cluster, so neither alone names a mapping."""
+    before = record.get("before") or []
+    claimed = [r["native"] for r in items
+               if r.get("kind") == "krbd" and r.get("phase") == "confirmed" and r.get("native") and r.get("id") != record.get("id")
+               and r.get("boot") == record.get("boot")]
+    return [m for m in mappings() if matches_spec(m, record["spec"])
+            and not any(same_mapping(m, b) for b in before) and not any(same_mapping(m, n) for n in claimed)]
 
 
 def child(argv, lockfd, seconds):
@@ -442,7 +442,7 @@ def cmd_map(rid, spec, lock_seconds, seconds):
     if not fsid or fsid.group(1) != spec["fsid"]:
         refuse("invalid", "the client identity belongs to another cluster")
     engine = engine_pid()
-    before = [{"id": m["id"], "client_id": m["client_id"]} for m in mappings()]
+    before = mappings()
     record = {"version": VERSION, "id": rid, "kind": "krbd", "boot": boot_id(), "phase": "intent", "created": now(), "timeout": int(seconds),
               "spec": spec, "before": before}
     save(record)
@@ -458,8 +458,7 @@ def cmd_map(rid, spec, lock_seconds, seconds):
         argv.append("--read-only")
     how, code, _, err = child(argv + [image], lockfd, seconds)
     try:
-        claimed = claims((r for r in records() if r["id"] != rid), record["boot"])
-        found = rbd_candidates(record, claimed)
+        found = rbd_candidates(record, records())
     except Unreadable as e:
         emit(status="uncertain", how=how, code=code, error=err, candidates=[],
              message="the outcome of rbd device map is not established (%s); the record is kept for recovery" % e)
@@ -489,8 +488,7 @@ def unmap_record(rid, lockfd):
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
     if record.get("phase") != "confirmed":
-        claimed = claims(records(), boot_id())
-        found = rbd_candidates(record, claimed)
+        found = rbd_candidates(record, records())
         if found:
             emit(status="ok", outcome="ambiguous", detail="the mapping was never confirmed and a matching mapping exists", candidates=found)
         retire(record)
@@ -889,12 +887,11 @@ def classify(items, engine):
     out, unreadable = [], ""
     try:
         boot = boot_id()
-        claimed = claims(items, boot)
     except Unreadable as e:
-        boot, claimed, unreadable = None, set(), str(e)
+        boot, unreadable = None, str(e)
     for record in items:
         try:
-            out.append(verdict(record, boot, claimed, engine, unreadable, items))
+            out.append(verdict(record, boot, engine, unreadable, items))
         except Unreadable as e:
             out.append(dict(base_of(record), outcome="inaccessible", detail="its state cannot be read: %s" % e))
     return out
@@ -905,7 +902,7 @@ def base_of(record):
             "spec": record.get("spec", {}), "native": record.get("native", {}), "created": record.get("created", "")}
 
 
-def verdict(record, boot, claimed, engine, unreadable, items):
+def verdict(record, boot, engine, unreadable, items):
     rid = record.get("id", "")
     base = base_of(record)
     if record.get("invalid"):
@@ -922,7 +919,7 @@ def verdict(record, boot, claimed, engine, unreadable, items):
             if state == "present":
                 return dict(base, outcome="orphaned", detail="the owner is gone and the mapping is present")
             return dict(base, outcome="released", detail="the mapping is absent" if state == "absent" else "the device number now maps another image")
-        found = rbd_candidates(record, claimed)
+        found = rbd_candidates(record, items)
         if found:
             return dict(base, outcome="ambiguous", candidates=found,
                         detail="the owner died before it confirmed its mapping; a matching mapping exists whose owner cannot be established")

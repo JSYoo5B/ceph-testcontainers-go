@@ -328,3 +328,35 @@ func TestUnconfirmedMountElsewhere(t *testing.T) {
 		t.Errorf("another record's mount made the intent %v", got)
 	}
 }
+
+// TestRecycledMappingIdentity keeps an unconfirmed mapping record ambiguous
+// when a new mapping of its image has the device ID and client ID that
+// another record or its own before snapshot stored for a mapping of another
+// cluster: neither number alone names a mapping.
+func TestRecycledMappingIdentity(t *testing.T) {
+	const intent = "00000000-0000-4000-8000-000000000014"
+	foreign := mapping("1", "subject", "client4204")
+	foreign["cluster_fsid"] = otherFsid
+	for name, setup := range map[string]func(e engine){
+		"another record": func(e engine) {
+			e.record(t, orphaned, "confirmed", boot, foreign)
+			e.record(t, intent, "intent", boot, nil)
+		},
+		"before snapshot": func(e engine) {
+			e.record(t, intent, "intent", boot, nil, foreign)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			e.device(t, mapping("1", "subject", "client4204"))
+			setup(e)
+			if got := verdicts(t, e.run(t, "inspect", "5"))[intent]; got["outcome"] != "ambiguous" {
+				t.Errorf("inspect: %v", got)
+			}
+			if got := e.run(t, "unmap", intent, "5"); got["outcome"] != "ambiguous" {
+				t.Errorf("unmap: %v", got)
+			}
+			requireKept(t, e, intent)
+		})
+	}
+}
