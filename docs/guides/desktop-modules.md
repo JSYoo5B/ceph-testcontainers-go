@@ -248,7 +248,11 @@ from the cluster's client image, with the identity of
 Check that the client is registered before mapping or mounting. On a kernel
 without it, `rbd device map` tries to load the `rbd` module and a mount of
 type `ceph` makes the kernel request the `ceph` module, which loads it on an
-engine whose kernel can find one. The tests of the optional `desktop_kernel_clients`
+engine whose kernel can find one. Before the cluster starts,
+[`preflight.Observe`](../../ceph/preflight/README.md) with
+`CapabilityKernelRBD` and `CapabilityKernelCephFS` at the helper level reads
+the registration, the helper privileges and, for RBD, the `/dev` of this
+configuration without mapping, mounting or loading anything. The tests of the optional `desktop_kernel_clients`
 batch, `TestDesktopRBDKernelClient` and `TestDesktopCephFSKernelMount` in
 `internal/integration`, do this and skip on such a kernel; they show the
 complete use of both clients, including cleanup.

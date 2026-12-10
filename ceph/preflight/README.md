@@ -7,8 +7,8 @@ output, a CI artifact or an issue. It covers the engine itself and every
 fixture feature whose success depends on the engine: the block I/O faults of
 [`fault/blockio`](../../fault/blockio/README.md), the network profiles and
 CPU, I/O and memory limits of [`fault`](../../fault/README.md), zone boundaries,
-host networking, packet capture, the IPv6 address families and the RBD immutable
-object cache. Preflight is something the test asks for: no fixture runs it,
+host networking, packet capture, the IPv6 address families, the RBD immutable
+object cache and the engine kernel's RBD and CephFS clients. Preflight is something the test asks for: no fixture runs it,
 and a fixture's own operation-time checks still decide.
 
 For kernel modules that you build and supply, the explicit
@@ -85,8 +85,9 @@ describe how these contracts correspond to the images repository.
    encoding of `Report` is the same snapshot.
 4. **Start the fixtures.**
 
-The [compiled example](example_test.go) does all four for the block I/O
-delay and EIO profiles and a network profile with selected peers.
+The [compiled examples](example_test.go) do all four for the block I/O
+delay and EIO profiles and a network profile with selected peers, and for
+the kernel RBD and CephFS clients.
 
 ## Capabilities
 
@@ -111,6 +112,8 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
 | `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
 | `immutable-object-cache` | `CapabilityImmutableObjectCache` | `rbd.StartImmutableObjectCache` with its default paths. | `Ceph` |
+| `kernel.rbd` | `CapabilityKernelRBD` | A kernel RBD mapping (`rbd device map -o noudev`) from a privileged client container that binds the engine's `/dev`. | `Ceph` |
+| `kernel.cephfs` | `CapabilityKernelCephFS` | A CephFS kernel mount (mount(2) of type `ceph`) from a privileged client container. | `Ceph` |
 
 ## Levels
 
@@ -126,7 +129,7 @@ of `ZoneConfig.WithHelperImage` (`fault.NetemHelperImage` qualifies),
 `Capture` is `capture.Request.HelperImage` (an image of contract 1 of the
 packet-capture extension, such as `extension-capture-v1`), and `Ceph` is the
 Ceph image of the fixture, such as your aggregate or a role image with
-`python3`. A helper level call needs the field of every requested capability
+`python3`; for the kernel clients, the client image that maps or mounts. A helper level call needs the field of every requested capability
 and refuses a field that no requested capability uses; an inspect call
 refuses every field. One call can therefore observe block I/O and network
 faults together, each with its own image.
@@ -145,10 +148,15 @@ What each capability's helper does:
 | `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
 | `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
 | `immutable-object-cache` | An idle container of the Ceph image without extra mounts, which is the engine's container filesystem. | `rbd.StartImmutableObjectCache`'s reservation of the directories for the default cache path and socket, with its atomic `RENAME_NOREPLACE` probe. |
+| `kernel.rbd` | An idle container of the Ceph image as root, privileged, with the engine host's `/dev` and no network: the configuration of a mapping's client container. | Reads only: the RBD bus in sysfs, write access to its control file (`add_single_major`, or `add`), the filesystem type at `/dev` and the helper's effective `CAP_SYS_ADMIN` and user namespace. |
+| `kernel.cephfs` | The same without the engine's `/dev`: the configuration of a mount's client container. | Reads only: `ceph` in `/proc/filesystems` and the helper's effective `CAP_SYS_ADMIN` and user namespace. |
 
 Neither level applies a fault, installs anything in a fixture container,
-creates a loop device or mapping, or loads a kernel module; the netem, zone
-and capture probes change only their helpers' own namespaces.
+creates a loop device or mapping, mounts a filesystem, or loads a kernel
+module; the netem, zone and capture probes change only their helpers' own
+namespaces. The kernel client probes never write to sysfs, open a device,
+map, mount or read the existing RBD mappings, so they make the kernel load
+no module even when one is available on disk.
 testcontainers can start its reaper for the helpers, as it does for any
 fixture.
 
@@ -157,7 +165,7 @@ fresh 30-second context when the caller's has ended. `Report.Helpers` records
 each temporary resource by a fixed name (`blockio.helper`, `network.helper`,
 `zone.router`, `zone.agent`, `cpu.helper`, `io.helper`, `memory.helper`,
 `host-network.listener`, `capture.helper`, `ipv6.bridge`, `ipv6.helper`,
-`immutable-object-cache.helper`) and whether its removal was confirmed; when
+`immutable-object-cache.helper`, `kernel.rbd.helper`, `kernel.cephfs.helper`) and whether its removal was confirmed; when
 it was not, it names the container or bridge and `Observe` returns an error
 along with the report.
 
@@ -200,6 +208,14 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `immutable-object-cache.helper-start` | `immutable-object-cache` | The probe's container started. |
 | `immutable-object-cache.cache-path` | `immutable-object-cache` | `RENAME_NOREPLACE` works where the default cache path is staged. |
 | `immutable-object-cache.socket-directory` | `immutable-object-cache` | `RENAME_NOREPLACE` works in the default socket's directory. |
+| `kernel.rbd.helper-start` | `kernel.rbd` | The helper started with the privileged configuration and the engine's `/dev`. |
+| `kernel.rbd.driver` | `kernel.rbd` | The engine kernel registers the rbd driver, as a module or built in: `/sys/bus/rbd` exists. |
+| `kernel.rbd.control` | `kernel.rbd` | The bus control file that `rbd device map` writes is writable; it is never written. |
+| `kernel.rbd.devices` | `kernel.rbd` | The helper's `/dev` is a devtmpfs, where the kernel creates `/dev/rbdN` without udev. |
+| `kernel.rbd.privileges` | `kernel.rbd` | The helper holds `CAP_SYS_ADMIN` in the initial user namespace. |
+| `kernel.cephfs.helper-start` | `kernel.cephfs` | The helper started with the privileged configuration. |
+| `kernel.cephfs.filesystem` | `kernel.cephfs` | The engine kernel registers the `ceph` filesystem type, as a module or built in. |
+| `kernel.cephfs.privileges` | `kernel.cephfs` | The helper holds `CAP_SYS_ADMIN` in the initial user namespace. |
 
 The source is `SourceEngineInfo` (`engine-info`), `SourceHelperStart`
 (`helper-start`) or `SourceHelperProbe` (`helper-probe`). The states and
@@ -251,6 +267,21 @@ Cases that are easy to read wrongly:
 - `immutable-object-cache` observes the engine's container filesystem. A path
   that the caller mounts into the client is another filesystem, which
   preflight does not observe and `rbd.StartImmutableObjectCache` still checks.
+- `kernel.rbd` and `kernel.cephfs` are judged apart: a kernel with only the
+  `ceph` filesystem type registered leaves `kernel.cephfs` eligible while
+  `kernel.rbd` is unavailable. A driver that is not registered is
+  unavailable even when its module is on the engine's disk, because a map or
+  mount, not the library, would load it. A helper image without `python3`
+  leaves the kernel checks `unknown` with a `ceph.ErrImageCapability` error,
+  an engine that refuses the privileged helper makes the start check
+  unavailable, and a rootless engine, whose helper runs in a user namespace,
+  makes the privilege check unavailable. Evidence that the probe could not
+  read, such as an unreadable `/proc/filesystems`, is `unknown` with an error
+  and never proves a driver missing.
+- `observed` for a kernel client establishes its prerequisites only: not that
+  a map or mount succeeds, that an image's features suit krbd, or that Ceph
+  authentication works. The report is a snapshot; an operation that maps or
+  mounts still checks again.
 
 `observed` never certifies that a device can be created, that a fault takes
 effect, that a client sees EIO or that Ceph recovers. The native scenarios of
@@ -292,8 +323,11 @@ what a report finds missing:
   engine VM; the same guide covers WSL 2. Host networking is a Desktop
   setting (Settings > Resources > Network).
 - On a Linux engine, the host administrator loads `loop`, `dm_mod` and
-  `dm_delay` for block I/O, and `sch_netem`, `sch_prio` and `cls_u32` for
-  network profiles.
+  `dm_delay` for block I/O, `sch_netem`, `sch_prio` and `cls_u32` for
+  network profiles, and `rbd` or `ceph` for the kernel clients. On Docker
+  Desktop, load the kernel clients as
+  [The kernel RBD and CephFS clients](../../docs/guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients)
+  describes.
 - A rootless engine, user-namespace remapping, an authorization plugin or a
   restricted runtime can refuse privileged containers, drop `NET_ADMIN` or
   `NET_RAW`, or leave the cpu controller undelegated; use an engine that
