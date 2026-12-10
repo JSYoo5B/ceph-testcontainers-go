@@ -329,6 +329,46 @@ func TestUnconfirmedMountElsewhere(t *testing.T) {
 	}
 }
 
+// obsoleteRecord writes a confirmed CephFS record whose mount, with mount
+// ID 40 and superblock dev of cluster, is no longer there.
+func (e engine) obsoleteRecord(t *testing.T, id, dev, cluster string) {
+	t.Helper()
+	point := "/run/ctg-kernel-clients/mounts/" + id
+	record := map[string]any{"version": 1, "id": id, "kind": "cephfs", "boot": boot, "phase": "confirmed", "created": "2026-12-10T00:00:00Z", "timeout": 20,
+		"point": point, "spec": map[string]any{"fsid": cluster, "user": "kmount", "filesystem": "kmount", "root": "/", "hostname": "ctg-kmount-00000001"},
+		"native": map[string]any{"mount_id": "40", "dev": dev, "root": "/", "point": point, "fstype": "ceph", "source": "10.0.0.2:3300:/",
+			"options": "rw,name=kmount,ms_mode=prefer-crc,fsid=" + cluster + ",noshare,acl,mds_namespace=kmount", "hostname": "ctg-kmount-00000001"}}
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", id+".json"), string(data))
+}
+
+// TestRecycledDeviceOfObsoleteRecord keeps an unconfirmed mount record
+// ambiguous when the mount matching its intent, moved away from its point,
+// has the device number that an obsolete record stored: the kernel reuses
+// anonymous device numbers, so the stored number claims nothing unless that
+// record's mount exists now.
+func TestRecycledDeviceOfObsoleteRecord(t *testing.T) {
+	const obsolete = "00000000-0000-4000-8000-000000000013"
+	for name, cluster := range map[string]string{"other cluster": otherFsid, "same cluster": fsid} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			write(t, e.dockerd(t), mountAt("60", "0:50", "/srv/moved", fsid))
+			e.obsoleteRecord(t, obsolete, "0:50", cluster)
+			e.cephfsRecord(t, cephfsMounted, "intent")
+			if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" {
+				t.Errorf("inspect: %v", got)
+			}
+			if got := e.run(t, "umount", cephfsMounted, "5"); got["outcome"] != "ambiguous" {
+				t.Errorf("umount: %v", got)
+			}
+			if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" || got["action"] != "none" {
+				t.Errorf("recover: %v", got)
+			}
+			requireKept(t, e, cephfsMounted)
+		})
+	}
+}
+
 // TestRecycledMappingIdentity keeps an unconfirmed mapping record ambiguous
 // when a new mapping of its image has the device ID and client ID that
 // another record or its own before snapshot stored for a mapping of another

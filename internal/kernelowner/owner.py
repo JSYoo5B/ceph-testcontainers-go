@@ -727,31 +727,54 @@ def matches_intent(e, spec):
             and ("mds_namespace=" + spec["filesystem"] in options or "fs=" + spec["filesystem"] in options))
 
 
+def superblock(e):
+    return e["dev"], e["source"], e["options"]
+
+
+def own_mount(here, spec):
+    """The mount at a record's own point that its intent made: the only one
+    there, with the intent's cluster, client, filesystem and root."""
+    return here[0] if len(here) == 1 and here[0]["root"] == "/" and matches_intent(here[0], spec) else None
+
+
+def held_superblocks(record, items, entries):
+    """The superblocks that the other records of record's boot hold now. A
+    record holds one only through a mount in the engine mount namespace
+    that exists now: the mount with a confirmed record's whole identity, or
+    an unconfirmed record's own mount at its point. A record's stored device
+    number alone holds nothing, since the kernel reuses it."""
+    held = set()
+    for r in items:
+        if r.get("kind") != "cephfs" or r.get("id") == record.get("id") or r.get("boot") != record.get("boot") or r.get("invalid"):
+            continue
+        if r.get("phase") == "confirmed":
+            found = [e for e in entries if same_mount(e, r.get("native") or {})]
+        else:
+            mount = own_mount([e for e in entries if e["point"] == "%s/%s" % (MOUNTS, r.get("id"))], r.get("spec") or {})
+            found = [mount] if mount else []
+        held |= {superblock(e) for e in found}
+    return held
+
+
 def cephfs_candidate(record, engine, items):
-    """The mount an unconfirmed record made: the only mount at the record's
-    own point, whose cluster, client, filesystem and root are the intent's.
+    """The mount an unconfirmed record made: its own mount at its point.
     Anything else at the point is ambiguous and stays mounted. An empty
     point is absent only when no mount matching the intent survives in any
-    mount namespace apart from those the other records of this boot hold
-    (elsewhere): the mount may have been moved away, or copied before it was
-    unmounted."""
+    mount namespace apart from the superblocks that other records hold now
+    (elsewhere): the mount may have been moved away, or copied before it
+    was unmounted."""
     spec = record["spec"]
     point = "%s/%s" % (MOUNTS, record["id"])
     entries = engine_mounts(engine)
     here = [e for e in entries if e["point"] == point]
     if here:
-        e = here[-1]
-        if len(here) == 1 and e["root"] == "/" and matches_intent(e, spec):
-            return "present", e
-        return "ambiguous", e
-    others = [r for r in items if r.get("kind") == "cephfs" and r.get("id") != record.get("id") and r.get("boot") == record.get("boot")]
-    points = {r.get("point") or "%s/%s" % (MOUNTS, r.get("id")) for r in others}
-    claimed = {(r.get("native") or {}).get("dev") for r in others if r.get("phase") == "confirmed"}
-    claimed |= {e["dev"] for e in entries if e["point"] in points}
-    found = [e for e in entries if matches_intent(e, spec) and e["dev"] not in claimed]
+        mount = own_mount(here, spec)
+        return ("present", mount) if mount else ("ambiguous", here[-1])
+    held = held_superblocks(record, items, entries)
+    found = [e for e in entries if matches_intent(e, spec) and superblock(e) not in held]
     if not found:
         for _, _, table in namespaces(ns(engine, "mnt")):
-            found += [e for e in table if matches_intent(e, spec) and e["dev"] not in claimed]
+            found += [e for e in table if matches_intent(e, spec) and superblock(e) not in held]
     if found:
         return "elsewhere", found[-1]
     return "absent", None
