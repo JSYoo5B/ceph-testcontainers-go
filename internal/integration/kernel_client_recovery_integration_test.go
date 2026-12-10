@@ -62,8 +62,7 @@ type ownerLossCheckpoint struct {
 
 // The victims: confirmed creation, SUT hand-off with consumers that hold the
 // device and the mount, and a map and a mount that are still in the kernel
-// when the owner dies: the map waits for an exclusive lock that a librbd
-// client never releases, the mount for an MDS of a failed filesystem.
+// when the owner dies, because their pool is full or their OSDs paused.
 var ownerLossModes = []string{"creation", "handoff", "uncertain-krbd", "uncertain-cephfs"}
 
 // TestKernelClientOwnerLoss SIGKILLs separate go test processes that own
@@ -287,30 +286,31 @@ func runOwnerLossVictim(t *testing.T, mode, dir string) {
 dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/victim bs=1048576 conv=fsync 2>/dev/null; sha256sum /tmp/p | cut -d' ' -f1`)
 			point.Consumers = []string{consumer.GetContainerID()}
 		}
-	case "uncertain-krbd":
-		// A librbd client that holds the exclusive lock and refuses to
-		// release it: the kernel map with the exclusive option waits.
-		harness.ExecOutput(t, ctx, admin, "sh", "-c", `nohup python3 -c '
-import rados, rbd, time
-c = rados.Rados(conffile="/etc/ceph/ceph.conf"); c.connect()
-io = c.open_ioctx("krbd")
-img = rbd.Image(io, "held", exclusive=True)
-img.write(b"x", 0)
-open("/tmp/held", "w").write("held")
-time.sleep(3600)' > /tmp/held.log 2>&1 &
-for i in $(seq 60); do [ -f /tmp/held ] && exit 0; sleep 1; done; cat /tmp/held.log; exit 1`)
+	case "uncertain-krbd", "uncertain-cephfs":
+		// With the pool over its object quota, the map waits to watch the
+		// image header after its reads complete; with the OSDs paused, the
+		// mount waits for the MDS to journal its session. Each waits until
+		// Timeout, and a short one lets the kernel end the command soon
+		// after the owner is gone.
+		if mode == "uncertain-krbd" {
+			harness.ExecOutput(t, ctx, admin, "sh", "-c", `ceph osd pool set-quota `+ownerLossPool+` max_objects 1 &&
+for i in $(seq 120); do ceph osd pool ls detail | grep "'`+ownerLossPool+`'" | grep -q full && exit 0; sleep 1; done; exit 1`)
+		} else {
+			harness.ExecOutput(t, ctx, admin, "ceph", "osd", "set", "pause")
+		}
+		done := make(chan error, 1)
 		go func() {
-			_, _ = krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster, Client: client,
-				Pool: ownerLossPool, Image: "held", Exclusive: true, Timeout: 3 * time.Minute}))
+			var err error
+			if mode == "uncertain-krbd" {
+				_, err = krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster, Client: client,
+					Pool: ownerLossPool, Image: "held", Timeout: 30 * time.Second}))
+			} else {
+				_, err = kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs,
+					Client: client, Timeout: 30 * time.Second}))
+			}
+			done <- err
 		}()
-		time.Sleep(45 * time.Second)
-	case "uncertain-cephfs":
-		harness.ExecOutput(t, ctx, admin, "ceph", "fs", "fail", ownerLossFS)
-		go func() {
-			_, _ = kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs,
-				Client: client, Timeout: 3 * time.Minute}))
-		}()
-		time.Sleep(45 * time.Second)
+		awaitKernelCommand(t, ctx, strings.TrimPrefix(mode, "uncertain-"), done)
 	default:
 		t.Fatalf("unknown victim mode %s", mode)
 	}
@@ -319,6 +319,33 @@ for i in $(seq 60); do [ -f /tmp/held ] && exit 0; sleep 1; done; cat /tmp/held.
 		t.Fatal(err)
 	}
 	select {}
+}
+
+// awaitKernelCommand returns once the engine holds an intent record of kind,
+// which exists only while its map or mount is in the kernel. It fails if
+// that command ends first.
+func awaitKernelCommand(t *testing.T, ctx context.Context, kind string, done <-chan error) {
+	t.Helper()
+	probe, err := testcontainers.Run(ctx, ownerLossProbeImage, testcontainers.WithEntrypoint("sleep", "infinity"),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.PidMode = "host"; h.Privileged = true }))
+	testcontainers.CleanupContainer(t, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(2 * time.Minute)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("the kernel command ended before the victim was killed: %v", err)
+		case <-deadline:
+			t.Fatal("no kernel command was in progress")
+		case <-time.After(time.Second):
+		}
+		out := ownerLossExec(t, ctx, probe, `grep -l '"phase": "intent"' /proc/1/root/run/ctg-kernel-clients/state/records/*.json 2>/dev/null | xargs -r grep -l '"kind": "`+kind+`"'; true`)
+		if strings.TrimSpace(out) != "" {
+			return
+		}
+	}
 }
 
 // killOwnerLossVictim starts a victim, SIGKILLs its process group at its
