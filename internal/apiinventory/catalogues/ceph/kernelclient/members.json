@@ -1,0 +1,78 @@
+{
+  "schema": "ceph-api-naming-members/v2",
+  "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
+  "package": "ceph/kernelclient",
+  "count": 56,
+  "types": {
+    "ceph/kernelclient.CephFSMount": [
+      "CephFSMount.Hostname field string `json:\"hostname\"`",
+      "CephFSMount.MountID field string `json:\"mount_id\"`",
+      "CephFSMount.MountPoint field string `json:\"point\"`",
+      "CephFSMount.Options field string `json:\"options\"`",
+      "CephFSMount.SessionID field uint64 `json:\"session_id\"`",
+      "CephFSMount.Source field string `json:\"source\"`",
+      "CephFSMount.SuperblockDevice field string `json:\"dev\"`",
+      "CephFSMount.Type field string `json:\"fstype\"`"
+    ],
+    "ceph/kernelclient.Holder": [
+      "Holder.Command field string `json:\"command\"`",
+      "Holder.ContainerID field string `json:\"container\"`",
+      "Holder.MountPoints field []string `json:\"points\"`",
+      "Holder.Namespace field string `json:\"namespace\"`",
+      "Holder.PID field int `json:\"pid\"`"
+    ],
+    "ceph/kernelclient.Inventory": [
+      "Inventory.Boot field string",
+      "Inventory.Resources field []Resource"
+    ],
+    "ceph/kernelclient.RBDMapping": [
+      "RBDMapping.ClientID field string `json:\"client_id\"`",
+      "RBDMapping.ClusterFSID field string `json:\"cluster_fsid\"`",
+      "RBDMapping.Device field string `json:\"id\"`",
+      "RBDMapping.Image field string `json:\"name\"`",
+      "RBDMapping.ImageID field string `json:\"image_id\"`",
+      "RBDMapping.Major field int `json:\"major\"`",
+      "RBDMapping.Minor field int `json:\"minor\"`",
+      "RBDMapping.Namespace field string `json:\"pool_ns\"`",
+      "RBDMapping.Path field string `json:\"path\"`",
+      "RBDMapping.Pool field string `json:\"pool\"`",
+      "RBDMapping.ReadOnly field bool `json:\"read_only\"`",
+      "RBDMapping.SizeBytes field int64 `json:\"size\"`",
+      "RBDMapping.Snapshot field string `json:\"current_snap\"`",
+      "RBDMapping.SnapshotID field string `json:\"snap_id\"`"
+    ],
+    "ceph/kernelclient.Request": [
+      "Request.Client field string `json:\"user\"`",
+      "Request.ClusterFSID field string `json:\"fsid\"`",
+      "Request.Exclusive field bool `json:\"exclusive\"`",
+      "Request.Filesystem field string `json:\"filesystem\"`",
+      "Request.Hostname field string `json:\"hostname\"`",
+      "Request.Image field string `json:\"image\"`",
+      "Request.ImageID field string `json:\"image_id\"`",
+      "Request.Namespace field string `json:\"namespace\"`",
+      "Request.Pool field string `json:\"pool\"`",
+      "Request.ReadOnly field bool `json:\"read_only\"`",
+      "Request.Root field string `json:\"root\"`",
+      "Request.Snapshot field string `json:\"snapshot\"`"
+    ],
+    "ceph/kernelclient.Resource": [
+      "Resource.Action field string `json:\"action\"`",
+      "Resource.Boot field string `json:\"boot\"`",
+      "Resource.Candidates field []RBDMapping `json:\"candidates\"`",
+      "Resource.CephFS field *CephFSMount `json:\"-\"`",
+      "Resource.Created field string `json:\"created\"`",
+      "Resource.Detail field string `json:\"detail\"`",
+      "Resource.Holders field []Holder `json:\"holders\"`",
+      "Resource.ID field string `json:\"id\"`",
+      "Resource.Kind field Kind `json:\"kind\"`",
+      "Resource.Outcome field Outcome `json:\"-\"`",
+      "Resource.Phase field string `json:\"phase\"`",
+      "Resource.RBD field *RBDMapping `json:\"-\"`",
+      "Resource.Request field Request `json:\"spec\"`"
+    ],
+    "ceph/kernelclient.UnresolvedError": [
+      "UnresolvedError.Op field string",
+      "UnresolvedError.Resources field []Resource"
+    ]
+  }
+}

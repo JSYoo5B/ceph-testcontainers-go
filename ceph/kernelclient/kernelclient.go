@@ -1,0 +1,375 @@
+package kernelclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+// Kind is the kind of kernel client resource.
+type Kind string
+
+// The kinds of kernel client resource.
+const (
+	// KindRBDMapping is a kernel RBD mapping made by rbd/krbd.
+	KindRBDMapping Kind = "krbd"
+	// KindCephFSMount is a CephFS kernel mount made by cephfs/kernelmount.
+	KindCephFSMount Kind = "cephfs"
+)
+
+// Outcome is the state of one owner record, as Inspect sees it or as Recover
+// left it.
+type Outcome string
+
+// The outcomes of a record.
+const (
+	// OutcomeOwned is a record whose owner's helper still holds its lease:
+	// the owner may still be running, slowly or paused, and nothing is
+	// touched.
+	OutcomeOwned Outcome = "owned"
+	// OutcomeOrphaned is a record whose owner is gone while its mapping or
+	// mount is present with the recorded identity: Recover releases it.
+	OutcomeOrphaned Outcome = "orphaned"
+	// OutcomeReleased is a resource whose absence was confirmed in the
+	// kernel. Recover retires its record.
+	OutcomeReleased Outcome = "released"
+	// OutcomeRetained is a resource that is still present and was not
+	// released: its consumers hold it, or the release failed or timed out.
+	OutcomeRetained Outcome = "retained"
+	// OutcomeAmbiguous is a record whose owner died before it confirmed
+	// what it created while a matching resource exists whose owner cannot be
+	// established. Nothing destructive happens; release the resource
+	// yourself and run Recover again.
+	OutcomeAmbiguous Outcome = "ambiguous"
+	// OutcomePending is a command that may still run in the kernel: a
+	// release that did not end after it was killed, or a command that still
+	// holds the engine lock.
+	OutcomePending Outcome = "pending"
+	// OutcomeInaccessible is a record that cannot be read or judged.
+	OutcomeInaccessible Outcome = "inaccessible"
+	// OutcomeStale is a record of an earlier boot of the engine kernel,
+	// whose kernel state no longer exists. Recover retires it.
+	OutcomeStale Outcome = "stale"
+)
+
+// Unresolved reports whether o refuses a new kernel mapping or mount on the
+// engine until it is recovered.
+//
+//purpose:observation
+func (o Outcome) Unresolved() bool {
+	switch o {
+	case OutcomeOrphaned, OutcomeRetained, OutcomeAmbiguous, OutcomePending, OutcomeInaccessible:
+		return true
+	}
+	return false
+}
+
+// Request is what a fixture asked for. It holds no credential.
+type Request struct {
+	// ClusterFSID is the cluster's FSID.
+	ClusterFSID string `json:"fsid"`
+	// Client is the Cephx user, without client.
+	Client   string `json:"user"`
+	ReadOnly bool   `json:"read_only"`
+	// Pool, Namespace, Image, Snapshot, ImageID and Exclusive are the RBD
+	// image of a mapping.
+	Pool      string `json:"pool"`
+	Namespace string `json:"namespace"`
+	Image     string `json:"image"`
+	Snapshot  string `json:"snapshot"`
+	ImageID   string `json:"image_id"`
+	Exclusive bool   `json:"exclusive"`
+	// Filesystem and Root are the CephFS name and directory of a mount;
+	// Hostname is the host name of the mounting helper, which the MDS
+	// session reports.
+	Filesystem string `json:"filesystem"`
+	Root       string `json:"root"`
+	Hostname   string `json:"hostname"`
+}
+
+// RBDMapping is a kernel RBD mapping as the engine kernel's sysfs reports
+// it under /sys/bus/rbd/devices.
+type RBDMapping struct {
+	// Device is the device ID N of /sys/bus/rbd/devices/N and /dev/rbdN.
+	// It and the device numbers are reused after an unmap: ClientID and
+	// ImageID tell mappings apart.
+	Device      string `json:"id"`
+	Path        string `json:"path"`
+	ClusterFSID string `json:"cluster_fsid"`
+	Pool        string `json:"pool"`
+	Namespace   string `json:"pool_ns"`
+	Image       string `json:"name"`
+	ImageID     string `json:"image_id"`
+	// Snapshot is "-" for the image head.
+	Snapshot   string `json:"current_snap"`
+	SnapshotID string `json:"snap_id"`
+	// ClientID is the kernel client's Ceph global ID, such as client4235,
+	// which the image's watcher reports.
+	ClientID  string `json:"client_id"`
+	Major     int    `json:"major"`
+	Minor     int    `json:"minor"`
+	SizeBytes int64  `json:"size"`
+	ReadOnly  bool   `json:"read_only"`
+}
+
+// CephFSMount is a CephFS kernel mount as the engine daemon's mountinfo
+// reports it.
+type CephFSMount struct {
+	// MountPoint is the directory in the engine daemon's mount namespace,
+	// where Docker resolves the source of a bind mount.
+	MountPoint string `json:"point"`
+	// MountID is the mount's ID in that namespace; IDs are reused.
+	MountID string `json:"mount_id"`
+	// SuperblockDevice is the major:minor of the mount's superblock, which
+	// every bind of it in other namespaces shares.
+	SuperblockDevice string `json:"dev"`
+	Type             string `json:"fstype"`
+	// Source is the MON addresses and the mounted root.
+	Source string `json:"source"`
+	// Options are the superblock options without the secret.
+	Options string `json:"options"`
+	// Hostname is the host name that the kernel client reports in its MDS
+	// session's client metadata, unique to this mount.
+	Hostname string `json:"hostname"`
+	// SessionID is the MDS session ID, when the fixture located it.
+	SessionID uint64 `json:"session_id"`
+}
+
+// Holder is a mount namespace other than the engine daemon's that still uses
+// a mount's superblock, such as a consumer container with a bind of it.
+type Holder struct {
+	Namespace   string   `json:"namespace"`
+	PID         int      `json:"pid"`
+	Command     string   `json:"command"`
+	ContainerID string   `json:"container"`
+	MountPoints []string `json:"points"`
+}
+
+// Resource is one owner record and its verdict.
+type Resource struct {
+	// ID is the record ID; a fixture reports it as its RecordID.
+	ID   string `json:"id"`
+	Kind Kind   `json:"kind"`
+	// Phase is intent before the owner confirmed what it created, and
+	// confirmed after.
+	Phase   string  `json:"phase"`
+	Boot    string  `json:"boot"`
+	Created string  `json:"created"`
+	Outcome Outcome `json:"-"`
+	Detail  string  `json:"detail"`
+	// Action is what Recover did: none, retired (the record of a released
+	// or stale resource) or release.
+	Action  string  `json:"action"`
+	Request Request `json:"spec"`
+	// RBD or CephFS is the confirmed identity.
+	RBD    *RBDMapping  `json:"-"`
+	CephFS *CephFSMount `json:"-"`
+	// Candidates are the mappings that an ambiguous RBD record may have
+	// made.
+	Candidates []RBDMapping `json:"candidates"`
+	Holders    []Holder     `json:"holders"`
+}
+
+// Inventory is the verdict on every owner record of the engine.
+type Inventory struct {
+	// Boot is the boot ID of the engine kernel.
+	Boot      string
+	Resources []Resource
+}
+
+// Unresolved returns the resources that refuse a new mapping or mount.
+//
+//purpose:observation
+func (i *Inventory) Unresolved() []Resource {
+	if i == nil {
+		return nil
+	}
+	var out []Resource
+	for _, r := range i.Resources {
+		if r.Outcome.Unresolved() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ErrUnresolved matches the refusal of a new mapping or mount while the
+// engine has unresolved resources of an owner that is gone, and the failure
+// of Recover to release them. It is also ceph.ErrInvalidRequest.
+var ErrUnresolved = errors.New("unresolved kernel client resources")
+
+// ErrBusy matches a command that could not take the engine lock: another
+// kernel client command holds it, and may still run in the kernel. It is
+// also ceph.ErrEnvironmentUnavailable.
+var ErrBusy = errors.New("a kernel client command holds the engine lock")
+
+// UnresolvedError names the unresolved resources.
+type UnresolvedError struct {
+	Op        string
+	Resources []Resource
+}
+
+func (e *UnresolvedError) Error() string {
+	parts := make([]string, 0, len(e.Resources))
+	for _, r := range e.Resources {
+		parts = append(parts, fmt.Sprintf("%s %s %s (%s)", r.Kind, r.ID, r.Outcome, r.Detail))
+	}
+	return fmt.Sprintf("%s: %v: %s; run kernelclient.Recover after the owners are gone", e.Op, ErrUnresolved, strings.Join(parts, "; "))
+}
+
+// Is matches ErrUnresolved and ceph.ErrInvalidRequest.
+func (e *UnresolvedError) Is(target error) bool {
+	return target == ErrUnresolved || target == ceph.ErrInvalidRequest
+}
+
+// Inspect reads every owner record on the engine that testcontainers selects
+// and judges it against the engine kernel, without changing anything. It
+// starts a helper container from img, which needs python3, such as the
+// cluster's client image, and removes it. opts customize the helper.
+//
+// An unreadable inventory is not a clean one: Inspect then returns an error
+// and no Inventory. A command that holds the engine lock makes Inspect fail
+// with ErrBusy within its bound.
+//
+//purpose:observation,lifetime
+func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Inventory, error) {
+	return run(ctx, "inspect kernel client resources", img, opts, 2*time.Minute, "inspect", "60")
+}
+
+// Recover releases the resources of owners that are gone: it unmounts each
+// orphaned CephFS mount, then unmaps each orphaned kernel RBD mapping, after
+// checking that its native identity is still the recorded one, and confirms
+// its absence. Each release is bounded by three times the Timeout of the
+// fixture that made the resource plus 30 seconds: the kernel client gives up
+// on a cluster that is gone after that Timeout. Bound the whole call with
+// ctx. It retires the records of released and stale resources. It
+// leaves owned, ambiguous, pending and inaccessible records and every
+// resource without a record alone, never lazily detaches a mount, never
+// forces an unmap and never kills a consumer: a mount that a consumer still
+// holds and a device that is open stay retained. Each release is bounded;
+// one that did not end after it was killed is pending.
+//
+// It returns the Inventory of what it did, with an UnresolvedError when a
+// resource stays unresolved. img and opts are those of Inspect.
+//
+//purpose:lifetime
+func Recover(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Inventory, error) {
+	inventory, err := run(ctx, "recover kernel client resources", img, opts, recoverLimit, "recover", "60")
+	if err != nil {
+		return inventory, err
+	}
+	if left := inventory.Unresolved(); len(left) > 0 {
+		return inventory, &UnresolvedError{Op: "recover kernel client resources", Resources: left}
+	}
+	return inventory, nil
+}
+
+// recoverLimit is the backstop of one Recover; each release in it is bounded
+// by its own resource's timeout.
+const recoverLimit = 2 * time.Hour
+
+func run(ctx context.Context, op, img string, opts []testcontainers.ContainerCustomizer, limit time.Duration, args ...string) (_ *Inventory, err error) {
+	if img == "" {
+		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("a helper image is required")}
+	}
+	helperOpts := append(append([]testcontainers.ContainerCustomizer{}, opts...), kernelowner.HelperOptions("")...)
+	helper, err := testcontainers.Run(ctx, img, helperOpts...)
+	if helper != nil {
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if terminateErr := helper.Terminate(cleanup); terminateErr != nil {
+				err = errors.Join(err, fmt.Errorf("%s: remove the helper: %w", op, terminateErr))
+			}
+		}()
+	}
+	if err != nil {
+		return nil, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Target: "kernel client helper", Err: err}
+	}
+	reply, err := kernelowner.Run(ctx, helper, op, limit, args...)
+	if err != nil {
+		return nil, kernelowner.Classify(ctx, op, err)
+	}
+	if reply.Status != kernelowner.StatusOK {
+		return nil, refusal(op, reply)
+	}
+	return decode(reply)
+}
+
+func init() { kernelowner.SetRefusal(refusal) }
+
+// refusal is the error of a command that was refused or failed.
+func refusal(op string, reply kernelowner.Reply) error {
+	var detail struct {
+		Resources  []resource `json:"resources"`
+		LockHolder string     `json:"lock_holder"`
+	}
+	_ = reply.Decode(&detail)
+	switch reply.Kind {
+	case "conflict":
+		resources := make([]Resource, 0, len(detail.Resources))
+		for _, r := range detail.Resources {
+			resources = append(resources, r.public())
+		}
+		return &UnresolvedError{Op: op, Resources: resources}
+	case "pending":
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Err: fmt.Errorf("%w: %s (holder %s)", ErrBusy, reply.Message, detail.LockHolder)}
+	case "unregistered", "environment":
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Err: errors.New(reply.Message)}
+	case "unsupported":
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: op, Err: errors.New(reply.Message)}
+	case "invalid":
+		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New(reply.Message)}
+	}
+	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: op, Err: errors.New(reply.Message)}
+}
+
+// resource is a record verdict as owner.py prints it.
+type resource struct {
+	Resource
+	Outcome Outcome         `json:"outcome"`
+	Native  json.RawMessage `json:"native"`
+}
+
+func (r resource) public() Resource {
+	out := r.Resource
+	out.Outcome = r.Outcome
+	if len(r.Native) > 0 && string(r.Native) != "{}" && string(r.Native) != "null" {
+		switch out.Kind {
+		case KindRBDMapping:
+			var m RBDMapping
+			if json.Unmarshal(r.Native, &m) == nil {
+				out.RBD = &m
+			}
+		case KindCephFSMount:
+			var m CephFSMount
+			if json.Unmarshal(r.Native, &m) == nil {
+				out.CephFS = &m
+			}
+		}
+	}
+	return out
+}
+
+// decode reads the inventory of an inspect or recover command.
+func decode(reply kernelowner.Reply) (*Inventory, error) {
+	var raw struct {
+		Boot      string     `json:"boot"`
+		Resources []resource `json:"resources"`
+	}
+	if err := reply.Decode(&raw); err != nil {
+		return nil, fmt.Errorf("decode the kernel client inventory: %w", err)
+	}
+	inventory := &Inventory{Boot: raw.Boot, Resources: make([]Resource, 0, len(raw.Resources))}
+	for _, r := range raw.Resources {
+		inventory.Resources = append(inventory.Resources, r.public())
+	}
+	return inventory, nil
+}

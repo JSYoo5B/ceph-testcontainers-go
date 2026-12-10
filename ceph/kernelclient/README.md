@@ -1,0 +1,111 @@
+# Kernel client ownership
+
+Import `github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient` to see
+and recover the kernel RBD mappings of [`rbd/krbd`](../../rbd/krbd/README.md)
+and the CephFS kernel mounts of
+[`cephfs/kernelmount`](../../cephfs/kernelmount/README.md) after the process
+that owned them is gone. The package starts no fixture: `Inspect` and
+`Recover` each run one short helper container and remove it. See
+[API purpose and purpose tags](../../docs/guides/api-purpose.md).
+
+A mapping or mount belongs to the engine kernel, not to the container that
+made it. Removing the fixture's helper, its consumers and its cluster, as Ryuk
+does after the test process dies, leaves `/dev/rbdN` mapped and the mount in
+place. The fixtures therefore keep an owner record for every mapping and
+mount on the engine host, and this package judges those records against the
+kernel.
+
+## Owner records
+
+- **Where.** The records live in `/run/ctg-kernel-clients/state` of the engine
+  host: the Docker host itself, or the Linux VM of Docker Desktop, never the
+  test host. The CephFS mount points live beside them in
+  `/run/ctg-kernel-clients/mounts`. `/run` is a tmpfs on the investigated
+  engines, so the records go with the kernel state they describe when the
+  engine boots again; a record that survives a boot is judged `stale`.
+- **Liveness.** Each fixture's helper container holds a lease on its record
+  for as long as it runs. A record whose lease is free belongs to an owner
+  that is gone: the test process died and Ryuk removed the helper, or the
+  helper was removed by hand.
+- **Phases.** A fixture writes the record (`intent`) before it maps or
+  mounts and confirms it with the native identity (`confirmed`) afterwards.
+  A record left in `intent` says that the owner died while the kernel was
+  creating the resource.
+- **One command at a time.** Every command that maps, unmaps, mounts,
+  unmounts or recovers holds an engine-wide lock, and the kernel command it
+  starts keeps the lock until it ends. A lock that outlives its owner is a
+  kernel command that is still running.
+
+## Outcomes
+
+`Inspect` judges every record without changing anything; `Recover` acts on
+the same verdicts.
+
+| Outcome | Meaning | `Recover` |
+| --- | --- | --- |
+| `owned` | The owner's helper still holds the lease. | Leaves it. |
+| `orphaned` | The owner is gone and the recorded mapping or mount is present, with the same identity. | Unmounts or unmaps it, confirms its absence, retires the record. |
+| `released` | The owner is gone and the resource is absent, or its device number now maps another image or client instance. | Retires the record. |
+| `retained` | A consumer still holds the mount, or the device is open. | Leaves it and names the holders. |
+| `ambiguous` | The owner died before it confirmed its mapping and a new mapping of the same image exists that no record claims, or another mount sits at the record's mount point. | Leaves it: ownership is not established. |
+| `pending` | A kernel command still holds the engine lock. | Fails with `ErrBusy` within its bound. |
+| `inaccessible` | The record cannot be read. | Leaves it. |
+| `stale` | The record belongs to an earlier boot of the engine kernel. | Retires the record. |
+
+`orphaned`, `retained`, `ambiguous`, `pending` and `inaccessible` are
+unresolved (`Outcome.Unresolved`): while one exists, `krbd.Run` and
+`kernelmount.Run` refuse with an error that matches `ErrUnresolved` and lists
+them, before they create anything.
+
+## Recovery
+
+```golang
+inventory, err := kernelclient.Inspect(ctx, clientImage)
+if err != nil {
+	t.Fatal(err) // ErrBusy while a kernel command runs; unreadable is not clean
+}
+for _, r := range inventory.Unresolved() {
+	t.Logf("%s %s %s: %s", r.Kind, r.ID, r.Outcome, r.Detail)
+}
+inventory, err = kernelclient.Recover(ctx, clientImage)
+// err matches ErrUnresolved when something stays: release the holders it
+// names, wait for the pending command, and call Recover again.
+```
+
+`clientImage` is any image with `python3`, such as a cluster's client image
+(`ceph.FactsOf(cluster).Images.Client`). `Recover` unmounts every orphaned
+mount first and then unmaps every orphaned mapping, each bounded by three
+times the `Timeout` of the fixture that made it plus 30 seconds; bound the
+whole call with its context. It never lazily detaches a mount, never forces an unmap, never kills
+a consumer and never touches a mapping or mount without a record, so it
+cannot remove another run's resources. It does not retry: an unresolved
+resource stays inspectable until the next call.
+
+The release does not need the cluster. The fixtures map and mount with
+`mount_timeout` and `osd_request_timeout` set to their `Timeout`, so with the
+cluster gone the kernel client gives up on it after that long, and the
+release ends. A release that does not end within its bound is killed and
+reported `pending`. A kernel command that no signal ends keeps the engine
+lock: every later map, mount, `Inspect` and `Recover` on that engine then
+fails with `ErrBusy` until the engine kernel restarts.
+
+## Three kinds of cleanup
+
+- **Normal cleanup** is the fixture's `Terminate`, while the cluster still
+  runs, after the consumers are gone.
+- **Owner-loss recovery** is `Recover` from a later process, without the
+  dead owner's handles. It is for the records that a killed test process
+  left behind.
+- **Unrecoverable engine state** is a release that stays `pending`, or a
+  device or mount that the kernel cannot drop. Only an operator-arranged
+  restart of the engine kernel clears it; on Docker Desktop follow
+  [Restart, verify and retire](../../docs/guides/desktop-modules.md#restart-verify-and-retire).
+  The records of the earlier boot are then `stale` and `Recover` retires
+  them.
+
+## Limits
+
+- The kernel clients are opt-in. No other fixture maps or mounts through the
+  kernel, and nothing here loads a module.
+- The records describe what the fixtures of this package made. They are not a
+  host-wide garbage collector, and `Recover` is not a storage controller.
