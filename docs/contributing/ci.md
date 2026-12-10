@@ -1658,7 +1658,7 @@ leaves the engine's modules and mappings unchanged.
 `TestCephFSKernelMountKeyType`) exercise `rbd/krbd` and `cephfs/kernelmount`:
 two independent mappings or mounts, their native identity, a payload that an
 ordinary consumer writes and flushes and that librbd or RADOS reads back, a
-read-only snapshot mapping or mount that refuses writes, a release refused
+read-only snapshot mapping or read-only mount that refuses writes, a release refused
 while a consumer holds the device or mount, a bystander that keeps its
 identity, session and I/O after the subject's release, and refusals that
 leave nothing behind. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)

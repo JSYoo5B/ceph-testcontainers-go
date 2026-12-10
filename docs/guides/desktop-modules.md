@@ -294,24 +294,31 @@ bridge network:
   `krb5enc` ended `partial` (exit 3), reported both as resident additions and
   `restart_required`; a `load` of the client set then reported them
   `owned_resident`, inserted `libceph`, `rbd` and `ceph` and completed;
-- `TestDesktopRBDKernelClient` mapped a fixture image through krbd, matched
-  the device's cluster FSID, pool, image and image ID and the image watcher's
-  client ID, wrote 4 MiB with direct I/O and read it back, unmapped it while a
-  second mapping and an unrelated mapping of another cluster stayed, and read
-  the same bytes through librbd;
-- `TestDesktopCephFSKernelMount` mounted a fixture filesystem with the kernel
-  client (type `ceph`, the fixture's FSID, filesystem and user, a kernel MDS
-  session), wrote 1 MiB and read it back with direct I/O and from the data
-  object in RADOS, and unmounted it while a second mount and its session
-  stayed;
-- both passed as the `desktop_kernel_clients` batch under the CI pass rules;
-  with a failure injected after the map or mount, their cleanup removed the
-  test's mappings and mounts and reported them;
+- `TestKRBDFixture` mapped two images through `rbd/krbd`, matched each
+  device's sysfs identity and the image watcher's kernel client ID, had an
+  unprivileged busybox consumer write and flush 4 MiB that librbd read back,
+  mapped a snapshot read-only and saw a write refused, kept a device that a
+  consumer held open as `retained`, and unmapped the subject while the
+  bystander kept its identity, watcher and I/O;
+- `TestCephFSKernelMount` mounted a namespace-isolated subvolume twice through
+  `cephfs/kernelmount` (type `ceph`, the cluster's FSID, filesystem, root and
+  client, one MDS session found by the mount's host name), had a consumer
+  write and flush 1 MiB that RADOS returned from the data object, mounted it
+  read-only and saw a write refused, kept a mount that a consumer's bind held
+  as `retained` and named the consumer, and unmounted the subject while the
+  bystander kept its session and I/O;
+- an unmap of an exclusive-lock image whose cluster had been removed, mapped
+  without `osd_request_timeout`, waited in the kernel for the cluster to
+  release the lock, in a state that SIGKILL did not end; it kept the engine
+  lock of the kernel client fixtures, so the following maps, mounts and
+  recoveries on that VM failed with `ErrBusy` until the VM restarts. Mapped
+  with `mount_timeout` and `osd_request_timeout` of 20 seconds, as the
+  fixtures map, the same unmap ended after 85 seconds;
 - after `docker desktop restart`, the VM had a new boot without `/sys/bus/rbd`,
   the `ceph` filesystem type or any of the five modules, `load` was refused with
-  `state_conflict`, `verify-restart` and `retire` succeeded, and both tests
-  skipped until the modules are loaded again.
+  `state_conflict`, `verify-restart` and `retire` succeeded, and the modules
+  could be loaded again.
 
-The kernel clients used the cluster's default `aes256k` CephX keys.
-Other Ceph releases, Messenger modes and network modes, other Desktop versions
-or backends, amd64 and Windows are not qualified.
+The kernel clients used AES CephX keys. Other Ceph releases, Messenger modes
+and the host network mode, other Desktop versions or backends, amd64 and
+Windows are not qualified on Desktop.
