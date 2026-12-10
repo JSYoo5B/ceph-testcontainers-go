@@ -46,7 +46,8 @@ const (
 	OutcomeRetained Outcome = "retained"
 	// OutcomeAmbiguous is a record whose owner died before it confirmed
 	// what it created while a matching resource exists whose owner cannot be
-	// established, a record whose mount point holds a mount that is not
+	// established (at the record's mount point, or elsewhere while that
+	// point is empty), a record whose mount point holds a mount that is not
 	// its intent's, or a confirmed mount that another mount covers at its
 	// point or that was moved to another path of the engine daemon's mount
 	// namespace.

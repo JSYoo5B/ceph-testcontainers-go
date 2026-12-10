@@ -283,3 +283,48 @@ func TestEngineCopyHoldsSuperblock(t *testing.T) {
 		})
 	}
 }
+
+// TestUnconfirmedMountElsewhere keeps an unconfirmed mount record whose
+// point is empty as ambiguous while a mount matching its intent that no
+// other record holds survives elsewhere: moved within the engine mount
+// namespace, or in another mount namespace. A matching mount that another
+// confirmed record describes does not count.
+func TestUnconfirmedMountElsewhere(t *testing.T) {
+	const other = "00000000-0000-4000-8000-000000000012"
+	for name, setup := range map[string]func(e engine, engineMounts string){
+		"moved in the engine": func(e engine, engineMounts string) {
+			write(t, engineMounts, mountAt("60", "0:60", "/srv/moved", fsid))
+		},
+		"another namespace": func(e engine, engineMounts string) {
+			e.process(t, "200", "consumer", "mnt:[2]")
+			write(t, filepath.Join(e.proc, "200/mountinfo"), mountAt("80", "0:60", "/data", fsid))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			setup(e, e.dockerd(t))
+			e.cephfsRecord(t, cephfsMounted, "intent")
+			if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" {
+				t.Errorf("inspect: %v", got)
+			}
+			if got := e.run(t, "umount", cephfsMounted, "5"); got["outcome"] != "ambiguous" {
+				t.Errorf("umount: %v", got)
+			}
+			if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" || got["action"] != "none" {
+				t.Errorf("recover: %v", got)
+			}
+			requireKept(t, e, cephfsMounted)
+		})
+	}
+
+	e := newEngine(t)
+	engineMounts := e.dockerd(t)
+	e.cephfsRecord(t, other, "confirmed")
+	e.cephfsRecord(t, cephfsMounted, "intent")
+	e.process(t, "200", "consumer", "mnt:[2]")
+	write(t, engineMounts, mountLine("50", "0:50", other, fsid))
+	write(t, filepath.Join(e.proc, "200/mountinfo"), mountAt("80", "0:50", "/data", fsid))
+	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "released" {
+		t.Errorf("another record's mount made the intent %v", got)
+	}
+}

@@ -722,22 +722,45 @@ def cephfs_release_readable(record, engine, lockfd):
     return {"outcome": "retained", "detail": "the unmount failed: %s" % os.strerror(code or errno.EIO)}
 
 
-def cephfs_candidate(record, engine):
+def matches_intent(e, spec):
+    options = e["options"].split(",")
+    return (e["fstype"] == "ceph" and e["source"].endswith(":" + spec["root"]) and "fsid=" + spec["fsid"] in options
+            and "name=" + spec["user"] in options
+            and ("mds_namespace=" + spec["filesystem"] in options or "fs=" + spec["filesystem"] in options))
+
+
+def cephfs_candidate(record, engine, items):
     """The mount an unconfirmed record made: the only mount at the record's
     own point, whose cluster, client, filesystem and root are the intent's.
-    Anything else at the point is ambiguous and stays mounted."""
+    Anything else at the point is ambiguous and stays mounted. An empty
+    point is absent only when no mount matching the intent survives in any
+    mount namespace apart from those the other records of this boot hold
+    (elsewhere): the mount may have been moved away, or copied before it was
+    unmounted."""
     spec = record["spec"]
     point = "%s/%s" % (MOUNTS, record["id"])
-    entries = [e for e in engine_mounts(engine) if e["point"] == point]
-    if not entries:
-        return "absent", None
-    e = entries[-1]
-    options = e["options"].split(",")
-    if (len(entries) == 1 and e["fstype"] == "ceph" and e["root"] == "/" and e["source"].endswith(":" + spec["root"])
-            and "fsid=" + spec["fsid"] in options and "name=" + spec["user"] in options
-            and ("mds_namespace=" + spec["filesystem"] in options or "fs=" + spec["filesystem"] in options)):
-        return "present", e
-    return "ambiguous", e
+    entries = engine_mounts(engine)
+    here = [e for e in entries if e["point"] == point]
+    if here:
+        e = here[-1]
+        if len(here) == 1 and e["root"] == "/" and matches_intent(e, spec):
+            return "present", e
+        return "ambiguous", e
+    others = [r for r in items if r.get("kind") == "cephfs" and r.get("id") != record.get("id") and r.get("boot") == record.get("boot")]
+    points = {r.get("point") or "%s/%s" % (MOUNTS, r.get("id")) for r in others}
+    claimed = {(r.get("native") or {}).get("dev") for r in others if r.get("phase") == "confirmed"}
+    claimed |= {e["dev"] for e in entries if e["point"] in points}
+    found = [e for e in entries if matches_intent(e, spec) and e["dev"] not in claimed]
+    if not found:
+        for _, _, table in namespaces(ns(engine, "mnt")):
+            found += [e for e in table if matches_intent(e, spec) and e["dev"] not in claimed]
+    if found:
+        return "elsewhere", found[-1]
+    return "absent", None
+
+
+ELSEWHERE = ("the record's point is empty, but a mount matching its intent that no other record holds exists elsewhere; "
+             "it may be the record's mount moved or copied away")
 
 
 def cmd_mount(rid, spec, lock_seconds, seconds):
@@ -800,7 +823,7 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
     # each wait of the teardown may last the mount timeout.
     how, code = wait_child(pid, r, bound(record))
     try:
-        state, entry = cephfs_candidate(record, engine)
+        state, entry = cephfs_candidate(record, engine, records())
     except Unreadable as e:
         emit(status="uncertain", how=how, errno=code, key_type=key_type, candidate="inaccessible",
              message="the outcome of the mount is not established (%s); the record is kept for recovery" % e)
@@ -831,13 +854,15 @@ def umount_record(rid, lockfd):
         emit(status="ok", outcome="released", detail="no record")
     engine = engine_pid()
     if record.get("phase") != "confirmed":
-        state, entry = cephfs_candidate(record, engine)
+        state, entry = cephfs_candidate(record, engine, records())
         if state == "absent":
             retire(record)
             remove_point(engine, record["point"])
             emit(status="ok", outcome="released", detail="the unconfirmed mount does not exist")
         if state == "ambiguous":
             emit(status="ok", outcome="ambiguous", detail="a different mount sits at the record's point")
+        if state == "elsewhere":
+            emit(status="ok", outcome="ambiguous", detail=ELSEWHERE, candidates=[entry])
         record["native"], record["phase"] = dict(entry, point=record["point"], hostname=record["spec"].get("hostname", "")), "confirmed"
         save(record)
     result = cephfs_release(record, engine, lockfd)
@@ -869,7 +894,7 @@ def classify(items, engine):
         boot, claimed, unreadable = None, set(), str(e)
     for record in items:
         try:
-            out.append(verdict(record, boot, claimed, engine, unreadable))
+            out.append(verdict(record, boot, claimed, engine, unreadable, items))
         except Unreadable as e:
             out.append(dict(base_of(record), outcome="inaccessible", detail="its state cannot be read: %s" % e))
     return out
@@ -880,7 +905,7 @@ def base_of(record):
             "spec": record.get("spec", {}), "native": record.get("native", {}), "created": record.get("created", "")}
 
 
-def verdict(record, boot, claimed, engine, unreadable):
+def verdict(record, boot, claimed, engine, unreadable, items):
     rid = record.get("id", "")
     base = base_of(record)
     if record.get("invalid"):
@@ -916,12 +941,14 @@ def verdict(record, boot, claimed, engine, unreadable):
             if state in ("present", "held"):
                 return dict(base, outcome="retained", holders=held, detail="consumers still hold the mount")
             return dict(base, outcome="released", detail="no mount of its superblock is left")
-        state, entry = cephfs_candidate(record, engine)
+        state, entry = cephfs_candidate(record, engine, items)
         if state == "present":
             return dict(base, outcome="orphaned", native=dict(entry, point=record["point"], hostname=record["spec"].get("hostname", "")),
                         detail="the owner died before it confirmed its mount; the mount at its own point matches it")
         if state == "ambiguous":
             return dict(base, outcome="ambiguous", detail="a different mount sits at the record's point")
+        if state == "elsewhere":
+            return dict(base, outcome="ambiguous", candidates=[entry], detail=ELSEWHERE)
         return dict(base, outcome="released", detail="the unconfirmed mount does not exist")
     return dict(base, outcome="inaccessible", detail="unknown record kind")
 
