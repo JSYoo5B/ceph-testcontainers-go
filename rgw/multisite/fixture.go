@@ -236,9 +236,9 @@ func WithTopology(config TopologyConfig) Option {
 // user metadata to replicate there.
 //
 // The two-zone setup, and each further WithTopology zone, is bounded by
-// six minutes in addition to ctx. A secondary zone cannot start on Ceph
-// 19.2.6, whose master gateway refuses its realm pull; use 19.2.5 (see the
-// repository's known release issues guide).
+// six minutes in addition to ctx. On Ceph 19.2.6 the master gateway refuses
+// the realm pull of a secondary zone unless the test binary is built with the
+// ceph_bug_79803 tag (see the repository's bug compatibility guide).
 //
 // Timing.IncrementalSync fixes qualified idle polling for each owned gateway
 // from startup, including subsequently added zones. It is qualified only for
@@ -736,8 +736,17 @@ func (r *rgwRealmAccess) admin(ctx context.Context, client testcontainers.Contai
 // adminInGroup runs radosgw-admin in client, a setup client that the fixture
 // recorded for its cluster, as gwbase.AdminPrefix does.
 func (r *rgwRealmAccess) adminInGroup(ctx context.Context, client testcontainers.Container, group, zone string, args ...string) ([]byte, error) {
-	data, _, err := gwbase.AdminPrefix(ctx, nil, client, 0, gwbase.AdminArgv(gwbase.Scope{Realm: r.config.Realm, Zonegroup: group, Zone: zone}, args...))
+	data, _, err := gwbase.AdminPrefix(ctx, nil, client, 0, adminArgv(gwbase.AdminArgv(gwbase.Scope{Realm: r.config.Realm, Zonegroup: group, Zone: zone}, args...)))
 	return data, err
+}
+
+// adminArgv is the radosgw-admin command line argv as a fixture CLI client
+// runs it: with remoteSigning after the program name.
+func adminArgv(argv []string) []string {
+	if len(remoteSigning) == 0 || len(argv) == 0 {
+		return argv
+	}
+	return slices.Insert(slices.Clone(argv), 1, remoteSigning...)
 }
 
 func (r *rgwRealmAccess) zoneGroupName(zone string) string {

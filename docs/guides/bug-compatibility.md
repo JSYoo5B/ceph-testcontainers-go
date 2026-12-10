@@ -4,15 +4,94 @@ A `ceph_bug_<id>` build tag selects a compatibility path for one behavioral
 Ceph defect. The CI planner validates a selection, and the tagged runtime
 workflow carries one selection input through every job (see
 [Bug compatibility selection](../contributing/ci.md#bug-compatibility-selection)).
-No caller sets that input. This page lists the registered tags. The policy
+No caller sets that input; Periodic builds the cells of an affected patch
+with its tag (see
+[Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing)).
+This page lists the registered tags. The policy
 for adding, maintaining and retiring one is in
 [Bug compatibility tags](../contributing/bug-compatibility.md); see also the
 [release/image guide](releases-and-images.md).
 
 ## Registered tags
 
-No tag is registered yet, so there is no supported tag to enable and no
-ordinary/compatibility build pair exists.
+| Tag | Defect | Affected images | Compatibility path |
+| --- | --- | --- | --- |
+| [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
+
+### `ceph_bug_79803`
+
+- Identity: the tag `ceph_bug_79803` names Ceph Tracker 79803, an RGW
+  regression of Squid 19.2.6 and Tentacle 20.2.4 that refuses an AWS
+  signature version 4 request carrying an `x-amz-` header outside its signed
+  headers. The `tracker` of its catalogue entry is the authoritative link.
+  The affected operation is every `rgw/multisite` command that sends a
+  request to another zone's gateway: the realm pull of a secondary zone in
+  `Run`, `AddZone`, `AddZonegroup`, the `Pull*Period` methods and sync
+  policy publication, and the period commit that a secondary forwards to the
+  metadata master. The client side of the same defect, `radosgw-admin`
+  leaving `x-amz-content-sha256` unsigned, is changed in Ceph Tracker 73315;
+  it has no tag of its own, because the path works around the gateway's
+  refusal of what that client sends.
+- Defect evidence: on 19.2.6 the master gateway answers a secondary's
+  `GET /admin/realm` with 403, its debug log says
+  `'x-amz-content-sha256' supplied, but not in CanonicalHeaders`, and
+  `radosgw-admin` exits 13 (`EACCES`). The client signs
+  `date;host;x-amz-date` and sends `x-amz-content-sha256: UNSIGNED-PAYLOAD`
+  beside them. With only the realm pull signed by version 2, the secondary's
+  `POST /admin/realm/period`, the period commit it forwards, is refused with
+  403 next. The gateway skips the check when `rgw_sigv4_insecure` is set.
+- Image boundaries, on Linux amd64 with the aggregate
+  `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-<release>-all` for
+  every role:
+  - Affected: 19.2.6, `ceph version 19.2.6 (f9fd95b4335bad6a26d7a74468f55d269e8dbef4)`.
+  - Not affected: 19.2.5, `ceph version 19.2.5 (abc7aa7f2701e5d46878fd5e6bb7e2955f1a395a)`,
+    whose gateway accepts the unsigned header; 19.2.7,
+    `ceph version 19.2.7 (9ec952b9f9668e9fa97e29a4c2b51e951674df2a)`, whose
+    `radosgw-admin` signs it; 20.2.4,
+    `ceph version 20.2.4 (7f793731f1b39eb4f465e960113d2363c311b964)`,
+    which starts a secondary zone without the tag. Its gateway has the check,
+    so its `radosgw-admin` is taken to sign the header; its signed headers
+    were not logged.
+  - Not verified: arm64, the upstream `quay.io/ceph/ceph` images, the other
+    Tentacle patches, Umbrella and custom builds.
+- Behavior: on the ordinary path every fixture command runs as the
+  release's `radosgw-admin` runs it. On the compatibility path every command
+  that the fixture runs in its CLI clients carries
+  `--rgw-s3-client-max-sig-ver 2`, so `radosgw-admin` signs what it sends with
+  AWS signature version 2, which covers every `x-amz-` header. No gateway is
+  reconfigured: `rgw_sigv4_insecure` stays off, and every gateway verifies
+  every request, the SUT's included, as the release does. Both paths keep the
+  final success criteria of `multisite.Run`: the secondary zone starts, every
+  zone commits the same period, and the sync status, replication and cleanup
+  checks pass. The compatibility path needs a gateway that accepts a
+  version 2 signature from the realm's system user. 19.2.5 and 19.2.7 do, and
+  `TestMultiClusterRGWMultisite` passes there with the tag too. A gateway
+  that refused version 2 signatures would refuse the path; none was run.
+- Selection: select it for an image whose gateway refuses the unsigned
+  header while its `radosgw-admin` sends it, which is the official 19.2.6
+  images. Leave it out for 19.2.5, 19.2.7, Tentacle and Umbrella, and for a
+  custom 19.2.6 build whose `radosgw-admin` signs the header or whose gateway
+  accepts it. A test binary takes it as a build tag
+  (`go test -tags=all,ceph_bug_79803`), and the CI planner as
+  `--bug-compatibility ceph_bug_79803`.
+- Conflicts and scope: no registered tag conflicts with it. The selection
+  applies to every `rgw/multisite` fixture of the binary, so one binary
+  cannot run one realm on the ordinary path and another on the compatibility
+  path. A command that a test runs outside the fixture's CLI clients, such
+  as `rgw.Gateway.Admin` in a gateway, signs as the release does in either
+  build.
+- Verification: `TestRGWFixtureCommandsCarryTheBuildSigning`
+  (`rgw/multisite`) runs in both builds (`make test`) and requires the build's
+  signing options on every fixture command, the join's realm pull and period
+  commit included; `make tag-compile` compiles the module with
+  `all,ceph_bug_79803`; the planner's `plan`, `verify` and `compile` accept
+  the selection. Natively, `TestMultiClusterRGWMultisite` (bridge) and
+  `TestHostNetworkRGWMultisite` (host) pass on 19.2.6 with the tag and fail
+  without it with the symptom above; `TestMultiClusterRGWMultisite` passes on
+  19.2.5 and 19.2.7 with and without the tag, and on 20.2.4 without it.
+- Execution provenance: Periodic records the selection in each cell's plan
+  and receipt and shows it in its job summaries beside the images that ran.
+- Maintenance: supported. Periodic selects it for every 19.2.6 cell.
 
 The machine-readable record is
 [`bug-compatibility-tags.json`](bug-compatibility-tags.json). The CI planner

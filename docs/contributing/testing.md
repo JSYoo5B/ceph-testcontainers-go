@@ -377,7 +377,8 @@ Tentacle 20.2.x is the default. For Squid, set
 `CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.5`, the patch CI runs; other patches
 are covered only as far as
 [Supported releases](../guides/releases-and-images.md#supported-releases)
-says (RGW multisite cannot start on 19.2.6).
+says (RGW multisite starts on 19.2.6 only with `-tags=all,ceph_bug_79803`;
+see [Bug compatibility](../guides/bug-compatibility.md#ceph_bug_79803)).
 
 `scenario-default` and `scenario` default to `SCENARIO_IMAGE_LAYOUT=all`, which unsets
 the role variables and runs the internal test aggregate even if `CEPH_TEST_IMAGE` is

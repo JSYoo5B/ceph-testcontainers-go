@@ -265,6 +265,28 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sample.validate_plan(original, [])
 
+    def test_only_an_affected_patch_selects_its_bug_compatibility_path(self):
+        # Every cell of a patch that carries a registered bug is built with
+        # its tag, the multisite control included; other cells keep the
+        # ordinary build.
+        for number in range(40):
+            for plan in self.bundle(seed='bugs-' + str(number))['runs']:
+                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_79803'] if plan['release'] == '19.2.6' else [])
+        multisite = next(p for p in tags.discover(self.catalog)['include']
+                         if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
+        plan = self.plan('targeted', release='19.2.6', profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
+        self.assertEqual(plan['bug_compatibility'], ['ceph_bug_79803'])
+        sample.validate_plan(plan, self.catalog)
+        for selection in ([], ['ceph_bug_synthetic_a'], ['ceph_bug_79803', 'ceph_bug_79803']):
+            bad = copy.deepcopy(plan)
+            bad['bug_compatibility'] = selection
+            bad['plan_sha256'] = sample.digest({k: v for k, v in bad.items() if k != 'plan_sha256'})
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                sample.validate_plan(bad, self.catalog)
+        with mock.patch.dict(sample.BUG_COMPATIBILITY, {'19.2.6': ('ceph_bug_synthetic_a',)}), \
+                self.assertRaisesRegex(ValueError, 'unregistered bug compatibility tag'):
+            self.plan('targeted', release='19.2.6', profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
+
     def test_a_plan_names_images_by_tag_and_needs_no_registry_digest(self):
         # Every mode: the plan holds tags only, validates as it is, and
         # nothing in it waits for a digest that a registry would supply.
@@ -474,9 +496,11 @@ class ExecutionControls(unittest.TestCase):
         test_images, when given, is the summary the fake preparation writes."""
         plan = self.plan if plan is None else plan
         calls, clock, arguments = [], [0.0], []
+        commands = []
         def fake(argv, log, seconds, env=None):
             phase = 'native' if 'native' in argv else 'test_images' if any('in_test_images.py' in s for s in argv) else 'compile' if 'compile' in argv else 'modules'
             calls.append(phase)
+            commands.append(argv)
             if phase == 'test_images':
                 arguments.append(argv)
                 if test_images is not None:
@@ -513,7 +537,7 @@ class ExecutionControls(unittest.TestCase):
                 code = executor.execute(root/'plan.json', root/'results', trial=True, runner=fake)
             result = json.loads((root/'results/periodic-run.json').read_text())
         sample.validate_receipt(result)
-        self.arguments = arguments
+        self.arguments, self.commands = arguments, commands
         return code, result, calls
 
     def test_aggregate_cell_runs_entries_whose_helper_images_were_prepared(self):
@@ -599,6 +623,20 @@ class ExecutionControls(unittest.TestCase):
                 self.assertNotIn('native', calls)
                 self.assertFalse(result['complete'])
                 self.assertEqual(result['classification'], 'incomplete_or_failed' if clean else 'cleanup_failure')
+
+    def test_an_affected_patch_compiles_and_records_its_bug_compatibility_selection(self):
+        multisite = next(p for p in tags.discover(self.catalog)['include']
+                         if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
+        for release, selected in (('19.2.6', ['ceph_bug_79803']), ('19.2.5', []), ('19.2.7', [])):
+            with self.subTest(release=release):
+                bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release,
+                                            profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
+                code, result, _ = self.run_control(plan=bundle['runs'][0])
+                self.assertEqual(code, 0)
+                self.assertEqual(result['bug_compatibility'], selected)
+                compiles = [argv for argv in self.commands if 'compile' in argv and 'native' not in argv]
+                self.assertEqual(len(compiles), 1)
+                self.assertEqual(compiles[0][compiles[0].index('--bug-compatibility') + 1], ','.join(selected))
 
     def test_nonzero_native_exit_cannot_become_a_pass_from_a_stale_report(self):
         _, result, _ = self.run_control('native')

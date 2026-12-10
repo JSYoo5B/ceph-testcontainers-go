@@ -654,7 +654,7 @@ func (f *Fixture) syncPolicyAdmin(ctx context.Context, zone *rgwZoneState, group
 		return nil, err
 	}
 	status := (len(args) >= 2 && args[0] == "sync" && args[1] == "status") || (len(args) >= 3 && args[0] == "bucket" && args[1] == "sync" && args[2] == "status")
-	return syncNativeExecMode(ctx, zone.client, status, gwbase.CommandArgs(f.zoneScope(zone, group), args...))
+	return syncNativeExecMode(ctx, zone.client, status, adminArgv(gwbase.CommandArgs(f.zoneScope(zone, group), args...)))
 }
 
 // rgwNoSuchBucket is the whole stderr of radosgw-admin for a bucket the zone

@@ -41,6 +41,12 @@ RANDOM_SHARE = (3, 5)
 # image source, like a profile that needs no Ceph.
 ONCE_PER_DRAW = ('process_interruption',)
 SHA = re.compile(r'[a-f0-9]{40}\Z')
+# Catalogued patches whose official images carry a registered behavioral
+# Ceph bug (docs/guides/bug-compatibility.md), with the tags that select its
+# compatibility path. Every cell of such a patch compiles its binaries with
+# that selection, so its entries run the path that matches the image; the
+# cells of every other patch keep the ordinary build.
+BUG_COMPATIBILITY = {'19.2.6': ('ceph_bug_79803',)}
 UPSTREAM = 'quay.io/ceph/ceph'
 # pruned: the ceph-testcontainers-images role or aggregate tags; upstream:
 # the release tag of the official Ceph image, an aggregate.
@@ -103,6 +109,13 @@ def patch_inventory():
             elif chosen.get('eligibility') != 'artifact_unavailable' or 'reference' in chosen:
                 raise ValueError('unknown image eligibility')
     return data['releases']
+
+def bug_compatibility(release):
+    """The bug compatibility selection of a patch's cells, validated
+    against the registry; empty for a patch without one."""
+    selected = list(BUG_COMPATIBILITY.get(release, ()))
+    tags.bug_selection(tags.load_bug_registry(), ','.join(selected))
+    return selected
 
 def aggregate_plan(release, source):
     """Whether a plan runs one aggregate for every role: the upstream source
@@ -327,6 +340,8 @@ def validate_plan(plan, catalog):
     expected_images = image_selection(plan['release'], source, aggregate, plan['entries'])
     if plan['images'] != expected_images:
         raise ValueError('planned images differ from the source-declared references')
+    if plan.get('bug_compatibility') != bug_compatibility(plan['release']):
+        raise ValueError('planned bug compatibility selection differs from the patch catalogue')
     profiles = {p['id']: p for p in required_profiles(catalog) + optional_profiles(catalog)}
     if len({e['id'] for e in plan['entries']}) != len(plan['entries']):
         raise ValueError('duplicate planned entry')
@@ -489,6 +504,7 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
                 'reason':'explicit_target' if mode == 'targeted' else 'random_sample',
                 'release':version,'source':chosen_source,
                 'images':image_selection(version,chosen_source,aggregate,chosen),
+                'bug_compatibility':bug_compatibility(version),
                 'platform':'linux/amd64','entries':chosen,'catalogue_sha256':catalogue_digest(catalog),
                 'budget_seconds':BUDGET_SECONDS,'maximum_runner_minutes':sum(RUNNER_MINUTES.values()),
                 'scope':'flaky_discovery_sample_not_support'}
@@ -571,11 +587,13 @@ def main():
                           +'; '+str(selection['random'])+' random and '+str(selection['balancing'])
                           +' balancing entries on '+str(selection['cells'])+' cells.\n\n')
             components = {d['key']: d['component'] for d in (selection or {}).get('drawn', [])}
-            out.write('| Release | Source | Profile | Tests | Network | Share |\n| --- | --- | --- | --- | --- | --- |\n')
+            out.write('| Release | Source | Bug compatibility | Profile | Tests | Network | Share |\n'
+                      '| --- | --- | --- | --- | --- | --- | --- |\n')
             for plan in bundle['runs']:
+                bugs = ', '.join(plan['bug_compatibility']) or 'none'
                 for e in plan['entries']:
                     share = components.get(selection_key(e), 'directed') if selection else 'explicit'
-                    out.write('| '+plan['release']+' | '+plan['source']+' | '+e['profile']['id']+' | '+', '.join(e['tests'])
+                    out.write('| '+plan['release']+' | '+plan['source']+' | '+bugs+' | '+e['profile']['id']+' | '+', '.join(e['tests'])
                               +' | '+(e['network'] or 'default')+' | '+share+' |\n')
 
 

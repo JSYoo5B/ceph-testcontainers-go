@@ -110,10 +110,13 @@ this policy or filled with placeholder IDs:
   was selected. The planner refuses unregistered selections and requires each
   registered tag's sources to constrain on it; it does not prove that a
   compiled source behaves differently.
-- Which callers may set a selection, and for which image cohorts.
-  `tagged-runtime.yml` takes it as one input, history rows record it and job
-  summaries show it beside the images the job ran, but no caller sets it yet.
-  Every additional supported tag adds configurations to maintain.
+- Which callers other than Periodic may set a selection, and for which image
+  cohorts. Periodic builds every cell of a catalogued patch whose official
+  images carry a registered bug with that bug's tag (see
+  [Periodic runs](ci.md#selection-evidence-and-failure-routing)).
+  `tagged-runtime.yml` takes a selection as one input, history rows record it
+  and job summaries show it beside the images the job ran, but no caller sets
+  it. Every additional supported tag adds configurations to maintain.
 
 ## Identity binding and retirement
 
@@ -142,10 +145,11 @@ it lives and which edits change it.
 
 ### Changes to an existing tag
 
-How the binding of an existing tag may change (link edits, retirement,
-reactivation) is decided with the first registered tag. Until then a retired
-entry is never deleted, its spelling never names another defect, and a
-retired tag is never made supported again.
+A link edit for the same defect is an alias and follows the procedure above.
+Retirement sets the entry's `status` to `retired` and removes the tag from
+every source constraint in the same change. A retired entry is never
+deleted, its spelling never names another defect, and a retired tag is never
+made supported again.
 
 ### Checks
 

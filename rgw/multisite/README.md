@@ -231,7 +231,8 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   with `NotImplemented`. IAM non-root principals and cross-account or
   cross-tenant principal translation are refused by the helpers.
 - Releases: Tentacle 20.2.4 is the default. On Squid use 19.2.5; 19.2.6
-  cannot start a secondary zone (see
+  starts a secondary zone only in a test binary built with the
+  `ceph_bug_79803` tag (see
   [Known release issues](../../docs/guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
   Squid replicates nothing for a user-mode pipe with an
   account root user, which `CreatePipe` refuses with `ceph.ErrUnsupported`.

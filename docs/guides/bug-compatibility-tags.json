@@ -1,5 +1,15 @@
 {
   "schema": "ceph-bug-compatibility-tags/v1",
-  "tags": [],
+  "tags": [
+    {
+      "tag": "ceph_bug_79803",
+      "tracker": "https://tracker.ceph.com/issues/79803",
+      "status": "supported",
+      "sources": [
+        "rgw/multisite/admin_signing.go",
+        "rgw/multisite/admin_signing_ceph_bug_79803.go"
+      ]
+    }
+  ],
   "conflicts": []
 }
