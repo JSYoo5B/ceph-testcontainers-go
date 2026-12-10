@@ -322,6 +322,11 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	if linux && has(CapabilityImmutableObjectCache) {
 		errs = append(errs, observeImmutableObjectCache(ctx, probes, request.Images.Ceph, report)...)
 	}
+	for _, client := range []kernelClient{kernelRBD, kernelCephFS} {
+		if linux && has(client.capability) {
+			errs = append(errs, observeKernelClient(ctx, probes, request.Images.Ceph, report, client)...)
+		}
+	}
 	return errs
 }
 

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 104,
+  "count": 114,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -56,6 +56,18 @@
       "current": "ceph/preflight.CapabilityImmutableObjectCache",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityKernelCephFS",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityKernelCephFS",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityKernelRBD",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityKernelRBD",
       "decision": "baseline"
     },
     {
@@ -314,6 +326,54 @@
       "current": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImmutableObjectCacheSocketDirectory",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelCephFSFilesystem",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelCephFSFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelCephFSHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelCephFSHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelCephFSPrivileges",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelCephFSPrivileges",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDControl",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDControl",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDDevices",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDDevices",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDDriver",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDDriver",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDHelperStart",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDPrivileges",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDPrivileges",
       "decision": "baseline"
     },
     {

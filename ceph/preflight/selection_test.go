@@ -47,7 +47,7 @@ func TestSelectionChild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	report, err := Observe(t.Context(), Request{Capabilities: both})
+	report, err := Observe(t.Context(), Request{Capabilities: append(slices.Clone(both), kernelClients...)})
 	data, marshalErr := json.Marshal(report)
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
@@ -179,8 +179,12 @@ func TestInspectUsesTheSelectedEngine(t *testing.T) {
 	if report.Engine.ServerVersion != "99.0.0-selected" || report.Engine.Transport != "unix" || report.Engine.Desktop == nil || !*report.Engine.Rootless {
 		t.Fatalf("report does not describe the selected engine: %+v", report.Engine)
 	}
-	if report.Verdict(CapabilityEngine) != StateObserved || report.Verdict(CapabilityBlockIODelay) != StateUnknown {
+	if report.Verdict(CapabilityEngine) != StateObserved || report.Verdict(CapabilityBlockIODelay) != StateUnknown ||
+		report.Verdict(CapabilityKernelRBD) != StateUnknown || report.Verdict(CapabilityKernelCephFS) != StateUnknown {
 		t.Fatalf("verdicts:\n%s", report.String())
+	}
+	if check, _ := report.Lookup(CheckKeyKernelRBDDriver); check.State != StateNotRun {
+		t.Fatalf("inspect level observed the kernel: %+v", check)
 	}
 	requests := engine.recorded()
 	if !slices.Contains(requests, "GET /info") {
@@ -217,7 +221,8 @@ func TestEngineSelectionKeepsAnsweredFailureUnknown(t *testing.T) {
 			if category != tc.category {
 				t.Fatalf("error category %s (%s), want %s", category, text, tc.category)
 			}
-			if report.Verdict(CapabilityEngine) != tc.engine || report.Verdict(CapabilityBlockIODelay) != tc.delay || report.Verdict(CapabilityBlockIOEIO) != tc.delay {
+			if report.Verdict(CapabilityEngine) != tc.engine || report.Verdict(CapabilityBlockIODelay) != tc.delay || report.Verdict(CapabilityBlockIOEIO) != tc.delay ||
+				report.Verdict(CapabilityKernelRBD) != tc.delay || report.Verdict(CapabilityKernelCephFS) != tc.delay {
 				t.Fatalf("verdicts:\n%s", report.String())
 			}
 			if strings.Contains(text, failing.socket) || strings.Contains(report.String(), failing.socket) {
