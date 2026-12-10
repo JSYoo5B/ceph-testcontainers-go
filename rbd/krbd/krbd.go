@@ -1,0 +1,467 @@
+package krbd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	probe "github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+const (
+	defaultTimeout = 2 * time.Minute
+	lockWait       = time.Minute
+	operation      = "map kernel RBD image"
+)
+
+// Option carries the Config of a mapping to Run. Its Customize does nothing,
+// so it never reaches a container.
+type Option struct{ config Config }
+
+// Customize implements testcontainers.ContainerCustomizer.
+func (Option) Customize(*testcontainers.GenericContainerRequest) error { return nil }
+
+// WithConfig is the grouped option that carries config to Run. Run takes
+// exactly one.
+//
+//purpose:construction
+func WithConfig(config Config) Option { return Option{config: config} }
+
+// Config selects the image to map and how.
+type Config struct {
+	// Cluster is the running fixture cluster that holds the image. It is
+	// neither started nor stopped here.
+	Cluster *ceph.Container
+	// Client is the Cephx identity that maps, created by Cluster's
+	// CreateClient. The kernel client must support its key type.
+	Client *ceph.ClientConfig
+	// Pool is the RBD pool, Namespace the optional RBD namespace and Image
+	// the existing image. None is created here.
+	Pool, Namespace, Image string
+	// Snapshot maps an existing snapshot of Image; it needs ReadOnly.
+	Snapshot string
+	// ReadOnly maps the device read-only; the hand-off is read-only too.
+	ReadOnly bool
+	// Exclusive maps with the exclusive option: the kernel client takes the
+	// image's exclusive lock at map time and never hands it over. It needs a
+	// writable mapping of an image with the exclusive-lock feature.
+	Exclusive bool
+	// Timeout bounds the map, and is the kernel client's mount_timeout and
+	// osd_request_timeout: an OSD request that has not completed after
+	// Timeout fails, which the consumer sees as an I/O error, so that an
+	// unmap after the cluster is gone ends. Keep it longer than any fault
+	// the test injects into the OSDs. The unmap is bounded by six times
+	// Timeout plus 30 seconds. Zero is two minutes.
+	Timeout time.Duration
+}
+
+// Container is the mapping fixture. The embedded container is its helper,
+// whose main process holds the lease of the owner record for as long as it
+// runs; the mapping belongs to the engine kernel and outlives the helper,
+// which Terminate removes only after the unmap.
+type Container struct {
+	testcontainers.Container
+	// RecordID is the ID of the owner record of this mapping on the engine
+	// (see ceph/kernelclient).
+	RecordID string
+	// Device is the mapping that Run confirmed. Its fields are a
+	// description; the device numbers are reused after the unmap.
+	Device kernelclient.RBDMapping
+
+	config    Config
+	mu        sync.Mutex
+	confirmed bool
+	released  bool
+	helperOff bool
+}
+
+// Run maps the configured image through the kernel RBD client of the engine
+// that testcontainers selects and returns the fixture that owns the mapping.
+// img is the helper image that maps, which needs python3 and the rbd CLI,
+// such as the cluster's client image ([ceph.FactsOf]). Pass the Config through
+// exactly one WithConfig among opts; the other customizers apply to the
+// helper and must keep it privileged, root, in the host PID namespace and
+// with the engine's /dev, which Run sets.
+//
+// Before it maps, Run checks the kernel client prerequisites in the helper
+// with the probe of ceph/preflight, so an engine without the rbd driver is
+// refused with ceph.ErrEnvironmentUnavailable before anything could ask for a
+// module. It refuses with kernelclient.ErrUnresolved while the engine has
+// unresolved resources of an owner that is gone. It writes the owner record
+// before it maps, maps with noudev, noshare and ms_mode=prefer-crc from the
+// engine daemon's network namespace, so the kernel client does not depend on
+// the helper's network, and confirms the one new mapping of the image's
+// cluster FSID, pool, namespace, name, snapshot and image ID. It never
+// disables an image feature or falls back to librbd or NBD: the kernel's
+// refusal is ceph.ErrNativeFailure, or ceph.ErrUnsupported for unsupported
+// image features.
+//
+// When the outcome of the map is not established, Run keeps the record
+// instead of mapping again. The caller must Terminate a non-nil result, also
+// with an error.
+//
+//purpose:construction,native
+func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", operation, err)
+	}
+	carrier, opts, err := multicluster.SplitConfig[Option]("kernel RBD mapping", "WithConfig", opts)
+	if err != nil {
+		return nil, err
+	}
+	config, err := validate(img, carrier.config)
+	if err != nil {
+		return nil, err
+	}
+	fsid, err := clusterFSID(ctx, config.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	record := uuid.NewString()
+	helperOpts := append(append(slices.Clone(opts), config.Client.WithIdentity()), kernelowner.HelperOptions(record)...)
+	helper, err := testcontainers.Run(ctx, img, helperOpts...)
+	if helper == nil {
+		return nil, invalidOrEnvironment(err)
+	}
+	c := &Container{Container: helper, RecordID: record, config: config}
+	if err != nil {
+		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
+	}
+	leaseCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	err = kernelowner.Leased(leaseCtx, helper, record)
+	cancel()
+	if err != nil {
+		return c, kernelowner.Classify(ctx, operation, err)
+	}
+	if err := prerequisites(ctx, helper); err != nil {
+		return c, err
+	}
+	imageID, err := imageIdentity(ctx, helper, config)
+	if err != nil {
+		return c, err
+	}
+	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly, Pool: config.Pool,
+		Namespace: config.Namespace, Image: config.Image, Snapshot: config.Snapshot, ImageID: imageID, Exclusive: config.Exclusive}
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		return c, err
+	}
+	reply, err := kernelowner.Run(ctx, helper, operation, lockWait+config.Timeout+time.Minute, "map", record, string(encoded),
+		seconds(lockWait), seconds(config.Timeout))
+	if err != nil {
+		return c, errors.Join(kernelowner.Classify(ctx, operation, err),
+			errors.New("the outcome of the map is unknown; Terminate keeps an unconfirmed mapping for kernelclient.Recover"))
+	}
+	switch reply.Status {
+	case kernelowner.StatusOK:
+	case kernelowner.StatusRefused:
+		return c, kernelowner.Refusal(operation, reply)
+	case kernelowner.StatusFailed:
+		return c, mapFailure(reply)
+	default:
+		return c, fmt.Errorf("%s: %s", operation, reply.Message)
+	}
+	var mapped struct {
+		Native kernelclient.RBDMapping `json:"native"`
+	}
+	if err := reply.Decode(&mapped); err != nil {
+		return c, fmt.Errorf("%s: decode the mapping: %w", operation, err)
+	}
+	c.mu.Lock()
+	c.Device, c.confirmed = mapped.Native, true
+	c.mu.Unlock()
+	if mapped.Native.ImageID != imageID {
+		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
+			Err: fmt.Errorf("the mapped image ID %q is not the image's %q: the image was replaced while it was mapped", mapped.Native.ImageID, imageID)}
+	}
+	return c, nil
+}
+
+func validate(img string, config Config) (Config, error) {
+	invalid := func(format string, args ...any) error {
+		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf(format, args...)}
+	}
+	switch {
+	case img == "":
+		return config, invalid("the helper image is required")
+	case config.Cluster == nil:
+		return config, invalid("Config.Cluster is required")
+	case config.Client == nil:
+		return config, invalid("Config.Client is required")
+	case !naming.ExistingPool.MatchString(config.Pool):
+		return config, invalid("invalid pool name %q", config.Pool)
+	case config.Namespace != "" && !naming.PoolResource.MatchString(config.Namespace):
+		return config, invalid("invalid namespace name %q", config.Namespace)
+	case !naming.PoolResource.MatchString(config.Image):
+		return config, invalid("invalid image name %q", config.Image)
+	case config.Snapshot != "" && !naming.PoolResource.MatchString(config.Snapshot):
+		return config, invalid("invalid snapshot name %q", config.Snapshot)
+	case config.Snapshot != "" && !config.ReadOnly:
+		return config, invalid("a snapshot is mapped read-only; set ReadOnly")
+	case config.Exclusive && config.ReadOnly:
+		return config, invalid("the exclusive option needs a writable mapping")
+	case config.Timeout < 0:
+		return config, invalid("Timeout must not be negative")
+	}
+	if config.Timeout == 0 {
+		config.Timeout = defaultTimeout
+	}
+	return config, nil
+}
+
+func clusterFSID(ctx context.Context, cluster *ceph.Container) (string, error) {
+	data, err := cluster.Ceph(ctx, "fsid", "--format", "json")
+	if err != nil {
+		return "", fmt.Errorf("%s: read the cluster FSID: %w", operation, err)
+	}
+	var out struct {
+		FSID string `json:"fsid"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
+		return "", fmt.Errorf("%s: invalid cluster FSID output", operation)
+	}
+	return out.FSID, nil
+}
+
+func invalidOrEnvironment(err error) error {
+	var classified *ceph.OperationError
+	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
+		return err
+	}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
+}
+
+// prerequisites runs the read-only kernel client probe of ceph/preflight in
+// the helper.
+func prerequisites(ctx context.Context, helper testcontainers.Container) error {
+	result, err := supervised.Command(ctx, helper, "kernel RBD probe", 30*time.Second, 64<<10, 8<<10, probe.ProbeCommand(probe.RBD)...)
+	if err != nil {
+		return kernelowner.Classify(ctx, operation, err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("%s: the kernel client probe exited %d", operation, result.ExitCode)
+	}
+	parsed, err := probe.Parse(probe.RBD, result.Stdout)
+	if err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	for _, gate := range parsed.Gates {
+		if gate.State != probe.Observed {
+			return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation,
+				Err: fmt.Errorf("kernel client prerequisite %s is %s (%s); nothing was mapped and no module was requested", gate.Key, gate.State, gate.Cause)}
+		}
+	}
+	return nil
+}
+
+// imageIdentity reads the ID of the image, and checks the snapshot, with the
+// mapping identity.
+func imageIdentity(ctx context.Context, helper testcontainers.Container, config Config) (string, error) {
+	spec := config.Pool + "/" + config.Image
+	if config.Namespace != "" {
+		spec = config.Pool + "/" + config.Namespace + "/" + config.Image
+	}
+	user := config.Client.User()
+	info, err := supervised.Command(ctx, helper, "rbd info", time.Minute, 1<<20, 8<<10, "rbd", "--id", user, "info", "--format", "json", spec)
+	if err != nil {
+		return "", kernelowner.Classify(ctx, operation, err)
+	}
+	if info.ExitCode != 0 {
+		return "", &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Err: fmt.Errorf("rbd info %s exited %d: %s", spec, info.ExitCode, lastLine(info.Stderr))}
+	}
+	var image struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(info.Stdout, &image); err != nil || image.ID == "" {
+		return "", fmt.Errorf("%s: invalid rbd info output", operation)
+	}
+	if config.Snapshot == "" {
+		return image.ID, nil
+	}
+	snaps, err := supervised.Command(ctx, helper, "rbd snap ls", time.Minute, 1<<20, 8<<10, "rbd", "--id", user, "snap", "ls", "--format", "json", spec)
+	if err != nil {
+		return "", kernelowner.Classify(ctx, operation, err)
+	}
+	var list []struct {
+		Name string `json:"name"`
+	}
+	if snaps.ExitCode != 0 || json.Unmarshal(snaps.Stdout, &list) != nil {
+		return "", &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Err: fmt.Errorf("rbd snap ls %s failed: %s", spec, lastLine(snaps.Stderr))}
+	}
+	if !slices.ContainsFunc(list, func(s struct {
+		Name string `json:"name"`
+	}) bool {
+		return s.Name == config.Snapshot
+	}) {
+		return "", &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("image %s has no snapshot %q", spec, config.Snapshot)}
+	}
+	return image.ID, nil
+}
+
+// enxio is Linux's ENXIO.
+const enxio = 6
+
+func mapFailure(reply kernelowner.Reply) error {
+	var failed struct {
+		Code  int    `json:"code"`
+		Error string `json:"error"`
+	}
+	_ = reply.Decode(&failed)
+	// The kernel refuses an image with features it does not support with
+	// ENXIO, which rbd device map returns as its exit code; the reason is
+	// only in the kernel log.
+	kind := ceph.ErrNativeFailure
+	if failed.Code == enxio {
+		kind = ceph.ErrUnsupported
+	}
+	return &ceph.OperationError{Kind: kind, Op: operation, Target: "kernel RBD client",
+		Err: fmt.Errorf("rbd device map exited %d: %s; nothing was mapped", failed.Code, lastLine([]byte(failed.Error)))}
+}
+
+func lastLine(b []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return lines[len(lines)-1]
+}
+
+func seconds(d time.Duration) string { return fmt.Sprintf("%.0f", d.Seconds()) }
+
+// Observe reads the mapping again from the engine kernel. It fails with
+// ceph.ErrInvalidRequest when the mapping is gone or its device now maps
+// another image or client.
+//
+//purpose:observation,native
+func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.confirmed || c.released || c.helperOff {
+		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: errors.New("the fixture holds no confirmed mapping")}
+	}
+	reply, err := kernelowner.Run(ctx, c.Container, "observe kernel RBD mapping", lockWait, "observe", c.RecordID, seconds(lockWait))
+	if err != nil {
+		return nil, kernelowner.Classify(ctx, "observe kernel RBD mapping", err)
+	}
+	if reply.Status != kernelowner.StatusOK {
+		return nil, kernelowner.Refusal("observe kernel RBD mapping", reply)
+	}
+	var observed struct {
+		State   string                   `json:"state"`
+		Current *kernelclient.RBDMapping `json:"current"`
+	}
+	if err := reply.Decode(&observed); err != nil {
+		return nil, err
+	}
+	if observed.State != "present" || observed.Current == nil {
+		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping",
+			Err: fmt.Errorf("the mapping of device %s is %s", c.Device.Device, observed.State)}
+	}
+	return observed.Current, nil
+}
+
+// WithDevice hands the mapped block device to a separately started
+// consumer container at path, such as /dev/xvdb: Docker resolves the device
+// node on the engine host, so the consumer needs no Ceph tool, credential
+// or privilege. A read-only mapping is handed over with read-only device
+// access. Terminate the consumer before the fixture; while it holds the
+// device open, the unmap is refused and the mapping retained.
+//
+//purpose:handoff
+func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.confirmed || c.released || c.helperOff {
+			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device", Err: errors.New("the fixture holds no confirmed mapping")}
+		}
+		if !strings.HasPrefix(path, "/dev/") {
+			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device", Err: fmt.Errorf("device path %q is not under /dev", path)}
+		}
+		permissions := "rwm"
+		if c.config.ReadOnly || c.Device.ReadOnly {
+			permissions = "rm"
+		}
+		device := container.DeviceMapping{PathOnHost: c.Device.Path, PathInContainer: path, CgroupPermissions: permissions}
+		return testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
+			host.Devices = append(host.Devices, device)
+		})(req)
+	}
+}
+
+// Terminate unmaps the device, confirms in sysfs that the mapping with the
+// recorded client and image identity is gone, retires the owner record and
+// then removes the helper. A device number that now maps another image is
+// left alone. While a consumer holds the device open the unmap is refused:
+// Terminate returns an error that matches kernelclient.ErrUnresolved, keeps
+// the helper and can be called again after the consumer is gone. A mapping
+// whose creation was never confirmed is not unmapped: Terminate removes the
+// helper and returns such an error, and kernelclient.Recover reports the
+// record as ambiguous. Call it while the cluster still runs.
+//
+//purpose:lifetime
+func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.helperOff {
+		return nil
+	}
+	var releaseErr error
+	if !c.released && c.Container != nil {
+		outcome, err := c.release(ctx)
+		switch {
+		case err != nil:
+			return err
+		case outcome.Outcome == kernelclient.OutcomeReleased:
+			c.released = true
+		case outcome.Outcome == kernelclient.OutcomeAmbiguous:
+			releaseErr = &kernelclient.UnresolvedError{Op: "unmap kernel RBD device", Resources: []kernelclient.Resource{outcome}}
+		default:
+			return &kernelclient.UnresolvedError{Op: "unmap kernel RBD device", Resources: []kernelclient.Resource{outcome}}
+		}
+	}
+	if c.Container == nil {
+		return releaseErr
+	}
+	if err := c.Container.Terminate(ctx, opts...); err != nil {
+		return errors.Join(releaseErr, err)
+	}
+	c.helperOff = true
+	return releaseErr
+}
+
+func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) {
+	reply, err := kernelowner.Run(ctx, c.Container, "unmap kernel RBD device", lockWait+kernelowner.ReleaseBound(c.config.Timeout), "unmap", c.RecordID,
+		seconds(lockWait))
+	if err != nil {
+		return kernelclient.Resource{}, kernelowner.Classify(ctx, "unmap kernel RBD device", err)
+	}
+	if reply.Status != kernelowner.StatusOK {
+		return kernelclient.Resource{}, kernelowner.Refusal("unmap kernel RBD device", reply)
+	}
+	var result struct {
+		Outcome    kernelclient.Outcome      `json:"outcome"`
+		Detail     string                    `json:"detail"`
+		Candidates []kernelclient.RBDMapping `json:"candidates"`
+	}
+	if err := reply.Decode(&result); err != nil {
+		return kernelclient.Resource{}, err
+	}
+	device := c.Device
+	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindRBDMapping, Outcome: result.Outcome, Detail: result.Detail,
+		RBD: &device, Candidates: result.Candidates}, nil
+}

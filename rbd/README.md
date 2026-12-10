@@ -73,7 +73,8 @@ if err != nil {
   `rbd` commands, and rbd-aux the immutable object cache and mirroring; see
   [Releases and images](../docs/guides/releases-and-images.md).
 - No kernel RBD, `rbd-nbd` or `/dev/mapper`: containers run unprivileged with no
-  host block devices. Native clients on the test host need host network mode
+  host block devices. A kernel RBD mapping is the opt-in
+  [`rbd/krbd`](krbd/README.md). Native clients on the test host need host network mode
   on a Linux Docker host; see [Host network](../docs/guides/host-network.md).
 - The immutable object cache tests atomic no-replace renames in private
   reservations on both the cache and socket filesystems before launching its

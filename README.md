@@ -43,6 +43,9 @@ Documentation for a published release is available at its Git tag.
     image requirements. Engine checks cover block I/O and network faults, zone
     boundaries, CPU, I/O and memory limits, host networking, packet capture,
     IPv6 bridges and the RBD immutable object cache.
+  - [`ceph/kernelclient`](ceph/kernelclient/README.md): the owner records of
+    kernel RBD mappings and CephFS kernel mounts, and their recovery after
+    the owning process is gone.
 - [`rbd`](rbd/README.md): RBD pools and namespaces, image watchers and locks,
   backup and restore.
   - [`rbd/expect`](rbd/expect/README.md): pure evaluations of captured image
@@ -50,6 +53,8 @@ Documentation for a published release is available at its Git tag.
     observations, with mismatch explanations.
   - [`rbd/mirror`](rbd/mirror/README.md): `rbd-mirror` replication between two
     clusters.
+  - [`rbd/krbd`](rbd/krbd/README.md): an image mapped through the engine
+    kernel's RBD client, handed to the system under test as a block device.
 - [`cephfs`](cephfs/README.md): filesystems, MDS topology and data pools.
   - [`cephfs/expect`](cephfs/expect/README.md): pure evaluations of captured
     MDS rank and standby observations, with mismatch explanations.
@@ -63,6 +68,9 @@ Documentation for a published release is available at its Git tag.
     and their retention.
   - [`cephfs/mirror`](cephfs/mirror/README.md): snapshot mirroring between two
     clusters.
+  - [`cephfs/kernelmount`](cephfs/kernelmount/README.md): a directory mounted
+    through the engine kernel's CephFS client, handed to the system under test
+    as a bind mount.
 - [`rgw`](rgw/README.md): S3 and Swift gateways, users, tenants and quotas.
   - [`rgw/expect`](rgw/expect/README.md): pure evaluations of captured
     storage accounting and multisite data sync observations, with mismatch

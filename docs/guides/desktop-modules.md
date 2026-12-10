@@ -224,56 +224,44 @@ python3 scripts/desktop/module_setup.py load --image "$image" --confirm-engine-k
 ```
 
 Afterwards `/sys/bus/rbd` exists and `/proc/filesystems` lists `ceph`.
-Nothing else changes for the fixtures: they keep using librbd and libcephfs,
-and no fixture maps an image or mounts a filesystem through the kernel by
-itself. A test that needs a kernel client starts a client container for it
-from the cluster's client image, with the identity of
-`Container.CreateClient` (`ClientConfig.WithIdentity`) and
-`ceph.WithIdleEntrypoint()`:
+Nothing else changes for the ordinary fixtures: they keep using librbd and
+libcephfs. Only the opt-in [`rbd/krbd`](../../rbd/krbd/README.md) and
+[`cephfs/kernelmount`](../../cephfs/kernelmount/README.md) fixtures map an
+image or mount a filesystem through the kernel, and hand the device or the
+mounted tree to a consumer container. Each runs the kernel client probe of
+[`preflight`](../../ceph/preflight/README.md) first and refuses with
+`ceph.ErrEnvironmentUnavailable` on a kernel without the client, before
+`rbd device map` or a mount of type `ceph` could make the kernel request the
+module. `preflight.Observe` with `CapabilityKernelRBD` and
+`CapabilityKernelCephFS` reads the same registration before a cluster
+starts.
 
-- **krbd**: the container is privileged and binds the engine's `/dev`
-  (`/dev:/dev`). It has no udev, and `rbd device map` requires the
-  `/dev/rbdN` node that the kernel creates there. Map with
-  `rbd device map -o noudev,ms_mode=prefer-crc --id <user> <pool>/<image>`
-  and unmap with `rbd device unmap -o noudev /dev/rbdN`.
-  `/sys/bus/rbd/devices/N` names the mapping's cluster FSID, pool, image,
-  image ID and kernel client ID.
-- **CephFS**: the container needs `CAP_SYS_ADMIN` and mounts with mount(2)
-  type `ceph`, the Messenger v2 MON addresses from its `ceph.conf` and the
-  options `name=<user>,secret=<key>,mds_namespace=<fs>,fsid=<fsid>,ms_mode=prefer-crc`.
-  `/proc/self/mountinfo` shows type `ceph` (a `ceph-fuse` mount shows
-  `fuse.ceph-fuse`), and the MDS session of a kernel client reports
-  `kernel_version` instead of `ceph_version`.
-
-Check that the client is registered before mapping or mounting. On a kernel
-without it, `rbd device map` tries to load the `rbd` module and a mount of
-type `ceph` makes the kernel request the `ceph` module, which loads it on an
-engine whose kernel can find one. Before the cluster starts,
-[`preflight.Observe`](../../ceph/preflight/README.md) with
-`CapabilityKernelRBD` and `CapabilityKernelCephFS` at the helper level reads
-the registration, the helper privileges and, for RBD, the `/dev` of this
-configuration without mapping, mounting or loading anything. The tests of the optional `desktop_kernel_clients`
-batch, `TestDesktopRBDKernelClient` and `TestDesktopCephFSKernelMount` in
-`internal/integration`, do this and skip on such a kernel; they show the
-complete use of both clients, including cleanup.
+Both fixtures work from the engine daemon's namespaces: the mapping and the
+mount are made from its network namespace, and the mount point is a
+directory of the VM (`/run/ctg-kernel-clients/mounts`), not of the Mac. A
+consumer receives the device or a bind of that directory, so the bridge and
+host network modes both work and the consumer needs no privilege. The
+optional batches `krbd_fixture`, `cephfs_kernel_mount` and
+`kernel_client_recovery` skip on a kernel without the clients.
 
 ### Cleanup of mappings and mounts
 
-Unmapping an RBD device, unmounting CephFS and removing the client or helper
-containers do not unload a module. On the investigated target `rbd`, `ceph`,
-`libceph`, `krb5enc` and `krb5` stay resident until the Desktop Linux VM
-restarts (`CONFIG_MODULE_UNLOAD` is not set there); follow
+Unmapping an RBD device, unmounting CephFS and removing the fixtures do not
+unload a module. On the investigated target `rbd`, `ceph`, `libceph`,
+`krb5enc` and `krb5` stay resident until the Desktop Linux VM restarts
+(`CONFIG_MODULE_UNLOAD` is not set there); follow
 [Restart, verify and retire](#restart-verify-and-retire) to clear them or to
 replace one, and load them again after the restart before the tests that use
 them. A new ceph-testcontainers or Ceph image release needs neither.
 
-A kernel RBD mapping belongs to the VM kernel, not to the container that made
-it: removing that container, and the cluster, leaves `/dev/rbdN` mapped.
-Unmap every mapping you own while its cluster still runs. A mapping whose
-cluster is gone can block its removal, even a forced one, until the VM
-restarts. Identify your own mappings by the cluster FSID in
-`/sys/bus/rbd/devices/N/cluster_fsid`, so that a cleanup leaves every other
-mapping alone.
+A mapping or mount belongs to the VM kernel, not to a container: removing the
+fixture's helper, its consumers and its cluster leaves it in place. Terminate
+a fixture after its consumers and while its cluster still runs. After a test
+process died, `kernelclient.Recover` releases what its fixtures recorded and
+leaves every other mapping and mount alone; see
+[Kernel client ownership](../../ceph/kernelclient/README.md). A release that
+the kernel cannot finish is cleared only by a restart of the VM, after which
+the owner records of the earlier boot are `stale`.
 
 ## Validation on the investigated target
 
@@ -306,24 +294,31 @@ bridge network:
   `krb5enc` ended `partial` (exit 3), reported both as resident additions and
   `restart_required`; a `load` of the client set then reported them
   `owned_resident`, inserted `libceph`, `rbd` and `ceph` and completed;
-- `TestDesktopRBDKernelClient` mapped a fixture image through krbd, matched
-  the device's cluster FSID, pool, image and image ID and the image watcher's
-  client ID, wrote 4 MiB with direct I/O and read it back, unmapped it while a
-  second mapping and an unrelated mapping of another cluster stayed, and read
-  the same bytes through librbd;
-- `TestDesktopCephFSKernelMount` mounted a fixture filesystem with the kernel
-  client (type `ceph`, the fixture's FSID, filesystem and user, a kernel MDS
-  session), wrote 1 MiB and read it back with direct I/O and from the data
-  object in RADOS, and unmounted it while a second mount and its session
-  stayed;
-- both passed as the `desktop_kernel_clients` batch under the CI pass rules;
-  with a failure injected after the map or mount, their cleanup removed the
-  test's mappings and mounts and reported them;
+- `TestKRBDFixture` mapped two images through `rbd/krbd`, matched each
+  device's sysfs identity and the image watcher's kernel client ID, had an
+  unprivileged busybox consumer write and flush 4 MiB that librbd read back,
+  mapped a snapshot read-only and saw a write refused, kept a device that a
+  consumer held open as `retained`, and unmapped the subject while the
+  bystander kept its identity, watcher and I/O;
+- `TestCephFSKernelMount` mounted a namespace-isolated subvolume twice through
+  `cephfs/kernelmount` (type `ceph`, the cluster's FSID, filesystem, root and
+  client, one MDS session found by the mount's host name), had a consumer
+  write and flush 1 MiB that RADOS returned from the data object, mounted it
+  read-only and saw a write refused, kept a mount that a consumer's bind held
+  as `retained` and named the consumer, and unmounted the subject while the
+  bystander kept its session and I/O;
+- an unmap of an exclusive-lock image whose cluster had been removed, mapped
+  without `osd_request_timeout`, waited in the kernel for the cluster to
+  release the lock, in a state that SIGKILL did not end; it kept the engine
+  lock of the kernel client fixtures, so the following maps, mounts and
+  recoveries on that VM failed with `ErrBusy` until the VM restarts. Mapped
+  with `mount_timeout` and `osd_request_timeout` of 20 seconds, as the
+  fixtures map, the same unmap ended after 85 seconds;
 - after `docker desktop restart`, the VM had a new boot without `/sys/bus/rbd`,
   the `ceph` filesystem type or any of the five modules, `load` was refused with
-  `state_conflict`, `verify-restart` and `retire` succeeded, and both tests
-  skipped until the modules are loaded again.
+  `state_conflict`, `verify-restart` and `retire` succeeded, and the modules
+  could be loaded again.
 
-The kernel clients used the cluster's default `aes256k` CephX keys.
-Other Ceph releases, Messenger modes and network modes, other Desktop versions
-or backends, amd64 and Windows are not qualified.
+The kernel clients used AES CephX keys. Other Ceph releases, Messenger modes
+and the host network mode, other Desktop versions or backends, amd64 and
+Windows are not qualified on Desktop.

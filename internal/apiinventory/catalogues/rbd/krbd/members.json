@@ -1,0 +1,24 @@
+{
+  "schema": "ceph-api-naming-members/v2",
+  "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
+  "package": "rbd/krbd",
+  "count": 12,
+  "types": {
+    "rbd/krbd.Config": [
+      "Config.Client field *ceph.ClientConfig",
+      "Config.Cluster field *ceph.Container",
+      "Config.Exclusive field bool",
+      "Config.Image field string",
+      "Config.Namespace field string",
+      "Config.Pool field string",
+      "Config.ReadOnly field bool",
+      "Config.Snapshot field string",
+      "Config.Timeout field time.Duration"
+    ],
+    "rbd/krbd.Container": [
+      "Container embed testcontainers.Container",
+      "Container.Device field kernelclient.RBDMapping",
+      "Container.RecordID field string"
+    ]
+  }
+}

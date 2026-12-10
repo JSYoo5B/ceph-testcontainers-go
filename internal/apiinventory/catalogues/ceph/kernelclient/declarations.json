@@ -1,0 +1,180 @@
+{
+  "schema": "ceph-api-naming/v2",
+  "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
+  "package": "ceph/kernelclient",
+  "count": 27,
+  "entries": [
+    {
+      "current": "ceph/kernelclient.CephFSMount",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.CephFSMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.ErrBusy",
+      "kind": "var",
+      "proposed": "ceph/kernelclient.ErrBusy",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.ErrUnresolved",
+      "kind": "var",
+      "proposed": "ceph/kernelclient.ErrUnresolved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Holder",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.Holder",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Inspect",
+      "kind": "function",
+      "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Inventory, error)",
+      "proposed": "ceph/kernelclient.Inspect",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Inventory",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.Inventory",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Inventory.Unresolved",
+      "kind": "method",
+      "signature": "func() []Resource",
+      "receiver": "*Inventory",
+      "proposed": "ceph/kernelclient.Inventory.Unresolved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Kind",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.Kind",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.KindCephFSMount",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.KindCephFSMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.KindRBDMapping",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.KindRBDMapping",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Outcome",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.Outcome",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Outcome.Unresolved",
+      "kind": "method",
+      "signature": "func() bool",
+      "receiver": "Outcome",
+      "proposed": "ceph/kernelclient.Outcome.Unresolved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeAmbiguous",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeAmbiguous",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeInaccessible",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeInaccessible",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeOrphaned",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeOrphaned",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeOwned",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeOwned",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomePending",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomePending",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeReleased",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeReleased",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeRetained",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeRetained",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.OutcomeStale",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.OutcomeStale",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.RBDMapping",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.RBDMapping",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Recover",
+      "kind": "function",
+      "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Inventory, error)",
+      "proposed": "ceph/kernelclient.Recover",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Request",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.Request",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.Resource",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.Resource",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.UnresolvedError",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.UnresolvedError",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.UnresolvedError.Error",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*UnresolvedError",
+      "proposed": "ceph/kernelclient.UnresolvedError.Error",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.UnresolvedError.Is",
+      "kind": "method",
+      "signature": "func(target error) bool",
+      "receiver": "*UnresolvedError",
+      "proposed": "ceph/kernelclient.UnresolvedError.Is",
+      "decision": "baseline"
+    }
+  ]
+}

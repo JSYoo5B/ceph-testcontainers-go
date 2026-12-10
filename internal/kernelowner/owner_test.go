@@ -1,0 +1,282 @@
+package kernelowner
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+const (
+	boot      = "6a268b66-0ccf-4252-8909-a5ec99c94e03"
+	otherBoot = "4d2c614c-bee3-4589-96c1-33a507729341"
+	fsid      = "7d22ad94-d114-4c02-9e85-e85f81e40930"
+)
+
+// engine is a fake engine: the owner state root and the /proc and /sys
+// parts that owner.py reads for kernel RBD records.
+type engine struct{ root, proc, sys string }
+
+func newEngine(t *testing.T) engine {
+	t.Helper()
+	base := t.TempDir()
+	e := engine{root: filepath.Join(base, "ctg"), proc: filepath.Join(base, "proc"), sys: filepath.Join(base, "sys")}
+	write(t, filepath.Join(e.proc, "sys/kernel/random/boot_id"), boot+"\n")
+	if err := os.MkdirAll(filepath.Join(e.sys, "bus/rbd/devices"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mapping(id, image, client string) map[string]any {
+	return map[string]any{"id": id, "cluster_fsid": fsid, "pool": "krbd", "pool_ns": "", "name": image, "image_id": "1056c838a38d",
+		"current_snap": "-", "snap_id": "18446744073709551614", "client_id": client, "size": 67108864, "major": 252, "minor": 16,
+		"read_only": false, "path": "/dev/rbd" + id}
+}
+
+// device writes the sysfs attributes of m.
+func (e engine) device(t *testing.T, m map[string]any) {
+	t.Helper()
+	dir := filepath.Join(e.sys, "bus/rbd/devices", m["id"].(string))
+	for _, name := range []string{"cluster_fsid", "pool", "pool_ns", "name", "image_id", "current_snap", "snap_id", "client_id", "size", "major", "minor"} {
+		write(t, filepath.Join(dir, name), strings.TrimSpace(jsonText(m[name]))+"\n")
+	}
+	write(t, filepath.Join(e.sys, "block/rbd"+m["id"].(string), "ro"), "0\n")
+}
+
+func jsonText(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	data, _ := json.Marshal(v)
+	return string(data)
+}
+
+func (e engine) record(t *testing.T, id, phase, recordBoot string, native map[string]any, before ...map[string]any) {
+	t.Helper()
+	record := map[string]any{"version": 1, "id": id, "kind": "krbd", "boot": recordBoot, "phase": phase, "created": "2026-12-10T00:00:00Z",
+		"spec": map[string]any{"fsid": fsid, "user": "kernel-rbd", "pool": "krbd", "image": "subject"}, "before": before}
+	if native != nil {
+		record["native"] = native
+	}
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", id+".json"), string(data))
+}
+
+func (e engine) run(t *testing.T, args ...string) map[string]any {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
+	cmd := exec.Command(python, append([]string{"-I", "-c", script}, args...)...)
+	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("owner.py %v: %v\n%s%s", args, err, out, stderr.String())
+	}
+	var reply map[string]any
+	if err := json.Unmarshal(out, &reply); err != nil {
+		t.Fatalf("owner.py %v: %v\n%s", args, err, out)
+	}
+	return reply
+}
+
+func verdicts(t *testing.T, reply map[string]any) map[string]map[string]any {
+	t.Helper()
+	if reply["status"] != "ok" {
+		t.Fatalf("reply %v", reply)
+	}
+	out := map[string]map[string]any{}
+	for _, r := range reply["resources"].([]any) {
+		v := r.(map[string]any)
+		out[v["id"].(string)] = v
+	}
+	return out
+}
+
+const (
+	orphaned  = "00000000-0000-4000-8000-000000000001"
+	recycled  = "00000000-0000-4000-8000-000000000002"
+	ambiguous = "00000000-0000-4000-8000-000000000003"
+	absent    = "00000000-0000-4000-8000-000000000004"
+	stale     = "00000000-0000-4000-8000-000000000005"
+	owned     = "00000000-0000-4000-8000-000000000006"
+	preceded  = "00000000-0000-4000-8000-000000000007"
+)
+
+// TestInspectVerdicts judges every kind of krbd record against a fake engine
+// without changing it.
+func TestInspectVerdicts(t *testing.T) {
+	e := newEngine(t)
+	live := mapping("1", "subject", "client4204")
+	e.device(t, live)
+	e.device(t, mapping("2", "subject", "client4300"))
+	e.device(t, mapping("3", "subject", "client4400"))
+	e.record(t, orphaned, "confirmed", boot, live)
+	// The device number now belongs to another client instance.
+	e.record(t, recycled, "confirmed", boot, mapping("2", "subject", "client4250"))
+	// An unconfirmed record with a new matching mapping nobody claims.
+	e.record(t, ambiguous, "intent", boot, nil, live, mapping("2", "subject", "client4300"))
+	e.record(t, stale, "confirmed", otherBoot, live)
+	e.record(t, owned, "confirmed", boot, live)
+	// An unconfirmed record that saw every matching mapping before its
+	// intent: nothing new matches.
+	e.record(t, preceded, "intent", boot, nil, live, mapping("2", "subject", "client4300"), mapping("3", "subject", "client4400"))
+	lease := filepath.Join(e.root, "state/leases", owned)
+	write(t, lease, "")
+	fd, err := syscall.Open(lease, syscall.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	got := verdicts(t, e.run(t, "inspect", "5"))
+	want := map[string]string{orphaned: "orphaned", recycled: "released", ambiguous: "ambiguous", stale: "stale", owned: "owned", preceded: "released"}
+	for id, outcome := range want {
+		if got[id]["outcome"] != outcome {
+			t.Errorf("%s: %v, want %s", id, got[id], outcome)
+		}
+	}
+	if candidates := got[ambiguous]["candidates"].([]any); len(candidates) != 1 || candidates[0].(map[string]any)["client_id"] != "client4400" {
+		t.Errorf("ambiguous candidates %v, want only client4400", candidates)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(e.root, "state/records")); len(entries) != len(want) {
+		t.Errorf("inspect changed the records: %d left", len(entries))
+	}
+}
+
+// TestRecoverRetiresAndPrunes retires released and stale records, prunes a
+// free lease without a record, and keeps an ambiguous record and a held
+// lease.
+func TestRecoverRetiresAndPrunes(t *testing.T) {
+	e := newEngine(t)
+	live := mapping("1", "subject", "client4204")
+	e.device(t, live)
+	e.record(t, absent, "confirmed", boot, mapping("5", "subject", "client4500"))
+	e.record(t, stale, "confirmed", otherBoot, live)
+	e.record(t, ambiguous, "intent", boot, nil)
+	free := filepath.Join(e.root, "state/leases", preceded)
+	held := filepath.Join(e.root, "state/leases", owned)
+	write(t, free, "")
+	write(t, held, "")
+	fd, err := syscall.Open(held, syscall.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	got := verdicts(t, e.run(t, "recover", "5"))
+	if got[absent]["action"] != "retired" || got[stale]["action"] != "retired" {
+		t.Errorf("released and stale records were not retired: %v", got)
+	}
+	if got[ambiguous]["outcome"] != "ambiguous" || got[ambiguous]["action"] != "none" {
+		t.Errorf("the ambiguous record was acted on: %v", got[ambiguous])
+	}
+	for path, wantKept := range map[string]bool{
+		filepath.Join(e.root, "state/records", absent+".json"):    false,
+		filepath.Join(e.root, "state/records", stale+".json"):     false,
+		filepath.Join(e.root, "state/records", ambiguous+".json"): true,
+		free: false,
+		held: true,
+	} {
+		if _, err := os.Stat(path); (err == nil) != wantKept {
+			t.Errorf("%s kept %t, want %t", path, err == nil, wantKept)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.sys, "bus/rbd/devices/1")); err != nil {
+		t.Error("recover touched an unrecorded mapping")
+	}
+}
+
+// TestLockHolderMakesPending refuses within the bound while another command
+// holds the engine lock.
+func TestLockHolderMakesPending(t *testing.T) {
+	e := newEngine(t)
+	lock := filepath.Join(e.root, "state/lock")
+	write(t, lock, "")
+	write(t, filepath.Join(e.root, "state/lock.owner"), `{"record": "`+orphaned+`"}`)
+	fd, err := syscall.Open(lock, syscall.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	reply := e.run(t, "inspect", "1")
+	if reply["status"] != "refused" || reply["kind"] != "pending" || !strings.Contains(jsonText(reply["lock_holder"]), orphaned) {
+		t.Fatalf("inspect under a held lock: %v", reply)
+	}
+}
+
+// TestRefusesInvalidRecordID rejects a record ID that is not a UUID before
+// it names a path.
+func TestRefusesInvalidRecordID(t *testing.T) {
+	e := newEngine(t)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
+	cmd := exec.Command(python, "-I", "-c", script, "leased", "../../etc")
+	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys)
+	out, _ := cmd.Output()
+	if !strings.Contains(string(out), `"refused"`) {
+		t.Fatalf("leased with a path as its ID: %s", out)
+	}
+}
+
+// TestRecoverRemovesUnusedPoint retires an unconfirmed CephFS record whose
+// mount never happened and removes the empty point its mount made.
+func TestRecoverRemovesUnusedPoint(t *testing.T) {
+	e := newEngine(t)
+	root := filepath.Join(filepath.Dir(e.root), "engine-root")
+	point := "/run/ctg-kernel-clients/mounts/" + absent
+	if err := os.MkdirAll(filepath.Join(root, point), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.root, "state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(e.root, "state"), filepath.Join(root, "run/ctg-kernel-clients/state")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(e.proc, "100/comm"), "dockerd\n")
+	write(t, filepath.Join(e.proc, "100/mountinfo"), "")
+	if err := os.Symlink(root, filepath.Join(e.proc, "100/root")); err != nil {
+		t.Fatal(err)
+	}
+	record := map[string]any{"version": 1, "id": absent, "kind": "cephfs", "boot": boot, "phase": "intent", "created": "2026-12-10T00:00:00Z",
+		"point": point, "spec": map[string]any{"fsid": fsid, "user": "kmount", "filesystem": "kmount", "root": "/"}}
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", absent+".json"), string(data))
+
+	got := verdicts(t, e.run(t, "recover", "5"))
+	if got[absent]["outcome"] != "released" || got[absent]["action"] != "retired" {
+		t.Fatalf("the unused mount record: %v", got[absent])
+	}
+	if _, err := os.Stat(filepath.Join(root, point)); !os.IsNotExist(err) {
+		t.Errorf("the empty point was kept: %v", err)
+	}
+}

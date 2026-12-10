@@ -26,7 +26,8 @@ Integration tests are excluded by build tags, not by `t.Skip`. The skips that
 exist only report a missing environment prerequisite of a local run, for
 example an undeclared `CEPH_TEST_NETWORK` mode (`harness.NetworkModes`), an
 engine without NBD (`TestDesktopRBDOverNBD`) or without the kernel RBD or
-CephFS client (`desktop_kernel_clients`), or the cgroup controls, memory or
+CephFS client (`krbd_fixture`, `cephfs_kernel_mount`,
+`kernel_client_recovery`), or the cgroup controls, memory or
 filesystem headroom of a resource scenario, or a host without `python3` for a
 pure fixture that compiles a script. CI counts every skip as a
 failure; see [CI](ci.md). A plain
@@ -90,7 +91,7 @@ external module preparation:
 | device-mapper `delay` and `flakey` | not built | the delay window of `TestBlockDeviceFault` is recorded as not eligible; it runs on GitHub-hosted runners |
 | FUSE | built in | `TestCephFSFuseMount` runs |
 | NBD | built in | `TestDesktopRBDOverNBD` (optional batch `desktop_capabilities`) maps an RBD image through `rbd-nbd` |
-| kernel RBD and kernel CephFS clients | not built | the fixtures use librbd and libcephfs; `TestDesktopRBDKernelClient` and `TestDesktopCephFSKernelMount` (optional batch `desktop_kernel_clients`) run after you load your own modules |
+| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `cephfs_kernel_mount` and `kernel_client_recovery` run then |
 
 No test or fixture operation loads a kernel module or changes a Desktop
 setting. To load modules that you build and supply, use the explicit

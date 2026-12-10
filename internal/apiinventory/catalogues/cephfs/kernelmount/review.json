@@ -1,0 +1,10 @@
+{
+  "schema": "ceph-api-naming-review/v2",
+  "package": "cephfs/kernelmount",
+  "declarations_sha256": "8b037a21a3944962faca63093b3e0200907e2fda1a2be44f40a8149fb86565a0",
+  "members_sha256": "46e9cfc7cdaef31de7f9d74c83bdda75a944f00d17ae41cf20fa3946bd0a2649",
+  "declarations": 9,
+  "members": 8,
+  "review": "api-naming.md",
+  "page": "cephfs/kernelmount/README.md"
+}

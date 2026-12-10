@@ -1,0 +1,182 @@
+// Package kernelowner keeps the owner records of kernel client fixtures and
+// runs their native commands. The records, the engine lock and the leases
+// live in EngineDir on the Docker engine host, a directory of the engine
+// daemon's mount namespace: they survive the fixture's process, its helpers
+// and Ryuk, and disappear with the kernel state they describe when the
+// engine kernel boots again. Every command runs owner.py in a privileged
+// helper container with the host PID namespace and EngineDir/state bound at
+// /ctg/state. The mount points live beside it in MountDir, outside every
+// helper's binds: a bind is recursive, so a helper that bound a directory
+// with CephFS mounts below it would hold each of them in its own mount
+// namespace.
+package kernelowner
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+//go:embed owner.py
+var script string
+
+const (
+	// EngineDir is the engine host directory of the records and mount points.
+	EngineDir = "/run/ctg-kernel-clients"
+	// MountDir is the engine host directory of the CephFS mount points.
+	MountDir = EngineDir + "/mounts"
+	// HelperLabel marks a helper container; its value is the record ID of a
+	// fixture's helper, or "inspection".
+	HelperLabel = "org.testcontainers.ceph.kernel-client"
+	// outputLimit bounds a command's output.
+	outputLimit = 1 << 20
+)
+
+// Status is the status of one command.
+type Status string
+
+// The statuses of a command.
+const (
+	// StatusOK is a command that ran to its end.
+	StatusOK Status = "ok"
+	// StatusRefused is a command that changed nothing in the kernel.
+	StatusRefused Status = "refused"
+	// StatusFailed is a map or mount that the kernel refused; nothing was
+	// created and the record is retired.
+	StatusFailed Status = "failed"
+	// StatusUncertain is a map or mount whose outcome is not established;
+	// the intent record is kept.
+	StatusUncertain Status = "uncertain"
+)
+
+// Reply is the JSON object that a command prints.
+type Reply struct {
+	Status  Status `json:"status"`
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	// Raw is the whole object.
+	Raw json.RawMessage `json:"-"`
+}
+
+// Decode decodes the whole reply into out.
+func (r Reply) Decode(out any) error { return json.Unmarshal(r.Raw, out) }
+
+// HelperOptions configure a helper container: root, privileged, in the host
+// PID namespace, with the engine's /dev and EngineDir/state. With a record ID, its
+// main process holds the record's lease for the container's life; without
+// one, it idles.
+func HelperOptions(record string) []testcontainers.ContainerCustomizer {
+	entry := []string{"python3", "-I", "-c", script, "idle"}
+	label := "inspection"
+	if record != "" {
+		entry = []string{"python3", "-I", "-c", script, "lease", record}
+		label = record
+	}
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.WithEntrypoint(entry...),
+		testcontainers.WithCmd(),
+		testcontainers.WithLabels(map[string]string{HelperLabel: label}),
+		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "0" }),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+			h.Privileged = true
+			h.PidMode = "host"
+			h.Init = nil
+			h.Binds = append(h.Binds, "/dev:/dev", EngineDir+"/state:/ctg/state")
+		}),
+	}
+}
+
+// ReleaseBound is how long owner.py lets one unmap or unmount of a resource
+// made with timeout run before it kills it: the kernel client gives up on an
+// unreachable cluster after timeout, once for each request the release waits
+// for. It matches bound() in owner.py.
+func ReleaseBound(timeout time.Duration) time.Duration {
+	return 6*timeout.Truncate(time.Second) + 30*time.Second
+}
+
+// Run runs one command of owner.py in helper. limit bounds the command; the
+// supervisor gets a margin over it to report.
+func Run(ctx context.Context, helper testcontainers.Container, label string, limit time.Duration, args ...string) (Reply, error) {
+	argv := append([]string{"python3", "-I", "-c", script}, args...)
+	result, err := supervised.Command(ctx, helper, label, limit+30*time.Second, outputLimit, outputLimit, argv...)
+	if err != nil {
+		return Reply{}, err
+	}
+	if result.ExitCode != 0 {
+		return Reply{}, fmt.Errorf("%s exited %d: %s", label, result.ExitCode, tail(result.Stderr))
+	}
+	lines := bytes.Split(bytes.TrimSpace(result.Stdout), []byte("\n"))
+	raw := lines[len(lines)-1]
+	var reply Reply
+	if err := json.Unmarshal(raw, &reply); err != nil || reply.Status == "" {
+		return Reply{}, errors.Join(fmt.Errorf("%s returned invalid output", label), err)
+	}
+	reply.Raw = append(json.RawMessage(nil), raw...)
+	return reply, nil
+}
+
+// Leased waits until the helper's main process holds the lease of record.
+func Leased(ctx context.Context, helper testcontainers.Container, record string) error {
+	for {
+		reply, err := Run(ctx, helper, "kernel client lease", 10*time.Second, "leased", record)
+		if err != nil {
+			return err
+		}
+		var leased struct {
+			Live bool `json:"live"`
+		}
+		if err := reply.Decode(&leased); err != nil {
+			return err
+		}
+		if leased.Live {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// refusal builds the error of a refused command. ceph/kernelclient sets it
+// so that a conflict carries its UnresolvedError.
+var refusal func(op string, reply Reply) error
+
+// SetRefusal sets the error builder of refused commands.
+func SetRefusal(f func(op string, reply Reply) error) { refusal = f }
+
+// Refusal is the error of a command that was refused or failed.
+func Refusal(op string, reply Reply) error {
+	if refusal == nil {
+		return fmt.Errorf("%s: %s: %s", op, reply.Kind, reply.Message)
+	}
+	return refusal(op, reply)
+}
+
+// Classify classifies the failure of a helper command.
+func Classify(ctx context.Context, op string, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("%s: %w", op, errors.Join(ctx.Err(), err))
+	case supervised.MissingPython(err):
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: op, Capability: "python3", Err: err}
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func tail(b []byte) string {
+	if len(b) > 400 {
+		b = b[len(b)-400:]
+	}
+	return string(bytes.TrimSpace(b))
+}

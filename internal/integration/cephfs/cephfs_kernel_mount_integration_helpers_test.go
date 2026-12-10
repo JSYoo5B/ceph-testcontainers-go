@@ -1,0 +1,320 @@
+//go:build integration && ci_optional && ci_batch_cephfs_kernel_mount
+
+package cephfs_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
+	cephfssession "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+)
+
+// kernelMountConsumerImage is the ordinary consumer: it has no Ceph tool,
+// configuration or credential.
+const kernelMountConsumerImage = "busybox:1.37.0"
+
+// kernelMountCluster starts a CephFS cluster with the given auth, a
+// namespace-isolated subvolume and its read-write authorization.
+func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *cephfs.Filesystem, *subvolume.Subvolume, *subvolume.Authorization) {
+	t.Helper()
+	image, base := harness.IntegrationImages(t)
+	options := append(base, ceph.WithAuth(auth), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: "kmount"}))
+	cluster, admin := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, append(options, opts...)...)
+	fs := cephfs.Filesystems(cluster)[0]
+	if err := fs.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant", SizeBytes: 64 << 20, NamespaceIsolated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := volume.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "kmount-writer", Access: "rw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cluster, admin, fs, volume, grant
+}
+
+// startKernelMount mounts config and registers its Terminate. It skips the
+// test on an engine whose kernel has no ceph filesystem type registered:
+// nothing was mounted or loaded.
+func startKernelMount(t *testing.T, ctx context.Context, cluster *ceph.Container, config kernelmount.Config) *kernelmount.Container {
+	t.Helper()
+	m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(config))
+	if m != nil {
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			if err := m.Terminate(cleanup); err != nil {
+				t.Errorf("terminate the mount of %s: %v", config.Root, err)
+			}
+		})
+	}
+	if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "cephfs.filesystem is unavailable") {
+		t.Skip("the engine kernel has no ceph filesystem type registered; nothing was mounted or loaded:", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("CEPHFS_KERNEL_MOUNT record=%s %+v", m.RecordID, m.Mount)
+	return m
+}
+
+func startMountConsumer(t *testing.T, ctx context.Context, m *kernelmount.Container, entry ...string) testcontainers.Container {
+	t.Helper()
+	if len(entry) == 0 {
+		entry = []string{"sleep", "infinity"}
+	}
+	consumer, err := testcontainers.Run(ctx, kernelMountConsumerImage, testcontainers.WithEntrypoint(entry...), m.WithMount("/data"))
+	testcontainers.CleanupContainer(t, consumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return consumer
+}
+
+func mountConsumerRun(t *testing.T, ctx context.Context, consumer testcontainers.Container, script string) (int, string) {
+	t.Helper()
+	code, r, err := consumer.Exec(ctx, []string{"sh", "-c", script}, tcexec.Multiplexed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(r)
+	return code, strings.TrimSpace(string(out))
+}
+
+// mountPayloadScript writes 1 MiB of seed to /data/name with fsync and
+// prints its sha256 and the file's inode in hex.
+func mountPayloadScript(name, seed string) string {
+	return fmt.Sprintf(`set -e; yes %s | head -c 1048576 > /tmp/p; dd if=/tmp/p of=/data/%s bs=1048576 conv=fsync 2>/dev/null; echo "$(sha256sum /tmp/p | cut -d' ' -f1) $(printf %%x $(stat -c %%i /data/%s))"`, seed, name, name)
+}
+
+// checkKernelMountIdentity requires a kernel ceph mount of the filesystem's
+// cluster, filesystem, root and client, and its one MDS session.
+func checkKernelMountIdentity(t *testing.T, ctx context.Context, admin testcontainers.Container, fs *cephfs.Filesystem, m *kernelmount.Container, root, user string) cephfssession.Session {
+	t.Helper()
+	fsid := strings.Trim(harness.ExecOutput(t, ctx, admin, "ceph", "fsid"), "\" \n")
+	mount := m.Mount
+	options := strings.Split(mount.Options, ",")
+	switch {
+	case mount.Type != "ceph":
+		t.Fatalf("mount type %q, want the kernel client's ceph: %+v", mount.Type, mount)
+	case !strings.HasSuffix(mount.Source, ":"+root):
+		t.Fatalf("mount source %q, want root %s", mount.Source, root)
+	case !slices.Contains(options, "name="+user) || !slices.Contains(options, "fsid="+fsid):
+		t.Fatalf("mount options %q do not name client %s of cluster %s", mount.Options, user, fsid)
+	case !slices.Contains(options, "mds_namespace="+fs.FilesystemName) && !slices.Contains(options, "fs="+fs.FilesystemName):
+		t.Fatalf("mount options %q do not name filesystem %s", mount.Options, fs.FilesystemName)
+	case strings.Contains(mount.Options, "secret="):
+		t.Fatalf("the mount description carries the secret")
+	}
+	observed, holders, err := m.Observe(ctx)
+	if err != nil || observed.MountID != mount.MountID || observed.SuperblockDevice != mount.SuperblockDevice {
+		t.Fatalf("observed %+v (%v), Run confirmed %+v", observed, err, mount)
+	}
+	if len(holders) != 0 {
+		t.Fatalf("a fresh mount has holders: %+v", holders)
+	}
+	sessions, err := cephfssession.List(ctx, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []cephfssession.Session
+	for _, s := range sessions {
+		if s.Hostname == mount.Hostname {
+			found = append(found, s)
+		}
+	}
+	if len(found) != 1 || found[0].ID != mount.SessionID || found[0].EntityID != user || found[0].Root != root || found[0].State != "open" {
+		t.Fatalf("sessions of host name %s: %+v, want the one open session %d of %s at %s", mount.Hostname, found, mount.SessionID, user, root)
+	}
+	return found[0]
+}
+
+func sessionOpen(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, id uint64) bool {
+	t.Helper()
+	sessions, err := cephfssession.List(ctx, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(sessions, func(s cephfssession.Session) bool { return s.ID == id })
+}
+
+// testCephFSKernelMount mounts a restricted subvolume, hands it to an
+// ordinary consumer that writes and flushes a payload, reads it from RADOS,
+// mounts it read-only and checks denied writes, refuses the unmount while the
+// consumer holds the mount, and removes the subject while an independent
+// bystander mount keeps its session and I/O.
+func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, admin, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES}, opts...)
+	config := kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}
+	bystander := startKernelMount(t, ctx, cluster, config)
+	subject := startKernelMount(t, ctx, cluster, config)
+	subjectSession := checkKernelMountIdentity(t, ctx, admin, fs, subject, volume.Path, grant.AuthID)
+	bystanderSession := checkKernelMountIdentity(t, ctx, admin, fs, bystander, volume.Path, grant.AuthID)
+	if subjectSession.ID == bystanderSession.ID || subject.Mount.SuperblockDevice == bystander.Mount.SuperblockDevice {
+		t.Fatalf("independent mounts share a client instance: %+v %+v", subject.Mount, bystander.Mount)
+	}
+
+	consumer := startMountConsumer(t, ctx, subject)
+	code, out := mountConsumerRun(t, ctx, consumer, mountPayloadScript("payload", "ctg-kmount-subject"))
+	fields := strings.Fields(out)
+	if code != 0 || len(fields) != 2 {
+		t.Fatalf("the consumer's write exited %d: %s", code, out)
+	}
+	written, inode := fields[0], fields[1]
+	if code, read := mountConsumerRun(t, ctx, consumer, `sha256sum /data/payload | cut -d' ' -f1`); code != 0 || read != written {
+		t.Fatalf("the consumer read %s (exit %d), wrote %s", read, code, written)
+	}
+	stored := harness.ExecOutput(t, ctx, admin, "sh", "-c", `rados -p "$1" -N "$2" get "$3" - | sha256sum | cut -d' ' -f1`, "sh", grant.DataPool, grant.PoolNamespace, inode+".00000000")
+	if stored != written {
+		t.Fatalf("RADOS object %s.00000000 in %s/%s has %s, the consumer wrote %s", inode, grant.DataPool, grant.PoolNamespace, stored, written)
+	}
+
+	readOnlyConfig := config
+	readOnlyConfig.ReadOnly = true
+	frozen := startKernelMount(t, ctx, cluster, readOnlyConfig)
+	if !slices.Contains(strings.Split(frozen.Mount.Options, ","), "ro") && !strings.HasPrefix(frozen.Mount.Options, "ro") {
+		t.Logf("superblock options of the read-only mount: %s", frozen.Mount.Options)
+	}
+	reader := startMountConsumer(t, ctx, frozen)
+	if code, read := mountConsumerRun(t, ctx, reader, `sha256sum /data/payload | cut -d' ' -f1`); code != 0 || read != written {
+		t.Fatalf("the read-only mount reads %s (exit %d), want %s", read, code, written)
+	}
+	if code, out := mountConsumerRun(t, ctx, reader, `echo denied > /data/denied`); code == 0 {
+		t.Fatalf("a write through the read-only mount succeeded: %s", out)
+	}
+	if err := reader.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := frozen.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The consumer's bind keeps the superblock: the unmount is refused and
+	// names it.
+	err := subject.Terminate(ctx)
+	var unresolved *kernelclient.UnresolvedError
+	if !errors.As(err, &unresolved) || len(unresolved.Resources) != 1 || !slices.ContainsFunc(unresolved.Resources[0].Holders, func(h kernelclient.Holder) bool {
+		return h.ContainerID == consumer.GetContainerID()
+	}) {
+		t.Fatalf("the unmount of a held mount returned %v, want ErrUnresolved naming consumer %s", err, consumer.GetContainerID())
+	}
+	t.Logf("CEPHFS_KERNEL_BUSY %v", err)
+	if err := consumer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := subject.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for sessionOpen(t, ctx, fs, subjectSession.ID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("MDS session %d of the unmounted client is still listed", subjectSession.ID)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
+		t.Fatalf("the bystander's session %d closed with the subject's", bystanderSession.ID)
+	}
+	other := startMountConsumer(t, ctx, bystander)
+	if code, out := mountConsumerRun(t, ctx, other, mountPayloadScript("kept", "ctg-kmount-bystander")+` && sha256sum /data/payload | cut -d' ' -f1`); code != 0 || !strings.HasSuffix(out, written) {
+		t.Fatalf("the bystander's I/O after the subject's removal: exit %d: %s", code, out)
+	}
+	t.Logf("CEPHFS_KERNEL_RESULT subject session=%d dev=%s bystander session=%d dev=%s payload=%s inode=%s", subjectSession.ID,
+		subject.Mount.SuperblockDevice, bystanderSession.ID, bystander.Mount.SuperblockDevice, written, inode)
+}
+
+// testCephFSKernelMountRefusals checks the refusals that leave no mount
+// behind: a missing root and an identity without MDS access, and, on the
+// release's default keys, an engine kernel without the key type's cipher.
+func testCephFSKernelMountRefusals(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	cluster, _, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES})
+	probe := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path})
+	outsider, err := cluster.CreateClient(ctx, "kmount-outsider", ceph.ClientCaps{Mon: "allow r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		config kernelmount.Config
+		kind   error
+	}{
+		"missing root": {kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path + "/missing"}, ceph.ErrInvalidRequest},
+		// The kernel waits for the MDS session that the identity is denied
+		// until the mount timeout and then closes it: a short Timeout keeps
+		// the refusal within the test's deadline.
+		"denied identity": {kernelmount.Config{Filesystem: fs, Client: outsider, Root: "/", Timeout: 20 * time.Second}, ceph.ErrNativeFailure},
+		"relative root":   {kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: "relative"}, ceph.ErrInvalidRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(tc.config))
+			if m != nil {
+				if terminateErr := m.Terminate(ctx); terminateErr != nil {
+					t.Errorf("terminate a refused mount: %v", terminateErr)
+				}
+			}
+			if !errors.Is(err, tc.kind) {
+				t.Fatalf("got %v, want %v", err, tc.kind)
+			}
+			t.Logf("CEPHFS_KERNEL_REFUSAL %s: %v", name, err)
+		})
+	}
+	inventory, err := kernelclient.Inspect(ctx, harness.StaticFacts(cluster).Images.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range inventory.Resources {
+		if r.ID != probe.RecordID && r.Outcome != kernelclient.OutcomeOwned {
+			t.Fatalf("a refused mount left the record %+v", r)
+		}
+	}
+	if _, _, err := probe.Observe(ctx); err != nil {
+		t.Fatalf("the refusals changed an unrelated mount: %v", err)
+	}
+}
+
+// testCephFSKernelMountKeyType mounts with the release's default key type.
+// A kernel client that lacks its cipher refuses the mount, which the fixture
+// classifies; one that has it mounts.
+func testCephFSKernelMountKeyType(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	cluster, _, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{})
+	m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
+	if m != nil {
+		defer func() {
+			if err := m.Terminate(ctx); err != nil {
+				t.Errorf("terminate: %v", err)
+			}
+		}()
+	}
+	var classified *ceph.OperationError
+	switch {
+	case err == nil:
+		t.Logf("CEPHFS_KERNEL_KEY_TYPE the engine kernel mounted with the default key type: %+v", m.Mount)
+	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "cephfs.filesystem is unavailable"):
+		t.Skip("the engine kernel has no ceph filesystem type registered:", err)
+	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && errors.As(err, &classified) && classified.Capability == "Cephx key type":
+		t.Logf("CEPHFS_KERNEL_KEY_TYPE refused and classified: %v", err)
+	default:
+		t.Fatalf("a mount with the default key type returned %v", err)
+	}
+}
