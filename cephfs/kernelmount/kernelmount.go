@@ -275,6 +275,9 @@ const (
 	errnoEINVAL       = 22
 	errnoEOPNOTSUPP   = 95
 	errnoEKEYREJECTED = 129
+	// errnoENOTSUPP is the kernel-internal ENOTSUPP, which reaches mount(2)
+	// when libceph cannot parse a key of an unknown type.
+	errnoENOTSUPP = 524
 )
 
 func mountFailure(reply kernelowner.Reply, config Config) error {
@@ -288,7 +291,7 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 	switch {
 	case failed.Errno == errnoENOENT:
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}
-	case failed.KeyType != keyTypeAES && slices.Contains([]int{errnoEINVAL, errnoEACCES, errnoEKEYREJECTED, errnoEOPNOTSUPP}, failed.Errno):
+	case failed.KeyType != keyTypeAES && slices.Contains([]int{errnoEINVAL, errnoEACCES, errnoEKEYREJECTED, errnoEOPNOTSUPP, errnoENOTSUPP}, failed.Errno):
 		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "Cephx key type",
 			Err: fmt.Errorf("%w; the client key is of type %d, not aes: a kernel client without that cipher refuses it; use a client created with ClientOptions.WithKeyType(ceph.CipherAES)", refused, failed.KeyType)}
 	}
