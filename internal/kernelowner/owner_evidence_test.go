@@ -63,7 +63,12 @@ func unreadable(t *testing.T, path string) {
 // mountLine is a mountinfo line of a CephFS mount of cluster at the point
 // of record id.
 func mountLine(mountID, dev, id, cluster string) string {
-	return mountID + " 28 " + dev + " / /run/ctg-kernel-clients/mounts/" + id + " rw,relatime shared:1 - ceph 10.0.0.2:3300:/ rw,name=kmount,ms_mode=prefer-crc,fsid=" +
+	return mountAt(mountID, dev, "/run/ctg-kernel-clients/mounts/"+id, cluster)
+}
+
+// mountAt is a mountinfo line of a CephFS mount of cluster at point.
+func mountAt(mountID, dev, point, cluster string) string {
+	return mountID + " 28 " + dev + " / " + point + " rw,relatime shared:1 - ceph 10.0.0.2:3300:/ rw,name=kmount,ms_mode=prefer-crc,fsid=" +
 		cluster + ",noshare,acl,mds_namespace=kmount\n"
 }
 
@@ -221,5 +226,60 @@ func TestDisplacedMount(t *testing.T) {
 		if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "released" {
 			t.Errorf("%s: inspect %v", name, got)
 		}
+	}
+}
+
+// TestMovedMount keeps a confirmed mount that was moved to another path of
+// the engine mount namespace as ambiguous, whether its point is left empty
+// or another mount took it, and never unmounts the new path.
+func TestMovedMount(t *testing.T) {
+	for name, table := range map[string]string{
+		"point empty": mountAt("50", "0:50", "/srv/moved", fsid),
+		"point taken": mountAt("50", "0:50", "/srv/moved", fsid) + mountLine("60", "0:60", cephfsMounted, otherFsid),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			write(t, e.dockerd(t), table)
+			e.cephfsRecord(t, cephfsMounted, "confirmed")
+			if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" {
+				t.Errorf("inspect: %v", got)
+			}
+			if got := e.run(t, "umount", cephfsMounted, "5"); got["outcome"] != "ambiguous" {
+				t.Errorf("umount: %v", got)
+			}
+			if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" || got["action"] != "none" {
+				t.Errorf("recover: %v", got)
+			}
+			requireKept(t, e, cephfsMounted)
+		})
+	}
+}
+
+// TestEngineCopyHoldsSuperblock counts another mount of the record's
+// superblock in the engine mount namespace, such as a bind copy, as a
+// holder: the superblock lives on after the record's own mount is gone, and
+// unmounting the record's point would not release it.
+func TestEngineCopyHoldsSuperblock(t *testing.T) {
+	copied := mountAt("70", "0:50", "/srv/copy", fsid)
+	for name, table := range map[string]string{
+		"mount gone":    copied,
+		"mount present": mountLine("50", "0:50", cephfsMounted, fsid) + copied,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			write(t, e.dockerd(t), table)
+			e.cephfsRecord(t, cephfsMounted, "confirmed")
+			got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]
+			if got["outcome"] != "retained" || !strings.Contains(jsonText(got["holders"]), "/srv/copy") {
+				t.Errorf("inspect: %v", got)
+			}
+			if got := e.run(t, "umount", cephfsMounted, "5"); got["outcome"] != "retained" {
+				t.Errorf("umount: %v", got)
+			}
+			if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "retained" || got["action"] != "none" {
+				t.Errorf("recover: %v", got)
+			}
+			requireKept(t, e, cephfsMounted)
+		})
 	}
 }

@@ -341,9 +341,9 @@ func (c *Container) locateSession(ctx context.Context) error {
 }
 
 // Observe reads the mount again from the engine daemon's mount namespace,
-// with the other mount namespaces that still use its superblock, such as a
-// consumer's bind of it. It fails with ceph.ErrInvalidRequest when the mount
-// is gone or another mount sits at its point.
+// with every other mount of its superblock, such as a consumer's bind of
+// it. It fails with ceph.ErrInvalidRequest when the mount is gone, was moved
+// from its point or is under another mount there.
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []kernelclient.Holder, error) {

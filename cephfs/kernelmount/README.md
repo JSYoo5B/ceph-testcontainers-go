@@ -88,8 +88,9 @@ is a path of the engine host, so it works on a remote engine and in the
 Docker Desktop VM. A read-only mount is handed over read-only.
 
 The consumer's bind keeps the filesystem's superblock in use. `Observe`
-reports every other mount namespace that still uses it, with its process and
-container. `Terminate` unmounts only when no such holder is left; otherwise
+reports every other mount of it, in another mount namespace or at another
+path of the engine daemon's, with its process and container. `Terminate`
+unmounts only when no such holder is left; otherwise
 it returns an error that matches `kernelclient.ErrUnresolved` with the
 outcome `retained` and the holders, keeps the helper and can be called again
 after the consumer is gone. It never detaches lazily.

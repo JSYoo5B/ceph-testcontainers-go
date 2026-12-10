@@ -521,9 +521,11 @@ def mountinfo(pid):
     return out
 
 
-def holders(dev, skip_ns):
-    """Mount namespaces other than skip_ns whose mounts use superblock dev."""
-    seen, out = set(), []
+def namespaces(skip_ns):
+    """(pid, namespace, mount table) of every mount namespace but skip_ns,
+    once each. A table that cannot be read is unreadable evidence unless its
+    process exited meanwhile."""
+    seen = set()
     try:
         names = os.listdir(PROC)
     except OSError as e:
@@ -542,12 +544,24 @@ def holders(dev, skip_ns):
                 continue
             raise Unreadable("cannot read the mount table of process %s in %s: %s" % (name, space, e.strerror or e)) from e
         seen.add(space)
-        points = [e["point"] for e in entries if e["dev"] == dev and e["fstype"] == "ceph"]
+        yield name, space, entries
+
+
+def holder(pid, space, points):
+    cgroup = read("%s/%s/cgroup" % (PROC, pid))
+    container = re.findall(r"[0-9a-f]{64}", cgroup)
+    return {"namespace": space, "pid": int(pid), "command": read("%s/%s/comm" % (PROC, pid)),
+            "container": container[-1] if container else "", "points": points}
+
+
+def holders(native, skip_ns):
+    """Mount namespaces other than skip_ns with a mount of the superblock of
+    the confirmed mount native."""
+    out = []
+    for pid, space, entries in namespaces(skip_ns):
+        points = [e["point"] for e in entries if same_superblock(e, native)]
         if points:
-            cgroup = read("%s/%s/cgroup" % (PROC, name))
-            container = re.findall(r"[0-9a-f]{64}", cgroup)
-            out.append({"namespace": space, "pid": int(name), "command": read("%s/%s/comm" % (PROC, name)),
-                        "container": container[-1] if container else "", "points": points})
+            out.append(holder(pid, space, points))
     return out
 
 
@@ -564,14 +578,32 @@ def same_mount(entry, native):
     return all(entry.get(k) == native.get(k) for k in ("mount_id", "dev", "root", "fstype", "source", "options"))
 
 
+def same_superblock(entry, native):
+    """Whether a mountinfo entry is a mount of the confirmed mount's
+    superblock: a bind or a copy in another mount namespace keeps its
+    device, source and options. The anonymous device number alone is reused
+    once the superblock is gone."""
+    return bool(native.get("dev")) and entry["fstype"] == "ceph" and all(entry.get(k) == native.get(k) for k in ("dev", "source", "options"))
+
+
 def cephfs_state(record, engine):
-    """present, covered, held, replaced or absent; the engine mount; and the
-    holders. covered is the confirmed mount under another one at its point."""
+    """present, covered, displaced, held, replaced or absent; the record's
+    engine mount; and the holders. The record's mount is searched in the
+    whole engine namespace: covered is under another mount at its point,
+    displaced is at another path. Every other mount of its superblock, in
+    the engine namespace or in another one, is a holder."""
     native = record.get("native") or {}
+    point = native.get("point")
     entries = engine_mounts(engine)
-    here = [e for e in entries if e["point"] == native.get("point")]
-    held = holders(native.get("dev", ""), ns(engine, "mnt")) if native.get("dev") else []
-    mine = [e for e in here if same_mount(e, native)]
+    space = ns(engine, "mnt")
+    here = [e for e in entries if e["point"] == point]
+    mine = [e for e in entries if same_mount(e, native)]
+    held = holders(native, space) if native.get("dev") else []
+    copies = [e["point"] for e in entries if same_superblock(e, native) and not same_mount(e, native)]
+    if copies:
+        held.insert(0, holder(engine, space, copies))
+    if mine and mine[-1]["point"] != point:
+        return "displaced", mine[-1], held
     if mine and here[-1] is mine[-1]:
         return "present", here[-1], held
     if mine:
@@ -663,11 +695,13 @@ def cephfs_release_readable(record, engine, lockfd):
     point = record["native"]["point"]
     if state == "covered":
         return {"outcome": "ambiguous", "detail": "another mount covers the mount at its point; unmounting the point would remove that one", "holders": held}
+    if state == "displaced":
+        return {"outcome": "ambiguous", "detail": "the mount was moved from its point; it is left at its new path", "holders": held}
     if state == "held":
         return {"outcome": "retained", "detail": "the engine mount is gone but other mount namespaces still use its superblock", "holders": held}
     if state != "present":
         remove_point(engine, point)
-        return {"outcome": "released", "detail": "the mount is absent" if state == "absent" else "another mount sits at the point; it was left alone"}
+        return {"outcome": "released", "detail": "no mount of its superblock is left" if state == "absent" else "another mount sits at the point; it was left alone"}
     if held:
         return {"outcome": "retained", "detail": "consumers still hold the mount; release them first", "holders": held}
     how, code = unmount_child(engine, point, 0, lockfd, bound(record))
@@ -679,6 +713,8 @@ def cephfs_release_readable(record, engine, lockfd):
         return {"outcome": "released", "detail": "unmounted"}
     if after == "covered":
         return {"outcome": "ambiguous", "detail": "another mount covered the mount at its point during the unmount", "holders": held}
+    if after == "displaced":
+        return {"outcome": "ambiguous", "detail": "the mount was moved from its point during the unmount", "holders": held}
     if after == "held":
         return {"outcome": "retained", "detail": "a consumer took a reference during the unmount", "holders": held}
     if how == "timeout":
@@ -875,9 +911,11 @@ def verdict(record, boot, claimed, engine, unreadable):
                 return dict(base, outcome="orphaned", detail="the owner is gone and the mount is present")
             if state == "covered":
                 return dict(base, outcome="ambiguous", holders=held, detail="another mount covers the mount at its point")
+            if state == "displaced":
+                return dict(base, outcome="ambiguous", holders=held, detail="the mount was moved from its point")
             if state in ("present", "held"):
                 return dict(base, outcome="retained", holders=held, detail="consumers still hold the mount")
-            return dict(base, outcome="released", detail="the mount is absent")
+            return dict(base, outcome="released", detail="no mount of its superblock is left")
         state, entry = cephfs_candidate(record, engine)
         if state == "present":
             return dict(base, outcome="orphaned", native=dict(entry, point=record["point"], hostname=record["spec"].get("hostname", "")),

@@ -41,12 +41,15 @@ const (
 	// kernel. Recover retires its record.
 	OutcomeReleased Outcome = "released"
 	// OutcomeRetained is a resource that is still present and was not
-	// released: its consumers hold it, or the release failed or timed out.
+	// released: its consumers or another mount of its superblock hold it,
+	// or the release failed or timed out.
 	OutcomeRetained Outcome = "retained"
 	// OutcomeAmbiguous is a record whose owner died before it confirmed
 	// what it created while a matching resource exists whose owner cannot be
-	// established, a record whose mount point holds a mount that is not its
-	// intent's, or a confirmed mount that another mount covers at its point.
+	// established, a record whose mount point holds a mount that is not
+	// its intent's, or a confirmed mount that another mount covers at its
+	// point or that was moved to another path of the engine daemon's mount
+	// namespace.
 	// Nothing destructive happens; release the resource yourself and run
 	// Recover again.
 	OutcomeAmbiguous Outcome = "ambiguous"
@@ -147,8 +150,9 @@ type CephFSMount struct {
 	SessionID uint64 `json:"session_id"`
 }
 
-// Holder is a mount namespace other than the engine daemon's that still uses
-// a mount's superblock, such as a consumer container with a bind of it.
+// Holder is a mount namespace with another mount of a mount's superblock:
+// a consumer container with a bind of it, or the engine daemon's own mount
+// namespace with a bind of it at another path.
 type Holder struct {
 	Namespace   string   `json:"namespace"`
 	PID         int      `json:"pid"`
