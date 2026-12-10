@@ -59,13 +59,18 @@ testcontainers.CleanupContainer(t, sut)
   before a mount could ask the kernel for a module.
 - It writes the owner record and mounts type `ceph` from the engine daemon's
   mount and network namespaces at
-  `/run/ctg-kernel-clients/mounts/<record ID>` of the engine host, with the
+  `/run/ctg-kernel-clients/mounts/<record ID>` of the engine host. The first
+  mount of a boot makes `/run/ctg-kernel-clients/mounts` a private bind mount
+  of that namespace, so that the kernel mounts below it do not propagate into
+  the other mount namespaces of a host whose `/run` is shared. It mounts with the
   Messenger v2 MON addresses, `name`, `fsid`, `mds_namespace`, `noshare`,
   `ms_mode=prefer-crc`, `mount_timeout=<Timeout>`,
   `osd_request_timeout=<Timeout>` and a host name unique to the mount. An OSD
   request that has not completed after `Timeout` fails, which the consumer
   sees as an I/O error; keep `Timeout` longer than any fault the test injects
-  into the OSDs. It is what lets an unmount end after the cluster is gone. The key is passed to mount(2) only; neither the record, the
+  into the OSDs. It is what lets an unmount end after the cluster is gone. A
+  refused mount closes its sessions before it returns, so the mount, like the
+  unmount, is bounded by six times `Timeout` plus 30 seconds. The key is passed to mount(2) only; neither the record, the
   fixture nor an error carries it.
 - It confirms the mount at its point (mount ID, superblock device, source and
   options, without the secret) in `Container.Mount`, and finds the one MDS

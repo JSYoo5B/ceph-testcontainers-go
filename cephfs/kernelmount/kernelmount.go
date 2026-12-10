@@ -66,8 +66,10 @@ type Config struct {
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
 	// unmount after the cluster is gone ends. Keep it longer than any fault
-	// the test injects into the OSDs. The unmount is bounded by six times
-	// Timeout plus 30 seconds. Zero is two minutes.
+	// the test injects into the OSDs. The mount and the unmount are each
+	// bounded by six times Timeout plus 30 seconds: a refused mount closes
+	// its sessions before it returns, and each wait may last Timeout. Zero
+	// is two minutes.
 	Timeout time.Duration
 }
 
@@ -165,7 +167,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return c, err
 	}
-	reply, err := kernelowner.Run(ctx, helper, operation, lockWait+config.Timeout+time.Minute, "mount", record, string(encoded),
+	reply, err := kernelowner.Run(ctx, helper, operation, lockWait+kernelowner.ReleaseBound(config.Timeout)+time.Minute, "mount", record, string(encoded),
 		seconds(lockWait), seconds(config.Timeout))
 	if err != nil {
 		return c, errors.Join(kernelowner.Classify(ctx, operation, err),

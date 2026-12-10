@@ -44,7 +44,7 @@ ATTRS = ("cluster_fsid", "pool", "pool_ns", "name", "image_id", "current_snap", 
 # Unresolved outcomes refuse a new mapping or mount until recovery.
 UNRESOLVED = ("orphaned", "retained", "ambiguous", "pending", "inaccessible")
 CLONE_NEWNS, CLONE_NEWNET = 0x00020000, 0x40000000
-MS_RDONLY = 1
+MS_RDONLY, MS_BIND, MS_PRIVATE = 1, 4096, 1 << 18
 
 
 def emit(**result):
@@ -491,11 +491,36 @@ def cephfs_state(record, engine):
     return ("replaced" if here else "absent"), None, []
 
 
+def detach_stdio():
+    """Points a forked child's standard streams at /dev/null: a child that
+    the kernel keeps after it is killed must not keep the reply open."""
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    os.close(null)
+
+
+def private_mounts():
+    """Makes the mounts directory a private mount of the current mount
+    namespace, so that a kernel mount below it does not propagate into the
+    other mount namespaces of a host whose /run is shared."""
+    os.makedirs(MOUNTS, mode=0o755, exist_ok=True)
+    with open("/proc/self/mountinfo") as f:
+        here = [line.split() for line in f if line.split()[4] == MOUNTS]
+    if here and not any(o.startswith(("shared:", "master:")) for o in here[-1][6:here[-1].index("-")]):
+        return
+    if not here and libc().mount(MOUNTS.encode(), MOUNTS.encode(), None, MS_BIND, None) != 0:
+        raise OSError(ctypes.get_errno(), "bind mount %s" % MOUNTS)
+    if libc().mount(None, MOUNTS.encode(), None, MS_PRIVATE, None) != 0:
+        raise OSError(ctypes.get_errno(), "make %s private" % MOUNTS)
+
+
 def unmount_child(engine, point, flags, lockfd, seconds):
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
         os.close(r)
+        detach_stdio()
         code = 0
         try:
             setns(engine, "mnt", CLONE_NEWNS)
@@ -616,10 +641,12 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
     pid = os.fork()
     if pid == 0:
         os.close(r)
+        detach_stdio()
         code = 0
         try:
             setns(engine, "net", CLONE_NEWNET)
             setns(engine, "mnt", CLONE_NEWNS)
+            private_mounts()
             os.makedirs(point, mode=0o755, exist_ok=True)
             flags = MS_RDONLY if spec.get("read_only") else 0
             if libc().mount((",".join(addresses) + ":" + spec["root"]).encode(), point.encode(), b"ceph", flags, options.encode()) != 0:
@@ -629,7 +656,9 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
         os.write(w, str(code).encode())
         os._exit(0)
     os.close(w)
-    how, code = wait_child(pid, r, seconds + 15)
+    # A refused mount tears its sessions down before mount(2) returns, and
+    # each wait of the teardown may last the mount timeout.
+    how, code = wait_child(pid, r, bound(record))
     state, entry = cephfs_candidate(record, engine)
     if how == "exited" and code == 0 and state == "present":
         record["native"] = dict(entry, point=point, hostname=hostname)
