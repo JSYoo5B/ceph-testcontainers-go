@@ -257,8 +257,11 @@ func testCephFSKernelMountRefusals(t *testing.T) {
 		config kernelmount.Config
 		kind   error
 	}{
-		"missing root":    {kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path + "/missing"}, ceph.ErrInvalidRequest},
-		"denied identity": {kernelmount.Config{Filesystem: fs, Client: outsider, Root: "/"}, ceph.ErrNativeFailure},
+		"missing root": {kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path + "/missing"}, ceph.ErrInvalidRequest},
+		// The kernel waits for the MDS session that the identity is denied
+		// until the mount timeout and then closes it: a short Timeout keeps
+		// the refusal within the test's deadline.
+		"denied identity": {kernelmount.Config{Filesystem: fs, Client: outsider, Root: "/", Timeout: 20 * time.Second}, ceph.ErrNativeFailure},
 		"relative root":   {kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: "relative"}, ceph.ErrInvalidRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
