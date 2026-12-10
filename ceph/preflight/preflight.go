@@ -80,6 +80,20 @@ const (
 	// default paths: an atomic RENAME_NOREPLACE on the container filesystem
 	// at the cache path and at the socket directory.
 	CapabilityImmutableObjectCache Capability = "immutable-object-cache"
+	// CapabilityKernelRBD is a kernel RBD mapping (rbd device map with the
+	// noudev option) from a privileged client container that binds the
+	// engine's /dev: the engine kernel's registered rbd driver and its
+	// control file, a devtmpfs where the kernel creates the device node, and
+	// CAP_SYS_ADMIN in the initial user namespace. It does not establish
+	// that a map succeeds, that an image's features suit krbd or that Ceph
+	// authentication works.
+	CapabilityKernelRBD Capability = "kernel.rbd"
+	// CapabilityKernelCephFS is a CephFS kernel mount (mount(2) of type ceph)
+	// from a privileged client container: the engine kernel's registered
+	// ceph filesystem type and CAP_SYS_ADMIN in the initial user namespace.
+	// It does not establish that a mount succeeds or that Ceph
+	// authentication works.
+	CapabilityKernelCephFS Capability = "kernel.cephfs"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -88,7 +102,7 @@ var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
 	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityPacketCapture,
-	CapabilityIPv6, CapabilityImmutableObjectCache,
+	CapabilityIPv6, CapabilityImmutableObjectCache, CapabilityKernelRBD, CapabilityKernelCephFS,
 }
 
 // Level selects how far Observe looks.
@@ -126,9 +140,10 @@ type Images struct {
 	Capture string
 	// Ceph is the caller-selected Ceph image of the fixture, such as an aggregate or a
 	// role image that carries python3, for CapabilityCPULimit, CapabilityIOLimit,
-	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6 and
-	// CapabilityImmutableObjectCache, whose operations run in a Ceph
-	// container.
+	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6,
+	// CapabilityImmutableObjectCache, CapabilityKernelRBD and
+	// CapabilityKernelCephFS, whose operations run in a Ceph container. For
+	// the kernel clients it is the client image that maps or mounts.
 	Ceph string
 }
 
@@ -147,7 +162,8 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
+	case CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache,
+		CapabilityKernelRBD, CapabilityKernelCephFS:
 		return "Ceph"
 	}
 	return ""
@@ -315,6 +331,33 @@ const (
 	// CheckKeyImmutableObjectCacheSocketDirectory is RENAME_NOREPLACE in the
 	// directory of the default socket.
 	CheckKeyImmutableObjectCacheSocketDirectory CheckKey = "immutable-object-cache.socket-directory"
+
+	// CheckKeyKernelRBDHelperStart is the start of the helper with the
+	// privileged configuration of a mapping's client container, which binds
+	// the engine's /dev.
+	CheckKeyKernelRBDHelperStart CheckKey = "kernel.rbd.helper-start"
+	// CheckKeyKernelRBDDriver is the rbd driver that the engine kernel
+	// registers, as a module or built in: its bus in sysfs.
+	CheckKeyKernelRBDDriver CheckKey = "kernel.rbd.driver"
+	// CheckKeyKernelRBDControl is write access to the bus control file that
+	// rbd device map writes. The probe checks it and never writes it.
+	CheckKeyKernelRBDControl CheckKey = "kernel.rbd.control"
+	// CheckKeyKernelRBDDevices is a devtmpfs at the helper's /dev, where
+	// the kernel creates the device node of a mapping without udev.
+	CheckKeyKernelRBDDevices CheckKey = "kernel.rbd.devices"
+	// CheckKeyKernelRBDPrivileges is the helper's effective CAP_SYS_ADMIN
+	// in the initial user namespace.
+	CheckKeyKernelRBDPrivileges CheckKey = "kernel.rbd.privileges"
+
+	// CheckKeyKernelCephFSHelperStart is the start of the helper with the
+	// privileged configuration of a mount's client container.
+	CheckKeyKernelCephFSHelperStart CheckKey = "kernel.cephfs.helper-start"
+	// CheckKeyKernelCephFSFilesystem is the ceph filesystem type that the
+	// engine kernel registers, as a module or built in.
+	CheckKeyKernelCephFSFilesystem CheckKey = "kernel.cephfs.filesystem"
+	// CheckKeyKernelCephFSPrivileges is the helper's effective CAP_SYS_ADMIN
+	// in the initial user namespace.
+	CheckKeyKernelCephFSPrivileges CheckKey = "kernel.cephfs.privileges"
 )
 
 // Source names the observation that concluded a check.

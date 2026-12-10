@@ -86,6 +86,8 @@ func plan(requested []Capability) []Check {
 		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureNetRaw}},
 		{CapabilityIPv6, []CheckKey{CheckKeyIPv6Bridge, CheckKeyIPv6Address}},
 		{CapabilityImmutableObjectCache, []CheckKey{CheckKeyImmutableObjectCacheHelperStart, CheckKeyImmutableObjectCacheCachePath, CheckKeyImmutableObjectCacheSocketDirectory}},
+		{CapabilityKernelRBD, kernelRBD.keys()},
+		{CapabilityKernelCephFS, kernelCephFS.keys()},
 	} {
 		for _, key := range group.keys {
 			add(key, pick(requested, group.capability))
