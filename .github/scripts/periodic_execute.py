@@ -190,7 +190,9 @@ def prepare_images(plan, directory, deadline=None):
 def native(plan, item, directory, compiled):
     catalog = tags.load_catalog()
     selection.validate_plan(plan, catalog)
-    inventory = tags.discover_optional(catalog) if item['profile']['category'] == 'optional' else tags.discover(catalog)
+    bugs = tags.bug_selection(tags.load_bug_registry(), ','.join(plan['bug_compatibility']))
+    inventory = (tags.discover_optional(catalog, bugs) if item['profile']['category'] == 'optional'
+                 else tags.discover(catalog, bugs))
     p = item['profile']
     report = tags.run_profile(catalog, inventory, p['category'], p['batch'], p['package'], directory,
                              binary=compiled, selected_tests_text=','.join(item['tests']),
@@ -221,7 +223,7 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                'mode': plan['mode'], 'cell': plan['cell'], 'reason': plan['reason'],
                'selected_at': plan['selected_at'], 'plan_sha256': plan['plan_sha256'],
                'release': plan['release'], 'source': plan['images']['source'], 'images': plan['images'],
-               'plan': plan, 'entries': [],
+               'bug_compatibility': plan['bug_compatibility'], 'plan': plan, 'entries': [],
                'advances': False, 'complete': False, 'classification': 'not_started'}
     result_path = directory / 'periodic-run.json'
     persist(result_path, receipt)
@@ -261,8 +263,10 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
         receipt['preparation_seconds'] = round(time.monotonic() - prep_started, 3)
         environment.update(prepared['prepared_environment'])
         # Compile receipts remain per profile; reuse only the same verified
-        # binary for another selection/network of that profile in this run.
+        # binary, built with this cell's bug compatibility selection, for
+        # another selection/network of that profile in this run.
         binaries = {} if binaries is None else binaries
+        bugs = ','.join(plan['bug_compatibility'])
         for item in plan['entries']:
             record = {'id': item['id'], 'profile': item['profile'], 'tests': item['tests'], 'network': item['network'],
                       'native_started': False, 'classification': 'not_started', 'phases': {}}
@@ -278,18 +282,19 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
             p = item['profile']
             work = directory / item['id']
             work.mkdir()
-            compiled = binaries.get(p['id'], work / 'compile')
+            key = (p['id'], bugs)
+            compiled = binaries.get(key, work / 'compile')
             snapshot = False
             try:
-                if p['id'] not in binaries:
+                if key not in binaries:
                     record['phases']['compile'] = runner([sys.executable, '.github/scripts/tag_scenarios.py', 'compile',
                         '--category', p['category'], '--batch', p['batch'], '--package', p['package'],
-                        '--directory', str(compiled)], work / 'compile.log', 210, environment)
+                        '--bug-compatibility', bugs, '--directory', str(compiled)], work / 'compile.log', 210, environment)
                     if not record['phases']['compile']['passed']:
                         record['classification'] = 'compile_failure'
                         receipt['advances'] = True
                         continue
-                    binaries[p['id']] = compiled
+                    binaries[key] = compiled
                 snapshot_report = cleanup.snapshot(work / 'cleanup')
                 if not snapshot_report['passed']:
                     raise RuntimeError('Docker baseline unavailable')
@@ -390,7 +395,8 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
             with open(summary, 'a') as out:
                 out.write('### Periodic sample outcome\n\n`' + receipt['classification'] + '`; source `'
                           + plan['source_sha'] + '`; release `' + plan['release'] + '` from the `'
-                          + plan['images']['source'] + '` image source.\n\n'
+                          + plan['images']['source'] + '` image source; bug compatibility selection `'
+                          + (','.join(plan['bug_compatibility']) or 'none') + '`.\n\n'
                           + str(len(receipt['unstarted_entries'])) + ' planned entries never started native work. '
                           'Failed/interrupted attempts remain incomplete; later passes do not erase them.\n')
     return 0 if receipt['complete'] else 1
@@ -420,6 +426,7 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
             execute(path, directory / cell, trial, runner, deadline, binaries)
             outcome = json.loads((directory / cell / 'periodic-run.json').read_text())
             receipt['versions'].append({'release': plan['release'], 'source': plan['images']['source'], 'cell': cell,
+                                        'bug_compatibility': plan['bug_compatibility'],
                                         'complete': outcome['complete'], 'classification': outcome['classification']})
             persist(result_path, receipt)
             if outcome['classification'] in ('cleanup_failure', 'interrupted'):
