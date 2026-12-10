@@ -1,0 +1,344 @@
+//go:build integration && ci_optional && ci_batch_krbd_fixture
+
+package rbd_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+)
+
+// krbdConsumerImage is the ordinary consumer: it has no Ceph tool,
+// configuration or credential.
+const krbdConsumerImage = "busybox:1.37.0"
+
+const (
+	krbdPool      = "krbd"
+	krbdImageMiB  = 64
+	krbdOffsetMiB = 8
+	krbdLengthMiB = 4
+)
+
+// krbdCluster starts a cluster whose keys and tickets are AES, which every
+// kernel RBD client supports, with an RBD pool, the images and a mapping
+// identity.
+func krbdCluster(t *testing.T, ctx context.Context, images []string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *ceph.ClientConfig) {
+	t.Helper()
+	cluster, admin := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})}, opts...)...)
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: krbdPool, Application: "rbd", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rbd.InitPool(ctx, cluster, krbdPool); err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range images {
+		harness.ExecOutput(t, ctx, admin, "rbd", "create", krbdPool+"/"+image, "--size", fmt.Sprint(krbdImageMiB))
+	}
+	identity, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=" + krbdPool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cluster, admin, identity
+}
+
+// startKRBD maps image and registers its Terminate. It skips the test on an
+// engine whose kernel has no RBD driver registered: nothing was mapped and no
+// module was requested.
+func startKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, config krbd.Config) *krbd.Container {
+	t.Helper()
+	mapping, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(config))
+	if mapping != nil {
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			if err := mapping.Terminate(cleanup); err != nil {
+				t.Errorf("terminate the mapping of %s: %v", config.Image, err)
+			}
+		})
+	}
+	if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable") {
+		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("KRBD_MAPPING record=%s %+v", mapping.RecordID, mapping.Device)
+	return mapping
+}
+
+// startKRBDConsumer starts an ordinary consumer with the mapped device at
+// /dev/xvdb and registers its Terminate, which runs before the mapping's.
+func startKRBDConsumer(t *testing.T, ctx context.Context, mapping *krbd.Container) testcontainers.Container {
+	t.Helper()
+	consumer, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sleep", "infinity"), mapping.WithDevice("/dev/xvdb"))
+	testcontainers.CleanupContainer(t, consumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return consumer
+}
+
+// consumerRun runs a shell command in the consumer and returns its exit code
+// and output.
+func consumerRun(t *testing.T, ctx context.Context, consumer testcontainers.Container, script string) (int, string) {
+	t.Helper()
+	code, r, err := consumer.Exec(ctx, []string{"sh", "-c", script}, tcexec.Multiplexed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(r)
+	return code, strings.TrimSpace(string(out))
+}
+
+// krbdPayloadScript writes the bounded known payload of seed at the payload
+// offset of /dev/xvdb, flushes the device and prints the payload's sha256.
+func krbdPayloadScript(seed string) string {
+	return fmt.Sprintf(`set -e; yes %s | head -c %d > /tmp/payload; dd if=/tmp/payload of=/dev/xvdb bs=1048576 seek=%d conv=fsync 2>/dev/null; sha256sum /tmp/payload | cut -d' ' -f1`,
+		seed, krbdLengthMiB<<20, krbdOffsetMiB)
+}
+
+// krbdReadScript prints the sha256 of the payload range read from /dev/xvdb.
+const krbdReadScript = `dd if=/dev/xvdb bs=1048576 skip=8 count=4 2>/dev/null | sha256sum | cut -d' ' -f1`
+
+// librbdDigest reads the payload range of image through librbd.
+func librbdDigest(t *testing.T, ctx context.Context, admin testcontainers.Container, spec string) string {
+	t.Helper()
+	return harness.ExecOutput(t, ctx, admin, "sh", "-c", fmt.Sprintf(`rbd export %s - 2>/dev/null | tail -c +%d | head -c %d | sha256sum | cut -d' ' -f1`,
+		spec, (krbdOffsetMiB<<20)+1, krbdLengthMiB<<20))
+}
+
+func imageID(t *testing.T, ctx context.Context, admin testcontainers.Container, image string) string {
+	t.Helper()
+	var info struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(harness.ExecOutput(t, ctx, admin, "rbd", "info", krbdPool+"/"+image, "--format", "json")), &info); err != nil || info.ID == "" {
+		t.Fatalf("rbd info %s: %v", image, err)
+	}
+	return info.ID
+}
+
+// checkKRBDIdentity requires the native identity of a fresh mapping of image.
+func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, m *krbd.Container, image, snapshot string, readOnly bool) {
+	t.Helper()
+	fsid := strings.Trim(harness.ExecOutput(t, ctx, admin, "ceph", "fsid"), "\" \n")
+	d := m.Device
+	wantSnap := "-"
+	if snapshot != "" {
+		wantSnap = snapshot
+	}
+	switch {
+	case d.ClusterFSID != fsid || d.Pool != krbdPool || d.Namespace != "" || d.Image != image || d.Snapshot != wantSnap:
+		t.Fatalf("mapping %+v does not name cluster %s, %s/%s@%s", d, fsid, krbdPool, image, wantSnap)
+	case d.ImageID != imageID(t, ctx, admin, image):
+		t.Fatalf("mapping %+v has another image ID", d)
+	case !strings.HasPrefix(d.ClientID, "client") || d.Major <= 0 || d.Path != "/dev/rbd"+d.Device:
+		t.Fatalf("mapping %+v has no client ID, block device or path", d)
+	case d.SizeBytes != krbdImageMiB<<20:
+		t.Fatalf("mapping %+v has %d bytes, want %d", d, d.SizeBytes, krbdImageMiB<<20)
+	case d.ReadOnly != readOnly:
+		t.Fatalf("mapping %+v read-only %t, want %t", d, d.ReadOnly, readOnly)
+	}
+	observed, err := m.Observe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *observed != d {
+		t.Fatalf("observed %+v, Run confirmed %+v", *observed, d)
+	}
+	_ = cluster
+}
+
+// krbdWatched reports whether the image's watchers include clientID.
+func krbdWatched(t *testing.T, ctx context.Context, cluster *ceph.Container, image, clientID string) bool {
+	t.Helper()
+	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(status.Watchers, func(w rbd.ImageWatcher) bool { return fmt.Sprintf("client%d", w.ClientID) == clientID })
+}
+
+// testKRBDFixture maps two images independently, hands the subject to an
+// ordinary consumer that writes and flushes a payload, reads it back through
+// librbd, maps a snapshot read-only and checks denied writes, refuses the
+// unmap while the consumer holds the device, and removes the subject while
+// the bystander keeps its identity, watcher and I/O.
+func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, admin, identity := krbdCluster(t, ctx, []string{"subject", "bystander"}, opts...)
+	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool}
+
+	subjectConfig, bystanderConfig := config, config
+	subjectConfig.Image, bystanderConfig.Image = "subject", "bystander"
+	bystander := startKRBD(t, ctx, cluster, bystanderConfig)
+	subject := startKRBD(t, ctx, cluster, subjectConfig)
+	checkKRBDIdentity(t, ctx, cluster, admin, subject, "subject", "", false)
+	checkKRBDIdentity(t, ctx, cluster, admin, bystander, "bystander", "", false)
+	if subject.Device.ClientID == bystander.Device.ClientID || subject.Device.Device == bystander.Device.Device {
+		t.Fatalf("independent mappings share a client or device: %+v %+v", subject.Device, bystander.Device)
+	}
+	for name, m := range map[string]*krbd.Container{"subject": subject, "bystander": bystander} {
+		if !krbdWatched(t, ctx, cluster, name, m.Device.ClientID) {
+			t.Fatalf("no watcher of %s has the kernel client ID %s", name, m.Device.ClientID)
+		}
+	}
+
+	consumer := startKRBDConsumer(t, ctx, subject)
+	code, written := consumerRun(t, ctx, consumer, krbdPayloadScript("ctg-krbd-subject"))
+	if code != 0 {
+		t.Fatalf("the consumer's write exited %d: %s", code, written)
+	}
+	if read := librbdDigest(t, ctx, admin, krbdPool+"/subject"); read != written {
+		t.Fatalf("librbd read %s, the consumer wrote %s", read, written)
+	}
+
+	harness.ExecOutput(t, ctx, admin, "rbd", "snap", "create", krbdPool+"/subject@frozen")
+	snapConfig := subjectConfig
+	snapConfig.Snapshot, snapConfig.ReadOnly = "frozen", true
+	frozen := startKRBD(t, ctx, cluster, snapConfig)
+	checkKRBDIdentity(t, ctx, cluster, admin, frozen, "subject", "frozen", true)
+	reader := startKRBDConsumer(t, ctx, frozen)
+	if code, read := consumerRun(t, ctx, reader, krbdReadScript); code != 0 || read != written {
+		t.Fatalf("the snapshot reads %s (exit %d), want %s", read, code, written)
+	}
+	if code, out := consumerRun(t, ctx, reader, `dd if=/dev/zero of=/dev/xvdb bs=4096 count=1 conv=fsync`); code == 0 {
+		t.Fatalf("a write to the read-only snapshot mapping succeeded: %s", out)
+	}
+	if err := reader.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := frozen.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A consumer that holds the device open keeps the mapping.
+	holder, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sh", "-c", "exec 3</dev/xvdb; sleep infinity"), subject.WithDevice("/dev/xvdb"))
+	testcontainers.CleanupContainer(t, holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := consumer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err = subject.Terminate(ctx)
+	if !errors.Is(err, kernelclient.ErrUnresolved) {
+		t.Fatalf("the unmap of a device held open returned %v, want ErrUnresolved", err)
+	}
+	t.Logf("KRBD_BUSY %v", err)
+	if _, err := subject.Observe(ctx); err != nil {
+		t.Fatalf("the busy mapping is gone: %v", err)
+	}
+	if err := holder.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := subject.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for krbdWatched(t, ctx, cluster, "subject", subject.Device.ClientID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the kernel client %s still watches the subject after the unmap", subject.Device.ClientID)
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	observed, err := bystander.Observe(ctx)
+	if err != nil || *observed != bystander.Device {
+		t.Fatalf("the bystander changed with the subject's removal: %+v, %v", observed, err)
+	}
+	if !krbdWatched(t, ctx, cluster, "bystander", bystander.Device.ClientID) {
+		t.Fatal("the bystander's watcher went with the subject")
+	}
+	other := startKRBDConsumer(t, ctx, bystander)
+	code, kept := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-bystander"))
+	if code != 0 || librbdDigest(t, ctx, admin, krbdPool+"/bystander") != kept {
+		t.Fatalf("the bystander's I/O after the subject's removal: exit %d, %s", code, kept)
+	}
+	t.Logf("KRBD_RESULT subject=%s client=%s bystander=%s client=%s payload=%s", subject.Device.Device, subject.Device.ClientID,
+		bystander.Device.Device, bystander.Device.ClientID, written)
+}
+
+// testKRBDRefusals checks the refusals that leave no mapping behind: an
+// identity without access to the pool, an image whose features the kernel
+// client does not support, a snapshot mapped writable and a missing image.
+func testKRBDRefusals(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	cluster, admin, identity := krbdCluster(t, ctx, []string{"plain"}, opts...)
+	harness.ExecOutput(t, ctx, admin, "rbd", "create", krbdPool+"/journaled", "--size", "64", "--image-feature", "exclusive-lock,journaling")
+	outsider, err := cluster.CreateClient(ctx, "kernel-rbd-outsider", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One fixture first, so that a missing driver skips before the refusals.
+	probe := startKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "plain"})
+	before, err := probe.Observe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		config krbd.Config
+		kind   error
+	}{
+		"unsupported features": {krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "journaled"}, ceph.ErrUnsupported},
+		"denied identity":      {krbd.Config{Cluster: cluster, Client: outsider, Pool: krbdPool, Image: "plain"}, ceph.ErrNativeFailure},
+		"writable snapshot":    {krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "plain", Snapshot: "none"}, ceph.ErrInvalidRequest},
+		"missing image":        {krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "missing"}, ceph.ErrNativeFailure},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(tc.config))
+			if m != nil {
+				if terminateErr := m.Terminate(ctx); terminateErr != nil {
+					t.Errorf("terminate a refused mapping: %v", terminateErr)
+				}
+			}
+			if !errors.Is(err, tc.kind) {
+				t.Fatalf("got %v, want %v", err, tc.kind)
+			}
+			t.Logf("KRBD_REFUSAL %s: %v", name, err)
+			for _, image := range []string{"journaled", "missing"} {
+				if krbdWatchedAny(t, ctx, cluster, image) {
+					t.Fatalf("a refused mapping left a watcher on %s", image)
+				}
+			}
+		})
+	}
+	after, err := probe.Observe(ctx)
+	if err != nil || *after != *before {
+		t.Fatalf("the refusals changed an unrelated mapping: %+v, %v", after, err)
+	}
+	inventory, err := kernelclient.Inspect(ctx, harness.StaticFacts(cluster).Images.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range inventory.Resources {
+		if r.ID != probe.RecordID && r.Outcome != kernelclient.OutcomeOwned {
+			t.Fatalf("a refused mapping left the record %+v", r)
+		}
+	}
+}
+
+func krbdWatchedAny(t *testing.T, ctx context.Context, cluster *ceph.Container, image string) bool {
+	t.Helper()
+	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
+	if err != nil {
+		return false
+	}
+	return len(status.Watchers) > 0
+}

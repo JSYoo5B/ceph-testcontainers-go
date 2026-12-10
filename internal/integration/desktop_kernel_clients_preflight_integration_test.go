@@ -24,6 +24,38 @@ import (
 // kernel client probe.
 const kernelPreflightNoPython = "busybox:1.37.0"
 
+// kernelClientState is the engine kernel's registration of the clients, its
+// modules and its RBD mappings, read from an observer container.
+type kernelClientState struct {
+	Release        string   `json:"release"`
+	Machine        string   `json:"machine"`
+	RBDBus         bool     `json:"rbd_bus"`
+	CephFilesystem bool     `json:"ceph_filesystem"`
+	Modules        []string `json:"modules"`
+	Mappings       []string `json:"mappings"`
+}
+
+const kernelStateScript = `import json, os
+def lines(path):
+    try:
+        with open(path) as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+devices = "/sys/bus/rbd/devices"
+mappings = sorted(d + " " + "".join(lines(os.path.join(devices, d, "client_id"))) for d in os.listdir(devices)) if os.path.isdir(devices) else []
+print(json.dumps({"release": os.uname().release, "machine": os.uname().machine, "rbd_bus": os.path.isdir("/sys/bus/rbd"),
+    "ceph_filesystem": any(l.split()[-1:] == ["ceph"] for l in lines("/proc/filesystems")),
+    "modules": sorted(l.split()[0] for l in lines("/proc/modules") if l), "mappings": mappings}))`
+
+// kernelProbe reads the kernelClientState in ctr.
+func kernelProbe(t *testing.T, ctx context.Context, ctr testcontainers.Container, out *kernelClientState) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(harness.ExecOutput(t, ctx, ctr, "python3", "-I", "-c", kernelStateScript)), out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 var kernelPreflightClients = []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS}
 
 // kernelPreflightInventory lists the engine's containers and images.
@@ -100,7 +132,7 @@ func TestPreflightKernelClientsMatchRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var before kernelClientState
-	kernelProbe(t, ctx, observer, &before, "state")
+	kernelProbe(t, ctx, observer, &before)
 	t.Logf("KERNEL_CLIENT_STATE kernel=%s machine=%s modules=%v rbd_bus=%t ceph_filesystem=%t mappings=%d image=%s",
 		before.Release, before.Machine, before.Modules, before.RBDBus, before.CephFilesystem, len(before.Mappings), image)
 
@@ -149,7 +181,7 @@ func TestPreflightKernelClientsMatchRegistration(t *testing.T) {
 		t.Fatalf("preflight left %d helpers", len(owned.Items))
 	}
 	var after kernelClientState
-	kernelProbe(t, ctx, observer, &after, "state")
+	kernelProbe(t, ctx, observer, &after)
 	if after.RBDBus != before.RBDBus || after.CephFilesystem != before.CephFilesystem || !slices.Equal(after.Modules, before.Modules) || !slices.Equal(after.Mappings, before.Mappings) {
 		t.Fatalf("preflight changed the engine kernel: %+v -> %+v", before, after)
 	}
