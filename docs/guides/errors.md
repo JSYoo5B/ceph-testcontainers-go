@@ -141,8 +141,9 @@ if !errors.Is(err, fs.ErrNotExist) {
 with a timestamp, joined with `; `: the tools often print the cause on one
 line and a generic summary on the last, as in `start snapshot 'baseline' does
 not exist in the image, aborting; rbd: import-diff failed: (22) Invalid
-argument`. Keys and the secrets that `diagnostics.Redact` recognizes are replaced,
-and control characters are removed.
+argument`. Keys, the secrets that `diagnostics.Redact` recognizes and the
+value of a credential option given as a separate argument (`--secret-key
+<value>`, `--key <value>`) are replaced, and control characters are removed.
 It can name resources of the request, such as a pool. Some operations hide
 native output entirely, such as Cephx identity changes, configuration
 overrides, RGW administration and the FSID-pinned observations
@@ -289,7 +290,8 @@ if err != nil {
 The error's text starts with the original failure's text and then shows the
 same context. Before the log lines leave the container, they are redacted
 with the patterns of `NativeFailure.Reason` (Cephx keys, secret and access
-keys, tokens, PEM blocks) and control characters are replaced; a partial
+keys, tokens, PEM blocks, credential options such as `--secret-key <value>`
+in a shell trace) and control characters are replaced; a partial
 first line is dropped when the tail was cut. Patterns cannot recognize every
 secret, so do not print credentials of your own from a daemon you start.
 
