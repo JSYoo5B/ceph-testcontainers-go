@@ -26,7 +26,7 @@ func (f *Fixture) syncPolicyWrite(ctx context.Context, zone *rgwZoneState, group
 	if err := f.settleSyncWrite(ctx); err != nil {
 		return nil, err
 	}
-	argv := gwbase.CommandArgs(f.zoneScope(zone, group), args...)
+	argv := adminArgv(gwbase.CommandArgs(f.zoneScope(zone, group), args...))
 	target := zone.client
 	var output []byte
 	err := mutation.Run(ctx, 2*time.Minute, func(runCtx context.Context) (bool, error) {
