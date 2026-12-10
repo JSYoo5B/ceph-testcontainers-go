@@ -276,6 +276,12 @@ func (serviceHooks) StartService(ctx context.Context, c *Container, name, image 
 	return c.startService(ctx, name, image, opts...)
 }
 
+// StartupContext returns err, a failed start of the container ctr of target,
+// as a *StartupFailure with what Docker reports of the container.
+func (serviceHooks) StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error {
+	return withStartupContext(ctx, "", err, startupTarget{target, ctr})
+}
+
 // StartupTimeout bounds one fixture operation.
 func (serviceHooks) StartupTimeout(c *Container) time.Duration { return c.settings.startupTimeout }
 

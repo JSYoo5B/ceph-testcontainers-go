@@ -370,7 +370,8 @@ func startHostAttempt(ctx context.Context, c *ceph.Container, facts ceph.Cluster
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		conflict := servicehook.IsPortConflict(cleanupCtx, ctr)
 		cancel()
-		return ctr, port, tlsPort, conflict, fmt.Errorf("start RGW on host port %d: %w", port, err)
+		return ctr, port, tlsPort, conflict, servicehook.StartupContext(ctx, rgwServiceName(config), ctr,
+			fmt.Errorf("start RGW on host port %d: %w", port, err))
 	}
 	return ctr, port, tlsPort, false, nil
 }

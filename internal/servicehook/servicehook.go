@@ -71,6 +71,7 @@ type hooks interface {
 	ServiceImage(c *ceph.Container, role string) string
 	SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientConfig) error
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
+	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
 	StartupTimeout(c *ceph.Container) time.Duration
 	Unlock(c *ceph.Container)
 }
@@ -265,6 +266,13 @@ func SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientCon
 // records it for termination. It takes the cluster mutex itself.
 func StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	return get().StartService(ctx, c, name, image, opts...)
+}
+
+// StartupContext returns err, a failed start of the container ctr of
+// target (nil when none was created), as a *ceph.StartupFailure with what
+// Docker reports of the container; nil for a nil err.
+func StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error {
+	return get().StartupContext(ctx, target, ctr, err)
 }
 
 // StartupTimeout bounds one fixture operation.

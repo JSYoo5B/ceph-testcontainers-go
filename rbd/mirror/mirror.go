@@ -448,7 +448,11 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		}
 	}
 	if err != nil {
-		return daemon, fmt.Errorf("run destination RBD mirror daemon: %w", err)
+		var started testcontainers.Container
+		if ctr != nil {
+			started = ctr
+		}
+		return daemon, servicehook.StartupContext(ctx, "rbd-mirror."+name, started, fmt.Errorf("run destination RBD mirror daemon: %w", err))
 	}
 	if err := m.pair.config.Timing.verify(ctx, ctr); err != nil {
 		if daemon != nil {
