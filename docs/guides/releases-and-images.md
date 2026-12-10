@@ -11,20 +11,24 @@ for each daemon role, and what an image must contain.
 
 The consumer selects the Ceph release, distribution, registry and build,
 then passes that reference to `Run` or supplies role images through
-`ImageOptions.WithImageSet`. For example, this published, pruned Tentacle
-aggregate supplies every baseline role:
+`ImageOptions.WithImageSet`. The official upstream image of a release
+supplies every role and every tool the module runs, and the examples use it:
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all
+quay.io/ceph/ceph:v20.2.5
 ```
 
-The tag is a multi-architecture manifest for `linux/amd64` and
-`linux/arm64`; Docker pulls the variant of the engine's native architecture.
-[ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
-publishes every image as `<variant>-<release>-<role>` and replaces a
-published image under the same tag when it is rebuilt, for example after a
-packaging correction or when a role gains a binary the module needs. A
-selected tag therefore follows compatible rebuilds without a new module version.
+This repository's own tests use a different source to save pull time and
+disk space. [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
+builds smaller [role images](#role-images) from the official packages and
+publishes them as `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
+such as `official-<release>-essential` or the `official-<release>-all`
+aggregate. An `official-*` tag names the package source; it is not the
+upstream Quay image. Those tags are multi-architecture manifests for
+`linux/amd64` and `linux/arm64`, and a rebuild replaces the image under the
+same tag, for example after a packaging correction or when a role gains a
+binary the module needs. Use them only when the smaller pulls matter to you;
+the module does not depend on them.
 
 Which build a host runs is the caller's choice, as for any image reference:
 
@@ -53,7 +57,7 @@ it starts each container, so any image that meets the
 [requirements](#role-images) can be selected.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image)
 ```
 
@@ -98,7 +102,7 @@ listed by service in [Known release issues](known-release-issues.md).
 To run against Squid, pass a Squid image to `Run`:
 
 ```golang
-cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.5")
+cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.7")
 ```
 
 ## Detecting the release at run time
@@ -176,7 +180,9 @@ These affect commands or client libraries you run yourself, not the typed API:
 
 `ceph.ImageSet` selects Essential, Client, CephFS, RBDAux, RGW and MGR, or an
 All image that supplies every role and may be combined only with MGR. This is
-the image model used by the module and its CI.
+the image model used by the module and its CI. Separate role images let a test
+pull only the daemons and tools its features use; this repository's CI selects
+them for that reason. One official image passed to `Run` supplies every role.
 `Run(ctx, image)` treats the image as an aggregate. Pass
 `ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(set))` to `Run` for explicit roles, with an empty
 image argument (or the set's essential image, which is not a second input); a
