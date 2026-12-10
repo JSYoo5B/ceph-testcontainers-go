@@ -49,7 +49,7 @@ the same verdicts.
 | `retained` | A consumer still holds the mount, or the device is open. | Leaves it and names the holders. |
 | `ambiguous` | The owner died before it confirmed its mapping and a new mapping of the same image exists that no record claims, or another mount sits at the record's mount point. | Leaves it: ownership is not established. |
 | `pending` | A kernel command still holds the engine lock. | Fails with `ErrBusy` within its bound. |
-| `inaccessible` | The record cannot be read. | Leaves it. |
+| `inaccessible` | The record, or the kernel state it is judged by (boot ID, RBD bus, mount tables), cannot be read. | Leaves it. |
 | `stale` | The record belongs to an earlier boot of the engine kernel. | Retires the record. |
 
 `orphaned`, `retained`, `ambiguous`, `pending` and `inaccessible` are

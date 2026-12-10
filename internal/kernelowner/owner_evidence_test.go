@@ -1,0 +1,163 @@
+package kernelowner
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// cephfsMounted is a CephFS record's mount as owner.py records it.
+const cephfsMounted = "00000000-0000-4000-8000-000000000011"
+
+// dockerd adds the engine daemon to the fake /proc: process 100 in mount
+// namespace mnt:[1], whose root holds the engine directory. It returns the
+// daemon's mountinfo path.
+func (e engine) dockerd(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(filepath.Dir(e.root), "engine-root")
+	if err := os.MkdirAll(filepath.Join(root, "run/ctg-kernel-clients/mounts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.root, "state/records"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(e.root, "state"), filepath.Join(root, "run/ctg-kernel-clients/state")); err != nil {
+		t.Fatal(err)
+	}
+	e.process(t, "100", "dockerd", "mnt:[1]")
+	if err := os.Symlink(root, filepath.Join(e.proc, "100/root")); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(e.proc, "100/mountinfo")
+}
+
+// process adds a running process to the fake /proc with an empty mount
+// table.
+func (e engine) process(t *testing.T, pid, comm, mnt string) {
+	t.Helper()
+	write(t, filepath.Join(e.proc, pid, "comm"), comm+"\n")
+	write(t, filepath.Join(e.proc, pid, "stat"), pid+" ("+comm+") S 1 1 1 0 -1")
+	write(t, filepath.Join(e.proc, pid, "mountinfo"), "")
+	if err := os.MkdirAll(filepath.Join(e.proc, pid, "ns"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mnt, filepath.Join(e.proc, pid, "ns/mnt")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unreadable replaces a file with a directory, which open(2) refuses
+// with EISDIR whatever the test's privileges.
+func unreadable(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mountLine is a mountinfo line of a CephFS mount of cluster at the point
+// of record id.
+func mountLine(mountID, dev, id, cluster string) string {
+	return mountID + " 28 " + dev + " / /run/ctg-kernel-clients/mounts/" + id + " rw,relatime shared:1 - ceph 10.0.0.2:3300:/ rw,name=kmount,ms_mode=prefer-crc,fsid=" +
+		cluster + ",noshare,acl,mds_namespace=kmount\n"
+}
+
+// cephfsRecord writes a CephFS record; a confirmed one describes the mount
+// with mount ID 50 and superblock 0:50.
+func (e engine) cephfsRecord(t *testing.T, id, phase string) {
+	t.Helper()
+	point := "/run/ctg-kernel-clients/mounts/" + id
+	record := map[string]any{"version": 1, "id": id, "kind": "cephfs", "boot": boot, "phase": phase, "created": "2026-12-10T00:00:00Z", "timeout": 20,
+		"point": point, "spec": map[string]any{"fsid": fsid, "user": "kmount", "filesystem": "kmount", "root": "/", "hostname": "ctg-kmount-00000000"}}
+	if phase == "confirmed" {
+		record["native"] = map[string]any{"mount_id": "50", "dev": "0:50", "root": "/", "point": point, "fstype": "ceph", "source": "10.0.0.2:3300:/",
+			"options": "rw,name=kmount,ms_mode=prefer-crc,fsid=" + fsid + ",noshare,acl,mds_namespace=kmount", "hostname": "ctg-kmount-00000000"}
+	}
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", id+".json"), string(data))
+}
+
+func requireKept(t *testing.T, e engine, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := os.Stat(filepath.Join(e.root, "state/records", id+".json")); err != nil {
+			t.Errorf("record %s was not kept: %v", id, err)
+		}
+	}
+}
+
+// TestUnreadableEngineMountsKeepRecord keeps a confirmed mount's record as
+// inaccessible when the engine daemon's mount table cannot be read, rather
+// than reading the failure as an absent mount.
+func TestUnreadableEngineMountsKeepRecord(t *testing.T) {
+	e := newEngine(t)
+	unreadable(t, e.dockerd(t))
+	e.cephfsRecord(t, cephfsMounted, "confirmed")
+	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "inaccessible" {
+		t.Errorf("inspect: %v", got)
+	}
+	if got := verdicts(t, e.run(t, "recover", "5"))[cephfsMounted]; got["outcome"] != "inaccessible" || got["action"] != "none" {
+		t.Errorf("recover: %v", got)
+	}
+	requireKept(t, e, cephfsMounted)
+}
+
+// TestUnreadableHolderNamespace keeps a mount whose holders cannot all be
+// read: a mount namespace whose table is unreadable might still use the
+// superblock. A process that exited while it was read does not count.
+func TestUnreadableHolderNamespace(t *testing.T) {
+	e := newEngine(t)
+	write(t, e.dockerd(t), mountLine("50", "0:50", cephfsMounted, fsid))
+	e.cephfsRecord(t, cephfsMounted, "confirmed")
+	// Process 300 exited: its namespace link is left, its stat is gone.
+	e.process(t, "300", "sh", "mnt:[3]")
+	if err := os.Remove(filepath.Join(e.proc, "300/stat")); err != nil {
+		t.Fatal(err)
+	}
+	unreadable(t, filepath.Join(e.proc, "300/mountinfo"))
+	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "orphaned" {
+		t.Fatalf("an exited process made the mount %v", got)
+	}
+
+	e.process(t, "200", "consumer", "mnt:[2]")
+	unreadable(t, filepath.Join(e.proc, "200/mountinfo"))
+	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "inaccessible" || !strings.Contains(got["detail"].(string), "process 200") {
+		t.Errorf("an unreadable live namespace made the mount %v", got)
+	}
+	requireKept(t, e, cephfsMounted)
+}
+
+// TestUnreadableBootKeepsRecords keeps every record when the engine
+// kernel's boot ID cannot be read, rather than retiring them as stale.
+func TestUnreadableBootKeepsRecords(t *testing.T) {
+	e := newEngine(t)
+	e.device(t, mapping("1", "subject", "client4204"))
+	e.record(t, orphaned, "confirmed", boot, mapping("1", "subject", "client4204"))
+	unreadable(t, filepath.Join(e.proc, "sys/kernel/random/boot_id"))
+	if got := verdicts(t, e.run(t, "recover", "5"))[orphaned]; got["outcome"] != "inaccessible" || got["action"] != "none" {
+		t.Errorf("recover: %v", got)
+	}
+	requireKept(t, e, orphaned)
+	if _, err := os.Stat(filepath.Join(e.sys, "bus/rbd/devices/1")); err != nil {
+		t.Error("recover unmapped a device without its boot")
+	}
+}
+
+// TestUnreadableRBDAttributeKeepsRecord keeps a confirmed mapping whose
+// sysfs identity cannot be read, rather than reading it as another image;
+// a device that disappears while it is read is gone.
+func TestUnreadableRBDAttributeKeepsRecord(t *testing.T) {
+	e := newEngine(t)
+	e.device(t, mapping("1", "subject", "client4204"))
+	e.record(t, orphaned, "confirmed", boot, mapping("1", "subject", "client4204"))
+	unreadable(t, filepath.Join(e.sys, "bus/rbd/devices/1/client_id"))
+	if got := verdicts(t, e.run(t, "inspect", "5"))[orphaned]; got["outcome"] != "inaccessible" {
+		t.Errorf("inspect: %v", got)
+	}
+	requireKept(t, e, orphaned)
+}

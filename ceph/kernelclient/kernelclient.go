@@ -52,7 +52,10 @@ const (
 	// release that did not end after it was killed, or a command that still
 	// holds the engine lock.
 	OutcomePending Outcome = "pending"
-	// OutcomeInaccessible is a record that cannot be read or judged.
+	// OutcomeInaccessible is a record that cannot be read or judged, or
+	// whose kernel state cannot be read: the engine kernel's boot ID, the
+	// RBD bus, the engine daemon's mount table or a mount namespace that may
+	// hold the mount. It is never taken for an absent resource.
 	OutcomeInaccessible Outcome = "inaccessible"
 	// OutcomeStale is a record of an earlier boot of the engine kernel,
 	// whose kernel state no longer exists. Recover retires it.

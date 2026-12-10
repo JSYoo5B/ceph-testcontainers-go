@@ -57,6 +57,19 @@ def refuse(kind, message, **extra):
     emit(status="refused", kind=kind, message=message, **extra)
 
 
+class Unreadable(Exception):
+    """Evidence that exists but cannot be read. A record whose evidence is
+    unreadable is inaccessible: it is kept, never released or retired."""
+
+
+def strict_read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError as e:
+        raise Unreadable("cannot read %s: %s" % (path, e.strerror or e)) from e
+
+
 def read(path, default=""):
     try:
         with open(path) as f:
@@ -65,8 +78,18 @@ def read(path, default=""):
         return default
 
 
+def boot_or_empty():
+    try:
+        return boot_id()
+    except Unreadable:
+        return ""
+
+
 def boot_id():
-    return read(PROC + "/sys/kernel/random/boot_id")
+    value = strict_read(PROC + "/sys/kernel/random/boot_id")
+    if not value:
+        raise Unreadable("the engine kernel's boot ID is empty")
+    return value
 
 
 def now():
@@ -260,27 +283,54 @@ def setns(pid, kind, flag):
         os.close(fd)
 
 
+def exited(pid):
+    """Whether process pid has exited or is a zombie, so that a failed read
+    of its /proc entries is the race with its exit."""
+    try:
+        with open("%s/%s/stat" % (PROC, pid)) as f:
+            state = f.read().rpartition(")")[2].split()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return not state or state[0] in ("Z", "X")
+
+
 def ns(pid, kind):
+    """The namespace of pid, or "" when the process has exited."""
     try:
         return os.readlink("%s/%s/ns/%s" % (PROC, pid, kind))
-    except OSError:
-        return ""
+    except OSError as e:
+        if exited(pid):
+            return ""
+        raise Unreadable("cannot read the %s namespace of process %s: %s" % (kind, pid, e.strerror or e)) from e
 
 
 # Kernel RBD.
 
 def mappings():
+    """The mappings on the RBD bus. A device that disappears while it is read
+    was unmapped meanwhile; any other read failure is unreadable evidence."""
     devices = BUS + "/devices"
-    if not os.path.isdir(devices):
+    try:
+        names = os.listdir(devices)
+    except FileNotFoundError:
         return []
+    except OSError as e:
+        raise Unreadable("cannot list %s: %s" % (devices, e.strerror or e)) from e
     out = []
-    for device in sorted(os.listdir(devices), key=lambda d: int(d) if d.isdigit() else -1):
-        m = {"id": device}
-        for name in ATTRS:
-            m[name] = read(os.path.join(devices, device, name))
-        for name in ("size", "major", "minor"):
-            m[name] = int(m[name]) if m[name].isdigit() else -1
-        m["read_only"] = read("%s/block/rbd%s/ro" % (SYS, device)) == "1"
+    for device in sorted(names, key=lambda d: int(d) if d.isdigit() else -1):
+        try:
+            m = {"id": device}
+            for name in ATTRS:
+                m[name] = strict_read(os.path.join(devices, device, name))
+            for name in ("size", "major", "minor"):
+                m[name] = int(m[name]) if m[name].isdigit() else -1
+            m["read_only"] = strict_read("%s/block/rbd%s/ro" % (SYS, device)) == "1"
+        except Unreadable:
+            if not os.path.lexists(os.path.join(devices, device)):
+                continue
+            raise
         m["path"] = "/dev/rbd" + device
         out.append(m)
     return out
@@ -304,9 +354,8 @@ def rbd_state(record):
     return "absent", None
 
 
-def claims(items):
+def claims(items, boot):
     """The mappings that confirmed records of this boot describe."""
-    boot = boot_id()
     return {(r["native"]["id"], r["native"]["client_id"]) for r in items
             if r.get("kind") == "krbd" and r.get("phase") == "confirmed" and r.get("native") and r.get("boot") == boot}
 
@@ -352,6 +401,13 @@ def bound(record):
 
 
 def rbd_release(record, lockfd):
+    try:
+        return rbd_release_readable(record, lockfd)
+    except Unreadable as e:
+        return {"outcome": "inaccessible", "detail": "the mapping's state cannot be read: %s" % e}
+
+
+def rbd_release_readable(record, lockfd):
     state, current = rbd_state(record)
     if state != "present":
         return {"outcome": "released", "detail": "the mapping is absent" if state == "absent" else "the device number now maps another image; it was left alone"}
@@ -401,8 +457,12 @@ def cmd_map(rid, spec, lock_seconds, seconds):
     if spec.get("read_only"):
         argv.append("--read-only")
     how, code, _, err = child(argv + [image], lockfd, seconds)
-    claimed = claims(r for r in records() if r["id"] != rid)
-    found = rbd_candidates(record, claimed)
+    try:
+        claimed = claims((r for r in records() if r["id"] != rid), record["boot"])
+        found = rbd_candidates(record, claimed)
+    except Unreadable as e:
+        emit(status="uncertain", how=how, code=code, error=err, candidates=[],
+             message="the outcome of rbd device map is not established (%s); the record is kept for recovery" % e)
     if how != "exited" or code != 0 or len(found) != 1:
         if not found and how == "exited":
             retire(record)
@@ -418,11 +478,18 @@ def cmd_map(rid, spec, lock_seconds, seconds):
 
 def cmd_unmap(rid, lock_seconds):
     lockfd = lock(lock_seconds, rid)
+    try:
+        unmap_record(rid, lockfd)
+    except Unreadable as e:
+        emit(status="ok", outcome="inaccessible", detail="the mapping's state cannot be read: %s" % e)
+
+
+def unmap_record(rid, lockfd):
     record = load(rid)
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
     if record.get("phase") != "confirmed":
-        claimed = claims(records())
+        claimed = claims(records(), boot_id())
         found = rbd_candidates(record, claimed)
         if found:
             emit(status="ok", outcome="ambiguous", detail="the mapping was never confirmed and a matching mapping exists", candidates=found)
@@ -437,12 +504,10 @@ def cmd_unmap(rid, lock_seconds):
 # CephFS.
 
 def mountinfo(pid):
+    """The mount table of pid's mount namespace; OSError when unreadable."""
     out = []
-    try:
-        with open("%s/%s/mountinfo" % (PROC, pid)) as f:
-            lines = f.readlines()
-    except OSError:
-        return None
+    with open("%s/%s/mountinfo" % (PROC, pid)) as f:
+        lines = f.readlines()
     for line in lines:
         left, sep, right = line.partition(" - ")
         if not sep:
@@ -459,16 +524,24 @@ def mountinfo(pid):
 def holders(dev, skip_ns):
     """Mount namespaces other than skip_ns whose mounts use superblock dev."""
     seen, out = set(), []
-    for name in os.listdir(PROC):
+    try:
+        names = os.listdir(PROC)
+    except OSError as e:
+        raise Unreadable("cannot list %s: %s" % (PROC, e.strerror or e)) from e
+    for name in names:
         if not name.isdigit():
             continue
         space = ns(name, "mnt")
         if not space or space in seen or space == skip_ns:
             continue
+        try:
+            entries = mountinfo(name)
+        except OSError as e:
+            if exited(name):
+                # Another process may still show this namespace.
+                continue
+            raise Unreadable("cannot read the mount table of process %s in %s: %s" % (name, space, e.strerror or e)) from e
         seen.add(space)
-        entries = mountinfo(name)
-        if entries is None:
-            continue
         points = [e["point"] for e in entries if e["dev"] == dev and e["fstype"] == "ceph"]
         if points:
             cgroup = read("%s/%s/cgroup" % (PROC, name))
@@ -478,10 +551,17 @@ def holders(dev, skip_ns):
     return out
 
 
+def engine_mounts(engine):
+    try:
+        return mountinfo(engine)
+    except OSError as e:
+        raise Unreadable("cannot read the mount table of the engine daemon (process %s): %s" % (engine, e.strerror or e)) from e
+
+
 def cephfs_state(record, engine):
     """present, absent or replaced; the engine mount; and the holders."""
     native = record.get("native") or {}
-    entries = mountinfo(engine) or []
+    entries = engine_mounts(engine)
     here = [e for e in entries if e["point"] == native.get("point")]
     held = holders(native.get("dev", ""), ns(engine, "mnt")) if native.get("dev") else []
     if here and here[-1]["mount_id"] == native.get("mount_id") and here[-1]["dev"] == native.get("dev"):
@@ -562,6 +642,13 @@ def remove_point(engine, point):
 
 
 def cephfs_release(record, engine, lockfd):
+    try:
+        return cephfs_release_readable(record, engine, lockfd)
+    except Unreadable as e:
+        return {"outcome": "inaccessible", "detail": "the mount's state cannot be read: %s" % e}
+
+
+def cephfs_release_readable(record, engine, lockfd):
     state, _, held = cephfs_state(record, engine)
     point = record["native"]["point"]
     if state == "held":
@@ -589,7 +676,7 @@ def cephfs_candidate(record, engine):
     """The mount an unconfirmed record made, if one is at its own point."""
     spec = record["spec"]
     point = "%s/%s" % (MOUNTS, record["id"])
-    entries = [e for e in (mountinfo(engine) or []) if e["point"] == point]
+    entries = [e for e in engine_mounts(engine) if e["point"] == point]
     if not entries:
         return "absent", None
     e = entries[-1]
@@ -659,7 +746,11 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
     # A refused mount tears its sessions down before mount(2) returns, and
     # each wait of the teardown may last the mount timeout.
     how, code = wait_child(pid, r, bound(record))
-    state, entry = cephfs_candidate(record, engine)
+    try:
+        state, entry = cephfs_candidate(record, engine)
+    except Unreadable as e:
+        emit(status="uncertain", how=how, errno=code, key_type=key_type, candidate="inaccessible",
+             message="the outcome of the mount is not established (%s); the record is kept for recovery" % e)
     if how == "exited" and code == 0 and state == "present":
         record["native"] = dict(entry, point=point, hostname=hostname)
         record["phase"] = "confirmed"
@@ -675,6 +766,13 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
 
 def cmd_umount(rid, lock_seconds):
     lockfd = lock(lock_seconds, rid)
+    try:
+        umount_record(rid, lockfd)
+    except Unreadable as e:
+        emit(status="ok", outcome="inaccessible", detail="the mount's state cannot be read: %s" % e)
+
+
+def umount_record(rid, lockfd):
     record = load(rid)
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
@@ -708,66 +806,72 @@ def cmd_annotate(rid, values, lock_seconds):
 # Inspection and recovery.
 
 def classify(items, engine):
-    """The non-destructive verdict of every record."""
-    boot = boot_id()
-    out = []
-    claimed = claims(items)
+    """The non-destructive verdict of every record. A record whose evidence
+    cannot be read is inaccessible."""
+    out, unreadable = [], ""
+    try:
+        boot = boot_id()
+        claimed = claims(items, boot)
+    except Unreadable as e:
+        boot, claimed, unreadable = None, set(), str(e)
     for record in items:
-        rid = record.get("id", "")
-        base = {"id": rid, "kind": record.get("kind", ""), "phase": record.get("phase", ""), "boot": record.get("boot", ""),
-                "spec": record.get("spec", {}), "native": record.get("native", {}), "created": record.get("created", "")}
-        if record.get("invalid"):
-            out.append(dict(base, outcome="inaccessible", detail="the record cannot be read"))
-            continue
-        if owner_live(rid):
-            out.append(dict(base, outcome="owned", detail="the owner's helper holds its lease"))
-            continue
-        if record.get("boot") != boot:
-            out.append(dict(base, outcome="stale", detail="the record belongs to an earlier boot of the engine kernel"))
-            continue
-        if record.get("kind") == "krbd":
-            if record.get("phase") == "confirmed":
-                state, current = rbd_state(record)
-                if state == "present":
-                    out.append(dict(base, outcome="orphaned", detail="the owner is gone and the mapping is present"))
-                else:
-                    out.append(dict(base, outcome="released", detail="the mapping is absent" if state == "absent" else "the device number now maps another image"))
-            else:
-                found = rbd_candidates(record, claimed)
-                if found:
-                    out.append(dict(base, outcome="ambiguous", candidates=found,
-                                    detail="the owner died before it confirmed its mapping; a matching mapping exists whose owner cannot be established"))
-                else:
-                    out.append(dict(base, outcome="released", detail="the unconfirmed mapping does not exist"))
-            continue
-        if record.get("kind") == "cephfs":
-            if engine is None:
-                engine = engine_pid()
-            if record.get("phase") == "confirmed":
-                state, _, held = cephfs_state(record, engine)
-                if state == "present" and not held:
-                    out.append(dict(base, outcome="orphaned", detail="the owner is gone and the mount is present"))
-                elif state in ("present", "held"):
-                    out.append(dict(base, outcome="retained", holders=held, detail="consumers still hold the mount"))
-                else:
-                    out.append(dict(base, outcome="released", detail="the mount is absent"))
-            else:
-                state, entry = cephfs_candidate(record, engine)
-                if state == "present":
-                    out.append(dict(base, outcome="orphaned", native=dict(entry, point=record["point"], hostname=record["spec"].get("hostname", "")),
-                                    detail="the owner died before it confirmed its mount; the mount at its own point matches it"))
-                elif state == "ambiguous":
-                    out.append(dict(base, outcome="ambiguous", detail="a different mount sits at the record's point"))
-                else:
-                    out.append(dict(base, outcome="released", detail="the unconfirmed mount does not exist"))
-            continue
-        out.append(dict(base, outcome="inaccessible", detail="unknown record kind"))
+        try:
+            out.append(verdict(record, boot, claimed, engine, unreadable))
+        except Unreadable as e:
+            out.append(dict(base_of(record), outcome="inaccessible", detail="its state cannot be read: %s" % e))
     return out
+
+
+def base_of(record):
+    return {"id": record.get("id", ""), "kind": record.get("kind", ""), "phase": record.get("phase", ""), "boot": record.get("boot", ""),
+            "spec": record.get("spec", {}), "native": record.get("native", {}), "created": record.get("created", "")}
+
+
+def verdict(record, boot, claimed, engine, unreadable):
+    rid = record.get("id", "")
+    base = base_of(record)
+    if record.get("invalid"):
+        return dict(base, outcome="inaccessible", detail="the record cannot be read")
+    if owner_live(rid):
+        return dict(base, outcome="owned", detail="the owner's helper holds its lease")
+    if boot is None:
+        return dict(base, outcome="inaccessible", detail="the engine kernel's boot cannot be read: %s" % unreadable)
+    if record.get("boot") != boot:
+        return dict(base, outcome="stale", detail="the record belongs to an earlier boot of the engine kernel")
+    if record.get("kind") == "krbd":
+        if record.get("phase") == "confirmed":
+            state, current = rbd_state(record)
+            if state == "present":
+                return dict(base, outcome="orphaned", detail="the owner is gone and the mapping is present")
+            return dict(base, outcome="released", detail="the mapping is absent" if state == "absent" else "the device number now maps another image")
+        found = rbd_candidates(record, claimed)
+        if found:
+            return dict(base, outcome="ambiguous", candidates=found,
+                        detail="the owner died before it confirmed its mapping; a matching mapping exists whose owner cannot be established")
+        return dict(base, outcome="released", detail="the unconfirmed mapping does not exist")
+    if record.get("kind") == "cephfs":
+        if engine is None:
+            engine = engine_pid()
+        if record.get("phase") == "confirmed":
+            state, _, held = cephfs_state(record, engine)
+            if state == "present" and not held:
+                return dict(base, outcome="orphaned", detail="the owner is gone and the mount is present")
+            if state in ("present", "held"):
+                return dict(base, outcome="retained", holders=held, detail="consumers still hold the mount")
+            return dict(base, outcome="released", detail="the mount is absent")
+        state, entry = cephfs_candidate(record, engine)
+        if state == "present":
+            return dict(base, outcome="orphaned", native=dict(entry, point=record["point"], hostname=record["spec"].get("hostname", "")),
+                        detail="the owner died before it confirmed its mount; the mount at its own point matches it")
+        if state == "ambiguous":
+            return dict(base, outcome="ambiguous", detail="a different mount sits at the record's point")
+        return dict(base, outcome="released", detail="the unconfirmed mount does not exist")
+    return dict(base, outcome="inaccessible", detail="unknown record kind")
 
 
 def cmd_inspect(lock_seconds):
     lock(lock_seconds)
-    emit(status="ok", boot=boot_id(), resources=classify(records(), engine=None))
+    emit(status="ok", boot=boot_or_empty(), resources=classify(records(), engine=None))
 
 
 def cmd_recover(lock_seconds):
@@ -806,7 +910,7 @@ def cmd_recover(lock_seconds):
             retire(record)
         out.append(dict(verdict, action="release", **result))
     prune_leases()
-    emit(status="ok", boot=boot_id(), resources=out)
+    emit(status="ok", boot=boot_or_empty(), resources=out)
 
 
 def main(argv):
@@ -845,4 +949,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except Unreadable as e:
+        refuse("environment", "kernel client state cannot be read: %s" % e)
