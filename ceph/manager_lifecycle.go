@@ -76,7 +76,7 @@ func (c *Container) AddManager(ctx context.Context, name string, opts ...DaemonO
 		return mgr, err
 	}
 	if err := (daemonMaps{c.conn()}).waitManagerRegistered(ctx, name); err != nil {
-		return mgr, err
+		return mgr, withStartupContext(ctx, "readiness", err, startupTarget{"mgr." + name, mgr.Container})
 	}
 	if err := c.checkDualStackAddresses(ctx); err != nil {
 		return mgr, err
@@ -162,7 +162,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 	if name == "a" {
 		t.roster.recordInitialManager(mgr.Container)
 	}
-	return mgr, err
+	return mgr, withStartupContext(ctx, "", err, startupTarget{"mgr." + name, mgr.Container})
 }
 
 // managerProbeRemovalTimeout bounds the removal of a MGR image release probe.

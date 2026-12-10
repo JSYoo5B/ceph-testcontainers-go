@@ -47,9 +47,9 @@ func (c *Container) ensureControlPlane(ctx context.Context) error {
 			testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"}))},
 			c.runDir.mounts()...)...)
 		if ctr == nil {
-			return nil, err
+			return nil, withStartupContext(ctx, "", err, startupTarget{name: "control"})
 		}
-		return ctr, err
+		return ctr, withStartupContext(ctx, "", err, startupTarget{"control", ctr})
 	})
 }
 
@@ -146,13 +146,13 @@ func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonO
 	}
 	join := monitorJoin{name: name, config: config, key: key, monmap: monmap}
 	if err := c.startJoiningMonitor(ctx, mon, join); err != nil {
-		return mon, err
+		return mon, withStartupContext(ctx, "", err, startupTarget{"mon." + name, mon.Container})
 	}
 	if err := clusterutil.Poll(ctx, func() (bool, error) {
 		status, err := daemonMaps{c.conn()}.quorum(ctx)
 		return slices.Contains(status.QuorumNames, name), err
 	}); err != nil {
-		return mon, fmt.Errorf("join monitor %s to quorum: %w", name, err)
+		return mon, withStartupContext(ctx, "readiness", fmt.Errorf("join monitor %s to quorum: %w", name, err), startupTarget{"mon." + name, mon.Container})
 	}
 	return mon, c.monitorTopology().refreshMonitorConfig(ctx)
 }

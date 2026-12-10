@@ -247,7 +247,7 @@ var bootstrapRecordWriters = map[string]string{
 var bootstrapRecordCallers = map[string]stateCaller{
 	"CreateClient":                     {"takes", []string{"hasConfig", "rawConfig"}},
 	"WithIdentity":                     {"takes", []string{"rawConfig"}},
-	"startService":                     {"takes", []string{"isComplete"}},
+	"startServiceLocked":               {"takes", []string{"isComplete"}},
 	"AddMonitor":                       {"takes", []string{"rawConfig"}},
 	"replaceMonitor":                   {"takes", []string{"rawConfig"}},
 	"Reopen":                           {"takes", []string{"rawConfig"}},
