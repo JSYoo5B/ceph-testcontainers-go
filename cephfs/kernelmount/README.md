@@ -1,0 +1,95 @@
+# CephFS kernel mounts
+
+Import `github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount` to mount
+a directory of an existing filesystem of a fixture cluster with the engine
+kernel's CephFS client and hand the mounted tree to the system under test in
+a separately started container. The [cephfs package](../README.md) itself
+never mounts through the kernel. See
+[API purpose and purpose tags](../../docs/guides/api-purpose.md).
+
+## Order of use
+
+1. **Prepare the engine.** The engine kernel must register the `ceph`
+   filesystem type. Nothing here loads a module; on Docker Desktop, load
+   operator-supplied modules first, see
+   [Docker Desktop modules](../../docs/guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients).
+2. **Prepare the directory and an identity**, for example a subvolume and its
+   authorization: `volume.Authorize(ctx, subvolume.AuthorizationConfig{ClientID:
+   "writer", Access: "rw"})`. The kernel client must support the identity's
+   key type; a cluster for an older kernel uses
+   `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
+3. **Mount** with `kernelmount.Run(ctx, clientImage,
+   kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client:
+   grant.Client, Root: volume.Path}))`.
+4. **Hand off** the tree with `mounted.WithMount("/data")` as an option of the
+   consumer's container. The consumer needs no Ceph tool, credential or
+   privilege.
+5. **Clean up** in reverse: terminate the consumer, then the mount, while the
+   cluster still runs.
+
+```golang
+mounted, err := kernelmount.Run(ctx, ceph.FactsOf(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{
+	Filesystem: fs, Client: grant.Client, Root: volume.Path,
+}))
+if mounted != nil {
+	t.Cleanup(func() { _ = mounted.Terminate(context.Background()) })
+}
+if err != nil {
+	t.Fatal(err)
+}
+sut, err := testcontainers.Run(ctx, sutImage, mounted.WithMount("/data"))
+testcontainers.CleanupContainer(t, sut)
+```
+
+## What Run does
+
+- It refuses with `kernelclient.ErrUnresolved` while the engine has
+  unresolved mappings or mounts of an owner that is gone; see
+  [Kernel client ownership](../../ceph/kernelclient/README.md).
+- It starts a helper from `img` (an image with `python3`, such as the
+  cluster's client image) that is root, privileged, in the host PID
+  namespace, with the identity's `ceph.conf` and keyring and the owner state
+  directory, and runs the kernel CephFS probe of
+  [`ceph/preflight`](../../ceph/preflight/README.md) in it: an engine without
+  the `ceph` filesystem type is refused with `ceph.ErrEnvironmentUnavailable`
+  before a mount could ask the kernel for a module.
+- It writes the owner record and mounts type `ceph` from the engine daemon's
+  mount and network namespaces at
+  `/run/ctg-kernel-clients/mounts/<record ID>` of the engine host, with the
+  Messenger v2 MON addresses, `name`, `fsid`, `mds_namespace`, `noshare`,
+  `ms_mode=prefer-crc`, `mount_timeout=<Timeout>`,
+  `osd_request_timeout=<Timeout>` and a host name unique to the mount. An OSD
+  request that has not completed after `Timeout` fails, which the consumer
+  sees as an I/O error; keep `Timeout` longer than any fault the test injects
+  into the OSDs. It is what lets an unmount end after the cluster is gone. The key is passed to mount(2) only; neither the record, the
+  fixture nor an error carries it.
+- It confirms the mount at its point (mount ID, superblock device, source and
+  options, without the secret) in `Container.Mount`, and finds the one MDS
+  session that reports the mount's host name; its ID is `Mount.SessionID`.
+
+A refused mount leaves nothing behind: a missing `Root` is
+`ceph.ErrInvalidRequest`, a key type the kernel client cannot decode
+`ceph.ErrEnvironmentUnavailable` with capability `Cephx key type`, other
+refusals `ceph.ErrNativeFailure`.
+
+## Hand-off and holders
+
+`WithMount` bind-mounts the mount point into the consumer. The bind source
+is a path of the engine host, so it works on a remote engine and in the
+Docker Desktop VM. A read-only mount is handed over read-only.
+
+The consumer's bind keeps the filesystem's superblock in use. `Observe`
+reports every other mount namespace that still uses it, with its process and
+container. `Terminate` unmounts only when no such holder is left; otherwise
+it returns an error that matches `kernelclient.ErrUnresolved` with the
+outcome `retained` and the holders, keeps the helper and can be called again
+after the consumer is gone. It never detaches lazily.
+
+## Limits
+
+- The mount belongs to the engine kernel, not to a container. A test process
+  that dies leaves it mounted until `kernelclient.Recover`.
+- Docker Desktop and Linux engines whose kernel registers the `ceph`
+  filesystem type. Validated on Docker Desktop 4.101.0 (Linux
+  7.0.14-linuxkit, arm64) with operator-loaded modules; see
+  [Docker Desktop modules](../../docs/guides/desktop-modules.md#validation-on-the-investigated-target).

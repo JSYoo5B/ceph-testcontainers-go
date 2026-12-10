@@ -1,0 +1,20 @@
+{
+  "schema": "ceph-api-naming-members/v2",
+  "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
+  "package": "cephfs/kernelmount",
+  "count": 8,
+  "types": {
+    "cephfs/kernelmount.Config": [
+      "Config.Client field *ceph.ClientConfig",
+      "Config.Filesystem field *cephfs.Filesystem",
+      "Config.ReadOnly field bool",
+      "Config.Root field string",
+      "Config.Timeout field time.Duration"
+    ],
+    "cephfs/kernelmount.Container": [
+      "Container embed testcontainers.Container",
+      "Container.Mount field kernelclient.CephFSMount",
+      "Container.RecordID field string"
+    ]
+  }
+}

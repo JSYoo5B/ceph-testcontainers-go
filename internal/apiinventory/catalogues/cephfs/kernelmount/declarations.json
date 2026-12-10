@@ -1,0 +1,72 @@
+{
+  "schema": "ceph-api-naming/v2",
+  "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
+  "package": "cephfs/kernelmount",
+  "count": 9,
+  "entries": [
+    {
+      "current": "cephfs/kernelmount.Config",
+      "kind": "type",
+      "proposed": "cephfs/kernelmount.Config",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Container",
+      "kind": "type",
+      "proposed": "cephfs/kernelmount.Container",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Container.Observe",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*kernelclient.CephFSMount, []kernelclient.Holder, error)",
+      "receiver": "*Container",
+      "proposed": "cephfs/kernelmount.Container.Observe",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Container.Terminate",
+      "kind": "method",
+      "signature": "func(ctx context.Context, opts ...testcontainers.TerminateOption) error",
+      "receiver": "*Container",
+      "proposed": "cephfs/kernelmount.Container.Terminate",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Container.WithMount",
+      "kind": "method",
+      "signature": "func(target string) testcontainers.CustomizeRequestOption",
+      "receiver": "*Container",
+      "proposed": "cephfs/kernelmount.Container.WithMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Option",
+      "kind": "type",
+      "proposed": "cephfs/kernelmount.Option",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Option.Customize",
+      "kind": "method",
+      "signature": "func(*testcontainers.GenericContainerRequest) error",
+      "receiver": "Option",
+      "proposed": "cephfs/kernelmount.Option.Customize",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Run",
+      "kind": "function",
+      "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error)",
+      "proposed": "cephfs/kernelmount.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.WithConfig",
+      "kind": "function",
+      "signature": "func(config Config) Option",
+      "proposed": "cephfs/kernelmount.WithConfig",
+      "decision": "baseline"
+    }
+  ]
+}
