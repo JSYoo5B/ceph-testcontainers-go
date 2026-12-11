@@ -514,7 +514,10 @@ def mountinfo(pid):
         if len(fields) < 5 or len(rest) < 3:
             continue
         options = ",".join(o for o in rest[2].split(",") if not o.startswith(("secret=", "key=")))
+        # read_only is the mount's own access mode, from its per-mount
+        # options; options are its superblock's, which can stay rw.
         out.append({"mount_id": fields[0], "dev": fields[2], "root": fields[3], "point": fields[4].replace("\\040", " "),
+                    "read_only": "ro" in fields[5].split(",") if len(fields) > 5 else False,
                     "fstype": rest[0], "source": rest[1], "options": options})
     return out
 

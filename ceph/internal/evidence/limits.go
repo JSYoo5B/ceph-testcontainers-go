@@ -75,3 +75,44 @@ func CheckCollectionInputs[T Described](additional []T, redactValues []string) e
 	}
 	return nil
 }
+
+// KernelClientConfig is the kernel client collection configuration of
+// package diagnostics, so that the public configuration converts to it as a
+// whole.
+type KernelClientConfig struct {
+	Timeout          time.Duration
+	OperationTimeout time.Duration
+	MaxOutputBytes   int
+	MaxItems         int
+	InspectionImage  string
+	RedactValues     []string
+}
+
+// MaxKernelClientTargets bounds the targets of one kernel client collection.
+const MaxKernelClientTargets = 64
+
+// NormalizeKernelClientConfig fills the zero fields of config and refuses
+// limits outside the documented bounds; the error is not classified.
+func NormalizeKernelClientConfig(config KernelClientConfig) (KernelClientConfig, error) {
+	if config.Timeout == 0 {
+		config.Timeout = 2 * time.Minute
+	}
+	if config.OperationTimeout == 0 {
+		config.OperationTimeout = 30 * time.Second
+	}
+	if config.MaxOutputBytes == 0 {
+		config.MaxOutputBytes = 64 << 10
+	}
+	if config.MaxItems == 0 {
+		config.MaxItems = 32
+	}
+	if config.Timeout < 0 || config.Timeout > 5*time.Minute || config.OperationTimeout < time.Second || config.OperationTimeout > 2*time.Minute ||
+		config.MaxOutputBytes < 1 || config.MaxOutputBytes > 1<<20 || config.MaxItems < 1 || config.MaxItems > 256 ||
+		len(config.InspectionImage) > 4096 || strings.ContainsAny(config.InspectionImage, "\x00\r\n") {
+		return config, errors.New("invalid kernel client collection limits")
+	}
+	if err := CheckCollectionInputs[Member](nil, config.RedactValues); err != nil {
+		return config, fmt.Errorf("kernel client collection: %w", err)
+	}
+	return config, nil
+}

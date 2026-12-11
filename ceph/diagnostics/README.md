@@ -3,11 +3,13 @@
 Import `github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics` alongside `ceph`
 to collect read-only evidence from a cluster for a failed test to save or
 report: a diagnostics report of its containers, networks, log tails and fixed
-Ceph queries, the crash metadata that its daemons wrote, and the redaction of
-the secrets that the cluster knows. During a test, it also reads a daemon's
+Ceph queries, the crash metadata that its daemons wrote, the state of the
+kernel RBD mappings and CephFS kernel mounts that a test selects, and the
+redaction of the secrets that the cluster knows. During a test, it also reads a daemon's
 log since its latest process started and the MonClient refusals of a MGR's
 latest process, each with how much of its window it covered. Collection never starts, stops,
-reconfigures or adopts a container. A cluster needs nothing from this package
+reconfigures or adopts a container, except the short-lived inspection helper
+that `KernelClientConfig.InspectionImage` asks for. A cluster needs nothing from this package
 to run. See [API purpose and purpose tags](../../docs/guides/api-purpose.md) for
 where this fits.
 
@@ -21,6 +23,7 @@ where this fits.
    | --- | --- | --- |
    | Container state, network addresses, log tails, fixed Ceph queries | `Collect` | `Report` |
    | Crash metadata files in `ceph.CrashDir` of the daemon containers | `CollectCrashMetadata` | `CrashMetadataReport` |
+   | Selected [`rbd/krbd`](../../rbd/krbd/README.md) mappings and [`cephfs/kernelmount`](../../cephfs/kernelmount/README.md) mounts, with their image's watchers and locks or their MDS sessions | `CollectKernelClients` | `KernelClientReport` |
    | Output with the cluster's secrets replaced by `[REDACTED]` | `Redact` | the masked bytes |
 
    During the test, read one daemon's process, which can start again inside
@@ -49,8 +52,68 @@ t.Cleanup(func() {
 })
 ```
 
-To collect both reports into a failure archive on one ordered cleanup path,
+To collect these reports into a failure archive on one ordered cleanup path,
 use the [finalize](../finalize/README.md) package instead.
+
+## Kernel client evidence
+
+`CollectKernelClients` reports only the targets a test names, each a
+`KernelClientTarget` with exactly one of a `krbd.Container`, a
+`kernelmount.Container` or, for a fixture whose handle is gone, the
+`RecordID` of its owner record (see
+[Kernel client ownership](../kernelclient/README.md)). Collect before the
+fixtures' `Terminate`, after the consumers have done their I/O; after
+`Terminate` the helper and the owner record are gone, and the target says so.
+
+The collection reads, in this order: the Docker engine's kernel version and
+architecture, the cluster's FSID and, with `KernelClientConfig.InspectionImage`,
+the `kernelclient.Inspect` verdict of the targets' owner records (it starts
+one short-lived helper). Then, target by target: the Docker state of the
+fixture's helper, the owner record and the kernel's view of it through that
+helper (as `Observe` does, under the engine lock), and the server's view, the
+mapped image's watchers and locks of the mapping's kernel client
+(`rbd.ImageClients`) or the MDS sessions that report the mount's host name
+(`session.List`). Each observation has its own status and time; they are not
+an atomic snapshot.
+
+- The server's view is read only for a resource tied to the cluster: the
+  record or the fixture names the cluster's FSID, which the collection read,
+  and the mapped image's ID or the mount's filesystem. The image's watchers
+  and locks are read from the header object of the ID that its name
+  resolves to, and an ID other than the mapped one is not reported. The MDS
+  sessions are read from the daemons of the filesystem's FSMap ID, each by
+  its GID. Otherwise,
+  and for another cluster's resource, that observation is `unavailable`.
+  Clients read before a later read failed are kept beside the failure.
+
+- `State` separates a present resource, a covered, displaced or held mount, a
+  device number or mount point that now holds another resource (`replaced`,
+  reported beside the recorded one), a confirmed absence, a retired record
+  (`unrecorded`), a map or mount that was never confirmed, a record behind a
+  running kernel command (`pending`) and `unknown`. A helper that is gone or
+  stopped leaves the state `unknown` and the evidence it would read
+  `unavailable`: collection never takes a missing helper for a release and
+  never restarts it. The inspection's `Verdict` is reported apart from it.
+- Collection maps, mounts, unmaps, unmounts, retires and recovers nothing,
+  and does no I/O on the device or the mount. Other mappings, mounts, records
+  and clients are not reported; other watchers, locks and sessions are only
+  counted.
+- Only allowlisted native fields are kept: the mapping's sysfs identity, the
+  mount's point, ID, superblock device, type and its own access mode (from
+  its per-mount options, which can differ from its superblock's), the
+  holders' process, container and number of mount points. Mount sources and
+  options, holders' paths, keyrings and environment variables are never
+  collected. States, statuses, sources, kinds and outcomes are reported as
+  they are. Free text (a target's name, an observation's error, the
+  verdict's detail, a holder's command) is redacted as in `Collect` and cut
+  at `MaxOutputBytes`. Every other value identifies a native resource and is
+  never altered. If redaction would change it, or it is longer than
+  `MaxOutputBytes`, it is omitted. A `target` or `report` observation names
+  each cut or omitted field, and is truncated when a text was cut or left
+  out for its length. A refused target reports only its valid name and the
+  refusal.
+- `Complete` describes the evidence obtained, not the health of a resource,
+  the durability of data or the success of a cleanup.
 
 ## Concepts and limits
 
@@ -58,7 +121,9 @@ use the [finalize](../finalize/README.md) package instead.
   cluster, after `Terminate`, and on stopped or removed containers. It runs
   no arbitrary command and reads no file, environment, keyring, auth database
   or mount source; `CollectCrashMetadata` reads only crash `meta` files
-  through Docker's archive API.
+  through Docker's archive API, and `CollectKernelClients` only the owner
+  records and the kernel's RBD bus and mount tables through the fixtures'
+  owner command.
 - A partial report is returned together with the aggregate error when some
   observations fail: keep the report. Truncation alone is not an error.
   `Report.Complete` means every observation succeeded untruncated, not that
