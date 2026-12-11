@@ -144,6 +144,9 @@ type CephFSMount struct {
 	Source string `json:"source"`
 	// Options are the superblock options without the secret.
 	Options string `json:"options"`
+	// ReadOnly is the mount's own access mode, from its per-mount options:
+	// a read-only mount can share a writable superblock.
+	ReadOnly bool `json:"read_only"`
 	// Hostname is the host name that the kernel client reports in its MDS
 	// session's client metadata, unique to this mount.
 	Hostname string `json:"hostname"`
