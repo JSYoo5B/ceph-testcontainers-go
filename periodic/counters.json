@@ -6,6 +6,18 @@
    "native_seconds": 191.243,
    "timed_attempts": 1
   },
+  "multicluster-multicluster_control_admission-82788a62@host": {
+   "attempts": 2,
+   "baseline": 2,
+   "native_seconds": 127.808,
+   "timed_attempts": 2
+  },
+  "multicluster-multicluster_topology_infra-61353553@host": {
+   "attempts": 2,
+   "baseline": 2,
+   "native_seconds": 1278.52,
+   "timed_attempts": 2
+  },
   "multicluster-multicluster_topology_rgw_endpoints_host-8266f619@default": {
    "attempts": 5,
    "baseline": 0,
@@ -121,10 +133,10 @@
    "timed_attempts": 2
   },
   "short-cluster_fixtures-a45ee335@host": {
-   "attempts": 3,
+   "attempts": 5,
    "baseline": 0,
-   "native_seconds": 1094.741,
-   "timed_attempts": 3
+   "native_seconds": 1917.316,
+   "timed_attempts": 5
   },
   "short-daemon_operations-51a1bb92@host": {
    "attempts": 6,
@@ -211,10 +223,10 @@
    "timed_attempts": 2
   },
   "topology-messenger_client_profiles-e281eaba@default": {
-   "attempts": 3,
+   "attempts": 5,
    "baseline": 0,
-   "native_seconds": 2215.72,
-   "timed_attempts": 3
+   "native_seconds": 3826.657,
+   "timed_attempts": 5
   },
   "topology-messenger_secure-ab6987e1@bridge": {
    "attempts": 6,
@@ -287,6 +299,12 @@
    "baseline": 2,
    "native_seconds": 183.687,
    "timed_attempts": 3
+  },
+  "topology-regional_zones-2d8b9b9d@default": {
+   "attempts": 2,
+   "baseline": 2,
+   "native_seconds": 586.61,
+   "timed_attempts": 2
   },
   "topology-rgw_zone_ingress-eaae4f15@default": {
    "attempts": 2,
