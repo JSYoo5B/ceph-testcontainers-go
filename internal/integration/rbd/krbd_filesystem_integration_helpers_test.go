@@ -794,7 +794,7 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := resource(inventory); r == nil || r.Outcome != kernelclient.OutcomeOrphaned || r.Action != "release" {
+	if r := resource(inventory); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" || r.Mount == nil {
 		t.Fatalf("Recover did not release the orphaned filesystem: %+v", r)
 	}
 	report, _ := json.Marshal(inventory.Resources)
