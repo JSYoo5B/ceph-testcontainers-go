@@ -17,7 +17,7 @@ import time
 import uuid
 
 
-SOURCE_IMAGE = "quay.io/ceph/ceph:v20.2.4"
+SOURCE_IMAGE = "quay.io/ceph/ceph:v20.2.5"
 
 
 GO_CEPH = "github.com/ceph/go-ceph"
