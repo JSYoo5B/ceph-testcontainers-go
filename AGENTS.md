@@ -124,7 +124,10 @@ submissions. Before creating an issue or a pull request through `gh` or the
 API, read the applicable file and compose the body from its fields or
 headings, in its order, with each field's label as a heading. Give the issue
 the form's `type:` value as its issue type (`gh issue create --type Bug`); the
-form's type, not a label, classifies the issue. Write "unknown" for an input
+form's type, not a label, classifies the issue. Setting the type needs push
+access to the repository: without it, GitHub creates the issue and silently
+drops the requested type, so check the created issue, and leave the type to
+the maintainer, who applies it during triage. Write "unknown" for an input
 you do not have, "not applicable" for a check that does not apply, and list
 unverified cases under the template's heading for them; do not drop a field
 or heading. A compatibility experiment or research question keeps the
