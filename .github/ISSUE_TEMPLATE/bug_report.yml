@@ -29,7 +29,7 @@ body:
     attributes:
       label: Ceph release and image
       description: The release and the image references the test used (the default image, role images, or another image passed to Run).
-      placeholder: 20.2.4, ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all
+      placeholder: 20.2.5, ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all
     validations:
       required: true
   - type: input
