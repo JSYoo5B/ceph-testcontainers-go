@@ -85,7 +85,8 @@ is not unmapped: `Terminate` returns an error that matches
 `kernelclient.ErrUnresolved` with the outcome `retained`, keeps the helper
 and can be called again after the consumer is gone. A mapping that was never
 confirmed is not unmapped: `Terminate` removes the helper and reports it, and
-`kernelclient.Recover` decides by the record.
+`kernelclient.Recover` decides by the record. Every later `Terminate` returns
+that report again, as it does for an image that the filesystem mode keeps.
 
 `Timeout` is also the kernel client's `osd_request_timeout`: an OSD request
 that has not completed after `Timeout` fails, which the consumer sees as an
@@ -226,7 +227,25 @@ took the name: Terminate then reports it with an error that matches
 `kernelclient.ErrUnresolved` and moves, restores or removes nothing more.
 An image with snapshots that the test made stays in the trash, and
 Terminate reports it; after the snapshots are removed, the next Terminate
-removes the trash entry with the owned ID.
+removes the trash entry with the owned ID. A Terminate that reported an
+image it keeps returns that report again on every later call.
+
+The `rbd` CLI creates, renames and moves an image to the trash only by
+name, reports no image ID for a create or clone, and allows the rename and
+the trash move while the kernel client maps the image. So these steps are
+tied to the owned image ID by a lookup right before or after them, not by
+the operation itself. That leaves windows that the fixture cannot close:
+
+- An image that another client puts under the reserved name between a
+  create that reported success and the lookup of its ID is taken as the
+  fixture's image, and Terminate removes it.
+- An image that another client puts under the reserved or destination
+  name between a lookup and the rename or trash move that it guards is
+  renamed or moved to the trash. The fixture detects that afterwards by
+  the owned ID, reports it and changes nothing more.
+
+The reserved name carries the random record ID. Keep other clients off it
+and off the destination name while the fixture runs.
 
 The owner record of the mapping also holds its filesystem mount, so
 `kernelclient.Inspect` and `Recover` see both: Recover unmounts an orphaned
