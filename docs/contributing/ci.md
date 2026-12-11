@@ -21,6 +21,7 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | Native regressions | `native-regressions.yml` | manual only | One optional batch chosen from the workflow's `batch` input, taking only its pass or failure: an experiment case, another optional native check or the `failure_archive` proof (see [Native regressions](#native-regressions) for how to list and dispatch the choices) |
 | ARM64 | `arm64.yml` | weekly (Wednesday 05:37 UTC); pull request touching its planner, image, storage, runtime template, bootstrap or helper paths; manual | The source-owned arm64 cohort on a native GitHub-hosted ARM64 runner (see [Native ARM64 cohort](#native-arm64-cohort)); not a required check |
 | Block I/O qualification | `block-io.yml` | manual only | The public `optional/block_io` batch on every supported release, using the published helper and role images through `tagged-runtime.yml`; prepares `loop` and `dm_delay` on disposable hosted runners; not a required check |
+| Kernel client qualification | `kernel-clients.yml` | manual only | The kernel client batches (`krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery`, `kernel_client_diagnostics`) on the current release through `tagged-runtime.yml`; prepares `rbd` and `ceph` on disposable hosted runners; not a required check |
 | CI command | `ci-command.yml` | pull request comment `/ci run ...`, `/ci require ...`, `/ci retry ...` or `/ci drop ...` | The named runtime batches on the pull request's head commit (see [Running chosen batches from a comment](#running-chosen-batches-from-a-comment)); the last three also change the pull request's [required requested CI](#requiring-requested-ci-before-a-merge) |
 | Requested CI gate | `requested-ci-gate.yml` | every pull request run of Code checks, when it is requested; manual | Runs no test. Sets the commit status `Required requested CI` on the head of every open pull request (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)) |
 
@@ -138,7 +139,7 @@ which is why the choice is made by the job condition.
 | --- | --- | --- | --- |
 | `pull_request` (Short, Docker checks, the scoped categories, ARM64, Required Short, Code checks) | The pull request's test merge | The pull request's merge ref, which the base branch never restores | `write` (trigger default); `Plan` saves, runtime jobs `read` |
 | `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves a missing build cache on the default branch; runtime jobs `read` |
-| `workflow_dispatch` that runs the dispatched commit (Code checks, Docker checks, the scoped categories, Native regressions, Block I/O qualification, Periodic `full`) | The dispatched commit | The dispatched branch | `write` (trigger default); runtime jobs `read` |
+| `workflow_dispatch` that runs the dispatched commit (Code checks, Docker checks, the scoped categories, Native regressions, Block I/O qualification, Kernel client qualification, Periodic `full`) | The dispatched commit | The dispatched branch | `write` (trigger default); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with an empty `ref` or the dispatched commit | The dispatched commit | The dispatched branch | `write` in `Scenarios` (the `scenarios` job); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with another `ref` | That `ref` | The dispatched branch | `read` for the whole call (the `selected-scenarios` job); `save_caches: false` |
 | Periodic `Representative` or `Storage qualification`, pinned commit equal to the dispatched one | The dispatched commit | The dispatched branch | `write` in `representative` and `storage`; runtime jobs `read` |
@@ -241,6 +242,7 @@ lists renames as a deletion and an addition.
 | Native regressions | none | Runs are independent. |
 | ARM64 | workflow name, then the PR number or the run ID | A new commit on a PR cancels that PR's previous run. Scheduled and manual runs are never cancelled. |
 | Block I/O qualification | workflow name, then the run ID | Separate manual qualifications do not cancel one another. |
+| Kernel client qualification | workflow name, then the run ID | Separate manual qualifications do not cancel one another. |
 
 Consequences:
 - Different PRs never cancel each other. In a stack, base each PR on the head
@@ -483,6 +485,12 @@ batches on Squid 19.2.5 role images. The run is added beside the usual checks.
   image preparation before the batch runs; a native assertion or cleanup
   failure fails the selection. This applies to both advisory and required
   runs.
+- **Kernel clients.** Selecting `krbd_fixture`, `krbd_filesystem`,
+  `cephfs_kernel_mount`, `kernel_client_recovery` or
+  `kernel_client_diagnostics` loads `rbd` and `ceph` on its disposable
+  GitHub-hosted runner and requires the RBD bus and the ceph filesystem type
+  before the native batch; a runner that cannot register them fails that
+  step instead of reaching a skip. `desktop_kernel_clients` is not prepared.
 - **Format.** The command must start its line and appear once per comment;
   quoted or fenced lines are ignored. Editing a comment does not run it.
 - **Authorization.** Only authors with association `OWNER`, `MEMBER` or
@@ -1687,8 +1695,19 @@ parent, mapping and mount identities, payloads read back through a remount
 and independently with debugfs, refusals that create or format nothing,
 failures after each preparation step, and owner-loss recovery that unmounts
 before it unmaps. Its formatter and seed writer are `debian:bookworm-slim`.
-Every test of the four batches skips when the engine kernel has no RBD bus
-or no ceph filesystem type registered, and none loads a module. On Docker Desktop, load
+Every test of the four batches, and every mapping or mount of
+`kernel_client_diagnostics`, skips when the engine kernel has no RBD bus or
+no ceph filesystem type registered, and none loads a module. On a
+GitHub-hosted runner, the runtime template loads `rbd` and `ceph` before
+these five batches (the composite action
+`.github/actions/kernel-client-modules`, checked out from the workflow's
+commit like the Block I/O preparation) and fails if the registration is still
+missing, so CI never reaches the skip. `desktop_kernel_clients` is not
+prepared: it checks the preflight against whatever the engine registers. To
+qualify a change of the preparation before it reaches the default branch,
+whose workflow definitions `/ci run` uses, dispatch **Kernel client
+qualification** (`kernel-clients.yml`) on the pull request branch and verify
+that the run's commit is the pull request head. On Docker Desktop, load
 operator-supplied modules first with the
 [module setup](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients).
 
