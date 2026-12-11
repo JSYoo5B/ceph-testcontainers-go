@@ -55,17 +55,19 @@ type sessionCore struct {
 	setupMu      *sync.Mutex
 	descriptor   string
 	unregistered bool
+	// rankFSID is the FSMap ID that the active rank reads report.
+	rankFSID int64
 }
 
 func sessionFilesystem(t *testing.T) (*sessionCore, *sessionFixture) {
 	t.Helper()
 	ctr := &sessionFixture{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}}, fsID: 7, timeout: 60, autoclose: 300}
 	cluster := testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second, OSDs: 1})
-	fs := &sessionCore{setupMu: &sync.Mutex{}, descriptor: "app"}
+	fs := &sessionCore{setupMu: &sync.Mutex{}, descriptor: "app", rankFSID: 7}
 	fs.Core = fsbase.NewCore(fsbase.Params{Cluster: cluster, Name: "app", DescriptorName: &fs.descriptor, SetupMu: fs.setupMu,
 		Live: func(*fsbase.Core) bool { return !fs.unregistered },
 		ActiveRanks: func(context.Context) (*fsbase.ActiveRanks, error) {
-			return &fsbase.ActiveRanks{FilesystemID: 7, MaxMDS: 2, Active: []fsbase.ActiveRank{{Rank: 0, State: "up:active", Owned: true}, {Rank: 1, State: "up:active", Owned: true}}}, nil
+			return &fsbase.ActiveRanks{FilesystemID: fs.rankFSID, MaxMDS: 2, Active: []fsbase.ActiveRank{{Rank: 0, GID: 4100, State: "up:active", Owned: true}, {Rank: 1, GID: 4101, State: "up:active", Owned: true}}}, nil
 		}})
 	fs.ReplaceNative(&fsbase.NativeIdentity{ID: 7})
 	return fs, ctr
@@ -143,10 +145,53 @@ func TestParseSessions(t *testing.T) {
 func TestListReadsEveryActiveRank(t *testing.T) {
 	fs, ctr := sessionFilesystem(t)
 	for rank, id := range []int{11, 12} {
-		ctr.Output[fmt.Sprintf("tell mds.app:%d session ls --format json", rank)] = fmt.Sprintf(`[{"id":%d,"entity":{"addr":{"addr":"172.19.0.7:0","nonce":1}},"state":"open"}]`, id)
+		ctr.Output[fmt.Sprintf("tell mds.%d session ls --format json", 4100+rank)] = fmt.Sprintf(`[{"id":%d,"entity":{"addr":{"addr":"172.19.0.7:0","nonce":1}},"state":"open"}]`, id)
 	}
 	sessions, err := list(t.Context(), fs.Core)
 	if err != nil || len(sessions) != 2 || sessions[0].Rank != 0 || sessions[0].ID != 11 || sessions[1].Rank != 1 || sessions[1].ID != 12 {
+		t.Fatalf("sessions = %+v, %v", sessions, err)
+	}
+	fstest.AssertAdmissionReleased(t, fs.Cluster(), fs.setupMu)
+}
+
+// TestListAsksTheAdmittedFilesystemsDaemons refuses active ranks of another
+// FSMap ID and asks each rank's daemon by its GID.
+func TestListAsksTheAdmittedFilesystemsDaemons(t *testing.T) {
+	fs, ctr := sessionFilesystem(t)
+	fs.rankFSID = 8
+	sessions, err := list(t.Context(), fs.Core)
+	if err == nil || sessions != nil || !strings.Contains(err.Error(), "FSMap ID 8") {
+		t.Fatalf("a recreated filesystem: %+v, %v", sessions, err)
+	}
+	for _, call := range ctr.Calls {
+		if call[0] == "tell" {
+			t.Fatalf("a recreated filesystem's daemon was asked: %v", ctr.Calls)
+		}
+	}
+	fs.rankFSID = 7
+	if _, err := list(t.Context(), fs.Core); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	for _, call := range ctr.Calls {
+		if call[0] == "tell" {
+			told = append(told, call[1])
+		}
+	}
+	if strings.Join(told, ",") != "mds.4100,mds.4101" {
+		t.Fatalf("told %v", told)
+	}
+	fstest.AssertAdmissionReleased(t, fs.Cluster(), fs.setupMu)
+}
+
+// TestListKeepsTheRanksReadBeforeAFailure returns the sessions of rank 0
+// with the error of rank 1.
+func TestListKeepsTheRanksReadBeforeAFailure(t *testing.T) {
+	fs, ctr := sessionFilesystem(t)
+	ctr.Output["tell mds.4100 session ls --format json"] = `[{"id":11,"entity":{"addr":{"addr":"172.19.0.7:0","nonce":1}},"state":"open"}]`
+	ctr.Fail, ctr.FailReason, ctr.FailCode = "tell mds.4101 session ls --format json", "mds.4101 is not responding", 110
+	sessions, err := list(t.Context(), fs.Core)
+	if err == nil || !strings.Contains(err.Error(), "rank 1") || len(sessions) != 1 || sessions[0].ID != 11 {
 		t.Fatalf("sessions = %+v, %v", sessions, err)
 	}
 	fstest.AssertAdmissionReleased(t, fs.Cluster(), fs.setupMu)

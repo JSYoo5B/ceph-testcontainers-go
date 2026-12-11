@@ -9,7 +9,7 @@ import (
 )
 
 func TestParseRBDImageClients(t *testing.T) {
-	const watcher = `{"watchers":[{"address":"10.0.0.1:0/2","client":4204,"cookie":92}]}`
+	const watcher = "watcher=10.0.0.1:0/2 client.4204 cookie=92\n"
 	const record = `{"name":"rbd_lock","type":%q,"tag":%q,"lockers":[{"cookie":%q,"name":"client.4204","addr":"10.0.0.1:0/2"}]}`
 	for _, tc := range []struct {
 		mode, tag, cookie string
@@ -35,14 +35,14 @@ func TestParseRBDImageClients(t *testing.T) {
 		}
 	}
 	const emptyLock = `{"name":"rbd_lock","type":"none","tag":"","lockers":[]}`
-	empty, err := parseImageClients([]byte(`{"watchers":[]}`), []byte(emptyLock))
+	empty, err := parseImageClients([]byte(""), []byte(emptyLock))
 	if err != nil || empty.Watchers == nil || empty.Locks == nil || empty.ExclusiveOwner() != nil {
 		t.Fatalf("empty = %+v, %v", empty, err)
 	}
 	for _, bad := range [][2]string{
-		{`{}`, emptyLock},
+		{"watchers: none", emptyLock},
 		{watcher, `null`},
-		{`{"watchers":[{"address":"","client":1}]}`, emptyLock},
+		{"watcher= client.1 cookie=7", emptyLock},
 		{watcher, `{"name":"rbd_lock","type":"exclusive","lockers":[]}`},
 		{watcher, `{"name":"rbd_lock","type":"shared","tag":"","lockers":[{"name":"client.1"}]}`},
 		{watcher, `{"name":"rbd_lock","type":"unexpected","tag":"","lockers":[]}`},
@@ -71,33 +71,33 @@ func TestParseRBDImageClientsRefusesIncompleteOrAmbiguousIdentity(t *testing.T) 
 	const emptyLock = `{"name":"rbd_lock","type":"none","tag":"","lockers":[]}`
 	const ownedLock = `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2"}]}`
 	for name, docs := range map[string][2]string{
-		"missing cookie":          {`{"watchers":[{"address":"10.0.0.1:0/2","client":1}]}`, emptyLock},
-		"null cookie":             {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"cookie":null}]}`, emptyLock},
-		"missing client":          {`{"watchers":[{"address":"10.0.0.1:0/2","cookie":7}]}`, emptyLock},
-		"duplicate client":        {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"client":2,"cookie":7}]}`, emptyLock},
-		"noncanonical watchers":   {`{"WATCHERS":[{"address":"10.0.0.1:0/2","client":1,"cookie":7}]}`, emptyLock},
-		"duplicate lock cookie":   {`{"watchers":[]}`, `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 1","cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2"}]}`},
-		"noncanonical lock owner": {`{"watchers":[]}`, `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","NAME":"client.4204","addr":"10.0.0.1:0/2"}]}`},
-		"null lock tag":           {`{"watchers":[]}`, `{"name":"rbd_lock","type":"none","tag":null,"lockers":[]}`},
+		"missing cookie":          {"watcher=10.0.0.1:0/2 client.1", emptyLock},
+		"empty cookie":            {"watcher=10.0.0.1:0/2 client.1 cookie=", emptyLock},
+		"missing client":          {"watcher=10.0.0.1:0/2 cookie=7", emptyLock},
+		"duplicate client":        {"watcher=10.0.0.1:0/2 client.1 client.2 cookie=7", emptyLock},
+		"noncanonical watchers":   {"WATCHER=10.0.0.1:0/2 client.1 cookie=7", emptyLock},
+		"duplicate lock cookie":   {"", `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 1","cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2"}]}`},
+		"noncanonical lock owner": {"", `{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","NAME":"client.4204","addr":"10.0.0.1:0/2"}]}`},
+		"null lock tag":           {"", `{"name":"rbd_lock","type":"none","tag":null,"lockers":[]}`},
 	} {
 		if status, err := parseImageClients([]byte(docs[0]), []byte(docs[1])); err == nil {
 			t.Errorf("%s: accepted as %+v", name, status)
 		}
 	}
 	for name, docs := range map[string][2]string{
-		"present zero cookie": {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"cookie":0}]}`, emptyLock},
-		"future fields":       {`{"watchers":[{"address":"10.0.0.1:0/2","client":1,"cookie":0,"future":null}],"future":{"x":1}}`, `{"name":"rbd_lock","type":"none","tag":"","lockers":[],"future":null}`},
+		"present zero cookie": {"watcher=10.0.0.1:0/2 client.1 cookie=0", emptyLock},
+		"future lock fields":  {"watcher=10.0.0.1:0/2 client.1 cookie=0\n\n", `{"name":"rbd_lock","type":"none","tag":"","lockers":[],"future":null}`},
 	} {
 		status, err := parseImageClients([]byte(docs[0]), []byte(docs[1]))
 		if err != nil || !slices.Equal(status.Watchers, []ImageWatcher{{Address: "10.0.0.1:0/2", ClientID: 1, Cookie: 0}}) || len(status.Locks) != 0 {
 			t.Fatalf("%s: status = %+v, err = %v", name, status, err)
 		}
 	}
-	status, err := parseImageClients([]byte(`{"watchers":[]}`), []byte(`{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2","expiration":"0.000000"}]}`))
+	status, err := parseImageClients([]byte(""), []byte(`{"name":"rbd_lock","type":"exclusive","tag":"internal","lockers":[{"cookie":"auto 92","name":"client.4204","addr":"10.0.0.1:0/2","expiration":"0.000000"}]}`))
 	if err != nil || status.ExclusiveOwner() == nil || status.ExclusiveOwner().ID != "auto 92" {
 		t.Fatalf("lock with a future locker field: %+v, %v", status, err)
 	}
-	if _, err := parseImageClients([]byte(`{"watchers":[]}`), []byte(ownedLock)); err != nil {
+	if _, err := parseImageClients([]byte(""), []byte(ownedLock)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -134,5 +134,50 @@ func TestRBDImageClientsRefusesInvalidNamesBeforeCommands(t *testing.T) {
 	}
 	if _, err := ImageClients(t.Context(), nil, "data", "", "disk"); err == nil {
 		t.Fatal("nil cluster was accepted")
+	}
+}
+
+// parseImageClients parses the two documents of a status as imageClients
+// does.
+func parseImageClients(watcherData, lockData []byte) (*ImageClientStatus, error) {
+	watchers, err := parseHeaderWatchers(string(watcherData))
+	if err != nil {
+		return nil, err
+	}
+	locks, err := parseImageLocks(lockData)
+	if err != nil {
+		return nil, err
+	}
+	return &ImageClientStatus{Watchers: watchers, Locks: locks}, nil
+}
+
+func imageLockHeader(data []byte, image string) (string, error) {
+	_, header, err := imageHeader(data, image)
+	return header, err
+}
+
+// TestRBDImageClientsBindsTheImageID resolves the name once, reads the
+// watchers and the locks from the header object of that image ID, and keeps
+// the ID and the watchers when the later lock read fails.
+func TestRBDImageClientsBindsTheImageID(t *testing.T) {
+	control := newRBDTestControl()
+	control.watchers = "watcher=10.0.0.1:0/2 client.4204 cookie=92\n"
+	status, err := imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk")
+	if err != nil || status.ImageID != "abc" || len(status.Watchers) != 1 || status.Watchers[0].ClientID != 4204 || status.Locks == nil {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	want := []string{"rbd info --pool images --image disk --format json", "rados --pool images listwatchers rbd_header.abc",
+		"rados --pool images --format json lock info rbd_header.abc rbd_lock"}
+	if calls := control.calls[len(control.calls)-3:]; !slices.Equal(calls, want) {
+		t.Fatalf("calls = %q", control.calls)
+	}
+	control.fail = "rados --pool images --format json lock info rbd_header.abc rbd_lock"
+	status, err = imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk")
+	if err == nil || status == nil || status.ImageID != "abc" || len(status.Watchers) != 1 || status.Locks != nil {
+		t.Fatalf("a failed lock read: %+v, %v", status, err)
+	}
+	control.fail = "rados --pool images listwatchers rbd_header.abc"
+	if status, err = imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk"); err == nil || status != nil {
+		t.Fatalf("a failed watcher read: %+v, %v", status, err)
 	}
 }

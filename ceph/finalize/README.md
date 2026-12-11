@@ -3,8 +3,8 @@
 Import `github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize` alongside `ceph` to
 end a test's dedicated cluster on one ordered cleanup path: post-test checks,
 verification of the daemons' log lines and new crashes against expected
-events, a failure archive of diagnostics and crash metadata when the test has
-failed, caller cleanups, then `Terminate`. Nothing in this package is needed to
+events, a failure archive of diagnostics, crash metadata and selected kernel
+client fixtures when the test has failed, caller cleanups, then `Terminate`. Nothing in this package is needed to
 run a cluster: a cluster terminated with `testcontainers.CleanupContainer`
 needs nothing from finalize. See
 [API purpose and purpose tags](../../docs/guides/api-purpose.md) for where this
@@ -24,6 +24,7 @@ fits.
    | Log and crash expectations for the test window | `Verify` |
    | A packet capture to settle (metadata, or with its raw file) | `Capture`, `CaptureWithFile` |
    | An `override.SetDebugLevel` window to record in the manifest | `TrackDebugLevel` |
+   | A kernel RBD mapping or CephFS kernel mount whose state the archive keeps | `CollectKernelClient` |
    | The removal of a caller-owned client the archive should still see | `Cleanup` |
 
 4. **Run the SUT.** The registered cleanup does the rest.
@@ -69,7 +70,12 @@ finalization.Check("pool still clean", observer.WaitForClean)
   the final manifest rewrite after termination is outside that budget.
 - The archive holds a manifest and the reports of `diagnostics.Collect` and
   `diagnostics.CollectCrashMetadata`, configured through `Config.Diagnostics`
-  and `Config.CrashMetadata`, plus verification and capture reports. A
+  and `Config.CrashMetadata`, plus verification and capture reports. With a
+  target registered through `CollectKernelClient`, it also holds
+  `diagnostics.CollectKernelClients` of the targets, bounded by
+  `Config.KernelClients`. Terminate those fixtures, and before them their
+  consumers, through `Cleanup` so that the archive sees them; a fixture
+  terminated by a later `t.Cleanup` is already gone and reported unavailable. A
   verification with `ArchiveLogs` adds every line of its window that its log
   check read, where the diagnostics keep only a log tail. The
   finalization of a passing run collects nothing. By default it goes into the

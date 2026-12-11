@@ -2,13 +2,14 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/kernelclient",
-  "count": 64,
+  "count": 65,
   "types": {
     "ceph/kernelclient.CephFSMount": [
       "CephFSMount.Hostname field string `json:\"hostname\"`",
       "CephFSMount.MountID field string `json:\"mount_id\"`",
       "CephFSMount.MountPoint field string `json:\"point\"`",
       "CephFSMount.Options field string `json:\"options\"`",
+      "CephFSMount.ReadOnly field bool `json:\"read_only\"`",
       "CephFSMount.SessionID field uint64 `json:\"session_id\"`",
       "CephFSMount.Source field string `json:\"source\"`",
       "CephFSMount.SuperblockDevice field string `json:\"dev\"`",

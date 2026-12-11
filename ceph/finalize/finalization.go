@@ -34,7 +34,8 @@ import (
 type Config struct {
 	// Archive enables the failure archive: when the test has failed, a
 	// check failed or a finalization cleanup failed, the diagnostics, crash
-	// metadata and a manifest are written before the cluster is terminated.
+	// metadata, the registered kernel client fixtures and a manifest are
+	// written before the cleanups and the termination.
 	// The finalization of a passing run collects nothing. For a testing.T
 	// with a deadline, it also arms a before-deadline archive: when the test
 	// still runs ArchiveTimeout plus ten seconds before the test binary's
@@ -71,6 +72,11 @@ type Config struct {
 	// that the targets name are still the caller's.
 	Diagnostics   diagnostics.Config
 	CrashMetadata diagnostics.CrashMetadataConfig
+	// KernelClients bounds the collection of the kernel client fixtures
+	// that Finalization.CollectKernelClient registers; it collects nothing
+	// without a registered target. TerminateOnCleanup keeps its own copy of
+	// its RedactValues.
+	KernelClients diagnostics.KernelClientConfig
 }
 
 // Finalization is the single cleanup path that TerminateOnCleanup registers.
@@ -106,6 +112,9 @@ type Finalization struct {
 	// debugWindows are the registered debug level handles in registration
 	// order; a nil entry is a registration without a handle.
 	debugWindows []DebugLevelReceipter
+	// kernelClients are the kernel client targets of the archive, in
+	// registration order.
+	kernelClients []diagnostics.KernelClientTarget
 
 	// The cluster's operations, replaced in tests.
 	//testdouble:wired-operation
@@ -115,6 +124,8 @@ type Finalization struct {
 	collectDiagnostics func(context.Context, diagnostics.Config) (*diagnostics.Report, error)
 	//testdouble:wired-operation
 	collectCrash func(context.Context, diagnostics.CrashMetadataConfig) (*diagnostics.CrashMetadataReport, error)
+	//testdouble:wired-operation
+	collectKernelClients func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error)
 	//testdouble:wired-operation
 	clusterSecrets func(context.Context) []string
 	//testdouble:wired-operation
@@ -191,6 +202,9 @@ func TerminateOnCleanup(t testing.TB, cluster *ceph.Container, config Config) (*
 	f.collectCrash = func(ctx context.Context, config diagnostics.CrashMetadataConfig) (*diagnostics.CrashMetadataReport, error) {
 		return diagnostics.CollectCrashMetadata(ctx, cluster, config)
 	}
+	f.collectKernelClients = func(ctx context.Context, targets []diagnostics.KernelClientTarget, config diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
+		return diagnostics.CollectKernelClients(ctx, cluster, targets, config)
+	}
 	f.clusterSecrets = func(ctx context.Context) []string {
 		inv, _ := evidencehook.Inventory(ctx, cluster)
 		return inv.Secrets
@@ -237,10 +251,14 @@ func newFinalization(t testing.TB, config Config) (*Finalization, error) {
 	config.Diagnostics.RedactValues = slices.Clone(config.Diagnostics.RedactValues)
 	config.CrashMetadata.AdditionalContainers = slices.Clone(config.CrashMetadata.AdditionalContainers)
 	config.CrashMetadata.RedactValues = slices.Clone(config.CrashMetadata.RedactValues)
+	config.KernelClients.RedactValues = slices.Clone(config.KernelClients.RedactValues)
 	if _, err := evidence.NormalizeDiagnosticsConfig(evidence.DiagnosticsConfig[diagnostics.Target](config.Diagnostics)); err != nil {
 		return nil, invalid(err)
 	}
 	if _, err := evidence.NormalizeCrashConfig(evidence.CrashConfig[diagnostics.Target](config.CrashMetadata)); err != nil {
+		return nil, invalid(err)
+	}
+	if _, err := evidence.NormalizeKernelClientConfig(evidence.KernelClientConfig(config.KernelClients)); err != nil {
 		return nil, invalid(err)
 	}
 	f := &Finalization{t: t, config: config, now: func() time.Time { return time.Now().UTC() }, newID: newExecutionID}
@@ -279,6 +297,41 @@ func (f *Finalization) Check(name string, check func(context.Context) error) {
 //purpose:observation,lifetime
 func (f *Finalization) Cleanup(name string, cleanup func(context.Context) error) {
 	f.add(&f.cleanups, "Cleanup", name, cleanup)
+}
+
+// CollectKernelClient adds a kernel RBD mapping or CephFS kernel mount
+// fixture to the failure archive: the archive writes
+// diagnostics.CollectKernelClients of every registered target, bounded by
+// Config.KernelClients, into kernel-clients.json. The archive runs before the
+// cleanups, so terminate the fixture, and before it the consumers that hold
+// its device or mount, through Cleanup to keep the resource in the evidence;
+// a fixture terminated by a test cleanup registered after
+// TerminateOnCleanup is gone by then and reported so. The collection changes
+// nothing, and its errors never skip the cleanups or Terminate. Adding a
+// target after finalization has started, or more than 64, fails the test
+// instead.
+//
+//purpose:evidence
+func (f *Finalization) CollectKernelClient(target diagnostics.KernelClientTarget) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// The refusal names the target as the archive would: redacted and cut
+	// at the longest valid name.
+	label := func() string {
+		name, _ := evidence.BoundText(f.redactor()(target.Name), 128)
+		return name
+	}
+	switch {
+	case f.started:
+		f.t.Errorf("ceph finalization: kernel client %q was added after finalization started", label())
+	case len(f.kernelClients) >= evidence.MaxKernelClientTargets:
+		f.t.Errorf("ceph finalization: kernel client %q exceeds %d targets", label(), evidence.MaxKernelClientTargets)
+	default:
+		f.kernelClients = append(f.kernelClients, target)
+	}
 }
 
 func (f *Finalization) add(steps *[]finalizationStep, kind, name string, run func(context.Context) error) {
@@ -482,7 +535,7 @@ func (f *Finalization) redactor() func(string) string {
 	f.secretsMu.Lock()
 	known := slices.Clone(f.knownSecrets)
 	f.secretsMu.Unlock()
-	return evidence.Redactor(slices.Concat(f.config.Diagnostics.RedactValues, f.config.CrashMetadata.RedactValues, known))
+	return evidence.Redactor(slices.Concat(f.config.Diagnostics.RedactValues, f.config.CrashMetadata.RedactValues, f.config.KernelClients.RedactValues, known))
 }
 
 // refreshSecrets looks the cluster's secrets up again, within
@@ -556,17 +609,32 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 // each typed report, partial or nil, whose receipt is in the manifest's
 // Collectors.
 type archiveCollection struct {
-	diagnostics *diagnostics.Report
-	crash       *diagnostics.CrashMetadataReport
+	diagnostics   *diagnostics.Report
+	crash         *diagnostics.CrashMetadataReport
+	kernelClients *diagnostics.KernelClientReport
 }
 
-// collectArchive runs both collectors concurrently within ctx and records
+// collectArchive runs the collectors concurrently within ctx and records
 // their receipts in m.Collectors, the crash collector's with the outcomes
-// of the containers it read.
+// of the containers it read. The kernel client collector runs only when a
+// target was registered.
 func (f *Finalization) collectArchive(ctx context.Context, m *finalizationManifest) archiveCollection {
 	m.Collectors = []finalizationCollector{{Name: "diagnostics", File: "diagnostics.json"}, {Name: "crash-metadata", File: "crash-metadata.json"}}
+	f.mu.Lock()
+	kernelClients := slices.Clone(f.kernelClients)
+	f.mu.Unlock()
+	if len(kernelClients) > 0 {
+		m.Collectors = append(m.Collectors, finalizationCollector{Name: "kernel-clients", File: "kernel-clients.json"})
+	}
 	var collected archiveCollection
 	var collectors sync.WaitGroup
+	if len(kernelClients) > 0 {
+		collectors.Go(func() {
+			collected.kernelClients = runCollector(ctx, f, &m.Collectors[2], func() (*diagnostics.KernelClientReport, error) {
+				return f.collectKernelClients(ctx, kernelClients, f.config.KernelClients)
+			}, func(report *diagnostics.KernelClientReport) bool { return report.Complete })
+		})
+	}
 	collectors.Go(func() {
 		collected.diagnostics = runCollector(ctx, f, &m.Collectors[0], func() (*diagnostics.Report, error) {
 			return f.collectDiagnostics(ctx, f.config.Diagnostics)
@@ -621,6 +689,9 @@ func (f *Finalization) publishArchive(ctx context.Context, directory string, m *
 	if collected.crash != nil {
 		m.Archive.ClusterClosed = m.Archive.ClusterClosed || collected.crash.Closed
 		m.Files = append(m.Files, f.writeReport(directory, "crash-metadata.json", collected.crash))
+	}
+	if collected.kernelClients != nil {
+		m.Files = append(m.Files, f.writeReport(directory, "kernel-clients.json", collected.kernelClients))
 	}
 	f.mu.Lock()
 	verifications := slices.Clone(f.verificationReports)

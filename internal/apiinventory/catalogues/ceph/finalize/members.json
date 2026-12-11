@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/finalize",
-  "count": 88,
+  "count": 89,
   "types": {
     "ceph/finalize.CaptureFileSource": [
       "CaptureFileSource embed CaptureSettler",
@@ -20,6 +20,7 @@
       "Config.CleanupTimeout field time.Duration",
       "Config.CrashMetadata field diagnostics.CrashMetadataConfig",
       "Config.Diagnostics field diagnostics.Config",
+      "Config.KernelClients field diagnostics.KernelClientConfig",
       "Config.Scenario field string"
     ],
     "ceph/finalize.CrashExpectation": [
