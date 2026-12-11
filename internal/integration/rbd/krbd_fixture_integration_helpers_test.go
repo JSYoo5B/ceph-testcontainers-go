@@ -342,3 +342,75 @@ func krbdWatchedAny(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 	}
 	return len(status.Watchers) > 0
 }
+
+// testKRBDDeviceReuse unmaps the subject's device behind its fixture, through
+// the kernel's RBD bus, and maps the same image again with the same identity:
+// the kernel hands the replacement the subject's device ID, /dev/rbdN name and
+// block numbers, and only the kernel client ID differs. The subject's
+// Observe and Terminate must tell the replacement apart: Terminate reports
+// the subject's mapping released without unmapping the replacement, which
+// keeps its identity, watcher and I/O.
+func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, admin, identity := krbdCluster(t, ctx, []string{"subject"}, opts...)
+	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "subject"}
+	subject := startKRBD(t, ctx, cluster, config)
+	checkKRBDIdentity(t, ctx, cluster, admin, subject, "subject", "", false)
+
+	harness.RemoveKernelRBDDevice(t, ctx, subject.Device.Device)
+	if _, err := subject.Observe(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("Observe of a mapping unmapped behind the fixture returned %v, want ErrInvalidRequest", err)
+	}
+
+	replacement := startKRBD(t, ctx, cluster, config)
+	checkKRBDIdentity(t, ctx, cluster, admin, replacement, "subject", "", false)
+	reused, old := replacement.Device, subject.Device
+	if reused.Device != old.Device || reused.Path != old.Path || reused.Major != old.Major || reused.Minor != old.Minor {
+		t.Fatalf("the kernel did not reuse the device: replacement %+v, subject %+v", reused, old)
+	}
+	if reused.ClientID == old.ClientID {
+		t.Fatalf("the replacement has the subject's kernel client ID %s", old.ClientID)
+	}
+	t.Logf("KRBD_REUSE device=%s path=%s %d:%d subject client=%s replacement client=%s", reused.Device, reused.Path, reused.Major, reused.Minor,
+		old.ClientID, reused.ClientID)
+	observed, err := subject.Observe(ctx)
+	if !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("Observe of the subject returned %+v, %v, after its device number was reused", observed, err)
+	}
+	t.Logf("KRBD_REUSE_OBSERVE %v", err)
+
+	if err := subject.Terminate(ctx); err != nil {
+		t.Fatalf("Terminate of the subject whose device number was reused: %v", err)
+	}
+	inventory, err := kernelclient.Inspect(ctx, harness.StaticFacts(cluster).Images.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range inventory.Resources {
+		if r.ID == subject.RecordID {
+			t.Fatalf("the subject's record is left: %+v", r)
+		}
+	}
+	after, err := replacement.Observe(ctx)
+	if err != nil || *after != reused {
+		t.Fatalf("the replacement changed with the subject's Terminate: %+v, %v", after, err)
+	}
+	if !krbdWatched(t, ctx, cluster, "subject", reused.ClientID) {
+		t.Fatalf("the replacement's watcher %s went with the subject's Terminate", reused.ClientID)
+	}
+	consumer := startKRBDConsumer(t, ctx, replacement)
+	code, written := consumerRun(t, ctx, consumer, krbdPayloadScript("ctg-krbd-replacement"))
+	if code != 0 {
+		t.Fatalf("the consumer's write to the replacement exited %d: %s", code, written)
+	}
+	if read := librbdDigest(t, ctx, admin, krbdPool+"/subject"); read != written {
+		t.Fatalf("librbd read %s, the consumer wrote %s through the replacement", read, written)
+	}
+	if err := consumer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

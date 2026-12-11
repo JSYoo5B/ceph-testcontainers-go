@@ -11,8 +11,10 @@ completed with the observed native identity afterwards (phase confirmed). It
 names the lease of the helper that owns it: the helper's main process holds
 an exclusive flock on the lease file for its whole life, so a free lease means
 that the owner's helper is gone. A mutating command holds the engine lock, and
-passes it to its children, until it ends: a lock that stays held after its
-owner's helper went is a command still running in the kernel.
+passes it to its kernel command children, until it ends: a lock that stays
+held after its owner's helper went is a command still running in the kernel.
+The child that removes an empty mount point is no kernel client command and
+does not hold the lock.
 
 The record of a kernel RBD mapping that a filesystem fixture prepared also
 holds the ext4 mount of its device (key "fs", with its own intent and
@@ -56,6 +58,10 @@ EXT_MAGIC = 0xEF53
 # A device is blank when its first and last BLANK bytes are zero: every
 # filesystem and partition table signature lies there.
 BLANK = 1 << 20
+# POINT_SECONDS bounds the removal of an empty mount point.
+POINT_SECONDS = 5
+# LOCK_FD is the engine lock of this command, which lock() took.
+LOCK_FD = None
 
 
 def emit(**result):
@@ -130,6 +136,8 @@ def lock(seconds, record=""):
                 refuse("pending", "another kernel client command holds the engine lock; it may still run in the kernel", lock_holder=holder)
             time.sleep(0.2)
     write_file(LOCK_OWNER, json.dumps({"record": record, "since": now()}))
+    global LOCK_FD
+    LOCK_FD = fd
     return fd
 
 
@@ -694,11 +702,39 @@ def wait_child(pid, r, seconds):
 
 
 def remove_point(engine, point):
-    """Removes the empty mount point directory; never recursive."""
-    try:
-        os.rmdir("%s/%d/root%s" % (PROC, engine, point))
-    except OSError:
-        pass
+    """Removes the empty mount point directory; never recursive. Returns ""
+    or a note on a removal that did not end.
+
+    The rmdir runs in a child in the engine daemon's mount namespace, where
+    the kernel refuses it with EBUSY while a mount sits on the point. From
+    the helper's own namespace it would remove the directory and detach
+    such a mount, so when the engine namespace cannot be entered the point
+    stays. The child closes its copy of the engine lock first, so that a
+    removal that outlives this command does not keep the lock, and the wait
+    for it is bounded like every other child's."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(r)
+        code = 0
+        try:
+            if LOCK_FD is not None:
+                os.close(LOCK_FD)
+            detach_stdio()
+            setns(engine, "mnt", CLONE_NEWNS)
+            os.rmdir(point)
+        except OSError as e:
+            code = e.errno or errno.EIO
+        except BaseException:
+            code = errno.EIO
+        os.write(w, str(code).encode())
+        os._exit(0)
+    os.close(w)
+    how, _ = wait_child(pid, r, POINT_SECONDS)
+    if how == "exited":
+        return ""
+    return "; the removal of its empty mount point %s did not end within %d seconds%s, and the point may stay" % (
+        point, POINT_SECONDS, " and was killed" if how == "timeout" else " and may still run")
 
 
 def cephfs_release(record, engine, lockfd):
@@ -720,8 +756,8 @@ def mount_release(native, record, engine, lockfd):
     if state == "held":
         return {"outcome": "retained", "detail": "the engine mount is gone but other mount namespaces still use its superblock", "holders": held}
     if state != "present":
-        remove_point(engine, point)
-        return {"outcome": "released", "detail": "no mount of its superblock is left" if state == "absent" else "another mount sits at the point; it was left alone"}
+        note = remove_point(engine, point)
+        return {"outcome": "released", "detail": ("no mount of its superblock is left" if state == "absent" else "another mount sits at the point; it was left alone") + note}
     if held:
         return {"outcome": "retained", "detail": "consumers still hold the mount; release them first", "holders": held}
     how, code = unmount_child(engine, point, 0, lockfd, bound(record))
@@ -729,8 +765,7 @@ def mount_release(native, record, engine, lockfd):
         return {"outcome": "pending", "detail": "the unmount did not end after it was killed; it may still run in the kernel"}
     after, _, held = mount_state(native, engine)
     if after in ("absent", "replaced"):
-        remove_point(engine, point)
-        return {"outcome": "released", "detail": "unmounted"}
+        return {"outcome": "released", "detail": "unmounted" + remove_point(engine, point)}
     if after == "covered":
         return {"outcome": "ambiguous", "detail": "another mount covered the mount at its point during the unmount", "holders": held}
     if after == "displaced":
@@ -877,8 +912,8 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
         emit(status="ok", native=record["native"], key_type=key_type, monitors=len(addresses))
     if how == "exited" and state == "absent":
         retire(record)
-        remove_point(engine, point)
-        emit(status="failed", errno=code, key_type=key_type, message="the kernel refused the mount: %s" % os.strerror(code or errno.EIO))
+        note = remove_point(engine, point)
+        emit(status="failed", errno=code, key_type=key_type, message="the kernel refused the mount: %s%s" % (os.strerror(code or errno.EIO), note))
     emit(status="uncertain", how=how, errno=code, key_type=key_type, candidate=state,
          message="the outcome of the mount is not established; the record is kept for recovery")
 
@@ -900,8 +935,8 @@ def umount_record(rid, lockfd):
         state, entry = cephfs_candidate(record, engine, records())
         if state == "absent":
             retire(record)
-            remove_point(engine, record["point"])
-            emit(status="ok", outcome="released", detail="the unconfirmed mount does not exist")
+            note = remove_point(engine, record["point"])
+            emit(status="ok", outcome="released", detail="the unconfirmed mount does not exist" + note)
         if state == "ambiguous":
             emit(status="ok", outcome="ambiguous", detail="a different mount sits at the record's point")
         if state == "elsewhere":
@@ -1044,8 +1079,7 @@ def fs_release(record, engine, lockfd):
         if fs.get("phase") != "confirmed":
             state, entry = fs_candidate(record, engine)
             if state == "absent":
-                remove_point(engine, fs["point"])
-                return {"outcome": "released", "detail": "the unconfirmed filesystem mount does not exist"}
+                return {"outcome": "released", "detail": "the unconfirmed filesystem mount does not exist" + remove_point(engine, fs["point"])}
             if state == "ambiguous":
                 return {"outcome": "ambiguous", "detail": "a different mount sits at the record's mount point"}
             if state == "elsewhere":
@@ -1120,8 +1154,8 @@ def cmd_fsmount(rid, spec, lock_seconds):
     if how == "exited" and state == "absent":
         del record["fs"]
         save(record)
-        remove_point(engine, point)
-        emit(status="failed", errno=code, message="the kernel refused the mount: %s" % os.strerror(code or errno.EIO))
+        note = remove_point(engine, point)
+        emit(status="failed", errno=code, message="the kernel refused the mount: %s%s" % (os.strerror(code or errno.EIO), note))
     emit(status="uncertain", how=how, errno=code, candidate=state,
          message="the outcome of the mount is not established; the record is kept for recovery")
 
@@ -1264,7 +1298,7 @@ def cmd_recover(lock_seconds):
                 # point behind.
                 if engine is None:
                     engine = engine_pid()
-                remove_point(engine, record.get("point") or "%s/%s" % (MOUNTS, record["id"]))
+                verdict = dict(verdict, detail=verdict["detail"] + remove_point(engine, record.get("point") or "%s/%s" % (MOUNTS, record["id"])))
             out.append(dict(verdict, action="retired"))
             continue
         if verdict["outcome"] != "orphaned":

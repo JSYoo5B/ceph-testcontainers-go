@@ -5,26 +5,49 @@ clusters for integration tests of services that use Ceph. This page is the
 short path from a problem or an idea to a change that a reviewer can verify.
 The detailed commands and policies live in the guides it links to.
 
-## Reporting a problem
+## Opening an issue
 
-Open a [bug report](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=bug_report.yml).
-The form asks for the module version, the Ceph release and image, the platform,
-the network mode, a minimal reproduction and the expected and actual results.
-Answer "unknown" or "not applicable" when a detail does not apply; do not guess.
-Redact hostnames, private addresses, account paths and credentials from logs
-before pasting them, and keep only the lines that show the problem.
+Every issue has one of three GitHub issue types. Each form on the
+[new issue page](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new/choose)
+sets its type.
+
+| Type | For | Form |
+| --- | --- | --- |
+| `Bug` | A fixture, API, test, CI or documentation problem: behavior that differs from what is expected or documented. | [Bug report](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=bug_report.yml) |
+| `Feature` | A capability the fixtures do not have yet: a new API, option or image role. | [Feature request](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=feature_request.yml) |
+| `Task` | Work that is neither: documentation, refactoring, CI maintenance, an audit. | [Task](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=task.yml) |
+
+The bug report form asks for the module version, the Ceph release and image,
+the platform, the network mode, a minimal reproduction as Go test code or
+commands, and the expected and actual results. Answer "unknown" or "not
+applicable" when a detail does not apply; do not guess. A CI problem names the
+workflow run, attempt and job instead of the platform, and gives the commands
+that reproduce it when there are any. A documentation problem names the page
+and the branch or commit instead of the module version, answers "not
+applicable" for the runtime details, and shows the wrong passage and why it is
+wrong instead of a reproduction. Redact hostnames, private addresses,
+account paths and credentials from logs before pasting them, and keep only the
+lines that show the problem.
 
 A compatibility experiment or a research question about native Ceph behavior
-does not fit the form. Choose "Blank issue" on the
-[new issue page](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new/choose)
-and describe its trigger, its controls and the releases it compares.
+does not fit a form. Choose "Blank issue" on the new issue page and describe
+its trigger, its controls and the releases it compares. A blank issue has no
+type; the maintainer gives it `Bug` when it investigates a suspected defect
+and `Task` otherwise.
+
+Labels classify the area (`area:*`) and the kind of work (`documentation`,
+`testing`, `research`, ...). There is no bug label for issues: the `Bug` type
+marks them, and `bugfix` marks the pull requests that correct them.
 
 ## Proposing a change
 
 Open or find an issue first for anything beyond a small fix, so the scope and
 the acceptance can be agreed before the work. A pull request follows the
 [pull request template](.github/pull_request_template.md): what changes for a
-consumer of the modules, how it was verified, and what was not.
+consumer of the modules, how it was verified, and what was not. It links the
+issue with `Closes #N` only when the pull request completes it and with
+`Refs #N` otherwise; GitHub closes an issue for any closing keyword next to
+its number, a negated sentence included.
 
 Use the repository default, `develop`, for features, fixes and CI changes, including a fix
 for a line under stabilization. Published-line patches target `support/X.Y`,

@@ -95,6 +95,15 @@ it returns an error that matches `kernelclient.ErrUnresolved` with the
 outcome `retained` and the holders, keeps the helper and can be called again
 after the consumer is gone. It never detaches lazily.
 
+Another program on the engine host can displace the mount under its own
+point. While another mount covers it there, `Observe` reports it `covered`
+and `Terminate` returns an error that matches `kernelclient.ErrUnresolved`
+with the outcome `ambiguous`, removes the helper and leaves both mounts; once
+the cover is gone, `kernelclient.Recover` releases the mount. When the mount
+is gone and another mount took its point, `Observe` reports it `replaced`,
+and `Terminate` reports it released and leaves the other mount and the point
+alone.
+
 ## Limits
 
 - The mount belongs to the engine kernel, not to a container. A test process

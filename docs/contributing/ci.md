@@ -1668,21 +1668,25 @@ engine kernel's registration of the RBD bus and the ceph filesystem type and
 leaves the engine's modules and mappings unchanged.
 
 `krbd_fixture` (`TestKRBDFixture`, `TestHostNetworkKRBDFixture`,
-`TestKRBDRefusals`) and `cephfs_kernel_mount` (`TestCephFSKernelMount`,
-`TestHostNetworkCephFSKernelMount`, `TestCephFSKernelMountRefusals`,
-`TestCephFSKernelMountKeyType`) exercise `rbd/krbd` and `cephfs/kernelmount`:
+`TestKRBDRefusals`, `TestKRBDDeviceReuse`) and `cephfs_kernel_mount`
+(`TestCephFSKernelMount`, `TestHostNetworkCephFSKernelMount`,
+`TestCephFSKernelMountRefusals`, `TestCephFSKernelMountKeyType`,
+`TestCephFSKernelMountDisplaced`) exercise `rbd/krbd` and `cephfs/kernelmount`:
 two independent mappings or mounts, their native identity, a payload that an
 ordinary consumer writes and flushes and that librbd or RADOS reads back, a
 read-only snapshot mapping or read-only mount that refuses writes, a release refused
 while a consumer holds the device or mount, a bystander that keeps its
-identity, session and I/O after the subject's release, and refusals that
-leave nothing behind. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
+identity, session and I/O after the subject's release, a replacement that
+reuses the subject's device number or takes its mount point and is left in
+place, and refusals that leave nothing behind. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
 SIGKILLs separate go test processes that own mappings and mounts after
 creation, after SUT hand-off and while the kernel is still creating them,
 lets Ryuk remove their helpers, consumers and clusters, and requires
 `kernelclient.Recover` in a later process to release exactly what they left
 after a refused conflicting allocation and a retained busy device, while this
-process's own live mapping and mount stay; it confirms each release from the
+process's own live mapping and mount stay, as do a live mapping and mount of
+the victim's own cluster and a replacement that reuses a released device
+number; it confirms each release from the
 engine kernel and does fresh I/O afterwards. `krbd_filesystem`
 (`TestKRBDFilesystem`, `TestHostNetworkKRBDFilesystem`,
 `TestKRBDFilesystemRefusals`, `TestKRBDFilesystemFailures`,
