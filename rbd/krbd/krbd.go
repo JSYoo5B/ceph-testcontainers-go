@@ -98,8 +98,12 @@ type Container struct {
 	confirmed bool
 	released  bool
 	helperOff bool
-	owned     ownedImage
-	mounted   bool
+	// terminal is the unresolved outcome that the Terminate which removed
+	// the helper reported: an ambiguous mapping or a retained image. Every
+	// later Terminate reports it again.
+	terminal error
+	owned    ownedImage
+	mounted  bool
 	// formatters are formatter containers that are not removed yet; one
 	// with the device holds it open.
 	formatters []testcontainers.Container
@@ -464,6 +468,10 @@ func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOptio
 // create or trash move stays, and Terminate reports it with an error that
 // matches kernelclient.ErrUnresolved.
 //
+// A Terminate that removed the helper while it reported an unresolved
+// outcome, an ambiguous mapping or a retained image, returns that error
+// again on every later call: the outcome stays reported.
+//
 //purpose:lifetime
 func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if c == nil {
@@ -472,7 +480,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.helperOff {
-		return nil
+		return c.terminal
 	}
 	// A formatter left by a failed removal holds the device open: it goes
 	// before the device.
@@ -512,7 +520,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if err := c.Container.Terminate(ctx, opts...); err != nil {
 		return errors.Join(releaseErr, err)
 	}
-	c.helperOff = true
+	c.helperOff, c.terminal = true, releaseErr
 	return releaseErr
 }
 

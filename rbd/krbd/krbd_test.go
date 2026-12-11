@@ -195,3 +195,18 @@ func TestClaim(t *testing.T) {
 		}
 	}
 }
+
+// TestTerminateKeepsUnresolvedOutcome returns the unresolved outcome of the
+// Terminate that removed the helper again on every later call.
+func TestTerminateKeepsUnresolvedOutcome(t *testing.T) {
+	retainedErr := retained("op", "the image %s stays", "x")
+	c := &Container{helperOff: true, terminal: retainedErr}
+	for range 2 {
+		if err := c.Terminate(t.Context()); !errors.Is(err, kernelclient.ErrUnresolved) {
+			t.Fatalf("a later Terminate returned %v", err)
+		}
+	}
+	if err := (&Container{helperOff: true}).Terminate(t.Context()); err != nil {
+		t.Fatalf("a released fixture's later Terminate returned %v", err)
+	}
+}
