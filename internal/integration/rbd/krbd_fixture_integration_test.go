@@ -20,3 +20,5 @@ func TestKRBDFixture(t *testing.T) { testKRBDFixture(t) }
 func TestHostNetworkKRBDFixture(t *testing.T) { testKRBDFixture(t, ceph.WithHostNetwork()) }
 
 func TestKRBDRefusals(t *testing.T) { testKRBDRefusals(t) }
+
+func TestKRBDDeviceReuse(t *testing.T) { testKRBDDeviceReuse(t) }

@@ -88,6 +88,13 @@ confirmed is not unmapped: `Terminate` removes the helper and reports it, and
 `kernelclient.Recover` decides by the record. Every later `Terminate` returns
 that report again, as it does for an image that the filesystem mode keeps.
 
+The kernel hands a device ID, its `/dev/rbdN` name and block numbers to the
+next mapping once the device is unmapped, even when the same identity maps
+the same image again. When the mapping went behind the fixture's back,
+`Observe` reports it `absent` or `replaced`, and `Terminate` reports it
+released and leaves a mapping that now has its device ID alone: only the
+whole identity, the kernel client ID included, names the fixture's mapping.
+
 `Timeout` is also the kernel client's `osd_request_timeout`: an OSD request
 that has not completed after `Timeout` fails, which the consumer sees as an
 I/O error. Keep it longer than any fault the test injects into the OSDs. It
