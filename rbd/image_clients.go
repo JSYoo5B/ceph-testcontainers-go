@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -42,8 +45,9 @@ type ImageLock struct {
 // come from separate native reads, so a lock handoff between them can show a
 // new owner without its watch or the reverse; poll for a stable answer.
 type ImageClientStatus struct {
-	// ImageID is the image's ID, read before and after the watchers; empty
-	// for a format 1 image, which has none.
+	// ImageID is the image's ID, which rbd info reported for the name; the
+	// watchers and the locks are read from the header object of that ID.
+	// It is empty for a format 1 image, whose header is named after it.
 	ImageID  string
 	Watchers []ImageWatcher
 	Locks    []ImageLock
@@ -69,10 +73,11 @@ func (status *ImageClientStatus) ExclusiveOwner() *ImageLock {
 // locks, including clients outside this fixture. Namespace is empty for the
 // default namespace. Pool, namespace and image names follow the rules of
 // InitPool's pool names. It reads native state only and grants no ownership.
-// The image's ID is read before and after its watchers, and a name that
-// changed images between the two reads is an error. When the lock read
-// fails after the watchers were read, the status returned with the error
-// holds the ID and the watchers, without locks.
+// The name is resolved once, to the image's ID; the watchers and the locks
+// are then read from that ID's header object, so they are the clients of the
+// image that ImageID names. When the lock read fails after the watchers were
+// read, the status returned with the error holds the ID and the watchers,
+// without locks.
 //
 //purpose:observation
 func ImageClients(ctx context.Context, c *ceph.Container, pool, namespace, image string) (*ImageClientStatus, error) {
@@ -108,40 +113,30 @@ func imageClients(ctx context.Context, c *ceph.Container, pool, namespace, image
 		spec = append(spec, "--namespace", namespace)
 	}
 	name := imageSpec(pool, namespace, image)
-	header := func() (string, string, error) {
-		info, err := servicehook.ClientCommand(ctx, c, append([]string{"rbd", "info"}, spec...)...)
-		if err != nil {
-			return "", "", fmt.Errorf("read header of RBD image %s: %w", name, err)
-		}
-		id, header, err := imageHeader(info, image)
-		if err != nil {
-			return "", "", fmt.Errorf("identify header of RBD image %s: %w", name, err)
-		}
-		return id, header, nil
-	}
-	id, before, err := header()
+	info, err := servicehook.ClientCommand(ctx, c, append([]string{"rbd", "info"}, spec...)...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read header of RBD image %s: %w", name, err)
 	}
-	watcherData, err := servicehook.ClientCommand(ctx, c, append([]string{"rbd", "status"}, spec...)...)
+	id, header, err := imageHeader(info, image)
 	if err != nil {
-		return nil, fmt.Errorf("read watchers of RBD image %s: %w", name, err)
+		return nil, fmt.Errorf("identify header of RBD image %s: %w", name, err)
 	}
-	watchers, err := parseImageWatchers(watcherData)
-	if err != nil {
-		return nil, err
-	}
-	if _, after, err := header(); err != nil {
-		return nil, err
-	} else if after != before {
-		return nil, fmt.Errorf("RBD image %s changed from header %s to %s while its watchers were read", name, before, after)
-	}
-	status := &ImageClientStatus{ImageID: id, Watchers: watchers}
-	args := []string{"rados", "--pool", pool, "--format", "json"}
+	// The watchers and the locks are read from the header object of the
+	// image ID that rbd info reported, never through the name again.
+	args := []string{"rados", "--pool", pool}
 	if namespace != "" {
 		args = append(args, "--namespace", namespace)
 	}
-	lockData, err := servicehook.ClientCommand(ctx, c, append(args, "lock", "info", before, "rbd_lock")...)
+	watcherData, err := servicehook.ClientCommand(ctx, c, append(slices.Clone(args), "listwatchers", header)...)
+	if err != nil {
+		return nil, fmt.Errorf("read watchers of RBD image %s: %w", name, err)
+	}
+	watchers, err := parseHeaderWatchers(string(watcherData))
+	if err != nil {
+		return nil, err
+	}
+	status := &ImageClientStatus{ImageID: id, Watchers: watchers}
+	lockData, err := servicehook.ClientCommand(ctx, c, append(args, "--format", "json", "lock", "info", header, "rbd_lock")...)
 	if err != nil {
 		return status, fmt.Errorf("read locks of RBD image %s: %w", name, err)
 	}
@@ -149,6 +144,33 @@ func imageClients(ctx context.Context, c *ceph.Container, pool, namespace, image
 		return status, err
 	}
 	return status, nil
+}
+
+// parseHeaderWatchers reads the rados listwatchers lines of a header,
+// "watcher=172.19.0.6:0/3461995546 client.4193 cookie=187650986454688";
+// rados prints them as text whatever --format says. Every identity field
+// must be present: a missing client or cookie is incomplete data.
+func parseHeaderWatchers(output string) ([]ImageWatcher, error) {
+	watchers := []ImageWatcher{}
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			return nil, errors.New("decode RBD image watchers: unexpected line")
+		}
+		address, okAddress := strings.CutPrefix(fields[0], "watcher=")
+		client, okClient := strings.CutPrefix(fields[1], "client.")
+		cookie, okCookie := strings.CutPrefix(fields[2], "cookie=")
+		id, idErr := strconv.ParseUint(client, 10, 64)
+		value, cookieErr := strconv.ParseUint(cookie, 10, 64)
+		if !okAddress || !okClient || !okCookie || address == "" || idErr != nil || cookieErr != nil || id == 0 {
+			return nil, errors.New("RBD image watcher lacks its client identity")
+		}
+		watchers = append(watchers, ImageWatcher{Address: address, ClientID: id, Cookie: value})
+	}
+	return watchers, nil
 }
 
 // nativeIdentity is the strict decoding policy for the native documents that
@@ -182,29 +204,6 @@ func imageSpec(pool, namespace, image string) string {
 		return pool + "/" + image
 	}
 	return pool + "/" + namespace + "/" + image
-}
-
-// parseImageWatchers requires every watcher identity field to be present:
-// a missing client or cookie is incomplete data, not an observed zero.
-func parseImageWatchers(data []byte) ([]ImageWatcher, error) {
-	var native struct {
-		Watchers []struct {
-			Address *string `json:"address"`
-			Client  *uint64 `json:"client"`
-			Cookie  *uint64 `json:"cookie"`
-		} `json:"watchers"`
-	}
-	if strictjson.Decode(data, &native, nativeIdentity) != nil || native.Watchers == nil {
-		return nil, errors.New("decode RBD image watchers")
-	}
-	watchers := []ImageWatcher{}
-	for _, watcher := range native.Watchers {
-		if watcher.Address == nil || *watcher.Address == "" || watcher.Client == nil || *watcher.Client == 0 || watcher.Cookie == nil {
-			return nil, errors.New("RBD image watcher lacks its client identity")
-		}
-		watchers = append(watchers, ImageWatcher{Address: *watcher.Address, ClientID: *watcher.Client, Cookie: *watcher.Cookie})
-	}
-	return watchers, nil
 }
 
 func parseImageLocks(data []byte) ([]ImageLock, error) {
