@@ -76,6 +76,13 @@ mapped image's watchers and locks of the mapping's kernel client
 (`session.List`). Each observation has its own status and time; they are not
 an atomic snapshot.
 
+- The server's view is read only for a resource tied to the cluster: the
+  record or the fixture names the cluster's FSID, which the collection read,
+  and the mapped image's ID or the mount's filesystem. An image name that
+  now names another image ID is not reported as the mapping's. Otherwise,
+  and for another cluster's resource, that observation is `unavailable`.
+  Clients read before a later read failed are kept beside the failure.
+
 - `State` separates a present resource, a covered, displaced or held mount, a
   device number or mount point that now holds another resource (`replaced`,
   reported beside the recorded one), a confirmed absence, a retired record
@@ -89,10 +96,14 @@ an atomic snapshot.
   and clients are not reported; other watchers, locks and sessions are only
   counted.
 - Only allowlisted native fields are kept: the mapping's sysfs identity, the
-  mount's point, ID, superblock device, type and access mode, the holders'
-  process, container and number of mount points. Mount sources and options,
-  holders' paths, keyrings and environment variables are never collected,
-  and every text is redacted as in `Collect`.
+  mount's point, ID, superblock device, type and its own access mode (from
+  its per-mount options, which can differ from its superblock's), the
+  holders' process, container and number of mount points. Mount sources and
+  options, holders' paths, keyrings and environment variables are never
+  collected. Every text is redacted as in `Collect` and cut at
+  `MaxOutputBytes`; a cut text marks its observation, or a `target` or
+  `report` observation, truncated. A refused target reports only its valid
+  name and the refusal.
 - `Complete` describes the evidence obtained, not the health of a resource,
   the durability of data or the success of a cleanup.
 

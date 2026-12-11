@@ -38,6 +38,7 @@ const (
 	kernelSourceRecord      = "owner-record"
 	kernelSourceRBDClients  = "rbd-clients"
 	kernelSourceMDSSessions = "mds-sessions"
+	kernelSourceReport      = "report"
 )
 
 // helperState is the Docker state of a fixture's helper container.
@@ -62,7 +63,7 @@ type kernelSources interface {
 	observe(ctx context.Context, helper testcontainers.Container, record string, lockWait time.Duration) (kernelowner.Reply, error)
 	imageClients(ctx context.Context, pool, namespace, image string) (*rbd.ImageClientStatus, error)
 	// sessions lists the MDS sessions of the cluster's tracked filesystem
-	// name, or of every tracked filesystem when name is empty.
+	// name, with the sessions read before a failure.
 	sessions(ctx context.Context, name string) ([]session.Session, error)
 }
 
@@ -161,23 +162,12 @@ func (s *nativeKernelSources) imageClients(ctx context.Context, pool, namespace,
 }
 
 func (s *nativeKernelSources) sessions(ctx context.Context, name string) ([]session.Session, error) {
-	var out []session.Session
-	found := false
 	for _, fs := range cephfs.Filesystems(s.cluster) {
-		if name != "" && fs.FilesystemName != name {
-			continue
+		if fs.FilesystemName == name {
+			return session.List(ctx, fs)
 		}
-		found = true
-		listed, err := session.List(ctx, fs)
-		if err != nil {
-			return out, fmt.Errorf("filesystem %s: %w", fs.FilesystemName, err)
-		}
-		out = append(out, listed...)
 	}
-	if !found {
-		return nil, unavailable(fmt.Sprintf("the cluster tracks no filesystem %q", name))
-	}
-	return out, nil
+	return nil, unavailable(fmt.Sprintf("the cluster tracks no filesystem %q", name))
 }
 
 func deadlineOf(ctx context.Context, fallback time.Duration) time.Time {
@@ -328,14 +318,15 @@ func (run *kernelRun) target(ctx context.Context, target KernelClientTarget, sel
 		e.Name = e.RecordID
 	}
 	if reason := run.invalidTarget(target, choices, e.RecordID, selected); reason != "" {
+		// A refused target keeps only a valid name and the refusal: the
+		// record ID and the handle's identity are not reported.
 		observation := run.skipped(kernelSourceTarget, reason)
 		observation.Status = KernelFailed
-		e.Observations = append(e.Observations, observation)
-		if utf8.ValidString(e.Name) && len(e.Name) <= 128 && !strings.ContainsFunc(e.Name, isControl) {
-			return e
+		refused := KernelClientEvidence{Name: e.Name, State: KernelClientUnknown, Observations: []KernelObservation{observation}}
+		if e.Name == e.RecordID || !utf8.ValidString(e.Name) || len(e.Name) > 128 || strings.ContainsFunc(e.Name, isControl) {
+			refused.Name = ""
 		}
-		e.Name = ""
-		return e
+		return refused
 	}
 	selected[e.RecordID] = e.Name
 	live := target.Mapping != nil || target.Mount != nil
@@ -581,7 +572,8 @@ func (run *kernelRun) verdict(e *KernelClientEvidence, live bool) {
 func (run *kernelRun) rbdClients(ctx context.Context, e *KernelClientEvidence) {
 	identity := e.RecordedMapping
 	if identity == nil && e.Request != nil && e.Request.Image != "" {
-		identity = &kernelclient.RBDMapping{ClusterFSID: e.Request.ClusterFSID, Pool: e.Request.Pool, Namespace: e.Request.Namespace, Image: e.Request.Image}
+		identity = &kernelclient.RBDMapping{ClusterFSID: e.Request.ClusterFSID, Pool: e.Request.Pool, Namespace: e.Request.Namespace, Image: e.Request.Image,
+			ImageID: e.Request.ImageID}
 	}
 	switch {
 	case identity == nil || identity.Image == "":
@@ -593,6 +585,9 @@ func (run *kernelRun) rbdClients(ctx context.Context, e *KernelClientEvidence) {
 	case identity.ClusterFSID != run.fsid:
 		e.Observations = append(e.Observations, run.skipped(kernelSourceRBDClients, fmt.Sprintf("the mapping belongs to cluster %s, not this cluster", identity.ClusterFSID)))
 		return
+	case identity.ImageID == "":
+		e.Observations = append(e.Observations, run.skipped(kernelSourceRBDClients, "the mapped image's ID is not known, so its name cannot be tied to it"))
+		return
 	}
 	client, clientKnown := uint64(0), false
 	if id, ok := strings.CutPrefix(identity.ClientID, "client"); ok {
@@ -601,13 +596,18 @@ func (run *kernelRun) rbdClients(ctx context.Context, e *KernelClientEvidence) {
 	}
 	var truncated bool
 	observation := run.observe(ctx, kernelSourceRBDClients, func(ctx context.Context) error {
+		// A status that comes with an error holds what was read before it.
 		status, err := run.sources.imageClients(ctx, identity.Pool, identity.Namespace, identity.Image)
-		if err != nil {
+		switch {
+		case status == nil && err == nil:
+			return errors.New("the image's clients were not returned")
+		case status == nil:
 			return err
-		}
-		if !clientKnown {
+		case status.ImageID != identity.ImageID:
+			return unavailable(fmt.Sprintf("image %s is now image ID %q, not the mapped %q; its clients are not the mapping's", identity.Image, status.ImageID, identity.ImageID))
+		case !clientKnown:
 			e.OtherWatchers, e.OtherLocks = len(status.Watchers), len(status.Locks)
-			return unavailable("the mapping's kernel client ID is not known; its watchers and locks cannot be told from others")
+			return errors.Join(err, unavailable("the mapping's kernel client ID is not known; its watchers and locks cannot be told from others"))
 		}
 		var watchers []rbd.ImageWatcher
 		for _, w := range status.Watchers {
@@ -629,7 +629,7 @@ func (run *kernelRun) rbdClients(ctx context.Context, e *KernelClientEvidence) {
 		e.Watchers, cutWatchers = bounded(watchers, run.config.MaxItems)
 		e.Locks, cutLocks = bounded(locks, run.config.MaxItems)
 		truncated = cutWatchers || cutLocks
-		return nil
+		return err
 	})
 	observation.Truncated = observation.Truncated || truncated
 	e.Observations = append(e.Observations, observation)
@@ -650,7 +650,13 @@ func (run *kernelRun) mdsSessions(ctx context.Context, e *KernelClientEvidence, 
 	case hostname == "" && sessionID == 0:
 		e.Observations = append(e.Observations, run.skipped(kernelSourceMDSSessions, "the mount's host name and session are not known"))
 		return
-	case fsid != "" && run.fsid != "" && fsid != run.fsid:
+	case fsid == "" || name == "":
+		e.Observations = append(e.Observations, run.skipped(kernelSourceMDSSessions, "the mount's cluster and filesystem are not known, so its sessions cannot be told from others"))
+		return
+	case run.fsid == "":
+		e.Observations = append(e.Observations, run.skipped(kernelSourceMDSSessions, "the cluster's FSID is not known, so the mount cannot be tied to it"))
+		return
+	case fsid != run.fsid:
 		e.Observations = append(e.Observations, run.skipped(kernelSourceMDSSessions, fmt.Sprintf("the mount belongs to cluster %s, not this cluster", fsid)))
 		return
 	}
@@ -674,13 +680,7 @@ func (run *kernelRun) mdsSessions(ctx context.Context, e *KernelClientEvidence, 
 
 // allowMount keeps the allowlisted identity of a mount.
 func allowMount(m kernelclient.CephFSMount) *KernelMount {
-	readOnly := false
-	for option := range strings.SplitSeq(m.Options, ",") {
-		if option == "ro" {
-			readOnly = true
-		}
-	}
-	return &KernelMount{MountPoint: m.MountPoint, MountID: m.MountID, SuperblockDevice: m.SuperblockDevice, Type: m.Type, ReadOnly: readOnly,
+	return &KernelMount{MountPoint: m.MountPoint, MountID: m.MountID, SuperblockDevice: m.SuperblockDevice, Type: m.Type, ReadOnly: m.ReadOnly,
 		Hostname: m.Hostname, SessionID: m.SessionID}
 }
 
@@ -692,17 +692,37 @@ func bounded[T any](items []T, limit int) ([]T, bool) {
 }
 
 // finish redacts and bounds every text, decides completeness and joins the
-// observation errors.
+// observation errors. A cut error marks its observation truncated; another
+// cut text adds a truncated observation to its target, or to the report.
 func (run *kernelRun) finish(ctx context.Context, report *KernelClientReport, secrets []string) (*KernelClientReport, error) {
 	redact := evidence.Redactor(slices.Concat(run.config.RedactValues, secrets))
-	redactStrings(reflect.ValueOf(report).Elem(), redact)
+	limit := run.config.MaxOutputBytes
+	cut := func(source string) KernelObservation {
+		at := run.now()
+		return KernelObservation{Source: source, Status: KernelObserved, StartedAt: at, FinishedAt: at, Truncated: true}
+	}
+	observations, targets := report.Observations, report.Targets
+	report.Observations, report.Targets = nil, nil
+	if scrubStrings(reflect.ValueOf(report).Elem(), redact, limit) {
+		observations = append(observations, cut(kernelSourceReport))
+	}
+	report.Observations, report.Targets = observations, targets
+	for i := range report.Targets {
+		target := &report.Targets[i]
+		observations := target.Observations
+		target.Observations = nil
+		if scrubStrings(reflect.ValueOf(target).Elem(), redact, limit) {
+			observations = append(observations, cut(kernelSourceTarget))
+		}
+		target.Observations = observations
+	}
 	var errs []error
 	settle := func(owner string, observations []KernelObservation) bool {
 		complete := true
 		for i := range observations {
 			o := &observations[i]
 			if o.Error != "" {
-				message, clipped := evidence.BoundText(o.Error, run.config.MaxOutputBytes)
+				message, clipped := evidence.BoundText(redact(o.Error), limit)
 				o.Error, o.Truncated = message, o.Truncated || clipped
 			}
 			if o.Status != KernelObserved {
@@ -716,14 +736,6 @@ func (run *kernelRun) finish(ctx context.Context, report *KernelClientReport, se
 	report.Complete = settle("", report.Observations)
 	for i := range report.Targets {
 		target := &report.Targets[i]
-		if target.Verdict != nil {
-			detail, clipped := evidence.BoundText(target.Verdict.Detail, run.config.MaxOutputBytes)
-			target.Verdict.Detail = detail
-			if clipped {
-				at := run.now()
-				target.Observations = append(target.Observations, KernelObservation{Source: kernelSourceInspection, Status: KernelObserved, StartedAt: at, FinishedAt: at, Truncated: true})
-			}
-		}
 		target.Complete = settle(fmt.Sprintf("kernel client %q ", target.Name), target.Observations)
 		report.Complete = report.Complete && target.Complete
 	}
@@ -735,27 +747,31 @@ func (run *kernelRun) finish(ctx context.Context, report *KernelClientReport, se
 	return report, errors.Join(errs...)
 }
 
-// redactStrings replaces every exported string of v, a report, by its
-// redaction.
-func redactStrings(v reflect.Value, redact func(string) string) {
+// scrubStrings replaces every exported string of v, a part of a report, by
+// its redaction cut at limit bytes. It reports whether a text was cut.
+func scrubStrings(v reflect.Value, redact func(string) string, limit int) bool {
+	cut := false
 	switch v.Kind() {
 	case reflect.Pointer:
 		if !v.IsNil() {
-			redactStrings(v.Elem(), redact)
+			cut = scrubStrings(v.Elem(), redact, limit)
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
 			if v.Type().Field(i).IsExported() {
-				redactStrings(v.Field(i), redact)
+				cut = scrubStrings(v.Field(i), redact, limit) || cut
 			}
 		}
 	case reflect.Slice:
 		for i := range v.Len() {
-			redactStrings(v.Index(i), redact)
+			cut = scrubStrings(v.Index(i), redact, limit) || cut
 		}
 	case reflect.String:
 		if v.CanSet() {
-			v.SetString(redact(v.String()))
+			text, clipped := evidence.BoundText(redact(v.String()), limit)
+			v.SetString(text)
+			cut = clipped
 		}
 	}
+	return cut
 }

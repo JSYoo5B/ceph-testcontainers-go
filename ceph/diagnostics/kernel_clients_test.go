@@ -56,6 +56,7 @@ type kernelEngineFake struct {
 	sessionsErr  error
 	secretValues []string
 	fsidValue    string
+	engineInfo   KernelEngine
 	block        bool
 	calls        []string
 }
@@ -75,7 +76,7 @@ func (f *kernelEngineFake) secrets(context.Context) ([]string, error) {
 
 func (f *kernelEngineFake) engine(context.Context) (KernelEngine, error) {
 	f.calls = append(f.calls, "engine")
-	return KernelEngine{KernelVersion: "6.8.0-test", Architecture: "x86_64", ServerVersion: "29.0.0"}, nil
+	return f.engineInfo, nil
 }
 
 func (f *kernelEngineFake) clusterFSID(context.Context) (string, error) {
@@ -151,8 +152,9 @@ func mountRecordJSON() string {
 
 func presentEngine() *kernelEngineFake {
 	device, _ := json.Marshal(recordedDevice)
-	mount, _ := json.Marshal(map[string]string{"mount_id": "812", "dev": "0:91", "root": "/volumes/_nogroup/v", "point": recordedMount.MountPoint,
-		"fstype": "ceph", "source": recordedMount.Source, "options": "rw,name=writer,fsid=" + fsid})
+	// A read-only mount of a writable superblock.
+	mount, _ := json.Marshal(map[string]any{"mount_id": "812", "dev": "0:91", "root": "/volumes/_nogroup/v", "point": recordedMount.MountPoint,
+		"fstype": "ceph", "source": recordedMount.Source, "options": "rw,name=writer,fsid=" + fsid, "read_only": true})
 	return &kernelEngineFake{
 		helpers: map[string]helperState{
 			"helper-map":   {exists: true, running: true, status: "running", label: mapRecord},
@@ -165,12 +167,14 @@ func presentEngine() *kernelEngineFake {
 		},
 		observeErr: map[string]error{},
 		clients: &rbd.ImageClientStatus{
+			ImageID:  "abc1",
 			Watchers: []rbd.ImageWatcher{{Address: "10.0.0.9:0/1", ClientID: 4235, Cookie: 18446462598732840961}, {Address: "10.0.0.7:0/2", ClientID: 5000, Cookie: 7}},
 			Locks:    []rbd.ImageLock{{ID: "auto 18446462598732840961", Locker: "client.4235", Address: "10.0.0.9:0/1", Managed: true}},
 		},
 		sessionList: []session.Session{{Rank: 0, ID: 4301, Address: "10.0.0.9:0/3", State: "open", EntityID: "writer", Hostname: "ctg-kmount-22222222", Root: "/volumes/_nogroup/v"},
 			{Rank: 0, ID: 4400, State: "open", EntityID: "admin", Hostname: "unrelated"}},
-		fsidValue: fsid,
+		fsidValue:  fsid,
+		engineInfo: KernelEngine{KernelVersion: "6.8.0-test", Architecture: "x86_64", ServerVersion: "29.0.0"},
 	}
 }
 
@@ -221,7 +225,7 @@ func TestCollectKernelClientsCorrelatesOwnedResources(t *testing.T) {
 		t.Fatalf("mapping clients = %+v %+v other %d", mapping.Watchers, mapping.Locks, mapping.OtherWatchers)
 	}
 	if mount.State != KernelClientPresent || mount.CurrentMount == nil || mount.CurrentMount.SuperblockDevice != "0:91" || mount.RecordedMount.SessionID != 4301 ||
-		mount.Request.Root != "/volumes/_nogroup/v" || mount.CurrentMount.ReadOnly {
+		mount.Request.Root != "/volumes/_nogroup/v" || !mount.CurrentMount.ReadOnly || mount.RecordedMount.ReadOnly {
 		t.Fatalf("mount = %+v", mount)
 	}
 	if len(mount.Sessions) != 1 || mount.Sessions[0].ID != 4301 || mount.OtherSessions != 1 {
@@ -257,8 +261,12 @@ func TestCollectKernelClientsKeepsGapsOfUnavailableTargets(t *testing.T) {
 			t.Fatalf("record observation = %+v", o)
 		}
 	}
-	// The server side is still read from the identity the fixture confirmed.
-	if len(report.Targets[0].Watchers) != 1 || len(report.Targets[1].Sessions) != 1 {
+	// The mapping's clients are still read from the identity the fixture
+	// confirmed, which names its cluster and image ID. The mount's handle
+	// names neither its cluster nor its filesystem, so its sessions are not
+	// read.
+	if len(report.Targets[0].Watchers) != 1 || len(report.Targets[1].Sessions) != 0 ||
+		observation(t, report.Targets[1], kernelSourceMDSSessions).Status != KernelUnavailable {
 		t.Fatalf("server observations of unavailable helpers: %+v", report.Targets)
 	}
 	if strings.Contains(strings.Join(fake.calls, ","), "observe") {
@@ -349,8 +357,44 @@ func TestCollectKernelClientsKeepsPartialServerObservations(t *testing.T) {
 		t.Fatalf("partial server observation: complete %v err %v", report.Complete, err)
 	}
 	mapping, mount := report.Targets[0], report.Targets[1]
-	if mapping.State != KernelClientPresent || observation(t, mapping, kernelSourceRBDClients).Status != KernelFailed {
-		t.Fatalf("mapping = %+v", mapping)
+	if mapping.State != KernelClientPresent || observation(t, mapping, kernelSourceRBDClients).Status != KernelFailed || len(mapping.Watchers) != 1 {
+		t.Fatalf("the watchers read before the failure are kept: %+v", mapping)
+	}
+	// Without the cluster's FSID, neither side is tied to the cluster.
+	fake = presentEngine()
+	fake.fsidValue = ""
+	report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{})
+	for i, source := range []string{kernelSourceRBDClients, kernelSourceMDSSessions} {
+		if o := observation(t, report.Targets[i], source); o.Status != KernelUnavailable || len(report.Targets[i].Watchers)+len(report.Targets[i].Sessions) != 0 {
+			t.Fatalf("without the FSID: %+v", report.Targets[i])
+		}
+	}
+	if calls := strings.Join(fake.calls, ","); strings.Contains(calls, "clients") || strings.Contains(calls, "sessions") {
+		t.Fatalf("server read without the FSID: %s", calls)
+	}
+	// A record without its filesystem does not read every session.
+	fake = presentEngine()
+	fake.replies[mountRecord] = strings.Replace(fake.replies[mountRecord], `"filesystem":"cephfs",`, "", 1)
+	report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{})
+	if o := observation(t, report.Targets[1], kernelSourceMDSSessions); o.Status != KernelUnavailable || strings.Contains(strings.Join(fake.calls, ","), "sessions") {
+		t.Fatalf("without the filesystem: %+v %v", report.Targets[1], fake.calls)
+	}
+	// An image name that now names another image, or a mapping without its
+	// image ID, does not report that image's clients.
+	fake = presentEngine()
+	fake.clients.ImageID = "fff9"
+	report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{})
+	if o := observation(t, report.Targets[0], kernelSourceRBDClients); o.Status != KernelUnavailable || len(report.Targets[0].Watchers) != 0 ||
+		report.Targets[0].OtherWatchers != 0 || !strings.Contains(o.Error, "fff9") {
+		t.Fatalf("a replaced image name: %+v", report.Targets[0])
+	}
+	fake = presentEngine()
+	targets := liveTargets()
+	targets[0].Mapping.Device.ImageID = ""
+	fake.replies[mapRecord] = `{"status":"ok","state":"absent"}`
+	report, _ = collectWith(t, fake, targets, KernelClientConfig{})
+	if o := observation(t, report.Targets[0], kernelSourceRBDClients); o.Status != KernelUnavailable || strings.Contains(strings.Join(fake.calls, ","), "clients") {
+		t.Fatalf("without the image ID: %+v %v", report.Targets[0], fake.calls)
 	}
 	if mount.State != KernelClientPresent || len(mount.Sessions) != 1 || observation(t, mount, kernelSourceMDSSessions).Status != KernelFailed {
 		t.Fatalf("the sessions read before the failure are kept: %+v", mount)
@@ -415,6 +459,29 @@ func TestCollectKernelClientsTruncates(t *testing.T) {
 	if o := observation(t, report.Targets[0], kernelSourceRBDClients); len(o.Error) > 64 || !o.Truncated {
 		t.Fatalf("error = %q", o.Error)
 	}
+	// Every other text is cut at the limit too, and marked on its target or
+	// on the report.
+	fake = presentEngine()
+	fake.engineInfo.KernelVersion = strings.Repeat("k", 100)
+	fake.replies[mountRecord] = strings.Replace(fake.replies[mountRecord], `"command":"sh"`, `"command":"`+strings.Repeat("c", 100)+`"`, 1)
+	report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{MaxOutputBytes: 64})
+	mount = report.Targets[1]
+	if len(report.Engine.KernelVersion) != 64 || !observation(t, KernelClientEvidence{Name: "report", Observations: report.Observations}, kernelSourceReport).Truncated ||
+		report.Complete || len(mount.Holders[0].Command) != 64 || !observation(t, mount, kernelSourceTarget).Truncated || mount.Complete {
+		t.Fatalf("texts beyond the limit: %+v", report)
+	}
+	if _, ok := find(report.Targets[0].Observations, kernelSourceTarget); ok {
+		t.Fatalf("a target without a cut text is marked: %+v", report.Targets[0].Observations)
+	}
+}
+
+func find(observations []KernelObservation, source string) (KernelObservation, bool) {
+	for _, o := range observations {
+		if o.Source == source {
+			return o, true
+		}
+	}
+	return KernelObservation{}, false
 }
 
 func TestCollectKernelClientsRedactsAndExcludesPrivateData(t *testing.T) {
@@ -463,6 +530,16 @@ func TestCollectKernelClientsRefusesInvalidTargetsOneByOne(t *testing.T) {
 	}
 	if strings.ContainsAny(report.Targets[3].Name, "\n") {
 		t.Fatalf("an invalid name is reported: %q", report.Targets[3].Name)
+	}
+	// A refused target reports no record ID nor the identity of its handle.
+	for i, target := range report.Targets {
+		if i != 4 && (target.RecordID != "" || target.Kind != "" || target.RecordedMapping != nil || target.RecordedMount != nil) {
+			t.Fatalf("refused target %d reports %+v", i, target)
+		}
+	}
+	report, _ = collectWith(t, presentEngine(), []KernelClientTarget{{RecordID: "private-label-" + strings.Repeat("x", 200)}}, KernelClientConfig{})
+	if data, _ := json.Marshal(report); strings.Contains(string(data), "private-label") {
+		t.Fatalf("a refused record ID is reported: %s", data)
 	}
 }
 
