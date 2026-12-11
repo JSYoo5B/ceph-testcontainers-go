@@ -318,11 +318,17 @@ func (f *Finalization) CollectKernelClient(target diagnostics.KernelClientTarget
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// The refusal names the target as the archive would: redacted and cut
+	// at the longest valid name.
+	label := func() string {
+		name, _ := evidence.BoundText(f.redactor()(target.Name), 128)
+		return name
+	}
 	switch {
 	case f.started:
-		f.t.Errorf("ceph finalization: kernel client %q was added after finalization started", target.Name)
+		f.t.Errorf("ceph finalization: kernel client %q was added after finalization started", label())
 	case len(f.kernelClients) >= evidence.MaxKernelClientTargets:
-		f.t.Errorf("ceph finalization: kernel client %q exceeds %d targets", target.Name, evidence.MaxKernelClientTargets)
+		f.t.Errorf("ceph finalization: kernel client %q exceeds %d targets", label(), evidence.MaxKernelClientTargets)
 	default:
 		f.kernelClients = append(f.kernelClients, target)
 	}

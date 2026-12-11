@@ -115,17 +115,22 @@ func TestFinalizationWithoutKernelClientsCollectsNone(t *testing.T) {
 }
 
 func TestFinalizationRefusesLateOrExcessKernelClients(t *testing.T) {
-	fx := newFinalizationFixture(t, Config{})
+	const secret = "synthetic-kernel-label-secret"
+	fx := newFinalizationFixture(t, Config{KernelClients: diagnostics.KernelClientConfig{RedactValues: []string{secret}}})
 	for range 64 {
 		fx.CollectKernelClient(diagnostics.KernelClientTarget{RecordID: kernelRecord})
 	}
 	if len(fx.tb.errors) != 0 {
 		t.Fatalf("errors = %v", fx.tb.errors)
 	}
-	fx.CollectKernelClient(diagnostics.KernelClientTarget{Name: "65th"})
+	fx.CollectKernelClient(diagnostics.KernelClientTarget{Name: "65th-" + secret})
 	fx.run()
-	fx.CollectKernelClient(diagnostics.KernelClientTarget{Name: "late"})
+	fx.CollectKernelClient(diagnostics.KernelClientTarget{Name: "late-" + strings.Repeat("x", 300)})
 	if len(fx.tb.errors) != 2 || !strings.Contains(fx.tb.errors[0], "exceeds 64") || !strings.Contains(fx.tb.errors[1], "after finalization started") {
+		t.Fatalf("errors = %v", fx.tb.errors)
+	}
+	// The refusals name the target redacted and cut, as the archive would.
+	if strings.Contains(fx.tb.errors[0], secret) || !strings.Contains(fx.tb.errors[0], "[REDACTED]") || strings.Contains(fx.tb.errors[1], strings.Repeat("x", 124)) {
 		t.Fatalf("errors = %v", fx.tb.errors)
 	}
 	if _, err := newFinalization(&finalizationTB{}, Config{KernelClients: diagnostics.KernelClientConfig{MaxItems: -1}}); !errors.Is(err, ceph.ErrInvalidRequest) {
