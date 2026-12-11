@@ -186,7 +186,9 @@ func ownedSessionValue(value, previous, applied time.Duration) bool {
 
 // List lists the client sessions of fs from every active rank, including the
 // fixture's own short-lived libcephfs probes. Filter by Hostname or EntityID
-// to find a particular client. It reads native state only.
+// to find a particular client. It reads native state only. When a rank's
+// read fails, the sessions of the ranks read before it are returned with the
+// error.
 //
 //purpose:observation
 func List(ctx context.Context, fs *cephfs.Filesystem) ([]Session, error) {
@@ -207,7 +209,7 @@ func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
 	for _, mds := range ranks.Active {
 		ranked, err := rankSessions(ctx, fs, mds.Rank)
 		if err != nil {
-			return nil, err
+			return sessions, err
 		}
 		sessions = append(sessions, ranked...)
 	}

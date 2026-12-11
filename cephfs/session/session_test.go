@@ -152,6 +152,19 @@ func TestListReadsEveryActiveRank(t *testing.T) {
 	fstest.AssertAdmissionReleased(t, fs.Cluster(), fs.setupMu)
 }
 
+// TestListKeepsTheRanksReadBeforeAFailure returns the sessions of rank 0
+// with the error of rank 1.
+func TestListKeepsTheRanksReadBeforeAFailure(t *testing.T) {
+	fs, ctr := sessionFilesystem(t)
+	ctr.Output["tell mds.app:0 session ls --format json"] = `[{"id":11,"entity":{"addr":{"addr":"172.19.0.7:0","nonce":1}},"state":"open"}]`
+	ctr.Fail, ctr.FailReason, ctr.FailCode = "tell mds.app:1 session ls --format json", "mds.app:1 is not responding", 110
+	sessions, err := list(t.Context(), fs.Core)
+	if err == nil || !strings.Contains(err.Error(), "rank 1") || len(sessions) != 1 || sessions[0].ID != 11 {
+		t.Fatalf("sessions = %+v, %v", sessions, err)
+	}
+	fstest.AssertAdmissionReleased(t, fs.Cluster(), fs.setupMu)
+}
+
 // The session admission keeps its refusal text for every predicate it owns,
 // does not recheck cancellation after the setup gate but returns a canceled
 // context as is, and holds no gate after a refusal.

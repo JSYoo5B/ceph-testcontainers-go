@@ -176,7 +176,8 @@ if err := required.Restore(ctx); err != nil {
   stays closed and its blocklist entry stays.
 - `List` reports a client once per rank and includes the fixture's own
   short-lived libcephfs probes. `Session.Address` has the form that
-  blocklist entries use.
+  blocklist entries use. A rank whose read fails returns its error with the
+  sessions of the ranks read before it.
 - `Watch` reads the active ranks, lists each rank in turn and reads the
   active ranks again. It derives a removal only from a coherent sample: the
   same rank holders (rank and GID) and `max_mds` before and after, every rank
