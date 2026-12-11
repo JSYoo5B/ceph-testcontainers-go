@@ -46,8 +46,8 @@ on:
       release:
         description: Ceph release of the arm64 role images
         type: choice
-        options: ['20.2.4', '21.2.0', '19.2.5']
-        default: '20.2.4'
+        options: ['20.2.5', '21.2.0', '19.2.7']
+        default: '20.2.5'
 
 permissions:
   contents: read
@@ -67,7 +67,7 @@ jobs:
       category: architecture
       goarch: arm64
       check_name: ARM64
-      release: ${{ inputs.release || '20.2.4' }}
+      release: ${{ inputs.release || '20.2.5' }}
   # A dispatch that names another commit runs that commit's code with a
   # cache token that can restore but never save (docs/contributing/ci.md,
   # "Cache access").
@@ -80,6 +80,6 @@ jobs:
       category: architecture
       goarch: arm64
       check_name: ARM64
-      release: ${{ inputs.release || '20.2.4' }}
+      release: ${{ inputs.release || '20.2.5' }}
       ref: ${{ inputs.ref }}
       save_caches: false

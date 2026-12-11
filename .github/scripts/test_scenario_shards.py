@@ -218,9 +218,10 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
     # A pull request of this gating category may opt in to declaration
     # selection with a label; pushes to develop always run every batch.
     OPT_IN = {"short.yml": "ci:selected-batches"}
-    # The releases and check names that the per-release caller jobs had
-    # before SUPPORTED_RELEASES generated them. They must stay covered.
-    HISTORICAL_RELEASES = {"20.2.4": "tentacle", "19.2.5": "squid"}
+    # The release lines, at their current supported patch, and check names
+    # that the per-release caller jobs had before SUPPORTED_RELEASES
+    # generated them. They must stay covered.
+    HISTORICAL_RELEASES = {"20.2.5": "tentacle", "19.2.7": "squid"}
     PERIODIC, RELEASE_MATRIX = "periodic.yml", "release-matrix.yml"
     # The pull request comment command: issue_comment only.
     COMMAND = "ci-command.yml"
@@ -351,7 +352,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_umbrella_runs_every_release_bound_category_in_both_scopes(self):
         self.assertEqual(runner.CODENAMES["21.2.0"], "umbrella")
-        self.assertEqual(runner.RELEASE, "20.2.4")
+        self.assertEqual(runner.RELEASE, "20.2.5")
         categories = set(engine.RUNTIME_CATEGORIES) - {"environment"}
         for scope in ("all", "others"):
             entries = [entry for entry in engine.release_matrix(scope, "Periodic")
@@ -398,24 +399,24 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         environment = [(None, "environment")]
         short = [profile["id"] for profile in engine.select_required_plan(self.plan, "short")["include"]]
         dropped = engine.coverage_difference(required, engine.runtime_cells(
-            self.plan, [caller for caller in callers if caller != ("19.2.5", "short")] + environment))
+            self.plan, [caller for caller in callers if caller != ("19.2.7", "short")] + environment))
         self.assertEqual(sorted(cell[1] for cell in dropped["missing"]), sorted(short))
-        self.assertEqual({cell[0] for cell in dropped["missing"]}, {"19.2.5"})
+        self.assertEqual({cell[0] for cell in dropped["missing"]}, {"19.2.7"})
         self.assertEqual(dropped["extra"], [])
         duplicated = engine.coverage_difference(required, engine.runtime_cells(
-            self.plan, callers + [("20.2.4", "recovery")] + environment))
+            self.plan, callers + [("20.2.5", "recovery")] + environment))
         self.assertEqual(duplicated["missing"], [])
         self.assertEqual(len(duplicated["extra"]), len(engine.select_required_plan(self.plan, "recovery")["include"]))
         moved = engine.coverage_difference(required, engine.runtime_cells(
-            self.plan, [("20.2.4" if caller == ("19.2.5", "topology") else caller[0], caller[1]) for caller in callers]
+            self.plan, [("20.2.5" if caller == ("19.2.7", "topology") else caller[0], caller[1]) for caller in callers]
             + environment))
         self.assertTrue(moved["missing"] and moved["extra"])
         # An unlisted patch or release is refused, never mapped to a row.
-        for release in ("20.2.5", "21.2.1", ""):
+        for release in ("20.2.4", "21.2.1", ""):
             with self.subTest(release=release), self.assertRaises(ValueError):
                 engine.runtime_cells(self.plan, [(release, "short")])
         with self.assertRaises(ValueError):
-            engine.release_matrix("all", "Periodic", current="20.2.5")
+            engine.release_matrix("all", "Periodic", current="20.2.4")
         with self.assertRaises(ValueError):
             engine.release_matrix("some", "Periodic")
         self.assertEqual(set(runner.CODENAMES), set(runner.RELEASES))

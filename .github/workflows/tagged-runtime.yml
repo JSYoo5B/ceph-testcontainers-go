@@ -25,7 +25,7 @@ on:
         type: string
       release:
         description: Ceph release of the published role images
-        default: '20.2.4'
+        default: '20.2.5'
         type: string
       changed_since:
         description: Base commit of a pull request; run only the batches whose own test files changed since it. Empty runs every batch
