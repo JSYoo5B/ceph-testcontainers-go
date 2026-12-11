@@ -694,8 +694,15 @@ def wait_child(pid, r, seconds):
 
 
 def remove_point(engine, point):
-    """Removes the empty mount point directory; never recursive."""
+    """Removes the empty mount point directory; never recursive. A point
+    that a mount of the engine daemon's namespace sits on, such as another
+    program's mount that took it, stays, and so does every point while that
+    mount table cannot be read: this helper is in another mount namespace,
+    where the kernel lets rmdir remove a directory that is a mount point in
+    the engine's namespace and detaches the mounts on it."""
     try:
+        if any(e["point"] == point for e in mountinfo(engine)):
+            return
         os.rmdir("%s/%d/root%s" % (PROC, engine, point))
     except OSError:
         pass
