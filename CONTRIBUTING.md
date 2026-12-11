@@ -20,10 +20,12 @@ sets its type.
 The bug report form asks for the module version, the Ceph release and image,
 the platform, the network mode, a minimal reproduction as Go test code or
 commands, and the expected and actual results. Answer "unknown" or "not
-applicable" when a detail does not apply; do not guess. A CI or documentation
-problem answers "not applicable" for the runtime details it does not involve,
-names the workflow run, attempt and job instead of the platform, and shows the
-wrong passage instead of a reproduction. Redact hostnames, private addresses,
+applicable" when a detail does not apply; do not guess. A CI problem names the
+workflow run, attempt and job instead of the platform, and gives the commands
+that reproduce it when there are any. A documentation problem names the page
+and the branch or commit instead of the module version, answers "not
+applicable" for the runtime details, and shows the wrong passage and why it is
+wrong instead of a reproduction. Redact hostnames, private addresses,
 account paths and credentials from logs before pasting them, and keep only the
 lines that show the problem.
 
