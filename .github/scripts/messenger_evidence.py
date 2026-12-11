@@ -55,10 +55,10 @@ head/attempt or local build record with the report.
 
 Cohort file (--expected-cohort), declared before execution from engine-resolved
 images, never derived from a receipt:
-    {"release": "20.2.4", "platform": "linux/amd64",
+    {"release": "20.2.5", "platform": "linux/amd64",
      "images": ["sha256:<64 hex>", ...]}
 Images are sorted and unique. Mismatched IDs, release, platform or pinned native
-build are refused. Only the manifest-pinned 20.2.4 cohort is supported.
+build are refused. Only the manifest-pinned 20.2.5 cohort is supported.
 
 Usage (Go 1.26+ and Python):
     # Source mapping only; every case stays unexecuted.

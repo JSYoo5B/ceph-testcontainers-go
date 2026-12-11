@@ -18,7 +18,7 @@ PROFILE = {"id": "recovery-rbd-12345678", "profile": "recovery/rbd/internal-inte
 METADATA = {"repository": "owner/repo", "workflow": "owner/repo/.github/workflows/recovery.yml@refs/heads/main",
             "run_id": "100", "run_attempt": "1", "job_id": "200", "repetition_id": "1",
             "requested_head": "a" * 40, "checkout_commit": "b" * 40, "checkout_tree": "c" * 40,
-            "event": "pull_request", "release": "20.2.4"}
+            "event": "pull_request", "release": "20.2.5"}
 PASSING_LOG = """=== RUN   TestRBDRecovery
 === RUN   TestRBDRecovery/primary
 --- PASS: TestRBDRecovery (12.50s)
@@ -101,9 +101,9 @@ class Job:
 
     def roles(self):
         write(self.images / "summary.json", {
-            "release": "20.2.4", "variant": "official", "layout": "roles", "platform": "linux/amd64",
+            "release": "20.2.5", "variant": "official", "layout": "roles", "platform": "linux/amd64",
             "preparation_passed": True, "image_preparation_seconds": 30.0,
-            "images": {role: {"reference": "ghcr.io/x/images:official-20.2.4-" + role,
+            "images": {role: {"reference": "ghcr.io/x/images:official-20.2.5-" + role,
                               "image_id": "sha256:" + str(index) * 64, "repo_digests": [],
                               "platform": "linux/amd64"} for index, role in enumerate(("essential", "client"))}})
 
@@ -425,7 +425,7 @@ class NormalizeTest(unittest.TestCase):
                 self.assertEqual(result["outcome"]["status"], "passed")
                 self.assertEqual(result["comparability"], {"status": "complete", "reasons": []})
                 self.assertEqual({role: image["reference"] for role, image in result["runtime"]["roles"].items()},
-                                 {role: "ghcr.io/x/images:official-20.2.4-" + role for role in ("essential", "client")})
+                                 {role: "ghcr.io/x/images:official-20.2.5-" + role for role in ("essential", "client")})
                 self.assertIsNotNone(history.config_key(result))
         self.assertEqual(rows["absent"]["runtime"]["roles"]["client"]["repo_digests"], [])
         self.assertEqual(len({history.config_key(result) for result in rows.values()}), 1)
@@ -639,7 +639,7 @@ class BugCompatibilityProvenanceTest(unittest.TestCase):
         summary = history.provenance_summary(select_bug(Job(self.root / "job").passing()).row())
         self.assertIn("| Bug compatibility selection | `" + BUG + "` |", summary)
         self.assertIn("| Image `client` | sha256:" + "1" * 64 + " |", summary)
-        self.assertIn("| Release | 20.2.4 |", summary)
+        self.assertIn("| Release | 20.2.5 |", summary)
         ordinary = history.provenance_summary(Job(self.root / "ordinary").passing().row())
         self.assertIn("| Bug compatibility selection | none (ordinary paths) |", ordinary)
         self.assertEqual(history.markdown_cell("a|b\nc"), "a\\|b c")
@@ -743,7 +743,7 @@ class SummaryTest(unittest.TestCase):
             job = Job(root / "cleanup").passing()
             job.phases(cleanup="failure")
             rows.append(job.row(run_attempt="8"))
-        result = history.summarize(rows)["profiles"][PROFILE["id"] + "@20.2.4"]
+        result = history.summarize(rows)["profiles"][PROFILE["id"] + "@20.2.5"]
         self.assertEqual(result["rows"], 8)
         self.assertEqual(result["cancelled"], 1)
         self.assertEqual(result["failure_denominator"], 7)
@@ -797,7 +797,7 @@ class ClassifyTest(unittest.TestCase):
         return job.row(repetition_id=repetition, run_id=run_id, **metadata)
 
     def profile(self, rows):
-        return history.classify(rows)["profiles"][PROFILE["id"] + "@20.2.4"]
+        return history.classify(rows)["profiles"][PROFILE["id"] + "@20.2.5"]
 
     def only_config(self, rows):
         configs = self.profile(rows)["configs"]
@@ -918,7 +918,7 @@ class ClassifyTest(unittest.TestCase):
         summary = history.classify(rows)
         current = self.attempt("failed", "4", run_id="105")
         notes = history.history_notes(summary, current, ["TestRBDRecovery", "TestRBDSnapshot"])
-        self.assertEqual(notes, ["the profile failed 1/3 recent attempts on 20.2.4",
+        self.assertEqual(notes, ["the profile failed 1/3 recent attempts on 20.2.5",
                                  "TestRBDRecovery failed 1/3 earlier same-config attempts that ran it",
                                  "TestRBDSnapshot failed 0/2 earlier same-config attempts that ran it",
                                  "same-config record: 2 passed, 1 failed (suspected_intermittent)"])
@@ -927,7 +927,7 @@ class ClassifyTest(unittest.TestCase):
                          "no earlier same-config attempt")
         self.assertEqual(history.history_notes({"schema": "other"}, current, []), [])
         self.assertEqual(history.history_notes({"schema": history.CLASSIFICATION_SCHEMA, "profiles": {}}, current, []),
-                         ["no earlier attempt of this profile on 20.2.4 is in the scenario history"])
+                         ["no earlier attempt of this profile on 20.2.5 is in the scenario history"])
 
     def test_truncated_earlier_runs_are_not_evidence_that_a_later_test_ran(self):
         rows = [self.attempt("truncated", "1"), self.attempt("truncated", "2")]
@@ -936,12 +936,12 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(config["tests"], {"TestRBDRecovery": {"failed": 2, "ran": 2}})
         current = self.attempt("other-failure", "3", run_id="105")
         self.assertEqual(history.history_notes(summary, current, ["TestRBDSnapshot", "TestRBDRecovery"]), [
-            "the profile failed 2/2 recent attempts on 20.2.4",
+            "the profile failed 2/2 recent attempts on 20.2.5",
             "TestRBDSnapshot has no observed outcome in 2 earlier same-config attempts",
             "TestRBDRecovery failed 2/2 earlier same-config attempts that ran it",
             "same-config record: 0 passed, 2 failed (deterministic_failure)"])
         # A stored record with no observed run is not a 0/0 count either.
-        summary["profiles"][PROFILE["id"] + "@20.2.4"]["configs"][history.config_key(current)]["tests"][
+        summary["profiles"][PROFILE["id"] + "@20.2.5"]["configs"][history.config_key(current)]["tests"][
             "TestRBDSnapshot"] = {"failed": 0, "ran": 0}
         self.assertIn("TestRBDSnapshot has no observed outcome in 2 earlier same-config attempts",
                       history.history_notes(summary, current, ["TestRBDSnapshot"]))
