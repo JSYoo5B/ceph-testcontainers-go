@@ -31,6 +31,13 @@ kernel.
   mounts and confirms it with the native identity (`confirmed`) afterwards.
   A record left in `intent` says that the owner died while the kernel was
   creating the resource.
+- **Filesystems on mappings.** The record of a mapping that the filesystem
+  mode of `rbd/krbd` made also holds the ext4 mount of its device, at
+  `/run/ctg-kernel-clients/mounts/<record ID>`, with its own intent and
+  confirmed phases. While that mount exists it decides the record's
+  verdict, with the CephFS mount rules below (a consumer's bind keeps it
+  `retained`; a covered or moved mount, or an unconfirmed one found away
+  from its point, is `ambiguous`); `Resource.Mount` describes it.
 - **One command at a time.** Every command that maps, unmaps, mounts,
   unmounts or recovers holds an engine-wide lock, and the kernel command it
   starts keeps the lock until it ends. A lock that outlives its owner is a
@@ -74,7 +81,8 @@ inventory, err = kernelclient.Recover(ctx, clientImage)
 
 `clientImage` is any image with `python3`, such as a cluster's client image
 (`Images.Client` of `ceph.FactsOf(cluster)`). `Recover` unmounts every orphaned
-mount first and then unmaps every orphaned mapping, each bounded by six
+mount first and then unmaps every orphaned mapping, after the filesystem
+mount that its record holds, each bounded by six
 times the `Timeout` of the fixture that made it plus 30 seconds; bound the
 whole call with its context. It never lazily detaches a mount, never forces an unmap, never kills
 a consumer and never touches a mapping or mount without a record, so it

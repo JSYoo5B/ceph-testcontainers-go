@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/kernelclient",
-  "count": 27,
+  "count": 28,
   "entries": [
     {
       "current": "ceph/kernelclient.CephFSMount",
@@ -133,6 +133,12 @@
       "current": "ceph/kernelclient.RBDMapping",
       "kind": "type",
       "proposed": "ceph/kernelclient.RBDMapping",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.RBDMount",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.RBDMount",
       "decision": "baseline"
     },
     {

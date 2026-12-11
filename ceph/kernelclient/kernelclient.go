@@ -18,7 +18,8 @@ type Kind string
 
 // The kinds of kernel client resource.
 const (
-	// KindRBDMapping is a kernel RBD mapping made by rbd/krbd.
+	// KindRBDMapping is a kernel RBD mapping made by rbd/krbd, with the
+	// filesystem mount that its record holds in filesystem mode.
 	KindRBDMapping Kind = "krbd"
 	// KindCephFSMount is a CephFS kernel mount made by cephfs/kernelmount.
 	KindCephFSMount Kind = "cephfs"
@@ -151,6 +152,26 @@ type CephFSMount struct {
 	SessionID uint64 `json:"session_id"`
 }
 
+// RBDMount is the filesystem mount of a kernel RBD mapping that rbd/krbd
+// prepares, as the engine daemon's mountinfo reports it.
+type RBDMount struct {
+	// MountPoint is the directory in the engine daemon's mount namespace,
+	// where Docker resolves the source of a bind mount.
+	MountPoint string `json:"point"`
+	// MountID is the mount's ID in that namespace; IDs are reused.
+	MountID string `json:"mount_id"`
+	// Device is the major:minor of the filesystem's block device, which is
+	// the mapping's.
+	Device string `json:"dev"`
+	Type   string `json:"fstype"`
+	// Source is the mapping's device path, such as /dev/rbd0.
+	Source string `json:"source"`
+	// Options are the superblock options.
+	Options string `json:"options"`
+	// UUID is the filesystem UUID that the device's superblock holds.
+	UUID string `json:"uuid"`
+}
+
 // Holder is a mount namespace with another mount of a mount's superblock:
 // a consumer container with a bind of it, or the engine daemon's own mount
 // namespace with a bind of it at another path.
@@ -178,9 +199,11 @@ type Resource struct {
 	// or stale resource) or release.
 	Action  string  `json:"action"`
 	Request Request `json:"spec"`
-	// RBD or CephFS is the confirmed identity.
+	// RBD or CephFS is the confirmed identity. Mount is the filesystem
+	// mount of an RBD mapping, while its record holds one.
 	RBD    *RBDMapping  `json:"-"`
 	CephFS *CephFSMount `json:"-"`
+	Mount  *RBDMount    `json:"-"`
 	// Candidates are the mappings that an ambiguous RBD record may have
 	// made.
 	Candidates []RBDMapping `json:"candidates"`
@@ -254,7 +277,8 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 }
 
 // Recover releases the resources of owners that are gone: it unmounts each
-// orphaned CephFS mount, then unmaps each orphaned kernel RBD mapping, after
+// orphaned CephFS mount, then unmounts the filesystem of each orphaned kernel
+// RBD mapping that has one and unmaps the mapping, after
 // checking that its native identity is still the recorded one, and confirms
 // its absence. Each release is bounded by six times the Timeout of the
 // fixture that made the resource plus 30 seconds: the kernel client gives up
@@ -346,6 +370,7 @@ type resource struct {
 	Resource
 	Outcome Outcome         `json:"outcome"`
 	Native  json.RawMessage `json:"native"`
+	Mount   json.RawMessage `json:"mount"`
 }
 
 func (r resource) public() Resource {
@@ -363,6 +388,12 @@ func (r resource) public() Resource {
 			if json.Unmarshal(r.Native, &m) == nil {
 				out.CephFS = &m
 			}
+		}
+	}
+	if out.Kind == KindRBDMapping && len(r.Mount) > 0 && string(r.Mount) != "{}" && string(r.Mount) != "null" {
+		var m RBDMount
+		if json.Unmarshal(r.Mount, &m) == nil {
+			out.Mount = &m
 		}
 	}
 	return out
