@@ -360,7 +360,7 @@ the batch declares. A missing selected role never falls back to essential.
 
 Without role variables a local run uses the internal test aggregate for every role, or
 the aggregate image in `CEPH_TEST_IMAGE`. The internal default is
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`, a release
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all`, a release
 tag: an engine that already has it keeps its local image, so run
 `docker pull` on it to pick up a republished build. Every image variable
 takes whatever reference you give it (a tag, a local image, a digest
@@ -375,7 +375,7 @@ CEPH_TEST_CLIENT_IMAGE=registry.example.com/ceph:client \
 ```
 
 Tentacle 20.2.x is the default. For Squid, set
-`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.5`, the patch CI runs; other patches
+`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.7`, the patch CI runs; other patches
 are covered only as far as
 [Supported releases](../guides/releases-and-images.md#supported-releases)
 says (RGW multisite starts on 19.2.6 only with `-tags=all,ceph_bug_79803`;
@@ -395,10 +395,10 @@ running a test:
 
 ```sh
 python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
-  --release 20.2.4 --prepare-only --output-dir artifacts/role-preparation
+  --release 20.2.5 --prepare-only --output-dir artifacts/role-preparation
 ```
 
-Use `--release 21.2.0` for Umbrella or `--release 19.2.5` for Squid, and `--roles essential` (or another list) to
+Use `--release 21.2.0` for Umbrella or `--release 19.2.7` for Squid, and `--roles essential` (or another list) to
 prepare only some roles. The script pulls only missing images, never builds,
 and refuses an existing `--output-dir`. An engine that already has a role
 tag keeps that image: `docker pull` the tag first to run what the registry
@@ -424,7 +424,7 @@ make image-matrix IMAGE_VARIANT=debian IMAGE_LAYOUT=roles IMAGE_PLATFORM=linux/a
 
 `IMAGE_VARIANT` is `official`, `debian` or `ubuntu`; `IMAGE_LAYOUT` is `all`
 or `roles`; `IMAGE_PLATFORM` must be the engine's native architecture. Call
-`run_image_matrix.py` directly with `--release 19.2.5` for Squid. Whether an
+`run_image_matrix.py` directly with `--release 19.2.7` for Squid. Whether an
 image satisfies the role contract is checked by ceph-testcontainers-images,
 not by this suite.
 
@@ -487,8 +487,8 @@ with the `integration,goceph` test binary. The harness never builds or pulls
 them and needs host networking:
 
 ```sh
-CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.4-client \
-CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.4-runner \
+CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.5-client \
+CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.5-runner \
 make goceph-linux
 ```
 
@@ -925,7 +925,7 @@ a Ceph checkout at the pinned commit:
 
 ```sh
 python3 .github/scripts/messenger_reference.py generate --source ~/ceph \
-  --commit 7f793731f1b39eb4f465e960113d2363c311b964 --release 20.2.4 \
+  --commit ed27c686770872022f4c1de04f6b0ac5d5384ded --release 20.2.5 \
   --output internal/integration/testdata/messenger_reference.json
 ```
 
