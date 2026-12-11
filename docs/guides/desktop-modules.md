@@ -314,6 +314,18 @@ bridge network:
   recoveries on that VM failed with `ErrBusy` until the VM restarts. Mapped
   with `mount_timeout` and `osd_request_timeout` of 20 seconds, as the
   fixtures map, the same unmap ended after 85 seconds;
+- `TestKRBDDeviceReuse` unmapped a device behind its fixture and mapped the
+  same image again: the replacement had the same device ID, `/dev/rbdN` and
+  block numbers with another kernel client ID, and the subject's `Terminate`
+  reported its mapping released and left the replacement;
+  `TestCephFSKernelMountDisplaced` left a tmpfs that took a released mount's
+  point and a tmpfs that covered a mount, reported the covered mount
+  ambiguous and released it after the cover was gone;
+  `TestKernelClientOwnerLoss`, all its subtests, and
+  `TestKRBDFilesystemOwnerLoss` recovered what their gone owners left while
+  the bystanders kept their identity and I/O;
+- `/run/ctg-kernel-clients` of the engine daemon is on a tmpfs, so the owner
+  records go with the boot and none survives into the next one;
 - after `docker desktop restart`, the VM had a new boot without `/sys/bus/rbd`,
   the `ceph` filesystem type or any of the five modules, `load` was refused with
   `state_conflict`, `verify-restart` and `retire` succeeded, and the modules

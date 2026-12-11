@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const (
@@ -247,9 +249,11 @@ func TestRefusesInvalidRecordID(t *testing.T) {
 	}
 }
 
-// TestRecoverRemovesUnusedPoint retires an unconfirmed CephFS record whose
-// mount never happened and removes the empty point its mount made.
-func TestRecoverRemovesUnusedPoint(t *testing.T) {
+// unusedPoint is a fake engine with an unconfirmed CephFS record whose
+// mount never happened and the empty point its mount made. It returns the
+// point's path in the fake engine root.
+func unusedPoint(t *testing.T) (engine, string) {
+	t.Helper()
 	e := newEngine(t)
 	root := filepath.Join(filepath.Dir(e.root), "engine-root")
 	point := "/run/ctg-kernel-clients/mounts/" + absent
@@ -271,12 +275,116 @@ func TestRecoverRemovesUnusedPoint(t *testing.T) {
 		"point": point, "spec": map[string]any{"fsid": fsid, "user": "kmount", "filesystem": "kmount", "root": "/"}}
 	data, _ := json.Marshal(record)
 	write(t, filepath.Join(e.root, "state/records", absent+".json"), string(data))
+	return e, filepath.Join(root, point)
+}
 
+// TestRecoverKeepsPointOutsideEngineNamespace retires an unconfirmed CephFS
+// record whose mount never happened, and keeps the empty point its mount
+// made: the fake engine's mount namespace cannot be entered, and only an
+// rmdir inside it lets the kernel refuse a point that a mount sits on. The
+// removal itself is qualified natively by TestCephFSKernelMountDisplaced.
+func TestRecoverKeepsPointOutsideEngineNamespace(t *testing.T) {
+	e, point := unusedPoint(t)
 	got := verdicts(t, e.run(t, "recover", "5"))
 	if got[absent]["outcome"] != "released" || got[absent]["action"] != "retired" {
 		t.Fatalf("the unused mount record: %v", got[absent])
 	}
-	if _, err := os.Stat(filepath.Join(root, point)); !os.IsNotExist(err) {
-		t.Errorf("the empty point was kept: %v", err)
+	if _, err := os.Stat(point); err != nil {
+		t.Errorf("the point was removed from outside the engine namespace: %v", err)
+	}
+}
+
+// stallPointRemoval makes the engine's mount namespace a FIFO without a
+// writer, so that the point-removal child blocks in its open, as a removal
+// that stalls in the engine filesystem does.
+func stallPointRemoval(t *testing.T, e engine) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(e.proc, "100/ns"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(e.proc, "100/ns/mnt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStalledPointRemovalIsBounded requires Recover to end within the
+// bound of a point removal that does not end, to kill it, and to report
+// it with the released record.
+func TestStalledPointRemovalIsBounded(t *testing.T) {
+	e, point := unusedPoint(t)
+	stallPointRemoval(t, e)
+	started := time.Now()
+	got := verdicts(t, e.run(t, "recover", "5"))[absent]
+	if took := time.Since(started); took > 30*time.Second {
+		t.Errorf("recover took %s with a stalled point removal", took)
+	}
+	if got["outcome"] != "released" || got["action"] != "retired" || !strings.Contains(jsonText(got["detail"]), "did not end within") {
+		t.Errorf("the record with a stalled point removal: %v", got)
+	}
+	if _, err := os.Stat(point); err != nil {
+		t.Errorf("the point: %v", err)
+	}
+}
+
+// TestPointRemovalDoesNotKeepLock kills a recover while its point-removal
+// child is stalled, as an outer timeout does, and requires the engine lock
+// to be free although the child still runs.
+func TestPointRemovalDoesNotKeepLock(t *testing.T) {
+	e, _ := unusedPoint(t)
+	stallPointRemoval(t, e)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
+	cmd := exec.Command(python, "-I", "-c", script, "recover", "5")
+	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys, "CTG_KERNEL_DEV="+e.dev)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	parent := cmd.Process.Pid
+	child := 0
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if child != 0 {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	}()
+	// The parent forks the removal child only after it took the lock.
+	for deadline := time.Now().Add(20 * time.Second); child == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("recover forked no point-removal child")
+		}
+		out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(line); len(f) == 2 && f[1] == strconv.Itoa(parent) {
+				child, _ = strconv.Atoi(f[0])
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	fd, err := syscall.Open(filepath.Join(e.root, "state/lock"), syscall.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stalled point-removal child keeps the engine lock after its command was killed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if syscall.Kill(child, 0) != nil {
+		t.Fatal("the point-removal child is gone: the lock was not shown free while it runs")
 	}
 }
