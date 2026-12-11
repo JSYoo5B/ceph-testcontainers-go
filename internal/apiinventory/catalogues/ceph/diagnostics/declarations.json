@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/diagnostics",
-  "count": 34,
+  "count": 60,
   "entries": [
     {
       "current": "ceph/diagnostics.Artifact",
@@ -22,6 +22,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, cluster *ceph.Container, config CrashMetadataConfig) (*CrashMetadataReport, error)",
       "proposed": "ceph/diagnostics.CollectCrashMetadata",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.CollectKernelClients",
+      "kind": "function",
+      "signature": "func(ctx context.Context, cluster *ceph.Container, targets []KernelClientTarget, config KernelClientConfig) (*KernelClientReport, error)",
+      "proposed": "ceph/diagnostics.CollectKernelClients",
       "decision": "baseline"
     },
     {
@@ -120,6 +127,156 @@
       "current": "ceph/diagnostics.CrashRecordsFound",
       "kind": "const",
       "proposed": "ceph/diagnostics.CrashRecordsFound",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientAbsent",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientAbsent",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientConfig",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelClientConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientCovered",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientCovered",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientDisplaced",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientDisplaced",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientEvidence",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelClientEvidence",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientHeld",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientHeld",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientPending",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientPending",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientPresent",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientPresent",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientReplaced",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientReplaced",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientReport",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelClientReport",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientState",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelClientState",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientTarget",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelClientTarget",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientUnconfirmed",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientUnconfirmed",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientUnknown",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientUnknown",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelClientUnrecorded",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientUnrecorded",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelEngine",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelEngine",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelFailed",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelFailed",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelHolder",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelHolder",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelMount",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelObservation",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelObservation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelObservationStatus",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelObservationStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelObserved",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelObserved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelRecordVerdict",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelRecordVerdict",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelUnavailable",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelUnavailable",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelUnsettled",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelUnsettled",
       "decision": "baseline"
     },
     {

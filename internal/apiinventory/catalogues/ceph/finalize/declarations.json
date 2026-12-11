@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/finalize",
-  "count": 34,
+  "count": 35,
   "entries": [
     {
       "current": "ceph/finalize.CaptureFileSource",
@@ -76,6 +76,14 @@
       "signature": "func(name string, cleanup func(context.Context) error)",
       "receiver": "*Finalization",
       "proposed": "ceph/finalize.Finalization.Cleanup",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/finalize.Finalization.CollectKernelClient",
+      "kind": "method",
+      "signature": "func(target diagnostics.KernelClientTarget)",
+      "receiver": "*Finalization",
+      "proposed": "ceph/finalize.Finalization.CollectKernelClient",
       "decision": "baseline"
     },
     {
