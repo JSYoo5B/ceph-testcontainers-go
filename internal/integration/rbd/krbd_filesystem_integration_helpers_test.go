@@ -1158,6 +1158,9 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 			t.Fatalf("Terminate after the lost clone reply returned %v", terminated)
 		}
 		t.Logf("KRBD_FS_CLONE_RETAINED %v", terminated)
+		if again := m.Terminate(ctx); !errors.Is(again, kernelclient.ErrUnresolved) || again.Error() != terminated.Error() {
+			t.Fatalf("a later Terminate returned %v, not the retained report", again)
+		}
 		after, stillReadable := rbdInfo(t, ctx, admin, reserved, "")
 		if names := harness.ExecOutput(t, ctx, admin, "rbd", "ls", fsPool); !slices.Contains(strings.Fields(names), reserved) ||
 			stillReadable != readable || (readable && after["id"] != listed["id"]) {
