@@ -1,0 +1,234 @@
+package kernelowner
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// filesystemRecord is a kernel RBD record of a filesystem fixture.
+const filesystemRecord = "00000000-0000-4000-8000-000000000021"
+
+const fsUUID = "3f0d3c4e-27a1-4b8e-9a43-0a6c2a7c1b55"
+
+// fsPoint is the record's mount point in the engine mount namespace.
+const fsPoint = "/run/ctg-kernel-clients/mounts/" + filesystemRecord
+
+// ext4At is a mountinfo line of the ext4 filesystem of /dev/rbd1 (252:16)
+// at point.
+func ext4At(mountID, point string) string {
+	return mountID + " 28 252:16 / " + point + " rw,relatime shared:1 - ext4 /dev/rbd1 rw,relatime\n"
+}
+
+// filesystemFixture writes the mapping of /dev/rbd1, the engine daemon and
+// a confirmed kernel RBD record whose filesystem mount is in phase (none
+// for no mount). It returns the engine's mountinfo path.
+func filesystemFixture(t *testing.T, e engine, phase string) string {
+	t.Helper()
+	engineMounts := e.dockerd(t)
+	m := mapping("1", "volume", "client4204")
+	e.device(t, m)
+	record := map[string]any{"version": 1, "id": filesystemRecord, "kind": "krbd", "boot": boot, "phase": "confirmed", "created": "2026-12-10T00:00:00Z",
+		"timeout": 20, "spec": map[string]any{"fsid": fsid, "user": "kernel-rbd", "pool": "krbd", "image": "volume"}, "native": m}
+	switch phase {
+	case "confirmed":
+		record["fs"] = map[string]any{"phase": "confirmed", "native": map[string]any{"mount_id": "90", "dev": "252:16", "root": "/", "point": fsPoint,
+			"fstype": "ext4", "source": "/dev/rbd1", "options": "rw,relatime", "uuid": fsUUID}}
+	case "intent":
+		record["fs"] = map[string]any{"phase": "intent", "point": fsPoint, "uuid": fsUUID}
+	}
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(data))
+	return engineMounts
+}
+
+func loadRecord(t *testing.T, e engine) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.root, "state/records", filesystemRecord+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// TestFilesystemMountDecidesFirst judges a kernel RBD record by its
+// filesystem mount while one is left: a mount nobody else holds is
+// orphaned, a consumer's bind keeps it retained, a covered or moved mount is
+// ambiguous, and only a mount that is gone lets the mapping decide. A
+// release never unmaps a device whose filesystem it could not unmount.
+func TestFilesystemMountDecidesFirst(t *testing.T) {
+	for name, tc := range map[string]struct {
+		engineTable, consumerTable string
+		inspect                    string
+	}{
+		"mounted":        {ext4At("90", fsPoint), "", "orphaned"},
+		"consumer bind":  {ext4At("90", fsPoint), ext4At("91", "/data"), "retained"},
+		"engine copy":    {ext4At("90", fsPoint) + ext4At("92", "/srv/copy"), "", "retained"},
+		"covered":        {ext4At("90", fsPoint) + mountAt("60", "0:60", fsPoint, fsid), "", "ambiguous"},
+		"moved":          {ext4At("90", "/srv/moved"), "", "ambiguous"},
+		"mount gone":     {"", "", "orphaned"},
+		"held elsewhere": {"", ext4At("91", "/data"), "retained"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			write(t, filesystemFixture(t, e, "confirmed"), tc.engineTable)
+			e.process(t, "200", "consumer", "mnt:[2]")
+			write(t, filepath.Join(e.proc, "200/mountinfo"), tc.consumerTable)
+			got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]
+			if got["outcome"] != tc.inspect {
+				t.Fatalf("inspect: %v", got)
+			}
+			if name == "mount gone" {
+				if mount, _ := got["mount"].(map[string]any); mount["uuid"] != fsUUID {
+					t.Errorf("the verdict does not name the recorded mount: %v", got)
+				}
+				return
+			}
+			recovered := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]
+			if recovered["outcome"] == "released" {
+				t.Fatalf("recover released a mapping whose filesystem stays: %v", recovered)
+			}
+			if _, err := os.Stat(filepath.Join(e.sys, "bus/rbd/devices/1")); err != nil {
+				t.Fatalf("recover removed the mapping: %v", err)
+			}
+			if record := loadRecord(t, e); record["fs"] == nil {
+				t.Fatalf("recover dropped the filesystem mount from the record: %v", record)
+			}
+			unmapped := e.run(t, "unmap", filesystemRecord, "5")
+			if unmapped["outcome"] == "released" || !strings.HasPrefix(unmapped["detail"].(string), "the filesystem mount on the device") {
+				t.Fatalf("unmap: %v", unmapped)
+			}
+			requireKept(t, e, filesystemRecord)
+		})
+	}
+}
+
+// TestUnconfirmedFilesystemMount judges a filesystem mount that its owner
+// never confirmed by the mount point of its own record: the record's own
+// ext4 mount of the device is orphaned, another mount there or a mount of
+// the device elsewhere is ambiguous, and an empty point leaves the decision
+// to the mapping.
+func TestUnconfirmedFilesystemMount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		engineTable, consumerTable, want string
+	}{
+		"own mount":         {ext4At("90", fsPoint), "", "orphaned"},
+		"other mount":       {mountAt("60", "0:60", fsPoint, fsid), "", "ambiguous"},
+		"device elsewhere":  {"", ext4At("91", "/data"), "ambiguous"},
+		"never mounted":     {"", "", "orphaned"},
+		"device moved away": {ext4At("90", "/srv/moved"), "", "ambiguous"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			write(t, filesystemFixture(t, e, "intent"), tc.engineTable)
+			e.process(t, "200", "consumer", "mnt:[2]")
+			write(t, filepath.Join(e.proc, "200/mountinfo"), tc.consumerTable)
+			got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]
+			if got["outcome"] != tc.want {
+				t.Fatalf("inspect: %v", got)
+			}
+			if name == "never mounted" && !strings.Contains(got["detail"].(string), "mapping is present") {
+				t.Fatalf("an empty point did not leave the verdict to the mapping: %v", got)
+			}
+		})
+	}
+}
+
+// device writes the block device of mapping id with content.
+func (e engine) blockDevice(t *testing.T, id string, content []byte) {
+	t.Helper()
+	write(t, filepath.Join(e.dev, "rbd"+id), string(content))
+}
+
+// ext4Image is a device of size bytes with an ext4 superblock of uuid.
+func ext4Image(size int, uuid string) []byte {
+	data := make([]byte, size)
+	binary.LittleEndian.PutUint16(data[1024+0x38:], 0xEF53)
+	raw := strings.ReplaceAll(uuid, "-", "")
+	for i := range 16 {
+		var b byte
+		for _, c := range raw[2*i : 2*i+2] {
+			b <<= 4
+			switch {
+			case c >= '0' && c <= '9':
+				b |= byte(c - '0')
+			default:
+				b |= byte(c-'a') + 10
+			}
+		}
+		data[1024+0x68+i] = b
+	}
+	return data
+}
+
+// TestFormatAndMountRefusals refuses, before any mutation, to format a
+// device with any data in its signature areas or one that is not the
+// record's present mapping, and to mount a device without an ext4
+// superblock or with another filesystem UUID than the expected one, or on
+// an engine without ext4.
+func TestFormatAndMountRefusals(t *testing.T) {
+	const size = 4 << 20
+	e := newEngine(t)
+	engineMounts := filesystemFixture(t, e, "")
+	write(t, engineMounts, "")
+	write(t, filepath.Join(e.proc, "filesystems"), "nodev\tproc\n\text4\n")
+	// The device size the fake sysfs reports.
+	write(t, filepath.Join(e.sys, "bus/rbd/devices/1/size"), "4194304\n")
+	record := loadRecord(t, e)
+	record["native"].(map[string]any)["size"] = size
+	data, _ := json.Marshal(record)
+	write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(data))
+
+	e.blockDevice(t, "1", make([]byte, size))
+	if got := e.run(t, "blank", filesystemRecord, "5"); got["status"] != "ok" {
+		t.Fatalf("blank device: %v", got)
+	}
+	for name, content := range map[string][]byte{
+		"head signature": ext4Image(size, fsUUID),
+		"tail signature": append(make([]byte, size-512), []byte(strings.Repeat("x", 512))...),
+	} {
+		e.blockDevice(t, "1", content)
+		if got := e.run(t, "blank", filesystemRecord, "5"); got["status"] != "refused" || got["kind"] != "invalid" {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		content []byte
+		spec    string
+		message string
+	}{
+		"no superblock": {make([]byte, size), `{}`, "no ext4 superblock"},
+		"other uuid":    {ext4Image(size, fsUUID), `{"uuid": "11111111-2222-4333-8444-555555555555"}`, "not the expected"},
+	} {
+		e.blockDevice(t, "1", tc.content)
+		got := e.run(t, "fsmount", filesystemRecord, tc.spec, "5")
+		if got["status"] != "refused" || !strings.Contains(got["message"].(string), tc.message) {
+			t.Errorf("%s: %v", name, got)
+		}
+		if loadRecord(t, e)["fs"] != nil {
+			t.Errorf("%s: a refused mount left a filesystem intent", name)
+		}
+	}
+
+	write(t, filepath.Join(e.proc, "filesystems"), "nodev\tproc\n")
+	if got := e.run(t, "fsmount", filesystemRecord, `{}`, "5"); got["kind"] != "unregistered" {
+		t.Errorf("no ext4: %v", got)
+	}
+
+	// A device number that now maps another image is not the record's.
+	e.device(t, mapping("1", "other", "client4300"))
+	e.blockDevice(t, "1", make([]byte, size))
+	for _, command := range [][]string{{"blank", filesystemRecord, "5"}, {"fsmount", filesystemRecord, `{}`, "5"}} {
+		if got := e.run(t, command...); got["status"] != "refused" || !strings.Contains(got["message"].(string), "replaced") {
+			t.Errorf("%s of a replaced mapping: %v", command[0], got)
+		}
+	}
+}

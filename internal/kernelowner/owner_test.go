@@ -16,14 +16,14 @@ const (
 	fsid      = "7d22ad94-d114-4c02-9e85-e85f81e40930"
 )
 
-// engine is a fake engine: the owner state root and the /proc and /sys
-// parts that owner.py reads for kernel RBD records.
-type engine struct{ root, proc, sys string }
+// engine is a fake engine: the owner state root and the /proc, /sys and
+// /dev parts that owner.py reads for kernel RBD records.
+type engine struct{ root, proc, sys, dev string }
 
 func newEngine(t *testing.T) engine {
 	t.Helper()
 	base := t.TempDir()
-	e := engine{root: filepath.Join(base, "ctg"), proc: filepath.Join(base, "proc"), sys: filepath.Join(base, "sys")}
+	e := engine{root: filepath.Join(base, "ctg"), proc: filepath.Join(base, "proc"), sys: filepath.Join(base, "sys"), dev: filepath.Join(base, "dev")}
 	write(t, filepath.Join(e.proc, "sys/kernel/random/boot_id"), boot+"\n")
 	if err := os.MkdirAll(filepath.Join(e.sys, "bus/rbd/devices"), 0o755); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func (e engine) run(t *testing.T, args ...string) map[string]any {
 		t.Skip("python3 is not available")
 	}
 	cmd := exec.Command(python, append([]string{"-I", "-c", script}, args...)...)
-	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys)
+	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys, "CTG_KERNEL_DEV="+e.dev)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -240,7 +240,7 @@ func TestRefusesInvalidRecordID(t *testing.T) {
 		t.Skip("python3 is not available")
 	}
 	cmd := exec.Command(python, "-I", "-c", script, "leased", "../../etc")
-	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys)
+	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys, "CTG_KERNEL_DEV="+e.dev)
 	out, _ := cmd.Output()
 	if !strings.Contains(string(out), `"refused"`) {
 		t.Fatalf("leased with a path as its ID: %s", out)
