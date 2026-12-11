@@ -163,3 +163,39 @@ func TestCreateFailure(t *testing.T) {
 		t.Errorf("partial: %v", err)
 	}
 }
+
+// TestClaim claims an image under the reserved name only with the parent
+// that the fixture's own create or clone gives it.
+func TestClaim(t *testing.T) {
+	type parent = struct {
+		Pool      string `json:"pool"`
+		Namespace string `json:"pool_namespace"`
+		Image     string `json:"image"`
+		ID        string `json:"id"`
+		Snapshot  string `json:"snapshot"`
+		Trash     bool   `json:"trash"`
+	}
+	source := &SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base", ImageID: "aa", SnapshotID: 4}
+	for name, tc := range map[string]struct {
+		source *SnapshotSource
+		found  *imageInfo
+		claim  bool
+	}{
+		"created":           {nil, &imageInfo{ID: "c1"}, true},
+		"created as clone":  {nil, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, false},
+		"clone":             {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, true},
+		"partial clone":     {source, &imageInfo{ID: "c1"}, true},
+		"clone of another":  {source, &imageInfo{ID: "c1", Parent: &parent{ID: "bb", Snapshot: "base"}}, false},
+		"clone of snapshot": {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "other"}}, false},
+	} {
+		c := &Container{owned: ownedImage{started: true, uncertain: true, reserved: "ctg-fs-x"}, Prepared: PreparedImage{Pool: "krbd", Parent: tc.source}}
+		err := c.claim("op", tc.found)
+		if tc.claim != (err == nil) || c.owned.uncertain || c.owned.removed == tc.claim || (c.Prepared.ID == "c1") != tc.claim {
+			t.Errorf("%s: %v, owned %+v, prepared %+v", name, err, c.owned, c.Prepared)
+		}
+	}
+	c := &Container{owned: ownedImage{started: true, uncertain: true}}
+	if err := c.claim("op", nil); err != nil || !c.owned.removed {
+		t.Errorf("absent: %v %+v", err, c.owned)
+	}
+}

@@ -140,16 +140,24 @@ testcontainers.CleanupContainer(t, sut)
    an existing image.
 2. It creates the image under a reserved name, `ctg-fs-<RecordID>`, reads its
    image ID into `Prepared` and renames it to `Config.Image`. The reserved
-   name is the fixture's own: when the reply of the create is lost, Terminate
-   finds the image under it, and never adopts an image under the destination
-   name.
+   name carries the record ID and must be free right before the create: an
+   image found under it afterwards, without a parent other than the
+   snapshot to clone, is the fixture's own. When the reply of the create is
+   lost, Terminate finds the image under the reserved name, or the name
+   that an interrupted create left without an image that `rbd info` opens,
+   and removes it; it never adopts an image under the destination name or
+   one that took the reserved name first.
 3. It maps the image and requires the mapping's image ID to be the created
    image's.
-4. For a fresh filesystem, it checks under the engine lock that the device is
-   still the record's mapping and that its first and last MiB are zero, and
-   runs `mkfs.ext4 -U <uuid> -E nodiscard` without `-F` in a container of
-   `FormatImage`. That container gets the owned device and nothing else: no
-   privilege, network, credential or other device. The Ceph role images have
+4. For a fresh filesystem, it starts a container of `FormatImage` whose main
+   process holds the owned device open, checks under the engine lock that the
+   device it holds is the record's mapping and that its first and last MiB
+   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard` without `-F` there.
+   The open device cannot be unmapped, nor its device numbers reused, until
+   the container is removed. That container gets the owned device and
+   nothing else: no privilege, network, credential or other device. A
+   formatter that could not be removed stays a fixture resource, and
+   Terminate removes it before it releases the device. The Ceph role images have
    no `mkfs.ext4`, and the fixture's ordinary startup needs none; select any
    image with e2fsprogs.
 5. It mounts the device with type `ext4` in the engine daemon's mount
@@ -209,8 +217,10 @@ holds the mount, `Terminate` returns an error that matches
 `kernelclient.ErrUnresolved`, names the holders and changes nothing, and can
 be called again after the consumer is gone. The image is moved to the trash
 under its current name and removed by its ID; an image that took the name
-meanwhile is restored and reported, never removed. An image with snapshots
-that the test made stays, and Terminate reports it.
+meanwhile is restored and reported, never removed, and trash entries that
+were there before stay. An image with snapshots that the test made stays in
+the trash, and Terminate reports it; after the snapshots are removed, the
+next Terminate removes the trash entry with the owned ID.
 
 The owner record of the mapping also holds its filesystem mount, so
 `kernelclient.Inspect` and `Recover` see both: Recover unmounts an orphaned

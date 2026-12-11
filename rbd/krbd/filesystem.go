@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,8 +91,8 @@ const (
 
 // ownedImage is the state of the image that Run creates.
 type ownedImage struct {
-	// started is set once a create was issued; uncertain while its outcome
-	// is unknown, with id empty.
+	// started is set once a create was issued, after the reserved name was
+	// found free; uncertain while its outcome is unknown, with id empty.
 	started, uncertain bool
 	reserved           string
 	removed            bool
@@ -220,7 +221,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 		return err
 	}
 	if f.Source == nil {
-		if err := formatterCapability(ctx, f.FormatImage); err != nil {
+		if err := c.formatterCapability(ctx, f.FormatImage); err != nil {
 			return err
 		}
 	}
@@ -238,9 +239,18 @@ func (c *Container) prepareImage(ctx context.Context) error {
 			return err
 		}
 	}
-	c.owned = ownedImage{started: true, uncertain: true, reserved: reservedPrefix + c.RecordID}
-	c.Prepared = PreparedImage{Pool: config.Pool, Namespace: config.Namespace, Name: c.owned.reserved, Parent: parent}
-	reserved := imageSpec(config.Pool, config.Namespace, c.owned.reserved)
+	// The reserved name carries the record ID and must be free before the
+	// create: an image found under it afterwards is the fixture's evidence
+	// that its own create made it.
+	reservedName := reservedPrefix + c.RecordID
+	reserved := imageSpec(config.Pool, config.Namespace, reservedName)
+	if squatter, err := c.info(ctx, op, config.Pool, config.Namespace, reservedName, ""); err != nil {
+		return err
+	} else if squatter != nil {
+		return invalidRequest(op, "the reserved name %s is taken by image %s, which is not the fixture's; nothing was created", reserved, squatter.ID)
+	}
+	c.owned = ownedImage{started: true, uncertain: true, reserved: reservedName}
+	c.Prepared = PreparedImage{Pool: config.Pool, Namespace: config.Namespace, Name: reservedName, Parent: parent}
 	var create []string
 	if parent == nil {
 		create = []string{"create", "--size", strconv.Itoa(f.SizeMiB), reserved}
@@ -251,15 +261,18 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, fmt.Errorf("the outcome of rbd %s is unknown; Terminate removes an image under the reserved name %s", create[0], reserved))
 	}
+	if result.ExitCode == eexist {
+		// A definite collision: the image under the reserved name was made
+		// by someone else after the check, and is never the fixture's.
+		c.owned.uncertain, c.owned.removed = false, true
+		return invalidRequest(op, "rbd %s found the reserved name %s taken by another image; nothing was created, and that image is not the fixture's", create[0], reserved)
+	}
 	created, err := c.info(ctx, op, config.Pool, config.Namespace, c.owned.reserved, "")
 	if err != nil {
 		return err
 	}
-	c.owned.uncertain = false
-	if created != nil {
-		c.Prepared.ID = created.ID
-	} else {
-		c.owned.removed = true
+	if err := c.claim(op, created); err != nil {
+		return err
 	}
 	if result.ExitCode != 0 {
 		return createFailure(op, create[0], result, created != nil)
@@ -282,6 +295,30 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	if parent != nil {
 		return c.verifyClone(ctx)
 	}
+	return nil
+}
+
+// claim records the image found under the reserved name after the
+// fixture's own create as the owned image. Its ownership evidence is the
+// reserved name, which carries the record ID and was free right before the
+// create, and the image's parent: none for a create, and none or the
+// captured source for a clone, whose parent is attached after the image is
+// created. An image without that evidence is not claimed and stays.
+func (c *Container) claim(op string, found *imageInfo) error {
+	o := &c.owned
+	if found == nil {
+		o.uncertain, o.removed = false, true
+		return nil
+	}
+	source := c.Prepared.Parent
+	switch {
+	case source == nil && found.Parent != nil,
+		source != nil && found.Parent != nil && (found.Parent.ID != source.ImageID || found.Parent.Snapshot != source.Snapshot):
+		o.uncertain, o.removed = false, true
+		return invalidRequest(op, "the image %s under the reserved name %s does not have the parent of the fixture's %s, so it is not claimed and stays",
+			found.ID, imageSpec(c.Prepared.Pool, c.Prepared.Namespace, o.reserved), map[bool]string{true: "create", false: "clone"}[source == nil])
+	}
+	c.Prepared.ID, o.uncertain = found.ID, false
 	return nil
 }
 
@@ -399,11 +436,18 @@ func (c *Container) ext4Registered(ctx context.Context) error {
 		Err: errors.New("the engine kernel has no ext4 filesystem type registered; nothing was created and no module was requested")}
 }
 
-// formatterOptions run a formatter container: no network, the owned device
-// at formatDevice when given, and an idle main process for the execs.
+// formatterOptions run a formatter container: no network and an idle main
+// process for the execs. With a device, the device is at formatDevice and
+// the main process holds it open on descriptor 3 for the container's whole
+// life, so the device cannot be unmapped, nor its numbers reused, while the
+// formatter can still write to it.
 func formatterOptions(device string) []testcontainers.ContainerCustomizer {
+	entrypoint := []string{"sleep", "infinity"}
+	if device != "" {
+		entrypoint = []string{"sh", "-c", "exec 3<>" + formatDevice + " && exec sleep infinity"}
+	}
 	return []testcontainers.ContainerCustomizer{
-		testcontainers.WithEntrypoint("sleep", "infinity"),
+		testcontainers.WithEntrypoint(entrypoint...),
 		testcontainers.WithCmd(),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 			h.NetworkMode = "none"
@@ -414,22 +458,42 @@ func formatterOptions(device string) []testcontainers.ContainerCustomizer {
 	}
 }
 
-// formatter runs script in a short-lived formatter container and returns
-// its exit code and output.
-func formatter(ctx context.Context, img, device, script string, limit time.Duration) (code int, out string, err error) {
+// startFormatter starts a formatter container of img and keeps it as a
+// fixture resource until dropFormatters removes it: a formatter that could
+// not be removed is removed again by Terminate before the device is
+// released.
+func (c *Container) startFormatter(ctx context.Context, img, device string) (testcontainers.Container, error) {
 	ctr, err := testcontainers.Run(ctx, img, formatterOptions(device)...)
 	if ctr != nil {
-		defer func() {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer cancel()
-			if terminateErr := ctr.Terminate(cleanup); terminateErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove the formatter: %w", terminateErr))
-			}
-		}()
+		c.formatters = append(c.formatters, ctr)
 	}
 	if err != nil {
-		return 0, "", &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "sh and sleep", Err: err}
+		return nil, &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "sh and sleep", Err: err}
 	}
+	return ctr, nil
+}
+
+// dropFormatters removes the formatter containers, including any process
+// that an interrupted exec left in them, and keeps those it could not
+// remove.
+func (c *Container) dropFormatters(ctx context.Context) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	var kept []testcontainers.Container
+	var errs []error
+	for _, ctr := range c.formatters {
+		if err := ctr.Terminate(cleanup); err != nil {
+			kept = append(kept, ctr)
+			errs = append(errs, fmt.Errorf("remove the formatter %s: %w", ctr.GetContainerID(), err))
+		}
+	}
+	c.formatters = kept
+	return errors.Join(errs...)
+}
+
+// execFormatter runs script in a formatter and returns its exit code and
+// output.
+func execFormatter(ctx context.Context, ctr testcontainers.Container, script string, limit time.Duration) (int, string, error) {
 	execCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	code, reader, err := ctr.Exec(execCtx, []string{"sh", "-c", script}, tcexec.Multiplexed())
@@ -442,10 +506,15 @@ func formatter(ctx context.Context, img, device, script string, limit time.Durat
 
 // formatterCapability checks that FormatImage has mkfs.ext4 before anything
 // is created.
-func formatterCapability(ctx context.Context, img string) error {
-	code, out, err := formatter(ctx, img, "", "command -v mkfs.ext4", time.Minute)
+func (c *Container) formatterCapability(ctx context.Context, img string) (err error) {
+	ctr, err := c.startFormatter(ctx, img, "")
+	defer func() { err = errors.Join(err, c.dropFormatters(ctx)) }()
 	if err != nil {
 		return err
+	}
+	code, out, err := execFormatter(ctx, ctr, "command -v mkfs.ext4", time.Minute)
+	if err != nil {
+		return kernelowner.Classify(ctx, "format the filesystem image", err)
 	}
 	if code != 0 {
 		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "mkfs.ext4",
@@ -472,21 +541,43 @@ func (c *Container) prepareFilesystem(ctx context.Context) error {
 	return c.mount(ctx, spec)
 }
 
-// format checks under the engine lock that the device is still the owned
-// image's mapping and blank, and then formats it in a formatter container
-// with the filesystem UUID id. mkfs.ext4 runs without -F, so it refuses a
-// device that is in use.
-func (c *Container) format(ctx context.Context, id string) error {
+// format starts a formatter container that holds the owned device open,
+// checks under the engine lock that the formatter holds the record's own
+// mapping and that it is blank, and then formats it with the filesystem
+// UUID id. mkfs.ext4 runs without -F, so it refuses a device that is in
+// use. The formatter is removed before format returns, or by Terminate
+// before the device is released.
+func (c *Container) format(ctx context.Context, id string) (err error) {
 	const op = "format the filesystem image"
-	reply, err := kernelowner.Run(ctx, c.Container, op, lockWait, "blank", c.RecordID, seconds(lockWait))
+	ctr, err := c.startFormatter(ctx, c.config.Filesystem.FormatImage, c.Device.Path)
+	defer func() { err = errors.Join(err, c.dropFormatters(ctx)) }()
+	if err != nil {
+		return err
+	}
+	// The main process opens the device right after it starts.
+	held, _, err := execFormatter(ctx, ctr, "for i in $(seq 100); do [ \"$(readlink /proc/1/fd/3)\" = "+formatDevice+" ] && exit 0; sleep 0.1; done; exit 1",
+		time.Minute)
+	if err != nil {
+		return kernelowner.Classify(ctx, op, err)
+	}
+	if held != 0 {
+		return nativeFailure(op, "the formatter could not hold the device open; nothing was formatted")
+	}
+	inspected, err := ctr.Inspect(ctx)
+	if err != nil {
+		return kernelowner.Classify(ctx, op, err)
+	}
+	if inspected.State == nil || !inspected.State.Running || inspected.State.Pid == 0 {
+		return nativeFailure(op, "the formatter could not hold the device open; nothing was formatted")
+	}
+	reply, err := kernelowner.Run(ctx, c.Container, op, lockWait, "blank", c.RecordID, strconv.Itoa(inspected.State.Pid), seconds(lockWait))
 	if err != nil {
 		return kernelowner.Classify(ctx, op, err)
 	}
 	if reply.Status != kernelowner.StatusOK {
 		return kernelowner.Refusal(op, reply)
 	}
-	code, out, err := formatter(ctx, c.config.Filesystem.FormatImage, c.Device.Path, "mkfs.ext4 -q -U "+id+" -E nodiscard "+formatDevice+" </dev/null 2>&1",
-		c.config.Timeout)
+	code, out, err := execFormatter(ctx, ctr, "mkfs.ext4 -q -U "+id+" -E nodiscard "+formatDevice+" </dev/null 2>&1", c.config.Timeout)
 	if err != nil {
 		return errors.Join(kernelowner.Classify(ctx, op, err), errors.New("the outcome of mkfs.ext4 is unknown; Terminate releases the owned image"))
 	}
@@ -644,9 +735,10 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 }
 
 // removeImage removes the image that Run created, by its ID, after its
-// mapping is gone. It moves the image to the trash under its current name
-// and removes the trash entry with the owned ID; an entry with another ID
-// is an image that took the name meanwhile and is restored.
+// mapping is gone. rbd moves an image to the trash only by name: it moves
+// the image under its current name, unless the owned ID is already in the
+// trash from an earlier attempt, and removes the trash entry with the owned
+// ID.
 func (c *Container) removeImage(ctx context.Context) error {
 	const op = "remove the filesystem image"
 	o, p := &c.owned, c.Prepared
@@ -654,19 +746,97 @@ func (c *Container) removeImage(ctx context.Context) error {
 		return nil
 	}
 	if o.uncertain {
-		// The reserved name is the fixture's own: an image under it is the
-		// one whose create reply was lost.
+		// An image under the reserved name, which was free before the
+		// create, is the one whose create reply was lost.
 		created, err := c.info(ctx, op, p.Pool, p.Namespace, o.reserved, "")
 		if err != nil {
 			return err
 		}
 		if created == nil {
-			o.removed = true
-			return nil
+			return c.removePartial(ctx, op)
 		}
-		c.Prepared.ID, o.uncertain = created.ID, false
+		if err := c.claim(op, created); err != nil || o.removed {
+			return err
+		}
 		p = c.Prepared
 	}
+	before, err := c.trash(ctx, op, p.Pool, p.Namespace)
+	if err != nil {
+		return err
+	}
+	// A move whose reply was lost left the image in the trash: it is removed
+	// from there by its ID.
+	if !slices.ContainsFunc(before, func(e trashEntry) bool { return e.ID == p.ID }) {
+		if err := c.trashOwned(ctx, op, before); err != nil || o.removed {
+			return err
+		}
+	}
+	removed, err := c.rbd(ctx, op, append(append([]string{"trash", "rm"}, poolArgs(p.Pool, p.Namespace)...), "--image-id", p.ID)...)
+	if err != nil {
+		return err
+	}
+	if removed.ExitCode != 0 {
+		return nativeFailure(op, "rbd trash rm %s exited %d: %s; the image stays in the trash", p.ID, removed.ExitCode, lastLine(removed.Stderr))
+	}
+	o.removed = true
+	return nil
+}
+
+// removePartial removes what a create whose outcome was lost left under the
+// reserved name without an image that rbd info can open: rbd lists the name
+// once the create has added it, before the image header exists. The
+// reserved name was free before the fixture's create, so a name listed
+// there without an image is the fixture's partial create; rbd rm removes
+// what it has.
+func (c *Container) removePartial(ctx context.Context, op string) error {
+	o, p := &c.owned, c.Prepared
+	listed, err := c.rbd(ctx, op, append([]string{"ls"}, poolArgs(p.Pool, p.Namespace)...)...)
+	if err != nil {
+		return err
+	}
+	if listed.ExitCode != 0 {
+		return nativeFailure(op, "rbd ls exited %d: %s", listed.ExitCode, lastLine(listed.Stderr))
+	}
+	if !slices.Contains(strings.Fields(string(listed.Stdout)), o.reserved) {
+		o.uncertain, o.removed = false, true
+		return nil
+	}
+	spec := imageSpec(p.Pool, p.Namespace, o.reserved)
+	removed, err := c.rbd(ctx, op, "rm", "--no-progress", spec)
+	if err != nil {
+		return err
+	}
+	if removed.ExitCode != 0 && removed.ExitCode != enoent {
+		return nativeFailure(op, "rbd rm of the partial image %s exited %d: %s; it stays", spec, removed.ExitCode, lastLine(removed.Stderr))
+	}
+	o.uncertain, o.removed = false, true
+	return nil
+}
+
+type trashEntry struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// trash lists the trash of a pool namespace.
+func (c *Container) trash(ctx context.Context, op, pool, namespace string) ([]trashEntry, error) {
+	listed, err := c.rbd(ctx, op, append([]string{"trash", "ls", "--format", "json"}, poolArgs(pool, namespace)...)...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []trashEntry
+	if listed.ExitCode != 0 || json.Unmarshal(listed.Stdout, &entries) != nil {
+		return nil, nativeFailure(op, "rbd trash ls exited %d: %s", listed.ExitCode, lastLine(listed.Stderr))
+	}
+	return entries, nil
+}
+
+// trashOwned moves the owned image to the trash under its current name.
+// before is the trash before the move: an entry that the move added with
+// another ID is an image that took the name meanwhile and is restored,
+// while entries that were already in the trash stay as they are.
+func (c *Container) trashOwned(ctx context.Context, op string, before []trashEntry) error {
+	o, p := &c.owned, c.Prepared
 	current, err := c.info(ctx, op, p.Pool, p.Namespace, "", p.ID)
 	if err != nil {
 		return err
@@ -695,24 +865,17 @@ func (c *Container) removeImage(ctx context.Context) error {
 		case <-time.After(2 * time.Second):
 		}
 	}
-	listed, err := c.rbd(ctx, op, append([]string{"trash", "ls", "--format", "json"}, poolArgs(p.Pool, p.Namespace)...)...)
+	after, err := c.trash(ctx, op, p.Pool, p.Namespace)
 	if err != nil {
 		return err
 	}
-	var trash []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	if listed.ExitCode != 0 || json.Unmarshal(listed.Stdout, &trash) != nil {
-		return nativeFailure(op, "rbd trash ls exited %d: %s", listed.ExitCode, lastLine(listed.Stderr))
-	}
 	var restored []string
 	trashed := false
-	for _, entry := range trash {
+	for _, entry := range after {
 		if entry.ID == p.ID {
 			trashed = true
 		}
-		if entry.Name != current.Name || entry.ID == p.ID {
+		if entry.ID == p.ID || entry.Name != current.Name || slices.ContainsFunc(before, func(e trashEntry) bool { return e.ID == entry.ID }) {
 			continue
 		}
 		args := append(append([]string{"trash", "restore"}, poolArgs(p.Pool, p.Namespace)...), "--image-id", entry.ID)
@@ -725,13 +888,5 @@ func (c *Container) removeImage(ctx context.Context) error {
 		return invalidRequest(op, "the image %s left the name %s before it was moved to the trash; images %v that took the name were restored, and the image stays",
 			p.ID, current.Name, restored)
 	}
-	removed, err := c.rbd(ctx, op, append(append([]string{"trash", "rm"}, poolArgs(p.Pool, p.Namespace)...), "--image-id", p.ID)...)
-	if err != nil {
-		return err
-	}
-	if removed.ExitCode != 0 {
-		return nativeFailure(op, "rbd trash rm %s exited %d: %s; the image stays in the trash", p.ID, removed.ExitCode, lastLine(removed.Stderr))
-	}
-	o.removed = true
 	return nil
 }

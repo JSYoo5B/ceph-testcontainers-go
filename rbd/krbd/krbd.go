@@ -100,6 +100,9 @@ type Container struct {
 	helperOff bool
 	owned     ownedImage
 	mounted   bool
+	// formatters are formatter containers that are not removed yet; one
+	// with the device holds it open.
+	formatters []testcontainers.Container
 }
 
 // Run maps the configured image through the kernel RBD client of the engine
@@ -450,12 +453,14 @@ func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOptio
 // helper and returns such an error, and kernelclient.Recover reports the
 // record as ambiguous. Call it while the cluster still runs.
 //
-// In filesystem mode Terminate first unmounts the filesystem, which a
-// consumer's bind of it holds just as an open device does, then unmaps the
-// device and removes the image that Run created, by its image ID: an image
-// that replaced it under the same name is left alone and reported. Without
-// an established image ID, as after a create whose outcome was lost, it
-// removes only an image under the fixture's reserved name.
+// In filesystem mode Terminate first removes a formatter container that an
+// earlier removal left, then unmounts the filesystem, which a consumer's
+// bind of it holds just as an open device does, then unmaps the device and
+// removes the image that Run created, by its image ID: an image that
+// replaced it under the same name is left alone and reported. Without an
+// established image ID, as after a create whose outcome was lost, it
+// removes only an image under the fixture's reserved name that has the
+// fixture's evidence of ownership.
 //
 //purpose:lifetime
 func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
@@ -466,6 +471,11 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	defer c.mu.Unlock()
 	if c.helperOff {
 		return nil
+	}
+	// A formatter left by a failed removal holds the device open: it goes
+	// before the device.
+	if err := c.dropFormatters(ctx); err != nil {
+		return err
 	}
 	var releaseErr error
 	if !c.released && c.Container != nil {
