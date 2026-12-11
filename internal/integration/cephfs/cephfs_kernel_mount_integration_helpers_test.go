@@ -4,6 +4,7 @@ package cephfs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	cephfssession "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -317,4 +319,268 @@ func testCephFSKernelMountKeyType(t *testing.T) {
 	default:
 		t.Fatalf("a mount with the default key type returned %v", err)
 	}
+}
+
+// engineMountScript runs in a privileged helper in the host PID namespace
+// and acts on the mount table of the engine daemon that holds the kernel
+// client mount points, as an operator or another program on the engine host
+// would. state prints the mounts at a point, the marker file of a cover there
+// and the superblock devices of every ceph mount in any mount namespace;
+// cover mounts a tmpfs with a marker over a point; umount unmounts the top
+// mount at a point; uncover unmounts a cover that this script made and
+// removes the point when it is then empty.
+const engineMountScript = `
+import ctypes, json, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+op, point = sys.argv[1], sys.argv[2]
+parent = os.path.dirname(point)
+
+def table(pid):
+    out = []
+    with open("/proc/%s/mountinfo" % pid) as f:
+        for line in f:
+            v = line.split()
+            sep = v.index("-")
+            out.append({"mount_id": v[0], "dev": v[2], "point": v[4], "fstype": v[sep + 1], "source": v[sep + 2]})
+    return out
+
+engines = []
+for p in os.listdir("/proc"):
+    try:
+        if p.isdigit() and open("/proc/%s/comm" % p).read().strip() == "dockerd" and os.path.isdir("/proc/%s/root%s" % (p, parent)):
+            engines.append(p)
+    except OSError:
+        pass
+if len(engines) != 1:
+    sys.exit("want the one engine daemon that has %s, found %s" % (parent, engines))
+engine = engines[0]
+here = [e for e in table(engine) if e["point"] == point]
+if op == "state":
+    devs = set()
+    for p in os.listdir("/proc"):
+        if p.isdigit():
+            try:
+                devs.update(e["dev"] for e in table(p) if e["fstype"] == "ceph")
+            except (OSError, ValueError):
+                pass
+    marker = ""
+    try:
+        with open("/proc/%s/root%s/ctg-cover" % (engine, point)) as f:
+            marker = f.read()
+    except OSError:
+        pass
+    print(json.dumps({"here": here, "ceph": sorted(devs), "marker": marker}))
+    sys.exit(0)
+if op == "uncover" and not (here and here[-1]["fstype"] == "tmpfs" and here[-1]["source"] == "ctg-cover"):
+    sys.exit(0)
+fd = os.open("/proc/%s/ns/mnt" % engine, os.O_RDONLY)
+if libc.setns(fd, 0x00020000) != 0:
+    sys.exit("setns: " + os.strerror(ctypes.get_errno()))
+if op == "cover":
+    if libc.mount(b"ctg-cover", point.encode(), b"tmpfs", 0, b"size=1m,mode=0755") != 0:
+        sys.exit("mount the cover: " + os.strerror(ctypes.get_errno()))
+    with open(point + "/ctg-cover", "w") as f:
+        f.write(sys.argv[3])
+elif op in ("umount", "uncover"):
+    if libc.umount2(point.encode(), 0) != 0:
+        sys.exit("umount: " + os.strerror(ctypes.get_errno()))
+    if op == "uncover":
+        try:
+            os.rmdir(point)
+        except OSError:
+            pass
+else:
+    sys.exit("unknown op " + op)
+`
+
+// engineMountState is what engineMountScript's state reports.
+type engineMountState struct {
+	Here []struct {
+		MountID string `json:"mount_id"`
+		Dev     string `json:"dev"`
+		FSType  string `json:"fstype"`
+		Source  string `json:"source"`
+	} `json:"here"`
+	Ceph   []string `json:"ceph"`
+	Marker string   `json:"marker"`
+}
+
+func (s engineMountState) top() string {
+	if len(s.Here) == 0 {
+		return ""
+	}
+	return s.Here[len(s.Here)-1].FSType
+}
+
+// engineMounts is a privileged helper of the cluster's client image, which
+// has python3, in the host PID namespace.
+type engineMounts struct{ testcontainers.Container }
+
+func startEngineMounts(t *testing.T, ctx context.Context, img string) engineMounts {
+	t.Helper()
+	c, err := testcontainers.Run(ctx, img, testcontainers.WithEntrypoint("sleep", "infinity"),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged, h.PidMode = true, "host" }))
+	testcontainers.CleanupContainer(t, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return engineMounts{c}
+}
+
+func (e engineMounts) run(t *testing.T, ctx context.Context, args ...string) string {
+	t.Helper()
+	code, r, err := e.Exec(ctx, append([]string{"python3", "-I", "-c", engineMountScript}, args...), tcexec.Multiplexed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(r)
+	if code != 0 {
+		t.Fatalf("engine mounts %v: exit %d: %s", args, code, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (e engineMounts) state(t *testing.T, ctx context.Context, point string) engineMountState {
+	t.Helper()
+	var s engineMountState
+	if out := e.run(t, ctx, "state", point); json.Unmarshal([]byte(out), &s) != nil {
+		t.Fatalf("engine mount state: %s", out)
+	}
+	return s
+}
+
+// testCephFSKernelMountDisplaced displaces two mounts under their own points
+// behind their fixtures, as another program on the engine host could. A
+// mount that was unmounted and whose point another mount took is reported
+// released by Terminate, which leaves the replacement alone. A mount that
+// another mount covers is not unmounted: Terminate reports it ambiguous and
+// keeps the cover, the unresolved record refuses a new mount and Recover
+// leaves it too; once the cover is gone, Recover releases the orphan. A
+// bystander mount of the same filesystem keeps its identity, session and I/O
+// throughout.
+func testCephFSKernelMountDisplaced(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, admin, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES})
+	helperImage := harness.StaticFacts(cluster).Images.Client
+	config := kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}
+	bystander := startKernelMount(t, ctx, cluster, config)
+	covered := startKernelMount(t, ctx, cluster, config)
+	replaced := startKernelMount(t, ctx, cluster, config)
+	engine := startEngineMounts(t, ctx, helperImage)
+	bystanderSession := checkKernelMountIdentity(t, ctx, admin, fs, bystander, volume.Path, grant.AuthID)
+	// Runs before the fixtures' Terminate: a cover left by a failure goes
+	// first, and the records it made unresolved are recovered.
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		for _, m := range []*kernelmount.Container{covered, replaced} {
+			engine.run(t, cleanup, "uncover", m.Mount.MountPoint)
+		}
+		if _, err := kernelclient.Recover(cleanup, helperImage); err != nil {
+			t.Errorf("recover after the displacements: %v", err)
+		}
+	})
+
+	// Replaced: the mount is gone and another mount sits at its point.
+	point := replaced.Mount.MountPoint
+	engine.run(t, ctx, "umount", point)
+	engine.run(t, ctx, "cover", point, "replacement")
+	state := engine.state(t, ctx, point)
+	if len(state.Here) != 1 || state.top() != "tmpfs" || slices.Contains(state.Ceph, replaced.Mount.SuperblockDevice) {
+		t.Fatalf("the replaced point: %+v", state)
+	}
+	if _, _, err := replaced.Observe(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "replaced") {
+		t.Fatalf("Observe of a replaced mount returned %v", err)
+	}
+	if err := replaced.Terminate(ctx); err != nil {
+		t.Fatalf("Terminate of a replaced mount: %v", err)
+	}
+	if state := engine.state(t, ctx, point); len(state.Here) != 1 || state.top() != "tmpfs" || state.Marker != "replacement" {
+		t.Fatalf("Terminate of the replaced mount touched the replacement: %+v", state)
+	}
+	engine.run(t, ctx, "uncover", point)
+	t.Logf("CEPHFS_KERNEL_REPLACED point=%s dev=%s", point, replaced.Mount.SuperblockDevice)
+
+	// Covered: another mount sits over the fixture's mount at its point.
+	point = covered.Mount.MountPoint
+	engine.run(t, ctx, "cover", point, "cover")
+	state = engine.state(t, ctx, point)
+	if len(state.Here) != 2 || state.Here[0].Dev != covered.Mount.SuperblockDevice || state.top() != "tmpfs" {
+		t.Fatalf("the covered point: %+v", state)
+	}
+	if _, _, err := covered.Observe(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "covered") {
+		t.Fatalf("Observe of a covered mount returned %v", err)
+	}
+	err := covered.Terminate(ctx)
+	var unresolved *kernelclient.UnresolvedError
+	if !errors.As(err, &unresolved) || len(unresolved.Resources) != 1 || unresolved.Resources[0].Outcome != kernelclient.OutcomeAmbiguous {
+		t.Fatalf("Terminate of a covered mount returned %v, want an ambiguous outcome", err)
+	}
+	t.Logf("CEPHFS_KERNEL_COVERED %v", err)
+	requireCovered := func(stage string) {
+		t.Helper()
+		state := engine.state(t, ctx, point)
+		if len(state.Here) != 2 || state.Here[0].Dev != covered.Mount.SuperblockDevice || state.top() != "tmpfs" || state.Marker != "cover" {
+			t.Fatalf("%s changed the covered point: %+v", stage, state)
+		}
+	}
+	requireCovered("Terminate")
+	m, err := kernelmount.Run(ctx, helperImage, kernelmount.WithConfig(config))
+	if m != nil {
+		if terminateErr := m.Terminate(ctx); terminateErr != nil {
+			t.Fatalf("terminate the refused mount: %v", terminateErr)
+		}
+	}
+	if !errors.Is(err, kernelclient.ErrUnresolved) {
+		t.Fatalf("a new mount beside the covered record returned %v, want ErrUnresolved", err)
+	}
+	inventory, err := kernelclient.Recover(ctx, helperImage)
+	if !errors.Is(err, kernelclient.ErrUnresolved) {
+		t.Fatalf("Recover with a covered mount returned %v, want ErrUnresolved", err)
+	}
+	if r := kernelMountResource(inventory, covered.RecordID); r == nil || r.Outcome != kernelclient.OutcomeAmbiguous || r.Action != "none" {
+		t.Fatalf("Recover judged the covered mount %+v", r)
+	}
+	requireCovered("Recover")
+
+	// Without the cover, the mount of the gone owner is an orphan.
+	engine.run(t, ctx, "uncover", point)
+	inventory, err = kernelclient.Recover(ctx, helperImage)
+	if err != nil {
+		t.Fatalf("Recover after the cover is gone: %v", err)
+	}
+	if r := kernelMountResource(inventory, covered.RecordID); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" {
+		t.Fatalf("Recover did not release the uncovered orphan: %+v", r)
+	}
+	if state := engine.state(t, ctx, point); len(state.Here) != 0 || slices.Contains(state.Ceph, covered.Mount.SuperblockDevice) {
+		t.Fatalf("the recovered mount is left: %+v", state)
+	}
+
+	observed, _, err := bystander.Observe(ctx)
+	if err != nil || observed.MountID != bystander.Mount.MountID || observed.SuperblockDevice != bystander.Mount.SuperblockDevice {
+		t.Fatalf("the bystander changed: %+v, %v", observed, err)
+	}
+	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
+		t.Fatalf("the bystander's session %d closed", bystanderSession.ID)
+	}
+	consumer := startMountConsumer(t, ctx, bystander)
+	if code, out := mountConsumerRun(t, ctx, consumer, mountPayloadScript("kept", "ctg-kmount-bystander")); code != 0 {
+		t.Fatalf("the bystander's I/O: exit %d: %s", code, out)
+	}
+	if err := consumer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func kernelMountResource(inventory *kernelclient.Inventory, id string) *kernelclient.Resource {
+	if inventory == nil {
+		return nil
+	}
+	for i := range inventory.Resources {
+		if inventory.Resources[i].ID == id {
+			return &inventory.Resources[i]
+		}
+	}
+	return nil
 }

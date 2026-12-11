@@ -22,3 +22,5 @@ func TestHostNetworkCephFSKernelMount(t *testing.T) { testCephFSKernelMount(t, c
 func TestCephFSKernelMountRefusals(t *testing.T) { testCephFSKernelMountRefusals(t) }
 
 func TestCephFSKernelMountKeyType(t *testing.T) { testCephFSKernelMountKeyType(t) }
+
+func TestCephFSKernelMountDisplaced(t *testing.T) { testCephFSKernelMountDisplaced(t) }
