@@ -322,8 +322,8 @@ a helper applies or restores it.
 
 ### Ceph releases
 
-- Repository tests select Tentacle 20.2.4 by default and run it on every change.
-- Umbrella 21.2.0 and Squid 19.2.5 are supported. A full Periodic run
+- Repository tests select Tentacle 20.2.5 by default and run it on every change.
+- Umbrella 21.2.0 and Squid 19.2.7 are supported. A full Periodic run
   covers every runtime category on their role images, and the release matrix
   runs them on PRs and pushes to production and support branches.
   Ordinary development checks use Tentacle (see

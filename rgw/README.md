@@ -105,8 +105,8 @@ recovery need the default two OSDs or more.
   `ceph.ImageOptions.WithRGWImage` replaces either. The gateway image must
   contain `radosgw` and `radosgw-admin` (`Gateway.Admin` runs inside the
   gateway). Keep every role on the same Ceph
-  release and architecture. The examples select Tentacle 20.2.4; Squid
-  19.2.5 is supported. See
+  release and architecture. The examples select Tentacle 20.2.5; Squid
+  19.2.7 is supported. See
   [Releases and images](../docs/guides/releases-and-images.md#supported-releases).
 - Identities belong to the cluster and scope that created them, not to one
   gateway: user handles, and the account and placement handles of the feature

@@ -137,7 +137,7 @@ overflow and `Stop`) is in
 
 ## Incremental sync timing
 
-On qualified Ceph 20.2.4 gateways, opt in before the realm starts:
+On qualified Ceph 20.2.4 and 20.2.5 gateways, opt in before the realm starts:
 
 ```golang
 multisite.WithConfig(multisite.Config{
@@ -230,7 +230,7 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   reliable effect, and S3 `PutBucketReplication` rejects account-owned requests
   with `NotImplemented`. IAM non-root principals and cross-account or
   cross-tenant principal translation are refused by the helpers.
-- Releases: Tentacle 20.2.4 is the default. On Squid use 19.2.5; 19.2.6
+- Releases: Tentacle 20.2.5 is the default. On Squid use 19.2.7; 19.2.6
   starts a secondary zone only in a test binary built with the
   `ceph_bug_79803` tag (see
   [Known release issues](../../docs/guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).

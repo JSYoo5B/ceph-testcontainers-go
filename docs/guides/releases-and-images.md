@@ -65,12 +65,12 @@ cluster, err := ceph.Run(ctx, image)
 
 | Release | Status | Tested image |
 | --- | --- | --- |
-| Tentacle 20.2.x | Repository test default; every feature on 20.2.4. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.4-all` aggregate and the `official-20.2.4-<role>` role tags |
+| Tentacle 20.2.x | Repository test default; every feature on 20.2.5. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.5-all` aggregate and the `official-20.2.5-<role>` role tags |
 | Umbrella 21.2.x | Periodic CI on 21.2.0, with the [known issues](known-release-issues.md) of that release; repository tests default to Tentacle | Published official role images, the `official-21.2.0-<role>` tags; official amd64 requires x86-64-v3 |
-| Squid 19.2.x | Supported on 19.2.5, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.5-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.5` |
+| Squid 19.2.x | Supported on 19.2.7, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.7-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.7` |
 
 Support is established on the patch each row names: the repository's
-continuous integration runs its test suites on 20.2.4, 21.2.0 and 19.2.5 (see
+continuous integration runs its test suites on 20.2.5, 21.2.0 and 19.2.7 (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
@@ -87,13 +87,14 @@ only what has been run on it is known:
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
-- Other patches, such as Tentacle 20.2.5 and Squid 19.2.7, appear as fixed or
+- Other patches, such as Tentacle 20.2.4 and Squid 19.2.5, appear as fixed or
   affected releases in the known issues and the experiment cases, and
   a Periodic sample can draw release-matrix tests on them, from the pruned
   aggregate or the upstream image (see
-  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.7 it also
+  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.5 it also
   runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
-  sample is not support.
+  sample is not support. The rolling upgrade test keeps its own pair,
+  [19.2.5 to 20.2.4](#rolling-upgrade-from-squid-to-tentacle).
 
 Native defects of particular releases, and limits shared across releases
 such as a daemon stranded without a MON session after its ticket expired, are
@@ -109,7 +110,7 @@ cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.7")
 
 Right after the first MON starts, `Run` executes `ceph --version` in the
 first MON's essential image. The snapshot returned by `ceph.FactsOf(cluster)`
-includes that release in `CephVersion` (for example, `"20.2.4"`). The fixture
+includes that release in `CephVersion` (for example, `"20.2.5"`). The fixture
 uses it to choose commands that differ between releases.
 
 Where a tool reveals a feature, the fixture checks the tool instead of the
@@ -152,7 +153,7 @@ lists every known difference and what you can observe.
 
 | Area | Tentacle 20.2.x | Squid 19.2.x | Effect on your test |
 | --- | --- | --- | --- |
-| Cephx key types and MonMap ciphers | 20.2.4 supports `aes` and `aes256k`; earlier patches support only `aes`. | Only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
+| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | Only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
 | CephFS filesystem creation | `fs new` sets `max_mds` and `standby_count_wanted` inline. | Squid does not accept the inline settings, so the fixture runs `fs set` right after `fs new`. | None. Both forms complete before any MDS starts. |
 | RBD mirroring of named namespaces only | The default namespace is put in `init-only` mode. | Squid has no `init-only` mode, so the default namespace is put in `image` mode. | On Squid nothing in the default namespace replicates unless you enable an image explicitly. |
 | RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid has no remote namespaces and its `rbd` no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
@@ -213,8 +214,9 @@ if err != nil { t.Fatal(err) }
 Use matching Ceph releases. The published role images are the
 `<variant>-<release>-<role>` tags of
 `ghcr.io/jsyoo5b/ceph-testcontainers-images`, for example
-`official-20.2.4-essential`; this repository keeps no digest list of them.
-The module default is the official-derived aggregate, `official-20.2.4-all`.
+`official-20.2.5-essential`; this repository keeps no digest list of them.
+The deprecated `ceph.DefaultImage` names the official-derived aggregate
+`official-20.2.4-all`.
 
 Cluster administration remains on MON/the stable multi-MON CLI. Ordinary
 RBD/CephFS and native userspace oracles use the owned lazy client toolkit;
@@ -444,7 +446,7 @@ if err != nil {
 	t.Fatal(err)
 }
 // osd.Image() is "registry.example/ceph:other"; the cluster's default essential image is unchanged.
-release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.4"
+release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.5"
 ```
 
 Read this scope before relying on it:
@@ -531,8 +533,8 @@ have mixed releases, and each establishes only what it observed:
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
 `radosgw-admin` cannot fetch the MON configuration of the 20.2.4 cluster. So
-the refusal of the timing profile for a gateway other than 20.2.4 was not
-reached natively. It is checked only by the Docker-free
+the refusal of the timing profile for a gateway outside its qualified
+releases was not reached natively. It is checked only by the Docker-free
 `TestPollTimingProfileOutcomeFollowsTheGatewayBinary`, which judges the
 outcome from the release the gateway's `radosgw` reports.
 

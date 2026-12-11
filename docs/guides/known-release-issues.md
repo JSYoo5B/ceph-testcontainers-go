@@ -756,8 +756,8 @@ off for the requests of the SUT. Its compatibility path signs the requests
 of its own `radosgw-admin` commands differently instead.
 
 - Affected: Squid 19.2.6.
-- Not affected: Squid 19.2.5, the Squid release CI runs, whose RGW accepts the
-  unsigned header; Squid 19.2.7, whose `radosgw-admin` signs it; Tentacle
+- Not affected: Squid 19.2.5, whose RGW accepts the unsigned header; Squid
+  19.2.7, the Squid release CI runs, whose `radosgw-admin` signs it; Tentacle
   20.2.4, which starts a secondary zone although its RGW has the same check.
 - Guidance: for an image of the affected release, build the test binary with
   the [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) tag, for
