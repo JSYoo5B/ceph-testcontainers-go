@@ -220,14 +220,15 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 			t.Fatalf("terminate %s: %v", m.Device.Image, err)
 		}
 	}
-	kernelDiagArchive(t, cluster, volume, mounted, retired, []testcontainers.Container{consumer, reader})
+	kernelDiagArchive(t, cluster, admin, volume, mounted, retired, []testcontainers.Container{consumer, reader})
 }
 
 // kernelDiagArchive finalizes the cluster as a failed test would: the archive
 // keeps the mapping and the mount before the cleanups remove the consumers,
-// then the mount and the mapping, and the cluster is terminated. The test
-// itself must not fail: a collection gap is only logged.
-func kernelDiagArchive(t *testing.T, cluster *ceph.Container, volume *krbd.Container, mounted *kernelmount.Container, retired *krbd.Container,
+// then the mount and the mapping, then the admin client that shares the
+// cluster's network, and the cluster is terminated. The test itself must not
+// fail: a collection gap is only logged.
+func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontainers.Container, volume *krbd.Container, mounted *kernelmount.Container, retired *krbd.Container,
 	consumers []testcontainers.Container) {
 	failed := &kernelDiagFailedTB{T: t}
 	root := t.TempDir()
@@ -236,6 +237,7 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, volume *krbd.Conta
 	if err != nil {
 		t.Fatal(err)
 	}
+	finalization.Cleanup("terminate the admin client", func(ctx context.Context) error { return admin.Terminate(ctx) })
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", Mapping: volume})
 	finalization.Cleanup("terminate the mapping", func(ctx context.Context) error { return volume.Terminate(ctx) })
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "tree", Mount: mounted})
@@ -295,7 +297,7 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, volume *krbd.Conta
 		t.Fatal(err)
 	}
 	if !m.Final || len(m.Collectors) != 3 || m.Collectors[2].Name != "kernel-clients" || !m.Collectors[2].Reported || m.Collectors[2].Error == "" ||
-		len(m.Cleanups) != 3 || m.Termination == nil || m.Termination.Error != "" {
+		len(m.Cleanups) != 4 || m.Termination == nil || m.Termination.Error != "" {
 		t.Fatalf("manifest = %s", manifest)
 	}
 	for _, c := range m.Cleanups {
