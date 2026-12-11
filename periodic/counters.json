@@ -109,16 +109,22 @@
    "timed_attempts": 3
   },
   "recovery-rbd_receivers-3686041d@host": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 0,
-   "native_seconds": 2048.508,
-   "timed_attempts": 3
+   "native_seconds": 3501.104,
+   "timed_attempts": 6
   },
   "recovery-scrub_inconsistency-1fd6f278@bridge": {
    "attempts": 2,
    "baseline": 0,
    "native_seconds": 106.972,
    "timed_attempts": 2
+  },
+  "short-address_families-489b0b99@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 437.217,
+   "timed_attempts": 3
   },
   "short-cephfs_mds_path_fault-e7873975@default": {
    "attempts": 2,
@@ -139,10 +145,10 @@
    "timed_attempts": 5
   },
   "short-daemon_operations-51a1bb92@host": {
-   "attempts": 6,
+   "attempts": 9,
    "baseline": 0,
-   "native_seconds": 2770.563,
-   "timed_attempts": 6
+   "native_seconds": 3917.795,
+   "timed_attempts": 9
   },
   "short-default-0b24074f@host": {
    "attempts": 2,
@@ -246,11 +252,17 @@
    "native_seconds": 566.6,
    "timed_attempts": 3
   },
+  "topology-osd_fullness_barrier-53bb1c50@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 466.222,
+   "timed_attempts": 3
+  },
   "topology-osd_fullness_live_client-047f04db@default": {
-   "attempts": 2,
+   "attempts": 5,
    "baseline": 0,
-   "native_seconds": 299.139,
-   "timed_attempts": 2
+   "native_seconds": 787.017,
+   "timed_attempts": 5
   },
   "topology-osd_min_size_boundary-ba4867cb@default": {
    "attempts": 2,
