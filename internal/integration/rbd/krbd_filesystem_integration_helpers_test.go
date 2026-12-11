@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,19 @@ func fsRun(t *testing.T, ctx context.Context, ctr testcontainers.Container, scri
 	}
 	out, _ := io.ReadAll(r)
 	return code, strings.TrimSpace(string(out))
+}
+
+// tryRun is fsRun for a goroutine: it reports an exec failure instead of
+// failing the test.
+func tryRun(ctx context.Context, ctr testcontainers.Container, script string) (int, string, error) {
+	execCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	code, r, err := ctr.Exec(execCtx, []string{"sh", "-c", script}, tcexec.Multiplexed())
+	if err != nil {
+		return 0, "", err
+	}
+	out, _ := io.ReadAll(r)
+	return code, strings.TrimSpace(string(out)), nil
 }
 
 func fsMust(t *testing.T, ctx context.Context, ctr testcontainers.Container, script string) string {
@@ -361,6 +375,51 @@ for i in $(seq 120); do ceph osd pool ls detail | grep "'`+fsPool+`'" | grep -q 
 		fsMust(t, ctx, admin, `ceph osd pool set-quota `+fsPool+` max_objects 0 >/dev/null 2>&1 &&
 for i in $(seq 120); do ceph osd pool ls detail | grep "'`+fsPool+`'" | grep -q full || exit 0; sleep 1; done; exit 1`)
 	}
+}
+
+// formatterRunning returns the ID of a running container of the formatter
+// image img whose mkfs.ext4 has started, or "".
+func formatterRunning(t *testing.T, ctx context.Context, img string) string {
+	t.Helper()
+	docker, err := mobycl.New(mobycl.FromEnv)
+	if err != nil {
+		t.Error(err)
+		return ""
+	}
+	defer func() { _ = docker.Close() }()
+	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{Filters: mobycl.Filters{}.Add("ancestor", img)})
+	if err != nil {
+		return ""
+	}
+	for _, ctr := range list.Items {
+		top, err := docker.ContainerTop(ctx, ctr.ID, mobycl.ContainerTopOptions{})
+		if err != nil {
+			continue
+		}
+		for _, process := range top.Processes {
+			if strings.Contains(strings.Join(process, " "), "sleep 600") {
+				return ctr.ID
+			}
+		}
+	}
+	return ""
+}
+
+// trashIDs maps the IDs of the pool's trash entries to their names.
+func trashIDs(t *testing.T, ctx context.Context, admin testcontainers.Container) map[string]string {
+	t.Helper()
+	var entries []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(harness.ExecOutput(t, ctx, admin, "rbd", "trash", "ls", "--format", "json", fsPool)), &entries); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, e := range entries {
+		ids[e.ID] = e.Name
+	}
+	return ids
 }
 
 // buildFormatter builds a formatter image FROM fsToolImage whose
@@ -623,6 +682,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 	bystanderID, bystanderDigest := rbdID(t, ctx, admin, "bystander"), exportDigest(t, ctx, admin, "bystander")
 	failsEarly := buildFormatter(t, ctx, "echo refused >&2; exit 1")
 	failsLate := buildFormatter(t, ctx, `/usr/sbin/mkfs.ext4 "$@" || exit; echo formatted, then failed >&2; exit 70`)
+	stalls := buildFormatter(t, ctx, "exec sleep 600")
 
 	terminate := func(t *testing.T, m *krbd.Container) {
 		t.Helper()
@@ -675,45 +735,85 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 		})
 	}
 
-	t.Run("cancellation after mapping", func(t *testing.T) {
+	// The formatter holds the device and its mkfs.ext4 has started, so the
+	// cancellation lands after the image was created and mapped and before
+	// anything was formatted or mounted.
+	t.Run("cancellation while formatting", func(t *testing.T) {
 		short, stop := context.WithCancel(ctx)
 		defer stop()
-		probe := startContainer(t, ctx, fsConsumerImage)
+		running := make(chan string, 1)
 		go func() {
+			defer stop()
 			for short.Err() == nil {
-				if code, _ := fsRun(t, ctx, probe, `grep -lx mapped /sys/bus/rbd/devices/*/name`); code == 0 {
-					stop()
+				if id := formatterRunning(t, short, stalls); id != "" {
+					running <- id
 					return
 				}
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(200 * time.Millisecond)
 			}
 		}()
-		m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "mapped", freshFilesystem())))
-		if err == nil {
-			t.Logf("KRBD_FS_FAILURE cancellation landed after the mount")
-		} else {
-			t.Logf("KRBD_FS_FAILURE cancellation: %v", err)
+		f := freshFilesystem()
+		f.FormatImage = stalls
+		m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "mapped", f)))
+		if m != nil {
+			t.Cleanup(func() { _ = m.Terminate(context.Background()) })
 		}
-		if m == nil || m.Prepared.ID == "" {
-			t.Fatalf("the cancelled Run returned %+v, %v", m, err)
+		var formatter string
+		select {
+		case formatter = <-running:
+		default:
+		}
+		if formatter == "" || !errors.Is(err, context.Canceled) || m == nil || m.Prepared.ID == "" || m.Device.ClientID == "" {
+			t.Fatalf("Run cancelled while formatting returned %v (formatter %q)", err, formatter)
+		}
+		t.Logf("KRBD_FS_FAILURE cancellation while formatting: %v", err)
+		state := readEngineKernel(t, ctx)
+		if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.devices[m.Device.Device] != m.Device.ClientID || len(state.ext4[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
+			t.Fatalf("the partial state is not the created, mapped and unmounted image: %+v", state)
+		}
+		if id := formatterRunning(t, ctx, stalls); id != "" {
+			t.Fatalf("the interrupted formatter %s is left running", id)
 		}
 		terminate(t, m)
 	})
 
-	t.Run("cancelled release after mounting", func(t *testing.T) {
+	// Terminate unmounts and unmaps, moves the image to the trash and then
+	// cannot remove it, because the test gave it a snapshot. The next
+	// Terminate removes it from the trash by its ID, and an older trash
+	// entry with the same name stays in the trash.
+	t.Run("release failure after mounting", func(t *testing.T) {
+		fsMust(t, ctx, admin, "rbd create "+fsPool+"/mounted --size 8 && rbd trash mv "+fsPool+"/mounted")
+		older := trashIDs(t, ctx, admin)
 		m, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "mounted", freshFilesystem()))
 		if err != nil {
 			t.Fatal(err)
 		}
-		cancelled, stop := context.WithCancel(ctx)
-		stop()
-		if err := m.Terminate(cancelled); err == nil {
-			t.Fatal("Terminate with a cancelled context succeeded")
+		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "create", fsPool+"/mounted@pin")
+		err = m.Terminate(ctx)
+		if !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "trash rm") {
+			t.Fatalf("Terminate of an image with a snapshot returned %v", err)
 		}
-		if _, _, err := m.ObserveMount(ctx); err != nil {
-			t.Fatalf("a cancelled Terminate changed the mount: %v", err)
+		t.Logf("KRBD_FS_FAILURE release after mounting: %v", err)
+		state := readEngineKernel(t, ctx)
+		trashed := trashIDs(t, ctx, admin)
+		if state.devices[m.Device.Device] == m.Device.ClientID || len(state.ext4[m.Mount.Device]) != 0 || trashed[m.Prepared.ID] != "mounted" {
+			t.Fatalf("the partial state is not the released mount and mapping with the image in the trash: %+v, trash %v", state, trashed)
 		}
-		terminate(t, m)
+		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "purge", "--pool", fsPool, "--image-id", m.Prepared.ID)
+		if err := m.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		trashed = trashIDs(t, ctx, admin)
+		for id := range older {
+			if trashed[id] != "mounted" {
+				t.Fatalf("the older trash entry %s was not kept: %v", id, trashed)
+			}
+			harness.ExecOutput(t, ctx, admin, "rbd", "trash", "rm", "--pool", fsPool, id)
+		}
+		if names := harness.ExecOutput(t, ctx, admin, "rbd", "ls", fsPool); strings.Contains(names, "mounted") {
+			t.Fatalf("an image was restored: %s", names)
+		}
+		requireReleased(t, ctx, cluster, admin, m)
 	})
 
 	if id, digest := rbdID(t, ctx, admin, "bystander"), exportDigest(t, ctx, admin, "bystander"); id != bystanderID || digest != bystanderDigest {
@@ -1008,16 +1108,56 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		t.Fatalf("the journaled source keeps children %q", children)
 	}
 
+	// Every OSD op is delayed, so the clone's steps take seconds. As soon as
+	// the clone's image is listed under the reserved name, the cluster is
+	// paused: the clone cannot finish, and Run's deadline kills it before
+	// Run reads the image. Terminate finds what the clone made under the
+	// reserved name and removes it.
 	t.Run("lost clone reply", func(t *testing.T) {
-		lift := fillPool(t, ctx, admin)
-		short, stop := context.WithTimeout(ctx, 45*time.Second)
+		fsMust(t, ctx, admin, "ceph config set osd osd_debug_inject_dispatch_delay_duration 1 && ceph config set osd osd_debug_inject_dispatch_delay_probability 1")
+		unpause := func() {
+			fsMust(t, ctx, admin, "ceph osd unpause >/dev/null 2>&1; ceph config rm osd osd_debug_inject_dispatch_delay_probability && ceph config rm osd osd_debug_inject_dispatch_delay_duration")
+		}
+		defer unpause()
+		short, stop := context.WithTimeout(ctx, 3*time.Minute)
+		created := make(chan string, 1)
+		go func() {
+			for short.Err() == nil {
+				code, out, err := tryRun(ctx, admin, "rbd ls "+fsPool+" | grep '^ctg-fs-'")
+				if err == nil && code == 0 {
+					if code, _, err := tryRun(ctx, admin, "ceph osd pause"); err != nil || code != 0 {
+						t.Errorf("pause the cluster: exit %d, %v", code, err)
+					}
+					created <- out
+					return
+				}
+			}
+		}()
 		m, err := run(t, short, "child", cloneFilesystem("seed", "base"))
 		stop()
-		lift()
-		if m == nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("Run with a full pool returned %v", err)
+		var reserved string
+		select {
+		case reserved = <-created:
+		case <-time.After(time.Minute):
 		}
+		unpause()
+		if m != nil {
+			t.Cleanup(func() { _ = m.Terminate(context.Background()) })
+		}
+		if m == nil || reserved != "ctg-fs-"+m.RecordID || m.Prepared.ID != "" || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Run with a paused cluster returned %v; listed %q, prepared %+v", err, reserved, m)
+		}
+		if names := harness.ExecOutput(t, ctx, admin, "rbd", "ls", fsPool); !slices.Contains(strings.Fields(names), reserved) {
+			t.Fatalf("the clone %s that Run created is not listed after the failure: %s", reserved, names)
+		}
+		listed, readable := rbdInfo(t, ctx, admin, reserved, "")
+		t.Logf("KRBD_FS_CLONE_LOST created=%s readable=%t id=%v parent=%v err=%v", reserved, readable, listed["id"], listed["parent"], err)
 		check(t, "lost clone reply", "child", m, context.DeadlineExceeded, context.DeadlineExceeded)
+		if readable {
+			if _, ok := rbdInfo(t, ctx, admin, "", listed["id"].(string)); ok {
+				t.Fatalf("the lost clone %v stays", listed["id"])
+			}
+		}
 		if children := harness.ExecOutput(t, ctx, admin, "rbd", "children", "--all", fsPool+"/seed@base"); children != "" {
 			t.Fatalf("the lost clone is left as a child %q", children)
 		}
