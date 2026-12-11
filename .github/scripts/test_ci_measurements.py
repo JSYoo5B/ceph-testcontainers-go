@@ -122,6 +122,8 @@ class PhaseTests(unittest.TestCase):
             "Prepare runner storage": "storage", "Docker baseline and engine identity": "docker",
             "Check out the Block I/O kernel preparation from the workflow commit": "setup",
             "Prepare the Block I/O kernel": "setup",
+            "Check out the kernel client preparation from the workflow commit": "setup",
+            "Prepare the kernel clients": "setup",
             "Resolve native published Ceph roles": "images", "Prepare Ryuk and the test images": "test_images",
             "Record runner storage with the images": "storage", "Verify post-image runner headroom": "storage",
             "Native assertions and completion proof": "native", "Retry the failed tests once": "native",

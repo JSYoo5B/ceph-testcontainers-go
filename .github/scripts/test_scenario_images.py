@@ -337,9 +337,14 @@ class ScenarioImageTests(unittest.TestCase):
         job_steps = steps(block)
         checkouts = [step for step in job_steps if "uses: actions/checkout@v7" in step]
         self.assertEqual([scalar(step, "ref") for step in checkouts],
-                         ["${{ needs.plan.outputs.checkout }}", "${{ github.workflow_sha }}"])
+                         ["${{ needs.plan.outputs.checkout }}", "${{ github.workflow_sha }}",
+                          "${{ github.workflow_sha }}"])
         self.assertNotIn("        if: ", checkouts[0])
         self.assertEqual(scalar(checkouts[1], "if"), "matrix.category == 'optional' && matrix.batch == 'block_io'")
+        self.assertEqual(scalar(checkouts[2], "if"),
+                         "matrix.category == 'optional' && contains(fromJSON('[\"cephfs_kernel_mount\","
+                         "\"kernel_client_diagnostics\",\"kernel_client_recovery\",\"krbd_filesystem\","
+                         "\"krbd_fixture\"]'), matrix.batch)")
         prep = next(step for step in job_steps if "uses: " + PREP in step)
         baseline = next(step for step in job_steps if "uses: " + CLEANUP in step and "phase: snapshot" in step)
         native = next(step for step in job_steps if "uses: actions/upload-artifact" in step)

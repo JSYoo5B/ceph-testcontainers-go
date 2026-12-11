@@ -1,0 +1,25 @@
+name: Prepare the kernel clients
+description: Load rbd and ceph on a disposable GitHub-hosted runner and require their registration
+inputs:
+  prepare_kernel:
+    description: Allow loading rbd and ceph on this disposable runner
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Confirm the runner is disposable
+      shell: bash
+      run: test "$RUNNER_ENVIRONMENT" = github-hosted
+    - name: Prepare the kernel
+      if: inputs.prepare_kernel == 'true'
+      shell: bash
+      run: |
+        uname -r
+        sudo -n modprobe rbd
+        sudo -n modprobe ceph
+    # The registration that the fixtures read before they map or mount.
+    - name: Require the RBD bus and the ceph filesystem type
+      shell: bash
+      run: |
+        test -d /sys/bus/rbd
+        awk '$NF == "ceph" { found = 1 } END { exit !found }' /proc/filesystems
