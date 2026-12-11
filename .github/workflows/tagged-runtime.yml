@@ -349,6 +349,24 @@ jobs:
         uses: ./block-io-workflow-source/.github/actions/block-io-kernel
         with:
           prepare_kernel: 'true'
+      # The kernel client batches skip without the RBD bus or the ceph
+      # filesystem type, and CI counts a skip as a failure. The library and
+      # the tests never load a module; only this disposable runner does.
+      # desktop_kernel_clients is not prepared: it checks the preflight
+      # against whatever the engine registers.
+      - name: Check out the kernel client preparation from the workflow commit
+        if: matrix.category == 'optional' && contains(fromJSON('["cephfs_kernel_mount","kernel_client_diagnostics","kernel_client_recovery","krbd_filesystem","krbd_fixture"]'), matrix.batch)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: kernel-client-workflow-source
+          sparse-checkout: .github/actions/kernel-client-modules
+          persist-credentials: false
+      - name: Prepare the kernel clients
+        if: matrix.category == 'optional' && contains(fromJSON('["cephfs_kernel_mount","kernel_client_diagnostics","kernel_client_recovery","krbd_filesystem","krbd_fixture"]'), matrix.batch)
+        uses: ./kernel-client-workflow-source/.github/actions/kernel-client-modules
+        with:
+          prepare_kernel: 'true'
       - name: Resolve native published Ceph roles
         id: role_images
         if: matrix.requires_ceph

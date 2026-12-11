@@ -135,6 +135,14 @@ class PublicBlockIOQualificationTests(unittest.TestCase):
 
 
 BLOCK_IO_KERNEL = '.github/actions/block-io-kernel/action.yml'
+KERNEL_CLIENT_MODULES = '.github/actions/kernel-client-modules/action.yml'
+# The optional batches whose tests skip without the RBD bus or the ceph
+# filesystem type. desktop_kernel_clients checks the preflight against the
+# engine as it is, so it is not among them.
+KERNEL_CLIENT_BATCHES = ('cephfs_kernel_mount', 'kernel_client_diagnostics', 'kernel_client_recovery',
+                         'krbd_filesystem', 'krbd_fixture')
+KERNEL_CLIENT_CONDITION = ("matrix.category == 'optional' && contains(fromJSON('["
+                           + ",".join('"' + batch + '"' for batch in KERNEL_CLIENT_BATCHES) + "]'), matrix.batch)")
 
 
 def blocks(text, pattern):
@@ -1071,6 +1079,57 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertLess(native, cleanup)
         self.assertIn("always()", scalar(runtime[cleanup], "if"))
 
+    def test_kernel_client_selection_prepares_the_clients_before_native_execution(self):
+        vocabulary = engine.vocabulary(self.plan, self.optional)
+        for verb in ("run", "require"):
+            with self.subTest(verb=verb):
+                request = {**ci_command.parse(verb + " " + " ".join("optional/" + batch for batch in KERNEL_CLIENT_BATCHES)
+                                              + " optional/desktop_kernel_clients on all"),
+                           "sha": "a" * 40, "pull": 1, "comment_id": 1}
+                selection = ci_command.select(request, vocabulary)
+                self.assertTrue(selection["accepted"])
+                plan = engine.select_profiles_plan(self.plan, self.optional, selection["profiles"])
+                self.assertEqual({(job["category"], job["batch"])
+                                  for job in engine.network_matrix(plan["include"], "default")},
+                                 {("optional", batch) for batch in (*KERNEL_CLIENT_BATCHES, "desktop_kernel_clients")})
+        runtime = steps(self.jobs["tagged-runtime.yml"]["runtime"])
+        checkout = next(step for step in runtime if "sparse-checkout: .github/actions/kernel-client-modules" in step)
+        prepare = next(step for step in runtime
+                       if "uses: ./kernel-client-workflow-source/.github/actions/kernel-client-modules" in step)
+        self.assertEqual(scalar(checkout, "ref"), "${{ github.workflow_sha }}")
+        for step in (checkout, prepare):
+            self.assertEqual(scalar(step, "if"), KERNEL_CLIENT_CONDITION)
+            self.assertNotIn("continue-on-error", step)
+        self.assertEqual(scalar(prepare, "prepare_kernel"), "'true'")
+        self.assertEqual(set(re.findall(r"(?m)^          (\w+): ", prepare.split("        with:\n", 1)[1])),
+                         {"prepare_kernel"})
+        self.assertEqual(scalar(prepare, "name"), "Prepare the kernel clients")
+        self.assertKernelClientPreparation((ROOT / KERNEL_CLIENT_MODULES).read_text())
+        native = next(i for i, step in enumerate(runtime) if "        id: native\n" in step)
+        baseline = next(i for i, step in enumerate(runtime) if "        id: docker_baseline\n" in step)
+        self.assertLess(baseline, runtime.index(checkout))
+        self.assertLess(runtime.index(checkout), runtime.index(prepare))
+        self.assertLess(runtime.index(prepare), native)
+        # The condition names optional batches of the source, and only them.
+        [listed] = re.findall(r"fromJSON\('(\[[^']*\])'\)", scalar(prepare, "if"))
+        self.assertEqual(json.loads(listed), list(KERNEL_CLIENT_BATCHES))
+        self.assertLessEqual(set(KERNEL_CLIENT_BATCHES), {profile["batch"] for profile in self.optional["include"]})
+
+    def assertKernelClientPreparation(self, action):
+        self.assertIn('name: Prepare the kernel clients', action)
+        self.assertIn('test "$RUNNER_ENVIRONMENT" = github-hosted', action)
+        self.assertIn("if: inputs.prepare_kernel == 'true'", action)
+        self.assertIn('sudo -n modprobe rbd', action)
+        self.assertIn('sudo -n modprobe ceph', action)
+        self.assertEqual(set(re.findall(r'(?m)^  (\w+):$', action.split('\ninputs:\n', 1)[1].split('\nruns:\n', 1)[0])),
+                         {'prepare_kernel'})
+        # The registration check runs whether or not this step loaded the
+        # modules, so a runner without them fails before the batch skips.
+        require = action.split('- name: Require the RBD bus and the ceph filesystem type\n', 1)[1]
+        self.assertNotIn('if:', require)
+        self.assertIn('test -d /sys/bus/rbd', require)
+        self.assertIn('$NF == "ceph"', require)
+
     def test_entry_categories_partition_source_profiles_without_ci_name_inventories(self):
         categories = [category for _, category in self.ENTRY_POINTS.values()]
         self.assertEqual(set(categories), set(engine.RUNTIME_CATEGORIES))
@@ -1129,9 +1188,10 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(command[command.index("--repetitions") + 1], "$SCENARIO_REPETITIONS")
         self.assertEqual(scalar(plan, "SCENARIO_REPETITIONS"), "${{ inputs.repetitions }}")
         self.assertIn('elif [ "$SCENARIO_CATEGORY" = representative ]; then', plan)
-        # Plan and runtime check out the source to test. Block I/O also
-        # checks out its kernel preparation from the workflow's commit.
-        self.assertEqual(reusable.count("uses: actions/checkout@v7"), 3)
+        # Plan and runtime check out the source to test. Block I/O and the
+        # kernel client batches also check out their kernel preparation from
+        # the workflow's commit.
+        self.assertEqual(reusable.count("uses: actions/checkout@v7"), 4)
         self.assertEqual(reusable.count("          ref: ${{ inputs.ref }}\n"), 1)
         self.assertEqual(reusable.count("          ref: ${{ needs.plan.outputs.checkout }}\n"), 1)
         runtime_steps = steps(runtime)
