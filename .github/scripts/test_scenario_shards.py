@@ -228,6 +228,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
     GATE = "requested-ci-gate.yml"
     # Explicit public block I/O qualification on every supported release.
     BLOCK_IO = "block-io.yml"
+    # Explicit qualification of the kernel client batches.
+    KERNEL_CLIENTS = "kernel-clients.yml"
     # The native ARM64 qualification of the source-owned arm64 cohort.
     ARM64 = "arm64.yml"
     PERIODIC_SCHEDULE = periodic_selection.SCHEDULE_CRON
@@ -441,7 +443,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_pr_checks_are_separate_workflows_with_independent_entry_points(self):
         expected = {"code.yml", "tagged-runtime.yml", "native-regressions.yml", "experiments.yml", self.PERIODIC,
-                    self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.BLOCK_IO, self.ARM64,
+                    self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.BLOCK_IO, self.KERNEL_CLIENTS, self.ARM64,
                     "structural-review.yml", "required-short.yml",
                     "structural-collect.yml", *self.ENTRY_POINTS}
         self.assertEqual(set(self.workflows), expected)
@@ -1114,6 +1116,28 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         [listed] = re.findall(r"fromJSON\('(\[[^']*\])'\)", scalar(prepare, "if"))
         self.assertEqual(json.loads(listed), list(KERNEL_CLIENT_BATCHES))
         self.assertLessEqual(set(KERNEL_CLIENT_BATCHES), {profile["batch"] for profile in self.optional["include"]})
+
+    def test_kernel_client_qualification_is_explicit_and_runs_every_prepared_batch(self):
+        workflow = self.workflows[self.KERNEL_CLIENTS]
+        self.assertIn("\non:\n  workflow_dispatch:\n", workflow)
+        self.assertNotRegex(workflow, r"(?m)^  (?:push|pull_request|schedule|workflow_call):")
+        self.assertNotIn("inputs:", workflow)
+        jobs = self.jobs[self.KERNEL_CLIENTS]
+        self.assertEqual(set(jobs), {"batches"})
+        caller = jobs["batches"]
+        self.assertEqual(scalar(caller, "uses"), "./.github/workflows/tagged-runtime.yml")
+        self.assertEqual(scalar(caller, "fail-fast"), "false")
+        self.assertEqual(scalar(caller, "category"), "optional")
+        self.assertEqual(scalar(caller, "optional_batch"), "${{ matrix.batch }}")
+        self.assertEqual(scalar(caller, "batch"), "[" + ", ".join(KERNEL_CLIENT_BATCHES) + "]")
+        self.assertNotRegex(caller, r"(?m)^      (?:release|ref|profiles):")
+        self.assertKernelClientPreparation((ROOT / KERNEL_CLIENT_MODULES).read_text())
+        # The prepared batches and desktop_kernel_clients are optional
+        # batches that no required plan selects.
+        for batch in (*KERNEL_CLIENT_BATCHES, "desktop_kernel_clients"):
+            with self.subTest(batch=batch):
+                self.assertTrue(engine.select_optional_plan(self.optional, batch)["include"])
+                self.assertFalse(any(profile["batch"] == batch for profile in self.plan["include"]))
 
     def assertKernelClientPreparation(self, action):
         self.assertIn('name: Prepare the kernel clients', action)
