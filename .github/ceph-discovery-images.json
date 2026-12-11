@@ -205,8 +205,8 @@
       "cpu_baseline": {},
       "sources": {
         "pruned": {
-          "eligibility": "artifact_unavailable",
-          "publication": "The official-20.2.5-all role aggregate is not published."
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
         },
         "upstream": {
           "eligibility": "available",

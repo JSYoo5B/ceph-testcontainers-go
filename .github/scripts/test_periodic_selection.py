@@ -82,17 +82,17 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn('CEPH_TEST_MGR_MODULES_IMAGE', env)
         # A plan with an entry that declares the optional role gets it.
         mgr = next(p for p in tags.discover(self.catalog)['include'] if p['batch'] == 'mgr_image')
-        plan = self.plan('targeted', release='20.2.4', profiles=mgr['id'], tests='TestManagerMetrics')
+        plan = self.plan('targeted', release='20.2.5', profiles=mgr['id'], tests='TestManagerMetrics')
         self.assertEqual(list(plan['images']['references']), mgr['image_roles'].split(','))
         env, prepared = environment(plan)
         self.assertEqual(env['SCENARIO_IMAGE_ROLES'], mgr['image_roles'])
-        self.assertEqual(env['CEPH_TEST_MGR_MODULES_IMAGE'], executor.images.role_tag('official', '20.2.4', 'mgr-modules'))
+        self.assertEqual(env['CEPH_TEST_MGR_MODULES_IMAGE'], executor.images.role_tag('official', '20.2.5', 'mgr-modules'))
         self.assertEqual(env['CEPH_TEST_ESSENTIAL_IMAGE'], prepared['essential']['reference'])
         sample.validate_plan(plan, self.catalog)
         # The references follow the entries: a plan edited to reference
         # another role set is refused.
         widened = json.loads(json.dumps(plan))
-        widened['images']['references']['rgw'] = executor.images.role_tag('official', '20.2.4', 'rgw')
+        widened['images']['references']['rgw'] = executor.images.role_tag('official', '20.2.5', 'rgw')
         widened['plan_sha256'] = sample.digest({k: v for k, v in widened.items() if k != 'plan_sha256'})
         with self.assertRaisesRegex(ValueError, 'planned images differ'):
             sample.validate_plan(widened, self.catalog)
@@ -192,17 +192,20 @@ class SelectionTests(unittest.TestCase):
         inventory = sample.patch_inventory()
         self.assertEqual(len(inventory), 15)
         self.assertNotIn('19.2.2', supported)
-        self.assertNotIn('20.2.5', supported)
-        self.assertEqual(inventory['20.2.5']['sources']['pruned']['eligibility'], 'artifact_unavailable')
-        self.assertEqual(inventory['20.2.5']['sources']['upstream']['reference'], 'quay.io/ceph/ceph:v20.2.5')
+        # An earlier patch of a supported line stays a discovery cell of both
+        # sources once a later patch replaces it as the supported row.
+        self.assertNotIn('20.2.4', supported)
+        self.assertEqual(inventory['20.2.4']['sources']['pruned']['eligibility'], 'available')
+        self.assertEqual(inventory['20.2.4']['sources']['upstream']['reference'], 'quay.io/ceph/ceph:v20.2.4')
         plan = self.historical_plan('pruned')
         self.assertEqual(plan['images']['layout'], 'aggregate')
         self.assertEqual(tuple(sample.images.RELEASES), supported)
         self.assertEqual(plan['scope'], 'flaky_discovery_sample_not_support')
         supported_cells, historical = sample.cell_pools()
         self.assertEqual({release for release, _ in supported_cells}, set(supported))
+        self.assertIn(('20.2.4', 'pruned'), historical)
+        self.assertIn(('20.2.4', 'upstream'), historical)
         self.assertNotIn(('20.2.5', 'pruned'), historical)
-        self.assertIn(('20.2.5', 'upstream'), historical)
 
     def test_targeted_same_sha_keeps_requested_patch_and_tests(self):
         first = self.roles_plan()
@@ -235,7 +238,7 @@ class SelectionTests(unittest.TestCase):
         environment.assert_not_called()
         # The same profile on a published release keeps its role images, and
         # a profile without an optional role stays eligible on the aggregate.
-        published = self.plan('targeted', release='20.2.4', profiles=mgr['id'], tests='TestManagerMetrics')
+        published = self.plan('targeted', release='20.2.5', profiles=mgr['id'], tests='TestManagerMetrics')
         self.assertEqual(published['images']['eligibility'], 'available')
         self.assertIn('mgr-modules', published['images']['references'])
         other = next(e for e in self.roles_plan()['entries'] if e['profile']['checker'] == 'none'
@@ -925,7 +928,7 @@ class ImageSourceTests(unittest.TestCase):
         self.assertEqual({s for _, s in historical}, set(sample.SOURCES))
         # Quay is a candidate for releases that also have GHCR images.
         both = {r for r, s in cells if s == 'upstream'} & {r for r, s in cells if s == 'pruned'}
-        self.assertTrue(both - {'20.2.5'})
+        self.assertTrue(both)
         for plan in (p for b in self.bundles for p in b['runs'] if p['source'] == 'upstream'):
             self.assertEqual(plan['images']['reference'], 'quay.io/ceph/ceph:v' + plan['release'])
             self.assertEqual(plan['images']['layout'], 'aggregate')
@@ -953,20 +956,20 @@ class ImageSourceTests(unittest.TestCase):
                     if e['profile']['requires_ceph'] and not sample.optional_roles(e))
         runs = []
         for source in sample.SOURCES:
-            bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.4',
+            bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.5',
                                         profiles=item['profile']['id'], source=source)
             sample.validate_bundle(bundle, self.catalog)
             runs.append(bundle['runs'][0])
         self.assertEqual([r['images']['layout'] for r in runs], ['roles', 'aggregate'])
-        self.assertEqual(runs[1]['images']['reference'], 'quay.io/ceph/ceph:v20.2.4')
+        self.assertEqual(runs[1]['images']['reference'], 'quay.io/ceph/ceph:v20.2.5')
         self.assertNotEqual(runs[0]['cell'], runs[1]['cell'])
-        self.assertEqual([sample.cell_name(r) for r in runs], ['20.2.4-pruned', '20.2.4-upstream'])
+        self.assertEqual([sample.cell_name(r) for r in runs], ['20.2.5-pruned', '20.2.5-upstream'])
         # One bundle may hold both sources of a release: distinct cells.
         both = dict(self.bundles[0], runs=runs, mode='targeted')
         both['plan_sha256'] = sample.digest({k: v for k, v in both.items() if k != 'plan_sha256'})
         sample.validate_bundle(both, self.catalog)
         with self.assertRaises(ValueError):
-            sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.4',
+            sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.5',
                                profiles=item['profile']['id'], source='mirror')
 
     def test_an_aggregate_cell_leaves_out_only_optional_role_entries(self):
@@ -975,7 +978,7 @@ class ImageSourceTests(unittest.TestCase):
                  if not sample.optional_roles(e) and e['profile']['requires_ceph']][:3]
         counters = {mgr: 0, **{k: 0 for k in plain}}
         with mock.patch.object(sample, 'hybrid_draw', return_value=[{'key': k, 'component': 'random'} for k in counters]), \
-                mock.patch.object(sample, 'draw_cells', return_value=[('20.2.4', 'pruned'), ('20.2.4', 'upstream'), ('19.2.2', 'pruned')]):
+                mock.patch.object(sample, 'draw_cells', return_value=[('20.2.5', 'pruned'), ('20.2.5', 'upstream'), ('19.2.2', 'pruned')]):
             bundle = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='mgr')
         sample.validate_bundle(bundle, self.catalog)
         roles, upstream, historical = bundle['runs']
