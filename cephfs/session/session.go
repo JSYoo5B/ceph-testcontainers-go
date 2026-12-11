@@ -186,17 +186,21 @@ func ownedSessionValue(value, previous, applied time.Duration) bool {
 
 // List lists the client sessions of fs from every active rank, including the
 // fixture's own short-lived libcephfs probes. Filter by Hostname or EntityID
-// to find a particular client. It reads native state only. When a rank's
-// read fails, the sessions of the ranks read before it are returned with the
-// error.
+// to find a particular client. It reads native state only. The active ranks
+// must belong to the filesystem's FSMap ID, and each rank's daemon is asked
+// by its GID. When a rank's read fails, the sessions of the ranks read before
+// it are returned with the error.
 //
 //purpose:observation
 func List(ctx context.Context, fs *cephfs.Filesystem) ([]Session, error) {
 	return list(ctx, coreOf(fs))
 }
 
+// list reads the active ranks of the admitted filesystem's FSMap ID and asks
+// each rank's daemon by its GID, so that no read resolves the filesystem's
+// name again.
 func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
-	ctx, _, done, err := begin(ctx, fs)
+	ctx, fsID, done, err := begin(ctx, fs)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +209,15 @@ func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ranks.FilesystemID != fsID {
+		return nil, fmt.Errorf("the FSMap reports FSMap ID %d for CephFS %q instead of %d: the filesystem was recreated under the same name", ranks.FilesystemID, fs.Name(), fsID)
+	}
 	var sessions []Session
 	for _, mds := range ranks.Active {
-		ranked, err := rankSessions(ctx, fs, mds.Rank)
+		if mds.GID == 0 {
+			return sessions, fmt.Errorf("CephFS %q rank %d has no daemon GID", fs.Name(), mds.Rank)
+		}
+		ranked, err := readSessions(ctx, fs, "mds."+strconv.FormatUint(mds.GID, 10), mds.Rank)
 		if err != nil {
 			return sessions, err
 		}
@@ -216,9 +226,16 @@ func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
 	return sessions, nil
 }
 
-// rankSessions reads the session list of one active rank of fs.
+// rankSessions reads the session list of one active rank of fs by its
+// name and rank; a Watch sample brackets it with two rank reads.
 func rankSessions(ctx context.Context, fs *fsbase.Core, rank int) ([]Session, error) {
-	data, err := fs.Cluster().Ceph(ctx, "tell", "mds."+fs.Name()+":"+strconv.Itoa(rank), "session", "ls", "--format", "json")
+	return readSessions(ctx, fs, "mds."+fs.Name()+":"+strconv.Itoa(rank), rank)
+}
+
+// readSessions reads the session list of the MDS daemon target, which holds
+// rank of fs.
+func readSessions(ctx context.Context, fs *fsbase.Core, target string, rank int) ([]Session, error) {
+	data, err := fs.Cluster().Ceph(ctx, "tell", target, "session", "ls", "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("list sessions of CephFS %q rank %d: %w", fs.Name(), rank, err)
 	}
