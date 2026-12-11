@@ -20,7 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
@@ -103,6 +105,7 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkpoint := killOwnerLossVictim(t, ctx, dir, mode)
+			waitConsumersGone(t, ctx, checkpoint.Consumers)
 			left := waitOwnerGone(t, ctx, helperImage, live.RecordID, liveMount.RecordID)
 			report, _ := json.Marshal(left.Resources)
 			t.Logf("OWNER_LOSS_INVENTORY %s %s", mode, report)
@@ -427,6 +430,38 @@ func waitOwnerGone(t *testing.T, ctx context.Context, img string, live ...string
 			t.Fatalf("the victim's helpers outlived the reaper window: %v", err)
 		}
 		time.Sleep(5 * time.Second)
+	}
+}
+
+// waitConsumersGone waits until Ryuk removed the victim's consumers. Ryuk
+// removes the victim's containers in no fixed order: a record is no longer
+// owned once its helper is gone, while a consumer can still hold the
+// device and the mount.
+func waitConsumersGone(t *testing.T, ctx context.Context, ids []string) {
+	t.Helper()
+	if len(ids) == 0 {
+		return
+	}
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = docker.Close() }()
+	deadline := time.Now().Add(4 * time.Minute)
+	for _, id := range ids {
+		for {
+			_, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
+			if errdefs.IsNotFound(err) {
+				break
+			}
+			if ctx.Err() != nil {
+				t.Fatal(ctx.Err())
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the victim's consumer %s outlived the reaper window: %v", id, err)
+			}
+			time.Sleep(2 * time.Second)
+		}
 	}
 }
 
