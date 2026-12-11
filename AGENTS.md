@@ -125,9 +125,12 @@ API, read the applicable file and compose the body from its fields or
 headings, in its order, with each field's label as a heading. Give the issue
 the form's `type:` value as its issue type (`gh issue create --type Bug`); the
 form's type, not a label, classifies the issue. Setting the type needs push
-access to the repository: without it, GitHub creates the issue and silently
-drops the requested type, so check the created issue, and leave the type to
-the maintainer, who applies it during triage. Write "unknown" for an input
+access to the repository. Without it, omit `--type` and leave the type to the
+maintainer, who applies it during triage. The REST API creates the issue and
+silently drops a requested `type`. `gh issue create --type` creates the issue
+first and sets the type in a second request; when that request fails, the
+command exits with an error before printing the issue URL, so look for the
+issue it already created before retrying. Write "unknown" for an input
 you do not have, "not applicable" for a check that does not apply, and list
 unverified cases under the template's heading for them; do not drop a field
 or heading. A compatibility experiment or research question keeps the
