@@ -325,7 +325,8 @@ func testCephFSKernelMountKeyType(t *testing.T) {
 // and acts on the mount table of the engine daemon that holds the kernel
 // client mount points, as an operator or another program on the engine host
 // would. state prints the mounts at a point, the marker file of a cover there
-// and the superblock devices of every ceph mount in any mount namespace;
+// the superblock devices of every ceph mount in any mount namespace and
+// whether the point directory exists;
 // cover mounts a tmpfs with a marker over a point; umount unmounts the top
 // mount at a point; uncover unmounts a cover that this script made and
 // removes the point when it is then empty.
@@ -369,7 +370,8 @@ if op == "state":
             marker = f.read()
     except OSError:
         pass
-    print(json.dumps({"here": here, "ceph": sorted(devs), "marker": marker}))
+    exists = os.path.isdir("/proc/%s/root%s" % (engine, point))
+    print(json.dumps({"here": here, "ceph": sorted(devs), "marker": marker, "exists": exists}))
     sys.exit(0)
 if op == "uncover" and not (here and here[-1]["fstype"] == "tmpfs" and here[-1]["source"] == "ctg-cover"):
     sys.exit(0)
@@ -403,6 +405,7 @@ type engineMountState struct {
 	} `json:"here"`
 	Ceph   []string `json:"ceph"`
 	Marker string   `json:"marker"`
+	Exists bool     `json:"exists"`
 }
 
 func (s engineMountState) top() string {
@@ -427,17 +430,27 @@ func startEngineMounts(t *testing.T, ctx context.Context, img string) engineMoun
 	return engineMounts{c}
 }
 
-func (e engineMounts) run(t *testing.T, ctx context.Context, args ...string) string {
-	t.Helper()
+// exec runs engineMountScript with args and returns its output, or an
+// error, so that a cleanup can go on after one failure.
+func (e engineMounts) exec(ctx context.Context, args ...string) (string, error) {
 	code, r, err := e.Exec(ctx, append([]string{"python3", "-I", "-c", engineMountScript}, args...), tcexec.Multiplexed())
 	if err != nil {
-		t.Fatal(err)
+		return "", fmt.Errorf("engine mounts %v: %w", args, err)
 	}
 	out, _ := io.ReadAll(r)
 	if code != 0 {
-		t.Fatalf("engine mounts %v: exit %d: %s", args, code, out)
+		return "", fmt.Errorf("engine mounts %v: exit %d: %s", args, code, out)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (e engineMounts) run(t *testing.T, ctx context.Context, args ...string) string {
+	t.Helper()
+	out, err := e.exec(ctx, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func (e engineMounts) state(t *testing.T, ctx context.Context, point string) engineMountState {
@@ -475,7 +488,9 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		for _, m := range []*kernelmount.Container{covered, replaced} {
-			engine.run(t, cleanup, "uncover", m.Mount.MountPoint)
+			if _, err := engine.exec(cleanup, "uncover", m.Mount.MountPoint); err != nil {
+				t.Errorf("remove a cover left behind: %v", err)
+			}
 		}
 		if _, err := kernelclient.Recover(cleanup, helperImage); err != nil {
 			t.Errorf("recover after the displacements: %v", err)
@@ -496,7 +511,7 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	if err := replaced.Terminate(ctx); err != nil {
 		t.Fatalf("Terminate of a replaced mount: %v", err)
 	}
-	if state := engine.state(t, ctx, point); len(state.Here) != 1 || state.top() != "tmpfs" || state.Marker != "replacement" {
+	if state := engine.state(t, ctx, point); len(state.Here) != 1 || state.top() != "tmpfs" || state.Marker != "replacement" || !state.Exists {
 		t.Fatalf("Terminate of the replaced mount touched the replacement: %+v", state)
 	}
 	engine.run(t, ctx, "uncover", point)
@@ -553,8 +568,8 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	if r := kernelMountResource(inventory, covered.RecordID); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" {
 		t.Fatalf("Recover did not release the uncovered orphan: %+v", r)
 	}
-	if state := engine.state(t, ctx, point); len(state.Here) != 0 || slices.Contains(state.Ceph, covered.Mount.SuperblockDevice) {
-		t.Fatalf("the recovered mount is left: %+v", state)
+	if state := engine.state(t, ctx, point); len(state.Here) != 0 || slices.Contains(state.Ceph, covered.Mount.SuperblockDevice) || state.Exists {
+		t.Fatalf("the recovered mount or its empty point is left: %+v", state)
 	}
 
 	observed, _, err := bystander.Observe(ctx)
