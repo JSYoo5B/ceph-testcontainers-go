@@ -459,8 +459,10 @@ func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOptio
 // removes the image that Run created, by its image ID: an image that
 // replaced it under the same name is left alone and reported. Without an
 // established image ID, as after a create whose outcome was lost, it
-// removes only an image under the fixture's reserved name that has the
-// fixture's evidence of ownership.
+// removes only an image under the fixture's reserved name that a create
+// which reported success made. An image that it cannot tie to its own
+// create or trash move stays, and Terminate reports it with an error that
+// matches kernelclient.ErrUnresolved.
 //
 //purpose:lifetime
 func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
@@ -497,7 +499,12 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if c.released {
 		// An image is removed only after its mapping is gone.
 		if err := c.removeImage(ctx); err != nil {
-			return errors.Join(releaseErr, err)
+			if !errors.Is(err, kernelclient.ErrUnresolved) {
+				return errors.Join(releaseErr, err)
+			}
+			// A retained image stays reported: no retry can tie it to the
+			// fixture, so the helper goes.
+			releaseErr = errors.Join(releaseErr, err)
 		}
 	} else if c.owned.started && !c.owned.removed {
 		releaseErr = errors.Join(releaseErr, fmt.Errorf("the image %s that Run created stays while its mapping is unresolved", c.Prepared.ID))

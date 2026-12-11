@@ -235,7 +235,10 @@ func (i *Inventory) Unresolved() []Resource {
 
 // ErrUnresolved matches the refusal of a new mapping or mount while the
 // engine has unresolved resources of an owner that is gone, and the failure
-// of Recover to release them. It is also ceph.ErrInvalidRequest.
+// of Recover to release them. It is also ceph.ErrInvalidRequest. The
+// Terminate of an rbd/krbd filesystem fixture also matches it for an RBD
+// image that it keeps because it cannot tie the image to its own create or
+// trash move.
 var ErrUnresolved = errors.New("unresolved kernel client resources")
 
 // ErrBusy matches a command that could not take the engine lock: another

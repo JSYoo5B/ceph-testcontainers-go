@@ -155,17 +155,15 @@ func TestCreateFailure(t *testing.T) {
 		"missing":       {supervised.Result{ExitCode: 2, Stderr: []byte("rbd: error opening pool: (2) No such file or directory")}, ceph.ErrInvalidRequest},
 		"other failure": {supervised.Result{ExitCode: 5, Stderr: []byte("rbd: create error: (5) Input/output error")}, ceph.ErrNativeFailure},
 	} {
-		if err := createFailure("op", "clone", tc.result, false); !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), "nothing was created") {
+		if err := createFailure("op", "clone", tc.result); !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), "partial image under the reserved name") {
 			t.Errorf("%s: %v", name, err)
 		}
-	}
-	if err := createFailure("op", "clone", supervised.Result{ExitCode: 5}, true); !strings.Contains(err.Error(), "reserved name") {
-		t.Errorf("partial: %v", err)
 	}
 }
 
 // TestClaim claims an image under the reserved name only with the parent
-// that the fixture's own create or clone gives it.
+// that the fixture's own create or clone gives it, and reports any other
+// image as retained without claiming it.
 func TestClaim(t *testing.T) {
 	type parent = struct {
 		Pool      string `json:"pool"`
@@ -181,21 +179,19 @@ func TestClaim(t *testing.T) {
 		found  *imageInfo
 		claim  bool
 	}{
-		"created":           {nil, &imageInfo{ID: "c1"}, true},
-		"created as clone":  {nil, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, false},
-		"clone":             {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, true},
-		"partial clone":     {source, &imageInfo{ID: "c1"}, true},
-		"clone of another":  {source, &imageInfo{ID: "c1", Parent: &parent{ID: "bb", Snapshot: "base"}}, false},
-		"clone of snapshot": {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "other"}}, false},
+		"created":              {nil, &imageInfo{ID: "c1"}, true},
+		"created as clone":     {nil, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, false},
+		"clone":                {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, true},
+		"clone without parent": {source, &imageInfo{ID: "c1"}, false},
+		"clone of another":     {source, &imageInfo{ID: "c1", Parent: &parent{ID: "bb", Snapshot: "base"}}, false},
+		"clone of snapshot":    {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "other"}}, false},
 	} {
-		c := &Container{owned: ownedImage{started: true, uncertain: true, reserved: "ctg-fs-x"}, Prepared: PreparedImage{Pool: "krbd", Parent: tc.source}}
+		c := &Container{owned: ownedImage{started: true, uncertain: true, succeeded: true, reserved: "ctg-fs-x"}, Prepared: PreparedImage{Pool: "krbd", Parent: tc.source}}
 		err := c.claim("op", tc.found)
-		if tc.claim != (err == nil) || c.owned.uncertain || c.owned.removed == tc.claim || (c.Prepared.ID == "c1") != tc.claim {
+		claimed := err == nil && !c.owned.uncertain && c.Prepared.ID == "c1"
+		retainedErr := errors.Is(err, kernelclient.ErrUnresolved) && c.owned.uncertain && c.Prepared.ID == "" && !c.owned.removed
+		if claimed != tc.claim || (!tc.claim && !retainedErr) {
 			t.Errorf("%s: %v, owned %+v, prepared %+v", name, err, c.owned, c.Prepared)
 		}
-	}
-	c := &Container{owned: ownedImage{started: true, uncertain: true}}
-	if err := c.claim("op", nil); err != nil || !c.owned.removed {
-		t.Errorf("absent: %v %+v", err, c.owned)
 	}
 }

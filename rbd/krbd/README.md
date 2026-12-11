@@ -138,15 +138,17 @@ testcontainers.CleanupContainer(t, sut)
    (`ceph.ErrImageCapability`) and a destination name that already exists
    (`ceph.ErrInvalidRequest`): it never adopts, maps for formatting or formats
    an existing image.
-2. It creates the image under a reserved name, `ctg-fs-<RecordID>`, reads its
-   image ID into `Prepared` and renames it to `Config.Image`. The reserved
-   name carries the record ID and must be free right before the create: an
-   image found under it afterwards, without a parent other than the
-   snapshot to clone, is the fixture's own. When the reply of the create is
-   lost, Terminate finds the image under the reserved name, or the name
-   that an interrupted create left without an image that `rbd info` opens,
-   and removes it; it never adopts an image under the destination name or
-   one that took the reserved name first.
+2. It creates the image under a reserved name, `ctg-fs-<RecordID>`, which
+   must be free right before the create, reads its image ID into `Prepared`
+   and renames it to `Config.Image`. Only a create or clone that reported
+   success ties the image under the reserved name to the fixture, together
+   with the parent it gives the image: none for a create, the captured
+   snapshot for a clone. After a create whose reply was lost or which
+   failed, anything under the reserved name, including a name that an
+   interrupted create left without an image that `rbd info` opens, cannot be
+   tied to the fixture: Terminate reports it with an error that matches
+   `kernelclient.ErrUnresolved` and leaves it for the test to remove. The
+   fixture never adopts an image under the destination name.
 3. It maps the image and requires the mapping's image ID to be the created
    image's.
 4. For a fresh filesystem, it starts a container of `FormatImage` whose main
@@ -215,12 +217,16 @@ releases what exists, in dependency order: the mount, the mapping and then
 the image, by its image ID. The consumers come first: while a consumer's bind
 holds the mount, `Terminate` returns an error that matches
 `kernelclient.ErrUnresolved`, names the holders and changes nothing, and can
-be called again after the consumer is gone. The image is moved to the trash
-under its current name and removed by its ID; an image that took the name
-meanwhile is restored and reported, never removed, and trash entries that
-were there before stay. An image with snapshots that the test made stays in
-the trash, and Terminate reports it; after the snapshots are removed, the
-next Terminate removes the trash entry with the owned ID.
+be called again after the consumer is gone. rbd moves an image to the
+trash only by name: Terminate moves the owned image under the name its ID
+has at that moment, requires the owned ID in the trash afterwards and
+removes that trash entry by its ID. A move whose outcome is unknown, or
+after which the owned ID is not in the trash, may have moved an image that
+took the name: Terminate then reports it with an error that matches
+`kernelclient.ErrUnresolved` and moves, restores or removes nothing more.
+An image with snapshots that the test made stays in the trash, and
+Terminate reports it; after the snapshots are removed, the next Terminate
+removes the trash entry with the owned ID.
 
 The owner record of the mapping also holds its filesystem mount, so
 `kernelclient.Inspect` and `Recover` see both: Recover unmounts an orphaned

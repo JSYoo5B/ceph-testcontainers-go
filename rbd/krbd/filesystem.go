@@ -92,10 +92,16 @@ const (
 // ownedImage is the state of the image that Run creates.
 type ownedImage struct {
 	// started is set once a create was issued, after the reserved name was
-	// found free; uncertain while its outcome is unknown, with id empty.
+	// found free; uncertain while no image ID is tied to the fixture.
 	started, uncertain bool
-	reserved           string
-	removed            bool
+	// succeeded is set when the create or clone reported success, so the
+	// image under the reserved name is the one it made.
+	succeeded bool
+	reserved  string
+	removed   bool
+	// moving is set while a trash move by name has an outcome that the
+	// owned image ID in the trash has not confirmed.
+	moving string
 }
 
 func validateFilesystem(config Config) error {
@@ -259,7 +265,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	}
 	result, err := c.rbd(ctx, op, create...)
 	if err != nil {
-		return errors.Join(err, fmt.Errorf("the outcome of rbd %s is unknown; Terminate removes an image under the reserved name %s", create[0], reserved))
+		return errors.Join(err, fmt.Errorf("the outcome of rbd %s is unknown; Terminate reports and keeps any image under the reserved name %s", create[0], reserved))
 	}
 	if result.ExitCode == eexist {
 		// A definite collision: the image under the reserved name was made
@@ -267,18 +273,21 @@ func (c *Container) prepareImage(ctx context.Context) error {
 		c.owned.uncertain, c.owned.removed = false, true
 		return invalidRequest(op, "rbd %s found the reserved name %s taken by another image; nothing was created, and that image is not the fixture's", create[0], reserved)
 	}
+	if result.ExitCode != 0 {
+		// A failed create may leave a partial image, which no reply ties to
+		// the fixture: Terminate reports and keeps it.
+		return createFailure(op, create[0], result)
+	}
+	c.owned.succeeded = true
 	created, err := c.info(ctx, op, config.Pool, config.Namespace, c.owned.reserved, "")
 	if err != nil {
 		return err
 	}
+	if created == nil {
+		return nativeFailure(op, "rbd %s exited 0 but %s does not exist; Terminate reports any image that appears under it", create[0], reserved)
+	}
 	if err := c.claim(op, created); err != nil {
 		return err
-	}
-	if result.ExitCode != 0 {
-		return createFailure(op, create[0], result, created != nil)
-	}
-	if created == nil {
-		return nativeFailure(op, "rbd %s exited 0 but %s does not exist", create[0], reserved)
 	}
 	renamed, err := c.rbd(ctx, op, "rename", reserved, imageSpec(config.Pool, config.Namespace, config.Image))
 	if err != nil {
@@ -291,6 +300,16 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	if renamed.ExitCode != 0 {
 		return nativeFailure(op, "rbd rename exited %d: %s; Terminate removes the image by its ID", renamed.ExitCode, lastLine(renamed.Stderr))
 	}
+	// rbd renames by name: the image now under the destination must be the
+	// owned ID.
+	moved, err := c.info(ctx, op, config.Pool, config.Namespace, "", created.ID)
+	if err != nil {
+		return err
+	}
+	if moved == nil || moved.Name != config.Image {
+		return invalidRequest(op, "after the rename the fixture's image %s is not %s; Terminate removes only that ID", created.ID,
+			imageSpec(config.Pool, config.Namespace, config.Image))
+	}
 	c.Prepared.Name = config.Image
 	if parent != nil {
 		return c.verifyClone(ctx)
@@ -298,32 +317,33 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	return nil
 }
 
-// claim records the image found under the reserved name after the
-// fixture's own create as the owned image. Its ownership evidence is the
-// reserved name, which carries the record ID and was free right before the
-// create, and the image's parent: none for a create, and none or the
-// captured source for a clone, whose parent is attached after the image is
-// created. An image without that evidence is not claimed and stays.
+// claim records the image under the reserved name as the owned image after
+// the fixture's create or clone reported success. Its evidence is that
+// reply, the reserved name, which carries the record ID and was free right
+// before the create, and the parent that the operation gives the image:
+// none for a create, the captured source for a clone. An image without that
+// evidence is not claimed and stays.
 func (c *Container) claim(op string, found *imageInfo) error {
-	o := &c.owned
-	if found == nil {
-		o.uncertain, o.removed = false, true
-		return nil
-	}
-	source := c.Prepared.Parent
+	o, source := &c.owned, c.Prepared.Parent
 	switch {
 	case source == nil && found.Parent != nil,
-		source != nil && found.Parent != nil && (found.Parent.ID != source.ImageID || found.Parent.Snapshot != source.Snapshot):
-		o.uncertain, o.removed = false, true
-		return invalidRequest(op, "the image %s under the reserved name %s does not have the parent of the fixture's %s, so it is not claimed and stays",
-			found.ID, imageSpec(c.Prepared.Pool, c.Prepared.Namespace, o.reserved), map[bool]string{true: "create", false: "clone"}[source == nil])
+		source != nil && (found.Parent == nil || found.Parent.ID != source.ImageID || found.Parent.Snapshot != source.Snapshot):
+		return retained(op, "the image %s under the reserved name %s does not have the parent that the fixture's %s gives it", found.ID,
+			imageSpec(c.Prepared.Pool, c.Prepared.Namespace, o.reserved), map[bool]string{true: "create", false: "clone"}[source == nil])
 	}
 	c.Prepared.ID, o.uncertain = found.ID, false
 	return nil
 }
 
+// retained reports an image that the fixture keeps because it cannot tie
+// the image's identity to its own operation. It matches
+// kernelclient.ErrUnresolved.
+func retained(op, format string, args ...any) error {
+	return fmt.Errorf("%s: %w: %s; it stays and was not changed", op, kernelclient.ErrUnresolved, fmt.Sprintf(format, args...))
+}
+
 // createFailure classifies a create or clone that rbd refused.
-func createFailure(op, verb string, result supervised.Result, partial bool) error {
+func createFailure(op, verb string, result supervised.Result) error {
 	kind := ceph.ErrNativeFailure
 	stderr := string(result.Stderr)
 	switch {
@@ -332,11 +352,8 @@ func createFailure(op, verb string, result supervised.Result, partial bool) erro
 	case result.ExitCode == enoent:
 		kind = ceph.ErrInvalidRequest
 	}
-	left := "nothing was created"
-	if partial {
-		left = "a partial image is left under the reserved name for Terminate"
-	}
-	return &ceph.OperationError{Kind: kind, Op: op, Err: fmt.Errorf("rbd %s exited %d: %s; %s", verb, result.ExitCode, lastLine(result.Stderr), left)}
+	return &ceph.OperationError{Kind: kind, Op: op, Err: fmt.Errorf("rbd %s exited %d: %s; Terminate reports any partial image under the reserved name",
+		verb, result.ExitCode, lastLine(result.Stderr))}
 }
 
 // sourceIdentity reads the native IDs of the source image and snapshot and
@@ -735,42 +752,35 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 }
 
 // removeImage removes the image that Run created, by its ID, after its
-// mapping is gone. rbd moves an image to the trash only by name: it moves
-// the image under its current name, unless the owned ID is already in the
-// trash from an earlier attempt, and removes the trash entry with the owned
-// ID.
+// mapping is gone. rbd moves an image to the trash only by name, so it moves
+// the owned image under the name that its ID has right now and requires the
+// owned ID in the trash afterwards; it removes the trash entry by that ID.
+// What it cannot tie to the fixture's own operation it reports and leaves:
+// an image under the reserved name after a create whose outcome is unknown,
+// and the owned image after a move whose outcome the owned ID in the trash
+// did not confirm. It never restores or removes another entry.
 func (c *Container) removeImage(ctx context.Context) error {
 	const op = "remove the filesystem image"
-	o, p := &c.owned, c.Prepared
+	o := &c.owned
 	if !o.started || o.removed {
 		return nil
 	}
 	if o.uncertain {
-		// An image under the reserved name, which was free before the
-		// create, is the one whose create reply was lost.
-		created, err := c.info(ctx, op, p.Pool, p.Namespace, o.reserved, "")
-		if err != nil {
+		if err := c.resolveCreate(ctx, op); err != nil || o.removed {
 			return err
 		}
-		if created == nil {
-			return c.removePartial(ctx, op)
-		}
-		if err := c.claim(op, created); err != nil || o.removed {
-			return err
-		}
-		p = c.Prepared
 	}
-	before, err := c.trash(ctx, op, p.Pool, p.Namespace)
+	p := c.Prepared
+	trash, err := c.trash(ctx, op, p.Pool, p.Namespace)
 	if err != nil {
 		return err
 	}
-	// A move whose reply was lost left the image in the trash: it is removed
-	// from there by its ID.
-	if !slices.ContainsFunc(before, func(e trashEntry) bool { return e.ID == p.ID }) {
-		if err := c.trashOwned(ctx, op, before); err != nil || o.removed {
+	if !slices.ContainsFunc(trash, func(e trashEntry) bool { return e.ID == p.ID }) {
+		if err := c.trashOwned(ctx, op); err != nil || o.removed {
 			return err
 		}
 	}
+	o.moving = ""
 	removed, err := c.rbd(ctx, op, append(append([]string{"trash", "rm"}, poolArgs(p.Pool, p.Namespace)...), "--image-id", p.ID)...)
 	if err != nil {
 		return err
@@ -782,14 +792,24 @@ func (c *Container) removeImage(ctx context.Context) error {
 	return nil
 }
 
-// removePartial removes what a create whose outcome was lost left under the
-// reserved name without an image that rbd info can open: rbd lists the name
-// once the create has added it, before the image header exists. The
-// reserved name was free before the fixture's create, so a name listed
-// there without an image is the fixture's partial create; rbd rm removes
-// what it has.
-func (c *Container) removePartial(ctx context.Context, op string) error {
+// resolveCreate ties the image under the reserved name to the fixture after
+// a create whose image ID Run did not read. Only a create that reported
+// success makes the image there the fixture's; after a create whose outcome
+// is unknown or failed, an image or a partial entry under the reserved name
+// is reported and kept.
+func (c *Container) resolveCreate(ctx context.Context, op string) error {
 	o, p := &c.owned, c.Prepared
+	spec := imageSpec(p.Pool, p.Namespace, o.reserved)
+	found, err := c.info(ctx, op, p.Pool, p.Namespace, o.reserved, "")
+	if err != nil {
+		return err
+	}
+	if found != nil && o.succeeded {
+		return c.claim(op, found)
+	}
+	if found != nil {
+		return retained(op, "the create of %s has no known outcome, and the image %s under that name cannot be tied to it", spec, found.ID)
+	}
 	listed, err := c.rbd(ctx, op, append([]string{"ls"}, poolArgs(p.Pool, p.Namespace)...)...)
 	if err != nil {
 		return err
@@ -797,17 +817,8 @@ func (c *Container) removePartial(ctx context.Context, op string) error {
 	if listed.ExitCode != 0 {
 		return nativeFailure(op, "rbd ls exited %d: %s", listed.ExitCode, lastLine(listed.Stderr))
 	}
-	if !slices.Contains(strings.Fields(string(listed.Stdout)), o.reserved) {
-		o.uncertain, o.removed = false, true
-		return nil
-	}
-	spec := imageSpec(p.Pool, p.Namespace, o.reserved)
-	removed, err := c.rbd(ctx, op, "rm", "--no-progress", spec)
-	if err != nil {
-		return err
-	}
-	if removed.ExitCode != 0 && removed.ExitCode != enoent {
-		return nativeFailure(op, "rbd rm of the partial image %s exited %d: %s; it stays", spec, removed.ExitCode, lastLine(removed.Stderr))
+	if slices.Contains(strings.Fields(string(listed.Stdout)), o.reserved) {
+		return retained(op, "the name %s is listed without an image that rbd info opens, as an interrupted create leaves it, and no ID ties it to the fixture", spec)
 	}
 	o.uncertain, o.removed = false, true
 	return nil
@@ -831,11 +842,14 @@ func (c *Container) trash(ctx context.Context, op, pool, namespace string) ([]tr
 	return entries, nil
 }
 
-// trashOwned moves the owned image to the trash under its current name.
-// before is the trash before the move: an entry that the move added with
-// another ID is an image that took the name meanwhile and is restored,
-// while entries that were already in the trash stay as they are.
-func (c *Container) trashOwned(ctx context.Context, op string, before []trashEntry) error {
+// trashOwned moves the owned image to the trash under the name that its ID
+// has now, and requires the owned ID in the trash afterwards: the move of
+// that name then moved the owned image. A move whose outcome is unknown, or
+// one after which the owned ID is not in the trash, cannot be attributed:
+// it may have moved another image that took the name. The image and every
+// trash entry then stay as they are, and this and every later call report
+// it.
+func (c *Container) trashOwned(ctx context.Context, op string) error {
 	o, p := &c.owned, c.Prepared
 	current, err := c.info(ctx, op, p.Pool, p.Namespace, "", p.ID)
 	if err != nil {
@@ -845,9 +859,14 @@ func (c *Container) trashOwned(ctx context.Context, op string, before []trashEnt
 		o.removed = true
 		return nil
 	}
+	if o.moving != "" {
+		return retained(op, "an earlier move of %s to the trash has no known outcome, and the fixture's image %s is %s; trash entries of that name were not restored",
+			imageSpec(p.Pool, p.Namespace, o.moving), p.ID, current.Name)
+	}
 	spec := imageSpec(p.Pool, p.Namespace, current.Name)
 	deadline := time.Now().Add(time.Minute)
 	for {
+		o.moving = current.Name
 		moved, err := c.rbd(ctx, op, "trash", "mv", spec)
 		if err != nil {
 			return err
@@ -855,6 +874,8 @@ func (c *Container) trashOwned(ctx context.Context, op string, before []trashEnt
 		if moved.ExitCode == 0 {
 			break
 		}
+		// A refused move moved nothing.
+		o.moving = ""
 		// The kernel client's watch can outlive the unmap briefly.
 		if moved.ExitCode != ebusy || time.Now().After(deadline) {
 			return nativeFailure(op, "rbd trash mv %s exited %d: %s; the image %s stays", spec, moved.ExitCode, lastLine(moved.Stderr), p.ID)
@@ -869,24 +890,8 @@ func (c *Container) trashOwned(ctx context.Context, op string, before []trashEnt
 	if err != nil {
 		return err
 	}
-	var restored []string
-	trashed := false
-	for _, entry := range after {
-		if entry.ID == p.ID {
-			trashed = true
-		}
-		if entry.ID == p.ID || entry.Name != current.Name || slices.ContainsFunc(before, func(e trashEntry) bool { return e.ID == entry.ID }) {
-			continue
-		}
-		args := append(append([]string{"trash", "restore"}, poolArgs(p.Pool, p.Namespace)...), "--image-id", entry.ID)
-		if r, err := c.rbd(ctx, op, args...); err != nil || r.ExitCode != 0 {
-			return errors.Join(err, nativeFailure(op, "an image %s that took the name %s was moved to the trash and could not be restored", entry.ID, current.Name))
-		}
-		restored = append(restored, entry.ID)
-	}
-	if !trashed {
-		return invalidRequest(op, "the image %s left the name %s before it was moved to the trash; images %v that took the name were restored, and the image stays",
-			p.ID, current.Name, restored)
+	if !slices.ContainsFunc(after, func(e trashEntry) bool { return e.ID == p.ID }) {
+		return retained(op, "rbd trash mv %s moved an image other than the fixture's %s; trash entries of that name were not restored", spec, p.ID)
 	}
 	return nil
 }
