@@ -1111,8 +1111,9 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	// Every OSD op is delayed, so the clone's steps take seconds. As soon as
 	// the clone's image is listed under the reserved name, the cluster is
 	// paused: the clone cannot finish, and Run's deadline kills it before
-	// Run reads the image. Terminate finds what the clone made under the
-	// reserved name and removes it.
+	// its reply. No reply ties what is under the reserved name to the
+	// fixture, so Terminate reports it, leaves it as it is and releases the
+	// rest; the test removes it.
 	t.Run("lost clone reply", func(t *testing.T) {
 		fsMust(t, ctx, admin, "ceph config set osd osd_debug_inject_dispatch_delay_duration 1 && ceph config set osd osd_debug_inject_dispatch_delay_probability 1")
 		unpause := func() {
@@ -1152,12 +1153,18 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		}
 		listed, readable := rbdInfo(t, ctx, admin, reserved, "")
 		t.Logf("KRBD_FS_CLONE_LOST created=%s readable=%t id=%v parent=%v err=%v", reserved, readable, listed["id"], listed["parent"], err)
-		check(t, "lost clone reply", "child", m, context.DeadlineExceeded, context.DeadlineExceeded)
-		if readable {
-			if _, ok := rbdInfo(t, ctx, admin, "", listed["id"].(string)); ok {
-				t.Fatalf("the lost clone %v stays", listed["id"])
-			}
+		terminated := m.Terminate(ctx)
+		if !errors.Is(terminated, kernelclient.ErrUnresolved) || !strings.Contains(terminated.Error(), reserved) {
+			t.Fatalf("Terminate after the lost clone reply returned %v", terminated)
 		}
+		t.Logf("KRBD_FS_CLONE_RETAINED %v", terminated)
+		after, stillReadable := rbdInfo(t, ctx, admin, reserved, "")
+		if names := harness.ExecOutput(t, ctx, admin, "rbd", "ls", fsPool); !slices.Contains(strings.Fields(names), reserved) ||
+			stillReadable != readable || (readable && after["id"] != listed["id"]) {
+			t.Fatalf("Terminate changed the retained %s: %s", reserved, names)
+		}
+		fsMust(t, ctx, admin, "rbd rm --no-progress "+fsPool+"/"+reserved)
+		requireReleased(t, ctx, cluster, admin, m)
 		if children := harness.ExecOutput(t, ctx, admin, "rbd", "children", "--all", fsPool+"/seed@base"); children != "" {
 			t.Fatalf("the lost clone is left as a child %q", children)
 		}
