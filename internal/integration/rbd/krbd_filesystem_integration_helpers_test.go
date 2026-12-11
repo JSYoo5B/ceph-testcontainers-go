@@ -12,6 +12,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,10 +73,17 @@ func runKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, config 
 			}
 		})
 	}
-	if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable") {
+	if rbdBusMissing(err) {
 		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
 	}
 	return m, err
+}
+
+// rbdBusMissing reports whether Run refused because the engine kernel has
+// no RBD driver registered. A test that calls krbd.Run itself checks it
+// before its own expectations and skips, as runKRBD does.
+func rbdBusMissing(err error) bool {
+	return err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable")
 }
 
 func requireKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, config krbd.Config) *krbd.Container {
@@ -337,7 +345,9 @@ mke2fs -q -t ext4 -d /seed -E root_owner=1000:1000 /dev/xvdb </dev/null; sync; s
 
 // holdEngineLock holds the kernel client engine lock from a privileged
 // container until the returned function releases it: every map, mount and
-// release then waits for it.
+// release then waits for it. The function may be called more than once;
+// defer it, so that a skip or a failure releases the lock before the
+// registered Terminate of the fixture runs.
 func holdEngineLock(t *testing.T, ctx context.Context) func() {
 	t.Helper()
 	holder := startContainer(t, ctx, fsConsumerImage,
@@ -357,10 +367,13 @@ func holdEngineLock(t *testing.T, ctx context.Context) func() {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	var once sync.Once
 	return func() {
-		if err := holder.Terminate(ctx); err != nil {
-			t.Fatal(err)
-		}
+		once.Do(func() {
+			if err := holder.Terminate(ctx); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
@@ -701,6 +714,14 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 		m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "lost", freshFilesystem())))
 		stop()
 		lift()
+		if rbdBusMissing(err) {
+			if m != nil {
+				if err := m.Terminate(ctx); err != nil {
+					t.Errorf("terminate the refused fixture: %v", err)
+				}
+			}
+			t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
+		}
 		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Run with a full pool returned %v", err)
 		}
@@ -713,6 +734,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 
 	t.Run("map refused after creation", func(t *testing.T) {
 		release := holdEngineLock(t, ctx)
+		defer release()
 		m, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "unmapped", freshFilesystem()))
 		release()
 		if !errors.Is(err, kernelclient.ErrBusy) || m == nil || m.Prepared.ID == "" {
@@ -757,6 +779,9 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 		m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "mapped", f)))
 		if m != nil {
 			t.Cleanup(func() { _ = m.Terminate(context.Background()) })
+		}
+		if rbdBusMissing(err) {
+			t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
 		}
 		var formatter string
 		select {
