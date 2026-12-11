@@ -6,7 +6,11 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestValidate(t *testing.T) {
@@ -66,5 +70,96 @@ func TestTerminateNil(t *testing.T) {
 	var c *Container
 	if err := c.Terminate(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateFilesystem(t *testing.T) {
+	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
+	fresh := func() *Filesystem {
+		return &Filesystem{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750}
+	}
+	clone := func() *Filesystem {
+		return &Filesystem{Source: &SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}}
+	}
+	base := Config{Cluster: cluster, Client: client, Pool: "krbd", Image: "volume"}
+	for name, f := range map[string]*Filesystem{"fresh": fresh(), "clone": clone()} {
+		c := base
+		c.Filesystem = f
+		if _, err := validate("img", c); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, mutate := range map[string]func(*Config){
+		"snapshot":              func(c *Config) { c.Filesystem = fresh(); c.Snapshot = "s" },
+		"read-only":             func(c *Config) { c.Filesystem = fresh(); c.ReadOnly = true },
+		"no size":               func(c *Config) { c.Filesystem = fresh(); c.Filesystem.SizeMiB = 0 },
+		"no formatter":          func(c *Config) { c.Filesystem = fresh(); c.Filesystem.FormatImage = "" },
+		"mode with type bits":   func(c *Config) { c.Filesystem = fresh(); c.Filesystem.Mode = 0o750 | 1<<31 },
+		"negative owner":        func(c *Config) { c.Filesystem = fresh(); c.Filesystem.UID = -1 },
+		"clone with size":       func(c *Config) { c.Filesystem = clone(); c.Filesystem.SizeMiB = 64 },
+		"clone with formatter":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.FormatImage = "debian" },
+		"clone with owner":      func(c *Config) { c.Filesystem = clone(); c.Filesystem.UID = 1000 },
+		"clone without snap":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Snapshot = "" },
+		"clone with bad image":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Image = "a/b" },
+		"clone without pool":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Pool = "" },
+		"clone with bad space":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Namespace = "a/b" },
+		"bad destination image": func(c *Config) { c.Filesystem = fresh(); c.Image = "a@b" },
+	} {
+		c := base
+		mutate(&c)
+		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestFilesystemHandOffNeedsMount refuses the hand-offs, the remount and the
+// observation of a fixture that holds no confirmed filesystem mount, and the
+// raw device hand-off of a filesystem fixture.
+func TestFilesystemHandOffNeedsMount(t *testing.T) {
+	unmounted := &Container{confirmed: true, config: Config{Filesystem: &Filesystem{}}}
+	req := &testcontainers.GenericContainerRequest{}
+	if err := unmounted.WithMount("/data")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("WithMount without a mount: %v", err)
+	}
+	if err := unmounted.WithDevice("/dev/xvdb")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("WithDevice of a filesystem fixture: %v", err)
+	}
+	if err := unmounted.Remount(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("Remount without a mount: %v", err)
+	}
+	if _, _, err := unmounted.ObserveMount(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("ObserveMount without a mount: %v", err)
+	}
+	mounted := &Container{confirmed: true, mounted: true, Mount: kernelclient.RBDMount{MountPoint: "/run/ctg-kernel-clients/mounts/x"},
+		config: Config{Filesystem: &Filesystem{}}}
+	if err := mounted.WithMount("data")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("relative target: %v", err)
+	}
+	if err := mounted.WithMount("/data")(req); err != nil || req.HostConfigModifier == nil {
+		t.Fatalf("WithMount of a mounted fixture: %v", err)
+	}
+	host := &container.HostConfig{}
+	req.HostConfigModifier(host)
+	if len(host.Mounts) != 1 || host.Mounts[0].Source != mounted.Mount.MountPoint || host.Mounts[0].Target != "/data" || host.Mounts[0].ReadOnly {
+		t.Fatalf("the hand-off is %+v", host.Mounts)
+	}
+}
+
+func TestCreateFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		result supervised.Result
+		kind   error
+	}{
+		"unprotected":   {supervised.Result{ExitCode: 22, Stderr: []byte("rbd: clone error: (22) Invalid argument\n2026 -1 librbd: parent snapshot must be protected")}, ceph.ErrInvalidRequest},
+		"missing":       {supervised.Result{ExitCode: 2, Stderr: []byte("rbd: error opening pool: (2) No such file or directory")}, ceph.ErrInvalidRequest},
+		"other failure": {supervised.Result{ExitCode: 5, Stderr: []byte("rbd: create error: (5) Input/output error")}, ceph.ErrNativeFailure},
+	} {
+		if err := createFailure("op", "clone", tc.result, false); !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), "nothing was created") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := createFailure("op", "clone", supervised.Result{ExitCode: 5}, true); !strings.Contains(err.Error(), "reserved name") {
+		t.Errorf("partial: %v", err)
 	}
 }

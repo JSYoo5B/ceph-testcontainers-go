@@ -2,7 +2,9 @@
 
 Import `github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd` to map an existing
 RBD image of a fixture cluster with the engine kernel's RBD client and hand
-the block device to the system under test in a separately started container.
+the block device to the system under test in a separately started container,
+or to prepare a mounted ext4 filesystem on a new image and hand its tree to a
+file-based system under test (see [Filesystem mode](#filesystem-mode)).
 The [rbd package](../README.md) itself never maps through the kernel. See
 [API purpose and purpose tags](../../docs/guides/api-purpose.md).
 
@@ -93,9 +95,136 @@ waits for the cluster forever, in a state that no signal ends, to release the
 image's exclusive lock. Each unmap is bounded by six times `Timeout` plus
 30 seconds.
 
+## Filesystem mode
+
+`Config.Filesystem` turns the fixture into a disposable ext4 filesystem for a
+file-based system under test. Run creates the image `Config.Image` itself in
+`Config.Pool` and `Config.Namespace`, maps it as above, and mounts its ext4
+filesystem in the engine daemon's mount namespace. `mapping.WithMount("/data")`
+hands the mounted tree to the consumer's container as a bind mount, so the
+consumer needs no Ceph or filesystem tool, credential, device or privilege.
+The raw mode stays as it is for consumers that prepare their own filesystem;
+`WithDevice` refuses a filesystem fixture, whose device carries a mounted
+filesystem.
+
+| Field | Fresh filesystem | Clone of a snapshot |
+| --- | --- | --- |
+| `SizeMiB` | size of the new image | must be zero |
+| `FormatImage` | image of the formatter, with `sh`, `sleep` and `mkfs.ext4` | must be empty |
+| `UID`, `GID`, `Mode` | owner and permissions of the root directory (mode zero is `0755`) | must be zero |
+| `Source` | nil | the existing snapshot, with optional `ImageID` and `SnapshotID` pins |
+
+```golang
+volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+	Cluster: cluster, Client: identity, Pool: "krbd", Image: "volume",
+	Filesystem: &krbd.Filesystem{SizeMiB: 256, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
+}))
+if volume != nil {
+	t.Cleanup(func() { _ = volume.Terminate(context.Background()) })
+}
+if err != nil {
+	t.Fatal(err)
+}
+sut, err := testcontainers.Run(ctx, sutImage, volume.WithMount("/data"),
+	testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "1000:1000" }))
+testcontainers.CleanupContainer(t, sut)
+```
+
+### Preparation
+
+1. Run refuses, before it creates anything, an engine kernel without the
+   `ext4` filesystem type (`ceph.ErrEnvironmentUnavailable`; nothing asks for
+   a module), a formatter image without `mkfs.ext4`
+   (`ceph.ErrImageCapability`) and a destination name that already exists
+   (`ceph.ErrInvalidRequest`): it never adopts, maps for formatting or formats
+   an existing image.
+2. It creates the image under a reserved name, `ctg-fs-<RecordID>`, reads its
+   image ID into `Prepared` and renames it to `Config.Image`. The reserved
+   name is the fixture's own: when the reply of the create is lost, Terminate
+   finds the image under it, and never adopts an image under the destination
+   name.
+3. It maps the image and requires the mapping's image ID to be the created
+   image's.
+4. For a fresh filesystem, it checks under the engine lock that the device is
+   still the record's mapping and that its first and last MiB are zero, and
+   runs `mkfs.ext4 -U <uuid> -E nodiscard` without `-F` in a container of
+   `FormatImage`. That container gets the owned device and nothing else: no
+   privilege, network, credential or other device. The Ceph role images have
+   no `mkfs.ext4`, and the fixture's ordinary startup needs none; select any
+   image with e2fsprogs.
+5. It mounts the device with type `ext4` in the engine daemon's mount
+   namespace at `/run/ctg-kernel-clients/mounts/<RecordID>`, after it read
+   the ext4 superblock from the device; for a fresh filesystem the UUID must
+   be the one it formatted with. It confirms the mount by the mapping's
+   device numbers and path, records it in the owner record, and sets the
+   root directory's owner and mode. `Mount` holds it; `ObserveMount` reads it
+   again with every consumer bind of it.
+
+`Remount` unmounts and mounts the same device again without formatting it,
+and refuses a device whose filesystem UUID changed. Use it to detach and
+reattach the SUT's data; it is refused while a consumer holds the mount.
+
+### Clone of a snapshot
+
+`Filesystem.Source` gives each test its own writable copy of a prepared
+filesystem: Run clones the snapshot into the new image and mounts the clone's
+filesystem without formatting it. Two fixtures from one snapshot are
+independent: a write to one changes neither the other nor the snapshot.
+
+- **The caller prepares the source.** It is an existing snapshot of the same
+  cluster whose content is a whole-device ext4 filesystem, written for
+  example through a raw mapping of this package and a tool container
+  (`mke2fs -d` populates a filesystem without mounting it). Make it
+  consistent before the snapshot: stop or quiesce the writer, or unmount the
+  filesystem. The fixture does not certify the application's data, and an
+  uncoordinated snapshot may need ext4 journal recovery or not mount.
+- **Clone prerequisites.** Protect the snapshot (`rbd snap protect`) unless
+  the cluster clones with format 2, which a minimum compatible client of
+  mimic or later selects; an unprotected snapshot under format 1 is refused
+  with `ceph.ErrInvalidRequest`. The clone inherits the source's image
+  features: a feature that the kernel client does not support, such as
+  journaling, is refused at the map with `ceph.ErrUnsupported`. Run never
+  protects, unprotects, flattens or removes the source and changes no
+  feature.
+- **Identity.** Run captures the source image ID and snapshot ID, refuses
+  them when they differ from the `ImageID` and `SnapshotID` pins, and after
+  the clone requires its parent to be the captured image and snapshot and
+  the snapshot to keep its ID. `Prepared.Parent` holds them. Names, the
+  filesystem UUID (every clone inherits the source's) and the device numbers
+  do not identify a clone; the image ID and its parent do.
+- **Source lifetime.** The clone depends on the snapshot until Terminate
+  removes the clone. Keep the snapshot and its image until then; a snapshot
+  removed under format 2 moves to the trash while a clone uses it, and new
+  clones of it are refused.
+- **Not a SUT operation.** This mode prepares the precondition before the
+  SUT starts. A SUT that creates, clones, snapshots or flattens images
+  itself uses the raw mapping or librbd, not this mode.
+
+### Partial states and cleanup
+
+Run returns the fixture with its error after any step, and `Terminate`
+releases what exists, in dependency order: the mount, the mapping and then
+the image, by its image ID. The consumers come first: while a consumer's bind
+holds the mount, `Terminate` returns an error that matches
+`kernelclient.ErrUnresolved`, names the holders and changes nothing, and can
+be called again after the consumer is gone. The image is moved to the trash
+under its current name and removed by its ID; an image that took the name
+meanwhile is restored and reported, never removed. An image with snapshots
+that the test made stays, and Terminate reports it.
+
+The owner record of the mapping also holds its filesystem mount, so
+`kernelclient.Inspect` and `Recover` see both: Recover unmounts an orphaned
+filesystem mount, and only then unmaps the device, and retains both while a
+consumer holds the mount. The image belongs to the cluster, not to the engine
+kernel: after the owner process died, it goes with the disposable cluster,
+and `Recover` does not remove it.
+
 ## Limits
 
-- Raw block devices only: no filesystem is created or mounted on the device.
+- One filesystem, ext4, on the whole device. No partitions, no other
+  filesystem, no online growth.
+- The engine kernel mounts what the formatter's `mkfs.ext4` makes: an older
+  kernel may refuse the default features of a newer e2fsprogs.
 - The mapping belongs to the engine kernel, not to a container. A test
   process that dies leaves it mapped until `kernelclient.Recover`.
 - Docker Desktop and Linux engines whose kernel registers the RBD driver.

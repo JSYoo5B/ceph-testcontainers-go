@@ -9,6 +9,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -67,6 +68,158 @@ func ExampleRun() {
 	written := run(ctx, sut, "head -c 1048576 /dev/urandom > /tmp/p && dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null && sha256sum < /tmp/p")
 	read := run(ctx, admin, "rbd export krbd/volume - 2>/dev/null | head -c 1048576 | sha256sum")
 	fmt.Println(written == read, mapping.Device.Path, mapping.Device.ClientID)
+}
+
+// A fresh ext4 filesystem on an image that Run creates is handed to a
+// separate SUT container that runs as UID 1000 and has neither Ceph nor
+// filesystem tools, credentials or privileges. The SUT writes and flushes a
+// file; after Remount, debugfs reads the same bytes from a read-only mapping
+// of a snapshot, without the kernel's ext4. debian:bookworm-slim is an
+// ordinary image with e2fsprogs. The engine kernel must register the RBD
+// driver and ext4. This example is compiled, not run.
+func ExampleRun_filesystem() {
+	const image = "quay.io/ceph/ceph:v20.2.5"
+	ctx := context.Background()
+	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	if cluster != nil {
+		defer func() { _ = cluster.Terminate(context.Background()) }()
+	}
+	if err != nil {
+		panic(err)
+	}
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
+		panic(err)
+	}
+	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
+		panic(err)
+	}
+	admin, err := cluster.ClientContainer(ctx)
+	if err != nil {
+		panic(err)
+	}
+	identity, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=krbd"})
+	if err != nil {
+		panic(err)
+	}
+	facts, err := ceph.FactsOf(cluster.Container)
+	if err != nil {
+		panic(err)
+	}
+
+	volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume",
+		Filesystem: &krbd.Filesystem{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
+	}))
+	if volume != nil {
+		// The deferred calls run in reverse: every consumer goes before the
+		// filesystem, whose mount a consumer's bind holds.
+		defer func() { _ = volume.Terminate(context.Background()) }()
+	}
+	if err != nil {
+		panic(err)
+	}
+	sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), volume.WithMount("/data"),
+		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "1000:1000" }))
+	if err != nil {
+		panic(err)
+	}
+	written := run(ctx, sut, "head -c 1048576 /dev/urandom > /tmp/p && dd if=/tmp/p of=/data/payload bs=1048576 conv=fsync 2>/dev/null && sha256sum < /tmp/p")
+	if err := sut.Terminate(ctx); err != nil {
+		panic(err)
+	}
+	if err := volume.Remount(ctx); err != nil {
+		panic(err)
+	}
+
+	run(ctx, admin, "rbd snap create krbd/volume@check")
+	snapshot, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume", Snapshot: "check", ReadOnly: true,
+	}))
+	if err != nil {
+		panic(err)
+	}
+	reader, err := testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
+	if err != nil {
+		panic(err)
+	}
+	read := run(ctx, reader, `debugfs -R "cat /payload" /dev/xvdb 2>/dev/null | sha256sum`)
+	_ = reader.Terminate(ctx)
+	_ = snapshot.Terminate(ctx)
+	run(ctx, admin, "rbd snap rm krbd/volume@check")
+	fmt.Println(written == read, volume.Prepared.ID == volume.Device.ImageID, volume.Mount.Type, volume.Mount.UUID)
+}
+
+// A prepared ext4 snapshot seeds two independent filesystem fixtures: each
+// clones the snapshot into its own image and mounts the clone without
+// formatting it, so a SUT's write to one leaves the other and the snapshot
+// unchanged. The caller seeds the source through a raw mapping and a tool
+// container (mke2fs -d writes a populated filesystem without mounting it),
+// snapshots and protects it, and keeps it until the clones are gone. This
+// example is compiled, not run.
+func ExampleRun_clone() {
+	const image = "quay.io/ceph/ceph:v20.2.5"
+	ctx := context.Background()
+	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	if cluster != nil {
+		defer func() { _ = cluster.Terminate(context.Background()) }()
+	}
+	if err != nil {
+		panic(err)
+	}
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
+		panic(err)
+	}
+	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
+		panic(err)
+	}
+	admin, err := cluster.ClientContainer(ctx)
+	if err != nil {
+		panic(err)
+	}
+	run(ctx, admin, "rbd create krbd/seed --size 64")
+	identity, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=krbd"})
+	if err != nil {
+		panic(err)
+	}
+	facts, err := ceph.FactsOf(cluster.Container)
+	if err != nil {
+		panic(err)
+	}
+	raw, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "seed"}))
+	if err != nil {
+		panic(err)
+	}
+	writer, err := testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), raw.WithDevice("/dev/xvdb"))
+	if err != nil {
+		panic(err)
+	}
+	seed := run(ctx, writer, "mkdir /seed && echo seed > /seed/data && mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null && sha256sum < /seed/data")
+	_ = writer.Terminate(ctx)
+	_ = raw.Terminate(ctx)
+	run(ctx, admin, "rbd snap create krbd/seed@base && rbd snap protect krbd/seed@base")
+
+	var reads []string
+	for _, name := range []string{"child-a", "child-b"} {
+		child, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+			Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: name,
+			Filesystem: &krbd.Filesystem{Source: &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}},
+		}))
+		if child != nil {
+			defer func() { _ = child.Terminate(context.Background()) }()
+		}
+		if err != nil {
+			panic(err)
+		}
+		sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), child.WithMount("/data"))
+		if err != nil {
+			panic(err)
+		}
+		defer func() { _ = sut.Terminate(context.Background()) }()
+		reads = append(reads, run(ctx, sut, "sha256sum < /data/data"))
+		run(ctx, sut, "echo "+name+" > /data/data && sync")
+		fmt.Println(child.Prepared.Parent.ImageID != child.Prepared.ID, child.Prepared.Parent.SnapshotID)
+	}
+	fmt.Println(reads[0] == seed, reads[1] == seed)
 }
 
 // run runs a shell command in ctr and returns its first output field.
