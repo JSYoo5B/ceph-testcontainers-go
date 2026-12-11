@@ -1,0 +1,19 @@
+name: Task
+description: Work that is neither a defect nor a new capability, such as documentation, refactoring, CI maintenance or an audit.
+type: Task
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What the work achieves and why it is needed now.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: The checks that show the work is done.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
