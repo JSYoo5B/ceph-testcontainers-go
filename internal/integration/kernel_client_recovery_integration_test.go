@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -73,8 +74,13 @@ var ownerLossModes = []string{"creation", "handoff", "uncertain-krbd", "uncertai
 // Recover without their handles to release exactly what they left, after a
 // refused conflicting allocation and a retained busy device, while this
 // process's own live mapping and mount of a same-named image and filesystem
-// stay. Each release is confirmed from the engine kernel independently, and
-// a fresh mapping and mount do bounded I/O afterwards.
+// stay. A victim in this process's own cluster, whose helpers are removed,
+// is recovered while the live mapping and mount of the same image and
+// filesystem keep their identity, watcher and I/O, and the record of a gone
+// owner whose device ID a new mapping of the same image reuses is retired
+// without touching the replacement. Each release is confirmed from the
+// engine kernel independently, and a fresh mapping and mount do bounded I/O
+// afterwards.
 func TestKernelClientOwnerLoss(t *testing.T) {
 	if mode := os.Getenv(ownerLossVictimEnv); mode != "" {
 		runOwnerLossVictim(t, mode, os.Getenv(ownerLossDirEnv))
@@ -134,6 +140,120 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 			_ = admin
 		})
 	}
+
+	// A victim in this process's own cluster, of the live owner's image and
+	// filesystem: its owner is gone once its helpers, which hold the leases,
+	// are removed, as Ryuk removes the helpers of a killed owner, while the
+	// cluster keeps running. The live mapping and mount are the bystanders
+	// of the victim's cluster and image.
+	t.Run("same-cluster bystander", func(t *testing.T) {
+		victim := ownerLossMap(t, ctx, cluster, client, "subject", false)
+		victimMount := ownerLossMount(t, ctx, cluster, fs, client)
+		t.Cleanup(func() { ownerLossAbandoned(t, helperImage, victim.Terminate, victimMount.Terminate) })
+		switch {
+		case victim.Device.ClusterFSID != live.Device.ClusterFSID || victim.Device.ImageID != live.Device.ImageID:
+			t.Fatalf("the victim %+v does not map the live owner's image %+v", victim.Device, live.Device)
+		case victim.Device.ClientID == live.Device.ClientID || victim.Device.Device == live.Device.Device:
+			t.Fatalf("the victim %+v shares the live owner's client or device %+v", victim.Device, live.Device)
+		case victimMount.Mount.SuperblockDevice == liveMount.Mount.SuperblockDevice || !strings.Contains(victimMount.Mount.Options, "fsid="+live.Device.ClusterFSID):
+			t.Fatalf("the victim's mount %+v is not a separate mount of the live owner's filesystem %+v", victimMount.Mount, liveMount.Mount)
+		}
+		for _, helper := range []testcontainers.Container{victim.Container, victimMount.Container} {
+			if err := helper.Terminate(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		point := ownerLossCheckpoint{Mode: "same-cluster", Mapping: victim.RecordID, Device: victim.Device, Mount: victimMount.RecordID, Mounted: victimMount.Mount}
+		left := waitOwnerGone(t, ctx, helperImage, live.RecordID, liveMount.RecordID)
+		requireOrphaned(t, left, point)
+		recovered := recoverAll(t, ctx, helperImage)
+		report, _ := json.Marshal(recovered.Resources)
+		t.Logf("OWNER_LOSS_SAME_CLUSTER %s", report)
+		for _, r := range recovered.Resources {
+			switch r.ID {
+			case live.RecordID, liveMount.RecordID:
+				if r.Outcome != kernelclient.OutcomeOwned || r.Action != "none" {
+					t.Fatalf("Recover acted on a bystander of the victim's cluster %+v", r)
+				}
+			case victim.RecordID, victimMount.RecordID:
+				if r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" {
+					t.Fatalf("Recover did not release the victim's resource %+v", r)
+				}
+			}
+		}
+		requireKernelAbsent(t, ctx, point)
+		requireLiveIntact(t, ctx, live, liveMount)
+		status, err := rbd.ImageClients(ctx, cluster, ownerLossPool, "", "subject")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(status.Watchers, func(w rbd.ImageWatcher) bool { return fmt.Sprintf("client%d", w.ClientID) == live.Device.ClientID }) {
+			t.Fatalf("the live owner's watcher %s went with the victim: %+v", live.Device.ClientID, status.Watchers)
+		}
+		consumer, err := testcontainers.Run(ctx, ownerLossConsumer, testcontainers.WithEntrypoint("sleep", "infinity"),
+			live.WithDevice("/dev/xvdb"), liveMount.WithMount("/data"))
+		testcontainers.CleanupContainer(t, consumer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := ownerLossExec(t, ctx, consumer, `set -e; yes bystander | head -c 1048576 > /tmp/p
+dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/bystander bs=1048576 conv=fsync 2>/dev/null
+a=$(sha256sum /tmp/p | cut -d' ' -f1); b=$(dd if=/dev/xvdb bs=1048576 count=1 2>/dev/null | sha256sum | cut -d' ' -f1); c=$(sha256sum /data/bystander | cut -d' ' -f1)
+[ "$a" = "$b" ] && [ "$a" = "$c" ] && echo "$a"`)
+		t.Logf("OWNER_LOSS_BYSTANDER_IO device=%s mount=%s payload=%s", live.Device.Path, liveMount.Mount.SuperblockDevice, out)
+		if err := consumer.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// The gone owner's device is unmapped outside the fixtures, and a new
+	// mapping of the same image by the same identity gets its device ID,
+	// /dev/rbdN name and block numbers: only the kernel client ID differs.
+	// The record must not claim the replacement.
+	t.Run("recycled replacement", func(t *testing.T) {
+		victim := ownerLossMap(t, ctx, cluster, client, "subject", false)
+		t.Cleanup(func() { ownerLossAbandoned(t, helperImage, victim.Terminate) })
+		if err := victim.Container.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		harness.RemoveKernelRBDDevice(t, ctx, victim.Device.Device)
+		replacement := ownerLossMap(t, ctx, cluster, client, "subject", false)
+		defer func() {
+			if err := replacement.Terminate(context.WithoutCancel(ctx)); err != nil {
+				t.Errorf("terminate the replacement: %v", err)
+			}
+		}()
+		reused, old := replacement.Device, victim.Device
+		if reused.Device != old.Device || reused.Path != old.Path || reused.Major != old.Major || reused.Minor != old.Minor || reused.ClientID == old.ClientID {
+			t.Fatalf("the replacement %+v does not reuse the gone owner's device %+v with another client", reused, old)
+		}
+		inventory, err := kernelclient.Inspect(ctx, helperImage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := resourceOf(inventory, victim.RecordID); r == nil || r.Outcome != kernelclient.OutcomeReleased {
+			t.Fatalf("the gone owner's record beside the replacement is %+v", r)
+		}
+		if r := resourceOf(inventory, replacement.RecordID); r == nil || r.Outcome != kernelclient.OutcomeOwned {
+			t.Fatalf("the replacement's record is %+v", r)
+		}
+		recovered := recoverAll(t, ctx, helperImage)
+		report, _ := json.Marshal(recovered.Resources)
+		t.Logf("OWNER_LOSS_RECYCLED device=%s path=%s gone=%s replacement=%s %s", reused.Device, reused.Path, old.ClientID, reused.ClientID, report)
+		if r := resourceOf(recovered, victim.RecordID); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "retired" {
+			t.Fatalf("Recover did not retire the gone owner's record: %+v", r)
+		}
+		if r := resourceOf(recovered, replacement.RecordID); r == nil || r.Outcome != kernelclient.OutcomeOwned || r.Action != "none" {
+			t.Fatalf("Recover acted on the replacement: %+v", r)
+		}
+		if observed, err := replacement.Observe(ctx); err != nil || *observed != reused {
+			t.Fatalf("the replacement changed: %+v, %v", observed, err)
+		}
+		if !ownerLossKernel(t, ctx).hasDevice(reused) {
+			t.Fatalf("the kernel lost the replacement %+v", reused)
+		}
+		requireLiveIntact(t, ctx, live, liveMount)
+	})
 
 	t.Run("competing reclaimers", func(t *testing.T) {
 		var wg sync.WaitGroup
@@ -252,6 +372,21 @@ func ownerLossTerminate(t *testing.T, m *krbd.Container, mounted *kernelmount.Co
 	}
 	if err := m.Terminate(ctx); err != nil {
 		t.Errorf("terminate the mapping: %v", err)
+	}
+}
+
+// ownerLossAbandoned is the cleanup of a fixture whose helper a subtest
+// removed: its Terminate can no longer reach the helper, so what a failed
+// subtest left is recovered here.
+func ownerLossAbandoned(t *testing.T, img string, terminate ...func(context.Context, ...testcontainers.TerminateOption) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	for _, f := range terminate {
+		_ = f(ctx)
+	}
+	if _, err := kernelclient.Recover(ctx, img); err != nil {
+		t.Errorf("recover what the subtest left: %v", err)
 	}
 }
 
