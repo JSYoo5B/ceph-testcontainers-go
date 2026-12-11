@@ -333,7 +333,8 @@ archive layout and the verification model.
 ### The failure archive
 
 A passing test collects and writes nothing. In a failed test, the archive
-runs `diagnostics.Collect` and `diagnostics.CollectCrashMetadata` at the same time, within
+runs `diagnostics.Collect`, `diagnostics.CollectCrashMetadata` and, for registered kernel
+client fixtures, `diagnostics.CollectKernelClients` at the same time, within
 the cooperative `ArchiveTimeout` budget, and writes each report it gets even when the collector
 returned an error, so a failed query or container leaves the rest. It writes
 into a new directory `ceph-<cluster>-<execution ID>`, where the execution ID
@@ -348,6 +349,7 @@ archive budget.
 | --- | --- |
 | `diagnostics.json` | The `diagnostics.Report`, absent when the collector returned none. |
 | `crash-metadata.json` | The `diagnostics.CrashMetadataReport`, absent when the collector returned none. |
+| `kernel-clients.json` | The `diagnostics.KernelClientReport` of the targets registered with [`CollectKernelClient`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#Finalization.CollectKernelClient), absent without one or when the collector returned none. |
 | `verification-<n>-<name>.json` | The `finalize.VerificationReport` of each [verification](#verify) whose check ran, in activation order. |
 | `verification-<n>-<name>-logs.jsonl` | With `ArchiveLogs`, every line of that verification's window that its log check read, one JSON object per line (see [Verify](#verify)). |
 | `capture-<n>-<name>.json` | The report of each [settled capture](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#Finalization.Capture) that returned one, numbered by registration order. |
