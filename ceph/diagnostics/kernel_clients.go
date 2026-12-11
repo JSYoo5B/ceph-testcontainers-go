@@ -123,8 +123,9 @@ const (
 
 // KernelObservation records one observation and how it ended. Each has its
 // own time: observations are not an atomic snapshot of the engine or the
-// cluster. Truncated marks a list cut at MaxItems or a text cut at
-// MaxOutputBytes.
+// cluster. Truncated marks a list cut at MaxItems, or a text cut or left out
+// at MaxOutputBytes: free text is cut, a value that identifies a native
+// resource is omitted whole, and the target or report observation names it.
 type KernelObservation struct {
 	Source     string                  `json:"source"`
 	Status     KernelObservationStatus `json:"status"`

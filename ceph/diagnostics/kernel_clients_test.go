@@ -459,19 +459,32 @@ func TestCollectKernelClientsTruncates(t *testing.T) {
 	if o := observation(t, report.Targets[0], kernelSourceRBDClients); len(o.Error) > 64 || !o.Truncated {
 		t.Fatalf("error = %q", o.Error)
 	}
-	// Every other text is cut at the limit too, and marked on its target or
-	// on the report.
+	// Free text is cut at the limit; a structural value is never cut, only
+	// omitted, and the gap names it on its target or on the report.
 	fake = presentEngine()
 	fake.engineInfo.KernelVersion = strings.Repeat("k", 100)
 	fake.replies[mountRecord] = strings.Replace(fake.replies[mountRecord], `"command":"sh"`, `"command":"`+strings.Repeat("c", 100)+`"`, 1)
 	report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{MaxOutputBytes: 64})
 	mount = report.Targets[1]
-	if len(report.Engine.KernelVersion) != 64 || !observation(t, KernelClientEvidence{Name: "report", Observations: report.Observations}, kernelSourceReport).Truncated ||
-		report.Complete || len(mount.Holders[0].Command) != 64 || !observation(t, mount, kernelSourceTarget).Truncated || mount.Complete {
+	gap, ok := find(report.Observations, kernelSourceReport)
+	if report.Engine.KernelVersion != "" || !ok || !gap.Truncated || !strings.Contains(gap.Error, "Engine.KernelVersion") || report.Complete ||
+		len(mount.Holders[0].Command) != 64 || !observation(t, mount, kernelSourceTarget).Truncated || mount.Complete {
 		t.Fatalf("texts beyond the limit: %+v", report)
 	}
 	if _, ok := find(report.Targets[0].Observations, kernelSourceTarget); ok {
 		t.Fatalf("a target without a cut text is marked: %+v", report.Targets[0].Observations)
+	}
+	// At the smallest limit, enums stay whole and every structural value is
+	// whole or omitted, never a fragment.
+	report, _ = collectWith(t, presentEngine(), liveTargets(), KernelClientConfig{MaxOutputBytes: 1})
+	for i, target := range report.Targets {
+		if target.State != KernelClientPresent || target.Kind == "" || target.RecordID != "" || target.Request.ClusterFSID != "" ||
+			observation(t, target, kernelSourceRecord).Status != KernelObserved || !observation(t, target, kernelSourceTarget).Truncated {
+			t.Fatalf("target %d at a 1 byte limit: %+v", i, target)
+		}
+	}
+	if report.ClusterFSID != "" || len(report.Targets[0].Watchers) != 1 || report.Targets[0].Watchers[0].Address != "" || report.Targets[0].Watchers[0].ClientID != 4235 {
+		t.Fatalf("report at a 1 byte limit: %+v", report)
 	}
 }
 
@@ -500,6 +513,13 @@ func TestCollectKernelClientsRedactsAndExcludesPrivateData(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "[REDACTED]") || report.Targets[1].RecordedMount.Hostname != "ctg-kmount-22222222" {
 		t.Fatalf("redaction or correlation lost: %s", data)
+	}
+	// A structural value that holds a redacted value is omitted, not altered.
+	report, _ = collectWith(t, presentEngine(), liveTargets(), KernelClientConfig{RedactValues: []string{"ctg-kmount-22222222"}})
+	mount := report.Targets[1]
+	if gap := observation(t, mount, kernelSourceTarget); mount.RecordedMount.Hostname != "" || mount.Sessions[0].Hostname != "" ||
+		gap.Truncated || !strings.Contains(gap.Error, "RecordedMount.Hostname") || mount.Sessions[0].ID != 4301 {
+		t.Fatalf("a redacted structural value: %+v", mount)
 	}
 }
 

@@ -78,8 +78,11 @@ an atomic snapshot.
 
 - The server's view is read only for a resource tied to the cluster: the
   record or the fixture names the cluster's FSID, which the collection read,
-  and the mapped image's ID or the mount's filesystem. An image name that
-  now names another image ID is not reported as the mapping's. Otherwise,
+  and the mapped image's ID or the mount's filesystem. The image's watchers
+  and locks are read from the header object of the ID that its name
+  resolves to, and an ID other than the mapped one is not reported. The MDS
+  sessions are read from the daemons of the filesystem's FSMap ID, each by
+  its GID. Otherwise,
   and for another cluster's resource, that observation is `unavailable`.
   Clients read before a later read failed are kept beside the failure.
 
@@ -100,10 +103,15 @@ an atomic snapshot.
   its per-mount options, which can differ from its superblock's), the
   holders' process, container and number of mount points. Mount sources and
   options, holders' paths, keyrings and environment variables are never
-  collected. Every text is redacted as in `Collect` and cut at
-  `MaxOutputBytes`; a cut text marks its observation, or a `target` or
-  `report` observation, truncated. A refused target reports only its valid
-  name and the refusal.
+  collected. States, statuses, sources, kinds and outcomes are reported as
+  they are. Free text (a target's name, an observation's error, the
+  verdict's detail, a holder's command) is redacted as in `Collect` and cut
+  at `MaxOutputBytes`. Every other value identifies a native resource and is
+  never altered. If redaction would change it, or it is longer than
+  `MaxOutputBytes`, it is omitted. A `target` or `report` observation names
+  each cut or omitted field, and is truncated when a text was cut or left
+  out for its length. A refused target reports only its valid name and the
+  refusal.
 - `Complete` describes the evidence obtained, not the health of a resource,
   the durability of data or the success of a cleanup.
 

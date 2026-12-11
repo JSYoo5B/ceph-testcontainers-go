@@ -692,27 +692,36 @@ func bounded[T any](items []T, limit int) ([]T, bool) {
 }
 
 // finish redacts and bounds every text, decides completeness and joins the
-// observation errors. A cut error marks its observation truncated; another
-// cut text adds a truncated observation to its target, or to the report.
+// observation errors. Enum values are kept as they are. Free text (a target
+// name, an observation error, a verdict detail, a holder command) is
+// redacted and cut at MaxOutputBytes. A structural value (an identifier, a
+// name, a path or an address that ties the report to a native resource) is
+// never altered: one that redaction would change, or that is longer than
+// MaxOutputBytes, is omitted. A gap note on the target, or on the report,
+// names every cut or omitted field.
 func (run *kernelRun) finish(ctx context.Context, report *KernelClientReport, secrets []string) (*KernelClientReport, error) {
 	redact := evidence.Redactor(slices.Concat(run.config.RedactValues, secrets))
 	limit := run.config.MaxOutputBytes
-	cut := func(source string) KernelObservation {
+	gap := func(source string, budget *textBudget) KernelObservation {
 		at := run.now()
-		return KernelObservation{Source: source, Status: KernelObserved, StartedAt: at, FinishedAt: at, Truncated: true}
+		return KernelObservation{Source: source, Status: KernelObserved, StartedAt: at, FinishedAt: at, Error: budget.note(), Truncated: budget.truncated()}
 	}
 	observations, targets := report.Observations, report.Targets
 	report.Observations, report.Targets = nil, nil
-	if scrubStrings(reflect.ValueOf(report).Elem(), redact, limit) {
-		observations = append(observations, cut(kernelSourceReport))
+	budget := &textBudget{redact: redact, limit: limit}
+	budget.walk(reflect.ValueOf(report).Elem(), "")
+	if budget.note() != "" {
+		observations = append(observations, gap(kernelSourceReport, budget))
 	}
 	report.Observations, report.Targets = observations, targets
 	for i := range report.Targets {
 		target := &report.Targets[i]
 		observations := target.Observations
 		target.Observations = nil
-		if scrubStrings(reflect.ValueOf(target).Elem(), redact, limit) {
-			observations = append(observations, cut(kernelSourceTarget))
+		budget := &textBudget{redact: redact, limit: limit}
+		budget.walk(reflect.ValueOf(target).Elem(), "")
+		if budget.note() != "" {
+			observations = append(observations, gap(kernelSourceTarget, budget))
 		}
 		target.Observations = observations
 	}
@@ -747,31 +756,96 @@ func (run *kernelRun) finish(ctx context.Context, report *KernelClientReport, se
 	return report, errors.Join(errs...)
 }
 
-// scrubStrings replaces every exported string of v, a part of a report, by
-// its redaction cut at limit bytes. It reports whether a text was cut.
-func scrubStrings(v reflect.Value, redact func(string) string, limit int) bool {
-	cut := false
+// The enum types of a report, which are reported as they are.
+var kernelEnums = map[reflect.Type]bool{
+	reflect.TypeFor[KernelClientState]():       true,
+	reflect.TypeFor[KernelObservationStatus](): true,
+	reflect.TypeFor[kernelclient.Kind]():       true,
+	reflect.TypeFor[kernelclient.Outcome]():    true,
+}
+
+// The free text fields of a report, by their struct type and field name;
+// every other string is structural.
+var kernelFreeText = map[reflect.Type][]string{
+	reflect.TypeFor[KernelClientEvidence](): {"Name"},
+	reflect.TypeFor[KernelRecordVerdict]():  {"Detail"},
+	reflect.TypeFor[KernelHolder]():         {"Command"},
+}
+
+// textBudget applies the redaction and the text limit to a part of a report
+// and records the fields it cut or omitted.
+type textBudget struct {
+	redact                func(string) string
+	limit                 int
+	cut, large, sensitive []string
+}
+
+func (b *textBudget) walk(v reflect.Value, path string) {
 	switch v.Kind() {
 	case reflect.Pointer:
 		if !v.IsNil() {
-			cut = scrubStrings(v.Elem(), redact, limit)
+			b.walk(v.Elem(), path)
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if v.Type().Field(i).IsExported() {
-				cut = scrubStrings(v.Field(i), redact, limit) || cut
+			field := v.Type().Field(i)
+			if !field.IsExported() || kernelEnums[field.Type] {
+				continue
 			}
+			name := strings.TrimPrefix(path+"."+field.Name, ".")
+			if field.Type.Kind() == reflect.String && slices.Contains(kernelFreeText[v.Type()], field.Name) {
+				b.text(v.Field(i), name)
+				continue
+			}
+			b.walk(v.Field(i), name)
 		}
 	case reflect.Slice:
 		for i := range v.Len() {
-			cut = scrubStrings(v.Index(i), redact, limit) || cut
+			b.walk(v.Index(i), fmt.Sprintf("%s[%d]", path, i))
 		}
 	case reflect.String:
-		if v.CanSet() {
-			text, clipped := evidence.BoundText(redact(v.String()), limit)
-			v.SetString(text)
-			cut = clipped
+		b.value(v, path)
+	}
+}
+
+// text redacts a free text and cuts it at the limit.
+func (b *textBudget) text(v reflect.Value, path string) {
+	text, clipped := evidence.BoundText(b.redact(v.String()), b.limit)
+	v.SetString(text)
+	if clipped {
+		b.cut = append(b.cut, path)
+	}
+}
+
+// value keeps a structural value whole or omits it.
+func (b *textBudget) value(v reflect.Value, path string) {
+	switch value := v.String(); {
+	case value == "":
+	case b.redact(value) != value:
+		v.SetString("")
+		b.sensitive = append(b.sensitive, path)
+	case len(value) > b.limit || !utf8.ValidString(value):
+		v.SetString("")
+		b.large = append(b.large, path)
+	}
+}
+
+func (b *textBudget) truncated() bool { return len(b.cut)+len(b.large) > 0 }
+
+// note names the cut and omitted fields, empty when there are none.
+func (b *textBudget) note() string {
+	var parts []string
+	for _, part := range []struct {
+		what   string
+		fields []string
+	}{
+		{"cut at MaxOutputBytes", b.cut},
+		{"omitted, longer than MaxOutputBytes", b.large},
+		{"omitted, they hold redacted values", b.sensitive},
+	} {
+		if len(part.fields) > 0 {
+			parts = append(parts, part.what+": "+strings.Join(part.fields, ", "))
 		}
 	}
-	return cut
+	return strings.Join(parts, "; ")
 }

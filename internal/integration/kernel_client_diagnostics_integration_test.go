@@ -200,6 +200,10 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 		!report.Targets[1].Observations[0].Truncated {
 		t.Fatalf("truncation: %+v", report.Targets)
 	}
+	// A record ID longer than the limit is omitted whole, never cut.
+	if report.Targets[0].RecordID != "" || report.Targets[0].Kind != kernelclient.KindCephFSMount {
+		t.Fatalf("a structural value at the limit: %+v", report.Targets[0])
+	}
 
 	// An unresolved cleanup: the consumer still holds the device, so the
 	// mapping is retained, and the collection reports it present.
