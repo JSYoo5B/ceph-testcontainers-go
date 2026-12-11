@@ -136,3 +136,50 @@ func TestRBDImageClientsRefusesInvalidNamesBeforeCommands(t *testing.T) {
 		t.Fatal("nil cluster was accepted")
 	}
 }
+
+// parseImageClients parses the two documents of a status as imageClients
+// does.
+func parseImageClients(watcherData, lockData []byte) (*ImageClientStatus, error) {
+	watchers, err := parseImageWatchers(watcherData)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := parseImageLocks(lockData)
+	if err != nil {
+		return nil, err
+	}
+	return &ImageClientStatus{Watchers: watchers, Locks: locks}, nil
+}
+
+func imageLockHeader(data []byte, image string) (string, error) {
+	_, header, err := imageHeader(data, image)
+	return header, err
+}
+
+// TestRBDImageClientsBindsTheImageID reads the image ID around the watchers,
+// refuses a name that changed images meanwhile, and keeps the ID and the
+// watchers when the later lock read fails.
+func TestRBDImageClientsBindsTheImageID(t *testing.T) {
+	control := newRBDTestControl()
+	control.watchers = `{"watchers":[{"address":"10.0.0.1:0/2","client":4204,"cookie":92}]}`
+	status, err := imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk")
+	if err != nil || status.ImageID != "abc" || len(status.Watchers) != 1 || status.Locks == nil {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	control.fail = "rados --pool images --format json lock info rbd_header.abc rbd_lock"
+	status, err = imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk")
+	if err == nil || status == nil || status.ImageID != "abc" || len(status.Watchers) != 1 || status.Locks != nil {
+		t.Fatalf("a failed lock read: %+v, %v", status, err)
+	}
+	control.fail = ""
+	control.imageIDs = []string{"abc", "def"}
+	status, err = imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk")
+	if err == nil || status != nil || !strings.Contains(err.Error(), "changed from header rbd_header.abc to rbd_header.def") {
+		t.Fatalf("a replaced image: %+v, %v", status, err)
+	}
+	control.imageIDs = nil
+	control.fail = "rbd status --pool images --image disk --format json"
+	if status, err = imageClients(t.Context(), rbdTestCluster(control), "images", "", "disk"); err == nil || status != nil {
+		t.Fatalf("a failed watcher read: %+v, %v", status, err)
+	}
+}

@@ -266,6 +266,10 @@ type rbdTestControl struct {
 	ignoreInit, skipTrash     bool
 	fail                      string
 	mapOverride, listOverride string
+	// watchers is the rbd status document; imageIDs are the IDs that
+	// successive rbd info reads report, abc after them.
+	watchers string
+	imageIDs []string
 }
 
 func newRBDTestControl() *rbdTestControl {
@@ -327,8 +331,15 @@ func (control *rbdTestControl) Exec(_ context.Context, args []string, _ ...tcexe
 			}
 		case "rbd status --pool images --image disk --format json":
 			output = `{"watchers":[]}`
+			if control.watchers != "" {
+				output = control.watchers
+			}
 		case "rbd info --pool images --image disk --format json":
-			output = `{"format":2,"id":"abc"}`
+			id := "abc"
+			if len(control.imageIDs) > 0 {
+				id, control.imageIDs = control.imageIDs[0], control.imageIDs[1:]
+			}
+			output = fmt.Sprintf(`{"format":2,"id":%q}`, id)
 		case "rados --pool images --format json lock info rbd_header.abc rbd_lock":
 			output = `{"name":"rbd_lock","type":"none","tag":"","lockers":[]}`
 		default:

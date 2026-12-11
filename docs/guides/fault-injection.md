@@ -1224,7 +1224,8 @@ if err != nil {
   an unfenced old owner asks for the lock back, gets it, and its write
   succeeds.
 - Watchers and locks are two separate reads, so poll for a stable answer
-  during a handover. `expect.ImageClients` in
+  during a handover. `ImageID` is read before and after the watchers; a
+  failed lock read returns the ID and the watchers with its error. `expect.ImageClients` in
   [`rbd/expect`](../../rbd/expect/README.md) evaluates one read against the
   expected owner, its watch and departed watchers, and names each difference.
 
