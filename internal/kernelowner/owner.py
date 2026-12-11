@@ -28,6 +28,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -970,9 +971,22 @@ def present_mapping(rid):
     return record, current
 
 
-def cmd_blank(rid, lock_seconds):
-    """Refuses unless the record's device carries no signature: only a
-    blank device of the record's own image may be formatted."""
+def held_device(pid):
+    """The device numbers of the block device that process pid holds open on
+    descriptor 3, or None."""
+    try:
+        st = os.stat("%s/%d/fd/3" % (PROC, pid))
+    except OSError:
+        return None
+    return (os.major(st.st_rdev), os.minor(st.st_rdev)) if stat.S_ISBLK(st.st_mode) else None
+
+
+def cmd_blank(rid, holder, lock_seconds):
+    """Refuses unless the record's device carries no signature and process
+    holder, the formatter, holds that device open: only a blank device of
+    the record's own image may be formatted. The formatter's open device
+    cannot be unmapped, and its device numbers cannot be reused, until the
+    formatter is gone."""
     lock(lock_seconds, rid)
     record, current = present_mapping(rid)
     if record.get("fs"):
@@ -981,6 +995,10 @@ def cmd_blank(rid, lock_seconds):
         refuse("invalid", "the mapping is read-only")
     if not blank(device_path(current), current["size"]):
         refuse("invalid", "the device of the record's image is not blank; nothing was formatted")
+    held = held_device(holder)
+    if held != (current.get("major"), current.get("minor")):
+        refuse("invalid", "the formatter holds %s, not the record's device %s:%s; nothing was formatted"
+               % ("%d:%d" % held if held else "no block device", current.get("major"), current.get("minor")))
     emit(status="ok", native=current)
 
 
@@ -1292,7 +1310,7 @@ def main(argv):
     if command == "umount":
         cmd_umount(check_id(args[0]), float(args[1]))
     if command == "blank":
-        cmd_blank(check_id(args[0]), float(args[1]))
+        cmd_blank(check_id(args[0]), int(args[1]), float(args[2]))
     if command == "fsmount":
         cmd_fsmount(check_id(args[0]), json.loads(args[1]), float(args[2]))
     if command == "fsumount":

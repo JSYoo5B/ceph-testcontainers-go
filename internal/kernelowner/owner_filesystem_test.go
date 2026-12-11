@@ -169,8 +169,8 @@ func ext4Image(size int, uuid string) []byte {
 }
 
 // TestFormatAndMountRefusals refuses, before any mutation, to format a
-// device with any data in its signature areas or one that is not the
-// record's present mapping, and to mount a device without an ext4
+// device with any data in its signature areas, one that is not the
+// record's present mapping or one that the formatter does not hold open, and to mount a device without an ext4
 // superblock or with another filesystem UUID than the expected one, or on
 // an engine without ext4.
 func TestFormatAndMountRefusals(t *testing.T) {
@@ -186,16 +186,23 @@ func TestFormatAndMountRefusals(t *testing.T) {
 	data, _ := json.Marshal(record)
 	write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(data))
 
+	// The formatter's descriptor 3 must be the record's block device: a
+	// process without it, or one that holds a regular file, is refused.
 	e.blockDevice(t, "1", make([]byte, size))
-	if got := e.run(t, "blank", filesystemRecord, "5"); got["status"] != "ok" {
-		t.Fatalf("blank device: %v", got)
+	e.process(t, "300", "formatter", "mnt:[3]")
+	write(t, filepath.Join(e.proc, "300/fd/3"), "")
+	for _, holder := range []string{"300", "301"} {
+		got := e.run(t, "blank", filesystemRecord, holder, "5")
+		if got["status"] != "refused" || !strings.Contains(got["message"].(string), "the formatter holds no block device") {
+			t.Errorf("blank device held by %s: %v", holder, got)
+		}
 	}
 	for name, content := range map[string][]byte{
 		"head signature": ext4Image(size, fsUUID),
 		"tail signature": append(make([]byte, size-512), []byte(strings.Repeat("x", 512))...),
 	} {
 		e.blockDevice(t, "1", content)
-		if got := e.run(t, "blank", filesystemRecord, "5"); got["status"] != "refused" || got["kind"] != "invalid" {
+		if got := e.run(t, "blank", filesystemRecord, "300", "5"); got["status"] != "refused" || !strings.Contains(got["message"].(string), "not blank") {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
@@ -226,7 +233,7 @@ func TestFormatAndMountRefusals(t *testing.T) {
 	// A device number that now maps another image is not the record's.
 	e.device(t, mapping("1", "other", "client4300"))
 	e.blockDevice(t, "1", make([]byte, size))
-	for _, command := range [][]string{{"blank", filesystemRecord, "5"}, {"fsmount", filesystemRecord, `{}`, "5"}} {
+	for _, command := range [][]string{{"blank", filesystemRecord, "300", "5"}, {"fsmount", filesystemRecord, `{}`, "5"}} {
 		if got := e.run(t, command...); got["status"] != "refused" || !strings.Contains(got["message"].(string), "replaced") {
 			t.Errorf("%s of a replaced mapping: %v", command[0], got)
 		}
