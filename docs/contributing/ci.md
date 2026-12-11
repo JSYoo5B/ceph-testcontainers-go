@@ -1676,9 +1676,19 @@ lets Ryuk remove their helpers, consumers and clusters, and requires
 `kernelclient.Recover` in a later process to release exactly what they left
 after a refused conflicting allocation and a retained busy device, while this
 process's own live mapping and mount stay; it confirms each release from the
-engine kernel and does fresh I/O afterwards. Every test of the three batches
-skips when the engine kernel has no RBD bus or no ceph filesystem type
-registered, and none loads a module. On Docker Desktop, load
+engine kernel and does fresh I/O afterwards. `krbd_filesystem`
+(`TestKRBDFilesystem`, `TestHostNetworkKRBDFilesystem`,
+`TestKRBDFilesystemRefusals`, `TestKRBDFilesystemFailures`,
+`TestKRBDFilesystemOwnerLoss`, `TestKRBDFilesystemClones`,
+`TestHostNetworkKRBDFilesystemClones`, `TestKRBDFilesystemCloneRefusals`)
+exercises the filesystem mode of `rbd/krbd`: a fresh ext4 filesystem and two
+clones of one prepared snapshot handed to ordinary SUTs, their native image,
+parent, mapping and mount identities, payloads read back through a remount
+and independently with debugfs, refusals that create or format nothing,
+failures after each preparation step, and owner-loss recovery that unmounts
+before it unmaps. Its formatter and seed writer are `debian:bookworm-slim`.
+Every test of the four batches skips when the engine kernel has no RBD bus
+or no ceph filesystem type registered, and none loads a module. On Docker Desktop, load
 operator-supplied modules first with the
 [module setup](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients).
 

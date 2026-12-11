@@ -6,7 +6,9 @@ the server side its integration test needs: initialized pools, namespaces,
 observation of image watchers and locks, backup transport between clusters and
 the immutable object cache. Image operations themselves (create, clone,
 snapshot, trash, migration, encryption, locks) belong to the client under test
-and are not wrapped. See
+and are not wrapped; the filesystem mode of [`rbd/krbd`](krbd/README.md)
+creates or clones only the one image that it prepares for a file-based
+system under test. See
 [API purpose and purpose tags](../docs/guides/api-purpose.md).
 
 ```
@@ -73,8 +75,8 @@ if err != nil {
   `rbd` commands, and rbd-aux the immutable object cache and mirroring; see
   [Releases and images](../docs/guides/releases-and-images.md).
 - No kernel RBD, `rbd-nbd` or `/dev/mapper`: containers run unprivileged with no
-  host block devices. A kernel RBD mapping is the opt-in
-  [`rbd/krbd`](krbd/README.md). Native clients on the test host need host network mode
+  host block devices. A kernel RBD mapping, and a mounted ext4 filesystem
+  on one, is the opt-in [`rbd/krbd`](krbd/README.md). Native clients on the test host need host network mode
   on a Linux Docker host; see [Host network](../docs/guides/host-network.md).
 - The immutable object cache tests atomic no-replace renames in private
   reservations on both the cache and socket filesystems before launching its

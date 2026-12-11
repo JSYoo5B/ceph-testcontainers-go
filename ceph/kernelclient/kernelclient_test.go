@@ -70,3 +70,19 @@ func TestInspectNeedsImage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDecodeRBDFilesystem(t *testing.T) {
+	raw := `{"status": "ok", "boot": "b", "resources": [{"id": "z", "kind": "krbd", "outcome": "retained", "native": {"id": "1", "client_id": "client9", "major": 252, "minor": 16}, "mount": {"point": "/run/p", "dev": "252:16", "fstype": "ext4", "source": "/dev/rbd1", "uuid": "u"}, "holders": [{"pid": 7}]},
+{"id": "w", "kind": "krbd", "outcome": "orphaned", "native": {"id": "2"}, "mount": {}}]}`
+	inventory, err := decode(kernelowner.Reply{Status: kernelowner.StatusOK, Raw: []byte(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := inventory.Resources[0]
+	if r.RBD == nil || r.RBD.Major != 252 || r.Mount == nil || r.Mount.Device != "252:16" || r.Mount.Type != "ext4" || r.Mount.UUID != "u" || r.CephFS != nil {
+		t.Fatalf("%+v", r)
+	}
+	if plain := inventory.Resources[1]; plain.Mount != nil || plain.RBD == nil {
+		t.Fatalf("a mapping without a filesystem: %+v", plain)
+	}
+}

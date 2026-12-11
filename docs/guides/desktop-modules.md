@@ -241,8 +241,8 @@ mount are made from its network namespace, and the mount point is a
 directory of the VM (`/run/ctg-kernel-clients/mounts`), not of the Mac. A
 consumer receives the device or a bind of that directory, so the bridge and
 host network modes both work and the consumer needs no privilege. The
-optional batches `krbd_fixture`, `cephfs_kernel_mount` and
-`kernel_client_recovery` skip on a kernel without the clients.
+optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`
+and `kernel_client_recovery` skip on a kernel without the clients.
 
 ### Cleanup of mappings and mounts
 

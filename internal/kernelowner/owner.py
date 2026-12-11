@@ -13,6 +13,11 @@ an exclusive flock on the lease file for its whole life, so a free lease means
 that the owner's helper is gone. A mutating command holds the engine lock, and
 passes it to its children, until it ends: a lock that stays held after its
 owner's helper went is a command still running in the kernel.
+
+The record of a kernel RBD mapping that a filesystem fixture prepared also
+holds the ext4 mount of its device (key "fs", with its own intent and
+confirmed phases). The mount is released before the mapping, and a consumer
+that holds the mount holds the mapping too.
 """
 
 import base64
@@ -23,6 +28,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -31,6 +37,7 @@ ENGINE_DIR = "/run/ctg-kernel-clients"
 ROOT = os.environ.get("CTG_KERNEL_ROOT", "/ctg")
 PROC = os.environ.get("CTG_KERNEL_PROC", "/proc")
 SYS = os.environ.get("CTG_KERNEL_SYS", "/sys")
+DEV = os.environ.get("CTG_KERNEL_DEV", "/dev")
 STATE = ROOT + "/state"
 RECORDS = STATE + "/records"
 LEASES = STATE + "/leases"
@@ -45,6 +52,10 @@ ATTRS = ("cluster_fsid", "pool", "pool_ns", "name", "image_id", "current_snap", 
 UNRESOLVED = ("orphaned", "retained", "ambiguous", "pending", "inaccessible")
 CLONE_NEWNS, CLONE_NEWNET = 0x00020000, 0x40000000
 MS_RDONLY, MS_BIND, MS_PRIVATE = 1, 4096, 1 << 18
+EXT_MAGIC = 0xEF53
+# A device is blank when its first and last BLANK bytes are zero: every
+# filesystem and partition table signature lies there.
+BLANK = 1 << 20
 
 
 def emit(**result):
@@ -487,6 +498,13 @@ def unmap_record(rid, lockfd):
     record = load(rid)
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
+    if record.get("fs"):
+        # The filesystem goes first: its mount holds the device open.
+        result = fs_release(record, engine_pid(), lockfd)
+        if result["outcome"] != "released":
+            emit(status="ok", **dict(result, detail="the filesystem mount on the device: " + result["detail"]))
+        del record["fs"]
+        save(record)
     if record.get("phase") != "confirmed":
         found = rbd_candidates(record, records())
         if found:
@@ -581,19 +599,18 @@ def same_mount(entry, native):
 
 def same_superblock(entry, native):
     """Whether a mountinfo entry is a mount of the confirmed mount's
-    superblock: a bind or a copy in another mount namespace keeps its
-    device, source and options. The anonymous device number alone is reused
-    once the superblock is gone."""
-    return bool(native.get("dev")) and entry["fstype"] == "ceph" and all(entry.get(k) == native.get(k) for k in ("dev", "source", "options"))
+    superblock: a bind or a copy in another mount namespace keeps its type,
+    device, source and options. The device number alone is reused once the
+    superblock is gone."""
+    return bool(native.get("dev")) and all(entry.get(k) == native.get(k) for k in ("fstype", "dev", "source", "options"))
 
 
-def cephfs_state(record, engine):
-    """present, covered, displaced, held, replaced or absent; the record's
-    engine mount; and the holders. The record's mount is searched in the
-    whole engine namespace: covered is under another mount at its point,
-    displaced is at another path. Every other mount of its superblock, in
-    the engine namespace or in another one, is a holder."""
-    native = record.get("native") or {}
+def mount_state(native, engine):
+    """present, covered, displaced, held, replaced or absent; the confirmed
+    mount native in the engine namespace; and the holders. The mount is
+    searched in the whole engine namespace: covered is under another mount
+    at its point, displaced is at another path. Every other mount of its
+    superblock, in the engine namespace or in another one, is a holder."""
     point = native.get("point")
     entries = engine_mounts(engine)
     space = ns(engine, "mnt")
@@ -686,14 +703,16 @@ def remove_point(engine, point):
 
 def cephfs_release(record, engine, lockfd):
     try:
-        return cephfs_release_readable(record, engine, lockfd)
+        return mount_release(record["native"], record, engine, lockfd)
     except Unreadable as e:
         return {"outcome": "inaccessible", "detail": "the mount's state cannot be read: %s" % e}
 
 
-def cephfs_release_readable(record, engine, lockfd):
-    state, _, held = cephfs_state(record, engine)
-    point = record["native"]["point"]
+def mount_release(native, record, engine, lockfd):
+    """Unmounts the confirmed mount native of record, never lazily, and
+    confirms that no mount of its superblock is left."""
+    state, _, held = mount_state(native, engine)
+    point = native["point"]
     if state == "covered":
         return {"outcome": "ambiguous", "detail": "another mount covers the mount at its point; unmounting the point would remove that one", "holders": held}
     if state == "displaced":
@@ -708,7 +727,7 @@ def cephfs_release_readable(record, engine, lockfd):
     how, code = unmount_child(engine, point, 0, lockfd, bound(record))
     if how == "pending":
         return {"outcome": "pending", "detail": "the unmount did not end after it was killed; it may still run in the kernel"}
-    after, _, held = cephfs_state(record, engine)
+    after, _, held = mount_state(native, engine)
     if after in ("absent", "replaced"):
         remove_point(engine, point)
         return {"outcome": "released", "detail": "unmounted"}
@@ -905,6 +924,248 @@ def cmd_annotate(rid, values, lock_seconds):
     emit(status="ok")
 
 
+# Filesystems on kernel RBD mappings.
+
+def device_path(m):
+    """The path of mapping m's block device in this helper."""
+    return "%s/rbd%s" % (DEV, m["id"])
+
+
+def ext_uuid(path):
+    """The UUID of the ext2, ext3 or ext4 superblock of the device at path,
+    or "" when the device has none."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            data = os.pread(fd, 1024, 1024)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        raise Unreadable("cannot read %s: %s" % (path, e.strerror or e)) from e
+    if len(data) < 0x78 or int.from_bytes(data[0x38:0x3A], "little") != EXT_MAGIC:
+        return ""
+    u = data[0x68:0x78].hex()
+    return "%s-%s-%s-%s-%s" % (u[:8], u[8:12], u[12:16], u[16:20], u[20:])
+
+
+def blank(path, size):
+    """Whether the first and last BLANK bytes of the device are zero."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            head = os.pread(fd, min(BLANK, size), 0)
+            tail = os.pread(fd, min(BLANK, size), max(0, size - BLANK))
+        finally:
+            os.close(fd)
+    except OSError as e:
+        raise Unreadable("cannot read %s: %s" % (path, e.strerror or e)) from e
+    return len(head) == min(BLANK, size) and not any(head) and not any(tail)
+
+
+def present_mapping(rid):
+    """The confirmed kernel RBD record rid and its mapping, which must be
+    present with the recorded identity."""
+    record = load(rid)
+    if record is None or record.get("kind") != "krbd" or record.get("phase") != "confirmed" or record.get("invalid"):
+        refuse("invalid", "no confirmed kernel RBD record")
+    state, current = rbd_state(record)
+    if state != "present":
+        refuse("invalid", "the record's mapping is %s" % ("absent" if state == "absent" else "replaced by another image"))
+    return record, current
+
+
+def held_device(pid):
+    """The device numbers of the block device that process pid holds open on
+    descriptor 3, or None."""
+    try:
+        st = os.stat("%s/%d/fd/3" % (PROC, pid))
+    except OSError:
+        return None
+    return (os.major(st.st_rdev), os.minor(st.st_rdev)) if stat.S_ISBLK(st.st_mode) else None
+
+
+def cmd_blank(rid, holder, lock_seconds):
+    """Refuses unless the record's device carries no signature and process
+    holder, the formatter, holds that device open: only a blank device of
+    the record's own image may be formatted. The formatter's open device
+    cannot be unmapped, and its device numbers cannot be reused, until the
+    formatter is gone."""
+    lock(lock_seconds, rid)
+    record, current = present_mapping(rid)
+    if record.get("fs"):
+        refuse("invalid", "the device has a filesystem mount")
+    if current.get("read_only"):
+        refuse("invalid", "the mapping is read-only")
+    if not blank(device_path(current), current["size"]):
+        refuse("invalid", "the device of the record's image is not blank; nothing was formatted")
+    held = held_device(holder)
+    if held != (current.get("major"), current.get("minor")):
+        refuse("invalid", "the formatter holds %s, not the record's device %s:%s; nothing was formatted"
+               % ("%d:%d" % held if held else "no block device", current.get("major"), current.get("minor")))
+    emit(status="ok", native=current)
+
+
+def own_fs_mount(entries, point, mapping):
+    """present with the record's own ext4 mount of its device at point,
+    ambiguous with another mount there, or absent."""
+    here = [e for e in entries if e["point"] == point]
+    if (len(here) == 1 and here[0]["fstype"] == "ext4" and here[0]["root"] == "/" and here[0]["source"] == mapping.get("path")
+            and here[0]["dev"] == "%s:%s" % (mapping.get("major"), mapping.get("minor"))):
+        return "present", here[0]
+    return ("ambiguous", here[-1]) if here else ("absent", None)
+
+
+def fs_candidate(record, engine):
+    """The mount that an unconfirmed filesystem mount of record made: its
+    own mount at its point. An empty point is absent only when no mount of
+    the device is left in any mount namespace: the mount may have been
+    moved away, or copied before it was unmounted."""
+    fs, mapping = record["fs"], record.get("native") or {}
+    entries = engine_mounts(engine)
+    state, entry = own_fs_mount(entries, fs["point"], mapping)
+    if state != "absent":
+        return state, entry
+    dev = "%s:%s" % (mapping.get("major"), mapping.get("minor"))
+    found = [e for e in entries if e["fstype"] == "ext4" and e["dev"] == dev]
+    if not found:
+        for _, _, table in namespaces(ns(engine, "mnt")):
+            found += [e for e in table if e["fstype"] == "ext4" and e["dev"] == dev]
+    return ("elsewhere", found[-1]) if found else ("absent", None)
+
+
+FS_ELSEWHERE = ("the record's point is empty, but a mount of its device exists elsewhere; "
+                "it may be the record's mount moved or copied away")
+
+
+def fs_release(record, engine, lockfd):
+    """Releases the filesystem mount of a kernel RBD record."""
+    fs = record["fs"]
+    try:
+        if fs.get("phase") != "confirmed":
+            state, entry = fs_candidate(record, engine)
+            if state == "absent":
+                remove_point(engine, fs["point"])
+                return {"outcome": "released", "detail": "the unconfirmed filesystem mount does not exist"}
+            if state == "ambiguous":
+                return {"outcome": "ambiguous", "detail": "a different mount sits at the record's mount point"}
+            if state == "elsewhere":
+                return {"outcome": "ambiguous", "detail": FS_ELSEWHERE}
+            fs["native"], fs["phase"] = dict(entry, point=fs["point"], uuid=fs.get("uuid", "")), "confirmed"
+            save(record)
+        return mount_release(fs["native"], record, engine, lockfd)
+    except Unreadable as e:
+        return {"outcome": "inaccessible", "detail": "the filesystem mount's state cannot be read: %s" % e}
+
+
+def cmd_fsmount(rid, spec, lock_seconds):
+    """Mounts the ext4 filesystem of the record's device at the record's
+    mount point in the engine daemon's mount namespace. It never formats:
+    a device without an ext4 superblock, or with another UUID than the one
+    spec expects, is refused before the mount."""
+    lockfd = lock(lock_seconds, rid)
+    record, current = present_mapping(rid)
+    if record.get("fs"):
+        refuse("invalid", "the device already has a filesystem mount")
+    with open(PROC + "/filesystems") as f:
+        if not any(line.split() and line.split()[-1] == "ext4" for line in f):
+            refuse("unregistered", "the engine kernel has no ext4 filesystem type registered; nothing was mounted, so nothing asked to load a module")
+    uuid = ext_uuid(device_path(current))
+    if not uuid:
+        refuse("invalid", "the device has no ext4 superblock; nothing was mounted or formatted")
+    if spec.get("uuid") and uuid != spec["uuid"]:
+        refuse("invalid", "the device's filesystem UUID %s is not the expected %s; nothing was mounted" % (uuid, spec["uuid"]))
+    engine = engine_pid()
+    point = "%s/%s" % (MOUNTS, rid)
+    record["fs"] = {"phase": "intent", "point": point, "uuid": uuid}
+    save(record)
+    flags = MS_RDONLY if current.get("read_only") else 0
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(r)
+        detach_stdio()
+        code = 0
+        try:
+            setns(engine, "mnt", CLONE_NEWNS)
+            private_mounts()
+            os.makedirs(point, mode=0o755, exist_ok=True)
+            if libc().mount(current["path"].encode(), point.encode(), b"ext4", flags, None) != 0:
+                code = ctypes.get_errno()
+        except OSError as e:
+            code = e.errno or errno.EIO
+        os.write(w, str(code).encode())
+        os._exit(0)
+    os.close(w)
+    how, code = wait_child(pid, r, bound(record))
+    try:
+        state, entry = own_fs_mount(engine_mounts(engine), point, current)
+    except Unreadable as e:
+        emit(status="uncertain", how=how, errno=code,
+             message="the outcome of the mount is not established (%s); the record is kept for recovery" % e)
+    if how == "exited" and code == 0 and state == "present":
+        native = dict(entry, point=point, uuid=uuid)
+        record["fs"] = {"phase": "confirmed", "native": native}
+        save(record)
+        owner = spec.get("owner")
+        if owner:
+            # The root directory of the mounted filesystem, through the
+            # engine daemon's root.
+            root = "%s/%d/root%s" % (PROC, engine, point)
+            try:
+                os.chown(root, int(owner["uid"]), int(owner["gid"]))
+                os.chmod(root, int(owner["mode"]))
+            except OSError as e:
+                emit(status="ok", native=native, owner_error=os.strerror(e.errno or errno.EIO))
+        emit(status="ok", native=native)
+    if how == "exited" and state == "absent":
+        del record["fs"]
+        save(record)
+        remove_point(engine, point)
+        emit(status="failed", errno=code, message="the kernel refused the mount: %s" % os.strerror(code or errno.EIO))
+    emit(status="uncertain", how=how, errno=code, candidate=state,
+         message="the outcome of the mount is not established; the record is kept for recovery")
+
+
+def cmd_fsumount(rid, lock_seconds):
+    """Unmounts the filesystem of the record's device and keeps the
+    mapping."""
+    lockfd = lock(lock_seconds, rid)
+    record = load(rid)
+    if record is None or not record.get("fs"):
+        emit(status="ok", outcome="released", detail="no filesystem mount")
+    result = fs_release(record, engine_pid(), lockfd)
+    if result["outcome"] == "released":
+        del record["fs"]
+        save(record)
+    emit(status="ok", **result)
+
+
+def fs_verdict(record, base, engine):
+    """The verdict of a kernel RBD record by its filesystem mount, or None
+    when the mount is gone and the mapping decides."""
+    fs = record["fs"]
+    if fs.get("phase") == "confirmed":
+        state, _, held = mount_state(fs["native"], engine)
+        if state == "present" and not held:
+            return dict(base, outcome="orphaned", detail="the owner is gone and the filesystem on its mapping is mounted")
+        if state == "covered":
+            return dict(base, outcome="ambiguous", holders=held, detail="another mount covers the filesystem mount at its point")
+        if state == "displaced":
+            return dict(base, outcome="ambiguous", holders=held, detail="the filesystem mount was moved from its point")
+        if state in ("present", "held"):
+            return dict(base, outcome="retained", holders=held, detail="consumers still hold the filesystem mount")
+        return None
+    state, entry = fs_candidate(record, engine)
+    if state == "present":
+        return dict(base, outcome="orphaned", mount=dict(entry, point=fs["point"], uuid=fs.get("uuid", "")),
+                    detail="the owner died before it confirmed its filesystem mount; the mount at its own point matches it")
+    if state == "ambiguous":
+        return dict(base, outcome="ambiguous", detail="a different mount sits at the record's mount point")
+    if state == "elsewhere":
+        return dict(base, outcome="ambiguous", detail=FS_ELSEWHERE)
+    return None
+
+
 # Inspection and recovery.
 
 def classify(items, engine):
@@ -925,7 +1186,8 @@ def classify(items, engine):
 
 def base_of(record):
     return {"id": record.get("id", ""), "kind": record.get("kind", ""), "phase": record.get("phase", ""), "boot": record.get("boot", ""),
-            "spec": record.get("spec", {}), "native": record.get("native", {}), "created": record.get("created", "")}
+            "spec": record.get("spec", {}), "native": record.get("native", {}), "created": record.get("created", ""),
+            "mount": (record.get("fs") or {}).get("native", {})}
 
 
 def verdict(record, boot, engine, unreadable, items):
@@ -940,6 +1202,10 @@ def verdict(record, boot, engine, unreadable, items):
     if record.get("boot") != boot:
         return dict(base, outcome="stale", detail="the record belongs to an earlier boot of the engine kernel")
     if record.get("kind") == "krbd":
+        if record.get("fs"):
+            judged = fs_verdict(record, base, engine if engine is not None else engine_pid())
+            if judged is not None:
+                return judged
         if record.get("phase") == "confirmed":
             state, current = rbd_state(record)
             if state == "present":
@@ -954,7 +1220,7 @@ def verdict(record, boot, engine, unreadable, items):
         if engine is None:
             engine = engine_pid()
         if record.get("phase") == "confirmed":
-            state, _, held = cephfs_state(record, engine)
+            state, _, held = mount_state(record.get("native") or {}, engine)
             if state == "present" and not held:
                 return dict(base, outcome="orphaned", detail="the owner is gone and the mount is present")
             if state == "covered":
@@ -1012,6 +1278,16 @@ def cmd_recover(lock_seconds):
                 save(record)
             result = cephfs_release(record, engine, lockfd)
         else:
+            if record.get("fs"):
+                # The filesystem first: its mount holds the device open.
+                if engine is None:
+                    engine = engine_pid()
+                result = fs_release(record, engine, lockfd)
+                if result["outcome"] != "released":
+                    out.append(dict(verdict, action="release", **result))
+                    continue
+                del record["fs"]
+                save(record)
             result = rbd_release(record, lockfd)
         if result["outcome"] == "released":
             retire(record)
@@ -1036,6 +1312,12 @@ def main(argv):
         cmd_mount(check_id(args[0]), json.loads(args[1]), float(args[2]), float(args[3]))
     if command == "umount":
         cmd_umount(check_id(args[0]), float(args[1]))
+    if command == "blank":
+        cmd_blank(check_id(args[0]), int(args[1]), float(args[2]))
+    if command == "fsmount":
+        cmd_fsmount(check_id(args[0]), json.loads(args[1]), float(args[2]))
+    if command == "fsumount":
+        cmd_fsumount(check_id(args[0]), float(args[1]))
     if command == "annotate":
         cmd_annotate(check_id(args[0]), json.loads(args[1]), float(args[2]))
     if command == "observe":
@@ -1045,8 +1327,12 @@ def main(argv):
             emit(status="ok", state="absent")
         if record.get("kind") == "krbd":
             state, current = rbd_state(record)
-            emit(status="ok", state=state, current=current, record=record)
-        state, entry, held = cephfs_state(record, engine_pid())
+            mounted = None
+            if (record.get("fs") or {}).get("phase") == "confirmed":
+                fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
+                mounted = {"state": fstate, "current": entry, "holders": held}
+            emit(status="ok", state=state, current=current, fs=mounted, record=record)
+        state, entry, held = mount_state(record.get("native") or {}, engine_pid())
         emit(status="ok", state=state, current=entry, holders=held, record=record)
     if command == "inspect":
         cmd_inspect(float(args[0]))

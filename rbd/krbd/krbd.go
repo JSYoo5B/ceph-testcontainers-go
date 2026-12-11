@@ -50,7 +50,8 @@ type Config struct {
 	// CreateClient. The kernel client must support its key type.
 	Client *ceph.ClientConfig
 	// Pool is the RBD pool, Namespace the optional RBD namespace and Image
-	// the existing image. None is created here.
+	// the existing image. Neither pool nor namespace is created here; the
+	// image is created only with Filesystem, and then must not exist yet.
 	Pool, Namespace, Image string
 	// Snapshot maps an existing snapshot of Image; it needs ReadOnly.
 	Snapshot string
@@ -67,6 +68,10 @@ type Config struct {
 	// the test injects into the OSDs. The unmap is bounded by six times
 	// Timeout plus 30 seconds. Zero is two minutes.
 	Timeout time.Duration
+	// Filesystem selects the filesystem mode: Run creates Image itself,
+	// maps it and mounts its ext4 filesystem for WithMount, instead of
+	// mapping an existing image. It excludes Snapshot and ReadOnly.
+	Filesystem *Filesystem
 }
 
 // Container is the mapping fixture. The embedded container is its helper,
@@ -82,11 +87,26 @@ type Container struct {
 	// description; the device numbers are reused after the unmap.
 	Device kernelclient.RBDMapping
 
+	// Prepared is the image that Run created in filesystem mode.
+	Prepared PreparedImage
+	// Mount is the filesystem mount that Run or Remount confirmed in
+	// filesystem mode. Its fields are a description.
+	Mount kernelclient.RBDMount
+
 	config    Config
 	mu        sync.Mutex
 	confirmed bool
 	released  bool
 	helperOff bool
+	// terminal is the unresolved outcome that the Terminate which removed
+	// the helper reported: an ambiguous mapping or a retained image. Every
+	// later Terminate reports it again.
+	terminal error
+	owned    ownedImage
+	mounted  bool
+	// formatters are formatter containers that are not removed yet; one
+	// with the device holds it open.
+	formatters []testcontainers.Container
 }
 
 // Run maps the configured image through the kernel RBD client of the engine
@@ -113,6 +133,11 @@ type Container struct {
 // When the outcome of the map is not established, Run keeps the record
 // instead of mapping again. The caller must Terminate a non-nil result, also
 // with an error.
+//
+// With Config.Filesystem, Run first creates the image that it then maps,
+// and after the map prepares and mounts its ext4 filesystem; see Filesystem
+// and the package README for the order, the refusals and the partial
+// states that Terminate releases.
 //
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
@@ -150,9 +175,19 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err := prerequisites(ctx, helper); err != nil {
 		return c, err
 	}
+	if config.Filesystem != nil {
+		if err := c.prepareImage(ctx); err != nil {
+			return c, err
+		}
+		config.Image = c.Prepared.Name
+	}
 	imageID, err := imageIdentity(ctx, helper, config)
 	if err != nil {
 		return c, err
+	}
+	if config.Filesystem != nil && imageID != c.Prepared.ID {
+		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
+			Err: fmt.Errorf("image %s now has ID %s, not the ID %s of the image Run created: it was replaced, and nothing was mapped", config.Image, imageID, c.Prepared.ID)}
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly, Pool: config.Pool,
 		Namespace: config.Namespace, Image: config.Image, Snapshot: config.Snapshot, ImageID: imageID, Exclusive: config.Exclusive}
@@ -188,6 +223,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
 			Err: fmt.Errorf("the mapped image ID %q is not the image's %q: the image was replaced while it was mapped", mapped.Native.ImageID, imageID)}
 	}
+	if config.Filesystem != nil {
+		return c, c.prepareFilesystem(ctx)
+	}
 	return c, nil
 }
 
@@ -219,6 +257,11 @@ func validate(img string, config Config) (Config, error) {
 	}
 	if config.Timeout == 0 {
 		config.Timeout = defaultTimeout
+	}
+	if config.Filesystem != nil {
+		if err := validateFilesystem(config); err != nil {
+			return config, invalid("%w", err)
+		}
 	}
 	return config, nil
 }
@@ -386,6 +429,10 @@ func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOptio
 		if !c.confirmed || c.released || c.helperOff {
 			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device", Err: errors.New("the fixture holds no confirmed mapping")}
 		}
+		if c.config.Filesystem != nil {
+			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device",
+				Err: errors.New("the device of a filesystem fixture carries its mounted filesystem; hand it off with WithMount")}
+		}
 		if !strings.HasPrefix(path, "/dev/") {
 			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device", Err: fmt.Errorf("device path %q is not under /dev", path)}
 		}
@@ -410,6 +457,21 @@ func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOptio
 // helper and returns such an error, and kernelclient.Recover reports the
 // record as ambiguous. Call it while the cluster still runs.
 //
+// In filesystem mode Terminate first removes a formatter container that an
+// earlier removal left, then unmounts the filesystem, which a consumer's
+// bind of it holds just as an open device does, then unmaps the device and
+// removes the image that Run created, by its image ID: an image that
+// replaced it under the same name is left alone and reported. Without an
+// established image ID, as after a create whose outcome was lost, it
+// removes only an image under the fixture's reserved name that a create
+// which reported success made. An image that it cannot tie to its own
+// create or trash move stays, and Terminate reports it with an error that
+// matches kernelclient.ErrUnresolved.
+//
+// A Terminate that removed the helper while it reported an unresolved
+// outcome, an ambiguous mapping or a retained image, returns that error
+// again on every later call: the outcome stays reported.
+//
 //purpose:lifetime
 func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if c == nil {
@@ -418,7 +480,12 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.helperOff {
-		return nil
+		return c.terminal
+	}
+	// A formatter left by a failed removal holds the device open: it goes
+	// before the device.
+	if err := c.dropFormatters(ctx); err != nil {
+		return err
 	}
 	var releaseErr error
 	if !c.released && c.Container != nil {
@@ -427,7 +494,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 		case err != nil:
 			return err
 		case outcome.Outcome == kernelclient.OutcomeReleased:
-			c.released = true
+			c.released, c.mounted = true, false
 		case outcome.Outcome == kernelclient.OutcomeAmbiguous:
 			releaseErr = &kernelclient.UnresolvedError{Op: "unmap kernel RBD device", Resources: []kernelclient.Resource{outcome}}
 		default:
@@ -437,10 +504,23 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if c.Container == nil {
 		return releaseErr
 	}
+	if c.released {
+		// An image is removed only after its mapping is gone.
+		if err := c.removeImage(ctx); err != nil {
+			if !errors.Is(err, kernelclient.ErrUnresolved) {
+				return errors.Join(releaseErr, err)
+			}
+			// A retained image stays reported: no retry can tie it to the
+			// fixture, so the helper goes.
+			releaseErr = errors.Join(releaseErr, err)
+		}
+	} else if c.owned.started && !c.owned.removed {
+		releaseErr = errors.Join(releaseErr, fmt.Errorf("the image %s that Run created stays while its mapping is unresolved", c.Prepared.ID))
+	}
 	if err := c.Container.Terminate(ctx, opts...); err != nil {
 		return errors.Join(releaseErr, err)
 	}
-	c.helperOff = true
+	c.helperOff, c.terminal = true, releaseErr
 	return releaseErr
 }
 
@@ -457,11 +537,17 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 		Outcome    kernelclient.Outcome      `json:"outcome"`
 		Detail     string                    `json:"detail"`
 		Candidates []kernelclient.RBDMapping `json:"candidates"`
+		Holders    []kernelclient.Holder     `json:"holders"`
 	}
 	if err := reply.Decode(&result); err != nil {
 		return kernelclient.Resource{}, err
 	}
 	device := c.Device
-	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindRBDMapping, Outcome: result.Outcome, Detail: result.Detail,
-		RBD: &device, Candidates: result.Candidates}, nil
+	resource := kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindRBDMapping, Outcome: result.Outcome, Detail: result.Detail,
+		RBD: &device, Candidates: result.Candidates, Holders: result.Holders}
+	if c.mounted {
+		mount := c.Mount
+		resource.Mount = &mount
+	}
+	return resource, nil
 }

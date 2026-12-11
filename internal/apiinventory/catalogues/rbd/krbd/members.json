@@ -2,12 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd/krbd",
-  "count": 12,
+  "count": 32,
   "types": {
     "rbd/krbd.Config": [
       "Config.Client field *ceph.ClientConfig",
       "Config.Cluster field *ceph.Container",
       "Config.Exclusive field bool",
+      "Config.Filesystem field *Filesystem",
       "Config.Image field string",
       "Config.Namespace field string",
       "Config.Pool field string",
@@ -18,7 +19,32 @@
     "rbd/krbd.Container": [
       "Container embed testcontainers.Container",
       "Container.Device field kernelclient.RBDMapping",
+      "Container.Mount field kernelclient.RBDMount",
+      "Container.Prepared field PreparedImage",
       "Container.RecordID field string"
+    ],
+    "rbd/krbd.Filesystem": [
+      "Filesystem.FormatImage field string",
+      "Filesystem.GID field int",
+      "Filesystem.Mode field fs.FileMode",
+      "Filesystem.SizeMiB field int",
+      "Filesystem.Source field *SnapshotSource",
+      "Filesystem.UID field int"
+    ],
+    "rbd/krbd.PreparedImage": [
+      "PreparedImage.ID field string",
+      "PreparedImage.Name field string",
+      "PreparedImage.Namespace field string",
+      "PreparedImage.Parent field *SnapshotSource",
+      "PreparedImage.Pool field string"
+    ],
+    "rbd/krbd.SnapshotSource": [
+      "SnapshotSource.Image field string",
+      "SnapshotSource.ImageID field string",
+      "SnapshotSource.Namespace field string",
+      "SnapshotSource.Pool field string",
+      "SnapshotSource.Snapshot field string",
+      "SnapshotSource.SnapshotID field uint64"
     ]
   }
 }

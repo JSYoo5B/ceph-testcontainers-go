@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/kernelclient",
-  "count": 57,
+  "count": 65,
   "types": {
     "ceph/kernelclient.CephFSMount": [
       "CephFSMount.Hostname field string `json:\"hostname\"`",
@@ -42,6 +42,15 @@
       "RBDMapping.Snapshot field string `json:\"current_snap\"`",
       "RBDMapping.SnapshotID field string `json:\"snap_id\"`"
     ],
+    "ceph/kernelclient.RBDMount": [
+      "RBDMount.Device field string `json:\"dev\"`",
+      "RBDMount.MountID field string `json:\"mount_id\"`",
+      "RBDMount.MountPoint field string `json:\"point\"`",
+      "RBDMount.Options field string `json:\"options\"`",
+      "RBDMount.Source field string `json:\"source\"`",
+      "RBDMount.Type field string `json:\"fstype\"`",
+      "RBDMount.UUID field string `json:\"uuid\"`"
+    ],
     "ceph/kernelclient.Request": [
       "Request.Client field string `json:\"user\"`",
       "Request.ClusterFSID field string `json:\"fsid\"`",
@@ -66,6 +75,7 @@
       "Resource.Holders field []Holder `json:\"holders\"`",
       "Resource.ID field string `json:\"id\"`",
       "Resource.Kind field Kind `json:\"kind\"`",
+      "Resource.Mount field *RBDMount `json:\"-\"`",
       "Resource.Outcome field Outcome `json:\"-\"`",
       "Resource.Phase field string `json:\"phase\"`",
       "Resource.RBD field *RBDMapping `json:\"-\"`",

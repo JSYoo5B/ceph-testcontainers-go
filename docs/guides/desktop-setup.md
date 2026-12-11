@@ -370,7 +370,7 @@ The profiles that carry these features, all with the resources of
 | `encrypted-osd` | `loop`, `dm`, `dm-crypt` | the `osd_encrypted_store` batch |
 | `cephfs-fuse` | `fuse` | the `cephfs_fuse` batch |
 | `rbd-nbd` | `nbd` | `TestDesktopRBDOverNBD` |
-| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches and the kernel subtest of the `cephfs_fscrypt` experiment |
+| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches and the kernel subtest of the `cephfs_fscrypt` experiment |
 | `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | an ordinary CI batch |
 
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or
