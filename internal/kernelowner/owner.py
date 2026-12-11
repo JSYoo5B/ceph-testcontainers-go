@@ -694,18 +694,21 @@ def wait_child(pid, r, seconds):
 
 
 def remove_point(engine, point):
-    """Removes the empty mount point directory; never recursive. A point
-    that a mount of the engine daemon's namespace sits on, such as another
-    program's mount that took it, stays, and so does every point while that
-    mount table cannot be read: this helper is in another mount namespace,
-    where the kernel lets rmdir remove a directory that is a mount point in
-    the engine's namespace and detaches the mounts on it."""
-    try:
-        if any(e["point"] == point for e in mountinfo(engine)):
-            return
-        os.rmdir("%s/%d/root%s" % (PROC, engine, point))
-    except OSError:
-        pass
+    """Removes the empty mount point directory; never recursive. The rmdir
+    runs in a child in the engine daemon's mount namespace, where the kernel
+    refuses it with EBUSY while a mount sits on the point. From the helper's
+    own namespace it would remove the directory and detach such a mount, so
+    when the engine namespace cannot be entered the point stays."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            detach_stdio()
+            setns(engine, "mnt", CLONE_NEWNS)
+            os.rmdir(point)
+        except BaseException:
+            pass
+        os._exit(0)
+    os.waitpid(pid, 0)
 
 
 def cephfs_release(record, engine, lockfd):

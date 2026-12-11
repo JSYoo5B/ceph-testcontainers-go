@@ -247,9 +247,12 @@ func TestRefusesInvalidRecordID(t *testing.T) {
 	}
 }
 
-// TestRecoverRemovesUnusedPoint retires an unconfirmed CephFS record whose
-// mount never happened and removes the empty point its mount made.
-func TestRecoverRemovesUnusedPoint(t *testing.T) {
+// TestRecoverKeepsPointOutsideEngineNamespace retires an unconfirmed CephFS
+// record whose mount never happened, and keeps the empty point its mount
+// made: the fake engine's mount namespace cannot be entered, and only an
+// rmdir inside it lets the kernel refuse a point that a mount sits on. The
+// removal itself is qualified natively by TestCephFSKernelMountDisplaced.
+func TestRecoverKeepsPointOutsideEngineNamespace(t *testing.T) {
 	e := newEngine(t)
 	root := filepath.Join(filepath.Dir(e.root), "engine-root")
 	point := "/run/ctg-kernel-clients/mounts/" + absent
@@ -276,7 +279,7 @@ func TestRecoverRemovesUnusedPoint(t *testing.T) {
 	if got[absent]["outcome"] != "released" || got[absent]["action"] != "retired" {
 		t.Fatalf("the unused mount record: %v", got[absent])
 	}
-	if _, err := os.Stat(filepath.Join(root, point)); !os.IsNotExist(err) {
-		t.Errorf("the empty point was kept: %v", err)
+	if _, err := os.Stat(filepath.Join(root, point)); err != nil {
+		t.Errorf("the point was removed from outside the engine namespace: %v", err)
 	}
 }

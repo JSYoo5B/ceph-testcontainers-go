@@ -402,9 +402,8 @@ func TestRecycledMappingIdentity(t *testing.T) {
 }
 
 // TestReplacedPointKept releases a confirmed mount whose point another
-// mount took, from umount and from recover, and keeps that point: the
-// helper's rmdir from another mount namespace would detach the other
-// mount.
+// mount took, from umount and from recover, and keeps that point: an rmdir
+// from outside the engine's mount namespace would detach the other mount.
 func TestReplacedPointKept(t *testing.T) {
 	cover := cephfsMounted
 	tmpfs := "90 28 0:90 / /run/ctg-kernel-clients/mounts/" + cover + " rw,relatime - tmpfs ctg-cover rw\n"
