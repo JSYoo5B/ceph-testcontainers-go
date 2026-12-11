@@ -19,13 +19,14 @@ import (
 // gateways. The zero value preserves native default polling.
 type TimingProfile struct {
 	// IncrementalSync selects one-second metadata and data incremental sync
-	// polling on Ceph 20.2.4. It preserves sync leases and notifications, and
-	// does not accelerate initial full synchronization or guarantee an elapsed
-	// bound. It is fixed for the lifetime of each owned gateway, including added
-	// zones: terminating the fixture ends the condition. It sets no persistent
-	// configuration entry and changes no gateway outside the fixture. A native
-	// version outside the qualified release returns a qualification error after
-	// startup; retain the partial Fixture for termination even on that error.
+	// polling on Ceph 20.2.4 and 20.2.5. It preserves sync leases and
+	// notifications, and does not accelerate initial full synchronization or
+	// guarantee an elapsed bound. It is fixed for the lifetime of each owned
+	// gateway, including added zones: terminating the fixture ends the
+	// condition. It sets no persistent configuration entry and changes no
+	// gateway outside the fixture. A native version outside the qualified
+	// releases returns a qualification error after startup; retain the partial
+	// Fixture for termination even on that error.
 	IncrementalSync bool
 	// SyncLeasePeriod replaces the 30 seconds of rgw_sync_lease_period that
 	// the fixture's gateways otherwise start with (the native default is
@@ -135,8 +136,8 @@ func (p TimingProfile) verifyGateway(ctx context.Context, gateway *rgw.Gateway) 
 		if len(words) < 3 || words[0] != "ceph" || words[1] != "version" || !timingVersionPattern.MatchString(words[2]) {
 			return errors.New("could not identify the RGW timing binary version")
 		}
-		if words[2] != "20.2.4" {
-			return fmt.Errorf("incremental RGW timing is qualified only for Ceph 20.2.4 (observed %s)", words[2])
+		if words[2] != "20.2.4" && words[2] != "20.2.5" {
+			return fmt.Errorf("incremental RGW timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", words[2])
 		}
 	}
 	data, err := servicehook.Command(ctx, gateway.Container, "cat", "/proc/1/cmdline")
