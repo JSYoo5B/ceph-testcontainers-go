@@ -9,7 +9,7 @@
 ## Verification
 
 <!-- Keep each kind separate, and name the commit it ran on. See docs/contributing/testing.md.
-- Documentation-only change: the diff review, the privacy search and the affected links. Code checks skip their jobs by policy; that skip is not a pass.
+- Documentation-only change: the diff review, the privacy search and the affected links. Code checks skip their jobs only when .github/scripts/docs_only.py classifies the whole diff as documentation; that skip is not a pass. Other contributor-facing files, such as .github/ISSUE_TEMPLATE/, still run Code checks, so report the checks that ran.
 - Unit and fake tests, and the host checks (make check, make lint, ...). Fake results are not native evidence.
 - Native runs: test names, Ceph release, image layout, network mode, Linux host and Docker version, result
 - CI: only runs of the current head count; name any /ci require selection -->
