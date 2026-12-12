@@ -42,6 +42,12 @@
    "native_seconds": 630.963,
    "timed_attempts": 3
   },
+  "multicluster-rgw_sync_fixtures_account-b2b41bb7@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 957.178,
+   "timed_attempts": 3
+  },
   "multicluster-rgw_sync_fixtures_policy_owned_bridge-9b6bfd7a@default": {
    "attempts": 2,
    "baseline": 0,
@@ -77,6 +83,12 @@
    "baseline": 0,
    "native_seconds": 612.252,
    "timed_attempts": 5
+  },
+  "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 559.529,
+   "timed_attempts": 3
   },
   "recovery-cephfs_removal_process_recovery_peer-d180b4f1@bridge": {
    "attempts": 2,
@@ -156,6 +168,12 @@
    "native_seconds": 339.091,
    "timed_attempts": 2
   },
+  "short-default-192c51f2@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 626.333,
+   "timed_attempts": 3
+  },
   "short-default-a488da21@host": {
    "attempts": 3,
    "baseline": 0,
@@ -166,6 +184,12 @@
    "attempts": 3,
    "baseline": 0,
    "native_seconds": 120.025,
+   "timed_attempts": 3
+  },
+  "short-rados_fixtures-460220e2@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 560.344,
    "timed_attempts": 3
   },
   "short-rbd_fixtures_basic-34624383@bridge": {
@@ -365,6 +389,12 @@
    "baseline": 0,
    "native_seconds": 350.545,
    "timed_attempts": 5
+  },
+  "topology-topology_extensions_rgw_removal_bridge-a07f83f3@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 542.589,
+   "timed_attempts": 3
   }
  },
  "meaning": "native starts of a periodic draw candidate on any release and image source",
