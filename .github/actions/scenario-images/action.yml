@@ -6,7 +6,7 @@ inputs:
     required: true
   release:
     description: Ceph release published by ceph-testcontainers-images
-    default: '20.2.4'
+    default: '20.2.5'
   roles:
     description: Comma-separated role images that the batch declares, essential included
     default: 'essential,client,cephfs,rbd-aux,rgw'

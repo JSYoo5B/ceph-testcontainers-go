@@ -9,9 +9,10 @@ import (
 )
 
 func ExampleFilesystem_OverrideTiming() {
-	// The directory-pin profile is qualified for MDS releases 19.2.5 and 20.2.4
-	// and refuses others, so this example names the official 20.2.4 image.
-	const image = "quay.io/ceph/ceph:v20.2.4"
+	// The directory-pin profile is qualified for MDS releases 19.2.5, 19.2.7,
+	// 20.2.4 and 20.2.5 and refuses others, so this example names the official
+	// 20.2.5 image.
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image, cephfs.WithFilesystems(cephfs.Config{Name: "pins", ActiveMDS: 2}))
 	if cluster != nil {

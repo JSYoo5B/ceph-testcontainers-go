@@ -152,7 +152,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIsNone(self.runtime.make_environment)
         # The role tags are prepared and exported as tags; what the engine
         # reported for each is recorded next to it and is no input.
-        tags = {role: runner.role_tag("official", "20.2.4", role) for role in ("essential", "client")}
+        tags = {role: runner.role_tag("official", "20.2.5", role) for role in ("essential", "client")}
         self.assertEqual({role: item["reference"] for role, item in report["images"].items()}, tags)
         self.assertEqual(prepared, {"CEPH_TEST_ESSENTIAL_IMAGE": tags["essential"], "CEPH_TEST_CLIENT_IMAGE": tags["client"]})
         self.assertTrue(all(item["image_id"] and item["repo_digests"] for item in report["images"].values()))
@@ -162,14 +162,14 @@ class MatrixTests(unittest.TestCase):
         for variant in ("official", "debian", "ubuntu"):
             for layout in ("all", "roles"):
                 with self.subTest(variant=variant, layout=layout):
-                    refs = runner.image_references(variant, layout, "20.2.4")
+                    refs = runner.image_references(variant, layout, "20.2.5")
                     if layout == "all":
                         self.assertEqual(set(refs), {"all"})
-                        self.assertEqual(refs["all"], runner.REGISTRY + ":" + variant + "-20.2.4-all")
+                        self.assertEqual(refs["all"], runner.REGISTRY + ":" + variant + "-20.2.5-all")
                     else:
                         self.assertEqual(set(refs), set(runner.ROLE_ENV))
                         for role, reference in refs.items():
-                            self.assertEqual(reference, runner.REGISTRY + ":" + variant + "-20.2.4-" + role)
+                            self.assertEqual(reference, runner.REGISTRY + ":" + variant + "-20.2.5-" + role)
 
     def test_roles_run_the_five_role_tags(self):
         self.assertEqual(self.invoke(["--variant", "official", "--layout", "roles", "--platform", "linux/arm64"],
@@ -182,8 +182,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(len(report["images"]), 5)
         self.assertEqual(len([command for command in self.runtime.capture_commands if command[1:3] == ["image", "inspect"]]), 5)
         for role in tuple(runner.ROLE_ENV):
-            self.assertEqual(self.runtime.make_environment[runner.ROLE_ENV[role]], runner.role_tag("official", "20.2.4", role))
-            self.assertEqual(report["images"][role]["reference"], runner.role_tag("official", "20.2.4", role))
+            self.assertEqual(self.runtime.make_environment[runner.ROLE_ENV[role]], runner.role_tag("official", "20.2.5", role))
+            self.assertEqual(report["images"][role]["reference"], runner.role_tag("official", "20.2.5", role))
         self.assertEqual(self.runtime.make_environment["CGO_ENABLED"], "0")
         self.assertEqual(self.runtime.make_environment["GOWORK"], "off")
         self.assertEqual(self.runtime.make_environment["GOFLAGS"], "-mod=readonly")
@@ -240,7 +240,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_prepare_late_role_failure_never_appends_environment(self):
         env_file = self.write("github-env", "EXISTING=keep\n")
-        reference = runner.image_references("official", "roles", "20.2.4")["cephfs"]
+        reference = runner.image_references("official", "roles", "20.2.5")["cephfs"]
         self.runtime.inspect_overrides[reference] = {"Architecture": "amd64"}
         self.assertEqual(self.invoke(["--prepare-only", "--layout", "roles", "--github-env", str(env_file)]), 1)
         self.assertEqual(env_file.read_text(), "EXISTING=keep\n")
@@ -253,7 +253,7 @@ class MatrixTests(unittest.TestCase):
         self.assertFalse(self.runtime.stream_commands)
 
     def test_prepare_absent_role_only_pulls_native_image_and_never_make(self):
-        reference = runner.image_references("official", "roles", "20.2.4")["client"]
+        reference = runner.image_references("official", "roles", "20.2.5")["client"]
         self.runtime.missing.add(reference)
         self.assertEqual(self.invoke(["--prepare-only", "--layout", "roles"], missing_executable="make"), 0)
         self.assertEqual(self.runtime.stream_commands,
@@ -270,7 +270,7 @@ class MatrixTests(unittest.TestCase):
         # preparation, but a batch that declares only the essential role never
         # asks for that image.
         env_file = self.write("github-env", "EXISTING=keep\n")
-        rgw = runner.image_references("official", "roles", "20.2.4")["rgw"]
+        rgw = runner.image_references("official", "roles", "20.2.5")["rgw"]
         self.runtime.missing.add(rgw)
         self.runtime.pull_code = 1
         self.assertEqual(self.invoke(["--prepare-only", "--layout", "roles", "--github-env", str(env_file)]), 1)
@@ -283,13 +283,13 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.invoke(["--prepare-only", "--layout", "roles", "--roles", "essential",
                                       "--github-env", str(env_file)]), 0)
         report = self.summary()
-        essential = runner.image_references("official", "roles", "20.2.4")["essential"]
+        essential = runner.image_references("official", "roles", "20.2.5")["essential"]
         self.assertEqual(report["roles"], ["essential"])
         self.assertEqual(set(report["images"]), {"essential"})
         self.assertEqual([command[-1] for command in self.runtime.capture_commands
                           if command[1:3] == ["image", "inspect"]], [essential])
         self.assertFalse(self.runtime.stream_commands)
-        self.assertEqual(env_file.read_text(), "EXISTING=keep\nCEPH_TEST_ESSENTIAL_IMAGE=" + runner.role_tag("official", "20.2.4", "essential") + "\n")
+        self.assertEqual(env_file.read_text(), "EXISTING=keep\nCEPH_TEST_ESSENTIAL_IMAGE=" + runner.role_tag("official", "20.2.5", "essential") + "\n")
         self.assertEqual(report["github_env"]["appended_keys"], ["CEPH_TEST_ESSENTIAL_IMAGE"])
 
     def test_declared_roles_keep_their_order_and_fail_on_a_required_image(self):
@@ -297,7 +297,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.invoke(["--prepare-only", "--layout", "roles", "--roles", "cephfs,essential"]), 0)
         self.assertEqual(self.summary()["roles"], ["essential", "cephfs"])
         self.assertEqual(list(self.summary()["prepared_environment"]), ["CEPH_TEST_ESSENTIAL_IMAGE", "CEPH_TEST_CEPHFS_IMAGE"])
-        essential = runner.image_references("official", "roles", "20.2.4")["essential"]
+        essential = runner.image_references("official", "roles", "20.2.5")["essential"]
         for name, change in (("absent", lambda: (self.runtime.missing.add(essential), setattr(self.runtime, "pull_code", 1))),
                              ("wrong platform", lambda: self.runtime.inspect_overrides.update({essential: {"Architecture": "amd64"}}))):
             with self.subTest(essential=name):
@@ -318,8 +318,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(report["roles"], ["essential", "client", "mgr-modules"])
         self.assertEqual(list(report["prepared_environment"]),
                          ["CEPH_TEST_ESSENTIAL_IMAGE", "CEPH_TEST_CLIENT_IMAGE", "CEPH_TEST_MGR_MODULES_IMAGE"])
-        self.assertEqual(report["prepared_environment"]["CEPH_TEST_MGR_MODULES_IMAGE"], runner.role_tag("official", "20.2.4", "mgr-modules"))
-        self.assertTrue(env_file.read_text().endswith("CEPH_TEST_MGR_MODULES_IMAGE=" + runner.role_tag("official", "20.2.4", "mgr-modules") + "\n"))
+        self.assertEqual(report["prepared_environment"]["CEPH_TEST_MGR_MODULES_IMAGE"], runner.role_tag("official", "20.2.5", "mgr-modules"))
+        self.assertTrue(env_file.read_text().endswith("CEPH_TEST_MGR_MODULES_IMAGE=" + runner.role_tag("official", "20.2.5", "mgr-modules") + "\n"))
         # Only the official variant publishes it; another variant refuses the
         # declaration before it pulls anything.
         self.output = self.root / "artifacts" / "debian"
@@ -342,7 +342,7 @@ class MatrixTests(unittest.TestCase):
             self.assertFalse(self.output.exists())
             self.assertFalse(self.runtime.capture_commands)
         with self.assertRaises(ValueError):
-            runner.image_references("official", "all", "20.2.4", ("essential",))
+            runner.image_references("official", "all", "20.2.5", ("essential",))
 
     def test_a_digest_option_is_not_accepted(self):
         # The run prepares the role tags; there is no option that replaces
@@ -355,7 +355,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_export_requires_exactly_the_declared_roles(self):
         env_file = self.write("github-env", "EXISTING=keep\n")
-        image = runner.role_tag("official", "20.2.4", "essential")
+        image = runner.role_tag("official", "20.2.5", "essential")
         four = {name: image for name in runner.ROLE_ENV.values()}
         for environment, roles in ((four, ("essential",)), ({}, ("essential",)),
                                    ({"CEPH_TEST_CLIENT_IMAGE": image}, ("client",)),
@@ -394,7 +394,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_export_rejects_other_keys_or_unusable_values_without_appending(self):
         env_file = self.write("github-env", "EXISTING=keep\n")
-        valid = {name: runner.role_tag("official", "20.2.4", role) for role, name in runner.ROLE_ENV.items()}
+        valid = {name: runner.role_tag("official", "20.2.5", role) for role, name in runner.ROLE_ENV.items()}
         invalid = [valid | {"GOFLAGS": "-overlay=unrelated"},
                    {key: value for key, value in valid.items() if key != "CEPH_TEST_CEPHFS_IMAGE"},
                    valid | {"CEPH_TEST_ESSENTIAL_IMAGE": valid["CEPH_TEST_ESSENTIAL_IMAGE"] + "\nOTHER=bad"},
@@ -408,7 +408,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_prepare_invalid_digest_metadata_never_appends_environment(self):
         env_file = self.write("github-env", "EXISTING=keep\n")
-        reference = runner.image_references("official", "roles", "20.2.4")["cephfs"]
+        reference = runner.image_references("official", "roles", "20.2.5")["cephfs"]
         self.runtime.inspect_overrides[reference] = {"RepoDigests": [reference + "@mutable"]}
         self.assertEqual(self.invoke(["--prepare-only", "--layout", "roles", "--github-env", str(env_file)]), 1)
         self.assertEqual(env_file.read_text(), "EXISTING=keep\n")
@@ -438,7 +438,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.summary()["runtime_result"], "not_run")
 
     def test_only_missing_image_is_pulled_for_native_platform_and_reinspected(self):
-        reference = runner.image_references("debian", "all", "20.2.4")["all"]
+        reference = runner.image_references("debian", "all", "20.2.5")["all"]
         self.runtime.missing.add(reference)
         self.assertEqual(self.invoke(["--variant", "debian"]), 0)
         self.assertEqual(self.runtime.stream_commands, [["docker", "pull", "--platform", "linux/arm64", reference],
@@ -481,7 +481,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.summary()["platform"], "linux/amd64")
 
     def test_nonimmutable_image_id_rejected(self):
-        self.runtime.inspect_overrides[runner.DEFAULT_IMAGE] = {"Id": "quay.io/ceph/ceph:v20.2.4"}
+        self.runtime.inspect_overrides[runner.DEFAULT_IMAGE] = {"Id": "quay.io/ceph/ceph:v20.2.5"}
         self.assertEqual(self.invoke(), 1)
         self.assertFalse(self.runtime.stream_commands)
         self.assertIn("immutable local image ID", self.summary()["error"])
@@ -500,7 +500,7 @@ class MatrixTests(unittest.TestCase):
                 self.assertIn("invalid registry digest metadata", self.summary()["error"])
 
     def test_partial_image_resolution_is_retained_on_later_failure(self):
-        reference = runner.image_references("ubuntu", "roles", "20.2.4")["rgw"]
+        reference = runner.image_references("ubuntu", "roles", "20.2.5")["rgw"]
         self.runtime.inspect_overrides[reference] = {"Os": "windows"}
         self.assertEqual(self.invoke(["--variant", "ubuntu", "--layout", "roles"]), 1)
         self.assertEqual(set(self.summary()["images"]), {"essential", "client", "cephfs", "rbd-aux"})
@@ -514,7 +514,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIn("exit 7", self.summary()["error"])
 
     def test_role_pull_transport_failure_is_retried_and_recorded(self):
-        reference = runner.image_references("official", "roles", "20.2.4")["essential"]
+        reference = runner.image_references("official", "roles", "20.2.5")["essential"]
         self.runtime.missing.add(reference)
         eof = ('Error response from daemon: Head "https://ghcr.io/v2/x/manifests/sha256:' + "8" * 64 +
                '": Get "https://ghcr.io/token?account=a&scope=b": EOF\n')
@@ -532,7 +532,7 @@ class MatrixTests(unittest.TestCase):
         self.assertNotIn("classification", report)
 
     def test_exhausted_transport_retries_classify_the_preparation_failure(self):
-        reference = runner.image_references("official", "roles", "20.2.4")["essential"]
+        reference = runner.image_references("official", "roles", "20.2.5")["essential"]
         self.runtime.missing.add(reference)
         timeout = 'Error response from daemon: Get "https://ghcr.io/v2/": net/http: TLS handshake timeout\n'
         self.runtime.pull_results = [(1, timeout)] * 3
@@ -640,7 +640,7 @@ class MatrixTests(unittest.TestCase):
         self.assertFalse(self.runtime.capture_commands)
 
     def test_unrecognized_release_and_platform_are_cli_errors(self):
-        for arguments in (("--release", "20.2.5"), ("--platform", "linux/arm/v7"), ("--variant", "other")):
+        for arguments in (("--release", "20.2.4"), ("--platform", "linux/arm/v7"), ("--variant", "other")):
             with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 runner.parse_arguments(arguments)
             self.assertEqual(error.exception.code, 2)
@@ -713,7 +713,7 @@ class RoleSelectionTests(unittest.TestCase):
     def test_prepared_environment_has_exactly_the_selected_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             output=Path(directory)/"github-env"
-            env={"CEPH_TEST_ESSENTIAL_IMAGE":runner.role_tag("official","20.2.4","essential"),"CEPH_TEST_CLIENT_IMAGE":runner.role_tag("official","20.2.4","client")}
+            env={"CEPH_TEST_ESSENTIAL_IMAGE":runner.role_tag("official","20.2.5","essential"),"CEPH_TEST_CLIENT_IMAGE":runner.role_tag("official","20.2.5","client")}
             runner.append_role_environment(output,env,("essential","client"))
             before=output.read_bytes()
             # A reference a caller supplies passes as it is, a digest
@@ -722,7 +722,7 @@ class RoleSelectionTests(unittest.TestCase):
             for value in ("registry.example/ceph@sha256:"+"3"*64,"sha256:"+"3"*64,"local:build"):
                 runner.append_role_environment(Path(directory)/"other-env",env|{"CEPH_TEST_CLIENT_IMAGE":value},("essential","client"))
                 self.assertIn("CEPH_TEST_CLIENT_IMAGE="+value+"\n",(Path(directory)/"other-env").read_text())
-            for change in ({"CEPH_TEST_CLIENT_IMAGE":""},{"CEPH_TEST_CEPHFS_IMAGE":runner.role_tag("official","20.2.4","cephfs")}):
+            for change in ({"CEPH_TEST_CLIENT_IMAGE":""},{"CEPH_TEST_CEPHFS_IMAGE":runner.role_tag("official","20.2.5","cephfs")}):
                 with self.assertRaises(RuntimeError):runner.append_role_environment(output,env|change,("essential","client"))
                 self.assertEqual(output.read_bytes(),before)
 

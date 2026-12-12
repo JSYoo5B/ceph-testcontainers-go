@@ -3,7 +3,7 @@
     "repository": "JSYoo5B/ceph-msgr-go",
     "commit": "fb9e427018c65ac34e2431532a1929081fe04598"
   },
-  "ceph_commit": "7f793731f1b39eb4f465e960113d2363c311b964",
+  "ceph_commit": "ed27c686770872022f4c1de04f6b0ac5d5384ded",
   "rows": [
     {
       "id": "messenger/v2-only-bootstrap",

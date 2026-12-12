@@ -21,11 +21,12 @@ var timingNativeVersion = regexp.MustCompile(`^ceph version ([0-9]+\.[0-9]+\.[0-
 // Its zero value preserves ordinary native timing. Pass it in Config through
 // WithConfig; it does not change either cluster's configuration database.
 type TimingProfile struct {
-	// JournalPolling selects a one-second journal poll age on Ceph 20.2.4 in
-	// journal mode. The ordinary age is five seconds. Each newly enrolled image
-	// captures the startup value in its JournalPlayer; an existing replay cannot
-	// be retimed by central config readback. Terminating the daemon ends all of
-	// its captured intervals. A later AddDaemon uses this fixture's same profile.
+	// JournalPolling selects a one-second journal poll age on Ceph 20.2.4 and
+	// 20.2.5 in journal mode. The ordinary age is five seconds. Each newly
+	// enrolled image captures the startup value in its JournalPlayer; an
+	// existing replay cannot be retimed by central config readback. Terminating
+	// the daemon ends all of its captured intervals. A later AddDaemon uses
+	// this fixture's same profile.
 	//
 	// The flag has precedence over local and central configuration. Actual native
 	// version and effective daemon readback are checked, so customizers that
@@ -69,13 +70,12 @@ func (p TimingProfile) verify(parent context.Context, daemon testcontainers.Cont
 	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(strings.TrimSpace(string(version)), "ceph version 20.2.4 ") {
-		match := timingNativeVersion.FindStringSubmatch(strings.TrimSpace(string(version)))
-		if match == nil {
-			return errors.New("cannot establish native rbd-mirror release for timing qualification")
-		}
-		observed := match[1]
-		return fmt.Errorf("journal polling timing is qualified only for Ceph 20.2.4 (observed %s)", observed)
+	match := timingNativeVersion.FindStringSubmatch(strings.TrimSpace(string(version)))
+	if match == nil {
+		return errors.New("cannot establish native rbd-mirror release for timing qualification")
+	}
+	if observed := match[1]; observed != "20.2.4" && observed != "20.2.5" {
+		return fmt.Errorf("journal polling timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", observed)
 	}
 	data, err := multicluster.Exec(ctx, daemon, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "config", "get", "rbd_mirror_journal_poll_age")
 	if err != nil {

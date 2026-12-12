@@ -502,7 +502,7 @@ class CohortTests(unittest.TestCase):
         self.assertEqual((result["unmatched_rows"], result["unmatched_jobs"], result["incomparable"]), ([], [], []))
         self.assertEqual(len(result["configs"]), 1)
         config = result["configs"][0]
-        self.assertEqual((config["attempts"], config["release"]), (4, "20.2.4"))
+        self.assertEqual((config["attempts"], config["release"]), (4, "20.2.5"))
         self.assertEqual(config["identity"]["checkout_tree"], "c" * 40)
         self.assertEqual(config["outcomes"], {"assertion_failure": {"attempts": 1, "runner_seconds": 780.0},
                                               "cancelled": {"attempts": 1, "runner_seconds": 360.0},
@@ -634,7 +634,7 @@ class CohortTests(unittest.TestCase):
                                            "--repo", "owner/repo", "--output", str(output)]), 0)
         result = json.loads(output.read_text())
         self.assertEqual((result["rows"], result["joined"], result["configs"][0]["attempts"]), (2, 2, 2))
-        self.assertIn("| recovery-rbd-12345678 | 20.2.4 | - | ", printed.getvalue())
+        self.assertIn("| recovery-rbd-12345678 | 20.2.5 | - | ", printed.getvalue())
         self.assertIn("passed 2", printed.getvalue())
 
     def test_fetch_keeps_cancelled_runs_for_the_outcome_ledger(self):

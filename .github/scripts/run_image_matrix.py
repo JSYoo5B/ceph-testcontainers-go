@@ -43,16 +43,16 @@ ROOT = Path(__file__).resolve().parents[2]
 # RELEASE is the default Ceph version; DEFAULT_IMAGE, its official aggregate
 # tag, matches the internal test aggregate.
 SUPPORTED_RELEASES = (
-    ("20.2.4", "tentacle",
-     "quay.io/ceph/ceph:v20.2.4"),
+    ("20.2.5", "tentacle",
+     "quay.io/ceph/ceph:v20.2.5"),
     ("21.2.0", "umbrella",
      "quay.io/ceph/ceph:v21.2.0"),
-    ("19.2.5", "squid",
-     "quay.io/ceph/ceph:v19.2.5"),
+    ("19.2.7", "squid",
+     "quay.io/ceph/ceph:v19.2.7"),
 )
 RELEASES = {release: image for release, _, image in SUPPORTED_RELEASES}
 CODENAMES = {release: codename for release, codename, _ in SUPPORTED_RELEASES}
-RELEASE = "20.2.4"
+RELEASE = "20.2.5"
 OFFICIAL_IMAGE = RELEASES[RELEASE]
 ROLE_ENV = {"essential":"CEPH_TEST_ESSENTIAL_IMAGE", "client":"CEPH_TEST_CLIENT_IMAGE", "cephfs":"CEPH_TEST_CEPHFS_IMAGE", "rbd-aux":"CEPH_TEST_RBD_AUX_IMAGE", "rgw":"CEPH_TEST_RGW_IMAGE"}
 # Optional roles: a batch gets one only by declaring it, and only the listed

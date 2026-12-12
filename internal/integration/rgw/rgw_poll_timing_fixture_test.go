@@ -12,7 +12,7 @@ import (
 
 func TestPollTimingProfileOutcomeFollowsTheGatewayBinary(t *testing.T) {
 	refusal := func(observed string) error {
-		return fmt.Errorf("verify RGW zone source timing: incremental RGW timing is qualified only for Ceph 20.2.4 (observed %s)", observed)
+		return fmt.Errorf("verify RGW zone source timing: incremental RGW timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", observed)
 	}
 	for name, test := range map[string]struct {
 		gateway string
@@ -23,6 +23,9 @@ func TestPollTimingProfileOutcomeFollowsTheGatewayBinary(t *testing.T) {
 		"qualified gateway accepted":                {gateway: "20.2.4"},
 		"qualified gateway refused":                 {gateway: "20.2.4", err: refusal("20.2.4"), problem: true},
 		"qualified gateway, other error":            {gateway: "20.2.4", err: errors.New("run RGW zone source: boom"), problem: true},
+		"later qualified patch accepted":            {gateway: "20.2.5"},
+		"later qualified patch refused":             {gateway: "20.2.5", err: refusal("20.2.5"), problem: true},
+		"earlier unqualified patch refused":         {gateway: "20.2.3", err: refusal("20.2.3"), refused: true},
 		"unqualified gateway refused":               {gateway: "19.2.5", err: refusal("19.2.5"), refused: true},
 		"newer unqualified gateway refused":         {gateway: "21.2.0", err: refusal("21.2.0"), refused: true},
 		"unqualified gateway accepted":              {gateway: "19.2.5", problem: true},

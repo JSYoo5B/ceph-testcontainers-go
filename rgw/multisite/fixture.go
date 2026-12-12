@@ -242,7 +242,7 @@ func WithTopology(config TopologyConfig) Option {
 //
 // Timing.IncrementalSync fixes qualified idle polling for each owned gateway
 // from startup, including subsequently added zones. It is qualified only for
-// Ceph 20.2.4 and preserves the fixture's sync lease duration.
+// Ceph 20.2.4 and 20.2.5 and preserves the fixture's sync lease duration.
 // Timing.SyncLeasePeriod replaces that duration on every release.
 //
 //purpose:construction

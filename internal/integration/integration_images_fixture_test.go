@@ -11,7 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
-const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
 
 func TestIntegrationImage(t *testing.T) {
 	const essential, client = "sha256:" + "1111111111111111111111111111111111111111111111111111111111111111", "sha256:" + "2222222222222222222222222222222222222222222222222222222222222222"

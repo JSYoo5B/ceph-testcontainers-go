@@ -8,18 +8,18 @@ import (
 	"strings"
 )
 
-// pollTimingQualifiedRelease is the one radosgw release that the incremental
+// pollTimingQualifiedReleases are the radosgw releases that the incremental
 // startup timing profile is qualified for.
-const pollTimingQualifiedRelease = "20.2.4"
+var pollTimingQualifiedReleases = map[string]bool{"20.2.4": true, "20.2.5": true}
 
 // pollTimingProfileOutcome judges what Run answered for the incremental
 // startup timing profile. gatewayRelease is what the radosgw binary of the
 // selected gateway image reports: the profile is gated on that binary, so
-// neither the cluster's release nor an image name takes part. On the
+// neither the cluster's release nor an image name takes part. On a
 // qualified release Run must succeed. On any other release Run must refuse,
 // naming the profile's qualification and the release it observed, which must
 // be the gateway's; refused is then true and the caller ends the test as
-// passed. Every other answer is a problem: a refusal of the qualified
+// passed. Every other answer is a problem: a refusal of a qualified
 // release, a refusal that names another release than the gateway's, another
 // error, and above all a success on a release the profile is not qualified
 // for.
@@ -27,7 +27,7 @@ func pollTimingProfileOutcome(gatewayRelease string, err error) (refused bool, p
 	if gatewayRelease == "" {
 		return false, errors.New("the gateway's radosgw release was not observed")
 	}
-	if gatewayRelease == pollTimingQualifiedRelease {
+	if pollTimingQualifiedReleases[gatewayRelease] {
 		if err != nil {
 			return false, fmt.Errorf("startup timing profile on the qualified radosgw %s: %w", gatewayRelease, err)
 		}

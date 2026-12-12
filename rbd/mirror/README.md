@@ -85,7 +85,7 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
 
 ## Journal polling timing
 
-On qualified Ceph 20.2.4 journal receivers, opt in at construction:
+On qualified Ceph 20.2.4 and 20.2.5 journal receivers, opt in at construction:
 
 ```golang
 rbdmirror.WithConfig(rbdmirror.Config{
@@ -131,7 +131,7 @@ timing profile shares.
   `Run` fails with `ceph.ErrUnsupported`, which is the contract to assert there.
   Squid's `rbd mirror pool info` prints no `mirror_uuid` or `remote_namespace`,
   and its Python `rbd` binding has no `Group.id()` or `get_snap_info()`.
-  The examples select Tentacle 20.2.4 explicitly.
+  The examples select Tentacle 20.2.5 explicitly.
 - Common pitfalls: wait until the source lists the destination as a transmit
   peer before taking snapshot checkpoints you rely on; retry a non-forced
   `promote` until a demotion has propagated; name the survivors when waiting

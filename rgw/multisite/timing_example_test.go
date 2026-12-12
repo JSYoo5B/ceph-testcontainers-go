@@ -9,9 +9,10 @@ import (
 )
 
 func ExampleTimingProfile() {
-	// The incremental sync profile is qualified only for Ceph 20.2.4 gateways and
-	// refuses other releases, so this example names the official 20.2.4 image.
-	const image = "quay.io/ceph/ceph:v20.2.4"
+	// The incremental sync profile is qualified only for Ceph 20.2.4 and 20.2.5
+	// gateways and refuses other releases, so this example names the official
+	// 20.2.5 image.
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	source, err := ceph.Run(ctx, image)
 	if source != nil {

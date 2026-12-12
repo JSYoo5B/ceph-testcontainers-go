@@ -10,10 +10,10 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | --- | --- | --- | --- |
 | Code checks | `code.yml` | maintained branch push or PR, manual; weekly (Monday 05:17 UTC) for the vulnerability check only | Unit tests, race detector, vet, lint, tag compilation, CI tooling tests, compiled tag coverage, Go vulnerability check |
 | Docker checks | `docker.yml` | development push or PR, manual | The `environment` category: Docker bridge behaviour without Ceph |
-| Short | `short.yml` | development push or PR, manual | The `short` category on Tentacle 20.2.4 |
-| Topology | `topology.yml` | development PR, manual | The `topology` category on Tentacle 20.2.4 |
-| Multicluster | `multicluster.yml` | development PR, manual | The `multicluster` category on Tentacle 20.2.4 |
-| Recovery | `recovery.yml` | development PR, manual | The `recovery` category on Tentacle 20.2.4 |
+| Short | `short.yml` | development push or PR, manual | The `short` category on Tentacle 20.2.5 |
+| Topology | `topology.yml` | development PR, manual | The `topology` category on Tentacle 20.2.5 |
+| Multicluster | `multicluster.yml` | development PR, manual | The `multicluster` category on Tentacle 20.2.5 |
+| Recovery | `recovery.yml` | development PR, manual | The `recovery` category on Tentacle 20.2.5 |
 | Periodic | `periodic.yml` | four times a day (every six hours from 00:41 UTC); manual | Random flaky samples of release-matrix profiles on supported releases and historical patches, from pruned or upstream images; explicit full matrices and repeated investigations |
 | Release matrix | `release-matrix.yml` | PR targeting `main` or `support/*`, push to `main` or `support/*`; manual | Environment and every required runtime category on every supported Ceph release |
 | Structural review evidence | `structural-collect.yml` | pull request | Report-only structure and lint deltas of library changes, published as one PR comment by `structural-review.yml`; not a required check |
@@ -36,7 +36,7 @@ also has a `Plan` job.
 
 ### Pull request scope
 
-A feature pull request to `develop` runs, on Tentacle 20.2.4 role images and in each batch's
+A feature pull request to `develop` runs, on Tentacle 20.2.5 role images and in each batch's
 default [network mode](#network-modes):
 - Code checks, for every change;
 - Docker checks and every `short` batch. With the `ci:selected-batches`
@@ -465,14 +465,14 @@ A collaborator can run chosen runtime batches on a pull request by commenting:
 ```
 
 For example, `/ci run rbd_mirror_bandwidth network_faults on squid` runs two
-batches on Squid 19.2.5 role images. The run is added beside the usual checks.
+batches on Squid 19.2.7 role images. The run is added beside the usual checks.
 
 - **Names.** A batch (`network_faults`), category and batch
   (`short/network_faults`), profile name
   (`short/network_faults/internal-integration`) or profile ID, separated by
   blanks or commas. Any runtime category and the optional batches are
   allowed; `code` batches are refused. Duplicates run once.
-- **Releases.** After `on`: a release (`20.2.4`), a codename (`tentacle`,
+- **Releases.** After `on`: a release (`20.2.5`), a codename (`tentacle`,
   `squid`) or `all`. Without `on`, the current release. Each batch runs in its
   default network mode.
 - **Validation.** Names are checked against the head commit's planner
@@ -1029,9 +1029,8 @@ upstream image, or a historical patch) serves the five dependency roles; a
 drawn profile that declares an optional role (`mgr-modules`) is left out of
 that cell and recorded under `ineligible` rather than run on a guessed image.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
-sources, each named by its release tag or marked `artifact_unavailable`
-(20.2.5 has no published `official-20.2.5-all`); the inventory refuses any
-other reference. A cell never falls back to the other source: a missing
+sources, each named by its release tag or marked `artifact_unavailable`;
+the inventory refuses any other reference. A cell never falls back to the other source: a missing
 image, a refused pull or an unavailable optional contract stays that cell's
 outcome. The same holds for every Ceph image a selected test names itself:
 the cell refuses it rather than add a release or source, and records the
@@ -1226,7 +1225,7 @@ runner allocation and queue timing remain unknown in these receipts.
 
 `SUPPORTED_RELEASES` in `.github/scripts/run_image_matrix.py` lists each
 supported release with its codename and official image tag (Tentacle
-20.2.4, Umbrella 21.2.0 and Squid 19.2.5). The manual-full periodic and candidate `Releases` jobs generate the callers:
+20.2.5, Umbrella 21.2.0 and Squid 19.2.7). The manual-full periodic and candidate `Releases` jobs generate the callers:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic'
@@ -1261,7 +1260,7 @@ here. The next job that pulls the tag uses it.
 
 - `image_references` in `.github/scripts/run_image_matrix.py` names the
   images: `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-  with `all` for the aggregate. The internal test aggregate uses `official-20.2.4-all`.
+  with `all` for the aggregate. The internal test aggregate uses `official-20.2.5-all`.
 - Each runtime job pulls the tags of the roles that its batch declares
   (`image_roles`) and runs the tests by those tags. A role that no selected
   batch uses, such as the optional `mgr-modules` when its tag is
@@ -1507,7 +1506,7 @@ not count as a matrix execution for the gate, and has its own concurrency
 group.
 
 ```sh
-gh workflow run "Periodic" -f mode=representative -f repetitions=5 -f release=19.2.5
+gh workflow run "Periodic" -f mode=representative -f repetitions=5 -f release=19.2.7
 gh workflow run "Periodic" -f mode=representative -f ref=<commit>
 ```
 
@@ -1820,7 +1819,7 @@ here.
    ```
 
 `<id>` is the matrix entry's profile ID, `<release>` the Ceph release such as
-`20.2.4`, and a repeated campaign entry adds `-r<n>`.
+`20.2.5`, and a repeated campaign entry adds `-r<n>`.
 
 | Artifact | Contents |
 | --- | --- |
@@ -1879,7 +1878,7 @@ image-preparation allowance bounds what their pull may take before it, and
 this post-image check is what refuses a job whose images, for example after
 a republished tag grew, left less than the runtime allowance.
 
-The qualifications in `.github/runner-storage.json` cover these Tentacle AMD64
+The qualifications in `.github/runner-storage.json` cover these Tentacle 20.2.4 AMD64
 profiles. Each has an 8GiB image-preparation allowance and 100,000 free inodes,
 additional to the per-filesystem MON share and its runtime allowance.
 

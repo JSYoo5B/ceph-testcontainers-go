@@ -75,13 +75,16 @@ func TestTimingProfileModeAndCommandScope(t *testing.T) {
 func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *testing.T) {
 	for _, test := range []struct {
 		name, version, effective string
-		valid                    bool
+		valid, qualified         bool
 	}{
-		{"qualified", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true},
-		{"unqualified", "ceph version 19.2.5 (abcdef) squid (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false},
-		{"prefix", "ceph version 20.2.40 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false},
-		{"customizer override", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"5"}`, false},
-		{"malformed", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"other":"1"}`, false},
+		{"qualified", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"qualified later patch", "ceph version 20.2.5 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"unqualified", "ceph version 19.2.5 (abcdef) squid (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
+		{"unqualified earlier patch", "ceph version 20.2.3 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
+		{"prefix", "ceph version 20.2.40 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
+		{"suffix", "ceph version 20.2.5-1 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
+		{"customizer override", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"5"}`, false, true},
+		{"malformed", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"other":"1"}`, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := &timingDaemon{version: test.version, effective: test.effective}
@@ -89,7 +92,7 @@ func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *test
 			if (err == nil) != test.valid {
 				t.Fatalf("valid=%v err=%v", test.valid, err)
 			}
-			if !strings.HasPrefix(test.version, "ceph version 20.2.4 ") {
+			if !test.qualified {
 				if len(d.calls) != 2 {
 					t.Fatal("unqualified version reached config readback", d.calls)
 				}
