@@ -105,6 +105,10 @@ jobs:
     timeout-minutes: 15
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
+      # A re-run of failed jobs keeps this job, its outputs and its plan
+      # artifact from the attempt that ran it. Sequential sample locates the
+      # plan by this attempt, not by its own.
+      plan_attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -187,7 +191,7 @@ jobs:
           key: go-build-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - uses: actions/download-artifact@v8
         with:
-          name: periodic-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}
           path: artifacts/plan
       - name: Run independent contracts in this allocation
         env:
