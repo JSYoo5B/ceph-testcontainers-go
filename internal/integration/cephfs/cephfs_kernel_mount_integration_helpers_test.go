@@ -640,11 +640,14 @@ func sessionHost(t *testing.T, s cephfssession.Session) netip.Addr {
 
 // testCephFSKernelMountHelperNetwork mounts the subject from its helper's
 // network namespace and a bystander from the engine daemon's, interrupts the
-// subject helper's endpoint and checks that only the subject's fresh write
-// and direct read stall while the bystander's I/O completes, that the
-// subject's MDS session keeps the helper's address across the reconnect, and
-// that the stalled write completes and is read independently after the
-// restore.
+// subject helper's endpoint through a call whose handle it then drops, and
+// waits until the kernel log shows the subject's MON reconnect attempts
+// failing inside that namespace. It checks that only the subject's fresh
+// write and direct read stall while the bystander's I/O completes, restores
+// the endpoint through the handle that the cluster retained, and checks that
+// the stalled write completes and is read independently, and that the
+// subject reconnects from the helper's address with its global ID and MDS
+// session.
 func testCephFSKernelMountHelperNetwork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
@@ -682,10 +685,19 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 		t.Fatalf("prepare the stalled payload: %s", expected)
 	}
 
-	link, err := fault.InterruptNetwork(ctx, cluster, subject.Container, ceph.PublicNetworkPlane)
-	if link != nil {
+	// The caller loses the interruption: its context ends and it drops the
+	// handle. The cluster retains it, and a second call with a fresh context
+	// returns it with its refusal; the restore below goes through that
+	// retained handle.
+	logFrom := harness.KernelLogLength(t, ctx, subject.Container)
+	callCtx, callCancel := context.WithCancel(ctx)
+	lost, err := fault.InterruptNetwork(callCtx, cluster, subject.Container, ceph.PublicNetworkPlane)
+	callCancel()
+	if lost != nil {
 		t.Cleanup(func() {
-			if err := link.Restore(context.Background()); err != nil {
+			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := lost.Restore(cleanup); err != nil {
 				t.Errorf("restore the subject helper's endpoint: %v", err)
 			}
 		})
@@ -695,13 +707,12 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 	}
 	harness.StartBackground(t, ctx, target, "write", `dd if=/tmp/stalled of=/data/stalled bs=1048576 conv=fsync 2>/dev/null`)
 	harness.StartBackground(t, ctx, target, "read", `dd if=/data/baseline of=/dev/null bs=1048576 iflag=direct 2>/dev/null`)
-	// The kernel client's requests wait for the cluster up to Timeout; ten
-	// seconds of an interrupted endpoint are far inside it.
-	select {
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	case <-time.After(10 * time.Second):
-	}
+	// The kernel client notices the lost MON session after its keepalive
+	// timeout and hunts for a MON. Every reconnect attempt fails with
+	// ENETUNREACH (-101): it is made from the helper's namespace, which has
+	// no route while the endpoint is cut. The bystander's namespace has one.
+	hunt := harness.WaitKernelLog(t, ctx, subject.Container, logFrom, 90*time.Second, "session lost, hunting", "error -101")
+	t.Logf("CEPHFS_KERNEL_NETWORK_RECONNECT_UNDER_CUT %q", hunt)
 	started := time.Now()
 	if code, out := mountConsumerRun(t, ctx, other, mountPayloadScript("bystander/during", "ctg-kmount-during")+` && dd if=/data/bystander/baseline of=/dev/null bs=1048576 iflag=direct 2>/dev/null`); code != 0 {
 		t.Fatalf("the bystander's I/O during the interruption exited %d: %s", code, out)
@@ -714,8 +725,15 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 	}
 	t.Logf("CEPHFS_KERNEL_NETWORK_STALLED bystander_io=%s", bystanderIO)
 
-	if err := link.Restore(ctx); err != nil {
+	retained := harness.RetainedInterruption(t, cluster, subject.Container)
+	restoreCtx, restoreCancel := context.WithTimeout(context.Background(), time.Minute)
+	err = retained.Restore(restoreCtx)
+	restoreCancel()
+	if err != nil {
 		t.Fatal(err)
+	}
+	if got := harness.PublicEndpoint(t, ctx, cluster, subject.Container); got != helperAddr {
+		t.Fatalf("the restored endpoint has address %s, want %s", got, helperAddr)
 	}
 	for _, job := range []string{"write", "read"} {
 		if rc := harness.WaitBackground(t, ctx, target, job, config.Timeout); rc != "0" {
@@ -735,6 +753,11 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
 		t.Fatalf("the bystander's session %d closed", bystanderSession.ID)
 	}
+	// The reconnect that succeeded after the restore came from the same
+	// namespace and reclaimed the client's global ID.
+	resumed := harness.WaitKernelLog(t, ctx, subject.Container, logFrom, 2*time.Minute, "session lost, hunting", "session established")
+	reclaimed := harness.RequireReclaimedSession(t, ctx, cluster, subjectSession.ID, helperAddr)
+	t.Logf("CEPHFS_KERNEL_NETWORK_RESUMED %q mon=%+v", resumed, reclaimed)
 	t.Logf("CEPHFS_KERNEL_NETWORK_RESULT session_before=%d session_after=%d address_after=%s", subjectSession.ID, after.ID, after.Address)
 
 	for _, c := range []testcontainers.Container{target, other} {
