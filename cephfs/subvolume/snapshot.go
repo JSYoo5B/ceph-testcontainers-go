@@ -15,7 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/volbase"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -224,13 +224,10 @@ func lookupSnapshot(ctx context.Context, fs *fsbase.Core, subvolumeName, groupNa
 var snapshotPathCommand = []string{"fs", "subvolume", "snapshot", "getpath"}
 
 // requireSnapshotPath refuses with ceph.ErrUnsupported, before any change,
-// when the active MGR does not list snapshotPathCommand.
+// when the active MGR does not list snapshotPathCommand. The cluster's
+// command list is read once and reused (see mgrcommand.Listed).
 func requireSnapshotPath(ctx context.Context, cluster *ceph.Container) error {
-	data, err := cluster.Ceph(ctx, "tell", "mgr", "get_command_descriptions")
-	if err != nil {
-		return fmt.Errorf("read the MGR commands: %w", err)
-	}
-	listed, err := clusterutil.CommandListed(data, snapshotPathCommand...)
+	listed, err := mgrcommand.Listed(ctx, cluster, snapshotPathCommand...)
 	if err != nil || listed {
 		return err
 	}

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is
@@ -318,11 +318,7 @@ func managerListsCommand(t *testing.T, ctx context.Context, cluster *ceph.Contai
 	t.Helper()
 	probe, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	data, err := cluster.Ceph(probe, "tell", "mgr", "get_command_descriptions")
-	if err != nil {
-		t.Fatalf("read the MGR commands for capability %q: %v", id, err)
-	}
-	listed, err := clusterutil.CommandListed(data, strings.Fields(string(id))...)
+	listed, err := mgrcommand.Listed(probe, cluster, strings.Fields(string(id))...)
 	if err != nil {
 		t.Fatalf("capability %q: %v", id, err)
 	}

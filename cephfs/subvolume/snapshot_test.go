@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 )
 
 func snapshotFixture(t *testing.T) (*fstest.Filesystem, *poolFixtureContainer, *Subvolume, *Snapshot) {
@@ -257,7 +258,7 @@ func TestCephFSSnapshotRefusesAManagerWithoutSnapshotPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctr.Output["tell mgr get_command_descriptions"] = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
+	ctr.Output[mgrcommand.DescriptionsCommand] = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
 	check := func(name string, err error) {
 		t.Helper()
 		var refusal *ceph.OperationError

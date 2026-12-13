@@ -413,7 +413,7 @@ func (control *cephFSMirrorNativeControlFake) Exec(ctx context.Context, argument
 	var output, stderr []byte
 	code := 0
 	switch {
-	case reflect.DeepEqual(args, []string{"tell", "mgr", "get_command_descriptions"}):
+	case slices.Equal(args, managerCommandsRead):
 		output = []byte(cephFSMirrorManagerCommands)
 	case len(args) == 6 && reflect.DeepEqual(args[:4], []string{"fs", "snapshot", "mirror", "dirmap"}):
 		if control.directories[args[5]] {

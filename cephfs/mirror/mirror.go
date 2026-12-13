@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -1180,15 +1181,12 @@ var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
 
 // requireDirectoryList refuses operation with ceph.ErrUnsupported, before
 // any change, when the source cluster's active MGR does not list
-// directoryListCommand.
+// directoryListCommand. The source cluster's command list is read once
+// and reused (see mgrcommand.Listed).
 func (mirror *Container) requireDirectoryList(ctx context.Context, operation string) error {
-	data, err := mirror.pair.source.Ceph(ctx, "tell", "mgr", "get_command_descriptions")
+	listed, err := mgrcommand.Listed(ctx, mirror.pair.source, directoryListCommand...)
 	if err != nil {
-		return fmt.Errorf("%s: read the source MGR commands: %w", operation, err)
-	}
-	listed, err := clusterutil.CommandListed(data, directoryListCommand...)
-	if err != nil {
-		return fmt.Errorf("%s: %w", operation, err)
+		return fmt.Errorf("%s: source cluster: %w", operation, err)
 	}
 	if listed {
 		return nil
