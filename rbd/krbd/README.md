@@ -101,8 +101,12 @@ that has not completed after `Timeout` fails, which the consumer sees as an
 I/O error. Keep it longer than any fault the test injects into the OSDs. It
 is what lets an unmap end after the cluster is gone: without it, the kernel
 waits for the cluster forever, in a state that no signal ends, to release the
-image's exclusive lock. Each unmap is bounded by six times `Timeout` plus
-30 seconds.
+image's exclusive lock. The fixture waits for an unmap at most six times
+`Timeout` plus 30 seconds and reports one that has not ended then as
+`pending`. `osd_request_timeout` does not bound a wait for the image's watch
+to be registered again or removed: such an unmap keeps the mapping and the
+engine lock until it ends (see
+[Kernel client ownership](../../ceph/kernelclient/README.md#recovery)).
 
 ## Network of the kernel client
 
@@ -134,11 +138,12 @@ direct reads wait, up to `Timeout`, and complete after `Restore`.
 `fault.ApplyNetworkProfile` on the helper shapes the same endpoint.
 
 The client stays selected when it reconnects. After about 30 seconds without
-its MON it loses the session and hunts for a MON; while the endpoint is cut,
-every attempt fails in the helper's namespace (`connect ... error -101` in
-the engine's kernel log). After `Restore` it establishes a new session from
-the helper's address and reclaims its global ID, and the image's watcher stays with
-it.
+its MON it closes its MON connection in the helper's namespace and hunts for
+a MON; while the endpoint is cut, every attempt fails there without a route
+(`connect ... error -101` in the engine's kernel log). After a cut of under
+a minute, as tested, `Restore` let it open a new MON connection from the
+helper's address and reclaim its global ID, with the image's watcher at
+the same address. A longer cut is not verified.
 
 - The client's network ends with the helper's endpoint. Restore a fault on
   it before `Terminate`, which unmaps before it removes the helper. A
@@ -146,8 +151,8 @@ it.
   process, reaches no cluster: its release by `kernelclient.Recover` waits
   for its requests to time out, as after the loss of the cluster. `Timeout`
   does not bound a wait for the image's watch to be registered again or
-  removed, so such an unmap can also stay `pending` and keep the engine
-  lock until the engine kernel restarts; see
+  removed, so such an unmap can also be reported `pending` and keep the
+  mapping and the engine lock until the engine kernel restarts; see
   [Kernel client ownership](../../ceph/kernelclient/README.md#recovery).
 - A host-network cluster is refused with `ceph.ErrInvalidRequest`: there the
   helper has no endpoint of its own. Nothing is mounted or mapped.

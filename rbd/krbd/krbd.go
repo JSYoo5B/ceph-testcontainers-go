@@ -64,30 +64,33 @@ type Config struct {
 	// Timeout bounds the map, and is the kernel client's mount_timeout and
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
-	// unmap after the cluster is gone ends. Keep it longer than any fault
-	// the test injects into the OSDs. The unmap is bounded by six times
-	// Timeout plus 30 seconds. Zero is two minutes.
+	// unmap after the cluster is gone can end. Keep it longer than any fault
+	// the test injects into the OSDs. The fixture waits for the unmap at
+	// most six times Timeout plus 30 seconds and reports one that has not
+	// ended then as pending; a wait for the image's watch to be registered
+	// again or removed is not bounded by osd_request_timeout. Zero is two
+	// minutes.
 	Timeout time.Duration
 	// HelperNetwork maps from the network namespace of the fixture's helper,
-	// which is attached to the cluster's public bridge, instead of the
-	// engine daemon's. The kernel client then reaches the cluster from the
-	// helper's endpoint address, which the image's watcher reports. Its
-	// reconnects stay in that namespace: while the helper's endpoint is cut
-	// they fail, and after the restore the client resumes from the same
-	// address with the same global ID and watcher. A network fault on the
-	// helper's endpoint, such as fault.InterruptNetwork with the fixture as
-	// the container, therefore selects this mapping alone, while the other
-	// kernel clients of the engine keep their network. The client's network
-	// ends with the helper's endpoint: restore a fault on it before
-	// Terminate, which unmaps before it removes the helper. A mapping whose
-	// helper is gone, such as after the loss of the fixture's process,
+	// which is attached to the cluster's public bridge, instead of the engine
+	// daemon's. The kernel client then reaches the cluster from the helper's
+	// endpoint address, which the image's watcher reports. Its reconnects stay
+	// in that namespace: while the helper's endpoint is cut they fail, and after
+	// a cut of under a minute, as tested, the client resumed from the same
+	// address with the same global ID and watcher; a longer cut is not verified.
+	// A network fault on the helper's endpoint, such as fault.InterruptNetwork
+	// with the fixture as the container, therefore selects this mapping alone,
+	// while the other kernel clients of the engine keep their network. The
+	// client's network ends with the helper's endpoint: restore a fault on it
+	// before Terminate, which unmaps before it removes the helper. A mapping
+	// whose helper is gone, such as after the loss of the fixture's process,
 	// reaches no cluster: its unmap by kernelclient.Recover waits for its
-	// requests to time out, as after the loss of the cluster. Timeout does
-	// not bound a wait for the image's watch to be registered again or
-	// removed, so such an unmap can also stay pending and keep the engine
-	// lock until the engine kernel restarts. A host-network cluster is
-	// refused with ceph.ErrInvalidRequest: there the helper has no endpoint
-	// of its own.
+	// requests to time out, as after the loss of the cluster. Timeout does not
+	// bound a wait for the image's watch to be registered again or removed, so
+	// such an unmap can also be reported pending and keep the mapping and the
+	// engine lock until the engine kernel restarts. A host-network cluster is
+	// refused with ceph.ErrInvalidRequest: there the helper has no endpoint of
+	// its own.
 	HelperNetwork bool
 	// Filesystem selects the filesystem mode: Run creates Image itself,
 	// maps it and mounts its ext4 filesystem for WithMount, instead of

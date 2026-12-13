@@ -82,24 +82,29 @@ inventory, err = kernelclient.Recover(ctx, clientImage)
 `clientImage` is any image with `python3`, such as a cluster's client image
 (`Images.Client` of `ceph.FactsOf(cluster)`). `Recover` unmounts every orphaned
 mount first and then unmaps every orphaned mapping, after the filesystem
-mount that its record holds, each bounded by six
-times the `Timeout` of the fixture that made it plus 30 seconds; bound the
-whole call with its context. It never lazily detaches a mount, never forces an unmap, never kills
+mount that its record holds. It waits for each release at most six times
+the `Timeout` of the fixture that made it plus 30 seconds; bound the whole
+call with its context. It never lazily detaches a mount, never forces an unmap, never kills
 a consumer and never touches a mapping or mount without a record, so it
 cannot remove another run's resources. It does not retry: an unresolved
 resource stays inspectable until the next call.
 
 The release does not need the cluster. The fixtures map and mount with
 `mount_timeout` and `osd_request_timeout` set to their `Timeout`, so with the
-cluster gone the kernel client gives up on it after that long, and the
-release ends. A client made with `HelperNetwork` whose helper is gone reaches
-no cluster either: its release takes that path too, and a CephFS mount's MDS
-session stays open until the MDS times it out. `osd_request_timeout` does
-not bound every wait of a kernel RBD unmap: one that waits for the image's
-watch to be registered again or removed can outlast the bound. A release that does not end within its bound is killed and
-reported `pending`. A kernel command that no signal ends keeps the engine
-lock: every later map, mount, `Inspect` and `Recover` on that engine then
-fails with `ErrBusy` until the engine kernel restarts.
+cluster gone the kernel client's requests to it fail after that long, and
+most releases then end within their wait. A client made with
+`HelperNetwork` whose helper is gone reaches no cluster either and takes the
+same path; a CephFS mount's MDS session then stays open until the MDS times
+it out. Those options do not bound every wait of a kernel RBD unmap: one
+that waits for the image's watch to be registered again or removed can
+outlast its wait.
+
+The wait bounds the supervisor, not the kernel. A release that has not
+ended within its wait is killed and reported `pending`. The kernel releases
+the mapping or mount, and the command releases the engine lock, only when
+the kernel operation ends. A kernel command that no signal ends keeps the
+engine lock: every later map, mount, `Inspect` and `Recover` on that engine
+then fails with `ErrBusy` until the engine kernel restarts.
 
 ## Three kinds of cleanup
 

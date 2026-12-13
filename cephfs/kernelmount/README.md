@@ -112,11 +112,12 @@ direct reads wait, up to `Timeout`, and complete after `Restore`.
 `fault.ApplyNetworkProfile` on the helper shapes the same endpoint.
 
 The client stays selected when it reconnects. After about 30 seconds without
-its MON it loses the session and hunts for a MON; while the endpoint is cut,
-every attempt fails in the helper's namespace (`connect ... error -101` in
-the engine's kernel log). After `Restore` it establishes a new session from
-the helper's address and reclaims its global ID, and its MDS session stays with
-it.
+its MON it closes its MON connection in the helper's namespace and hunts for
+a MON; while the endpoint is cut, every attempt fails there without a route
+(`connect ... error -101` in the engine's kernel log). After a cut of under
+a minute, as tested, `Restore` let it open a new MON connection from the
+helper's address and reclaim its global ID, and it kept its MDS session. A
+cut longer than the MDS session timeout is not verified.
 
 - The client's network ends with the helper's endpoint. Restore a fault on
   it before `Terminate`, which unmounts before it removes the helper. A
