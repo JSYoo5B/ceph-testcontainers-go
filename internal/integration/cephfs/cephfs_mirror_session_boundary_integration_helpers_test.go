@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +46,25 @@ type cephFSMirrorSessionBoundary struct {
 	replayCode                    int
 	replayRaw                     []byte
 	replayErr                     error
+	// budgetSpent records that the restart completed with less than
+	// cephFSBoundaryMinBudget left of the bound of the fixture call that
+	// fired it, so the call could not go on to its replay read and
+	// confirmation: such an attempt shows nothing about mixed replay.
+	budgetSpent bool
+}
+
+// cephFSBoundaryMinBudget is what the fixture call must have left after the
+// restart to read replay and confirm the session.
+const cephFSBoundaryMinBudget = 10 * time.Second
+
+// cephFSBoundaryBudgetSpent reports whether ctx, the bound of the fixture
+// call that fired the boundary, has less than cephFSBoundaryMinBudget left.
+func cephFSBoundaryBudgetSpent(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && time.Until(deadline) < cephFSBoundaryMinBudget
 }
 
 func (b *cephFSMirrorSessionBoundary) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -70,6 +91,7 @@ func (b *cephFSMirrorSessionBoundary) Exec(ctx context.Context, args []string, o
 	if b.failure != nil {
 		return code, nil, b.failure
 	}
+	b.budgetSpent = cephFSBoundaryBudgetSpent(ctx)
 	return code, bytes.NewReader(bytes.Clone(raw)), nil
 }
 
@@ -194,6 +216,19 @@ func cephFSBoundarySession(raw []byte, peerID string) (cephFSBoundarySessionIden
 // session boundary and the wait for its new session.
 const cephFSBoundarySessionWait = 3 * time.Minute
 
+// cephFSBoundaryAttempts bounds the observations the scenario fires the
+// boundary in. Only an attempt whose restart spent the fixture call's bound
+// is repeated: it shows nothing about replay across sessions.
+const cephFSBoundaryAttempts = 3
+
+// cephFSMixedReplayRejections are the confirmation guards of DirectoryStatus
+// that reject replay read from a session other than the selected one.
+var cephFSMixedReplayRejections = []string{
+	"CephFS selected filesystem session changed during observation",
+	"CephFS directory assignment changed during observation",
+	"CephFS selected watcher association changed during observation",
+}
+
 func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, source *ceph.Container, expected cephfsmirror.DirectoryStatus) {
 	t.Helper()
 	daemons := mirror.Daemons()
@@ -202,18 +237,33 @@ func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror 
 	}
 	daemon := daemons[0]
 	original := daemon.Container
-	boundary := &cephFSMirrorSessionBoundary{Container: original, testCtx: ctx, sessionWait: cephFSBoundarySessionWait, filesystem: expected.SourceFilesystem, directory: "/federation", peerID: expected.PeerID}
-	boundary.mapping = func(ctx context.Context) ([]byte, error) {
-		return source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", boundary.filesystem, boundary.directory)
-	}
 	// This scenario has not started its watch yet. Restore even on a failed
 	// assertion so fixture cleanup always uses the original container handle.
-	daemon.Container = boundary
 	defer func() { daemon.Container = original }()
-	status, err := mirror.DirectoryStatus(ctx, "/federation")
-	daemon.Container = original
-	if !boundary.fired || !boundary.completed || boundary.failure != nil {
-		t.Fatalf("native session boundary was not completed: fired=%t completed=%t error=%v observation=%v", boundary.fired, boundary.completed, boundary.failure, err)
+	var boundary *cephFSMirrorSessionBoundary
+	var status cephfsmirror.DirectoryStatus
+	var err error
+	for attempt := 1; attempt <= cephFSBoundaryAttempts; attempt++ {
+		boundary = &cephFSMirrorSessionBoundary{Container: original, testCtx: ctx, sessionWait: cephFSBoundarySessionWait, filesystem: expected.SourceFilesystem, directory: "/federation", peerID: expected.PeerID}
+		boundary.mapping = func(ctx context.Context) ([]byte, error) {
+			return source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", boundary.filesystem, boundary.directory)
+		}
+		daemon.Container = boundary
+		status, err = mirror.DirectoryStatus(ctx, "/federation")
+		daemon.Container = original
+		if !boundary.fired || !boundary.completed || boundary.failure != nil {
+			t.Fatalf("native session boundary was not completed: fired=%t completed=%t error=%v observation=%v", boundary.fired, boundary.completed, boundary.failure, err)
+		}
+		if !boundary.budgetSpent {
+			break
+		}
+		t.Logf("CEPHFS_SESSION_BOUNDARY_BUDGET_SPENT attempt=%d old_session=%s new_session=%s observation_error=%v", attempt, boundary.oldAddress, boundary.newAddress, err)
+		if attempt == cephFSBoundaryAttempts {
+			t.Fatalf("the mirror restart spent the observation bound in all %d attempts; replay across sessions was never exercised", attempt)
+		}
+		if _, err := mirror.WaitDirectoryReady(ctx, "/federation"); err != nil {
+			t.Fatalf("observation did not recover before the next boundary attempt: %v", err)
+		}
 	}
 	var before, after struct {
 		State    string `json:"state"`
@@ -226,10 +276,30 @@ func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror 
 	t.Logf("CEPHFS_SESSION_READ_BOUNDARY old_session=%s new_session=%s old_mapping=%+v new_mapping=%+v unchanged_mapping_with_new_session=%t observed_ready=%t observation_error=%v", boundary.oldAddress, boundary.newAddress, before, after, staleMapping, status.Ready, err)
 	replay, replayDecodeErr := cephFSBoundaryOutput(boundary.replayRaw)
 	t.Logf("CEPHFS_SESSION_BOUNDARY_REPLAY queried=%t exit=%d read_error=%v framing_error=%v native_peer_status=%s", boundary.replayObserved, boundary.replayCode, boundary.replayErr, replayDecodeErr, replay)
-	if err == nil || status.Ready || status.LastSyncedSnapshot != nil || status.CurrentSnapshot != nil || status.SnapshotsSynced != 0 {
+	if !boundary.replayObserved || boundary.replayErr != nil || boundary.replayCode != 0 {
+		t.Fatalf("the observation did not read replay from the restarted daemon: queried=%t exit=%d error=%v", boundary.replayObserved, boundary.replayCode, boundary.replayErr)
+	}
+	if !cephFSMixedReplayRejected(err) {
+		t.Fatalf("the observation did not reject replay across sessions in its confirmation: %v", err)
+	}
+	if status.Ready || status.LastSyncedSnapshot != nil || status.CurrentSnapshot != nil || status.SnapshotsSynced != 0 {
 		t.Fatalf("native mid-read restart published mixed replay evidence: %+v error=%v", status, err)
 	}
 	if _, err := mirror.WaitDirectoryReady(ctx, "/federation"); err != nil {
 		t.Fatalf("normal observation did not recover after native read-boundary restart: %v", err)
 	}
+}
+
+// cephFSMixedReplayRejected reports whether err is a confirmation guard that
+// rejects replay across sessions, not a deadline or another failure.
+func cephFSMixedReplayRejected(err error) bool {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	for _, rejection := range cephFSMixedReplayRejections {
+		if strings.Contains(err.Error(), rejection) {
+			return true
+		}
+	}
+	return false
 }

@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -102,7 +104,9 @@ func TestCephFSMirrorSessionBoundaryWaitsOnItsOwnBound(t *testing.T) {
 		if !boundary.fired || boundary.completed != c.completed || !daemon.restarted {
 			t.Fatalf("%s: fired=%t completed=%t restarted=%t failure=%v", c.name, boundary.fired, boundary.completed, daemon.restarted, boundary.failure)
 		}
-		if c.completed && (boundary.failure != nil || boundary.oldAddress != "old-address" || boundary.newAddress != "new-address") {
+		// The fixture call's bound had run out, so the attempt shows nothing
+		// about replay and the scenario must not count it.
+		if c.completed && (boundary.failure != nil || !boundary.budgetSpent || boundary.oldAddress != "old-address" || boundary.newAddress != "new-address") {
 			t.Fatalf("%s: old=%q new=%q failure=%v", c.name, boundary.oldAddress, boundary.newAddress, boundary.failure)
 		}
 		if !c.completed && (boundary.failure == nil || !strings.Contains(boundary.failure.Error(), "new native mirror session not observed")) {
@@ -140,4 +144,44 @@ func (d *cephFSRestartingDaemon) Exec(context.Context, []string, ...tcexec.Proce
 		return 22, strings.NewReader("no valid command found\nadmin_socket: invalid command"), nil
 	}
 	return 0, strings.NewReader(d.renewed), nil
+}
+
+// An attempt counts only when the fixture call has enough of its bound left
+// after the restart to read replay and confirm the session.
+func TestCephFSMirrorSessionBoundaryBudget(t *testing.T) {
+	live, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	short, cancelShort := context.WithTimeout(t.Context(), cephFSBoundaryMinBudget/2)
+	defer cancelShort()
+	done, cancelDone := context.WithCancel(t.Context())
+	cancelDone()
+	for name, c := range map[string]struct {
+		ctx   context.Context
+		spent bool
+	}{"live": {live, false}, "unbounded": {t.Context(), false}, "short": {short, true}, "done": {done, true}} {
+		if got := cephFSBoundaryBudgetSpent(c.ctx); got != c.spent {
+			t.Errorf("%s: spent %t, want %t", name, got, c.spent)
+		}
+	}
+}
+
+// Only a confirmation guard of DirectoryStatus counts as the rejection of
+// replay across sessions; a deadline or another failure does not.
+func TestCephFSMixedReplayRejected(t *testing.T) {
+	for _, rejection := range cephFSMixedReplayRejections {
+		if !cephFSMixedReplayRejected(errors.New(rejection + " failed")) {
+			t.Errorf("rejection not recognized: %s", rejection)
+		}
+	}
+	for _, err := range []error{
+		nil,
+		context.DeadlineExceeded,
+		fmt.Errorf("read CephFS mirror peer status: %w", context.DeadlineExceeded),
+		fmt.Errorf("%s failed: %w", cephFSMixedReplayRejections[0], context.Canceled),
+		errors.New("some owned CephFS mirror members are unavailable"),
+	} {
+		if cephFSMixedReplayRejected(err) {
+			t.Errorf("accepted as a mixed replay rejection: %v", err)
+		}
+	}
 }
