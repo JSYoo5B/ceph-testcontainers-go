@@ -183,6 +183,9 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 		t.Fatal("replacement reused the removed process or reassigned the legacy handle")
 	}
 	if len(explicitRebalance) != 0 && explicitRebalance[0] {
+		if CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "rebalance CephFS mirror directories", mirror.RebalanceDirectories) {
+			return
+		}
 		if err := mirror.RebalanceDirectories(ctx); err != nil {
 			t.Fatal(err)
 		}

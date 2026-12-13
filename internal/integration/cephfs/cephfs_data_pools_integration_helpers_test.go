@@ -114,6 +114,9 @@ func testCephFSDynamicDataPools(t *testing.T, host bool) {
 	}
 	// Clone placement also consults the current FSMap instead of the startup
 	// AdditionalDataPools list. Actual bytes reach the overwrite-enabled EC pool.
+	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, volume) {
+		return
+	}
 	snapshot, err := volume.CreateSnapshot(ctx, "checkpoint")
 	if err != nil {
 		t.Fatal(err)

@@ -102,6 +102,12 @@ shares (baseline, gaps, overflow and `Stop`) is in
   a removal, for up to two minutes. This admission does not prove daemon
   release or fence independent native policy/topology changes. `ceph mgr fail`
   recovers a hung MGR.
+- `RemoveDirectory`, `RebalanceDirectories`, `BeginDirectoryAddition` and
+  `BeginDirectoryRemoval` read the whole native directory policy with the MGR
+  command `fs snapshot mirror ls`. Squid 19.2.0 to 19.2.3 lack it, so on a
+  source MGR that does not list it these calls return `ceph.ErrUnsupported`
+  before any change. `Run`, `AddDirectory` and the peer operations do not
+  need it.
 - Plain calls only change Ceph's policy; tracked calls return receipts whose
   `Released` or `Drained` proves the daemons' side. Neither proves remote
   unlock, checkpoint completion or unchanged destination metadata. A tracked

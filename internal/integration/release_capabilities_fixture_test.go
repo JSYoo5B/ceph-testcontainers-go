@@ -43,6 +43,25 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			t.Fatalf("classifyRelease(%q) = %v, %v; want error %q", version, got, err, want)
 		}
 	}
+	if harness.ReleaseCapabilities[harness.CapabilityCephFSSnapshotPath].FirstPatch == nil || harness.ReleaseCapabilities[harness.CapabilityCephFSMirrorDirectoryList].FirstPatch == nil {
+		t.Fatal("the CephFS rows are not classified by their first Squid patch")
+	}
+	for _, row := range harness.ReleaseCapabilities {
+		if row.FirstPatch == nil {
+			continue
+		}
+		id := row.ID
+		for version, want := range map[string]bool{"19.2.0": false, "19.2.3": false, "19.2.4": true, "19.2.7": true, "20.2.0": true, "20.2.5": true, "21.2.0": true} {
+			if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
+				t.Fatalf("%s: classifyRelease(%q) = %v, %v; want %v", id, version, got, err, want)
+			}
+		}
+		for _, version := range []string{"19.1.0", "18.2.7", "22.2.0", "19.2", ""} {
+			if got, err := harness.ClassifyRelease(row, version); err == nil {
+				t.Fatalf("%s: classifyRelease(%q) = %v without an error", id, version, got)
+			}
+		}
+	}
 	if _, err := harness.ClassifyRelease(harness.ReleaseCapabilities[harness.CapabilityMessengerDump], "20.2.4"); err == nil {
 		t.Fatal("a detected capability was classified by release")
 	}

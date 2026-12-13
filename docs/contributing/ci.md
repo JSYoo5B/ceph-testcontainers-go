@@ -356,7 +356,12 @@ kind, and RBD receiver readiness) declare `checker=` and `case=` in `//ci:`.
 They run in one network mode per entry, and afterwards
 `check_scenario_quiescence.py`, `check_scenario_recovery.py` or
 `check_scenario_receivers.py` verifies that mode's evidence in the log. The
-planner requires the batches of a checker to cover every mode and kind.
+planner requires the batches of a checker to cover every mode and kind. Where
+the source MGR lacks `fs snapshot mirror ls` (Squid before 19.2.4), the CephFS
+directory case refuses its receipt before any change, and its checker
+accepts the initial byte proofs followed by that one refusal record only when
+the record names Squid 19.2.0 to 19.2.3; on any other release it requires the
+full history.
 
 ### Bug compatibility selection
 

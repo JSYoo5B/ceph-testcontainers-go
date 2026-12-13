@@ -30,6 +30,13 @@ BACKLOG_SNAPSHOT = "after-original-process-quiescence"
 BYTES_MARKER = "CEPHFS_ORIGINAL_PROCESS_BYTES "
 ABSENCE_MARKER = "CEPHFS_ORIGINAL_PROCESS_ABSENCE "
 EVIDENCE_MARKER = "original process evidence="
+# A directory receipt needs the MGR command that lists the directory policy;
+# where the active MGR lacks it (Squid before 19.2.4) the fixture refuses the
+# receipt before any change; the initial byte proofs and that refusal are then
+# the whole leaf. Only those releases may shorten the history: on any other
+# release the full history is required.
+REFUSAL_MARKER = "CEPHFS_ORIGINAL_PROCESS_REFUSED "
+REFUSAL_CAPABILITY = "fs snapshot mirror ls"
 EVIDENCE = re.compile(
     r"original process evidence=(exited|later-run|container-removed) "
     r"receipt=(peer|directory) engine=(\S+) CID=([0-9a-f]{64}) "
@@ -74,6 +81,17 @@ def valid_started_at(value):
         return False
 
 
+def refusal_proof(proof, leaf, kind):
+    """Check one decoded release refusal record of the selected leaf."""
+    if not isinstance(proof, dict) or set(proof) != {"case", "kind", "capability", "version"}:
+        raise ValueError("release refusal shape differs")
+    if (proof["case"] != leaf or kind != "directory" or proof["kind"] != kind
+            or proof["capability"] != REFUSAL_CAPABILITY or not isinstance(proof["version"], str)
+            or re.fullmatch(r"19\.2\.[0-3]", proof["version"]) is None):
+        raise ValueError("release refusal identity differs")
+    return proof
+
+
 def binary_completed(lines, package_passes, packages):
     """A test binary run directly ends with one PASS line and prints no ok
     line; its runner proves the exit status and the package binding."""
@@ -105,7 +123,7 @@ def validate(log, case, execution="go-test"):
         expected_events.extend((("absence", stage), ("evidence", stage)))
     runs, passes, failures, skipped, package_passes, packages = [], [], [], [], [], []
     run_positions, pass_positions, events, event_positions = {}, {}, [], []
-    bytes_proofs, absence_proofs, evidence_proofs, errors = [], [], [], []
+    bytes_proofs, absence_proofs, evidence_proofs, refusals, errors = [], [], [], [], []
     filesystems = {}
     lines = log.splitlines()
     for index, line in enumerate(lines):
@@ -164,6 +182,14 @@ def validate(log, case, execution="go-test"):
                 event_positions.append(index)
             except (ValueError, TypeError, KeyError):
                 errors.append("quiescence native byte/absence proof is malformed or differs")
+        if REFUSAL_MARKER in line:
+            try:
+                refusals.append(refusal_proof(json.loads(line.split(REFUSAL_MARKER, 1)[1], object_pairs_hook=unique_object,
+                                                         parse_constant=invalid_constant), leaf, kind))
+                events.append(("refused",))
+                event_positions.append(index)
+            except (ValueError, TypeError, KeyError):
+                errors.append("quiescence release refusal is malformed or differs")
         if EVIDENCE_MARKER in line:
             match = EVIDENCE.search(line)
             if (match is None or match[2] != kind or not valid_started_at(match[5])
@@ -197,7 +223,10 @@ def validate(log, case, execution="go-test"):
         if event_positions and (min(event_positions) <= run_positions[leaf]
                                 or max(event_positions) >= min(pass_positions.values())):
             errors.append("quiescence native proof is outside the selected running fixture")
-    if events != expected_events or len(bytes_proofs) != 8 or len(absence_proofs) != 3 or len(evidence_proofs) != 3:
+    if refusals:
+        if events != expected_events[:2] + [("refused",)]:
+            errors.append("quiescence release refusal is not the whole selected fixture")
+    elif events != expected_events or len(bytes_proofs) != 8 or len(absence_proofs) != 3 or len(evidence_proofs) != 3:
         errors.append("quiescence native proof inventory/order lacks the complete original history")
     if evidence_proofs and len({tuple(proof[key] for key in ("receipt", "engine", "CID", "StartedAt", "GID"))
                                for proof in evidence_proofs}) != 1:
@@ -211,7 +240,7 @@ def validate(log, case, execution="go-test"):
         "counts": {name: {"run": run_counts[name], "pass": pass_counts[name]}
                    for name in sorted(set(expected_tests) | set(runs) | set(passes))},
         "byte_proofs": bytes_proofs, "absence_proofs": absence_proofs,
-        "original_process_evidence": evidence_proofs,
+        "original_process_evidence": evidence_proofs, "release_refusals": refusals,
         "failed_tests": failures, "skipped_tests": skipped,
         "package_success": package_success, "passed": not errors, "errors": errors,
     }

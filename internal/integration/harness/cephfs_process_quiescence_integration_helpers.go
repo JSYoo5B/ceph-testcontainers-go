@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strconv"
 	"strings"
 	"testing"
@@ -61,6 +62,11 @@ type CephFSOriginalProcessPolicy struct {
 	Directory, Client, Site string
 	FSIDs                   [2]string
 	Pools                   [2]int64
+	// DirmapOnly checks the one Directory with fs snapshot mirror dirmap
+	// instead of the whole directory policy, on a source MGR that has no fs
+	// snapshot mirror ls (CapabilityCephFSMirrorDirectoryList). That proves
+	// whether Directory is tracked, not that no other directory is.
+	DirmapOnly bool
 }
 
 func (p *CephFSOriginalProcessPolicy) Capture(ctx context.Context) error {
@@ -162,6 +168,10 @@ func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) err
 	if err := p.checkPeers(peers, false, wantPeer); err != nil {
 		return err
 	}
+	wantDirectory := kind != "directory"
+	if p.DirmapOnly {
+		return p.checkDirmap(ctx, wantDirectory)
+	}
 	data, err = p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
 	if err != nil {
 		return err
@@ -170,9 +180,30 @@ func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) err
 	if json.Unmarshal(data, &directories) != nil || directories == nil {
 		return errors.New("independent MGR directory policy malformed")
 	}
-	wantDirectory := kind != "directory"
 	if len(directories) != map[bool]int{true: 1, false: 0}[wantDirectory] || (wantDirectory && directories[0] != p.Directory) {
 		return errors.New("independent original directory policy differs")
+	}
+	return ctx.Err()
+}
+
+// checkDirmap checks whether the source MGR tracks Directory: a tracked
+// directory answers with its state, an untracked one with ENOENT.
+func (p CephFSOriginalProcessPolicy) checkDirmap(ctx context.Context, tracked bool) error {
+	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", p.SourceFS.FilesystemName, p.Directory)
+	if !tracked {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("independent original directory is still tracked: %w", err)
+		}
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	var mapping struct {
+		State *string `json:"state"`
+	}
+	if json.Unmarshal(data, &mapping) != nil || mapping.State == nil {
+		return errors.New("independent original directory mapping malformed")
 	}
 	return ctx.Err()
 }
@@ -224,6 +255,25 @@ func CephFSOriginalProcessExec(ctx context.Context, client testcontainers.Contai
 		return nil, errors.Join(err, fmt.Errorf("independent native command exited %d", code))
 	}
 	return data, ctx.Err()
+}
+
+// CephFSLogOriginalProcessRefusal records that the source cluster's active
+// MGR refused the kind receipt of an original-process fixture before any
+// change, because it lacks CapabilityCephFSMirrorDirectoryList. The
+// quiescence and recovery checkers accept this record, after the initial
+// byte proofs, as the whole history of the selected leaf.
+func CephFSLogOriginalProcessRefusal(t *testing.T, source *ceph.Container, kind string) {
+	t.Helper()
+	log, err := json.Marshal(struct {
+		Case       string `json:"case"`
+		Kind       string `json:"kind"`
+		Capability string `json:"capability"`
+		Version    string `json:"version"`
+	}{t.Name(), kind, string(CapabilityCephFSMirrorDirectoryList), StaticFacts(source).CephVersion})
+	if err != nil {
+		t.Fatal("encode original process release refusal", err)
+	}
+	t.Logf("CEPHFS_ORIGINAL_PROCESS_REFUSED %s", log)
 }
 
 func CephFSWaitOriginalProcessBytes(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, role, stage string) {

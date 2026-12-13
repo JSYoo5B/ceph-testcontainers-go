@@ -132,7 +132,17 @@ func testCephFSOriginalProcessQuiescenceRecovery(t *testing.T, host bool, kind s
 		}
 		harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, initial.Name, role, "initial")
 	}
-	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: directory, Client: mirror.DestinationClientEntity, Site: site}
+	// Without fs snapshot mirror ls the directory receipt is refused, and the
+	// peer receipt is checked with the policy of its one directory.
+	directoryList := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCephFSMirrorDirectoryList)
+	if kind == "directory" && harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory removal", func(ctx context.Context) error {
+		_, err := mirror.BeginDirectoryRemoval(ctx, directory)
+		return err
+	}) {
+		harness.CephFSLogOriginalProcessRefusal(t, source, kind)
+		return
+	}
+	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: directory, Client: mirror.DestinationClientEntity, Site: site, DirmapOnly: !directoryList}
 	if err := policy.Capture(ctx); err != nil {
 		t.Fatal("capture independent original native policy", err)
 	}

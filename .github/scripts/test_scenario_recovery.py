@@ -52,6 +52,26 @@ def mutate_proof(log, marker, change, occurrence=0):
     return "\n".join(lines) + "\n"
 
 
+def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
+    """Cut an actual leaf log after its two initial byte proofs and add the
+    release refusal the fixture records where the MGR lacks the directory
+    list command. Only the history is rewritten; the test lifecycle lines
+    stay as recorded."""
+    leaf = original_checker.required_leaf(case) if marker is None else marker(case)
+    kept, initial = [], 0
+    for line in log.splitlines():
+        proof = next((m for m in kind_markers if m in line), None)
+        if proof is None:
+            kept.append(line)
+        elif original_checker.BYTES_MARKER in line and json.loads(line.split(proof, 1)[1])["stage"] == "initial":
+            kept.append(line)
+            initial += 1
+            if initial == 2:
+                kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
+                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
+    return "\n".join(kept) + "\n"
+
+
 class RecoveryCoverageTests(unittest.TestCase):
     def setUp(self):
         self.case = "process-recovery-bridge-peer"
@@ -187,6 +207,35 @@ class RecoveryCoverageTests(unittest.TestCase):
             lambda proof: proof["fresh"].update({"ID": proof["backlog"]["ID"]})))
         for key, value in (("original_removals", 2), ("kind", "directory"), ("stage", "unknown")):
             self.assert_rejected(mutate_proof(self.log, checker.REPLAY_MARKER, lambda proof: proof.update({key: value})))
+
+    def test_a_directory_release_refusal_is_the_whole_leaf_only_after_the_initial_bytes(self):
+        case = "process-recovery-bridge-directory"
+        refused = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS)
+        result = checker.validate(refused, case)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(len(result["release_refusals"]), 1)
+        peer = "process-recovery-bridge-peer"
+        self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(peer), peer, checker.required_leaf,
+                                                           checker.PROOF_MARKERS), peer)["passed"])
+        line = next(row for row in refused.splitlines() if checker.REFUSAL_MARKER in row)
+        full = native_leaf_log(case)
+        lost = next(row for row in full.splitlines() if checker.LOST_MARKER in row)
+        for log in (refused.replace(line + "\n", ""),
+                    full.replace(lost, line + "\n" + lost),
+                    line + "\n" + refused.replace(line + "\n", ""),
+                    refused.replace(line, line + "\n" + line),
+                    refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
+                    refused.replace('"kind": "directory"', '"kind": "peer"')):
+            self.assertFalse(checker.validate(log, case)["passed"])
+
+    def test_a_release_with_the_directory_list_cannot_shorten_the_history(self):
+        case = "process-recovery-bridge-directory"
+        for version in ("19.2.0", "19.2.1", "19.2.2"):
+            log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
+            self.assertTrue(checker.validate(log, case)["passed"])
+        for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
+            log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
+            self.assertFalse(checker.validate(log, case)["passed"], version)
 
     def test_unknown_case_and_cli_false_green_or_missing_log_fail(self):
         for case in ("all", "process-recovery", "process-recovery-bridge", "", "process-recovery-host-peer/phase"):

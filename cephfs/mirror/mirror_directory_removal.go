@@ -99,6 +99,10 @@ type DirectoryRemovalDaemonStatus struct {
 // lock was released, a checkpoint completed or destination metadata is
 // unchanged. See the package documentation for an interrupted removal.
 //
+// The native directory policy is read with the MGR command fs snapshot mirror
+// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
+// list it, BeginDirectoryRemoval returns ceph.ErrUnsupported before any change.
+//
 //purpose:condition,lifetime
 func (mirror *Container) BeginDirectoryRemoval(ctx context.Context, directory string) (*DirectoryRemoval, error) {
 	return mirror.beginDirectoryRemoval(ctx, directory, mirror.originalClusterIdentities)
@@ -132,6 +136,9 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	}
 	if len(mirror.roster.daemons) == 0 {
 		return nil, cephFSObserveGuard("strict CephFS directory removal requires a live owned daemon cohort")
+	}
+	if err := mirror.requireDirectoryList(ctx, "begin CephFS directory removal"); err != nil {
+		return nil, err
 	}
 	scope, err := mirror.captureOriginalScope(ctx, "CephFS directory removal", mirror.peer.id, readClusters)
 	if err != nil {

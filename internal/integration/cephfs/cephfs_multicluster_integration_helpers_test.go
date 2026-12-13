@@ -148,6 +148,11 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 
 	// Remove directory membership while the daemon stays running. Wait for the
 	// daemon to consume the policy update before creating new source work.
+	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "remove CephFS mirror directory", func(ctx context.Context) error {
+		return mirror.RemoveDirectory(ctx, "/federation")
+	}) {
+		return
+	}
 	if err := mirror.RemoveDirectory(ctx, "/federation"); err != nil {
 		t.Fatal(err)
 	}

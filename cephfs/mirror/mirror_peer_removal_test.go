@@ -14,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -43,7 +44,19 @@ type peerRemovalControlFake struct {
 	calls                       [][]string
 	removals                    int
 	hook                        func(*peerRemovalControlFake, []string)
+	// managerCommands replaces the active MGR's get_command_descriptions
+	// reply, cephFSMirrorManagerCommands.
+	managerCommands string
 }
+
+// managerCommandsRead is the control command that reads the command list.
+var managerCommandsRead = []string{"python3", "-c", mgrcommand.Script, mgrcommand.DescriptionsCommand}
+
+// cephFSMirrorManagerCommands is the get_command_descriptions reply of an
+// active MGR whose mirroring module lists the directory policy (Squid 19.2.4
+// and later).
+const cephFSMirrorManagerCommands = `{"cmd000":{"sig":["fs","snapshot","mirror","dirmap",{"name":"fs_name","type":"CephString"},{"name":"path","type":"CephString"}],"help":""},` +
+	`"cmd001":{"sig":["fs","snapshot","mirror","ls",{"name":"fs_name","type":"CephString"}],"help":""}}`
 
 func (f *peerRemovalControlFake) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
@@ -67,6 +80,11 @@ func (f *peerRemovalControlFake) Exec(ctx context.Context, args []string, opts .
 	switch {
 	case slices.Equal(a, []string{"fsid"}):
 		out = f.fsid + "\n"
+	case slices.Equal(a, managerCommandsRead):
+		out = cephFSMirrorManagerCommands
+		if f.managerCommands != "" {
+			out = f.managerCommands
+		}
 	case len(a) == 5 && slices.Equal(a[:2], []string{"fs", "get"}) && a[2] == f.name:
 		if f.fsOverride != "" {
 			out = f.fsOverride

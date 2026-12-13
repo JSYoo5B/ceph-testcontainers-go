@@ -2,12 +2,15 @@ package subvolume
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 )
 
 func snapshotFixture(t *testing.T) (*fstest.Filesystem, *poolFixtureContainer, *Subvolume, *Snapshot) {
@@ -244,4 +247,41 @@ func TestCephFSSnapshotAndCloneDecodeRejectInvalidState(t *testing.T) {
 			t.Fatalf("native failure variant rejected: %+v %v", status, err)
 		}
 	}
+}
+
+// An active MGR whose volumes module cannot read snapshot paths (Squid
+// before 19.2.4) is refused before the snapshot is created, and a metadata
+// read is refused before any snapshot command.
+func TestCephFSSnapshotRefusesAManagerWithoutSnapshotPaths(t *testing.T) {
+	fs, ctr := subvolumeFixture()
+	volume, err := create(t.Context(), fs.Core, Config{Name: "volume", GroupName: "group", SizeBytes: 32768})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctr.Output[mgrcommand.DescriptionsCommand] = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
+	check := func(name string, err error) {
+		t.Helper()
+		var refusal *ceph.OperationError
+		if !errors.As(err, &refusal) || refusal.Kind != ceph.ErrUnsupported || refusal.Capability != "fs subvolume snapshot getpath" ||
+			!strings.Contains(err.Error(), "Squid 19.2.4 and later") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, call := range ctr.Calls {
+			if slices.Contains(call, "snapshot") {
+				t.Fatalf("%s reached a snapshot command: %q", name, call)
+			}
+		}
+	}
+	ctr.Calls = nil
+	snapshot, err := volume.CreateSnapshot(t.Context(), "checkpoint")
+	if snapshot != nil {
+		t.Fatal("a refused create returned a descriptor")
+	}
+	check("CreateSnapshot", err)
+	ctr.Calls = nil
+	info, err := lookupSnapshot(t.Context(), fs.Core, "volume", "group", "checkpoint")
+	if info != nil {
+		t.Fatal("a refused read returned metadata")
+	}
+	check("SnapshotInfo", err)
 }

@@ -84,6 +84,18 @@ only what has been run on it is known:
   to its sampled tests. The CephFS entries of the known issues that name 19.2.6
   were run on it and behaved as on 19.2.5. Nothing else of the fixture has
   been run on 19.2.6, so its other behaviour is untested.
+- Squid 19.2.0 to 19.2.3 have neither the MGR command
+  `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
+  19.2.4. Without the first, `subvolume.Subvolume.CreateSnapshot` and
+  `subvolume.SnapshotInfo` cannot confirm a snapshot's frozen data path, and
+  without the second, `cephfsmirror.Container.RemoveDirectory`,
+  `RebalanceDirectories`, `BeginDirectoryAddition` and `BeginDirectoryRemoval`
+  cannot read the directory policy. Each of them returns `ceph.ErrUnsupported`
+  before any change when the active MGR does not list its command. A Periodic
+  sample that draws one of these patches asserts that refusal in the tests
+  that need the commands, and returns there. The tests expect the refusal
+  from the release number, not from the fixture's own detection, so on any
+  other release a refusal fails them.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
@@ -115,9 +127,10 @@ uses it to choose commands that differ between releases.
 
 Where a tool reveals a feature, the fixture checks the tool instead of the
 release number, so that patched and stripped images behave as they are: the
-essential image's `ceph-authtool` decides Cephx key types, and the `rbd` of each
+essential image's `ceph-authtool` decides Cephx key types, the `rbd` of each
 RBD mirror setup client and each cluster's client toolkit decides namespace
-mapping. A feature that the relevant
+mapping, and the command list of the active MGR decides CephFS snapshot paths
+and the mirror's directory policy reads. A feature that the relevant
 target lacks fails before any change with `ceph.ErrUnsupported`, whose
 `*ceph.OperationError` names the target, its version and the feature. Assert
 that outcome instead of skipping on the version string; see
