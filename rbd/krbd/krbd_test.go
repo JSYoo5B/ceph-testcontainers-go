@@ -210,3 +210,31 @@ func TestTerminateKeepsUnresolvedOutcome(t *testing.T) {
 		t.Fatalf("a released fixture's later Terminate returned %v", err)
 	}
 }
+
+// TestTrashMoveFailure retries only an EBUSY refusal, which librbd returns
+// before it moves anything, and reports every other failed trash move as
+// retained with no known outcome, since librbd can fail after it added the
+// trash entry.
+func TestTrashMoveFailure(t *testing.T) {
+	busy := supervised.Result{ExitCode: ebusy, Stderr: []byte("rbd: error: image still has watchers")}
+	for name, tc := range map[string]struct {
+		moved   supervised.Result
+		expired bool
+		retry   bool
+		known   bool
+		kind    error
+	}{
+		"busy":         {busy, false, true, true, nil},
+		"busy expired": {busy, true, false, true, ceph.ErrNativeFailure},
+		"io error":     {supervised.Result{ExitCode: 5, Stderr: []byte("rbd: deferred delete error: (5) Input/output error")}, false, false, false, kernelclient.ErrUnresolved},
+		"stale":        {supervised.Result{ExitCode: 116, Stderr: []byte("rbd: deferred delete error: (116) Stale file handle")}, true, false, false, kernelclient.ErrUnresolved},
+	} {
+		retry, known, err := trashMoveFailure("op", "krbd/img", "c1", tc.moved, tc.expired)
+		if retry != tc.retry || known != tc.known || (tc.kind == nil) != (err == nil) || (tc.kind != nil && !errors.Is(err, tc.kind)) {
+			t.Errorf("%s: retry %v known %v err %v", name, retry, known, err)
+		}
+		if !tc.known && (err == nil || !strings.Contains(err.Error(), "no known outcome")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

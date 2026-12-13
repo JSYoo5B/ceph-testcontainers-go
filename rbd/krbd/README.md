@@ -298,10 +298,13 @@ holds the mount, `Terminate` returns an error that matches
 be called again after the consumer is gone. rbd moves an image to the
 trash only by name: Terminate moves the owned image under the name its ID
 has at that moment, requires the owned ID in the trash afterwards and
-removes that trash entry by its ID. A move whose outcome is unknown, or
-after which the owned ID is not in the trash, may have moved an image that
-took the name: Terminate then reports it with an error that matches
-`kernelclient.ErrUnresolved` and moves, restores or removes nothing more.
+removes that trash entry by its ID. rbd refuses a move with `EBUSY` before
+it moves anything, and Terminate retries that for a minute. Any other failed
+move can have added the trash entry before it failed, so its outcome is
+unknown. A move whose outcome is unknown, or after which the owned ID is not
+in the trash, may have moved an image that took the name: Terminate then
+reports it with an error that matches `kernelclient.ErrUnresolved` and
+moves, restores or removes nothing more.
 An image with snapshots that the test made stays in the trash, and
 Terminate reports it; after the snapshots are removed, the next Terminate
 removes the trash entry with the owned ID. A Terminate that reported an
