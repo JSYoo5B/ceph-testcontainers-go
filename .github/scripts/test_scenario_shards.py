@@ -535,6 +535,21 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertIn('--source "$sha"', sample_plan)
             self.assertIn("periodic_execute.py execute", sample)
             self.assertIn("ref: ${{ needs.sample-plan.outputs.sha }}", sample)
+            # A re-run of failed jobs keeps a successful Sample plan job and
+            # its plan artifact from an earlier attempt: the sample locates
+            # the plan by the producer's attempt, and names its own receipt
+            # after the attempt that executes it.
+            self.assertEqual(scalar(sample_plan.split("    steps:", 1)[0], "plan_attempt"), "${{ github.run_attempt }}")
+            self.assertIn("name: periodic-plan-${{ github.run_id }}-${{ github.run_attempt }}\n", sample_plan)
+            # A failed job can be re-run for 30 days: the plan it reads is
+            # kept for that window.
+            self.assertEqual(scalar(steps(sample_plan)[-1], "retention-days"), "30")
+            self.assertIn("name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}\n", sample)
+            self.assertIn("name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}\n", sample)
+            # History reads the sample receipt, so a re-run of a failed
+            # History needs it for the same window.
+            self.assertEqual(scalar(steps(sample)[-1], "retention-days"), "30")
+            self.assertEqual(sample.count("${{ github.run_attempt }}"), 1)
             gate = jobs.pop("gate")
             self.assertIn("python3 .github/scripts/periodic_gate.py --workflow " + self.PERIODIC
                           + " --campaign-schedule '" + self.CAMPAIGN_SCHEDULE + "'", gate)
