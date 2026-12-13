@@ -1095,7 +1095,8 @@ Ryuk and the images the tests name themselves, when it runs. The run
 identity seeds the draw, so later runs can select a different combination
 even at the same source SHA. The plan is uploaded as
 `periodic-plan-<run>-<attempt>` before `Sequential sample` starts, and
-`Sample plan` names that attempt in its outputs. A re-run of failed jobs
+`Sample plan` names that attempt in its outputs. The plan is kept for 30
+days, as long as GitHub allows a failed job to be re-run. A re-run of failed jobs
 keeps a successful `Sample plan` job of an earlier attempt with its outputs
 and its plan, so `Sequential sample` downloads the plan of the attempt that
 `Sample plan` names and runs the same frozen plan again; its receipts and its

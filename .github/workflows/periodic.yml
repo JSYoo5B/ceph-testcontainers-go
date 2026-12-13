@@ -153,6 +153,8 @@ jobs:
           python3 .github/scripts/tag_scenarios.py modules --directory artifacts/plan-modules
           python3 .github/scripts/periodic_selection.py --mode "$SAMPLE_MODE" --source "$sha" --release "$SAMPLE_RELEASE" --image-source "$SAMPLE_SOURCE" --profiles "$SAMPLE_PROFILES" --tests "$SAMPLE_TESTS" --network "$SAMPLE_NETWORK" --counters artifacts/periodic-counters.json --counters-status "$COUNTERS_STATUS" --output artifacts/periodic-plan.json
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # A failed job can be re-run for 30 days, and the re-run reads this
+      # plan, so the plan is kept as long.
       - name: Publish the plan before native work
         if: always()
         uses: actions/upload-artifact@v7
@@ -160,7 +162,7 @@ jobs:
           name: periodic-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/periodic-plan.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
   sample:
     name: Sequential sample
     needs: sample-plan
