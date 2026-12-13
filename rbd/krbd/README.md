@@ -99,11 +99,12 @@ whole identity, the kernel client ID included, names the fixture's mapping.
 `Timeout` is also the kernel client's `osd_request_timeout`: an OSD request
 that has not completed after `Timeout` fails, which the consumer sees as an
 I/O error. Keep it longer than any fault the test injects into the OSDs.
-After the cluster is gone it lets the OSD requests of an unmap fail, so that
-an unmap ends: without it, the kernel waits for the cluster forever, in a
-state that no signal ends, to release the image's exclusive lock. The removal
-of the image's watch is bounded the same way, by `mount_timeout`. An unmap
-runs under a deadline of six times `Timeout` (in whole seconds) plus 30
+After the cluster is gone it makes each OSD request of an unmap fail, such
+as the requests that release the image's exclusive lock, which the kernel
+otherwise waits for forever, in a state that no signal ends. `Timeout` is
+also the `mount_timeout` that bounds the removal of the image's watch. These
+bound the unmap's requests, not the unmap as a whole: the wait below has no
+request to time out. An unmap runs under a deadline of six times `Timeout` (in whole seconds) plus 30
 seconds; at the deadline it is killed and given 10 more seconds to exit, and
 the outcome then follows the state of the mapping and of the command, as
 [Kernel client ownership](../../ceph/kernelclient/README.md#recovery)
@@ -113,11 +114,13 @@ One wait has no bound. After a watch error, for example when the cluster
 stops answering the client's watch pings while `ceph osd pause` is set, the
 kernel client registers the image's watch again and holds the mapping's watch
 mutex until that registration commits, and an unmap waits for the mutex.
-The registration request times out after `Timeout` only while the client's
-OSD map places the image's header object on an OSD. Once a map shows no up
-OSD for it, as a cluster whose OSDs stop before its MONs publishes while it
-is removed, the kernel keeps the registration unsent until a later map
-places it, and a removed cluster sends none. The unmap then never ends: it
+While a registration request exists it times out after `Timeout`, and the
+kernel client tries again. When an OSD map that leaves the image's header
+object without an up OSD arrives while a registration request is in flight,
+as a cluster whose OSDs stop before its MONs publishes while it is removed,
+the kernel client cancels that request and does not send a new one until a
+later map places the header again. No request is left to time out, and a
+removed cluster sends no later map. The unmap then never ends: it
 is reported `pending`, its device may already be gone from the RBD bus, and
 the engine lock stays held until the engine kernel restarts. Release a
 mapping while its cluster still serves it: clear `ceph osd pause` and any

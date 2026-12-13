@@ -63,11 +63,13 @@ type Config struct {
 	Exclusive bool
 	// Timeout bounds the map, and is the kernel client's mount_timeout and
 	// osd_request_timeout: an OSD request that has not completed after Timeout
-	// fails, which the consumer sees as an I/O error, so that an unmap after the
-	// cluster is gone can end. Keep it longer than any fault the test injects
-	// into the OSDs. An unmap that waits for the image's watch to be registered
-	// again after a watch error never ends once the client's OSD map places the
-	// image's header on no up OSD, as after the cluster is removed while that
+	// fails, which the consumer sees as an I/O error, and after the cluster is
+	// gone the requests of an unmap fail. Keep it longer than any fault the
+	// test injects into the OSDs. It bounds requests, not the unmap as a whole:
+	// an unmap that waits for the image's watch to be registered again after a
+	// watch error never ends when an OSD map that leaves the image's header
+	// without an up OSD cancels the registration request in flight and no
+	// later map places it again, as after the cluster is removed while that
 	// registration is pending; release the mapping while the cluster serves it.
 	// The unmap runs under a deadline of six times Timeout (in whole seconds)
 	// plus 30 seconds; at the deadline it is killed and given 10 more seconds to
