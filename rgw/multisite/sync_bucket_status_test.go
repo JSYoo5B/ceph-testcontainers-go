@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -453,6 +454,71 @@ func TestRGWSyncCommandFailureNamesCommandAndSignal(t *testing.T) {
 		var failure *ceph.NativeFailure
 		if err == nil || !strings.Contains(err.Error(), c.want) || !errors.As(err, &failure) || failure.ExitCode != 139 {
 			t.Errorf("%v crash: got %v, want %q", c.crash, err, c.want)
+		}
+	}
+}
+
+// rgwStdoutFailingCLI is the sync fake whose command with the leading words
+// fail exits 2 with a JSON result on standard output that holds errno-like
+// text, and nothing on standard error.
+type rgwStdoutFailingCLI struct {
+	*rgwSyncCLI
+	fail []string
+}
+
+const rgwErrnoLikeStdout = `{"bucket":"stdout payload (2) No such file or directory"}`
+
+func (c *rgwStdoutFailingCLI) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, c.Exec)
+	}
+	if !syncTestCommand(args, c.fail...) {
+		return c.rgwSyncCLI.Exec(ctx, args, opts...)
+	}
+	var stream bytes.Buffer
+	header := [8]byte{byte(stdcopy.Stdout)}
+	binary.BigEndian.PutUint32(header[4:], uint32(len(rgwErrnoLikeStdout)))
+	stream.Write(header[:])
+	stream.WriteString(rgwErrnoLikeStdout)
+	return 2, &stream, nil
+}
+
+// A sync observation or write that exits nonzero with nothing on standard
+// error takes no errno from errno-like text in its standard output.
+func TestRGWSyncCommandFailureTakesNoErrnoFromStdout(t *testing.T) {
+	f, cli, g := newRGWSyncBucketStatusFixture(t)
+	failing := &rgwStdoutFailingCLI{rgwSyncCLI: cli}
+	f.realm.sourceClient, f.realm.destinationClient = failing, failing
+	for _, zone := range f.zoneStates() {
+		zone.client = failing
+	}
+	for _, c := range []struct {
+		fail []string
+		call func() error
+		want string
+	}{
+		{[]string{"bucket", "stats"}, func() error {
+			_, err := g.BucketSyncStatus(t.Context(), "selected", "source", "destination")
+			return err
+		}, "RGW native command (bucket stats): radosgw-admin exited 2"},
+		{[]string{"bucket", "sync", "status"}, func() error {
+			_, err := g.BucketSyncStatus(t.Context(), "selected", "source", "destination")
+			return err
+		}, "RGW native command (bucket sync status): radosgw-admin exited 2"},
+		{[]string{"sync", "group", "pipe", "modify"}, func() error {
+			return g.SetPipePrefix(t.Context(), "selected", "reports/")
+		}, "RGW sync policy command (sync group pipe modify): radosgw-admin exited 2"},
+	} {
+		failing.fail = c.fail
+		err := c.call()
+		var failure *ceph.NativeFailure
+		switch {
+		case err == nil || !strings.Contains(err.Error(), c.want) || !errors.As(err, &failure) || failure.ExitCode != 2:
+			t.Errorf("%v: got %v, want %q", c.fail, err, c.want)
+		case failure.Errno != "" || errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), "ENOENT"):
+			t.Errorf("%v: errno taken from standard output: %v (errno %q)", c.fail, err, failure.Errno)
+		case bucketStatsAbsent(err) || strings.Contains(err.Error(), "stdout payload"):
+			t.Errorf("%v: absent or output in %v", c.fail, err)
 		}
 	}
 }

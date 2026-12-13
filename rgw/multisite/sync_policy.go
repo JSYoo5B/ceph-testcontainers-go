@@ -698,9 +698,10 @@ func (e noSuchBucketError) Unwrap() error { return e.error }
 
 // syncNativeExecMode runs the scoped radosgw-admin command line argv in ctr,
 // a zone's CLI client, as gwbase.RunAdmin does, and returns its standard
-// output. A nonzero exit is reported as gwbase.AdminReportFailure reports it:
-// its *ceph.NativeFailure and, for a command that died of a signal, the
-// signal, thread and frames, never its output. A status comparison that
+// output. A nonzero exit is reported as gwbase.AdminReportStderrFailure
+// reports it: its *ceph.NativeFailure, whose errno comes from standard error
+// alone, and, for a command that died of a signal, the signal, thread and
+// frames, never its output. A status comparison that
 // reported an error on standard error fails.
 func syncNativeExecMode(ctx context.Context, ctr testcontainers.Container, status bool, argv []string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
@@ -714,10 +715,10 @@ func syncNativeExecMode(ctx context.Context, ctr testcontainers.Container, statu
 		return nil, err
 	}
 	if report.TimedOut {
-		return nil, gwbase.AdminReportFailure(report, limit)
+		return nil, gwbase.AdminReportStderrFailure(report, limit)
 	}
 	if code := report.ExitCode; code != 0 {
-		err := gwbase.AdminReportFailure(report, limit)
+		err := gwbase.AdminReportStderrFailure(report, limit)
 		if rgwNoSuchBucketAnswer(code, report.Stdout, report.Stderr) {
 			return nil, noSuchBucketError{err}
 		}

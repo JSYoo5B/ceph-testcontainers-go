@@ -34,10 +34,10 @@ func (f *Fixture) syncPolicyWrite(ctx context.Context, zone *rgwZoneState, group
 			return false, err
 		}
 		if report.TimedOut {
-			return false, gwbase.AdminReportFailure(report, limit)
+			return false, gwbase.AdminReportStderrFailure(report, limit)
 		}
 		if report.ExitCode != 0 {
-			return true, fmt.Errorf("RGW sync policy command (%s): %w", nativeCommandName(args), gwbase.AdminReportFailure(report, limit))
+			return true, fmt.Errorf("RGW sync policy command (%s): %w", nativeCommandName(args), gwbase.AdminReportStderrFailure(report, limit))
 		}
 		output = report.Stdout
 		return true, nil
