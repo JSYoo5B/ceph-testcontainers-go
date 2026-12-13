@@ -134,6 +134,8 @@ type Container struct {
 	// formatters are formatter containers that are not removed yet; one
 	// with the device holds it open.
 	formatters []testcontainers.Container
+	// runRBD, when set by a test, runs the rbd CLI in place of the helper.
+	runRBD func(args []string) (supervised.Result, error)
 }
 
 // Run maps the configured image through the kernel RBD client of the engine
