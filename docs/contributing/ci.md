@@ -1096,8 +1096,17 @@ source and references (tags), parent test names, tags, network modes and the
 selection record above. It resolves no image: the worker pulls the tags, and
 Ryuk and the images the tests name themselves, when it runs. The run
 identity seeds the draw, so later runs can select a different combination
-even at the same source SHA. The plan is uploaded before `Sequential sample`
-starts. Every native case consumes that plan and the compiled binary's
+even at the same source SHA. The plan is uploaded as
+`periodic-plan-<run>-<attempt>` before `Sequential sample` starts, and
+`Sample plan` names that attempt in its outputs. The plan is kept for 30
+days, as long as GitHub allows a failed job to be re-run. A re-run of failed jobs
+keeps a successful `Sample plan` job of an earlier attempt with its outputs
+and its plan, so `Sequential sample` downloads the plan of the attempt that
+`Sample plan` names and runs the same frozen plan again; its receipts and its
+`periodic-sample-<run>-<attempt>` artifact carry the attempt that executes
+it. That artifact is kept for 30 days too: `History` reads it, and a re-run
+of a failed `History` keeps a successful `Sequential sample` of an earlier
+attempt. Every native case consumes that plan and the compiled binary's
 existing source/inventory receipt; an unknown test, expanded timeout or
 changed source, image source or reference is refused. The worker records the
 actual native build string and local image/platform IDs before tests.
