@@ -1,0 +1,99 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 266.312,
+  "execution": "49143048177-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "targeted",
+    "plan_sha256": "e54d931e596f0254dfdf77c2384970dd359adb6c49fd4d2196a43d9000eea7d1",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "bug_compatibility": [],
+        "catalogue_sha256": "247cffa6d4cd7ae7d6e3c0044fe6946fcfc710b937e936d9c2f28f6e0a461578",
+        "cell": "20.2.5/pruned/4dae9d43d051",
+        "entries": [
+          {
+            "core": false,
+            "id": "multicluster-multicluster_topology_cephfs-97f4614d-1b06d25516",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_topology_cephfs",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_topology_cephfs-97f4614d",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 70,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/cephfs",
+              "profile": "multicluster/multicluster_topology_cephfs/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/cephfs/cephfs_manager_topology_integration_test.go",
+                "internal/integration/cephfs/cephfs_mirror_directory_watch_integration_test.go",
+                "internal/integration/cephfs/cephfs_multicluster_integration_test.go",
+                "internal/integration/cephfs/host_network_cephfs_manager_topology_integration_test.go",
+                "internal/integration/cephfs/host_network_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_topology_cephfs",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestMultiClusterCephFSMirrorDirectoryWatch"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "cephfs": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-cephfs",
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-essential"
+          },
+          "source": "pruned"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "targeted",
+        "plan_sha256": "b76c35f5d463a4f6d1c00bbebd90a1084327d0e2ae897ad46f008291eff0848a",
+        "platform": "linux/amd64",
+        "reason": "explicit_target",
+        "release": "20.2.5",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-13T17:51:42.865541+00:00",
+        "source": "pruned",
+        "source_sha": "96d0c1cb689ec9bf5fe5c55bb5bebbf9eac9405d"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v2/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "96d0c1cb689ec9bf5fe5c55bb5bebbf9eac9405d:49143048177:1",
+    "selected_at": "2026-12-13T17:51:42.865541+00:00",
+    "source_sha": "96d0c1cb689ec9bf5fe5c55bb5bebbf9eac9405d"
+  },
+  "receipt_sha256": "77e27e849e67e137d8430e4d11f61998074ef82b08e2ab29c4438d469c3565df",
+  "schema": "ceph-periodic-sample/v2/bundle",
+  "source_sha": "96d0c1cb689ec9bf5fe5c55bb5bebbf9eac9405d",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "bug_compatibility": [],
+      "cell": "20.2.5-pruned",
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.5",
+      "source": "pruned"
+    }
+  ]
+}
