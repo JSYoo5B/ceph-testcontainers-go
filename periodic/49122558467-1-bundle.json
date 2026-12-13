@@ -1,0 +1,95 @@
+{
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 261.85,
+  "execution": "49122558467-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "maximum_runner_minutes": 150,
+    "mode": "targeted",
+    "plan_sha256": "aac1aece2ddc68c21c3e24ed4400ff3f7600c3a30d3643e61f99c812b3bfdd42",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "bug_compatibility": [
+          "ceph_bug_79803"
+        ],
+        "catalogue_sha256": "5f3bb2e3976c9c7b972c689eebc6f155ce85ed2129c170b01ee849336078ca88",
+        "cell": "19.2.6/pruned/4f2ddf451966",
+        "entries": [
+          {
+            "core": false,
+            "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_topology_rgw_multisite_bridge",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334",
+              "image_roles": "essential,client,rgw",
+              "job_timeout": 70,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "multicluster/multicluster_topology_rgw_multisite_bridge/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/rgw/rgw_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_topology_rgw_multisite_bridge",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestMultiClusterRGWMultisite"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "aggregate",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.6-all",
+          "source": "pruned"
+        },
+        "maximum_runner_minutes": 150,
+        "mode": "targeted",
+        "plan_sha256": "60ca9208db1665efab6abe472c67a577cdf4d7d96a12c2e1551100730dbc5093",
+        "platform": "linux/amd64",
+        "reason": "explicit_target",
+        "release": "19.2.6",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-13T14:37:59.164217+00:00",
+        "source": "pruned",
+        "source_sha": "af918f3e2d5d7ca9ec6bf4fcf43ae64c8e65462b"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v2/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "af918f3e2d5d7ca9ec6bf4fcf43ae64c8e65462b:49122558467:1",
+    "selected_at": "2026-12-13T14:37:59.164217+00:00",
+    "source_sha": "af918f3e2d5d7ca9ec6bf4fcf43ae64c8e65462b"
+  },
+  "receipt_sha256": "d3da94360d56d2deb30a6d97355f89c7e21e0acb626faabe510547999deff7b6",
+  "schema": "ceph-periodic-sample/v2/bundle",
+  "source_sha": "af918f3e2d5d7ca9ec6bf4fcf43ae64c8e65462b",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "bug_compatibility": [
+        "ceph_bug_79803"
+      ],
+      "cell": "19.2.6-pruned",
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.6",
+      "source": "pruned"
+    }
+  ]
+}
