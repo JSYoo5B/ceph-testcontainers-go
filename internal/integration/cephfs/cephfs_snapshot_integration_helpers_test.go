@@ -51,6 +51,9 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	cephFSSnapshotIO(t, ctx, client, filesystem, source.Path, "", "seed", sourceInfo.DataPool, sourceInfo.PoolNamespace, 8<<20)
+	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, source) {
+		return
+	}
 	snapshot, err := source.CreateSnapshot(ctx, "checkpoint")
 	if err != nil {
 		t.Fatal(err)

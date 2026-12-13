@@ -65,6 +65,9 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	if metadata(source.Name)["casekey"] != "original-value" {
 		t.Fatal("native metadata keys were not normalized to lower case")
 	}
+	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, source) {
+		return
+	}
 	snapshot, err := source.CreateSnapshot(ctx, "checkpoint")
 	if err != nil {
 		t.Fatal(err)

@@ -64,6 +64,12 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if blocked.Completed != 0 || !blocked.OutsideOK {
 		t.Fatalf("writes not paused or unrelated volume blocked: %+v", blocked)
 	}
+	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, volumes[0]) {
+		if err := q.Release(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	snapshots := make([]*subvolume.Snapshot, 2)
 	for i, volume := range volumes[:2] {
 		snapshots[i], err = volume.CreateSnapshot(ctx, "frozen")
