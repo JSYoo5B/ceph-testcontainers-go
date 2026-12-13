@@ -132,6 +132,12 @@
    "native_seconds": 185.91,
    "timed_attempts": 3
   },
+  "recovery-mds_replacements-39cc8b6b@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 730.183,
+   "timed_attempts": 3
+  },
   "recovery-rbd_receivers-3686041d@host": {
    "attempts": 6,
    "baseline": 0,
@@ -154,6 +160,12 @@
    "attempts": 3,
    "baseline": 2,
    "native_seconds": 685.211,
+   "timed_attempts": 3
+  },
+  "short-cephfs_fixtures_data-2ef1f0ac@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 790.285,
    "timed_attempts": 3
   },
   "short-cephfs_mds_path_fault-e7873975@default": {
@@ -216,6 +228,12 @@
    "native_seconds": 560.344,
    "timed_attempts": 3
   },
+  "short-rados_fixtures_watchers-52f45dc3@host": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 183.305,
+   "timed_attempts": 3
+  },
   "short-rbd_fixtures_basic-34624383@bridge": {
    "attempts": 2,
    "baseline": 0,
@@ -227,6 +245,12 @@
    "baseline": 0,
    "native_seconds": 704.792,
    "timed_attempts": 2
+  },
+  "short-rbd_fixtures_mirror_scope-4d955f0f@host": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 1146.418,
+   "timed_attempts": 3
   },
   "short-rbd_namespaces-b9a3d504@bridge": {
    "attempts": 6,
@@ -259,10 +283,10 @@
    "timed_attempts": 7
   },
   "topology-correlated_outage-cb5fb3ab@default": {
-   "attempts": 5,
+   "attempts": 8,
    "baseline": 0,
-   "native_seconds": 649.205,
-   "timed_attempts": 5
+   "native_seconds": 1085.435,
+   "timed_attempts": 8
   },
   "topology-ec_reconstruction-1cfcd861@default": {
    "attempts": 3,
