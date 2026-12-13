@@ -93,7 +93,9 @@ only what has been run on it is known:
   cannot read the directory policy. Each of them returns `ceph.ErrUnsupported`
   before any change when the active MGR does not list its command. A Periodic
   sample that draws one of these patches asserts that refusal in the tests
-  that need the commands, and returns there.
+  that need the commands, and returns there. The tests expect the refusal
+  from the release number, not from the fixture's own detection, so on any
+  other release a refusal fails them.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.

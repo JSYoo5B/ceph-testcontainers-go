@@ -359,7 +359,9 @@ They run in one network mode per entry, and afterwards
 planner requires the batches of a checker to cover every mode and kind. Where
 the source MGR lacks `fs snapshot mirror ls` (Squid before 19.2.4), the CephFS
 directory case refuses its receipt before any change, and its checker
-accepts the initial byte proofs followed by that one refusal record.
+accepts the initial byte proofs followed by that one refusal record only when
+the record names Squid 19.2.0 to 19.2.3; on any other release it requires the
+full history.
 
 ### Bug compatibility selection
 
