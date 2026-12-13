@@ -71,16 +71,21 @@ type Config struct {
 	// HelperNetwork maps from the network namespace of the fixture's helper,
 	// which is attached to the cluster's public bridge, instead of the
 	// engine daemon's. The kernel client then reaches the cluster from the
-	// helper's endpoint address, which the image's watcher reports, and
-	// keeps that namespace when it reconnects. A network fault on the
+	// helper's endpoint address, which the image's watcher reports. Its
+	// reconnects stay in that namespace: while the helper's endpoint is cut
+	// they fail, and after the restore the client resumes from the same
+	// address with the same global ID and watcher. A network fault on the
 	// helper's endpoint, such as fault.InterruptNetwork with the fixture as
 	// the container, therefore selects this mapping alone, while the other
 	// kernel clients of the engine keep their network. The client's network
 	// ends with the helper's endpoint: restore a fault on it before
 	// Terminate, which unmaps before it removes the helper. A mapping whose
 	// helper is gone, such as after the loss of the fixture's process,
-	// reaches no cluster, and its unmap by kernelclient.Recover waits for
-	// Timeout as after the loss of the cluster. A host-network cluster is
+	// reaches no cluster: its unmap by kernelclient.Recover waits for its
+	// requests to time out, as after the loss of the cluster. Timeout does
+	// not bound a wait for the image's watch to be registered again or
+	// removed, so such an unmap can also stay pending and keep the engine
+	// lock until the engine kernel restarts. A host-network cluster is
 	// refused with ceph.ErrInvalidRequest: there the helper has no endpoint
 	// of its own.
 	HelperNetwork bool

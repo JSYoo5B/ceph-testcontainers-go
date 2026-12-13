@@ -93,7 +93,7 @@ not reach it.
 With `Config.HelperNetwork` the kernel client mounts from the helper's network
 namespace instead. The helper is attached to the cluster's public bridge, so
 the client reaches the cluster from the helper's endpoint address, which
-its MDS session reports, and it stays in that namespace when it reconnects. A fault
+its MDS session reports. A fault
 on that endpoint selects this client alone and leaves the other kernel
 clients of the engine alone:
 
@@ -111,11 +111,19 @@ While the endpoint is interrupted, the client's fresh writes, flushes and
 direct reads wait, up to `Timeout`, and complete after `Restore`.
 `fault.ApplyNetworkProfile` on the helper shapes the same endpoint.
 
+The client stays selected when it reconnects. After about 30 seconds without
+its MON it loses the session and hunts for a MON; while the endpoint is cut,
+every attempt fails in the helper's namespace (`connect ... error -101` in
+the engine's kernel log). After `Restore` it establishes a new session from
+the helper's address and reclaims its global ID, and its MDS session stays with
+it.
+
 - The client's network ends with the helper's endpoint. Restore a fault on
   it before `Terminate`, which unmounts before it removes the helper. A
   mount whose helper is gone, such as after the loss of the fixture's
-  process, reaches no cluster, and its release by `kernelclient.Recover`
-  waits for `Timeout`, as after the loss of the cluster.
+  process, reaches no cluster: its release by `kernelclient.Recover` waits
+  for `Timeout`, as after the loss of the cluster, and the MDS keeps the
+  session until it times out.
 - A host-network cluster is refused with `ceph.ErrInvalidRequest`: there the
   helper has no endpoint of its own. Nothing is mounted or mapped.
 

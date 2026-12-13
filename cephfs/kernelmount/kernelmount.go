@@ -74,16 +74,19 @@ type Config struct {
 	// HelperNetwork mounts from the network namespace of the fixture's
 	// helper, which is attached to the cluster's public bridge, instead of
 	// the engine daemon's. The kernel client then reaches the cluster from
-	// the helper's endpoint address, which its MDS session reports, and
-	// keeps that namespace when it reconnects. A network fault on the
+	// the helper's endpoint address, which its MDS session reports. Its
+	// reconnects stay in that namespace: while the helper's endpoint is cut
+	// they fail, and after the restore the client resumes from the same
+	// address with the same global ID and MDS session. A network fault on the
 	// helper's endpoint, such as fault.InterruptNetwork with the fixture as
 	// the container, therefore selects this mount alone, while the other
 	// kernel clients of the engine keep their network. The client's network
 	// ends with the helper's endpoint: restore a fault on it before
 	// Terminate, which unmounts before it removes the helper. A mount whose
 	// helper is gone, such as after the loss of the fixture's process,
-	// reaches no cluster, and its unmount by kernelclient.Recover waits for
-	// Timeout as after the loss of the cluster. A host-network cluster is
+	// reaches no cluster: its unmount by kernelclient.Recover waits for
+	// Timeout, as after the loss of the cluster, and the MDS keeps its
+	// session until the session times out. A host-network cluster is
 	// refused with ceph.ErrInvalidRequest: there the helper has no endpoint
 	// of its own.
 	HelperNetwork bool
