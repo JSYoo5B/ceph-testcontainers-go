@@ -352,6 +352,13 @@ Typical uses:
   quorum, and the cut MONs rejoin after `Restore`.
 - `PublicNetworkPlane` on a `WithClient` container: the client loses the whole
   cluster.
+- `PublicNetworkPlane` on a `cephfs/kernelmount` or `rbd/krbd` fixture made
+  with `Config.HelperNetwork`: that one kernel client loses the cluster while
+  the engine's other kernel clients keep it. Without `HelperNetwork` the
+  kernel client lives in the engine daemon's network namespace and the fault
+  does not reach it; see
+  [CephFS kernel mounts](../../cephfs/kernelmount/README.md#network-of-the-kernel-client)
+  and [Kernel RBD mappings](../../rbd/krbd/README.md#network-of-the-kernel-client).
 - `ClusterNetworkPlane` on an OSD: it keeps its public listener while
   replication and heartbeats fail. With three or more OSDs on separate hosts,
   the MON marks it down after `osd_heartbeat_grace` and the OSD exits with

@@ -92,7 +92,8 @@ resource stays inspectable until the next call.
 The release does not need the cluster. The fixtures map and mount with
 `mount_timeout` and `osd_request_timeout` set to their `Timeout`, so with the
 cluster gone the kernel client gives up on it after that long, and the
-release ends. A release that does not end within its bound is killed and
+release ends. A client made with `HelperNetwork` whose helper is gone reaches
+no cluster either: its release takes that path too. A release that does not end within its bound is killed and
 reported `pending`. A kernel command that no signal ends keeps the engine
 lock: every later map, mount, `Inspect` and `Recover` on that engine then
 fails with `ErrBusy` until the engine kernel restarts.

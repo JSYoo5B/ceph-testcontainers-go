@@ -62,7 +62,8 @@ before the mapping.
 - It writes the owner record, maps with
   `rbd device map -o noudev,noshare,ms_mode=prefer-crc,mount_timeout=<Timeout>,osd_request_timeout=<Timeout>`
   (with `exclusive` and `--read-only` as configured) from the engine daemon's
-  network namespace, and confirms the one new mapping in
+  network namespace (the helper's with `Config.HelperNetwork`; see
+  [Network of the kernel client](#network-of-the-kernel-client)), and confirms the one new mapping in
   `/sys/bus/rbd/devices`: cluster FSID, pool, namespace, image, image ID,
   snapshot, kernel client ID, device numbers, size and read-only state.
   `Container.Device` holds it; `Observe` reads it again.
@@ -102,6 +103,43 @@ is what lets an unmap end after the cluster is gone: without it, the kernel
 waits for the cluster forever, in a state that no signal ends, to release the
 image's exclusive lock. Each unmap is bounded by six times `Timeout` plus
 30 seconds.
+
+## Network of the kernel client
+
+By default the kernel client maps from the engine daemon's network
+namespace and does not depend on the helper's network. Ceph then sees every
+such kernel client of the engine at the same address (the bridge gateway on
+a rootful Linux engine), and a network fault on the helper's endpoint does
+not reach it.
+
+With `Config.HelperNetwork` the kernel client maps from the helper's network
+namespace instead. The helper is attached to the cluster's public bridge, so
+the client reaches the cluster from the helper's endpoint address, which
+the image's watcher reports, and it stays in that namespace when it reconnects. A fault
+on that endpoint selects this client alone and leaves the other kernel
+clients of the engine alone:
+
+```golang
+config.HelperNetwork = true
+mapping, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(config))
+// ...
+cut, err := fault.InterruptNetwork(ctx, cluster, mapping.Container, ceph.PublicNetworkPlane)
+if cut != nil {
+	defer cut.Restore(cleanupCtx)
+}
+```
+
+While the endpoint is interrupted, the client's fresh writes, flushes and
+direct reads wait, up to `Timeout`, and complete after `Restore`.
+`fault.ApplyNetworkProfile` on the helper shapes the same endpoint.
+
+- The client's network ends with the helper's endpoint. Restore a fault on
+  it before `Terminate`, which unmaps before it removes the helper. A
+  mapping whose helper is gone, such as after the loss of the fixture's
+  process, reaches no cluster, and its release by `kernelclient.Recover`
+  waits for `Timeout`, as after the loss of the cluster.
+- A host-network cluster is refused with `ceph.ErrInvalidRequest`: there the
+  helper has no endpoint of its own. Nothing is mounted or mapped.
 
 ## Filesystem mode
 
