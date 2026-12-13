@@ -1,12 +1,21 @@
 package multisite
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const rgwReadyBucketStatus = `{"realm":"realm","zonegroup":"group-id","zone":"dest-id","bucket":"bucket","bucket_instance_id":"bucket-original","sources":[{"source_zone":"source-id","source_name":"source","source_bucket":"bucket","source_bucket_id":"bucket-original","total_shards":1,"behind_shards":[]}]}`
@@ -376,6 +385,88 @@ func TestRGWBucketSyncCeph19TextMatchesJSONDecoder(t *testing.T) {
 	} {
 		if status, err := decode(strings.Replace(rgwCeph19CaughtUpBucketStatus, change.before, change.after, 1)); err == nil && status.CaughtUp {
 			t.Fatalf("Ceph 19 foreign or malformed text accepted after %q", change.after)
+		}
+	}
+}
+
+// rgwSegfaultStderr is the start of the fatal signal report that Ceph's
+// signal handler writes for a radosgw-admin killed by SIGSEGV.
+const rgwSegfaultStderr = `*** Caught signal (Segmentation fault) **
+ in thread 7f0a1b2c3d40 thread_name:radosgw-admin
+ ceph version 20.2.5 (0123456789abcdef0123456789abcdef01234567) tentacle (stable - RelWithDebInfo)
+ 1: /lib64/libc.so.6(+0x3fb30) [0x7f0a1d4bab30]
+ 2: (RGWBucketPipeSyncStatusManager::remote_info()+0x2a) [0x55d1c0a1b2c3]
+ 3: main()
+`
+
+// rgwCrashingCLI is the sync fake whose command with the leading words crash
+// dies of SIGSEGV with exit 139, as a crashed radosgw-admin does.
+type rgwCrashingCLI struct {
+	*rgwSyncCLI
+	crash []string
+}
+
+func (c *rgwCrashingCLI) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, c.Exec)
+	}
+	if !syncTestCommand(args, c.crash...) {
+		return c.rgwSyncCLI.Exec(ctx, args, opts...)
+	}
+	var stream bytes.Buffer
+	header := [8]byte{byte(stdcopy.Stderr)}
+	binary.BigEndian.PutUint32(header[4:], uint32(len(rgwSegfaultStderr)))
+	stream.Write(header[:])
+	stream.WriteString(rgwSegfaultStderr)
+	return 139, &stream, nil
+}
+
+// A radosgw-admin that dies of a signal in a sync observation or write says
+// which command it was and reports the signal, thread and frames.
+func TestRGWSyncCommandFailureNamesCommandAndSignal(t *testing.T) {
+	f, cli, g := newRGWSyncBucketStatusFixture(t)
+	crashing := &rgwCrashingCLI{rgwSyncCLI: cli}
+	f.realm.sourceClient, f.realm.destinationClient = crashing, crashing
+	for _, zone := range f.zoneStates() {
+		zone.client = crashing
+	}
+	const signal = "radosgw-admin exited 139; radosgw-admin reported fatal signal Segmentation fault in thread radosgw-admin, backtrace libc.so.6(+0x3fb30) < RGWBucketPipeSyncStatusManager::remote_info+0x2a < main"
+	for _, c := range []struct {
+		crash []string
+		call  func() error
+		want  string
+	}{
+		{[]string{"bucket", "sync", "status"}, func() error {
+			_, err := g.BucketSyncStatus(t.Context(), "selected", "source", "destination")
+			return err
+		}, "RGW native command (bucket sync status): " + signal},
+		{[]string{"period", "get"}, func() error {
+			_, err := g.BucketSyncStatus(t.Context(), "selected", "source", "destination")
+			return err
+		}, "RGW native command (period get): " + signal},
+		{[]string{"sync", "group", "pipe", "modify"}, func() error {
+			return g.SetPipePrefix(t.Context(), "selected", "reports/")
+		}, "RGW sync policy command (sync group pipe modify): " + signal},
+	} {
+		crashing.crash = c.crash
+		err := c.call()
+		var failure *ceph.NativeFailure
+		if err == nil || !strings.Contains(err.Error(), c.want) || !errors.As(err, &failure) || failure.ExitCode != 139 {
+			t.Errorf("%v crash: got %v, want %q", c.crash, err, c.want)
+		}
+	}
+}
+
+func TestNativeCommandName(t *testing.T) {
+	for want, args := range map[string][]string{
+		"bucket sync status":     {"bucket", "sync", "status", "--bucket", "b", "--source-zone", "z"},
+		"period get":             {"period", "get"},
+		"metadata get":           {"metadata", "get", "bucket.instance:b:id"},
+		"sync group pipe modify": {"sync", "group", "pipe", "modify", "--group-id", "g"},
+		"":                       {"--format", "json"},
+	} {
+		if got := nativeCommandName(args); got != want {
+			t.Errorf("%v: got %q, want %q", args, got, want)
 		}
 	}
 }
