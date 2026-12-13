@@ -465,7 +465,8 @@ def cmd_map(rid, spec, lock_seconds, seconds):
     record = {"version": VERSION, "id": rid, "kind": "krbd", "boot": boot_id(), "phase": "intent", "created": now(), "timeout": int(seconds),
               "spec": spec, "before": before}
     save(record)
-    setns(engine, "net", CLONE_NEWNET)
+    if not spec.get("helper_network"):
+        setns(engine, "net", CLONE_NEWNET)
     image = spec["pool"] + "/" + (spec["namespace"] + "/" if spec.get("namespace") else "") + spec["image"]
     if spec.get("snapshot"):
         image += "@" + spec["snapshot"]
@@ -885,7 +886,8 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
         detach_stdio()
         code = 0
         try:
-            setns(engine, "net", CLONE_NEWNET)
+            if not spec.get("helper_network"):
+                setns(engine, "net", CLONE_NEWNET)
             setns(engine, "mnt", CLONE_NEWNS)
             private_mounts()
             os.makedirs(point, mode=0o755, exist_ok=True)

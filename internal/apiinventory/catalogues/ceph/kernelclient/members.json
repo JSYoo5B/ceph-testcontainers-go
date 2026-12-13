@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/kernelclient",
-  "count": 65,
+  "count": 66,
   "types": {
     "ceph/kernelclient.CephFSMount": [
       "CephFSMount.Hostname field string `json:\"hostname\"`",
@@ -56,6 +56,7 @@
       "Request.ClusterFSID field string `json:\"fsid\"`",
       "Request.Exclusive field bool `json:\"exclusive\"`",
       "Request.Filesystem field string `json:\"filesystem\"`",
+      "Request.HelperNetwork field bool `json:\"helper_network\"`",
       "Request.Hostname field string `json:\"hostname\"`",
       "Request.Image field string `json:\"image\"`",
       "Request.ImageID field string `json:\"image_id\"`",

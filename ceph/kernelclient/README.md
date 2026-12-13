@@ -55,7 +55,7 @@ the same verdicts.
 | `released` | The owner is gone and the resource is absent (for a mount: no mount of its superblock is left in any mount namespace), or its device number now maps another image or client instance. | Retires the record. |
 | `retained` | A consumer, or another mount of the superblock in the engine daemon's mount namespace, still holds the mount, or the device is open. | Leaves it and names the holders. |
 | `ambiguous` | The owner died before it confirmed its mapping and a new mapping of the same image exists that neither its own snapshot from before the map nor another record's mapping on the bus now matches in whole identity (device ID, cluster, image, client ID), a mount at the record's mount point is not the intent's (another cluster FSID, client, filesystem or root, or several mounts stacked), the record's point is empty while a mount matching its intent exists in some mount namespace whose superblock no other record's mount in the engine namespace holds now, or the record's confirmed mount is covered by another mount or was moved to another path of the engine daemon's mount namespace. | Leaves it: ownership is not established, unmounting the point would remove the other mount, and a moved mount is not unmounted at a path the record does not name. |
-| `pending` | A kernel command still holds the engine lock. | Fails with `ErrBusy` within its bound. |
+| `pending` | A kernel command still holds the engine lock, or a release did not exit after it was killed at its deadline. | Fails with `ErrBusy` within its bound while a command holds the lock. |
 | `inaccessible` | The record, or the kernel state it is judged by (boot ID, RBD bus, mount tables), cannot be read. | Leaves it. |
 | `stale` | The record belongs to an earlier boot of the engine kernel. | Retires the record. |
 
@@ -82,20 +82,33 @@ inventory, err = kernelclient.Recover(ctx, clientImage)
 `clientImage` is any image with `python3`, such as a cluster's client image
 (`Images.Client` of `ceph.FactsOf(cluster)`). `Recover` unmounts every orphaned
 mount first and then unmaps every orphaned mapping, after the filesystem
-mount that its record holds, each bounded by six
-times the `Timeout` of the fixture that made it plus 30 seconds; bound the
-whole call with its context. It never lazily detaches a mount, never forces an unmap, never kills
+mount that its record holds. Each release runs under a deadline of six times
+the `Timeout` of the fixture that made it (in whole seconds) plus 30
+seconds; bound the whole call with its context. It never lazily detaches a mount, never forces an unmap, never kills
 a consumer and never touches a mapping or mount without a record, so it
 cannot remove another run's resources. It does not retry: an unresolved
 resource stays inspectable until the next call.
 
 The release does not need the cluster. The fixtures map and mount with
 `mount_timeout` and `osd_request_timeout` set to their `Timeout`, so with the
-cluster gone the kernel client gives up on it after that long, and the
-release ends. A release that does not end within its bound is killed and
-reported `pending`. A kernel command that no signal ends keeps the engine
-lock: every later map, mount, `Inspect` and `Recover` on that engine then
-fails with `ErrBusy` until the engine kernel restarts.
+cluster gone the kernel client's requests to it fail after that long, and
+most releases then end before their deadline. A client made with
+`HelperNetwork` whose helper is gone reaches no cluster either and takes the
+same path; a CephFS mount's MDS session then stays open until the MDS times
+it out. Those options do not bound every wait of a kernel RBD unmap: one
+that waits for the image's watch to be registered again or removed can
+outlast its deadline.
+
+At the deadline the release command is killed with `SIGKILL` and given 10
+more seconds to exit. If it exits, the resource is read again: a mapping or
+mount that is gone is `released` (the interrupted unmap or unmount may still
+have completed), and one that is still present is `retained`. A command that
+has not exited after those 10 seconds is `pending`: it may still run in the
+kernel, and it keeps the engine lock that it holds. The mapping or mount and
+the lock are separate: a pending unmap's device may already be gone from
+the RBD bus while the lock is held. A kernel command that no signal ends
+keeps the engine lock: every later map, mount, `Inspect` and `Recover` on
+that engine then fails with `ErrBusy` until the engine kernel restarts.
 
 ## Three kinds of cleanup
 

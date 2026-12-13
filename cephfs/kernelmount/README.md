@@ -58,7 +58,8 @@ testcontainers.CleanupContainer(t, sut)
   the `ceph` filesystem type is refused with `ceph.ErrEnvironmentUnavailable`
   before a mount could ask the kernel for a module.
 - It writes the owner record and mounts type `ceph` from the engine daemon's
-  mount and network namespaces at
+  mount and network namespaces (the helper's network namespace with
+  `Config.HelperNetwork`; see [Network of the kernel client](#network-of-the-kernel-client)) at
   `/run/ctg-kernel-clients/mounts/<record ID>` of the engine host. The first
   mount of a boot makes `/run/ctg-kernel-clients/mounts` a private bind mount
   of that namespace, so that the kernel mounts below it do not propagate into
@@ -70,7 +71,9 @@ testcontainers.CleanupContainer(t, sut)
   sees as an I/O error; keep `Timeout` longer than any fault the test injects
   into the OSDs. It is what lets an unmount end after the cluster is gone. A
   refused mount closes its sessions before it returns, so the mount, like the
-  unmount, is bounded by six times `Timeout` plus 30 seconds. The key is passed to mount(2) only; neither the record, the
+  unmount, runs under a deadline of six times `Timeout` (in whole seconds)
+  plus 30 seconds; at the deadline it is killed and given 10 more seconds to
+  exit (see [Kernel client ownership](../../ceph/kernelclient/README.md#recovery)). The key is passed to mount(2) only; neither the record, the
   fixture nor an error carries it.
 - It confirms the mount at its point (mount ID, superblock device, source and
   options, without the secret) in `Container.Mount`, and finds the one MDS
@@ -80,6 +83,52 @@ A refused mount leaves nothing behind: a missing `Root` is
 `ceph.ErrInvalidRequest`, a key type the kernel client cannot decode
 `ceph.ErrEnvironmentUnavailable` with capability `Cephx key type`, other
 refusals `ceph.ErrNativeFailure`.
+
+## Network of the kernel client
+
+By default the kernel client mounts from the engine daemon's network
+namespace and does not depend on the helper's network. Ceph then sees every
+such kernel client of the engine at the same address (the bridge gateway on
+a rootful Linux engine), and a network fault on the helper's endpoint does
+not reach it.
+
+With `Config.HelperNetwork` the kernel client mounts from the helper's network
+namespace instead. The helper is attached to the cluster's public bridge, so
+the client reaches the cluster from the helper's endpoint address, which
+its MDS session reports. A fault
+on that endpoint selects this client alone and leaves the other kernel
+clients of the engine alone:
+
+```golang
+config.HelperNetwork = true
+mount, err := kernelmount.Run(ctx, facts.Images.Client, kernelmount.WithConfig(config))
+// ...
+cut, err := fault.InterruptNetwork(ctx, cluster, mount.Container, ceph.PublicNetworkPlane)
+if cut != nil {
+	defer cut.Restore(cleanupCtx)
+}
+```
+
+While the endpoint is interrupted, the client's fresh writes, flushes and
+direct reads wait, up to `Timeout`, and complete after `Restore`.
+`fault.ApplyNetworkProfile` on the helper shapes the same endpoint.
+
+The client stays selected when it reconnects. After about 30 seconds without
+its MON it closes its MON connection in the helper's namespace and hunts for
+a MON; while the endpoint is cut, every attempt fails there without a route
+(`connect ... error -101` in the engine's kernel log). After a cut of under
+a minute, as tested, `Restore` let it open a new MON connection from the
+helper's address and reclaim its global ID, and it kept its MDS session. A
+cut longer than the MDS session timeout is not verified.
+
+- The client's network ends with the helper's endpoint. Restore a fault on
+  it before `Terminate`, which unmounts before it removes the helper. A
+  mount whose helper is gone, such as after the loss of the fixture's
+  process, reaches no cluster: its release by `kernelclient.Recover` waits
+  for `Timeout`, as after the loss of the cluster, and the MDS keeps the
+  session until it times out.
+- A host-network cluster is refused with `ceph.ErrInvalidRequest`: there the
+  helper has no endpoint of its own. Nothing is mounted or mapped.
 
 ## Hand-off and holders
 

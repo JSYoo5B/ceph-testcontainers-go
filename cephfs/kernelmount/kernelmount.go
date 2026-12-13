@@ -66,11 +66,31 @@ type Config struct {
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
 	// unmount after the cluster is gone ends. Keep it longer than any fault
-	// the test injects into the OSDs. The mount and the unmount are each
-	// bounded by six times Timeout plus 30 seconds: a refused mount closes
-	// its sessions before it returns, and each wait may last Timeout. Zero
-	// is two minutes.
+	// the test injects into the OSDs. The mount and the unmount each run
+	// under a deadline of six times Timeout (in whole seconds) plus 30
+	// seconds: a refused mount closes its sessions before it returns, and
+	// each wait may last Timeout. At the deadline the command is killed and
+	// given 10 more seconds to exit; one that has not exited then is pending
+	// and keeps the engine lock. Zero is two minutes.
 	Timeout time.Duration
+	// HelperNetwork mounts from the network namespace of the fixture's helper,
+	// which is attached to the cluster's public bridge, instead of the engine
+	// daemon's. The kernel client then reaches the cluster from the helper's
+	// endpoint address, which its MDS session reports. Its reconnects stay in
+	// that namespace: while the helper's endpoint is cut they fail, and after a
+	// cut of under a minute, as tested, the client resumed from the same address
+	// with the same global ID and MDS session; a cut longer than the MDS session
+	// timeout is not verified. A network fault on the helper's endpoint, such as
+	// fault.InterruptNetwork with the fixture as the container, therefore
+	// selects this mount alone, while the other kernel clients of the engine
+	// keep their network. The client's network ends with the helper's endpoint:
+	// restore a fault on it before Terminate, which unmounts before it removes
+	// the helper. A mount whose helper is gone, such as after the loss of the
+	// fixture's process, reaches no cluster: its unmount by kernelclient.Recover
+	// waits for Timeout, as after the loss of the cluster, and the MDS keeps its
+	// session until the session times out. A host-network cluster is refused
+	// with ceph.ErrInvalidRequest: there the helper has no endpoint of its own.
+	HelperNetwork bool
 }
 
 // Container is the mount fixture. The embedded container is its helper,
@@ -109,8 +129,9 @@ type Container struct {
 // engine has unresolved resources of an owner that is gone. It writes the
 // owner record before it mounts, mounts type ceph with the client's key,
 // noshare, ms_mode=prefer-crc and a unique host name from the engine daemon's
-// mount and network namespaces at kernelowner's mount point, and confirms the
-// mount there. Errors and the fixture never carry the key. A refused mount
+// mount and network namespaces (the helper's network namespace with
+// Config.HelperNetwork) at kernelowner's mount point, and confirms the mount
+// there. Errors and the fixture never carry the key. A refused mount
 // is classified: a missing Root is ceph.ErrInvalidRequest, an authentication
 // the kernel client does not support (such as an aes256k key on a kernel
 // without it) ceph.ErrEnvironmentUnavailable, any other refusal
@@ -138,6 +159,15 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if cluster == nil {
 		return nil, invalid("the filesystem has no cluster")
 	}
+	if config.HelperNetwork {
+		facts, err := ceph.FactsOf(cluster)
+		if err != nil {
+			return nil, err
+		}
+		if facts.UsesHostNetwork {
+			return nil, invalid("HelperNetwork needs a bridge cluster: on a host network the helper has no endpoint of its own, and nothing was mounted")
+		}
+	}
 	fsid, err := clusterFSID(ctx, cluster)
 	if err != nil {
 		return nil, err
@@ -162,7 +192,8 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, err
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
-		Filesystem: config.Filesystem.FilesystemName, Root: config.Root, Hostname: "ctg-kmount-" + record[:8]}
+		Filesystem: config.Filesystem.FilesystemName, Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
+		HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return c, err

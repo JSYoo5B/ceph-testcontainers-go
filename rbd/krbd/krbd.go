@@ -64,10 +64,35 @@ type Config struct {
 	// Timeout bounds the map, and is the kernel client's mount_timeout and
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
-	// unmap after the cluster is gone ends. Keep it longer than any fault
-	// the test injects into the OSDs. The unmap is bounded by six times
-	// Timeout plus 30 seconds. Zero is two minutes.
+	// unmap after the cluster is gone can end. Keep it longer than any fault
+	// the test injects into the OSDs. A wait for the image's watch to be
+	// registered again or removed is not bounded by osd_request_timeout. The
+	// unmap runs under a deadline of six times Timeout (in whole seconds)
+	// plus 30 seconds; at the deadline it is killed and given 10 more seconds
+	// to exit, and it is pending, keeping the engine lock, only if it has not
+	// exited then. Zero is two minutes.
 	Timeout time.Duration
+	// HelperNetwork maps from the network namespace of the fixture's helper,
+	// which is attached to the cluster's public bridge, instead of the engine
+	// daemon's. The kernel client then reaches the cluster from the helper's
+	// endpoint address, which the image's watcher reports. Its reconnects stay
+	// in that namespace: while the helper's endpoint is cut they fail, and after
+	// a cut of under a minute, as tested, the client resumed from the same
+	// address with the same global ID and watcher; a longer cut is not verified.
+	// A network fault on the helper's endpoint, such as fault.InterruptNetwork
+	// with the fixture as the container, therefore selects this mapping alone,
+	// while the other kernel clients of the engine keep their network. The
+	// client's network ends with the helper's endpoint: restore a fault on it
+	// before Terminate, which unmaps before it removes the helper. A mapping
+	// whose helper is gone, such as after the loss of the fixture's process,
+	// reaches no cluster: its unmap by kernelclient.Recover waits for its
+	// requests to time out, as after the loss of the cluster. Timeout does not
+	// bound a wait for the image's watch to be registered again or removed, so
+	// such an unmap can also end pending and keep the engine lock until the
+	// engine kernel restarts, whether or not its device is still on the RBD bus.
+	// A host-network cluster is refused with ceph.ErrInvalidRequest: there the
+	// helper has no endpoint of its own.
+	HelperNetwork bool
 	// Filesystem selects the filesystem mode: Run creates Image itself,
 	// maps it and mounts its ext4 filesystem for WithMount, instead of
 	// mapping an existing image. It excludes Snapshot and ReadOnly.
@@ -124,7 +149,8 @@ type Container struct {
 // unresolved resources of an owner that is gone. It writes the owner record
 // before it maps, maps with noudev, noshare and ms_mode=prefer-crc from the
 // engine daemon's network namespace, so the kernel client does not depend on
-// the helper's network, and confirms the one new mapping of the image's
+// the helper's network (Config.HelperNetwork maps from the helper's), and
+// confirms the one new mapping of the image's
 // cluster FSID, pool, namespace, name, snapshot and image ID. It never
 // disables an image feature or falls back to librbd or NBD: the kernel's
 // refusal is ceph.ErrNativeFailure, or ceph.ErrUnsupported for unsupported
@@ -150,6 +176,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	}
 	config, err := validate(img, carrier.config)
 	if err != nil {
+		return nil, err
+	}
+	if err := helperNetworkScope(config); err != nil {
 		return nil, err
 	}
 	fsid, err := clusterFSID(ctx, config.Cluster)
@@ -190,7 +219,8 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 			Err: fmt.Errorf("image %s now has ID %s, not the ID %s of the image Run created: it was replaced, and nothing was mapped", config.Image, imageID, c.Prepared.ID)}
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly, Pool: config.Pool,
-		Namespace: config.Namespace, Image: config.Image, Snapshot: config.Snapshot, ImageID: imageID, Exclusive: config.Exclusive}
+		Namespace: config.Namespace, Image: config.Image, Snapshot: config.Snapshot, ImageID: imageID, Exclusive: config.Exclusive,
+		HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return c, err
@@ -227,6 +257,23 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, c.prepareFilesystem(ctx)
 	}
 	return c, nil
+}
+
+// helperNetworkScope refuses HelperNetwork on a host-network cluster, where
+// the helper shares the engine's network namespace.
+func helperNetworkScope(config Config) error {
+	if !config.HelperNetwork {
+		return nil
+	}
+	facts, err := ceph.FactsOf(config.Cluster)
+	if err != nil {
+		return err
+	}
+	if facts.UsesHostNetwork {
+		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
+			Err: errors.New("HelperNetwork needs a bridge cluster: on a host network the helper has no endpoint of its own, and nothing was mapped")}
+	}
+	return nil
 }
 
 func validate(img string, config Config) (Config, error) {

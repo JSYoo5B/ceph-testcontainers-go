@@ -102,6 +102,9 @@ type Request struct {
 	Filesystem string `json:"filesystem"`
 	Root       string `json:"root"`
 	Hostname   string `json:"hostname"`
+	// HelperNetwork is a map or mount from the network namespace of the
+	// fixture's helper instead of the engine daemon's.
+	HelperNetwork bool `json:"helper_network"`
 }
 
 // RBDMapping is a kernel RBD mapping as the engine kernel's sysfs reports
@@ -286,15 +289,19 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 // orphaned CephFS mount, then unmounts the filesystem of each orphaned kernel
 // RBD mapping that has one and unmaps the mapping, after
 // checking that its native identity is still the recorded one, and confirms
-// its absence. Each release is bounded by six times the Timeout of the
-// fixture that made the resource plus 30 seconds: the kernel client gives up
-// on a cluster that is gone after that Timeout. Bound the whole call with
-// ctx. It retires the records of released and stale resources. It
+// its absence. Each release runs under a deadline of six times the Timeout
+// of the fixture that made the resource (in whole seconds) plus 30 seconds:
+// with the cluster gone the kernel client's requests fail after that
+// Timeout, but a kernel RBD unmap that waits for the image's watch can
+// outlast the deadline. Bound the whole call with ctx. It retires the records of released and stale resources. It
 // leaves owned, ambiguous, pending and inaccessible records and every
 // resource without a record alone, never lazily detaches a mount, never
 // forces an unmap and never kills a consumer: a mount that a consumer still
-// holds and a device that is open stay retained. Each release is bounded;
-// one that did not end after it was killed is pending.
+// holds and a device that is open stay retained. At the deadline the
+// release command is killed and given 10 more seconds to exit; if it exits,
+// the resource is read again and is released when it is gone and retained
+// when it is present. One that has not exited is pending and keeps the
+// engine lock, whether or not its mapping or mount is still present.
 //
 // It returns the Inventory of what it did, with an UnresolvedError when a
 // resource stays unresolved. img and opts are those of Inspect.

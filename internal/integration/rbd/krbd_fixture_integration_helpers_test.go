@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
@@ -183,6 +186,14 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	defer cancel()
 	cluster, admin, identity := krbdCluster(t, ctx, []string{"subject", "bystander"}, opts...)
 	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool}
+	if harness.StaticFacts(cluster).UsesHostNetwork {
+		helperNetwork := config
+		helperNetwork.Image, helperNetwork.HelperNetwork = "subject", true
+		m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(helperNetwork))
+		if m != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("HelperNetwork on a host-network cluster returned %v, %v; want ceph.ErrInvalidRequest and no fixture", m, err)
+		}
+	}
 
 	subjectConfig, bystanderConfig := config, config
 	subjectConfig.Image, bystanderConfig.Image = "subject", "bystander"
@@ -412,5 +423,195 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 	}
 	if err := replacement.Terminate(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// krbdWatcherHost returns the address host of the image's watcher with
+// clientID.
+func krbdWatcherHost(t *testing.T, ctx context.Context, cluster *ceph.Container, image, clientID string) netip.Addr {
+	t.Helper()
+	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range status.Watchers {
+		if fmt.Sprintf("client%d", w.ClientID) == clientID {
+			addr, err := harness.EntityAddressHost(w.Address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return addr
+		}
+	}
+	t.Fatalf("no watcher of %s has the kernel client ID %s: %+v", image, clientID, status.Watchers)
+	return netip.Addr{}
+}
+
+// testKRBDHelperNetwork maps the subject from its helper's network
+// namespace and a bystander from the engine daemon's, interrupts the subject
+// helper's endpoint through a call whose handle it then drops, and waits
+// until the kernel log shows MON reconnect attempts failing without a
+// route while the subject's own MON connection in that namespace leaves the
+// established state. It checks that only the subject's fresh write and
+// direct read stall while the bystander's I/O completes, restores the
+// endpoint through the handle that the cluster retained, and checks that the
+// stalled write completes and is read through librbd, and that the subject
+// reconnects through a new MON connection in that namespace, from the
+// helper's address with its global ID and watcher.
+func testKRBDHelperNetwork(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
+	defer cancel()
+	cluster, admin, identity := krbdCluster(t, ctx, []string{"subject", "bystander"})
+	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "bystander", Timeout: 3 * time.Minute}
+	bystander := startKRBD(t, ctx, cluster, config)
+	config.Image, config.HelperNetwork = "subject", true
+	subject := startKRBD(t, ctx, cluster, config)
+
+	helperAddr := harness.PublicEndpoint(t, ctx, cluster, subject.Container)
+	if got := krbdWatcherHost(t, ctx, cluster, "subject", subject.Device.ClientID); got != helperAddr {
+		t.Fatalf("the subject's watcher reports address %s, want its helper's endpoint %s", got, helperAddr)
+	}
+	bystanderAddr := krbdWatcherHost(t, ctx, cluster, "bystander", bystander.Device.ClientID)
+	if bystanderAddr == helperAddr {
+		t.Fatalf("the bystander's watcher reports the subject helper's address %s", helperAddr)
+	}
+	t.Logf("KRBD_NETWORK helper=%s subject=%s bystander=%s", helperAddr, subject.Device.ClientID, bystanderAddr)
+
+	target := startKRBDConsumer(t, ctx, subject)
+	other := startKRBDConsumer(t, ctx, bystander)
+	if code, out := consumerRun(t, ctx, target, krbdPayloadScript("ctg-krbd-baseline")); code != 0 {
+		t.Fatalf("the subject's baseline write exited %d: %s", code, out)
+	}
+	if code, out := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-bystander")); code != 0 {
+		t.Fatalf("the bystander's baseline write exited %d: %s", code, out)
+	}
+	code, expected := consumerRun(t, ctx, target, fmt.Sprintf(`yes ctg-krbd-stalled | head -c %d > /tmp/stalled; sha256sum /tmp/stalled | cut -d' ' -f1`, krbdLengthMiB<<20))
+	if code != 0 {
+		t.Fatalf("prepare the stalled payload: %s", expected)
+	}
+
+	// The caller loses the interruption: its context ends and it drops the
+	// handle. The cluster retains it, and a second call with a fresh context
+	// returns it with its refusal; the restore below goes through that
+	// retained handle.
+	// The subject's MON connection is the one established connection to
+	// port 3300 in its helper's namespace; the bystander's helper namespace
+	// holds none, because the bystander's sockets are in the engine's.
+	monAddr := harness.MonV2Address(t, ctx, cluster)
+	monBefore := harness.EstablishedMonPorts(t, ctx, subject.Container)
+	if len(monBefore) != 1 {
+		t.Fatalf("the subject helper's namespace has established MON connections from ports %v, want one", monBefore)
+	}
+	if ports := harness.EstablishedMonPorts(t, ctx, bystander.Container); len(ports) != 0 {
+		t.Fatalf("the bystander helper's namespace has established MON connections from ports %v, want none", ports)
+	}
+	logMark := harness.KernelLogMark(t, ctx, subject.Container)
+	callCtx, callCancel := context.WithCancel(ctx)
+	lost, err := fault.InterruptNetwork(callCtx, cluster, subject.Container, ceph.PublicNetworkPlane)
+	callCancel()
+	if lost != nil {
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := lost.Restore(cleanup); err != nil {
+				t.Errorf("restore the subject helper's endpoint: %v", err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.StartBackground(t, ctx, target, "write", fmt.Sprintf(`dd if=/tmp/stalled of=/dev/xvdb bs=1048576 seek=%d oflag=direct conv=fsync 2>/dev/null`, krbdOffsetMiB))
+	// Both reads cover the written payload range: with the object-map
+	// feature the kernel client answers a read of an object that does not
+	// exist with zeros and sends no request.
+	harness.StartBackground(t, ctx, target, "read", fmt.Sprintf(`dd if=/dev/xvdb of=/dev/null bs=1048576 skip=%d count=%d iflag=direct 2>/dev/null`, krbdOffsetMiB, krbdLengthMiB))
+	// The kernel client notices the lost MON session after its keepalive
+	// timeout and hunts for a MON. Every reconnect attempt fails with
+	// ENETUNREACH (-101): it is made from the helper's namespace, which has
+	// no route while the endpoint is cut. The subject's own connection in
+	// that namespace leaves the established state with the hunt, and no
+	// connection to the MON is established there during the cut.
+	hunt := harness.WaitKernelLog(t, ctx, subject.Container, logMark, monAddr, 90*time.Second, "session lost, hunting", "error -101")
+	harness.WaitMonPorts(t, ctx, subject.Container, 30*time.Second, "none during the cut", func(ports []uint16) bool { return len(ports) == 0 })
+	t.Logf("KRBD_NETWORK_RECONNECT_UNDER_CUT mon_port_before=%d %q", monBefore[0], hunt)
+	started := time.Now()
+	code, during := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-during")+fmt.Sprintf(` && dd if=/dev/xvdb of=/dev/null bs=1048576 skip=%d count=%d iflag=direct 2>/dev/null`, krbdOffsetMiB, krbdLengthMiB))
+	if code != 0 {
+		t.Fatalf("the bystander's I/O during the interruption exited %d: %s", code, during)
+	}
+	bystanderIO := time.Since(started)
+	for _, job := range []string{"write", "read"} {
+		if rc, done := harness.BackgroundExit(t, ctx, target, job); done {
+			t.Fatalf("the subject's fresh %s ended with %s while its helper's endpoint was interrupted", job, rc)
+		}
+	}
+	t.Logf("KRBD_NETWORK_STALLED bystander_io=%s", bystanderIO)
+
+	retained := harness.RetainedInterruption(t, cluster, subject.Container)
+	restoreCtx, restoreCancel := context.WithTimeout(context.Background(), time.Minute)
+	err = retained.Restore(restoreCtx)
+	restoreCancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := harness.PublicEndpoint(t, ctx, cluster, subject.Container); got != helperAddr {
+		t.Fatalf("the restored endpoint has address %s, want %s", got, helperAddr)
+	}
+	for _, job := range []string{"write", "read"} {
+		if rc := harness.WaitBackground(t, ctx, target, job, config.Timeout); rc != "0" {
+			t.Fatalf("the subject's %s exited %s after the restore", job, rc)
+		}
+	}
+	if read := librbdDigest(t, ctx, admin, krbdPool+"/subject"); read != expected {
+		t.Fatalf("librbd reads %s of the write acknowledged after the restore, want %s", read, expected)
+	}
+	if read := librbdDigest(t, ctx, admin, krbdPool+"/bystander"); read != during {
+		t.Fatalf("librbd reads %s of the bystander's write during the interruption, want %s", read, during)
+	}
+	if code, out := consumerRun(t, ctx, target, krbdPayloadScript("ctg-krbd-after")); code != 0 {
+		t.Fatalf("the subject's write after the restore exited %d: %s", code, out)
+	}
+	observed, err := subject.Observe(ctx)
+	if err != nil || *observed != subject.Device {
+		t.Fatalf("the subject's mapping changed: %+v, %v", observed, err)
+	}
+	if got := krbdWatcherHost(t, ctx, cluster, "subject", subject.Device.ClientID); got != helperAddr {
+		t.Fatalf("after the reconnect the subject's watcher reports %s, want its helper's endpoint %s", got, helperAddr)
+	}
+	if got := krbdWatcherHost(t, ctx, cluster, "bystander", bystander.Device.ClientID); got != bystanderAddr {
+		t.Fatalf("the bystander's watcher moved from %s to %s", bystanderAddr, got)
+	}
+	// The reconnect that succeeded after the restore came from the same
+	// namespace and reclaimed the client's global ID.
+	globalID, err := strconv.ParseUint(strings.TrimPrefix(subject.Device.ClientID, "client"), 10, 64)
+	if err != nil {
+		t.Fatalf("kernel client ID %q: %v", subject.Device.ClientID, err)
+	}
+	resumed := harness.WaitKernelLog(t, ctx, subject.Container, logMark, monAddr, 2*time.Minute, "session lost, hunting", "session established")
+	monAfter := harness.WaitMonPorts(t, ctx, subject.Container, 30*time.Second, fmt.Sprintf("one new connection, not from port %d", monBefore[0]), func(ports []uint16) bool {
+		return len(ports) == 1 && ports[0] != monBefore[0]
+	})
+	reclaimed := harness.RequireReclaimedSession(t, ctx, cluster, globalID, helperAddr)
+	t.Logf("KRBD_NETWORK_RESUMED mon_port_after=%d %q mon=%+v", monAfter[0], resumed, reclaimed)
+	t.Logf("KRBD_NETWORK_RESULT client=%s payload=%s", subject.Device.ClientID, expected)
+
+	for _, c := range []testcontainers.Container{target, other} {
+		if err := c.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := subject.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for krbdWatched(t, ctx, cluster, "subject", subject.Device.ClientID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the kernel client %s still watches the subject after the unmap", subject.Device.ClientID)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if observed, err := bystander.Observe(ctx); err != nil || *observed != bystander.Device {
+		t.Fatalf("the bystander changed with the subject's removal: %+v, %v", observed, err)
 	}
 }
