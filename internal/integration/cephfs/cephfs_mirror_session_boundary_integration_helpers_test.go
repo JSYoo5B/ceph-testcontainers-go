@@ -251,10 +251,11 @@ func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror 
 		daemon.Container = boundary
 		status, err = mirror.DirectoryStatus(ctx, "/federation")
 		daemon.Container = original
-		if !boundary.fired || !boundary.completed || boundary.failure != nil {
-			t.Fatalf("native session boundary was not completed: fired=%t completed=%t error=%v observation=%v", boundary.fired, boundary.completed, boundary.failure, err)
+		retry, verdict := cephFSBoundaryAttemptVerdict(boundary, status, err)
+		if verdict != nil {
+			t.Fatal(verdict)
 		}
-		if !boundary.budgetSpent {
+		if !retry {
 			break
 		}
 		t.Logf("CEPHFS_SESSION_BOUNDARY_BUDGET_SPENT attempt=%d old_session=%s new_session=%s observation_error=%v", attempt, boundary.oldAddress, boundary.newAddress, err)
@@ -282,12 +283,24 @@ func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror 
 	if !cephFSMixedReplayRejected(err) {
 		t.Fatalf("the observation did not reject replay across sessions in its confirmation: %v", err)
 	}
-	if status.Ready || status.LastSyncedSnapshot != nil || status.CurrentSnapshot != nil || status.SnapshotsSynced != 0 {
-		t.Fatalf("native mid-read restart published mixed replay evidence: %+v error=%v", status, err)
-	}
 	if _, err := mirror.WaitDirectoryReady(ctx, "/federation"); err != nil {
 		t.Fatalf("normal observation did not recover after native read-boundary restart: %v", err)
 	}
+}
+
+// cephFSBoundaryAttemptVerdict judges one observation that fired the
+// boundary: an error when the boundary did not complete or the observation
+// published readiness or replay across the restart, which must fail whether
+// or not the attempt spent its bound; otherwise whether to repeat it because
+// its restart spent the fixture call's bound.
+func cephFSBoundaryAttemptVerdict(boundary *cephFSMirrorSessionBoundary, status cephfsmirror.DirectoryStatus, observation error) (retry bool, err error) {
+	if !boundary.fired || !boundary.completed || boundary.failure != nil {
+		return false, fmt.Errorf("native session boundary was not completed: fired=%t completed=%t error=%v observation=%v", boundary.fired, boundary.completed, boundary.failure, observation)
+	}
+	if status.Ready || status.LastSyncedSnapshot != nil || status.CurrentSnapshot != nil || status.SnapshotsSynced != 0 {
+		return false, fmt.Errorf("native mid-read restart published mixed replay evidence (budget spent: %t): %+v error=%v", boundary.budgetSpent, status, observation)
+	}
+	return boundary.budgetSpent, nil
 }
 
 // cephFSMixedReplayRejected reports whether err is a confirmation guard that

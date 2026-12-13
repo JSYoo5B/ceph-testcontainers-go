@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
@@ -182,6 +183,32 @@ func TestCephFSMixedReplayRejected(t *testing.T) {
 	} {
 		if cephFSMixedReplayRejected(err) {
 			t.Errorf("accepted as a mixed replay rejection: %v", err)
+		}
+	}
+}
+
+// Readiness or replay published across the restart fails the attempt, also
+// when its restart spent the fixture call's bound; only a clean spent attempt
+// is repeated.
+func TestCephFSBoundaryAttemptVerdict(t *testing.T) {
+	synced := cephfsmirror.Snapshot{ID: 2, Name: "backup-1"}
+	for name, c := range map[string]struct {
+		boundary cephFSMirrorSessionBoundary
+		status   cephfsmirror.DirectoryStatus
+		retry    bool
+		fail     bool
+	}{
+		"counted":                {boundary: cephFSMirrorSessionBoundary{fired: true, completed: true}},
+		"spent, clean":           {boundary: cephFSMirrorSessionBoundary{fired: true, completed: true, budgetSpent: true}, retry: true},
+		"spent, ready":           {boundary: cephFSMirrorSessionBoundary{fired: true, completed: true, budgetSpent: true}, status: cephfsmirror.DirectoryStatus{Ready: true}, fail: true},
+		"spent, replay":          {boundary: cephFSMirrorSessionBoundary{fired: true, completed: true, budgetSpent: true}, status: cephfsmirror.DirectoryStatus{SnapshotsSynced: 1}, fail: true},
+		"spent, synced snapshot": {boundary: cephFSMirrorSessionBoundary{fired: true, completed: true, budgetSpent: true}, status: cephfsmirror.DirectoryStatus{LastSyncedSnapshot: &synced}, fail: true},
+		"counted, ready":         {boundary: cephFSMirrorSessionBoundary{fired: true, completed: true}, status: cephfsmirror.DirectoryStatus{Ready: true}, fail: true},
+		"not completed":          {boundary: cephFSMirrorSessionBoundary{fired: true}, fail: true},
+	} {
+		retry, err := cephFSBoundaryAttemptVerdict(&c.boundary, c.status, nil)
+		if (err != nil) != c.fail || (err == nil && retry != c.retry) {
+			t.Errorf("%s: retry=%t err=%v", name, retry, err)
 		}
 	}
 }
