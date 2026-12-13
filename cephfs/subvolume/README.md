@@ -93,6 +93,10 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   or application synchronisation. Quota enforcement and usage accounting are
   native and can lag writes; removal moves data to Ceph's trash and purges
   asynchronously.
+- A snapshot's identity includes its frozen data path, which only the MGR
+  command `fs subvolume snapshot getpath` reports. Squid 19.2.0 to 19.2.3
+  lack it, so on an active MGR that does not list it `CreateSnapshot` and
+  `SnapshotInfo` return `ceph.ErrUnsupported` before any change.
 - Restore every pin override on a subvolume or group before removing it.
   A live override blocks removal with `ceph.ErrInvalidRequest`. If Restore
   finds an outside value on the same directory and inode, it preserves that

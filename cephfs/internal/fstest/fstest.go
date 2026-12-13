@@ -39,8 +39,16 @@ func Output() map[string]string {
 		"fs subvolumegroup info fixture group --format json":                `{"bytes_quota":65536,"bytes_used":0,"data_pool":"additional","created_at":"2026-10-03 00:00:00.123456"}`,
 		"fs subvolumegroup getpath fixture group":                           "/volumes/group\n",
 		"fs subvolume info fixture volume --group_name group --format json": `{"path":"/volumes/group/volume/unique-id","bytes_quota":32768,"bytes_used":8192,"data_pool":"additional","pool_namespace":"fsvolumens_group_volume","created_at":"2026-10-03 00:00:01.123456","state":"complete","type":"subvolume"}`,
+		"tell mgr get_command_descriptions":                                 ManagerCommands,
 	}
 }
+
+// ManagerCommands is the get_command_descriptions reply of an active MGR
+// whose volumes module reads snapshot paths (Squid 19.2.4 and later).
+//
+//testdouble:shared-double
+const ManagerCommands = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""},` +
+	`"cmd001":{"sig":["fs","subvolume","snapshot","getpath",{"name":"vol_name","type":"CephString"}],"help":""}}`
 
 // Cluster returns a synthetic cluster with two owned OSDs whose control
 // container is ctr and whose startup timeout is one second.
