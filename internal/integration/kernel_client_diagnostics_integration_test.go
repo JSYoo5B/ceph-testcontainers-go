@@ -268,8 +268,17 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 		t.Fatal(err)
 	}
 	t.Logf("KERNEL_CLIENT_ARCHIVE %s", data)
+	// A host process without a container may also hold the mount; the
+	// consumers are compared by container ID (harness.ContainerHolders).
+	var held []string
+	for _, h := range report.Targets[1].Holders {
+		if h.ContainerID != "" {
+			held = append(held, h.ContainerID)
+		}
+	}
+	slices.Sort(held)
 	if report.Targets[0].State != diagnostics.KernelClientPresent || len(report.Targets[0].Watchers) != 1 ||
-		report.Targets[1].State != diagnostics.KernelClientPresent || len(report.Targets[1].Holders) != len(consumers) || len(report.Targets[1].Sessions) == 0 ||
+		report.Targets[1].State != diagnostics.KernelClientPresent || !slices.Equal(held, harness.ContainerIDs(consumers...)) || len(report.Targets[1].Sessions) == 0 ||
 		report.Targets[2].State != diagnostics.KernelClientUnknown || report.Complete {
 		t.Fatalf("archived kernel clients = %s", data)
 	}
@@ -399,8 +408,9 @@ func kernelDiagPrivacy(t *testing.T, report *diagnostics.KernelClientReport, err
 }
 
 // kernelDiagObservations reads the selected resources and an unselected one
-// through their fixtures, and the image clients, independently of the
-// collection.
+// through their fixtures, the mount's container holders and the image
+// clients, independently of the collection. A host process that copies the
+// mount meanwhile is no change the collection made.
 func kernelDiagObservations(t *testing.T, ctx context.Context, cluster *ceph.Container, volume, bystander *krbd.Container, mounted *kernelmount.Container) []any {
 	t.Helper()
 	v, err := volume.Observe(ctx)
@@ -419,7 +429,7 @@ func kernelDiagObservations(t *testing.T, ctx context.Context, cluster *ceph.Con
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []any{*v, *b, *m, holders, clients.Watchers, clients.Locks}
+	return []any{*v, *b, *m, harness.ContainerHolders(holders), clients.Watchers, clients.Locks}
 }
 
 func kernelDiagStatus(t *testing.T, e diagnostics.KernelClientEvidence, source string) diagnostics.KernelObservationStatus {
