@@ -546,6 +546,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertEqual(scalar(steps(sample_plan)[-1], "retention-days"), "30")
             self.assertIn("name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}\n", sample)
             self.assertIn("name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}\n", sample)
+            # History reads the sample receipt, so a re-run of a failed
+            # History needs it for the same window.
+            self.assertEqual(scalar(steps(sample)[-1], "retention-days"), "30")
             self.assertEqual(sample.count("${{ github.run_attempt }}"), 1)
             gate = jobs.pop("gate")
             self.assertIn("python3 .github/scripts/periodic_gate.py --workflow " + self.PERIODIC

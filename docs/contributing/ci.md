@@ -1101,7 +1101,9 @@ keeps a successful `Sample plan` job of an earlier attempt with its outputs
 and its plan, so `Sequential sample` downloads the plan of the attempt that
 `Sample plan` names and runs the same frozen plan again; its receipts and its
 `periodic-sample-<run>-<attempt>` artifact carry the attempt that executes
-it. Every native case consumes that plan and the compiled binary's
+it. That artifact is kept for 30 days too: `History` reads it, and a re-run
+of a failed `History` keeps a successful `Sequential sample` of an earlier
+attempt. Every native case consumes that plan and the compiled binary's
 existing source/inventory receipt; an unknown test, expanded timeout or
 changed source, image source or reference is refused. The worker records the
 actual native build string and local image/platform IDs before tests.

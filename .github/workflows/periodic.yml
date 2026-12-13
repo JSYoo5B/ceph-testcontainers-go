@@ -199,6 +199,9 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: python3 .github/scripts/periodic_execute.py execute --plan artifacts/plan/periodic-plan.json --directory artifacts/periodic
+      # History reads this receipt, and a re-run of a failed History keeps
+      # this job from an earlier attempt, so the receipt is kept as long as
+      # the plan.
       - name: Save per-case evidence and selection outcome
         if: always()
         uses: actions/upload-artifact@v7
@@ -207,7 +210,7 @@ jobs:
           path: |
             artifacts/periodic/
             !artifacts/periodic/**/compile/*.test
-          retention-days: 14
+          retention-days: 30
           if-no-files-found: warn
   gate:
     needs: yield
