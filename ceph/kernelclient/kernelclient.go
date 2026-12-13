@@ -286,18 +286,20 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 }
 
 // Recover releases the resources of owners that are gone: it unmounts each
-// orphaned CephFS mount, then unmounts the filesystem of each orphaned kernel
-// RBD mapping that has one and unmaps the mapping, after
-// checking that its native identity is still the recorded one, and confirms
-// its absence. Each release runs under a deadline of six times the Timeout
-// of the fixture that made the resource (in whole seconds) plus 30 seconds:
+// orphaned CephFS mount, then unmounts the filesystem of each orphaned
+// kernel RBD mapping that has one and unmaps the mapping, after checking
+// that its native identity is still the recorded one, and confirms its
+// absence. Each release runs under a deadline of six times the Timeout of
+// the fixture that made the resource (in whole seconds) plus 30 seconds:
 // with the cluster gone the kernel client's requests fail after that
-// Timeout, but a kernel RBD unmap that waits for the image's watch can
-// outlast the deadline. Bound the whole call with ctx. It retires the records of released and stale resources. It
-// leaves owned, ambiguous, pending and inaccessible records and every
-// resource without a record alone, never lazily detaches a mount, never
-// forces an unmap and never kills a consumer: a mount that a consumer still
-// holds and a device that is open stay retained. At the deadline the
+// Timeout, but a kernel RBD unmap that waits for a watch registration whose
+// request was cancelled by an OSD map that left the image's header without
+// an up OSD, with no later map that places it again, never ends. Bound the
+// whole call with ctx. It retires the records of released and stale
+// resources. It leaves owned, ambiguous, pending and inaccessible records
+// and every resource without a record alone, never lazily detaches a mount,
+// never forces an unmap and never kills a consumer: a mount that a consumer
+// still holds and a device that is open stay retained. At the deadline the
 // release command is killed and given 10 more seconds to exit; if it exits,
 // the resource is read again and is released when it is gone and retained
 // when it is present. One that has not exited is pending and keeps the

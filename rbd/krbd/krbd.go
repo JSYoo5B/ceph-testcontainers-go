@@ -62,14 +62,18 @@ type Config struct {
 	// writable mapping of an image with the exclusive-lock feature.
 	Exclusive bool
 	// Timeout bounds the map, and is the kernel client's mount_timeout and
-	// osd_request_timeout: an OSD request that has not completed after
-	// Timeout fails, which the consumer sees as an I/O error, so that an
-	// unmap after the cluster is gone can end. Keep it longer than any fault
-	// the test injects into the OSDs. A wait for the image's watch to be
-	// registered again or removed is not bounded by osd_request_timeout. The
-	// unmap runs under a deadline of six times Timeout (in whole seconds)
-	// plus 30 seconds; at the deadline it is killed and given 10 more seconds
-	// to exit, and it is pending, keeping the engine lock, only if it has not
+	// osd_request_timeout: an OSD request that has not completed after Timeout
+	// fails, which the consumer sees as an I/O error, and after the cluster is
+	// gone the requests of an unmap fail. Keep it longer than any fault the
+	// test injects into the OSDs. It bounds requests, not the unmap as a whole:
+	// an unmap that waits for the image's watch to be registered again after a
+	// watch error never ends when an OSD map that leaves the image's header
+	// without an up OSD cancels the registration request in flight and no
+	// later map places it again, as after the cluster is removed while that
+	// registration is pending; release the mapping while the cluster serves it.
+	// The unmap runs under a deadline of six times Timeout (in whole seconds)
+	// plus 30 seconds; at the deadline it is killed and given 10 more seconds to
+	// exit, and it is pending, keeping the engine lock, only if it has not
 	// exited then. Zero is two minutes.
 	Timeout time.Duration
 	// HelperNetwork maps from the network namespace of the fixture's helper,
@@ -86,11 +90,9 @@ type Config struct {
 	// before Terminate, which unmaps before it removes the helper. A mapping
 	// whose helper is gone, such as after the loss of the fixture's process,
 	// reaches no cluster: its unmap by kernelclient.Recover waits for its
-	// requests to time out, as after the loss of the cluster. Timeout does not
-	// bound a wait for the image's watch to be registered again or removed, so
-	// such an unmap can also end pending and keep the engine lock until the
-	// engine kernel restarts, whether or not its device is still on the RBD bus.
-	// A host-network cluster is refused with ceph.ErrInvalidRequest: there the
+	// requests to time out, as after the loss of the cluster. The unbounded
+	// watch registration described at Timeout applies to it as well. A
+	// host-network cluster is refused with ceph.ErrInvalidRequest: there the
 	// helper has no endpoint of its own.
 	HelperNetwork bool
 	// Filesystem selects the filesystem mode: Run creates Image itself,

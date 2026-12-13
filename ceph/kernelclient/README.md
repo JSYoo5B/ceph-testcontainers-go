@@ -95,9 +95,11 @@ cluster gone the kernel client's requests to it fail after that long, and
 most releases then end before their deadline. A client made with
 `HelperNetwork` whose helper is gone reaches no cluster either and takes the
 same path; a CephFS mount's MDS session then stays open until the MDS times
-it out. Those options do not bound every wait of a kernel RBD unmap: one
-that waits for the image's watch to be registered again or removed can
-outlast its deadline.
+it out. Those options bound the kernel client's requests, not every wait of
+a kernel RBD unmap: one that waits for a watch registration whose request
+was cancelled by an OSD map that left the image's header without an up OSD,
+with no later map that places it again, never ends (see the
+[kernel RBD mapping's `Terminate`](../../rbd/krbd/README.md#terminate)).
 
 At the deadline the release command is killed with `SIGKILL` and given 10
 more seconds to exit. If it exits, the resource is read again: a mapping or
