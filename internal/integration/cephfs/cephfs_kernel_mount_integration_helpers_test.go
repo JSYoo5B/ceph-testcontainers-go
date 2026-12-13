@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
 	cephfssession "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -166,6 +168,14 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 	defer cancel()
 	cluster, admin, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES}, opts...)
 	config := kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}
+	if harness.StaticFacts(cluster).UsesHostNetwork {
+		helperNetwork := config
+		helperNetwork.HelperNetwork = true
+		m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(helperNetwork))
+		if m != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("HelperNetwork on a host-network cluster returned %v, %v; want ceph.ErrInvalidRequest and no fixture", m, err)
+		}
+	}
 	bystander := startKernelMount(t, ctx, cluster, config)
 	subject := startKernelMount(t, ctx, cluster, config)
 	subjectSession := checkKernelMountIdentity(t, ctx, admin, fs, subject, volume.Path, grant.AuthID)
@@ -598,4 +608,151 @@ func kernelMountResource(inventory *kernelclient.Inventory, id string) *kernelcl
 		}
 	}
 	return nil
+}
+
+// sessionOfHost returns the one MDS session that reports host name.
+func sessionOfHost(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, host string) cephfssession.Session {
+	t.Helper()
+	sessions, err := cephfssession.List(ctx, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []cephfssession.Session
+	for _, s := range sessions {
+		if s.Hostname == host {
+			found = append(found, s)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("sessions of host name %s: %+v, want one", host, found)
+	}
+	return found[0]
+}
+
+func sessionHost(t *testing.T, s cephfssession.Session) netip.Addr {
+	t.Helper()
+	addr, err := harness.EntityAddressHost(s.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+// testCephFSKernelMountHelperNetwork mounts the subject from its helper's
+// network namespace and a bystander from the engine daemon's, interrupts the
+// subject helper's endpoint and checks that only the subject's fresh write
+// and direct read stall while the bystander's I/O completes, that the
+// subject's MDS session keeps the helper's address across the reconnect, and
+// that the stalled write completes and is read independently after the
+// restore.
+func testCephFSKernelMountHelperNetwork(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
+	defer cancel()
+	cluster, _, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES})
+	config := kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path, Timeout: 3 * time.Minute}
+	bystander := startKernelMount(t, ctx, cluster, config)
+	config.HelperNetwork = true
+	subject := startKernelMount(t, ctx, cluster, config)
+
+	helperAddr := harness.PublicEndpoint(t, ctx, cluster, subject.Container)
+	subjectSession := sessionOfHost(t, ctx, fs, subject.Mount.Hostname)
+	bystanderSession := sessionOfHost(t, ctx, fs, bystander.Mount.Hostname)
+	if got := sessionHost(t, subjectSession); got != helperAddr {
+		t.Fatalf("the subject's MDS session reports address %s, want its helper's endpoint %s", subjectSession.Address, helperAddr)
+	}
+	if got := sessionHost(t, bystanderSession); got == helperAddr {
+		t.Fatalf("the bystander's MDS session reports the subject helper's address %s", subjectSession.Address)
+	}
+	t.Logf("CEPHFS_KERNEL_NETWORK helper=%s subject=%s bystander=%s", helperAddr, subjectSession.Address, bystanderSession.Address)
+
+	target := startMountConsumer(t, ctx, subject)
+	other := startMountConsumer(t, ctx, bystander)
+	if code, out := mountConsumerRun(t, ctx, target, mountPayloadScript("baseline", "ctg-kmount-baseline")); code != 0 {
+		t.Fatalf("the subject's baseline write exited %d: %s", code, out)
+	}
+	// The bystander works in its own directory: a file or directory whose
+	// caps the subject holds would make the bystander wait for the MDS to
+	// revoke them from the unreachable subject, which couples the two
+	// through the MDS, not through the network.
+	if code, out := mountConsumerRun(t, ctx, other, "mkdir /data/bystander && "+mountPayloadScript("bystander/baseline", "ctg-kmount-bystander")); code != 0 {
+		t.Fatalf("the bystander's baseline write exited %d: %s", code, out)
+	}
+	code, expected := mountConsumerRun(t, ctx, target, `yes ctg-kmount-stalled | head -c 1048576 > /tmp/stalled; sha256sum /tmp/stalled | cut -d' ' -f1`)
+	if code != 0 {
+		t.Fatalf("prepare the stalled payload: %s", expected)
+	}
+
+	link, err := fault.InterruptNetwork(ctx, cluster, subject.Container, ceph.PublicNetworkPlane)
+	if link != nil {
+		t.Cleanup(func() {
+			if err := link.Restore(context.Background()); err != nil {
+				t.Errorf("restore the subject helper's endpoint: %v", err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.StartBackground(t, ctx, target, "write", `dd if=/tmp/stalled of=/data/stalled bs=1048576 conv=fsync 2>/dev/null`)
+	harness.StartBackground(t, ctx, target, "read", `dd if=/data/baseline of=/dev/null bs=1048576 iflag=direct 2>/dev/null`)
+	// The kernel client's requests wait for the cluster up to Timeout; ten
+	// seconds of an interrupted endpoint are far inside it.
+	select {
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case <-time.After(10 * time.Second):
+	}
+	started := time.Now()
+	if code, out := mountConsumerRun(t, ctx, other, mountPayloadScript("bystander/during", "ctg-kmount-during")+` && dd if=/data/bystander/baseline of=/dev/null bs=1048576 iflag=direct 2>/dev/null`); code != 0 {
+		t.Fatalf("the bystander's I/O during the interruption exited %d: %s", code, out)
+	}
+	bystanderIO := time.Since(started)
+	for _, job := range []string{"write", "read"} {
+		if rc, done := harness.BackgroundExit(t, ctx, target, job); done {
+			t.Fatalf("the subject's fresh %s ended with %s while its helper's endpoint was interrupted", job, rc)
+		}
+	}
+	t.Logf("CEPHFS_KERNEL_NETWORK_STALLED bystander_io=%s", bystanderIO)
+
+	if err := link.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []string{"write", "read"} {
+		if rc := harness.WaitBackground(t, ctx, target, job, config.Timeout); rc != "0" {
+			t.Fatalf("the subject's %s exited %s after the restore", job, rc)
+		}
+	}
+	if code, read := mountConsumerRun(t, ctx, other, `sha256sum /data/stalled | cut -d' ' -f1`); code != 0 || read != expected {
+		t.Fatalf("the bystander reads %s (exit %d) of the write acknowledged after the restore, want %s", read, code, expected)
+	}
+	if code, out := mountConsumerRun(t, ctx, target, mountPayloadScript("after", "ctg-kmount-after")); code != 0 {
+		t.Fatalf("the subject's write after the restore exited %d: %s", code, out)
+	}
+	after := sessionOfHost(t, ctx, fs, subject.Mount.Hostname)
+	if got := sessionHost(t, after); got != helperAddr {
+		t.Fatalf("after the reconnect the subject's MDS session reports %s, want its helper's endpoint %s", after.Address, helperAddr)
+	}
+	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
+		t.Fatalf("the bystander's session %d closed", bystanderSession.ID)
+	}
+	t.Logf("CEPHFS_KERNEL_NETWORK_RESULT session_before=%d session_after=%d address_after=%s", subjectSession.ID, after.ID, after.Address)
+
+	for _, c := range []testcontainers.Container{target, other} {
+		if err := c.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := subject.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for sessionOpen(t, ctx, fs, after.ID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("MDS session %d of the unmounted subject is still listed", after.ID)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if _, _, err := bystander.Observe(ctx); err != nil {
+		t.Fatalf("the bystander's mount after the subject's removal: %v", err)
+	}
 }
