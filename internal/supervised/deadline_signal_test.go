@@ -30,13 +30,23 @@ signal.signal(signal.SIGABRT, signal.SIG_IGN if sys.argv[1]=="ignore" else repor
 sys.stdout.write("before the wait\n"); sys.stdout.flush()
 time.sleep(30)`
 
+// startLimit is the supervisor limit of these tests. The child must have
+// started Python and installed its handlers (or started its descendant)
+// before it, or the deadline signal finds the default action in place and
+// the test measures how fast the runner started Python instead of what the
+// supervisor did. It is several times the start-up of a loaded runner.
+const startLimit = 3 * time.Second
+
+// startLimitArg is startLimit as the supervisor's limit argument.
+var startLimitArg = strconv.FormatFloat(startLimit.Seconds(), 'f', -1, 64)
+
 func runAtDeadline(t *testing.T, mode string, env ...string) (stdout, stderr string, exit int, elapsed time.Duration) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("signaling the group of an exited, unreaped child is refused outside Linux")
 	}
 	python := installedPython(t)
-	cmd := exec.Command(python, "-c", Script, "4096", "4096", "0.5", python, "-c", reportingChild, mode)
+	cmd := exec.Command(python, "-c", Script, "4096", "4096", startLimitArg, python, "-c", reportingChild, mode)
 	cmd.Env = append(append(os.Environ(), MarkerVariable+"="+filepath.Join(t.TempDir(), "markers", "deadline")), env...)
 	started := time.Now()
 	output, err := cmd.Output()
@@ -63,7 +73,7 @@ func runAtDeadline(t *testing.T, mode string, env ...string) (stdout, stderr str
 // the same command before it reports anything.
 func TestSupervisorDeadlineSignalKeepsTheHandlersReport(t *testing.T) {
 	stdout, stderr, exit, elapsed := runAtDeadline(t, "report", roleTermGrace+"=2", deadlineSignalVariable+"=6")
-	if stdout != "before the wait\n" || stderr != "stopped in wait\n" || exit != 3 || elapsed > 2*time.Second {
+	if stdout != "before the wait\n" || stderr != "stopped in wait\n" || exit != 3 || elapsed < startLimit || elapsed > startLimit+1500*time.Millisecond {
 		t.Fatalf("with the deadline signal: stdout=%q stderr=%q exit=%d after %s", stdout, stderr, exit, elapsed)
 	}
 	stdout, stderr, exit, _ = runAtDeadline(t, "report", roleTermGrace+"=2")
@@ -79,7 +89,7 @@ func TestSupervisorDeadlineSignalKeepsTheHandlersReport(t *testing.T) {
 // A command that does not end on the deadline signal is killed after the grace.
 func TestSupervisorKillsACommandThatIgnoresTheDeadlineSignal(t *testing.T) {
 	stdout, stderr, exit, elapsed := runAtDeadline(t, "ignore", roleTermGrace+"=0.3", deadlineSignalVariable+"=6")
-	if stdout != "before the wait\n" || stderr != "" || exit != -9 || elapsed < 800*time.Millisecond || elapsed > 5*time.Second {
+	if stdout != "before the wait\n" || stderr != "" || exit != -9 || elapsed < startLimit+300*time.Millisecond || elapsed > startLimit+5*time.Second {
 		t.Fatalf("stdout=%q stderr=%q exit=%d after %s", stdout, stderr, exit, elapsed)
 	}
 }
@@ -151,15 +161,15 @@ func TestSupervisorDeadlineStopIsBoundedUnderAnEscapedWriter(t *testing.T) {
 					}
 				}
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), startLimit+10*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, python, "-c", Script, "4096", "4096", "0.5", python, "-c", escapedWriter, pidPath)
+			cmd := exec.CommandContext(ctx, python, "-c", Script, "4096", "4096", startLimitArg, python, "-c", escapedWriter, pidPath)
 			cmd.Env = append(append(os.Environ(), MarkerVariable+"="+marker), env...)
 			started := time.Now()
 			output, err := cmd.Output()
 			took := time.Since(started)
-			// Deadline 0.5 s, grace 0.3 s, drain and reaping 0.2 s each.
-			if err != nil || took > 3*time.Second {
+			// The limit, grace 0.3 s, drain and reaping 0.2 s each.
+			if err != nil || took > startLimit+2500*time.Millisecond {
 				t.Fatalf("supervisor returned after %s: %v; %.200q", took, err, output)
 			}
 			var envelope struct {
