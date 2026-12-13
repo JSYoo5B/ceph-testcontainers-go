@@ -33,7 +33,8 @@ EVIDENCE_MARKER = "original process evidence="
 # A directory receipt needs the MGR command that lists the directory policy;
 # where the active MGR lacks it (Squid before 19.2.4) the fixture refuses the
 # receipt before any change; the initial byte proofs and that refusal are then
-# the whole leaf.
+# the whole leaf. Only those releases may shorten the history: on any other
+# release the full history is required.
 REFUSAL_MARKER = "CEPHFS_ORIGINAL_PROCESS_REFUSED "
 REFUSAL_CAPABILITY = "fs snapshot mirror ls"
 EVIDENCE = re.compile(
@@ -86,7 +87,7 @@ def refusal_proof(proof, leaf, kind):
         raise ValueError("release refusal shape differs")
     if (proof["case"] != leaf or kind != "directory" or proof["kind"] != kind
             or proof["capability"] != REFUSAL_CAPABILITY or not isinstance(proof["version"], str)
-            or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", proof["version"]) is None):
+            or re.fullmatch(r"19\.2\.[0-3]", proof["version"]) is None):
         raise ValueError("release refusal identity differs")
     return proof
 

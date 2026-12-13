@@ -52,7 +52,7 @@ def mutate_proof(log, marker, change, occurrence=0):
     return "\n".join(lines) + "\n"
 
 
-def refused_leaf_log(log, case, marker, kind_markers):
+def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
     """Cut an actual leaf log after its two initial byte proofs and add the
     release refusal the fixture records where the MGR lacks the directory
     list command. Only the history is rewritten; the test lifecycle lines
@@ -68,7 +68,7 @@ def refused_leaf_log(log, case, marker, kind_markers):
             initial += 1
             if initial == 2:
                 kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
-                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": "19.2.3"}))
+                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
     return "\n".join(kept) + "\n"
 
 
@@ -227,6 +227,15 @@ class RecoveryCoverageTests(unittest.TestCase):
                     refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
                     refused.replace('"kind": "directory"', '"kind": "peer"')):
             self.assertFalse(checker.validate(log, case)["passed"])
+
+    def test_a_release_with_the_directory_list_cannot_shorten_the_history(self):
+        case = "process-recovery-bridge-directory"
+        for version in ("19.2.0", "19.2.1", "19.2.2"):
+            log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
+            self.assertTrue(checker.validate(log, case)["passed"])
+        for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
+            log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
+            self.assertFalse(checker.validate(log, case)["passed"], version)
 
     def test_unknown_case_and_cli_false_green_or_missing_log_fail(self):
         for case in ("all", "process-recovery", "process-recovery-bridge", "", "process-recovery-host-peer/phase"):

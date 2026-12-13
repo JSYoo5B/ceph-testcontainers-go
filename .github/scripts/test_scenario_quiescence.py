@@ -59,7 +59,7 @@ def mutate_proof(log, marker, change):
     return "\n".join(lines) + "\n"
 
 
-def refused_leaf_log(log, case, marker, kind_markers):
+def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
     """Cut an actual leaf log after its two initial byte proofs and add the
     release refusal the fixture records where the MGR lacks the directory
     list command. Only the history is rewritten; the test lifecycle lines
@@ -75,7 +75,7 @@ def refused_leaf_log(log, case, marker, kind_markers):
             initial += 1
             if initial == 2:
                 kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
-                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": "19.2.3"}))
+                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
     return "\n".join(kept) + "\n"
 
 
@@ -255,6 +255,14 @@ class QuiescenceCoverageTests(unittest.TestCase):
                     refused.replace('"19.2.3"', '"squid"'),
                     refused.replace('"kind": "directory"', '"kind": "peer"')):
             self.assertFalse(checker.validate(log, case)["passed"])
+
+    def test_a_release_with_the_directory_list_cannot_shorten_the_history(self):
+        markers = (checker.BYTES_MARKER, checker.ABSENCE_MARKER, checker.EVIDENCE_MARKER)
+        case = "process-quiescence-bridge-directory"
+        for version in ("19.2.0", "19.2.1", "19.2.2"):
+            self.assertTrue(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"])
+        for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
+            self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"], version)
 
     def test_unknown_case_is_not_an_aggregate_or_a_partial_filter(self):
         for case in ("all", "process-quiescence", "", "process-quiescence-bridge", "process-quiescence-host-peer/phase"):
