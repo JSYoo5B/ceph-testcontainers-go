@@ -130,8 +130,8 @@ func checkKernelMountIdentity(t *testing.T, ctx context.Context, admin testconta
 	if err != nil || observed.MountID != mount.MountID || observed.SuperblockDevice != mount.SuperblockDevice {
 		t.Fatalf("observed %+v (%v), Run confirmed %+v", observed, err, mount)
 	}
-	if len(harness.ContainerHolders(holders)) != 0 {
-		t.Fatalf("a fresh mount has container holders: %+v", holders)
+	if len(harness.WithoutInheritedCopies(holders, mount.MountPoint)) != 0 {
+		t.Fatalf("a fresh mount has holders: %+v", holders)
 	}
 	sessions, err := cephfssession.List(ctx, fs)
 	if err != nil {

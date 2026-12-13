@@ -268,8 +268,10 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 		t.Fatal(err)
 	}
 	t.Logf("KERNEL_CLIENT_ARCHIVE %s", data)
-	// A host process without a container may also hold the mount; the
-	// consumers are compared by container ID (harness.ContainerHolders).
+	// A host process that inherited the mount may also hold it. The report
+	// keeps no mount points of a holder to tell it from another mount of
+	// the superblock (harness.WithoutInheritedCopies), so the consumers are
+	// compared by container ID.
 	var held []string
 	for _, h := range report.Targets[1].Holders {
 		if h.ContainerID != "" {
@@ -408,9 +410,9 @@ func kernelDiagPrivacy(t *testing.T, report *diagnostics.KernelClientReport, err
 }
 
 // kernelDiagObservations reads the selected resources and an unselected one
-// through their fixtures, the mount's container holders and the image
-// clients, independently of the collection. A host process that copies the
-// mount meanwhile is no change the collection made.
+// through their fixtures, the mount's holders and the image clients,
+// independently of the collection. A host process that inherits the mount
+// meanwhile is no change the collection made.
 func kernelDiagObservations(t *testing.T, ctx context.Context, cluster *ceph.Container, volume, bystander *krbd.Container, mounted *kernelmount.Container) []any {
 	t.Helper()
 	v, err := volume.Observe(ctx)
@@ -429,7 +431,7 @@ func kernelDiagObservations(t *testing.T, ctx context.Context, cluster *ceph.Con
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []any{*v, *b, *m, harness.ContainerHolders(holders), clients.Watchers, clients.Locks}
+	return []any{*v, *b, *m, harness.WithoutInheritedCopies(holders, mounted.Mount.MountPoint), clients.Watchers, clients.Locks}
 }
 
 func kernelDiagStatus(t *testing.T, e diagnostics.KernelClientEvidence, source string) diagnostics.KernelObservationStatus {

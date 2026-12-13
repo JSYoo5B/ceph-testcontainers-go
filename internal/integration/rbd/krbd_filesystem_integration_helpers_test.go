@@ -515,8 +515,8 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *mounted != fixture.Mount || len(harness.ContainerHolders(holders)) != 0 {
-		t.Fatalf("observed %+v with container holders %+v, Run confirmed %+v", *mounted, holders, fixture.Mount)
+	if *mounted != fixture.Mount || len(harness.WithoutInheritedCopies(holders, fixture.Mount.MountPoint)) != 0 {
+		t.Fatalf("observed %+v with holders %+v, Run confirmed %+v", *mounted, holders, fixture.Mount)
 	}
 	if mounted.Type != "ext4" || mounted.Device != fmt.Sprintf("%d:%d", d.Major, d.Minor) || mounted.Source != d.Path {
 		t.Fatalf("the mount %+v is not ext4 on the mapping %+v", *mounted, d)
@@ -541,8 +541,8 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Fatalf("another user wrote to the root directory: %s", out)
 	}
 	_, holders, err = fixture.ObserveMount(ctx)
-	if err != nil || !slices.Equal(harness.ContainerHolders(holders), harness.ContainerIDs(sut, stranger)) {
-		t.Fatalf("the two consumers %s and %s are not the mount's container holders: %+v, %v", sut.GetContainerID(), stranger.GetContainerID(), holders, err)
+	if err != nil || !slices.Equal(harness.HolderContainers(harness.WithoutInheritedCopies(holders, fixture.Mount.MountPoint)), harness.ContainerIDs(sut, stranger)) {
+		t.Fatalf("the two consumers %s and %s are not the mount's holders: %+v, %v", sut.GetContainerID(), stranger.GetContainerID(), holders, err)
 	}
 	if err := stranger.Terminate(ctx); err != nil {
 		t.Fatal(err)
