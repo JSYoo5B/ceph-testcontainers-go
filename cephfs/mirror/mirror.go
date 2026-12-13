@@ -972,6 +972,10 @@ func (mirror *Container) AddDirectory(ctx context.Context, directory string) err
 // retryable error naming the native state while the policy still tracks the
 // path, even mapped, and succeeds once the path has left it.
 //
+// The native directory policy is read with the MGR command fs snapshot mirror
+// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
+// list it, RemoveDirectory returns ceph.ErrUnsupported before any change.
+//
 //purpose:condition,lifetime
 func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) error {
 	directory, err := normalizeMirrorDirectory(directory)
@@ -1001,6 +1005,9 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 		return err
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
+		return err
+	}
+	if err := mirror.requireDirectoryList(ctx, fmt.Sprintf("remove CephFS mirror directory %q", directory)); err != nil {
 		return err
 	}
 	if mirror.directories.releasePending(directory) {
@@ -1060,6 +1067,10 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // directories meanwhile. Failover from a dead daemon to a survivor works
 // without it.
 //
+// The native directory policy is read with the MGR command fs snapshot mirror
+// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
+// list it, RebalanceDirectories returns ceph.ErrUnsupported before any change.
+//
 //purpose:condition
 func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 	if err := mirror.lock(ctx); err != nil {
@@ -1073,6 +1084,9 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		return errors.New("CephFS mirror is not initialized")
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
+		return err
+	}
+	if err := mirror.requireDirectoryList(ctx, "rebalance CephFS mirror directories"); err != nil {
 		return err
 	}
 	if len(mirror.directories.pendingRelease) != 0 {
@@ -1156,6 +1170,35 @@ func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory s
 		return uncertainRemoval(ctx, mirror, directory)
 	}
 	return mirror.confirmDirectoryFilesystems(ctx)
+}
+
+// directoryListCommand lists the directories of a filesystem's native
+// mirroring policy. The mirroring module has it from Squid 19.2.4; no other
+// command of the module reports the whole policy, including a removed
+// directory that it still tracks until a daemon acknowledges the release.
+var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
+
+// requireDirectoryList refuses operation with ceph.ErrUnsupported, before
+// any change, when the source cluster's active MGR does not list
+// directoryListCommand.
+func (mirror *Container) requireDirectoryList(ctx context.Context, operation string) error {
+	data, err := mirror.pair.source.Ceph(ctx, "tell", "mgr", "get_command_descriptions")
+	if err != nil {
+		return fmt.Errorf("%s: read the source MGR commands: %w", operation, err)
+	}
+	listed, err := clusterutil.CommandListed(data, directoryListCommand...)
+	if err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	if listed {
+		return nil
+	}
+	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "source cluster", Capability: strings.Join(directoryListCommand, " "),
+		Err: errors.New("it reads the native directory policy with the MGR command fs snapshot mirror ls (Squid 19.2.4 and later), which the active MGR does not list")}
+	if facts, err := ceph.FactsOf(mirror.pair.source); err == nil {
+		unsupported.Version = facts.CephVersion
+	}
+	return unsupported
 }
 
 // nativePolicyDirectories lists the directories that the source filesystem's
