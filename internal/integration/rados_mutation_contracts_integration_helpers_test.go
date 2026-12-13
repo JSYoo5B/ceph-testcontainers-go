@@ -16,6 +16,38 @@ type contractObject struct {
 
 func (o contractObject) exists() bool { return o.Exists != nil && *o.Exists }
 
+// radosWriteOpScript defines librados_write and librados_zero, which run a
+// write operation through librados itself on a client connection of their
+// own and return its result: 0 or a negative errno.
+//
+// The probes zero through librados_zero rather than python-rados: its
+// WriteOp.zero(offset, length) passes length and offset to
+// rados_write_op_zero in reverse on Squid 19.2.0 to 19.2.3, so a range whose
+// offset and length differ would be zeroed at the wrong place there.
+const radosWriteOpScript = `import ctypes
+def librados_write(pool,namespace,name,build):
+    lib=ctypes.CDLL('librados.so.2')
+    lib.rados_create_write_op.restype=ctypes.c_void_p
+    cluster=ctypes.c_void_p(); io=ctypes.c_void_p(); op=None
+    assert lib.rados_create2(ctypes.byref(cluster),b'ceph',b'client.admin',ctypes.c_uint64(0))==0
+    try:
+        assert lib.rados_conf_read_file(cluster,b'/etc/ceph/ceph.conf')==0
+        assert lib.rados_connect(cluster)==0
+        assert lib.rados_ioctx_create(cluster,pool.encode(),ctypes.byref(io))==0
+        lib.rados_ioctx_set_namespace(io,namespace.encode())
+        op=ctypes.c_void_p(lib.rados_create_write_op())
+        build(lib,op)
+        return lib.rados_write_op_operate(op,io,name.encode(),None,0)
+    finally:
+        if op is not None:
+            lib.rados_release_write_op(op)
+        if io.value:
+            lib.rados_ioctx_destroy(io)
+        lib.rados_shutdown(cluster)
+def librados_zero(pool,namespace,name,offset,length):
+    return librados_write(pool,namespace,name,lambda lib,op: lib.rados_write_op_zero(op,ctypes.c_uint64(offset),ctypes.c_uint64(length)))
+`
+
 func requireContractAbsence(read map[string]contractObject, name string) error {
 	object, listed := read[name]
 	if !listed || object.Exists == nil {
@@ -36,7 +68,7 @@ func requireContractAbsence(read map[string]contractObject, name string) error {
 //   - late: a truncate, a remove and a guarded compound write whose client
 //     gives up after timeout seconds while the OSD still holds them.
 //   - state: the objects of the late phase.
-const radosMutationContractScript = radosMutationDiagnosticsScript + `import ctypes,json,sys,time,rados
+const radosMutationContractScript = radosMutationDiagnosticsScript + radosWriteOpScript + `import ctypes,json,sys,time,rados
 phase,pool,namespace=sys.argv[1],sys.argv[2],sys.argv[3]
 if phase=='late': diag_start(phase,pool,namespace,sys.argv[6],sys.argv[7])
 def connected(timeout='10',label='client'):
@@ -63,26 +95,10 @@ def view(io,name):
         pass
     return {'exists':True,'size':size,'data':data.hex(),'xattr':xattr,'version':diag_call(io,name,'get_last_version',lambda:io.get_last_version())}
 def cmpxattr(name,value,data):
-    # python-rados has no cmpxattr; call librados directly.
-    lib=ctypes.CDLL('librados.so.2')
-    lib.rados_create_write_op.restype=ctypes.c_void_p
-    cluster=ctypes.c_void_p(); io=ctypes.c_void_p(); op=None
-    assert lib.rados_create2(ctypes.byref(cluster),b'ceph',b'client.admin',ctypes.c_uint64(0))==0
-    try:
-        assert lib.rados_conf_read_file(cluster,b'/etc/ceph/ceph.conf')==0
-        assert lib.rados_connect(cluster)==0
-        assert lib.rados_ioctx_create(cluster,pool.encode(),ctypes.byref(io))==0
-        lib.rados_ioctx_set_namespace(io,namespace.encode())
-        op=ctypes.c_void_p(lib.rados_create_write_op())
-        lib.rados_write_op_cmpxattr(op,b'tc',ctypes.c_uint8(rados.LIBRADOS_CMPXATTR_OP_EQ),value,ctypes.c_size_t(len(value)))
-        lib.rados_write_op_write_full(op,data,ctypes.c_size_t(len(data)))
-        return lib.rados_write_op_operate(op,io,name.encode(),None,0)
-    finally:
-        if op is not None:
-            lib.rados_release_write_op(op)
-        if io.value:
-            lib.rados_ioctx_destroy(io)
-        lib.rados_shutdown(cluster)
+    # python-rados has no cmpxattr.
+    return librados_write(pool,namespace,name,lambda lib,op: (
+        lib.rados_write_op_cmpxattr(op,b'tc',ctypes.c_uint8(rados.LIBRADOS_CMPXATTR_OP_EQ),value,ctypes.c_size_t(len(value))),
+        lib.rados_write_op_write_full(op,data,ctypes.c_size_t(len(data)))))
 clients=[]; ioctxs=[]
 def opened(c):
     i=c.open_ioctx(pool); i.set_namespace(namespace);ioctxs.append(i);diag_opened(c,i);return i
@@ -93,9 +109,7 @@ try:
     if phase=='contracts':
         pattern=bytes(range(256))*32
         a.write_full('zeroed',pattern)
-        with rados.WriteOpCtx() as op:
-            op.zero(1024,2048)
-            a.operate_write_op(op,'zeroed')
+        receipt['zero']=librados_zero(pool,namespace,'zeroed',1024,2048)
         receipt['zeroed']=view(b,'zeroed')
         receipt['zeroed_expected']=(pattern[:1024]+bytes(2048)+pattern[3072:]).hex()
 
