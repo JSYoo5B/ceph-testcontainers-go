@@ -21,9 +21,12 @@ type linkDockerFake struct {
 	inspectIDs, connectTargets       []string
 	endpoint                         *dockernetwork.EndpointSettings
 	inspectErr, connectErr, closeErr error
-	connects, closes                 int
-	applyOnError                     bool
-	missingAfterConnect              bool
+	// disconnect runs inside NetworkDisconnect; nil means no apply test
+	// uses the fake.
+	disconnect                    func(ctx context.Context) error
+	connects, closes, disconnects int
+	applyOnError                  bool
+	missingAfterConnect           bool
 }
 
 func (d *linkDockerFake) ContainerInspect(_ context.Context, id string, _ mobycl.ContainerInspectOptions) (mobycl.ContainerInspectResult, error) {
@@ -38,8 +41,12 @@ func (d *linkDockerFake) ContainerInspect(_ context.Context, id string, _ mobycl
 	return mobycl.ContainerInspectResult{Container: container.InspectResponse{NetworkSettings: &container.NetworkSettings{Networks: networks}}}, nil
 }
 
-func (d *linkDockerFake) NetworkDisconnect(context.Context, string, mobycl.NetworkDisconnectOptions) (mobycl.NetworkDisconnectResult, error) {
-	panic("not used by restoration tests")
+func (d *linkDockerFake) NetworkDisconnect(ctx context.Context, _ string, _ mobycl.NetworkDisconnectOptions) (mobycl.NetworkDisconnectResult, error) {
+	if d.disconnect == nil {
+		panic("not used by restoration tests")
+	}
+	d.disconnects++
+	return mobycl.NetworkDisconnectResult{}, d.disconnect(ctx)
 }
 
 func (d *linkDockerFake) NetworkConnect(_ context.Context, network string, opts mobycl.NetworkConnectOptions) (mobycl.NetworkConnectResult, error) {

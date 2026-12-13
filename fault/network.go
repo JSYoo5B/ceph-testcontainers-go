@@ -119,7 +119,7 @@ func InterruptLink(ctx context.Context, ctr testcontainers.Container, name strin
 		return nil, nshelper.InvalidRequest("network interruption requires a container and a named bridge")
 	}
 	id := ctr.GetContainerID()
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	docker, err := newLinkClient(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +141,16 @@ func InterruptLink(ctx context.Context, ctr testcontainers.Container, name strin
 		return link, fmt.Errorf("disconnect Ceph network endpoint: %w", err)
 	}
 	return link, nil
+}
+
+// newLinkClient opens the Docker client that one endpoint interruption owns
+// until its restoration completes.
+var newLinkClient = func(ctx context.Context) (networkLinkClient, error) {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return docker, nil
 }
 
 func newNetworkInterruption(docker networkLinkClient, id, network string, endpoint *dockernetwork.EndpointSettings) *NetworkInterruption {
