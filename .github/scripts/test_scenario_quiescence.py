@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 import check_scenario_quiescence as checker
+import check_scenario_quiescence as original_checker
 
 
 FIXTURE = Path(__file__).with_name("fixtures") / "cephfs-quiescence-native.log"
@@ -56,6 +57,26 @@ def mutate_proof(log, marker, change):
     change(proof)
     lines[index] = prefix + marker + json.dumps(proof)
     return "\n".join(lines) + "\n"
+
+
+def refused_leaf_log(log, case, marker, kind_markers):
+    """Cut an actual leaf log after its two initial byte proofs and add the
+    release refusal the fixture records where the MGR lacks the directory
+    list command. Only the history is rewritten; the test lifecycle lines
+    stay as recorded."""
+    leaf = original_checker.required_leaf(case) if marker is None else marker(case)
+    kept, initial = [], 0
+    for line in log.splitlines():
+        proof = next((m for m in kind_markers if m in line), None)
+        if proof is None:
+            kept.append(line)
+        elif original_checker.BYTES_MARKER in line and json.loads(line.split(proof, 1)[1])["stage"] == "initial":
+            kept.append(line)
+            initial += 1
+            if initial == 2:
+                kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
+                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": "19.2.3"}))
+    return "\n".join(kept) + "\n"
 
 
 class QuiescenceCoverageTests(unittest.TestCase):
@@ -211,6 +232,29 @@ class QuiescenceCoverageTests(unittest.TestCase):
                 self.assertFalse(checker.validate(log, case)["passed"])
         self.assertTrue(checker.valid_started_at("0001-01-01T00:00:00.000000001Z"))
         self.assertTrue(checker.valid_started_at("2026-10-08T11:41:03.123456789+23:59"))
+
+    def test_a_directory_release_refusal_is_the_whole_leaf_only_after_the_initial_bytes(self):
+        markers = (checker.BYTES_MARKER, checker.ABSENCE_MARKER, checker.EVIDENCE_MARKER)
+        case = "process-quiescence-bridge-directory"
+        refused = refused_leaf_log(native_leaf_log(case), case, None, markers)
+        result = checker.validate(refused, case)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(len(result["release_refusals"]), 1)
+        # A peer receipt is never refused, and the refusal never replaces
+        # proofs once the original history has started or before the bytes.
+        peer = "process-quiescence-bridge-peer"
+        self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(peer), peer, None, markers), peer)["passed"])
+        line = next(row for row in refused.splitlines() if checker.REFUSAL_MARKER in row)
+        full = native_leaf_log(case)
+        evidence = next(row for row in full.splitlines() if checker.EVIDENCE_MARKER in row)
+        for log in (refused.replace(line + "\n", "") ,
+                    full.replace(evidence, evidence + "\n" + line),
+                    line + "\n" + refused.replace(line + "\n", ""),
+                    refused.replace(line, line + "\n" + line),
+                    refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
+                    refused.replace('"19.2.3"', '"squid"'),
+                    refused.replace('"kind": "directory"', '"kind": "peer"')):
+            self.assertFalse(checker.validate(log, case)["passed"])
 
     def test_unknown_case_is_not_an_aggregate_or_a_partial_filter(self):
         for case in ("all", "process-quiescence", "", "process-quiescence-bridge", "process-quiescence-host-peer/phase"):

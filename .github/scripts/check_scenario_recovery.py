@@ -20,7 +20,11 @@ LOST_MARKER = "CEPHFS_PROCESS_QUIESCENCE_LOST_REPLY "
 ACK_MARKER = "CEPHFS_PROCESS_QUIESCENCE_ACK "
 REPLAY_MARKER = "CEPHFS_PROCESS_QUIESCENCE_NO_REMOVE_REPLAY "
 RECOVERED_MARKER = "CEPHFS_PROCESS_QUIESCENCE_RECOVERED "
+REFUSAL_MARKER = original.REFUSAL_MARKER
 MARKERS = (BYTES_MARKER, ABSENCE_MARKER, LOST_MARKER, ACK_MARKER, REPLAY_MARKER, RECOVERED_MARKER)
+# Every record of a leaf: its recovery history, or its initial bytes and a
+# release refusal.
+PROOF_MARKERS = MARKERS + (REFUSAL_MARKER,)
 SNAPSHOTS = {"initial": original.ORIGINAL_SNAPSHOT,
              **{stage: original.ORIGINAL_SNAPSHOT for stage in original.STAGES},
              "recovered-backlog": original.BACKLOG_SNAPSHOT,
@@ -100,7 +104,7 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
     expected_passes = tests if pass_order == "preorder" else list(reversed(tests))
     runs, passes, failures, skipped, events, positions, errors = [], [], [], [], [], [], []
     run_positions, pass_positions, package_passes, packages = {}, {}, [], []
-    proofs = {marker: [] for marker in MARKERS}
+    proofs = {marker: [] for marker in PROOF_MARKERS}
     filesystems, binding, observation_identity = {}, None, None
     lines = log.splitlines()
     for index, line in enumerate(lines):
@@ -118,7 +122,7 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
             package_passes.append(index)
         if re.match(r"^ok(?:\s|$)", line):
             packages.append((index, line))
-        present = [marker for marker in MARKERS if marker in line]
+        present = [marker for marker in PROOF_MARKERS if marker in line]
         if not present:
             continue
         if len(present) != 1:
@@ -200,6 +204,9 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
                     binding = current
                 require(binding == current, "ACK changed retained original process binding")
                 event = (marker, stage)
+            elif marker == REFUSAL_MARKER:
+                original.refusal_proof(proof, leaf, kind)
+                event = (marker,)
             elif marker == REPLAY_MARKER:
                 exact_fields(proof, ("case", "stage", "kind", "original_removals"))
                 require(proof["stage"] in REPLAY_STAGES and proof["kind"] == kind
@@ -249,7 +256,10 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
             errors.append("recovery tests did not finish after RUN and before package completion")
         if positions and (min(positions) <= run_positions[leaf] or max(positions) >= min(pass_positions.values())):
             errors.append("recovery native proof is outside the selected running fixture")
-    if events != expected_events():
+    if proofs[REFUSAL_MARKER]:
+        if events != expected_events()[:2] + [(REFUSAL_MARKER,)]:
+            errors.append("recovery release refusal is not the whole selected fixture")
+    elif events != expected_events():
         errors.append("recovery lacks the complete ordered byte/absence/ACK/replacement history")
     return {"schema": "ceph-cephfs-recovery-coverage/v1", "parent": PARENT, "case": case,
             "network": network, "receipt_kind": kind, "selector": SELECTORS[case],
@@ -257,7 +267,8 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
             "observed_passes": passes, "byte_proofs": proofs[BYTES_MARKER],
             "absence_proofs": proofs[ABSENCE_MARKER], "lost_reply_proofs": proofs[LOST_MARKER],
             "acknowledgments": proofs[ACK_MARKER], "no_remove_replay_proofs": proofs[REPLAY_MARKER],
-            "recovered_proofs": proofs[RECOVERED_MARKER], "failed_tests": failures,
+            "recovered_proofs": proofs[RECOVERED_MARKER], "release_refusals": proofs[REFUSAL_MARKER],
+            "failed_tests": failures,
             "skipped_tests": skipped, "package_success": package_success,
             "passed": not errors, "errors": errors}
 
@@ -293,7 +304,7 @@ def validate_json(raw, case):
                         and ("OutputType" not in row or isinstance(row["OutputType"], str)),
                         "JSON Output shape differs")
                 text = row["Output"]
-                if any(marker in text for marker in MARKERS):
+                if any(marker in text for marker in PROOF_MARKERS):
                     require(test == leaf, "JSON native proof belongs to another test")
                     proof_positions.append(index)
                 for body in text.splitlines():
