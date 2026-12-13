@@ -26,7 +26,15 @@ import (
 // No fixture lifecycle method is called while DirectoryStatus holds its lock.
 type cephFSMirrorSessionBoundary struct {
 	testcontainers.Container
-	source                        *ceph.Container
+	// mapping reads the native directory mapping of the source filesystem.
+	mapping func(context.Context) ([]byte, error)
+	// testCtx and sessionWait bound the restart and the wait for the
+	// restarted daemon's new session. They are the test's own, not the
+	// bound of the fixture call whose exec fires the boundary: a restarted
+	// cephfs-mirror can take longer to register its commands than that
+	// call has left.
+	testCtx                       context.Context
+	sessionWait                   time.Duration
 	filesystem, directory, peerID string
 	fired, completed              bool
 	oldAddress, newAddress        string
@@ -58,20 +66,24 @@ func (b *cephFSMirrorSessionBoundary) Exec(ctx context.Context, args []string, o
 		b.failure = err
 		return code, nil, err
 	}
-	b.failure = b.restartBetweenReads(ctx, command, raw)
+	b.failure = b.restartBetweenReads(command, raw)
 	if b.failure != nil {
 		return code, nil, b.failure
 	}
 	return code, bytes.NewReader(bytes.Clone(raw)), nil
 }
 
-func (b *cephFSMirrorSessionBoundary) restartBetweenReads(ctx context.Context, args []string, raw []byte) error {
+// restartBetweenReads runs on the boundary's own bound (testCtx and
+// sessionWait), not on the bound of the exec that fired it.
+func (b *cephFSMirrorSessionBoundary) restartBetweenReads(args []string, raw []byte) error {
 	old, err := cephFSBoundarySession(raw, b.peerID)
 	if err != nil {
 		return err
 	}
 	b.oldAddress = old.Address
-	b.beforeMapping, err = b.source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", b.filesystem, b.directory)
+	ctx, cancel := context.WithTimeout(b.testCtx, b.sessionWait)
+	defer cancel()
+	b.beforeMapping, err = b.mapping(ctx)
 	if err != nil {
 		return err
 	}
@@ -93,7 +105,7 @@ func (b *cephFSMirrorSessionBoundary) restartBetweenReads(ctx context.Context, a
 				current, err = cephFSBoundarySession(out, b.peerID)
 				if err == nil && current.Address != old.Address && current.Peer == old.Peer {
 					b.newAddress = current.Address
-					b.afterMapping, err = b.source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", b.filesystem, b.directory)
+					b.afterMapping, err = b.mapping(ctx)
 					b.completed = err == nil
 					return err
 				}
@@ -178,6 +190,10 @@ func cephFSBoundarySession(raw []byte, peerID string) (cephFSBoundarySessionIden
 	return result, nil
 }
 
+// cephFSBoundarySessionWait bounds the restart of the mirror daemon at the
+// session boundary and the wait for its new session.
+const cephFSBoundarySessionWait = 3 * time.Minute
+
 func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, source *ceph.Container, expected cephfsmirror.DirectoryStatus) {
 	t.Helper()
 	daemons := mirror.Daemons()
@@ -186,7 +202,10 @@ func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror 
 	}
 	daemon := daemons[0]
 	original := daemon.Container
-	boundary := &cephFSMirrorSessionBoundary{Container: original, source: source, filesystem: expected.SourceFilesystem, directory: "/federation", peerID: expected.PeerID}
+	boundary := &cephFSMirrorSessionBoundary{Container: original, testCtx: ctx, sessionWait: cephFSBoundarySessionWait, filesystem: expected.SourceFilesystem, directory: "/federation", peerID: expected.PeerID}
+	boundary.mapping = func(ctx context.Context) ([]byte, error) {
+		return source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", boundary.filesystem, boundary.directory)
+	}
 	// This scenario has not started its watch yet. Restore even on a failed
 	// assertion so fixture cleanup always uses the original container handle.
 	daemon.Container = boundary
