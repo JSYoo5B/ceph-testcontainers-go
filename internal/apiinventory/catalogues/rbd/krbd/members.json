@@ -2,13 +2,14 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd/krbd",
-  "count": 32,
+  "count": 33,
   "types": {
     "rbd/krbd.Config": [
       "Config.Client field *ceph.ClientConfig",
       "Config.Cluster field *ceph.Container",
       "Config.Exclusive field bool",
       "Config.Filesystem field *Filesystem",
+      "Config.HelperNetwork field bool",
       "Config.Image field string",
       "Config.Namespace field string",
       "Config.Pool field string",

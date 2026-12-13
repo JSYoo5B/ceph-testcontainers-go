@@ -102,6 +102,9 @@ type Request struct {
 	Filesystem string `json:"filesystem"`
 	Root       string `json:"root"`
 	Hostname   string `json:"hostname"`
+	// HelperNetwork is a map or mount from the network namespace of the
+	// fixture's helper instead of the engine daemon's.
+	HelperNetwork bool `json:"helper_network"`
 }
 
 // RBDMapping is a kernel RBD mapping as the engine kernel's sysfs reports

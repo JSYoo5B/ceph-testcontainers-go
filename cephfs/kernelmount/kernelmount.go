@@ -71,6 +71,22 @@ type Config struct {
 	// its sessions before it returns, and each wait may last Timeout. Zero
 	// is two minutes.
 	Timeout time.Duration
+	// HelperNetwork mounts from the network namespace of the fixture's
+	// helper, which is attached to the cluster's public bridge, instead of
+	// the engine daemon's. The kernel client then reaches the cluster from
+	// the helper's endpoint address, which its MDS session reports, and
+	// keeps that namespace when it reconnects. A network fault on the
+	// helper's endpoint, such as fault.InterruptNetwork with the fixture as
+	// the container, therefore selects this mount alone, while the other
+	// kernel clients of the engine keep their network. The client's network
+	// ends with the helper's endpoint: restore a fault on it before
+	// Terminate, which unmounts before it removes the helper. A mount whose
+	// helper is gone, such as after the loss of the fixture's process,
+	// reaches no cluster, and its unmount by kernelclient.Recover waits for
+	// Timeout as after the loss of the cluster. A host-network cluster is
+	// refused with ceph.ErrInvalidRequest: there the helper has no endpoint
+	// of its own.
+	HelperNetwork bool
 }
 
 // Container is the mount fixture. The embedded container is its helper,
@@ -109,8 +125,9 @@ type Container struct {
 // engine has unresolved resources of an owner that is gone. It writes the
 // owner record before it mounts, mounts type ceph with the client's key,
 // noshare, ms_mode=prefer-crc and a unique host name from the engine daemon's
-// mount and network namespaces at kernelowner's mount point, and confirms the
-// mount there. Errors and the fixture never carry the key. A refused mount
+// mount and network namespaces (the helper's network namespace with
+// Config.HelperNetwork) at kernelowner's mount point, and confirms the mount
+// there. Errors and the fixture never carry the key. A refused mount
 // is classified: a missing Root is ceph.ErrInvalidRequest, an authentication
 // the kernel client does not support (such as an aes256k key on a kernel
 // without it) ceph.ErrEnvironmentUnavailable, any other refusal
@@ -138,6 +155,15 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if cluster == nil {
 		return nil, invalid("the filesystem has no cluster")
 	}
+	if config.HelperNetwork {
+		facts, err := ceph.FactsOf(cluster)
+		if err != nil {
+			return nil, err
+		}
+		if facts.UsesHostNetwork {
+			return nil, invalid("HelperNetwork needs a bridge cluster: on a host network the helper has no endpoint of its own, and nothing was mounted")
+		}
+	}
 	fsid, err := clusterFSID(ctx, cluster)
 	if err != nil {
 		return nil, err
@@ -162,7 +188,8 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, err
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
-		Filesystem: config.Filesystem.FilesystemName, Root: config.Root, Hostname: "ctg-kmount-" + record[:8]}
+		Filesystem: config.Filesystem.FilesystemName, Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
+		HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return c, err

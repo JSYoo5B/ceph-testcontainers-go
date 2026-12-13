@@ -2,9 +2,9 @@
   "schema": "ceph-api-naming-review/v2",
   "package": "rbd/krbd",
   "declarations_sha256": "2a68eaa1521ba8be50a72f0c7a422a99b1dd77ea0da33deffcccc3f9973a9979",
-  "members_sha256": "626496e51e6d683ad04793a217ef931fda1cca774568d457b25dd5e1e70be69c",
+  "members_sha256": "7e9bb667031e265ce3ed3c5e5ec42a5c1d44971469c9a3c5354c5837d256035c",
   "declarations": 15,
-  "members": 32,
+  "members": 33,
   "review": "api-naming.md",
   "page": "rbd/krbd/README.md"
 }
