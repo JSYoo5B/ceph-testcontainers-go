@@ -109,6 +109,7 @@ func TestCephFSMutationKindSeparatesReadsFromWrites(t *testing.T) {
 		cephCLI("fs", "get", "a", "--format", "json"),
 		cephCLI("fsid"),
 		cephCLI("quorum_status", "--format", "json"),
+		cephCLI("tell", "mgr", "get_command_descriptions"),
 		{"rados", "--pool", "meta", "listwatchers", "cephfs_mirror"},
 		append([]string{"python3", "-c", supervised.Script, "0", "0", "30"}, cephCLI("fs", "snapshot", "mirror", "peer_list", "a")...),
 		{"python3", "-c", supervised.CancelScript, "marker", "5"},

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is
@@ -41,6 +42,15 @@ const (
 	// per address. Ceph 19 hands the whole value to smtplib as one
 	// recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
+	// CapabilityCephFSSnapshotPath is the MGR command that reads a
+	// subvolume snapshot's frozen data path (Squid 19.2.4 and later).
+	// Without it subvolume.CreateSnapshot and SnapshotInfo are refused.
+	CapabilityCephFSSnapshotPath capabilityID = "fs subvolume snapshot getpath"
+	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
+	// filesystem's native mirroring policy (Squid 19.2.4 and later).
+	// Without it the mirror fixture refuses the directory operations that
+	// read the policy.
+	CapabilityCephFSMirrorDirectoryList capabilityID = "fs snapshot mirror ls"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -88,6 +98,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		// requests the user signs are still admitted.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-scope rate limits need Ceph 20 or later",
+	},
+	CapabilityCephFSSnapshotPath: {
+		ID:      CapabilityCephFSSnapshotPath,
+		Detect:  detectCephFSSnapshotPath,
+		refusal: "(Squid 19.2.4 and later)",
+	},
+	CapabilityCephFSMirrorDirectoryList: {
+		ID:      CapabilityCephFSMirrorDirectoryList,
+		Detect:  detectCephFSMirrorDirectoryList,
+		refusal: "(Squid 19.2.4 and later)",
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
@@ -270,4 +290,41 @@ func detectMessengerDump(t *testing.T, ctx context.Context, cluster *ceph.Contai
 		}
 		return strings.Contains(string(help), "messenger dump")
 	})
+}
+
+// detectCephFSSnapshotPath reads the command list of the active MGR, as the
+// fixture does before it creates or reads a subvolume snapshot.
+func detectCephFSSnapshotPath(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
+	t.Helper()
+	return cachedCapability(t, cluster, CapabilityCephFSSnapshotPath, func() bool {
+		return managerListsCommand(t, ctx, cluster, CapabilityCephFSSnapshotPath)
+	})
+}
+
+// detectCephFSMirrorDirectoryList reads the command list of the source
+// cluster's active MGR, as the mirror fixture does before it reads the
+// directory policy. The mirroring module must be enabled, which mirror.Run
+// does, so call it after the fixture started.
+func detectCephFSMirrorDirectoryList(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
+	t.Helper()
+	return cachedCapability(t, cluster, CapabilityCephFSMirrorDirectoryList, func() bool {
+		return managerListsCommand(t, ctx, cluster, CapabilityCephFSMirrorDirectoryList)
+	})
+}
+
+// managerListsCommand reports whether the active MGR lists the command
+// whose literal words are id.
+func managerListsCommand(t *testing.T, ctx context.Context, cluster *ceph.Container, id capabilityID) bool {
+	t.Helper()
+	probe, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	data, err := cluster.Ceph(probe, "tell", "mgr", "get_command_descriptions")
+	if err != nil {
+		t.Fatalf("read the MGR commands for capability %q: %v", id, err)
+	}
+	listed, err := clusterutil.CommandListed(data, strings.Fields(string(id))...)
+	if err != nil {
+		t.Fatalf("capability %q: %v", id, err)
+	}
+	return listed
 }

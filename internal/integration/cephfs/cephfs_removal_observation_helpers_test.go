@@ -121,6 +121,7 @@ var cephFSObservationReads = []struct {
 	{[]string{"fs", "snapshot", "mirror", "show", "distribution"}, 1},
 	{[]string{"osd", "pool", "ls", "detail"}, 0},
 	{[]string{"service", "dump"}, 0},
+	{[]string{"tell", "mgr", "get_command_descriptions"}, 0},
 }
 
 // cephFSMutationKind names the state-changing command args runs, or returns
