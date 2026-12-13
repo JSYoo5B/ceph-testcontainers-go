@@ -772,6 +772,26 @@ of its own `radosgw-admin` commands differently instead.
   [Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing));
   no case manual.
 
+### A bucket create forwarded to the metadata master on Squid 19.2.2
+
+A gateway that is not the realm's metadata master forwards an S3 bucket
+create to the master without the request body. It keeps the client's
+`x-amz-content-sha256` header, so the master refuses the forwarded request
+with `400` (payload checksum mismatch, before any user is authenticated) and
+the client receives `503 ServiceUnavailable`. A create that sets a
+`LocationConstraint` for the zonegroup of the zone it was sent to, which
+needs a body, cannot succeed.
+
+- Affected: Squid 19.2.2.
+- Not affected: Squid 19.2.7.
+- Guidance: a test that creates a bucket in a non-master zonegroup of an
+  [`rgw/multisite`](../../rgw/multisite/README.md) realm, through that
+  zonegroup's gateway, needs a release that is not affected. On 19.2.2 there
+  is no request that makes such a bucket.
+- Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
+  `eu` bucket create on 19.2.2 and passes on 19.2.7. With `debug_rgw` 20 the
+  master logs `empty payload checksum mismatch` for the forwarded `PUT`.
+
 ### Data sync after a source that did not answer for longer than the sync lease period
 
 While 100 of a gateway's reads of one source zone's data log wait for an
