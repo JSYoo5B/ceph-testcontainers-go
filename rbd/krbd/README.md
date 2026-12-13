@@ -300,11 +300,15 @@ container can hold the mount as well: a mount namespace created after the
 mount starts with a copy of it, so a host service that runs in a private
 mount namespace, such as systemd's `fstrim.service` or
 `fwupd-refresh.service`, holds the mount until it exits. `ObserveMount`
-reports it as a holder with its process and command and an empty
-`ContainerID`, and `Terminate` and `Remount` refuse while it runs, as for a
-consumer, without waiting for it. A test that checks which consumers hold the
-mount compares the holders' container IDs with the containers it started and
-leaves out holders without one. rbd moves an image to the
+reports it as a holder with its process and command, an empty `ContainerID`
+and the mount's own point among its `MountPoints`; another mount of the
+superblock in the engine daemon's namespace is also reported without a
+container, but while the mount is present not with the mount's point.
+`Terminate` and `Remount` refuse while an inherited copy exists, as for a
+consumer, without waiting for it. A test that checks which consumers hold
+the mount leaves out only the holders without a container whose
+`MountPoints` include `Mount.MountPoint`, and compares the rest with the
+containers it started. rbd moves an image to the
 trash only by name: Terminate moves the owned image under the name its ID
 has at that moment, requires the owned ID in the trash afterwards and
 removes that trash entry by its ID. rbd refuses a move with `EBUSY` before
