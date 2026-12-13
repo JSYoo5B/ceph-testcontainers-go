@@ -100,15 +100,29 @@ whole identity, the kernel client ID included, names the fixture's mapping.
 that has not completed after `Timeout` fails, which the consumer sees as an
 I/O error. Keep it longer than any fault the test injects into the OSDs.
 After the cluster is gone it lets the OSD requests of an unmap fail, so that
-most unmaps then end: without it, the kernel waits for the cluster forever,
-in a state that no signal ends, to release the image's exclusive lock. It
-does not bound a wait for the image's watch to be registered again or
-removed. An unmap runs under a deadline of six times `Timeout` (in whole
-seconds) plus 30 seconds; at the deadline it is killed and given 10 more
-seconds to exit, and the outcome then follows the state of the mapping and
-of the command, as
+an unmap ends: without it, the kernel waits for the cluster forever, in a
+state that no signal ends, to release the image's exclusive lock. The removal
+of the image's watch is bounded the same way, by `mount_timeout`. An unmap
+runs under a deadline of six times `Timeout` (in whole seconds) plus 30
+seconds; at the deadline it is killed and given 10 more seconds to exit, and
+the outcome then follows the state of the mapping and of the command, as
 [Kernel client ownership](../../ceph/kernelclient/README.md#recovery)
 describes.
+
+One wait has no bound. After a watch error, for example when the cluster
+stops answering the client's watch pings while `ceph osd pause` is set, the
+kernel client registers the image's watch again and holds the mapping's watch
+mutex until that registration commits, and an unmap waits for the mutex.
+The registration request times out after `Timeout` only while the client's
+OSD map places the image's header object on an OSD. Once a map shows no up
+OSD for it, as a cluster whose OSDs stop before its MONs publishes while it
+is removed, the kernel keeps the registration unsent until a later map
+places it, and a removed cluster sends none. The unmap then never ends: it
+is reported `pending`, its device may already be gone from the RBD bus, and
+the engine lock stays held until the engine kernel restarts. Release a
+mapping while its cluster still serves it: clear `ceph osd pause` and any
+other flag or fault that stops the cluster's writes, and let `Terminate`
+finish, before the cluster is removed.
 
 ## Network of the kernel client
 
@@ -151,12 +165,8 @@ the same address. A longer cut is not verified.
   it before `Terminate`, which unmaps before it removes the helper. A
   mapping whose helper is gone, such as after the loss of the fixture's
   process, reaches no cluster: its release by `kernelclient.Recover` waits
-  for its requests to time out, as after the loss of the cluster. `Timeout`
-  does not bound a wait for the image's watch to be registered again or
-  removed, so such an unmap can also end `pending` and keep the engine
-  lock until the engine kernel restarts, whether or not its device is still
-  on the RBD bus; see
-  [Kernel client ownership](../../ceph/kernelclient/README.md#recovery).
+  for its requests to time out, as after the loss of the cluster, and the
+  [unbounded watch registration](#terminate) applies to it as well.
 - A host-network cluster is refused with `ceph.ErrInvalidRequest`: there the
   helper has no endpoint of its own. Nothing is mounted or mapped.
 

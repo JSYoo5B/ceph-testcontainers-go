@@ -292,8 +292,8 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 // its absence. Each release runs under a deadline of six times the Timeout
 // of the fixture that made the resource (in whole seconds) plus 30 seconds:
 // with the cluster gone the kernel client's requests fail after that
-// Timeout, but a kernel RBD unmap that waits for the image's watch can
-// outlast the deadline. Bound the whole call with ctx. It retires the records of released and stale resources. It
+// Timeout, but a kernel RBD unmap that waits for a watch registration that
+// the client's last OSD map places on no up OSD never ends. Bound the whole call with ctx. It retires the records of released and stale resources. It
 // leaves owned, ambiguous, pending and inaccessible records and every
 // resource without a record alone, never lazily detaches a mount, never
 // forces an unmap and never kills a consumer: a mount that a consumer still
