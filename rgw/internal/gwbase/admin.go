@@ -74,7 +74,15 @@ func ValidateAdminArgs(args []string) error {
 // after it wrote its result from one that crashed before, and what the
 // crashed thread had asked of RADOS (eventReport).
 func adminRunFailure(report supervised.Report) error {
-	err := servicehook.NativeFailure("radosgw-admin", report.ExitCode, report.Stdout, report.Stderr)
+	return adminExitFailure(report, report.Stdout)
+}
+
+// adminExitFailure is adminRunFailure with the errno read from errnoStdout
+// and the standard error, not from the report's standard output: nil reads
+// it from the standard error alone. The output shape still comes from the
+// report.
+func adminExitFailure(report supervised.Report, errnoStdout []byte) error {
+	err := servicehook.NativeFailure("radosgw-admin", report.ExitCode, errnoStdout, report.Stderr)
 	var failure *ceph.NativeFailure
 	if !errors.As(err, &failure) {
 		return err
@@ -408,6 +416,19 @@ func AdminPrefix(ctx context.Context, owner *ceph.Container, target testcontaine
 // says where it was for one that the supervisor stopped, and adminRunFailure
 // for a nonzero exit.
 func AdminReportFailure(report supervised.Report, limit int) error {
+	return adminReportFailure(report, limit, report.Stdout)
+}
+
+// AdminReportStderrFailure classifies a report as AdminReportFailure does,
+// but takes the errno of a nonzero exit from standard error alone, for a
+// command whose standard output is a JSON or text result rather than a
+// diagnostic: an "(N) text" inside that result names no reason for the exit.
+// A fatal signal report still describes the shape of standard output.
+func AdminReportStderrFailure(report supervised.Report, limit int) error {
+	return adminReportFailure(report, limit, nil)
+}
+
+func adminReportFailure(report supervised.Report, limit int, errnoStdout []byte) error {
 	switch {
 	case report.TimedOut:
 		text := fmt.Sprintf("radosgw-admin still ran after %ds and was stopped", limit)
@@ -420,7 +441,7 @@ func AdminReportFailure(report supervised.Report, limit int) error {
 		}
 		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "radosgw-admin", Err: errors.New(text)}
 	case report.ExitCode != 0:
-		return adminRunFailure(report)
+		return adminExitFailure(report, errnoStdout)
 	}
 	return nil
 }

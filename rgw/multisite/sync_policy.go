@@ -654,7 +654,26 @@ func (f *Fixture) syncPolicyAdmin(ctx context.Context, zone *rgwZoneState, group
 		return nil, err
 	}
 	status := (len(args) >= 2 && args[0] == "sync" && args[1] == "status") || (len(args) >= 3 && args[0] == "bucket" && args[1] == "sync" && args[2] == "status")
-	return syncNativeExecMode(ctx, zone.client, status, adminArgv(gwbase.CommandArgs(f.zoneScope(zone, group), args...)))
+	data, err := syncNativeExecMode(ctx, zone.client, status, adminArgv(gwbase.CommandArgs(f.zoneScope(zone, group), args...)))
+	if err != nil {
+		return nil, fmt.Errorf("RGW native command (%s): %w", nativeCommandName(args), err)
+	}
+	return data, nil
+}
+
+// nativeCommandName names the radosgw-admin command of args by its leading
+// command words, such as "bucket sync status", so that a failure says which
+// of a method's several commands failed. Options and their values, bucket
+// names and metadata keys are left out.
+func nativeCommandName(args []string) string {
+	var words []string
+	for _, arg := range args {
+		if arg == "" || strings.IndexFunc(arg, func(r rune) bool { return (r < 'a' || r > 'z') && r != '-' }) >= 0 || arg[0] == '-' {
+			break
+		}
+		words = append(words, arg)
+	}
+	return strings.Join(words, " ")
 }
 
 // rgwNoSuchBucket is the whole stderr of radosgw-admin for a bucket the zone
@@ -679,9 +698,11 @@ func (e noSuchBucketError) Unwrap() error { return e.error }
 
 // syncNativeExecMode runs the scoped radosgw-admin command line argv in ctr,
 // a zone's CLI client, as gwbase.RunAdmin does, and returns its standard
-// output. A nonzero exit keeps its *ceph.NativeFailure but not its output in
-// the text; a status comparison that reported an error on standard error
-// fails.
+// output. A nonzero exit is reported as gwbase.AdminReportStderrFailure
+// reports it: its *ceph.NativeFailure, whose errno comes from standard error
+// alone, and, for a command that died of a signal, the signal, thread and
+// frames, never its output. A status comparison that
+// reported an error on standard error fails.
 func syncNativeExecMode(ctx context.Context, ctr testcontainers.Container, status bool, argv []string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -694,11 +715,10 @@ func syncNativeExecMode(ctx context.Context, ctr testcontainers.Container, statu
 		return nil, err
 	}
 	if report.TimedOut {
-		return nil, gwbase.AdminReportFailure(report, limit)
+		return nil, gwbase.AdminReportStderrFailure(report, limit)
 	}
 	if code := report.ExitCode; code != 0 {
-		err := clusterutil.Quiet(fmt.Errorf("RGW native command exited %d; output is redacted", code),
-			servicehook.NativeFailure(argv[0], code, nil, report.Stderr))
+		err := gwbase.AdminReportStderrFailure(report, limit)
 		if rgwNoSuchBucketAnswer(code, report.Stdout, report.Stderr) {
 			return nil, noSuchBucketError{err}
 		}
