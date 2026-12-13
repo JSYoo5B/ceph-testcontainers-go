@@ -306,9 +306,10 @@ superblock in the engine daemon's namespace is also reported without a
 container, but while the mount is present not with the mount's point.
 `Terminate` and `Remount` refuse while an inherited copy exists, as for a
 consumer, without waiting for it. A test that checks which consumers hold
-the mount leaves out only the holders without a container whose
-`MountPoints` include `Mount.MountPoint`, and compares the rest with the
-containers it started. rbd moves an image to the
+the mount leaves out only the holders without a container whose only
+mount point is `Mount.MountPoint`, and compares the rest with the
+containers it started; a holder that lists other points next to it also
+holds those mounts, so it stays. rbd moves an image to the
 trash only by name: Terminate moves the owned image under the name its ID
 has at that moment, requires the owned ID in the trash afterwards and
 removes that trash entry by its ID. rbd refuses a move with `EBUSY` before

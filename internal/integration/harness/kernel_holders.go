@@ -9,17 +9,19 @@ import (
 
 // WithoutInheritedCopies returns the holders of a kernel client mount
 // without the host processes that inherited it: a holder without a
-// container whose mount points include point, the mount's own point in the
+// container whose only mount point is point, the mount's own point in the
 // engine daemon's mount namespace. A mount namespace cloned from the host's
 // after the mount, such as that of a systemd service with a private mount
 // namespace (fstrim.service, fwupd-refresh.service), starts with a copy of
 // the whole mount table, the mount at its own point included. The test did
 // not create it. Every other holder stays, among them the other mounts of
 // the superblock in the engine daemon's namespace, which are reported
-// without a container and without the mount's own point.
+// without a container and without the mount's own point, and a holder that
+// lists other points next to it: owner.py reports every point of a
+// namespace in one holder, so those points are more than the inherited copy.
 func WithoutInheritedCopies(holders []kernelclient.Holder, point string) []kernelclient.Holder {
 	out := slices.DeleteFunc(slices.Clone(holders), func(h kernelclient.Holder) bool {
-		return h.ContainerID == "" && slices.Contains(h.MountPoints, point)
+		return h.ContainerID == "" && slices.Equal(h.MountPoints, []string{point})
 	})
 	if len(out) == 0 {
 		return nil

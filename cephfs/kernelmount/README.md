@@ -157,8 +157,9 @@ not with the mount's point. `Terminate` treats an inherited copy like a
 consumer: it returns `kernelclient.ErrUnresolved` with that holder and does
 not wait for it, and a later call succeeds once the process has exited. A test
 that checks which consumers hold the mount leaves out only the holders without
-a container whose `MountPoints` include `Mount.MountPoint`, and compares the
-rest with the containers it started.
+a container whose only mount point is `Mount.MountPoint`, and compares the rest
+with the containers it started. A holder that lists other points next to it
+also holds those mounts, so it stays.
 
 Another program on the engine host can displace the mount under its own
 point. While another mount covers it there, `Observe` reports it `covered`
