@@ -308,7 +308,7 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 // It returns the Inventory of what it did, with an UnresolvedError when a
 // resource stays unresolved. img and opts are those of Inspect.
 //
-// purpose:lifetime
+//purpose:lifetime
 func Recover(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Inventory, error) {
 	inventory, err := run(ctx, "recover kernel client resources", img, opts, recoverLimit, "recover", "60")
 	if err != nil {
