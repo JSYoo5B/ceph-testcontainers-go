@@ -450,12 +450,14 @@ func krbdWatcherHost(t *testing.T, ctx context.Context, cluster *ceph.Container,
 // testKRBDHelperNetwork maps the subject from its helper's network
 // namespace and a bystander from the engine daemon's, interrupts the subject
 // helper's endpoint through a call whose handle it then drops, and waits
-// until the kernel log shows the subject's MON reconnect attempts failing
-// inside that namespace. It checks that only the subject's fresh write and
+// until the kernel log shows MON reconnect attempts failing without a
+// route while the subject's own MON connection in that namespace leaves the
+// established state. It checks that only the subject's fresh write and
 // direct read stall while the bystander's I/O completes, restores the
 // endpoint through the handle that the cluster retained, and checks that the
 // stalled write completes and is read through librbd, and that the subject
-// reconnects from the helper's address with its global ID and watcher.
+// reconnects through a new MON connection in that namespace, from the
+// helper's address with its global ID and watcher.
 func testKRBDHelperNetwork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
@@ -492,7 +494,18 @@ func testKRBDHelperNetwork(t *testing.T) {
 	// handle. The cluster retains it, and a second call with a fresh context
 	// returns it with its refusal; the restore below goes through that
 	// retained handle.
-	logFrom := harness.KernelLogLength(t, ctx, subject.Container)
+	// The subject's MON connection is the one established connection to
+	// port 3300 in its helper's namespace; the bystander's helper namespace
+	// holds none, because the bystander's sockets are in the engine's.
+	monAddr := harness.MonV2Address(t, ctx, cluster)
+	monBefore := harness.EstablishedMonPorts(t, ctx, subject.Container)
+	if len(monBefore) != 1 {
+		t.Fatalf("the subject helper's namespace has established MON connections from ports %v, want one", monBefore)
+	}
+	if ports := harness.EstablishedMonPorts(t, ctx, bystander.Container); len(ports) != 0 {
+		t.Fatalf("the bystander helper's namespace has established MON connections from ports %v, want none", ports)
+	}
+	logMark := harness.KernelLogMark(t, ctx, subject.Container)
 	callCtx, callCancel := context.WithCancel(ctx)
 	lost, err := fault.InterruptNetwork(callCtx, cluster, subject.Container, ceph.PublicNetworkPlane)
 	callCancel()
@@ -516,9 +529,12 @@ func testKRBDHelperNetwork(t *testing.T) {
 	// The kernel client notices the lost MON session after its keepalive
 	// timeout and hunts for a MON. Every reconnect attempt fails with
 	// ENETUNREACH (-101): it is made from the helper's namespace, which has
-	// no route while the endpoint is cut. The bystander's namespace has one.
-	hunt := harness.WaitKernelLog(t, ctx, subject.Container, logFrom, 90*time.Second, "session lost, hunting", "error -101")
-	t.Logf("KRBD_NETWORK_RECONNECT_UNDER_CUT %q", hunt)
+	// no route while the endpoint is cut. The subject's own connection in
+	// that namespace leaves the established state with the hunt, and no
+	// connection to the MON is established there during the cut.
+	hunt := harness.WaitKernelLog(t, ctx, subject.Container, logMark, monAddr, 90*time.Second, "session lost, hunting", "error -101")
+	harness.WaitMonPorts(t, ctx, subject.Container, 30*time.Second, "none during the cut", func(ports []uint16) bool { return len(ports) == 0 })
+	t.Logf("KRBD_NETWORK_RECONNECT_UNDER_CUT mon_port_before=%d %q", monBefore[0], hunt)
 	started := time.Now()
 	code, during := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-during")+fmt.Sprintf(` && dd if=/dev/xvdb of=/dev/null bs=1048576 skip=%d count=%d iflag=direct 2>/dev/null`, krbdOffsetMiB, krbdLengthMiB))
 	if code != 0 {
@@ -572,9 +588,12 @@ func testKRBDHelperNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kernel client ID %q: %v", subject.Device.ClientID, err)
 	}
-	resumed := harness.WaitKernelLog(t, ctx, subject.Container, logFrom, 2*time.Minute, "session lost, hunting", "session established")
+	resumed := harness.WaitKernelLog(t, ctx, subject.Container, logMark, monAddr, 2*time.Minute, "session lost, hunting", "session established")
+	monAfter := harness.WaitMonPorts(t, ctx, subject.Container, 30*time.Second, fmt.Sprintf("one new connection, not from port %d", monBefore[0]), func(ports []uint16) bool {
+		return len(ports) == 1 && ports[0] != monBefore[0]
+	})
 	reclaimed := harness.RequireReclaimedSession(t, ctx, cluster, globalID, helperAddr)
-	t.Logf("KRBD_NETWORK_RESUMED %q mon=%+v", resumed, reclaimed)
+	t.Logf("KRBD_NETWORK_RESUMED mon_port_after=%d %q mon=%+v", monAfter[0], resumed, reclaimed)
 	t.Logf("KRBD_NETWORK_RESULT client=%s payload=%s", subject.Device.ClientID, expected)
 
 	for _, c := range []testcontainers.Container{target, other} {

@@ -100,29 +100,56 @@ func WaitBackground(t *testing.T, ctx context.Context, ctr testcontainers.Contai
 	}
 }
 
-// KernelLogLength returns the number of lines in the engine kernel's log,
-// read through a privileged container such as a kernel client fixture's
-// helper.
-func KernelLogLength(t *testing.T, ctx context.Context, ctr testcontainers.Container) int {
+// KernelLogMark returns the timestamp, in seconds since boot, of the engine
+// kernel's latest log line, read through a privileged container such as a
+// kernel client fixture's helper. Lines after a mark are selected by their
+// timestamp, so a mark stays valid when the log ring rotates.
+func KernelLogMark(t *testing.T, ctx context.Context, ctr testcontainers.Container) float64 {
 	t.Helper()
-	var n int
-	if _, err := fmt.Sscan(ExecOutput(t, ctx, ctr, "sh", "-c", "dmesg | wc -l"), &n); err != nil {
-		t.Fatal(err)
+	lines := strings.Split(ExecOutput(t, ctx, ctr, "sh", "-c", "dmesg | tail -n 1"), "\n")
+	stamp, _, ok := kernelLogLine(lines[len(lines)-1])
+	if !ok {
+		return 0
 	}
-	return n
+	return stamp
 }
 
-// WaitKernelLog waits up to limit until the engine kernel's log lines after
-// the first from lines include, in order, a line that contains each of
-// want, and returns those lines.
-func WaitKernelLog(t *testing.T, ctx context.Context, ctr testcontainers.Container, from int, limit time.Duration, want ...string) []string {
+// kernelLogLine splits a dmesg line into its timestamp and message.
+func kernelLogLine(line string) (float64, string, bool) {
+	rest, ok := strings.CutPrefix(line, "[")
+	if !ok {
+		return 0, "", false
+	}
+	stamp, message, ok := strings.Cut(rest, "]")
+	if !ok {
+		return 0, "", false
+	}
+	var seconds float64
+	if _, err := fmt.Sscan(strings.TrimSpace(stamp), &seconds); err != nil {
+		return 0, "", false
+	}
+	return seconds, strings.TrimSpace(message), true
+}
+
+// WaitKernelLog waits up to limit until the libceph lines of the engine
+// kernel's log after mark that name peer, a daemon address such as
+// "172.18.0.2:3300", include, in order, a line that contains each of want,
+// and returns those lines. Only such lines are read and reported: a timeout
+// reports the lines matched so far and how many libceph lines named peer.
+func WaitKernelLog(t *testing.T, ctx context.Context, ctr testcontainers.Container, mark float64, peer string, limit time.Duration, want ...string) []string {
 	t.Helper()
 	deadline := time.Now().Add(limit)
 	for {
-		lines := strings.Split(ExecOutput(t, ctx, ctr, "sh", "-c", fmt.Sprintf("dmesg | tail -n +%d", from+1)), "\n")
+		out := ExecOutput(t, ctx, ctr, "sh", "-c", "dmesg | grep -F 'libceph: ' | grep -F -- "+shellQuote(peer)+" || true")
 		var matched []string
-		for _, line := range lines {
-			if len(matched) < len(want) && strings.Contains(line, want[len(matched)]) {
+		scoped := 0
+		for _, line := range strings.Split(out, "\n") {
+			stamp, message, ok := kernelLogLine(line)
+			if !ok || stamp <= mark {
+				continue
+			}
+			scoped++
+			if len(matched) < len(want) && strings.Contains(message, want[len(matched)]) {
 				matched = append(matched, line)
 			}
 		}
@@ -130,7 +157,7 @@ func WaitKernelLog(t *testing.T, ctx context.Context, ctr testcontainers.Contain
 			return matched
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the kernel log has no lines with %q in order within %s after line %d:\n%s", want, limit, from, strings.Join(lines, "\n"))
+			t.Fatalf("within %s after kernel log time %.6f, %d libceph lines name %s and they match %q of %q in order", limit, mark, scoped, peer, matched, want)
 		}
 		select {
 		case <-ctx.Done():
@@ -138,6 +165,41 @@ func WaitKernelLog(t *testing.T, ctx context.Context, ctr testcontainers.Contain
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// MonV2Address returns the messenger v2 address of the cluster's one MON,
+// as the kernel log names it.
+func MonV2Address(t *testing.T, ctx context.Context, cluster *ceph.Container) string {
+	t.Helper()
+	out, err := cluster.Ceph(ctx, "mon", "dump", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dump struct {
+		Mons []struct {
+			PublicAddrs struct {
+				Addrvec []struct {
+					Type string `json:"type"`
+					Addr string `json:"addr"`
+				} `json:"addrvec"`
+			} `json:"public_addrs"`
+		} `json:"mons"`
+	}
+	if err := json.Unmarshal(out, &dump); err != nil {
+		t.Fatalf("decode the MON map: %v: %s", err, out)
+	}
+	if len(dump.Mons) != 1 {
+		t.Fatalf("the MON map has %d MONs, want one: %s", len(dump.Mons), out)
+	}
+	for _, a := range dump.Mons[0].PublicAddrs.Addrvec {
+		if a.Type == "v2" {
+			return a.Addr
+		}
+	}
+	t.Fatalf("the MON has no messenger v2 address: %s", out)
+	return ""
 }
 
 // MonClientSession is one client session that a MON reports.
@@ -199,4 +261,52 @@ func RetainedInterruption(t *testing.T, cluster *ceph.Container, ctr testcontain
 	}
 	t.Logf("KERNEL_CLIENT_RETAINED_INTERRUPTION %v", err)
 	return retained
+}
+
+// EstablishedMonPorts returns the local ports of the established TCP
+// connections to a MON's messenger v2 port (3300) in ctr's network
+// namespace. A kernel client's sockets belong to the namespace it mapped or
+// mounted from, so in a HelperNetwork fixture's helper they are that
+// client's alone.
+func EstablishedMonPorts(t *testing.T, ctx context.Context, ctr testcontainers.Container) []uint16 {
+	t.Helper()
+	var ports []uint16
+	for _, line := range strings.Split(ExecOutput(t, ctx, ctr, "cat", "/proc/net/tcp"), "\n")[1:] {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		local, remote := strings.Split(fields[1], ":"), strings.Split(fields[2], ":")
+		// State 01 is TCP_ESTABLISHED; 0CE4 is port 3300.
+		if len(local) != 2 || len(remote) != 2 || remote[1] != "0CE4" || fields[3] != "01" {
+			continue
+		}
+		var port uint16
+		if _, err := fmt.Sscanf(local[1], "%X", &port); err != nil {
+			t.Fatalf("parse /proc/net/tcp line %q: %v", line, err)
+		}
+		ports = append(ports, port)
+	}
+	return ports
+}
+
+// WaitMonPorts waits up to limit until the EstablishedMonPorts of ctr
+// satisfy ok, and returns them.
+func WaitMonPorts(t *testing.T, ctx context.Context, ctr testcontainers.Container, limit time.Duration, what string, ok func([]uint16) bool) []uint16 {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		ports := EstablishedMonPorts(t, ctx, ctr)
+		if ok(ports) {
+			return ports
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("within %s the established MON connections of %s have local ports %v, want %s", limit, ctr.GetContainerID(), ports, what)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
 }
