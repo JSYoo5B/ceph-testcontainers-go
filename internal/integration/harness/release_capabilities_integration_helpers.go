@@ -14,7 +14,6 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is
@@ -62,10 +61,15 @@ type releaseCapability struct {
 	// never looks at the release, so a patched image is classified by what
 	// it actually has.
 	Detect func(t *testing.T, ctx context.Context, cluster *ceph.Container) bool
-	// releases classifies the rows that no tool reveals, by major release.
+	// releases classifies the rows that no tool reveals, and the rows whose
+	// fixture detection the contract must not trust to set its own
+	// expectation, by major release.
 	// Every supported release is listed; a release that is not is an
 	// explicit failure of the test configuration, not a guess.
 	Releases map[int]bool
+	// FirstPatch narrows a supported major release of Releases to its
+	// stable patches from FirstPatch[major] on (major.2.FirstPatch[major]).
+	FirstPatch map[int]int
 	// refusal is the text of the classified error the fixture returns where
 	// the capability is missing. Empty when the fixture does not refuse and
 	// the contract proves the behaviour another way.
@@ -100,14 +104,19 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:  "RGW user-scope rate limits need Ceph 20 or later",
 	},
 	CapabilityCephFSSnapshotPath: {
-		ID:      CapabilityCephFSSnapshotPath,
-		Detect:  detectCephFSSnapshotPath,
-		refusal: "(Squid 19.2.4 and later)",
+		ID: CapabilityCephFSSnapshotPath,
+		// The fixture detects the MGR command; the expectation comes from
+		// the release, so a broken detection fails instead of passing as a
+		// refusal.
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		FirstPatch: map[int]int{19: 4},
+		refusal:    "(Squid 19.2.4 and later)",
 	},
 	CapabilityCephFSMirrorDirectoryList: {
-		ID:      CapabilityCephFSMirrorDirectoryList,
-		Detect:  detectCephFSMirrorDirectoryList,
-		refusal: "(Squid 19.2.4 and later)",
+		ID:         CapabilityCephFSMirrorDirectoryList,
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		FirstPatch: map[int]int{19: 4},
+		refusal:    "(Squid 19.2.4 and later)",
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
@@ -156,10 +165,24 @@ func ClassifyRelease(row releaseCapability, version string) (bool, error) {
 		return false, errors.New("capability " + string(row.ID) + " has no expectation for Ceph " + version +
 			"; add the release to releaseCapabilities after observing it")
 	}
+	if first, narrowed := row.FirstPatch[major]; supported && narrowed {
+		match := cephStablePattern.FindStringSubmatch(version)
+		if match == nil {
+			return false, errors.New("capability " + string(row.ID) + ": Ceph " + version + " is not a stable patch release")
+		}
+		patch, err := strconv.Atoi(match[1])
+		if err != nil {
+			return false, errors.New("capability " + string(row.ID) + ": " + err.Error())
+		}
+		return patch >= first, nil
+	}
 	return supported, nil
 }
 
-var cephReleasePattern = regexp.MustCompile(`^(\d+)\.\d+\.\d+$`)
+var (
+	cephReleasePattern = regexp.MustCompile(`^(\d+)\.\d+\.\d+$`)
+	cephStablePattern  = regexp.MustCompile(`^\d+\.2\.(\d+)$`)
+)
 
 func cephMajor(version string) (int, error) {
 	match := cephReleasePattern.FindStringSubmatch(version)
@@ -290,37 +313,4 @@ func detectMessengerDump(t *testing.T, ctx context.Context, cluster *ceph.Contai
 		}
 		return strings.Contains(string(help), "messenger dump")
 	})
-}
-
-// detectCephFSSnapshotPath reads the command list of the active MGR, as the
-// fixture does before it creates or reads a subvolume snapshot.
-func detectCephFSSnapshotPath(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
-	t.Helper()
-	return cachedCapability(t, cluster, CapabilityCephFSSnapshotPath, func() bool {
-		return managerListsCommand(t, ctx, cluster, CapabilityCephFSSnapshotPath)
-	})
-}
-
-// detectCephFSMirrorDirectoryList reads the command list of the source
-// cluster's active MGR, as the mirror fixture does before it reads the
-// directory policy. The mirroring module must be enabled, which mirror.Run
-// does, so call it after the fixture started.
-func detectCephFSMirrorDirectoryList(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
-	t.Helper()
-	return cachedCapability(t, cluster, CapabilityCephFSMirrorDirectoryList, func() bool {
-		return managerListsCommand(t, ctx, cluster, CapabilityCephFSMirrorDirectoryList)
-	})
-}
-
-// managerListsCommand reports whether the active MGR lists the command
-// whose literal words are id.
-func managerListsCommand(t *testing.T, ctx context.Context, cluster *ceph.Container, id capabilityID) bool {
-	t.Helper()
-	probe, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	listed, err := mgrcommand.Listed(probe, cluster, strings.Fields(string(id))...)
-	if err != nil {
-		t.Fatalf("capability %q: %v", id, err)
-	}
-	return listed
 }

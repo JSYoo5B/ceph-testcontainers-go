@@ -12,8 +12,9 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 )
 
-// CephFSSnapshotPathRefused reports whether cluster's active MGR cannot read
-// subvolume snapshot paths (CapabilityCephFSSnapshotPath). When it cannot,
+// CephFSSnapshotPathRefused reports whether cluster runs a release without
+// subvolume snapshot paths (CapabilityCephFSSnapshotPath, Squid 19.2.0 to
+// 19.2.3). On such a release
 // it proves that volume.CreateSnapshot is refused before any change, with no
 // descriptor and no snapshot of volume, and the caller returns: that refusal
 // is the whole contract of the case on such a cluster.
@@ -35,9 +36,10 @@ func CephFSSnapshotPathRefused(t *testing.T, ctx context.Context, cluster *ceph.
 	return true
 }
 
-// CephFSMirrorDirectoryListRefused reports whether the source cluster's
-// active MGR cannot list the native mirroring policy
-// (CapabilityCephFSMirrorDirectoryList). When it cannot, it proves that
+// CephFSMirrorDirectoryListRefused reports whether the source cluster runs a
+// release that cannot list the native mirroring policy
+// (CapabilityCephFSMirrorDirectoryList, Squid 19.2.0 to 19.2.3). On such a
+// release it proves that
 // operation, which reads the policy, is refused before any change, with the
 // fixture's registered directories unchanged, and the caller returns. detail
 // is a part of the refusal's text, such as its operation.
