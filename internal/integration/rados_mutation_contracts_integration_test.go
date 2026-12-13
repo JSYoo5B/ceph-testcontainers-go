@@ -83,6 +83,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 	}
 
 	var contracts struct {
+		Zero                 int            `json:"zero"`
 		Zeroed               contractObject `json:"zeroed"`
 		ZeroedExpected       string         `json:"zeroed_expected"`
 		CreateExclusive      int            `json:"create_exclusive"`
@@ -102,8 +103,8 @@ func TestRADOSMutationContracts(t *testing.T) {
 	}
 	phase(&contracts, "contracts", pool, namespace)
 	// zero keeps the size and clears only the range.
-	if contracts.Zeroed.Size != 8192 || contracts.Zeroed.Data != contracts.ZeroedExpected {
-		t.Fatalf("zero: %+v", contracts.Zeroed)
+	if contracts.Zero != 0 || contracts.Zeroed.Size != 8192 || contracts.Zeroed.Data != contracts.ZeroedExpected {
+		t.Fatalf("zero: result %d, %+v", contracts.Zero, contracts.Zeroed)
 	}
 	// An exclusive create of an existing object is refused with EEXIST, also
 	// as part of a compound write, which then changes nothing; an idempotent
