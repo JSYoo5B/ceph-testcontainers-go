@@ -71,7 +71,9 @@ testcontainers.CleanupContainer(t, sut)
   sees as an I/O error; keep `Timeout` longer than any fault the test injects
   into the OSDs. It is what lets an unmount end after the cluster is gone. A
   refused mount closes its sessions before it returns, so the mount, like the
-  unmount, is bounded by six times `Timeout` plus 30 seconds. The key is passed to mount(2) only; neither the record, the
+  unmount, runs under a deadline of six times `Timeout` (in whole seconds)
+  plus 30 seconds; at the deadline it is killed and given 10 more seconds to
+  exit (see [Kernel client ownership](../../ceph/kernelclient/README.md#recovery)). The key is passed to mount(2) only; neither the record, the
   fixture nor an error carries it.
 - It confirms the mount at its point (mount ID, superblock device, source and
   options, without the secret) in `Container.Mount`, and finds the one MDS

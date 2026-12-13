@@ -289,18 +289,19 @@ func Inspect(ctx context.Context, img string, opts ...testcontainers.ContainerCu
 // orphaned CephFS mount, then unmounts the filesystem of each orphaned kernel
 // RBD mapping that has one and unmaps the mapping, after
 // checking that its native identity is still the recorded one, and confirms
-// its absence. It waits for each release at most six times the Timeout of
-// the fixture that made the resource plus 30 seconds: with the cluster gone
-// the kernel client's requests fail after that Timeout, but a kernel RBD
-// unmap that waits for the image's watch can outlast the wait. Bound the
-// whole call with ctx. It retires the records of released and stale resources. It
+// its absence. Each release runs under a deadline of six times the Timeout
+// of the fixture that made the resource (in whole seconds) plus 30 seconds:
+// with the cluster gone the kernel client's requests fail after that
+// Timeout, but a kernel RBD unmap that waits for the image's watch can
+// outlast the deadline. Bound the whole call with ctx. It retires the records of released and stale resources. It
 // leaves owned, ambiguous, pending and inaccessible records and every
 // resource without a record alone, never lazily detaches a mount, never
 // forces an unmap and never kills a consumer: a mount that a consumer still
-// holds and a device that is open stay retained. A release that has not
-// ended within its wait is killed and is pending: the kernel releases the
-// resource, and the command the engine lock, only when the kernel operation
-// ends.
+// holds and a device that is open stay retained. At the deadline the
+// release command is killed and given 10 more seconds to exit; if it exits,
+// the resource is read again and is released when it is gone and retained
+// when it is present. One that has not exited is pending and keeps the
+// engine lock, whether or not its mapping or mount is still present.
 //
 // It returns the Inventory of what it did, with an UnresolvedError when a
 // resource stays unresolved. img and opts are those of Inspect.

@@ -65,11 +65,12 @@ type Config struct {
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
 	// unmap after the cluster is gone can end. Keep it longer than any fault
-	// the test injects into the OSDs. The fixture waits for the unmap at
-	// most six times Timeout plus 30 seconds and reports one that has not
-	// ended then as pending; a wait for the image's watch to be registered
-	// again or removed is not bounded by osd_request_timeout. Zero is two
-	// minutes.
+	// the test injects into the OSDs. A wait for the image's watch to be
+	// registered again or removed is not bounded by osd_request_timeout. The
+	// unmap runs under a deadline of six times Timeout (in whole seconds)
+	// plus 30 seconds; at the deadline it is killed and given 10 more seconds
+	// to exit, and it is pending, keeping the engine lock, only if it has not
+	// exited then. Zero is two minutes.
 	Timeout time.Duration
 	// HelperNetwork maps from the network namespace of the fixture's helper,
 	// which is attached to the cluster's public bridge, instead of the engine
@@ -87,10 +88,10 @@ type Config struct {
 	// reaches no cluster: its unmap by kernelclient.Recover waits for its
 	// requests to time out, as after the loss of the cluster. Timeout does not
 	// bound a wait for the image's watch to be registered again or removed, so
-	// such an unmap can also be reported pending and keep the mapping and the
-	// engine lock until the engine kernel restarts. A host-network cluster is
-	// refused with ceph.ErrInvalidRequest: there the helper has no endpoint of
-	// its own.
+	// such an unmap can also end pending and keep the engine lock until the
+	// engine kernel restarts, whether or not its device is still on the RBD bus.
+	// A host-network cluster is refused with ceph.ErrInvalidRequest: there the
+	// helper has no endpoint of its own.
 	HelperNetwork bool
 	// Filesystem selects the filesystem mode: Run creates Image itself,
 	// maps it and mounts its ext4 filesystem for WithMount, instead of

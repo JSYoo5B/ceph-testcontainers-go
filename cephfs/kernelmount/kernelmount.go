@@ -66,10 +66,12 @@ type Config struct {
 	// osd_request_timeout: an OSD request that has not completed after
 	// Timeout fails, which the consumer sees as an I/O error, so that an
 	// unmount after the cluster is gone ends. Keep it longer than any fault
-	// the test injects into the OSDs. The mount and the unmount are each
-	// bounded by six times Timeout plus 30 seconds: a refused mount closes
-	// its sessions before it returns, and each wait may last Timeout. Zero
-	// is two minutes.
+	// the test injects into the OSDs. The mount and the unmount each run
+	// under a deadline of six times Timeout (in whole seconds) plus 30
+	// seconds: a refused mount closes its sessions before it returns, and
+	// each wait may last Timeout. At the deadline the command is killed and
+	// given 10 more seconds to exit; one that has not exited then is pending
+	// and keeps the engine lock. Zero is two minutes.
 	Timeout time.Duration
 	// HelperNetwork mounts from the network namespace of the fixture's helper,
 	// which is attached to the cluster's public bridge, instead of the engine
