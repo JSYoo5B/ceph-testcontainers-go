@@ -295,7 +295,16 @@ releases what exists, in dependency order: the mount, the mapping and then
 the image, by its image ID. The consumers come first: while a consumer's bind
 holds the mount, `Terminate` returns an error that matches
 `kernelclient.ErrUnresolved`, names the holders and changes nothing, and can
-be called again after the consumer is gone. rbd moves an image to the
+be called again after the consumer is gone. A process outside every
+container can hold the mount as well: a mount namespace created after the
+mount starts with a copy of it, so a host service that runs in a private
+mount namespace, such as systemd's `fstrim.service` or
+`fwupd-refresh.service`, holds the mount until it exits. `ObserveMount`
+reports it as a holder with its process and command and an empty
+`ContainerID`, and `Terminate` and `Remount` refuse while it runs, as for a
+consumer, without waiting for it. A test that checks which consumers hold the
+mount compares the holders' container IDs with the containers it started and
+leaves out holders without one. rbd moves an image to the
 trash only by name: Terminate moves the owned image under the name its ID
 has at that moment, requires the owned ID in the trash afterwards and
 removes that trash entry by its ID. rbd refuses a move with `EBUSY` before

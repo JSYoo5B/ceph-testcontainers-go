@@ -144,6 +144,18 @@ it returns an error that matches `kernelclient.ErrUnresolved` with the
 outcome `retained` and the holders, keeps the helper and can be called again
 after the consumer is gone. It never detaches lazily.
 
+A process outside every container can hold the mount as well. The private
+bind of `/run/ctg-kernel-clients/mounts` keeps later mounts from propagating,
+but a mount namespace created after the mount starts with a copy of it. A
+host service that runs in a private mount namespace, such as systemd's
+`fstrim.service` or `fwupd-refresh.service`, therefore holds the mount until
+it exits. `Observe` reports it as a holder with its process and command and
+an empty `ContainerID`. `Terminate` treats it like a consumer: it returns
+`kernelclient.ErrUnresolved` with that holder and does not wait for it, and
+a later call succeeds once the process has exited. A test that checks which
+consumers hold the mount compares the holders' container IDs with the
+containers it started and leaves out holders without one.
+
 Another program on the engine host can displace the mount under its own
 point. While another mount covers it there, `Observe` reports it `covered`
 and `Terminate` returns an error that matches `kernelclient.ErrUnresolved`
