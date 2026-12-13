@@ -102,6 +102,10 @@ type ownedImage struct {
 	// moving is set while a trash move by name has an outcome that the
 	// owned image ID in the trash has not confirmed.
 	moving string
+	// kept is the unresolved outcome of an earlier removal. A later removal
+	// returns it and changes nothing, also when a failed helper removal
+	// makes Terminate run again.
+	kept error
 }
 
 func validateFilesystem(config Config) error {
@@ -160,6 +164,9 @@ func poolArgs(pool, namespace string) []string {
 
 // rbd runs the rbd CLI in the helper as the fixture's client.
 func (c *Container) rbd(ctx context.Context, op string, args ...string) (supervised.Result, error) {
+	if c.runRBD != nil {
+		return c.runRBD(args)
+	}
 	argv := append([]string{"rbd", "--id", c.config.Client.User()}, args...)
 	result, err := supervised.Command(ctx, c.Container, "rbd "+args[0], time.Minute, 1<<20, 8<<10, argv...)
 	if err != nil {
@@ -759,12 +766,20 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 // an image under the reserved name after a create whose outcome is unknown,
 // and the owned image after a move whose outcome the owned ID in the trash
 // did not confirm. It never restores or removes another entry.
-func (c *Container) removeImage(ctx context.Context) error {
+func (c *Container) removeImage(ctx context.Context) (err error) {
 	const op = "remove the filesystem image"
 	o := &c.owned
 	if !o.started || o.removed {
 		return nil
 	}
+	if o.kept != nil {
+		return o.kept
+	}
+	defer func() {
+		if errors.Is(err, kernelclient.ErrUnresolved) {
+			o.kept = err
+		}
+	}()
 	if o.uncertain {
 		if err := c.resolveCreate(ctx, op); err != nil || o.removed {
 			return err
@@ -842,6 +857,23 @@ func (c *Container) trash(ctx context.Context, op, pool, namespace string) ([]tr
 	return entries, nil
 }
 
+// trashMoveFailure classifies an rbd trash mv that exited nonzero. librbd
+// refuses with EBUSY before it moves anything, such as while the kernel
+// client's watch outlives the unmap briefly, so the image stays where it was
+// and the move is retried until expired. Any other failure can come after
+// librbd added the trash entry and before it removed the image's name, so
+// the move has no known outcome. known reports whether the outcome is known.
+func trashMoveFailure(op, spec, id string, moved supervised.Result, expired bool) (retry, known bool, err error) {
+	if moved.ExitCode != ebusy {
+		return false, false, retained(op, "rbd trash mv %s exited %d: %s; the move of the fixture's image %s has no known outcome and may have left its trash entry; trash entries of that name were not restored",
+			spec, moved.ExitCode, lastLine(moved.Stderr), id)
+	}
+	if expired {
+		return false, true, nativeFailure(op, "rbd trash mv %s exited %d: %s; the image %s stays", spec, moved.ExitCode, lastLine(moved.Stderr), id)
+	}
+	return true, true, nil
+}
+
 // trashOwned moves the owned image to the trash under the name that its ID
 // has now, and requires the owned ID in the trash afterwards: the move of
 // that name then moved the owned image. A move whose outcome is unknown, or
@@ -874,11 +906,12 @@ func (c *Container) trashOwned(ctx context.Context, op string) error {
 		if moved.ExitCode == 0 {
 			break
 		}
-		// A refused move moved nothing.
-		o.moving = ""
-		// The kernel client's watch can outlive the unmap briefly.
-		if moved.ExitCode != ebusy || time.Now().After(deadline) {
-			return nativeFailure(op, "rbd trash mv %s exited %d: %s; the image %s stays", spec, moved.ExitCode, lastLine(moved.Stderr), p.ID)
+		retry, known, err := trashMoveFailure(op, spec, p.ID, moved, time.Now().After(deadline))
+		if known {
+			o.moving = ""
+		}
+		if !retry {
+			return err
 		}
 		select {
 		case <-ctx.Done():

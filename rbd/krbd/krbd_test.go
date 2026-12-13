@@ -1,6 +1,7 @@
 package krbd
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -208,5 +209,95 @@ func TestTerminateKeepsUnresolvedOutcome(t *testing.T) {
 	}
 	if err := (&Container{helperOff: true}).Terminate(t.Context()); err != nil {
 		t.Fatalf("a released fixture's later Terminate returned %v", err)
+	}
+}
+
+// TestTrashMoveFailure retries only an EBUSY refusal, which librbd returns
+// before it moves anything, and reports every other failed trash move as
+// retained with no known outcome, since librbd can fail after it added the
+// trash entry.
+func TestTrashMoveFailure(t *testing.T) {
+	busy := supervised.Result{ExitCode: ebusy, Stderr: []byte("rbd: error: image still has watchers")}
+	for name, tc := range map[string]struct {
+		moved   supervised.Result
+		expired bool
+		retry   bool
+		known   bool
+		kind    error
+	}{
+		"busy":         {busy, false, true, true, nil},
+		"busy expired": {busy, true, false, true, ceph.ErrNativeFailure},
+		"io error":     {supervised.Result{ExitCode: 5, Stderr: []byte("rbd: deferred delete error: (5) Input/output error")}, false, false, false, kernelclient.ErrUnresolved},
+		"stale":        {supervised.Result{ExitCode: 116, Stderr: []byte("rbd: deferred delete error: (116) Stale file handle")}, true, false, false, kernelclient.ErrUnresolved},
+	} {
+		retry, known, err := trashMoveFailure("op", "krbd/img", "c1", tc.moved, tc.expired)
+		if retry != tc.retry || known != tc.known || (tc.kind == nil) != (err == nil) || (tc.kind != nil && !errors.Is(err, tc.kind)) {
+			t.Errorf("%s: retry %v known %v err %v", name, retry, known, err)
+		}
+		if !tc.known && (err == nil || !strings.Contains(err.Error(), "no known outcome")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// failingHelper is a helper container whose removal fails a given number of
+// times.
+type failingHelper struct {
+	testcontainers.Container
+	failures int
+}
+
+func (h *failingHelper) Terminate(context.Context, ...testcontainers.TerminateOption) error {
+	if h.failures > 0 {
+		h.failures--
+		return errors.New("helper removal failed")
+	}
+	return nil
+}
+
+// TestTerminateKeepsUnknownTrashMove keeps a trash move with no known
+// outcome reported, and changes the image no further, when the helper's
+// removal fails and Terminate runs again: the failed move may have left the
+// owned ID in the trash, which a later removal would otherwise remove by ID.
+func TestTerminateKeepsUnknownTrashMove(t *testing.T) {
+	var calls [][]string
+	inTrash := false
+	c := &Container{
+		Container: &failingHelper{failures: 1},
+		released:  true,
+		owned:     ownedImage{started: true, reserved: "ctg-fs-x"},
+		Prepared:  PreparedImage{Pool: "krbd", ID: "c1"},
+		runRBD: func(args []string) (supervised.Result, error) {
+			calls = append(calls, args)
+			switch args[0] + " " + args[1] {
+			case "trash ls":
+				if inTrash {
+					return supervised.Result{Stdout: []byte(`[{"id":"c1","name":"fs"}]`)}, nil
+				}
+				return supervised.Result{Stdout: []byte(`[]`)}, nil
+			case "info --format":
+				return supervised.Result{Stdout: []byte(`{"id":"c1","name":"fs"}`)}, nil
+			case "trash mv":
+				// The move failed after it added the trash entry.
+				inTrash = true
+				return supervised.Result{ExitCode: 5, Stderr: []byte("rbd: deferred delete error: (5) Input/output error")}, nil
+			}
+			return supervised.Result{ExitCode: 1}, nil
+		},
+	}
+	if err := c.Terminate(t.Context()); !errors.Is(err, kernelclient.ErrUnresolved) || !strings.Contains(err.Error(), "helper removal failed") {
+		t.Fatalf("the first Terminate returned %v", err)
+	}
+	first := len(calls)
+	for range 2 {
+		if err := c.Terminate(t.Context()); !errors.Is(err, kernelclient.ErrUnresolved) || !strings.Contains(err.Error(), "no known outcome") {
+			t.Fatalf("a later Terminate returned %v", err)
+		}
+	}
+	if len(calls) != first {
+		t.Fatalf("a later Terminate ran rbd %q", calls[first:])
+	}
+	if !c.helperOff || c.owned.removed {
+		t.Fatalf("helper removed %v, image removed %v", c.helperOff, c.owned.removed)
 	}
 }
