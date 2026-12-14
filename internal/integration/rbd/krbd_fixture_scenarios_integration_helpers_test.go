@@ -449,14 +449,14 @@ func testKRBDFencedWriterHandover(t *testing.T) {
 	held(replacement, oldAddr)
 
 	// The old writer's conflicting write: the OSDs refuse the fenced
-	// session.
-	code, refusal := consumerRun(t, ctx, oldC, fmt.Sprintf(`yes ctg-krbd-conflict | head -c %d > /tmp/conflict; timeout 150 dd if=/tmp/conflict of=/dev/xvdb bs=1048576 seek=%d oflag=direct conv=fsync`,
-		krbdLengthMiB<<20, sharedMiB))
-	if code == 0 {
-		t.Fatalf("the fenced writer's conflicting write succeeded: %s", refusal)
-	}
-	if code == 124 {
-		t.Fatalf("the fenced writer's conflicting write neither failed nor completed: %s", refusal)
+	// session, which the kernel client reports as an I/O error. The device
+	// and the payload are checked first, so that only the write itself can
+	// fail; a timeout, a kill or another error fails the test.
+	mustConsumer(t, ctx, oldC, "stage the conflicting payload", fmt.Sprintf(`set -e; [ -b /dev/xvdb ]; yes ctg-krbd-conflict | head -c %[1]d > /tmp/conflict; [ "$(wc -c < /tmp/conflict)" -eq %[1]d ]`,
+		krbdLengthMiB<<20))
+	code, refusal := consumerRun(t, ctx, oldC, fmt.Sprintf(`timeout 150 dd if=/tmp/conflict of=/dev/xvdb bs=1048576 seek=%d oflag=direct conv=fsync`, sharedMiB))
+	if code != 1 || !strings.Contains(refusal, "dd: error writing '/dev/xvdb': Input/output error") {
+		t.Fatalf("the fenced writer's conflicting write exited %d, want 1 with an I/O error: %s", code, refusal)
 	}
 	t.Logf("KRBD_HANDOVER_REFUSED exit=%d %q", code, refusal)
 	if got := librbdExtent(t, ctx, admin, spec, sharedMiB, krbdLengthMiB); got != newMarker {
