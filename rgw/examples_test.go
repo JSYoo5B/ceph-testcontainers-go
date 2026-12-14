@@ -8,6 +8,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// With SkipUserCreation the gateway has no default test credentials.
+// Create a user before signing requests to its endpoint.
 func ExampleRun() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()

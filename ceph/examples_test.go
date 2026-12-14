@@ -5,12 +5,11 @@ import (
 	"log"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// A failed startup may still return a cluster. Register cleanup before
+// checking err so a partially started cluster cannot escape the test.
 func ExampleRun() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
@@ -32,36 +31,8 @@ func ExampleRun() {
 	}
 }
 
-// Options from several service packages start one cluster that serves RBD,
-// CephFS and S3 clients together.
-func ExampleRun_services() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
-	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, image,
-		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)),
-		rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
-		cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
-		rgw.WithGateways(rgw.Config{Name: "s3"}),
-	)
-	defer func() {
-		if err := testcontainers.TerminateContainer(cluster); err != nil {
-			log.Printf("failed to terminate container: %s", err)
-		}
-	}()
-	if err != nil {
-		panic(err)
-	}
-	_ = cephfs.Filesystems(cluster)
-	_, _ = rgw.Gateways(context.Background(), cluster)
-}
-
-// Role images are one ImageOptions value, passed to Run once through the grouped
-// option function WithImageOptions. The image argument is empty because the set
-// is the one image configuration. The subject is the composition of separate,
-// smaller role images, so the references are placeholders for such builds; a
-// test that does not need smaller pulls passes one official image to Run
-// instead. This example is compiled, so the snippet it shows cannot drift from
-// the API; it is not run.
+// A conflicting Run image is rejected when WithImageSet selects the role
+// images. Leave that argument empty and supply your own registry references.
 func ExampleWithImageOptions() {
 	ctx := context.Background()
 	images := ceph.ImageSet{Essential: "registry.example.com/ceph-core:20.2.4", Client: "registry.example.com/ceph-client:20.2.4"}
@@ -76,8 +47,8 @@ func ExampleWithImageOptions() {
 	}
 }
 
-// OSD storage is one OSDStorage value, passed to Run once through the grouped
-// option function WithOSDStorage. Compiled, not run.
+// Repeating a storage field across options is rejected. Build the storage
+// value first and pass it to WithOSDStorage once.
 func ExampleWithOSDStorage() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
@@ -93,8 +64,8 @@ func ExampleWithOSDStorage() {
 	}
 }
 
-// Network and Messenger settings are one NetworkConfig value, passed to Run once
-// through the grouped option function WithNetworkConfig. Compiled, not run.
+// NetworkConfig methods return a copy. Discarding the result would leave
+// the original network settings in place.
 func ExampleWithNetworkConfig() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
@@ -110,6 +81,8 @@ func ExampleWithNetworkConfig() {
 	}
 }
 
+// Pool defaults must fit the initial OSD count. Provision all three OSDs
+// at startup when requesting three replicas.
 func ExampleWithClusterConfig() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
@@ -125,6 +98,8 @@ func ExampleWithClusterConfig() {
 	}
 }
 
+// A clean cluster can still have a stopped service. Use the inventory to
+// locate a service and check readiness separately.
 func ExampleObserver() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()

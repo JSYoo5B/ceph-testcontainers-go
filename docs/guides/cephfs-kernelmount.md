@@ -175,15 +175,8 @@ alone.
 The mount composes with the server-side building blocks of
 [cephfs/subvolume](cephfs-subvolume.md) and the cluster's condition APIs.
 None of them needs anything from this package beyond `Run`, `WithMount` and
-`Mount`. The examples in `example_test.go` (`Example_tenantAccess`,
-`Example_byteQuota`, `Example_seededClone`) compile against the public API;
-the tests named below run each composition in the `cephfs_kernel_mount`
-batch on a Linux engine:
-
-```sh
-CGO_ENABLED=0 go test -tags integration,ci_optional,ci_batch_cephfs_kernel_mount -count=1 -v \
-  -run '^TestCephFSKernelMountTenants$' ./internal/integration/cephfs
-```
+`Mount`. For each mount, [register cleanup](contexts-and-cleanup.md#a-sut-using-a-kernel-client)
+before checking its error. Remove the SUT before the mount.
 
 ### Tenants and read-only access
 
@@ -199,6 +192,16 @@ behind. Two kinds of read-only access differ:
 - A grant with `Access: "r"`, mounted read-write, lets the SUT read. The
   server refuses its writes: a create fails with `EACCES` from the MDS and an
   overwrite with `EPERM`.
+
+To isolate the source of a refusal, attempt the same create with each
+configuration. Give the writer an `rw` grant on the same subvolume.
+
+```golang
+var reader *subvolume.Authorization
+reader, err = tenant.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "reader", Access: "r"})
+serverCheck := kernelmount.Config{Filesystem: fs, Client: reader.Client, Root: tenant.Path}
+kernelCheck := kernelmount.Config{Filesystem: fs, Client: writer.Client, Root: tenant.Path, ReadOnly: true}
+```
 
 A directory that a mount leaves out is not protected either: only the
 identity's caps are.
@@ -220,6 +223,16 @@ count that the MDS last sent it:
 - After the limit is raised and the client has it, the same descriptor
   writes again; nothing has to be reopened or remounted.
 
+For example, lower a 64 MiB quota and restore it for the same writer.
+Bound both waits and the write loop by the test deadline.
+
+```golang
+err = volume.Resize(ctx, 8<<20)
+// Wait until df -kP /data reports 8192 KiB, then write until EDQUOT.
+err = volume.Resize(ctx, 64<<20)
+// Wait for 65536 KiB before retrying the failed write.
+```
+
 A file-count quota (`ceph.quota.max_files`) counts every file and directory
 below its directory, the directory included (`ceph.dir.rentries`). There is
 no API for it: set it as an xattr from an administrator's client
@@ -235,6 +248,18 @@ taken is not in it. Authorize and mount the completed clone for another SUT.
 Changes in the clone leave the source and the snapshot as they were. Release
 in order: the SUT, the mount, the clone's grant (`Deauthorize`, then
 `Client.Remove`), the clone, the snapshot.
+
+```golang
+var snapshot *subvolume.Snapshot
+var clone *subvolume.Clone
+var copied *subvolume.Subvolume
+
+// Flush and close the seed file before taking the snapshot.
+snapshot, err = source.CreateSnapshot(ctx, "seed")
+clone, err = snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copy"})
+copied, err = clone.Wait(ctx)
+// Authorize the new client on copied and mount copied.Path.
+```
 
 ### MDS takeover
 
