@@ -6,6 +6,7 @@ package cephfs_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -20,6 +21,61 @@ func flockOps(t *testing.T, rule, kind, wait int, inode uint64, flag string) []m
 		t.Fatal(err)
 	}
 	return ops
+}
+
+func TestFlockRequestIdentity(t *testing.T) {
+	w := flockWait{client: 4321, rule: 2, inode: 0x10000000001}
+	for name, change := range map[string]func(*mdsRequestOp){
+		"other tid":      func(op *mdsRequestOp) { op.TypeData.ReqID.TID++ },
+		"missing tid":    func(op *mdsRequestOp) { op.TypeData.ReqID.TID = 0 },
+		"other client":   func(op *mdsRequestOp) { op.TypeData.ReqID.Entity.Num++ },
+		"missing client": func(op *mdsRequestOp) { op.TypeData.ReqID.Entity.Num = 0 },
+		"missing type":   func(op *mdsRequestOp) { op.TypeData.ReqID.Entity.Type = "" },
+		"missing reqid":  func(op *mdsRequestOp) { *op = mdsRequestOp{Description: op.Description} },
+		"no description": func(op *mdsRequestOp) { op.Description = "" },
+		"no text tid":    func(op *mdsRequestOp) { op.Description = strings.Replace(op.Description, ":7 ", ": ", 1) },
+		"both tids zero": func(op *mdsRequestOp) {
+			op.TypeData.ReqID.TID = 0
+			op.Description = strings.Replace(op.Description, ":7 ", ":0 ", 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ops := flockOps(t, 2, 2, 1, w.inode, flockWaitingStage)
+			change(&ops[0])
+			if err := validateFlockOps(ops); err == nil {
+				t.Error("invalid sample admitted to disappearance poll")
+			}
+			if seen, found, waiting := w.find(ops); found || waiting {
+				t.Errorf("invalid request satisfied wait: %+v", seen)
+			}
+		})
+	}
+	if _, err := parseMDSRequestOps([]byte(`{"ops":[null]}`)); err == nil {
+		t.Error("null row accepted as evidence of absence")
+	}
+	for _, sample := range []string{`{"ops":[]}`, `{"ops":[{"description":"peer_request(mds.1:9)"}]}`} {
+		ops, err := parseMDSRequestOps([]byte(sample))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateFlockOps(ops); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := findMDSRequest(ops, w.client, "setfilelock", 0); present {
+			t.Errorf("unrelated sample held a lock: %s", sample)
+		}
+	}
+	ops := flockOps(t, 2, 2, 1, w.inode, flockWaitingStage)
+	if err := validateFlockOps(ops); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := findMDSRequest(ops, w.client, "setfilelock", 0); !present {
+		t.Error("valid waiter treated as gone")
+	}
+	ops[0].Description = strings.Replace(ops[0].Description, " setfilelock ", " lookup setfilelock ", 1)
+	if _, found, waiting := w.find(ops); found || waiting {
+		t.Error("operation name inside the arguments matched a waiter")
+	}
 }
 
 func TestFlockWaitRequiresTheWaitingStage(t *testing.T) {

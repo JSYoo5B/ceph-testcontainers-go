@@ -1682,7 +1682,7 @@ func (op mdsRequestOp) Events() []string {
 
 func parseMDSRequestOps(data []byte) ([]mdsRequestOp, error) {
 	var dump struct {
-		Ops *[]mdsRequestOp `json:"ops"`
+		Ops []*mdsRequestOp `json:"ops"`
 	}
 	if err := json.Unmarshal(data, &dump); err != nil {
 		return nil, err
@@ -1690,7 +1690,33 @@ func parseMDSRequestOps(data []byte) ([]mdsRequestOp, error) {
 	if dump.Ops == nil {
 		return nil, errors.New("the dump has no ops")
 	}
-	return *dump.Ops, nil
+	ops := make([]mdsRequestOp, len(dump.Ops))
+	for i, op := range dump.Ops {
+		if op == nil {
+			return nil, fmt.Errorf("ops[%d] is null", i)
+		}
+		ops[i] = *op
+	}
+	return ops, nil
+}
+
+// clientOperation returns the operation only when both representations of
+// the request agree on a complete client ID and TID.
+func (op mdsRequestOp) clientOperation() string {
+	id := op.TypeData.ReqID
+	if id.Entity.Type != "client" || id.Entity.Num == 0 || id.TID == 0 {
+		return ""
+	}
+	prefix := fmt.Sprintf("client_request(client.%d:%d ", id.Entity.Num, id.TID)
+	rest, ok := strings.CutPrefix(op.Description, prefix)
+	if !ok {
+		return ""
+	}
+	name, _, ok := strings.Cut(rest, " ")
+	if !ok {
+		return ""
+	}
+	return name
 }
 
 // findMDSRequest returns the request of client whose operation is op, such
@@ -1699,8 +1725,7 @@ func parseMDSRequestOps(data []byte) ([]mdsRequestOp, error) {
 func findMDSRequest(ops []mdsRequestOp, client uint64, op string, tid uint64) (mdsRequestOp, bool) {
 	for _, candidate := range ops {
 		reqid := candidate.TypeData.ReqID
-		prefix := fmt.Sprintf("client_request(client.%d:%d %s ", client, reqid.TID, op)
-		if reqid.Entity.Type == "client" && reqid.Entity.Num == client && (tid == 0 || reqid.TID == tid) && strings.HasPrefix(candidate.Description, prefix) {
+		if reqid.Entity.Num == client && (tid == 0 || reqid.TID == tid) && candidate.clientOperation() == op {
 			return candidate, true
 		}
 	}
