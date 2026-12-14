@@ -45,7 +45,9 @@ with `TODO` in the draft and review those gaps together.
 Link directly to authoritative external references, including the Ceph,
 Testcontainers and Docker manuals and relevant companion projects. Explain
 the point that matters here so readers can compare it with the reference.
-Keep issue and pull request history out of documentation. Cite a repository
+Keep development history out of documentation. When an issue is the only
+record of a native result, link it from the evidence for that claim and
+summarize the observation alongside it. Cite a repository
 discussion only when an otherwise unintelligible decision requires context
 that the page cannot reasonably convey. Summarize the decision on the page.
 

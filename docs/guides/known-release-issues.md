@@ -132,7 +132,8 @@ The module does not list the snapshots of a missing group.
   [Differences you may hit in your own native checks](releases-and-images.md#differences-you-may-hit-in-your-own-native-checks)).
 - Guidance: check that the group exists (`rbd group ls`) before listing its
   snapshots from Python on 20.2.4, or run the listing in a child process.
-- Evidence: native research; no
+- Evidence: native research in
+  [#502](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/502); no
   case manual.
 
 ### Python `RBD().trash_purge` with a cutoff
@@ -333,7 +334,8 @@ cannot be prevented.
   affinity.
 - Guidance: do not assert which daemon is active right after removing another
   filesystem on Squid.
-- Evidence: native research;
+- Evidence: native research in
+  [#506](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/506);
   `TestCephFSRemovalKeepsSurvivorAffinity` covers the fixture's wait.
 
 ### Snapshot schedules of a removed filesystem
@@ -347,7 +349,8 @@ schedules, with their counts, and receives scheduled snapshots.
 - Not affected: Squid 19.2.7, Tentacle 20.2.4 and Umbrella 21.2.0 drop them.
 - Guidance: restore every `snapschedule.Lease`, and remove the schedules the
   SUT added, before removing a filesystem.
-- Evidence: native research; no
+- Evidence: native research in
+  [#507](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/507); no
   case manual.
 
 ### Session RESET after MDS journal replay
@@ -364,7 +367,8 @@ live client reconnected after the replay keeps its name.
   name and accept the RESET.
 - Guidance: a test of session reclaim after an MDS restart must expect
   `EPERM` on the affected releases.
-- Evidence: native research; no
+- Evidence: native research in
+  [#513](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/513); no
   case manual.
 
 ### Session open while the client's previous session is closing
@@ -398,7 +402,8 @@ writes fail with `ENOSPC` instead.
   `-ENOSPC` and recover when the pool has space again.
 - Guidance: do not let a data pool fill under such a client on the affected
   releases; its later calls do not return.
-- Evidence: native research; no
+- Evidence: native research in
+  [#514](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/514); no
   case manual.
 
 ### Subvolume removal with retained snapshots on a full cluster
@@ -482,7 +487,8 @@ release only. All three releases accept signed requests. Every other unsigned
   19.2.5 checks no header at all.
 - Guidance: sign `Content-Type` and `x-amz-content-sha256` when the client
   sends them.
-- Evidence: native research; no
+- Evidence: native research in
+  [#498](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/498); no
   case manual. A check of the same header stops RGW multisite on Squid 19.2.6
   ([below](#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
 
@@ -516,7 +522,8 @@ create-once completion of the same key answers 200.
   evaluate both headers on the completion.
 - Guidance: send the ETag unquoted, and do not rely on conditional
   completions on Squid.
-- Evidence: native research; no
+- Evidence: native research in
+  [#499](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/499); no
   case manual.
 
 ### SSE-C multipart completion without the key
@@ -657,7 +664,8 @@ roles). 99 roles list correctly. The fixture never lists roles.
 - Affected: Tentacle 20.2.4.
 - Not affected: Squid 19.2.5 and Umbrella 21.2.0 list 105.
 - Guidance: read a known role with `role get` instead.
-- Evidence: native research; no
+- Evidence: native research in
+  [#500](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/500); no
   case manual.
 
 ### `radosgw-admin` reads of a bucket's index shards
@@ -708,7 +716,9 @@ contain. The module does not repeat the command.
   issue only when the error also shows the thread's submissions with their
   replies and the cluster was healthy, with every PG `active+clean`, when
   the command was stopped.
-- Evidence: native research; no
+- Evidence: native research in
+  [#909](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/909) and
+  [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469); no
   case manual.
 
 ### SSE-S3 key left in Vault
