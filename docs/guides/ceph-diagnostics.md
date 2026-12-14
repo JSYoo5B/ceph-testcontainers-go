@@ -62,8 +62,10 @@ use the [finalize](ceph-finalize.md) package instead.
 `kernelmount.Container` or, for a fixture whose handle is gone, the
 `RecordID` of its owner record (see
 [Kernel client ownership](ceph-kernelclient.md)). Collect before the
-fixtures' `Terminate`, after the consumers have done their I/O; after
-`Terminate` the helper and the owner record are gone, and the target says so.
+fixtures' `Terminate`, after the consumers have done their I/O.
+A retained mount or mapping keeps its helper for a retry.
+An ambiguous release can leave a record after the helper is gone.
+See [Kernel client release](contexts-and-cleanup.md#kernel-client-release).
 
 The collection reads, in this order: the Docker engine's kernel version and
 architecture, the cluster's FSID and, with `KernelClientConfig.InspectionImage`,
