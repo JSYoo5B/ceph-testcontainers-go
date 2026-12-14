@@ -91,8 +91,12 @@ func testKRBDLiveGrowth(t *testing.T) {
 	if got := deviceCapacity(t, ctx, consumer, "/dev/xvdb"); got != oldMiB<<20 {
 		t.Fatalf("the consumer's device has %d bytes, want %d", got, oldMiB<<20)
 	}
-	if code, out := consumerRun(t, ctx, consumer, fmt.Sprintf(`dd if=/dev/zero of=/dev/xvdb bs=1048576 seek=%d count=1 oflag=direct 2>&1`, grownMiB)); code == 0 {
-		t.Fatalf("a write past the end of the device succeeded before the growth: %s", out)
+	// The device was just read; a block device refuses a seek past its end
+	// with EINVAL, so dd cannot reach the offset. Any other outcome fails
+	// the test.
+	if code, out := consumerRun(t, ctx, consumer, fmt.Sprintf(`dd if=/dev/zero of=/dev/xvdb bs=1048576 seek=%d count=1 oflag=direct 2>&1`, grownMiB)); code != 1 ||
+		out != "dd: /dev/xvdb: Invalid argument" {
+		t.Fatalf("a write past the end of the device before the growth exited %d, want 1 with the seek refused: %s", code, out)
 	}
 
 	// The consumer's bounded workload: until it is stopped, each round reads
