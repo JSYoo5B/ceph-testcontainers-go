@@ -115,7 +115,10 @@ func fsRun(t *testing.T, ctx context.Context, ctr testcontainers.Container, scri
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _ := io.ReadAll(r)
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read the output of %q: %v", script, err)
+	}
 	return code, strings.TrimSpace(string(out))
 }
 
@@ -128,7 +131,10 @@ func tryRun(ctx context.Context, ctr testcontainers.Container, script string) (i
 	if err != nil {
 		return 0, "", err
 	}
-	out, _ := io.ReadAll(r)
+	out, err := io.ReadAll(r)
+	if err != nil {
+		return 0, "", fmt.Errorf("read the output of %q: %w", script, err)
+	}
 	return code, strings.TrimSpace(string(out)), nil
 }
 
