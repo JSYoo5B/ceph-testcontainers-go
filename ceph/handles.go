@@ -334,8 +334,12 @@ func (m *ManagerContainer) AdminSocket(ctx context.Context, args ...string) ([]b
 }
 
 // RotateKey replaces the Cephx key of this running OSD without a restart,
-// as cephadm's daemon key rotation does. The rotation is described at
-// ManagerContainer.RotateKey; the same steps and failure semantics apply.
+// updating its keyring and handing the pending key to the live daemon.
+// Until the MONs commit the pending key, both keys can authenticate.
+// A failed call may have changed the keys. Retry on the same handle to
+// settle outstanding commands and finish the rotation. If an earlier
+// handoff may still reach the OSD, a retry reuses that key until the
+// container restarts.
 // A handle of an OSD that Remove or Detach removed, or has begun to remove,
 // returns an error.
 //

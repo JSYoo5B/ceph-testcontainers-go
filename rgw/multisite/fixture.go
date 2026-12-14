@@ -238,7 +238,7 @@ func WithTopology(config TopologyConfig) Option {
 // The two-zone setup, and each further WithTopology zone, is bounded by
 // six minutes in addition to ctx. On Ceph 19.2.6 the master gateway refuses
 // the realm pull of a secondary zone unless the test binary is built with the
-// ceph_bug_79803 tag (see the repository's bug compatibility guide).
+// ceph_bug_79803 tag.
 //
 // Timing.IncrementalSync fixes qualified idle polling for each owned gateway
 // from startup, including subsequently added zones. It is qualified only for

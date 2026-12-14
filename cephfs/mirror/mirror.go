@@ -968,7 +968,7 @@ func (mirror *Container) AddDirectory(ctx context.Context, directory string) err
 // The native remove is sent only once every directory that the native policy
 // tracks is mapped or stalled, which includes an earlier removed directory
 // having left the policy; a policy that stays busy for two minutes fails the
-// call before anything is sent. See RebalanceDirectories for why. A remove
+// call before anything is sent. A remove
 // that failed or lost its reply is never sent again: a later call returns a
 // retryable error naming the native state while the policy still tracks the
 // path, even mapped, and succeeds once the path has left it.

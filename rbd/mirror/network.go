@@ -17,8 +17,7 @@ import (
 // The daemon stays running; peer and image policies remain unchanged. Restore
 // the returned handle to resume reception. Host mode has no bridge endpoint.
 //
-// It disconnects a whole endpoint, not a per-peer packet filter; see package
-// fault for delays and drops. The returned handle's Restore reconnects the
+// The interruption affects every peer on that endpoint. Restore reconnects the
 // original IP address and aliases, is retryable, and does not overwrite an
 // endpoint that someone reconnected differently. The fixture also restores
 // outstanding interruptions during cleanup.

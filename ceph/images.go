@@ -67,13 +67,10 @@ func (s ImageSet) normalized() (ImageSet, error) {
 // and validates like any Option before it creates a resource. The zero value
 // changes nothing.
 //
-//	cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)))
-//
 // Each method sets one field. Within one value a later call of the same method
 // replaces the earlier one. Run refuses a field that two WithImageOptions
 // options both set, even when they agree, so argument order never decides a
-// conflict. The pattern for every configuration group, and the composition
-// rules, are in docs/contributing/configuration-composition.md.
+// conflict.
 type ImageOptions struct {
 	images            ImageSet
 	imagesSet         bool

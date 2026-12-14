@@ -90,11 +90,10 @@ func notAppliedConfig(setting ceph.ConfigSetting, cause error) (*ConfigHandle, e
 // entries (including ceph.WithConfigFile), command-line arguments and
 // runtime overrides take precedence over the database. Some options,
 // such as osd_op_queue, apply only when a daemon starts. Check a running
-// daemon's effective value with
-// ceph.Container.Ceph(ctx, "config", "show", "osd.0", name). Configuration
-// output can contain secrets; log only selected fields. Restore of an
-// originally absent MGR module key publishes an empty value before removal
-// (see ConfigHandle.Restore for the delivery limitation).
+// daemon's effective value with ceph config show. Configuration output can
+// contain secrets. Log only selected fields. Restore of an originally absent
+// MGR module key publishes an empty value before removal. Retry Restore if
+// delivery is interrupted and check the module's effective value separately.
 //
 // Outcomes, as the handle it returns and the error:
 //   - Write acknowledged and the exact entry found at readback: real handle; nil.

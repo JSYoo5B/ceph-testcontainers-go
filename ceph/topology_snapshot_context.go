@@ -98,7 +98,7 @@ func (c *Container) Monitors(ctx context.Context) ([]*MonitorContainer, error) {
 // unless noout is set. OSD bootstrap initializes only an empty directory: it
 // refuses a non-empty partial store without a ready marker, and a ready store
 // must match the OSD's ID, UUID and cluster FSID; failed initialization is not
-// replayed (see docs/internals/osd-storage.md).
+// replayed.
 //
 //purpose:observation
 func (c *Container) OSDs(ctx context.Context) ([]*OSDContainer, error) {
