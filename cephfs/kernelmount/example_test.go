@@ -28,8 +28,9 @@ func ExampleRun() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	var mounts mountCleanup
 	if cluster != nil {
-		defer release(cluster)
+		defer mounts.finish(cluster)
 	}
 	if err != nil {
 		panic(err)
@@ -52,8 +53,7 @@ func ExampleRun() {
 		Filesystem: fs, Client: grant.Client, Root: volume.Path,
 	}))
 	if mounted != nil {
-		// After the SUT's Terminate below: a held mount stays mounted.
-		defer release(mounted)
+		defer mounts.unmount(mounted)
 	}
 	if err != nil {
 		panic(err)
@@ -82,12 +82,32 @@ func must[T any](value T, err error) T {
 	return value
 }
 
-func release(c testcontainers.Container) {
+// A retained mount needs the live cluster for a retry. Still attempt to
+// release the other mounts, even when one consumer keeps its bind.
+type mountCleanup struct {
+	retained bool
+}
+
+func (m *mountCleanup) unmount(mounted *kernelmount.Container) {
+	if !release(mounted) {
+		m.retained = true
+	}
+}
+
+func (m *mountCleanup) finish(cluster *cephfs.Container) {
+	if !m.retained {
+		release(cluster)
+	}
+}
+
+func release(c testcontainers.Container) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := c.Terminate(ctx); err != nil {
 		log.Printf("cleanup failed: %v", err)
+		return false
 	}
+	return true
 }
 
 // tenantCluster starts a CephFS cluster whose keys an older kernel client
@@ -136,7 +156,8 @@ func shell(ctx context.Context, sut testcontainers.Container, script string) (in
 func Example_tenantAccess() {
 	ctx := context.Background()
 	cluster, fs, clientImage := tenantCluster(ctx)
-	defer release(cluster)
+	var mounts mountCleanup
+	defer mounts.finish(cluster)
 	a := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant-a", SizeBytes: 64 << 20, NamespaceIsolated: true}))
 	b := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant-b", SizeBytes: 64 << 20, NamespaceIsolated: true}))
 	writer := must(a.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "a-writer", Access: "rw"}))
@@ -144,7 +165,7 @@ func Example_tenantAccess() {
 
 	restricted, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: reader.Client, Root: a.Path}))
 	if restricted != nil {
-		defer release(restricted)
+		defer mounts.unmount(restricted)
 	}
 	if err != nil {
 		panic(err)
@@ -156,7 +177,7 @@ func Example_tenantAccess() {
 
 	frozen, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: writer.Client, Root: a.Path, ReadOnly: true}))
 	if frozen != nil {
-		defer release(frozen)
+		defer mounts.unmount(frozen)
 	}
 	if err != nil {
 		panic(err)
@@ -168,7 +189,7 @@ func Example_tenantAccess() {
 
 	refused, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: writer.Client, Root: b.Path}))
 	if refused != nil {
-		defer release(refused)
+		defer mounts.unmount(refused)
 	}
 	fmt.Println(errors.Is(err, ceph.ErrNativeFailure))
 }
@@ -181,12 +202,13 @@ func Example_byteQuota() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cluster, fs, clientImage := tenantCluster(ctx)
-	defer release(cluster)
+	var mounts mountCleanup
+	defer mounts.finish(cluster)
 	volume := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "quota", SizeBytes: 64 << 20, NamespaceIsolated: true}))
 	grant := must(volume.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "writer", Access: "rw"}))
 	mounted, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
 	if mounted != nil {
-		defer release(mounted)
+		defer mounts.unmount(mounted)
 	}
 	if err != nil {
 		panic(err)
@@ -217,12 +239,13 @@ func Example_byteQuota() {
 func Example_seededClone() {
 	ctx := context.Background()
 	cluster, fs, clientImage := tenantCluster(ctx)
-	defer release(cluster)
+	var mounts mountCleanup
+	defer mounts.finish(cluster)
 	source := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 64 << 20, NamespaceIsolated: true}))
 	grant := must(source.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "seeder", Access: "rw"}))
 	seeding, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: source.Path}))
 	if seeding != nil {
-		defer release(seeding)
+		defer mounts.unmount(seeding)
 	}
 	if err != nil {
 		panic(err)
@@ -239,7 +262,7 @@ func Example_seededClone() {
 	cloneGrant := must(copied.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "clone-user", Access: "rw"}))
 	mounted, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: cloneGrant.Client, Root: copied.Path}))
 	if mounted != nil {
-		defer release(mounted)
+		defer mounts.unmount(mounted)
 	}
 	if err != nil {
 		panic(err)
