@@ -442,17 +442,23 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scoped["rbd_namespaces"], "essential,client,rbd-aux")
         self.assertEqual(scoped["rados_fixtures"], "essential,client,cephfs")
 
-    def test_pr_checks_are_separate_workflows_with_independent_entry_points(self):
+    def test_workflow_inventory_and_runtime_categories(self):
         expected = {"code.yml", "tagged-runtime.yml", "native-regressions.yml", "experiments.yml", self.PERIODIC,
                     self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.BLOCK_IO, self.KERNEL_CLIENTS, self.ARM64,
                     "structural-review.yml", "required-short.yml",
                     "structural-collect.yml", *self.ENTRY_POINTS}
         self.assertEqual(set(self.workflows), expected)
+        self.assertEqual(set(self.ENTRY_POINTS), self.GATING | self.SCOPED)
+        self.assertNotIn("test.yml", self.workflows)
+        for source in self.workflows.values():
+            self.assertNotIn("vars.CI_RELEASE_PHASE", source)
+
+    def test_block_io_dispatch_calls_tagged_runtime(self):
         block_io = self.workflows[self.BLOCK_IO]
         self.assertIn("\non:\n  workflow_dispatch:\n", block_io)
         self.assertIn("tagged-runtime.yml", block_io)
-        self.assertEqual(set(self.ENTRY_POINTS), self.GATING | self.SCOPED)
-        self.assertNotIn("test.yml", self.workflows)
+
+    def test_development_runtime_entry_points(self):
         ignored = "".join("      - " + path + "\n" for path in self.RUNTIME_PATHS_IGNORE)
         for filename, (name, category) in self.ENTRY_POINTS.items():
             with self.subTest(workflow=filename):
@@ -506,6 +512,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                     self.assertNotIn("select_declarations", callers[0])
                 self.assertNotIn("steps:", callers[0])
                 self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
+
+    def test_periodic_entry_point_and_modes(self):
         with self.subTest(workflow=self.PERIODIC):
             workflow = self.workflows[self.PERIODIC]
             self.assertRegex(workflow, r"(?m)^name: Periodic$")
@@ -648,6 +656,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertEqual(scalar(jobs["releases"], "if"), "needs.gate.outputs.run == 'true'")
             self.assert_release_caller(jobs, "all", "Periodic")
             self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
+
+    def test_release_matrix_entry_point_and_promotion_evidence(self):
         with self.subTest(workflow=self.RELEASE_MATRIX):
             workflow = self.workflows[self.RELEASE_MATRIX]
             self.assertRegex(workflow, r"(?m)^name: Release matrix$")
@@ -756,18 +766,14 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 self.assertEqual(scalar(consumer, "COVERAGE_ATTEMPT"), "${{ needs.releases.outputs.coverage_attempt }}")
                 self.assertEqual(scalar(consumer, "COVERAGE_DIGEST"), "${{ needs.releases.outputs.coverage_digest }}")
             self.assertIn("set -o pipefail", jobs["releases"])
-        for source in self.workflows.values():
-            self.assertNotIn("vars.CI_RELEASE_PHASE", source)
+
+    def test_tagged_runtime_is_reusable_only_and_checks_the_checkout(self):
         reusable = self.workflows["tagged-runtime.yml"]
         self.assertEqual(reusable.count('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'), 2)
         self.assertIn('test "$COUNT" -gt 0', reusable)
         self.assertRegex(reusable, r"(?m)^  workflow_call:")
         self.assertNotRegex(reusable, r"(?m)^  (?:push|pull_request|workflow_dispatch):")
         self.assertNotIn("concurrency:", reusable)
-        optional = self.workflows["native-regressions.yml"]
-        self.assertRegex(optional, r"(?m)^  workflow_dispatch:")
-        self.assertNotRegex(optional, r"(?m)^  (?:push|pull_request|workflow_call):")
-        self.assertNotIn("concurrency:", optional)
 
     def test_arm64_cohort_runs_natively_outside_the_ordinary_matrix(self):
         workflow = self.workflows[self.ARM64]
@@ -1485,7 +1491,11 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertTrue(all(profile["requires_ceph"] for profile in
                                 engine.select_required_plan(self.plan, category)["include"]))
 
-    def test_optional_native_regressions_have_explicit_tag_runner_and_source_budget(self):
+    def test_native_regressions_dispatch_and_caller(self):
+        optional = self.workflows["native-regressions.yml"]
+        self.assertRegex(optional, r"(?m)^  workflow_dispatch:")
+        self.assertNotRegex(optional, r"(?m)^  (?:push|pull_request|workflow_call):")
+        self.assertNotIn("concurrency:", optional)
         jobs = self.jobs["native-regressions.yml"]
         self.assertEqual(len(jobs), 1)
         caller = next(iter(jobs.values()))
@@ -1494,6 +1504,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(caller, "uses"), "./.github/workflows/tagged-runtime.yml")
         self.assertEqual(scalar(caller, "category"), "optional")
         self.assertEqual(scalar(caller, "optional_batch"), "${{ inputs.batch }}")
+
+    def test_native_regressions_choices_are_explicit_optional_batches(self):
         workflow = self.workflows["native-regressions.yml"]
         self.assertIn("      batch:\n", workflow)
         self.assertIn("        type: choice\n        default: native_rgw_translation\n", workflow)
@@ -1544,6 +1556,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(len(proof), 1)
         self.assertEqual(proof[0]["image_roles"], "essential")
         self.assertFalse(any(profile["batch"] == "failure_archive" for profile in self.plan["include"]))
+
+    def test_optional_runtime_uses_source_budget_and_requested_batch(self):
         runtime = self.jobs["tagged-runtime.yml"]["runtime"]
         self.assertEqual(scalar(runtime, "timeout-minutes"), RUNTIME_TIMEOUT)
         optional = engine_command(steps(runtime), "optional")
