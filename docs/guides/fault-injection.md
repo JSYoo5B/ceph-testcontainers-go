@@ -1236,6 +1236,10 @@ if err != nil {
   the ID and the watchers with its error. `expect.ImageClients` in
   [`rbd/expect`](../../rbd/expect/README.md) evaluates one read against the
   expected owner, its watch and departed watchers, and names each difference.
+- A kernel RBD client (`rbd/krbd`) needs no pause: fence its session,
+  break its stale lock and unmap it before `fence.Restore`, as
+  [Handing writes over to a replacement](../../rbd/krbd/README.md#handing-writes-over-to-a-replacement)
+  describes.
 
 ## Observing the effect
 

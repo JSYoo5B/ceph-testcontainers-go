@@ -20,7 +20,13 @@ const fsPoint = "/run/ctg-kernel-clients/mounts/" + filesystemRecord
 // ext4At is a mountinfo line of the ext4 filesystem of /dev/rbd1 (252:16)
 // at point.
 func ext4At(mountID, point string) string {
-	return mountID + " 28 252:16 / " + point + " rw,relatime shared:1 - ext4 /dev/rbd1 rw,relatime\n"
+	return ext4With(mountID, point, "rw,relatime")
+}
+
+// ext4With is ext4At with the superblock options options, which ext4
+// changes itself, as when it grows online.
+func ext4With(mountID, point, options string) string {
+	return mountID + " 28 252:16 / " + point + " rw,relatime shared:1 - ext4 /dev/rbd1 " + options + "\n"
 }
 
 // filesystemFixture writes the mapping of /dev/rbd1, the engine daemon and
@@ -60,7 +66,8 @@ func loadRecord(t *testing.T, e engine) map[string]any {
 
 // TestFilesystemMountDecidesFirst judges a kernel RBD record by its
 // filesystem mount while one is left: a mount nobody else holds is
-// orphaned, a consumer's bind keeps it retained, a covered or moved mount is
+// orphaned, also after ext4 changed its superblock options, a consumer's
+// bind keeps it retained, a covered or moved mount is
 // ambiguous, and only a mount that is gone lets the mapping decide. A
 // release never unmaps a device whose filesystem it could not unmount.
 func TestFilesystemMountDecidesFirst(t *testing.T) {
@@ -69,7 +76,9 @@ func TestFilesystemMountDecidesFirst(t *testing.T) {
 		inspect                    string
 	}{
 		"mounted":        {ext4At("90", fsPoint), "", "orphaned"},
+		"grown":          {ext4With("90", fsPoint, "rw,relatime,mb_optimize_scan=0"), "", "orphaned"},
 		"consumer bind":  {ext4At("90", fsPoint), ext4At("91", "/data"), "retained"},
+		"grown bind":     {ext4With("90", fsPoint, "rw,relatime,mb_optimize_scan=0"), ext4With("91", "/data", "rw,relatime,mb_optimize_scan=0"), "retained"},
 		"engine copy":    {ext4At("90", fsPoint) + ext4At("92", "/srv/copy"), "", "retained"},
 		"covered":        {ext4At("90", fsPoint) + mountAt("60", "0:60", fsPoint, fsid), "", "ambiguous"},
 		"moved":          {ext4At("90", "/srv/moved"), "", "ambiguous"},
@@ -136,6 +145,50 @@ func TestUnconfirmedFilesystemMount(t *testing.T) {
 			}
 			if name == "never mounted" && !strings.Contains(got["detail"].(string), "mapping is present") {
 				t.Fatalf("an empty point did not leave the verdict to the mapping: %v", got)
+			}
+		})
+	}
+}
+
+// TestFilesystemMountNeedsTheMapping judges a confirmed filesystem mount
+// only while the record's mapping keeps its whole identity. With the
+// mapping unmapped or replaced behind the record, an ext4 mount at the
+// record's point with the recorded mount ID, device numbers and source,
+// but other superblock options, is a replacement that the kernel reused
+// them for: inspect, observe, recover and unmap leave it alone instead of
+// taking it for the record's mount and unmounting it.
+func TestFilesystemMountNeedsTheMapping(t *testing.T) {
+	for name, mapped := range map[string]map[string]any{
+		"replaced mapping": mapping("1", "volume", "client4300"),
+		"absent mapping":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setup := func() engine {
+				e := newEngine(t)
+				write(t, filesystemFixture(t, e, "confirmed"), ext4With("90", fsPoint, "rw,relatime,errors=remount-ro"))
+				if err := os.RemoveAll(filepath.Join(e.sys, "bus/rbd/devices/1")); err != nil {
+					t.Fatal(err)
+				}
+				if mapped != nil {
+					e.device(t, mapped)
+				}
+				return e
+			}
+			e := setup()
+			got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]
+			if got["outcome"] != "released" {
+				t.Fatalf("inspect took the replacement for the record's mount: %v", got)
+			}
+			observed := e.run(t, "observe", filesystemRecord, "5")
+			if fs, _ := observed["fs"].(map[string]any); fs == nil || fs["state"] == "present" || fs["current"] != nil {
+				t.Fatalf("observe reports the replacement as the record's mount: %v", observed)
+			}
+			if recovered := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]; recovered["outcome"] != "released" || recovered["action"] != "retired" {
+				t.Fatalf("recover: %v", recovered)
+			}
+			e = setup()
+			if unmapped := e.run(t, "unmap", filesystemRecord, "5"); unmapped["outcome"] != "released" {
+				t.Fatalf("unmap tried to release the replacement: %v", unmapped)
 			}
 		})
 	}

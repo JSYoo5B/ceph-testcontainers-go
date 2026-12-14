@@ -103,7 +103,10 @@ func consumerRun(t *testing.T, ctx context.Context, consumer testcontainers.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _ := io.ReadAll(r)
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read the output of %q: %v", script, err)
+	}
 	return code, strings.TrimSpace(string(out))
 }
 

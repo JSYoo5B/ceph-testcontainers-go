@@ -348,10 +348,92 @@ consumer holds the mount. The image belongs to the cluster, not to the engine
 kernel: after the owner process died, it goes with the disposable cluster,
 and `Recover` does not remove it.
 
+## Live growth
+
+The fixture never resizes an image or a filesystem. A test that checks how
+its SUT handles a growing volume grows the image through librbd, as the
+cluster's own access path, and the SUT grows its filesystem itself. The
+image size, the size of the kernel mapping and the capacity of the SUT's
+device are separate observations, and a filesystem grows only with the SUT's
+own resize:
+
+```golang
+admin.Exec(ctx, []string{"rbd", "resize", "krbd/volume", "--size", "128"})
+// rbd info reports the new size at once; the mapping and the device
+// follow when the kernel client refreshes the image header.
+observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and device numbers
+```
+
+- **Raw mapping.** The kernel client hands the image's exclusive lock to
+  librbd for the resize and takes it back for the consumer's next write.
+  The consumer keeps its open device, whose capacity
+  (`blockdev --getsize64`) grows in place; nothing is mapped again.
+- **Filesystem mode.** The mounted ext4 filesystem keeps its size when the
+  device grows. The SUT grows it online with `resize2fs <device>`, for which
+  it needs the fixture's mount (`WithMount`), the mapping's device at
+  `Device.Path` in its own container, so that `resize2fs` finds the mount by
+  the device's name, read and write access to that device, which `resize2fs`
+  opens it with, and `CAP_SYS_RESOURCE`, which the kernel requires for an
+  online ext4 resize:
+
+  ```golang
+  sut, err := testcontainers.Run(ctx, "debian:bookworm-slim", volume.WithMount("/data"),
+  	testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+  		h.Devices = append(h.Devices, container.DeviceMapping{
+  			PathOnHost: volume.Device.Path, PathInContainer: volume.Device.Path, CgroupPermissions: "rw"})
+  		h.CapAdd = append(h.CapAdd, "SYS_RESOURCE")
+  	}))
+  // the SUT runs: resize2fs /dev/rbdN
+  ```
+
+  `ObserveMount` reports the same mount and filesystem UUID afterwards.
+  ext4 may change its superblock options as it grows (such as
+  `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
+  take them as the mount's identity. Shrinking is not covered.
+
+## Handing writes over to a replacement
+
+Two mappings of one image are two kernel client instances (`noshare`): each
+has its own global ID, device and watch, and its own session nonce, even
+from the one address that every mapping of the engine shares. Which writer
+may write depends on the image's exclusive-lock feature and the mapping:
+
+- **Cooperative lock.** By default a mapping does not use the `exclusive`
+  option. A writer that needs the lock asks the holder, which hands it
+  over: the lock serializes writers but keeps none out, and an old writer
+  that writes again takes it back.
+- **Explicit exclusivity.** `Config.Exclusive` maps with the `exclusive`
+  option: the kernel client takes the lock at map time and never hands it
+  over.
+- **Fencing.** To stop a writer that the SUT has given up on, blocklist its
+  exact session with `override.AddBlocklist`, taking the address from the
+  lock owner that `rbd.ImageClients` reports. The OSDs refuse the fenced
+  session; another session from the same address keeps working.
+
+A fenced kernel client loses its watch, but its lock stays on the image.
+The replacement can write once the lock is free. Break the stale lock without
+blocklisting again, so that the fence stays the only entry for the address:
+
+```golang
+status, err := rbd.ImageClients(ctx, cluster, "krbd", "", "volume")
+owner := status.ExclusiveOwner()
+fence, err := override.AddBlocklist(ctx, cluster, owner.Address, 10*time.Minute)
+// wait until rbd.ImageClients no longer lists owner.Address among the watchers
+admin.Exec(ctx, []string{"rbd", "lock", "rm", "--rbd_blocklist_on_break_lock=false", "krbd/volume", owner.ID, owner.Locker})
+// the replacement writes; the old writer's writes fail with an I/O error
+err = oldMapping.Terminate(ctx) // unmap the old writer while the fence holds
+err = fence.Restore(ctx)
+```
+
+Keep the fence until the old writer has been unmapped: a lifted fence lets
+an old cooperative writer ask for the lock again and write. Do not mount a
+filesystem read-write through two mappings of one image.
+
 ## Limits
 
-- One filesystem, ext4, on the whole device. No partitions, no other
-  filesystem, no online growth.
+- One filesystem, ext4, on the whole device. No partitions and no other
+  filesystem; the fixture neither resizes nor grows it (see
+  [Live growth](#live-growth)).
 - The engine kernel mounts what the formatter's `mkfs.ext4` makes: an older
   kernel may refuse the default features of a newer e2fsprogs.
 - The mapping belongs to the engine kernel, not to a container. A test

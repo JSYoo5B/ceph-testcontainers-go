@@ -600,18 +600,28 @@ def engine_mounts(engine):
         raise Unreadable("cannot read the mount table of the engine daemon (process %s): %s" % (engine, e.strerror or e)) from e
 
 
+def superblock_keys(native):
+    """The fields that name a mount's superblock. A CephFS superblock has an
+    anonymous device number, which is reused, and its options name the
+    cluster, client and filesystem. A block filesystem's device is the
+    record's own mapping, and the filesystem changes its superblock options
+    itself, as ext4 does when it grows online, so they name nothing."""
+    keys = ("fstype", "dev", "source")
+    return keys + ("options",) if native.get("fstype") == "ceph" else keys
+
+
 def same_mount(entry, native):
     """Whether a mountinfo entry is the confirmed mount: mount IDs and
-    anonymous devices are reused, so the source and options must match too."""
-    return all(entry.get(k) == native.get(k) for k in ("mount_id", "dev", "root", "fstype", "source", "options"))
+    device numbers are reused, so the superblock must match too."""
+    return all(entry.get(k) == native.get(k) for k in ("mount_id", "root") + superblock_keys(native))
 
 
 def same_superblock(entry, native):
     """Whether a mountinfo entry is a mount of the confirmed mount's
-    superblock: a bind or a copy in another mount namespace keeps its type,
-    device, source and options. The device number alone is reused once the
-    superblock is gone."""
-    return bool(native.get("dev")) and all(entry.get(k) == native.get(k) for k in ("fstype", "dev", "source", "options"))
+    superblock: a bind or a copy in another mount namespace keeps its
+    superblock. The device number alone is reused once the superblock is
+    gone."""
+    return bool(native.get("dev")) and all(entry.get(k) == native.get(k) for k in superblock_keys(native))
 
 
 def mount_state(native, engine):
@@ -1074,10 +1084,25 @@ FS_ELSEWHERE = ("the record's point is empty, but a mount of its device exists e
                 "it may be the record's mount moved or copied away")
 
 
+def fs_mapping(record):
+    """The state of the mapping that carries a kernel RBD record's
+    filesystem. The mapping's whole identity, its kernel client ID
+    included, guards every judgment of the mount: a mounted filesystem keeps
+    its device mapped, so once the record's mapping is absent or replaced,
+    its mount is gone, and a mount at the record's point with the same
+    mount ID and device numbers is another one, which the kernel reused
+    them for."""
+    return rbd_state(record)[0]
+
+
 def fs_release(record, engine, lockfd):
     """Releases the filesystem mount of a kernel RBD record."""
     fs = record["fs"]
     try:
+        mapped = fs_mapping(record)
+        if mapped != "present":
+            return {"outcome": "released", "detail": "the record's mapping is %s, so its filesystem mount is gone; a mount at its point is not the record's and was left alone%s"
+                    % (mapped, remove_point(engine, fs.get("point") or (fs.get("native") or {}).get("point", "")))}
         if fs.get("phase") != "confirmed":
             state, entry = fs_candidate(record, engine)
             if state == "absent":
@@ -1180,6 +1205,8 @@ def fs_verdict(record, base, engine):
     """The verdict of a kernel RBD record by its filesystem mount, or None
     when the mount is gone and the mapping decides."""
     fs = record["fs"]
+    if fs_mapping(record) != "present":
+        return None
     if fs.get("phase") == "confirmed":
         state, _, held = mount_state(fs["native"], engine)
         if state == "present" and not held:
@@ -1365,8 +1392,11 @@ def main(argv):
             state, current = rbd_state(record)
             mounted = None
             if (record.get("fs") or {}).get("phase") == "confirmed":
-                fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
-                mounted = {"state": fstate, "current": entry, "holders": held}
+                if state == "present":
+                    fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
+                    mounted = {"state": fstate, "current": entry, "holders": held}
+                else:
+                    mounted = {"state": state, "current": None, "holders": []}
             emit(status="ok", state=state, current=current, fs=mounted, record=record)
         state, entry, held = mount_state(record.get("native") or {}, engine_pid())
         emit(status="ok", state=state, current=entry, holders=held, record=record)
