@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,9 +20,11 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // extentWriteScript writes lengthMiB of seed at offsetMiB of /dev/xvdb with
@@ -219,18 +222,69 @@ func blocklisted(t *testing.T, ctx context.Context, cluster *ceph.Container) map
 
 // engineRBDClient returns the kernel client ID that the engine kernel's RBD
 // bus reports for device id, or "" when the device does not exist, read
-// from a container that is neither fixture's.
-func engineRBDClient(t *testing.T, ctx context.Context, id string) string {
-	t.Helper()
+// from a container that is neither fixture's. A bus it cannot read is an
+// error, not an absent device.
+func engineRBDClient(ctx context.Context, id string) (string, error) {
 	probe, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sleep", "infinity"),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
-	testcontainers.CleanupContainer(t, probe)
-	if err != nil {
-		t.Fatal(err)
+	if probe != nil {
+		defer func() { _ = probe.Terminate(context.WithoutCancel(ctx)) }()
 	}
-	defer func() { _ = probe.Terminate(ctx) }()
-	_, out := consumerRun(t, ctx, probe, fmt.Sprintf(`cat /sys/bus/rbd/devices/%s/client_id 2>/dev/null || true`, id))
-	return out
+	if err != nil {
+		return "", err
+	}
+	code, r, err := probe.Exec(ctx, []string{"sh", "-c", fmt.Sprintf(`set -e; ls /sys/bus/rbd/devices >/dev/null; f=/sys/bus/rbd/devices/%s/client_id; if [ -e "$f" ]; then cat "$f"; fi`, id)},
+		tcexec.Multiplexed())
+	if err != nil {
+		return "", err
+	}
+	out, _ := io.ReadAll(r)
+	if code != 0 {
+		return "", fmt.Errorf("read the engine kernel's RBD bus: exit %d: %s", code, out)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// releaseFencedWriter terminates the fenced writer's consumer and mapping
+// and confirms that the engine kernel no longer maps the device for its
+// kernel client, that its helper is removed and that no owner record of it
+// is left, which kernelclient.Inspect reads with img. It reports instead of
+// failing the test, so that the success path and the cleanup share it.
+func releaseFencedWriter(ctx context.Context, img string, consumer testcontainers.Container, m *krbd.Container) error {
+	if err := consumer.Terminate(ctx); err != nil {
+		return fmt.Errorf("terminate the fenced writer's consumer: %w", err)
+	}
+	if err := m.Terminate(ctx); err != nil {
+		return fmt.Errorf("unmap the fenced writer: %w", err)
+	}
+	client, err := engineRBDClient(ctx, m.Device.Device)
+	if err != nil {
+		return err
+	}
+	if client == m.Device.ClientID {
+		return fmt.Errorf("the engine kernel still maps device %s for the fenced client %s", m.Device.Device, client)
+	}
+	docker, err := mobycl.New(mobycl.FromEnv)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = docker.Close() }()
+	helper := m.GetContainerID()
+	if _, err := docker.ContainerInspect(ctx, helper, mobycl.ContainerInspectOptions{}); err == nil {
+		return fmt.Errorf("the fenced writer's helper %s still exists after its removal", helper)
+	} else if !errdefs.IsNotFound(err) {
+		return fmt.Errorf("the fenced writer's helper %s removal was not confirmed: %w", helper, err)
+	}
+	inventory, err := kernelclient.Inspect(ctx, img)
+	if err != nil {
+		return err
+	}
+	for _, r := range inventory.Resources {
+		if r.ID == m.RecordID {
+			return fmt.Errorf("the fenced writer's record is left: %+v", r)
+		}
+	}
+	return nil
 }
 
 // testKRBDFencedWriterHandover hands the writes to one image from a kernel
@@ -337,11 +391,29 @@ func testKRBDFencedWriterHandover(t *testing.T) {
 	// The fence: the old writer's exact session.
 	prior := blocklisted(t, ctx, cluster)
 	fence, err := override.AddBlocklist(ctx, cluster, lock.Address, fenceLength)
+	// One teardown order on every path: the old writer's consumer and
+	// mapping go while the fence holds, and the fence is lifted only after
+	// they are confirmed gone. When they cannot be released the fence
+	// stays, and the cluster's teardown removes it with the cluster.
+	lifted := false
+	liftFence := func(ctx context.Context) error {
+		if lifted || fence == nil {
+			return nil
+		}
+		if err := releaseFencedWriter(ctx, harness.StaticFacts(cluster).Images.Client, oldC, old); err != nil {
+			return fmt.Errorf("the fence of %s stays: %w", fence.Address(), err)
+		}
+		if err := fence.Restore(ctx); err != nil {
+			return fmt.Errorf("lift the fence of %s: %w", fence.Address(), err)
+		}
+		lifted = true
+		return nil
+	}
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if err := fence.Restore(cleanup); err != nil {
-			t.Errorf("lift the fence: %v", err)
+		if err := liftFence(cleanup); err != nil {
+			t.Error(err)
 		}
 	})
 	if err != nil {
@@ -405,35 +477,8 @@ func testKRBDFencedWriterHandover(t *testing.T) {
 	}
 
 	// The old writer goes while the fence still holds, so it never gets the
-	// lock back.
-	helperID := old.GetContainerID()
-	if err := oldC.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Terminate(ctx); err != nil {
-		t.Fatalf("unmap the fenced writer: %v", err)
-	}
-	if got := engineRBDClient(t, ctx, old.Device.Device); got == old.Device.ClientID {
-		t.Fatalf("the engine kernel still maps device %s for the fenced client %s", old.Device.Device, got)
-	}
-	docker, err := mobycl.New(mobycl.FromEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = docker.Close() }()
-	_, err = docker.ContainerInspect(ctx, helperID, mobycl.ContainerInspectOptions{})
-	harness.RequireContainerAbsent(t, "the fenced writer's helper", helperID, err)
-	inventory, err := kernelclient.Inspect(ctx, harness.StaticFacts(cluster).Images.Client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range inventory.Resources {
-		if r.ID == old.RecordID {
-			t.Fatalf("the fenced writer's record is left: %+v", r)
-		}
-	}
-
-	if err := fence.Restore(ctx); err != nil {
+	// lock back; then the fence is lifted.
+	if err := liftFence(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := blocklisted(t, ctx, cluster)[fence.Address()]; ok {
