@@ -1151,8 +1151,8 @@ inventory of ordinary CI are unchanged.
 | Fallback native estimate | 185 seconds (`FALLBACK_NATIVE_SECONDS`) |
 | Deadline a chunk | 110 minutes |
 | Runners at once | 1 |
-| Runner minutes a firing, upper bound | 750: plan 15, six workers of 120 (upload margin included), history 15 |
-| Runner minutes a day, upper bound | 750 (5250 a week) |
+| Runner minutes a firing, upper bound | 755: release yield 5, plan 15, six workers of 120 (upload margin included), history 15 |
+| Runner minutes a day, upper bound | 755 (5285 a week) |
 
 The target is about half the deadline because native times are skewed: the
 measured median start is under two minutes, but a tenth take over six and the

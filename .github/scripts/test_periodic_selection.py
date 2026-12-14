@@ -508,7 +508,7 @@ class SelectionTests(unittest.TestCase):
                     if e['id'] not in plan.get('directed', []):
                         key = sample.selection_key(e)
                         earlier[key] = earlier.get(key, 0) + 1
-        self.assertEqual(first['maximum_runner_minutes'], 15 + 120 * sample.CHUNKS + 15)
+        self.assertEqual(first['maximum_runner_minutes'], 5 + 15 + 120 * sample.CHUNKS + 15)
 
     def test_a_targeted_run_is_one_chunk(self):
         firing = self.firing('targeted', release='20.2.5', profiles=self.roles_plan()['entries'][0]['profile']['id'])

@@ -27,7 +27,7 @@ FIRINGS_PER_DAY = 1
 # hosted job.
 CHUNKS = 6
 BUDGET_SECONDS = 110 * 60
-RUNNER_MINUTES = {'plan': 15, 'sample_including_upload': 120 * CHUNKS, 'history': 15}
+RUNNER_MINUTES = {'yield': 5, 'plan': 15, 'sample_including_upload': 120 * CHUNKS, 'history': 15}
 NATIVE_SECONDS = 20 * 60
 # The expected native time a draw is sized to, out of BUDGET_SECONDS: the
 # rest absorbs long tails, image preparation and cleanup reserves.
