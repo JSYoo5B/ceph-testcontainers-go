@@ -5,8 +5,10 @@ package rbd_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -226,27 +228,58 @@ func blocklisted(t *testing.T, ctx context.Context, cluster *ceph.Container) map
 
 // engineRBDClient returns the kernel client ID that the engine kernel's RBD
 // bus reports for device id, or "" when the device does not exist, read
-// from a container that is neither fixture's. A bus it cannot read is an
-// error, not an absent device.
-func engineRBDClient(ctx context.Context, id string) (string, error) {
+// from a container that is neither fixture's. A bus it cannot read, an
+// answer it did not read whole and a probe whose removal is not confirmed
+// are errors, never an absent device.
+func engineRBDClient(ctx context.Context, id string) (client string, err error) {
 	probe, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sleep", "infinity"),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
 	if probe != nil {
-		defer func() { _ = probe.Terminate(context.WithoutCancel(ctx)) }()
+		defer func() {
+			if rerr := removeProbe(ctx, probe); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("remove the RBD bus probe: %w", rerr))
+			}
+		}()
 	}
 	if err != nil {
 		return "", err
 	}
-	code, r, err := probe.Exec(ctx, []string{"sh", "-c", fmt.Sprintf(`set -e; ls /sys/bus/rbd/devices >/dev/null; f=/sys/bus/rbd/devices/%s/client_id; if [ -e "$f" ]; then cat "$f"; fi`, id)},
+	return readEngineClient(ctx, probe, id)
+}
+
+// readEngineClient reads the kernel client ID of device id from the engine
+// kernel's RBD bus through probe, a privileged container.
+func readEngineClient(ctx context.Context, probe testcontainers.Container, id string) (string, error) {
+	code, r, err := probe.Exec(ctx, []string{"sh", "-c", fmt.Sprintf(`set -e; ls /sys/bus/rbd/devices >/dev/null; f=/sys/bus/rbd/devices/%s/client_id; if [ -e "$f" ]; then id=$(cat "$f"); echo "$id"; else echo absent; fi`, id)},
 		tcexec.Multiplexed())
 	if err != nil {
 		return "", err
 	}
-	out, _ := io.ReadAll(r)
+	out, err := io.ReadAll(r)
+	if err != nil {
+		return "", fmt.Errorf("read the engine kernel's RBD bus: %w", err)
+	}
 	if code != 0 {
 		return "", fmt.Errorf("read the engine kernel's RBD bus: exit %d: %s", code, out)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return engineClientID(out)
+}
+
+// engineClientLine is a whole answer of the RBD bus probe for a mapped
+// device: its kernel client ID and the line end.
+var engineClientLine = regexp.MustCompile(`^client[0-9]+\n$`)
+
+// engineClientID parses the RBD bus probe's answer: "absent" for no device,
+// or the device's kernel client ID, each as one whole line. Anything else,
+// a truncated answer included, is an error.
+func engineClientID(out []byte) (string, error) {
+	switch s := string(out); {
+	case s == "absent\n":
+		return "", nil
+	case engineClientLine.MatchString(s):
+		return strings.TrimSuffix(s, "\n"), nil
+	}
+	return "", fmt.Errorf("the engine kernel's RBD bus probe answered %q, neither one kernel client ID nor absent", out)
 }
 
 // releaseFencedWriter terminates the fenced writer's consumer and mapping

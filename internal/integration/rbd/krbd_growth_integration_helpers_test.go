@@ -5,7 +5,6 @@ package rbd_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // The live growth scenarios keep three sizes apart: the image size that
@@ -97,16 +95,14 @@ func waitDeviceCapacity(t *testing.T, ctx context.Context, ctr testcontainers.Co
 }
 
 // liveRounds reads the rounds that a live workload has completed. A
-// workload writes the count after each round, so zero means none yet.
+// workload replaces the count after each round, so no count yet means none;
+// a count it cannot read whole fails the test.
 func liveRounds(t *testing.T, ctx context.Context, ctr testcontainers.Container) int {
 	t.Helper()
-	code, r, err := ctr.Exec(ctx, []string{"sh", "-c", "cat /tmp/rounds 2>/dev/null || echo 0"}, tcexec.Multiplexed())
-	if err != nil || code != 0 {
-		t.Fatalf("read the workload's rounds: exit %d, %v", code, err)
-	}
-	var rounds int
-	if _, err := fmt.Fscan(r, &rounds); err != nil {
-		t.Fatalf("read the workload's rounds: %v", err)
+	out := harness.ExecOutput(t, ctx, ctr, "sh", "-c", "if [ -e /tmp/rounds ]; then cat /tmp/rounds; else echo 0; fi")
+	rounds, err := strconv.Atoi(out)
+	if err != nil {
+		t.Fatalf("the workload's rounds read %q: %v", out, err)
 	}
 	return rounds
 }
@@ -139,4 +135,13 @@ func stopLive(t *testing.T, ctx context.Context, ctr testcontainers.Container) i
 		t.Fatalf("the live workload exited %s", rc)
 	}
 	return liveRounds(t, ctx, ctr)
+}
+
+// removeProbe removes a container that a check started, under a deadline
+// of its own: the caller's may be spent, and a removal must neither hang
+// the check nor pass unconfirmed. It returns the removal's error.
+func removeProbe(ctx context.Context, probe testcontainers.Container) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	return probe.Terminate(cleanup)
 }

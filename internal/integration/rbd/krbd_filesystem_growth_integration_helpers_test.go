@@ -30,8 +30,14 @@ func superblockOf(t *testing.T, ctx context.Context, path string) superblock {
 	reader := startContainer(t, ctx, fsToolImage, testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 		h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: path, PathInContainer: "/dev/xvdc", CgroupPermissions: "r"})
 	}))
-	defer func() { _ = reader.Terminate(ctx) }()
-	out := fsMust(t, ctx, reader, `dumpe2fs -h /dev/xvdc 2>/dev/null | awk -F: '/^Filesystem UUID:|^Block count:|^Block size:/ {gsub(/ /, "", $2); print $2}'`)
+	defer func() {
+		if err := removeProbe(ctx, reader); err != nil {
+			t.Errorf("remove the superblock reader: %v", err)
+		}
+	}()
+	// dumpe2fs must succeed on its own: a failed or partial read is not a
+	// superblock.
+	out := fsMust(t, ctx, reader, `dumpe2fs -h /dev/xvdc > /tmp/sb 2> /tmp/sb.err || { cat /tmp/sb.err; exit 1; }; awk -F: '/^Filesystem UUID:|^Block count:|^Block size:/ {gsub(/ /, "", $2); print $2}' /tmp/sb`)
 	f := strings.Fields(out)
 	if len(f) != 3 {
 		t.Fatalf("dumpe2fs of %s printed %q", path, out)
