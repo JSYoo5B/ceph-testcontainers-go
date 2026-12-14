@@ -31,17 +31,25 @@ import (
 // configuration or credential.
 const kernelMountConsumerImage = "busybox:1.37.0"
 
-// kernelMountCluster starts a CephFS cluster with the given auth, a
-// namespace-isolated subvolume and its read-write authorization.
-func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *cephfs.Filesystem, *subvolume.Subvolume, *subvolume.Authorization) {
+// kernelFilesystemCluster starts a single-OSD CephFS cluster with the given
+// auth and one filesystem of config, and waits until it is ready.
+func kernelFilesystemCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig, config cephfs.Config, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *cephfs.Filesystem) {
 	t.Helper()
 	image, base := harness.IntegrationImages(t)
-	options := append(base, ceph.WithAuth(auth), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: "kmount"}))
+	options := append(base, ceph.WithAuth(auth), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(config))
 	cluster, admin := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, append(options, opts...)...)
 	fs := cephfs.Filesystems(cluster)[0]
 	if err := fs.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return cluster, admin, fs
+}
+
+// kernelMountCluster starts a CephFS cluster with the given auth, a
+// namespace-isolated subvolume and its read-write authorization.
+func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *cephfs.Filesystem, *subvolume.Subvolume, *subvolume.Authorization) {
+	t.Helper()
+	cluster, admin, fs := kernelFilesystemCluster(t, ctx, auth, cephfs.Config{Name: "kmount"}, opts...)
 	volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant", SizeBytes: 64 << 20, NamespaceIsolated: true})
 	if err != nil {
 		t.Fatal(err)
