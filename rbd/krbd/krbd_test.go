@@ -1,18 +1,108 @@
 package krbd
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
+
+// probeHelper returns a completed child command inside a successful
+// supervisor reply. Cleanup finds no mapping for this partial fixture.
+type probeHelper struct {
+	testcontainers.Container
+	probe supervised.Result
+	calls []string
+}
+
+func (h *probeHelper) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if !clustertest.Supervised(args) || len(args) < 8 {
+		return 1, nil, errors.New("expected a supervised command")
+	}
+	cmd := args[6:]
+	switch {
+	case slices.Equal(cmd, []string{"cat", "/proc/filesystems"}):
+		h.calls = append(h.calls, "probe")
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope(h.probe.Stdout, h.probe.Stderr, h.probe.ExitCode, false, false)), nil
+	case len(cmd) == 7 && cmd[4] == "unmap" && cmd[5] == "record":
+		h.calls = append(h.calls, "unmap")
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope([]byte(`{"status":"ok","outcome":"released"}`), nil, 0, false, false)), nil
+	default:
+		h.calls = append(h.calls, cmd[0])
+		return 1, nil, errors.New("unexpected helper command")
+	}
+}
+
+func (h *probeHelper) Terminate(context.Context, ...testcontainers.TerminateOption) error {
+	h.calls = append(h.calls, "terminate")
+	return nil
+}
+
+func TestExt4Registered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		exit   int
+		stdout string
+		want   error
+	}{
+		"registered":            {0, "\text4\n", nil},
+		"absent":                {0, "", ceph.ErrEnvironmentUnavailable},
+		"failed with ext4":      {1, "\text4\n", ceph.ErrNativeFailure},
+		"failed without output": {1, "", ceph.ErrNativeFailure},
+	} {
+		t.Run(name, func(t *testing.T) {
+			helper := &probeHelper{probe: supervised.Result{ExitCode: tc.exit, Stdout: []byte(tc.stdout)}}
+			c := &Container{Container: helper}
+			if err := c.ext4Registered(t.Context()); !errors.Is(err, tc.want) {
+				t.Fatalf("ext4 probe returned %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
+	for mode, fs := range map[string]*Filesystem{
+		"create": {SizeMiB: 64, FormatImage: "formatter"},
+		"clone":  {Source: &SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}},
+	} {
+		for output, stdout := range map[string]string{"partial": "\text4\n", "empty": ""} {
+			t.Run(mode+"/"+output, func(t *testing.T) {
+				helper := &probeHelper{probe: supervised.Result{ExitCode: 1, Stdout: []byte(stdout), Stderr: []byte("read failed")}}
+				c := &Container{Container: helper, RecordID: "record", config: Config{Pool: "pool", Image: "dest", Filesystem: fs},
+					runRBD: func(args []string) (supervised.Result, error) {
+						helper.calls = append(helper.calls, strings.Join(args, " "))
+						return supervised.Result{}, errors.New("unexpected RBD command")
+					},
+				}
+				err := c.prepareImage(t.Context())
+				var failure *ceph.NativeFailure
+				if !errors.As(err, &failure) || failure.Program != "cat" || failure.ExitCode != 1 || failure.Reason != "read failed" {
+					t.Errorf("missing probe failure: %v", err)
+				}
+				if c.owned.started {
+					t.Error("claimed an image after a failed probe")
+				}
+				if err := c.Terminate(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(helper.calls, []string{"probe", "unmap", "terminate"}) {
+					t.Errorf("helper and RBD commands: %v", helper.calls)
+				}
+			})
+		}
+	}
+}
 
 func TestValidate(t *testing.T) {
 	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
