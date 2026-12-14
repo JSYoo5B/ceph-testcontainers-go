@@ -115,8 +115,9 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 // With no argument the OSD takes the cluster defaults: host osd-ID under the
 // default root and the essential image. OSDOptions values select an explicit
 // logical CRUSH location (WithPlacement) or start this one OSD from another
-// image (WithImage); several values compose as described at OSDOptions. Omitted
-// host names resolve to osd-ID; logical hosts/racks are simulated placement
+// image (WithImage). Setting placement or image in more than one value
+// returns ErrInvalidRequest even if the values agree. Omitted host names
+// resolve to osd-ID. Logical hosts and racks are simulated placement
 // domains on the same Docker engine, not physical failure domains.
 //
 // The context is checked first, then the assembled configuration is validated

@@ -5,8 +5,7 @@ points that take them: the `Run` groups (`ceph.ClusterConfig`, `ceph.ImageOption
 `ceph.OSDStorage`, `ceph.NetworkConfig`, `ceph.ZoneConfig`, `ceph.ClockConfig`,
 `ceph.MonitorStorage`) and the operation values
 (`ceph.OSDOptions`, `ceph.DaemonOptions`, `ceph.ClientOptions`,
-`ceph.ClientContainerOptions`). The `ceph` doc comments link to this page as the design note of these
-values.
+`ceph.ClientContainerOptions`).
 
 ## Shape
 
@@ -47,9 +46,9 @@ values.
    validated) is assembled and validated in one place before any external
    effect: before the topology lock, any registration and any container. A
    refusal changes no state and does not wait for a lock.
-6. **Ordering of checks is part of the contract:** configuration validation,
-   which has no effects, then the context, then the effects: the topology lock
-   and the registration and cleanup path.
+6. **Check ordering depends on the operation.** Run prepares options before
+   checking the caller context. AddOSD checks the context before composing
+   its options. Both reject invalid options before creating resources.
 7. **Ownership.** A value owns its data. Copies must not share mutable storage:
    a configuration that holds a slice or map clones it with `slices.Clone` or
    `maps.Clone`, never with `append([]T(nil), v...)`, because the latter turns a

@@ -4,16 +4,12 @@ package ceph
 // every default: the placement that the cluster resolves for the new OSD and
 // the cluster's essential image. Each With method returns a modified copy and
 // leaves its receiver unchanged, so one base value can derive several
-// independent configurations:
+// independent configurations.
 //
-//	base := ceph.OSDOptions{}.WithPlacement(ceph.OSDConfig{Rack: "rack-a"})
-//	first := base.WithImage(imageA)
-//	second := base.WithImage(imageB)
-//
-// AddOSD composes any number of values; the rules are in
-// docs/contributing/configuration-composition.md. Every field tracks whether
-// it was set, so an explicit empty setting differs from an unspecified one, and
-// the value holds only strings, so a copy never shares mutable storage.
+// Within one value, a later call replaces the entire placement or image.
+// Across values, AddOSD rejects duplicate settings with ErrInvalidRequest,
+// even if they agree. An empty placement explicitly selects the defaults.
+// An explicitly empty image is invalid.
 type OSDOptions struct {
 	placement    OSDConfig
 	placementSet bool
