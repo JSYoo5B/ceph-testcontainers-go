@@ -600,18 +600,28 @@ def engine_mounts(engine):
         raise Unreadable("cannot read the mount table of the engine daemon (process %s): %s" % (engine, e.strerror or e)) from e
 
 
+def superblock_keys(native):
+    """The fields that name a mount's superblock. A CephFS superblock has an
+    anonymous device number, which is reused, and its options name the
+    cluster, client and filesystem. A block filesystem's device is the
+    record's own mapping, and the filesystem changes its superblock options
+    itself, as ext4 does when it grows online, so they name nothing."""
+    keys = ("fstype", "dev", "source")
+    return keys + ("options",) if native.get("fstype") == "ceph" else keys
+
+
 def same_mount(entry, native):
     """Whether a mountinfo entry is the confirmed mount: mount IDs and
-    anonymous devices are reused, so the source and options must match too."""
-    return all(entry.get(k) == native.get(k) for k in ("mount_id", "dev", "root", "fstype", "source", "options"))
+    device numbers are reused, so the superblock must match too."""
+    return all(entry.get(k) == native.get(k) for k in ("mount_id", "root") + superblock_keys(native))
 
 
 def same_superblock(entry, native):
     """Whether a mountinfo entry is a mount of the confirmed mount's
-    superblock: a bind or a copy in another mount namespace keeps its type,
-    device, source and options. The device number alone is reused once the
-    superblock is gone."""
-    return bool(native.get("dev")) and all(entry.get(k) == native.get(k) for k in ("fstype", "dev", "source", "options"))
+    superblock: a bind or a copy in another mount namespace keeps its
+    superblock. The device number alone is reused once the superblock is
+    gone."""
+    return bool(native.get("dev")) and all(entry.get(k) == native.get(k) for k in superblock_keys(native))
 
 
 def mount_state(native, engine):

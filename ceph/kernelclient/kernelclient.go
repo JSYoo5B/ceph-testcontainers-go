@@ -172,7 +172,8 @@ type RBDMount struct {
 	Type   string `json:"fstype"`
 	// Source is the mapping's device path, such as /dev/rbd0.
 	Source string `json:"source"`
-	// Options are the superblock options.
+	// Options are the superblock options. They do not identify the mount:
+	// ext4 changes them itself, as when it grows online.
 	Options string `json:"options"`
 	// UUID is the filesystem UUID that the device's superblock holds.
 	UUID string `json:"uuid"`

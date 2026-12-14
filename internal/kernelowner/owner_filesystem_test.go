@@ -20,7 +20,13 @@ const fsPoint = "/run/ctg-kernel-clients/mounts/" + filesystemRecord
 // ext4At is a mountinfo line of the ext4 filesystem of /dev/rbd1 (252:16)
 // at point.
 func ext4At(mountID, point string) string {
-	return mountID + " 28 252:16 / " + point + " rw,relatime shared:1 - ext4 /dev/rbd1 rw,relatime\n"
+	return ext4With(mountID, point, "rw,relatime")
+}
+
+// ext4With is ext4At with the superblock options options, which ext4
+// changes itself, as when it grows online.
+func ext4With(mountID, point, options string) string {
+	return mountID + " 28 252:16 / " + point + " rw,relatime shared:1 - ext4 /dev/rbd1 " + options + "\n"
 }
 
 // filesystemFixture writes the mapping of /dev/rbd1, the engine daemon and
@@ -60,7 +66,8 @@ func loadRecord(t *testing.T, e engine) map[string]any {
 
 // TestFilesystemMountDecidesFirst judges a kernel RBD record by its
 // filesystem mount while one is left: a mount nobody else holds is
-// orphaned, a consumer's bind keeps it retained, a covered or moved mount is
+// orphaned, also after ext4 changed its superblock options, a consumer's
+// bind keeps it retained, a covered or moved mount is
 // ambiguous, and only a mount that is gone lets the mapping decide. A
 // release never unmaps a device whose filesystem it could not unmount.
 func TestFilesystemMountDecidesFirst(t *testing.T) {
@@ -69,7 +76,9 @@ func TestFilesystemMountDecidesFirst(t *testing.T) {
 		inspect                    string
 	}{
 		"mounted":        {ext4At("90", fsPoint), "", "orphaned"},
+		"grown":          {ext4With("90", fsPoint, "rw,relatime,mb_optimize_scan=0"), "", "orphaned"},
 		"consumer bind":  {ext4At("90", fsPoint), ext4At("91", "/data"), "retained"},
+		"grown bind":     {ext4With("90", fsPoint, "rw,relatime,mb_optimize_scan=0"), ext4With("91", "/data", "rw,relatime,mb_optimize_scan=0"), "retained"},
 		"engine copy":    {ext4At("90", fsPoint) + ext4At("92", "/srv/copy"), "", "retained"},
 		"covered":        {ext4At("90", fsPoint) + mountAt("60", "0:60", fsPoint, fsid), "", "ambiguous"},
 		"moved":          {ext4At("90", "/srv/moved"), "", "ambiguous"},
