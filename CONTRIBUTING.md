@@ -64,6 +64,9 @@ PR and passing checks with zero required approvals. Record the review and
 its disposition against the current head in a PR review comment before
 merging. GitHub does not enforce that comment through the approval count.
 
+For documentation changes, see [Writing documentation](docs/contributing/documentation.md)
+to choose the right page and check examples and links.
+
 Before writing code, read:
 
 - [AGENTS.md](AGENTS.md): the module conventions every package keeps (one

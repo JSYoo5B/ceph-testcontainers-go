@@ -173,14 +173,12 @@ The maintainer writes concise final release notes at release time, from the prev
 release and the final source, directly in the GitHub Release (see
 [Preparing a release](docs/contributing/releasing.md)).
 
-## Historical documentation
+## Documentation
 
-Documentation describes current behavior, current usage and current
-operational requirements. Do not add chronology, increment or slice status,
-retired designs, abandoned proposals or rename and migration accounting;
-Git history, issues and pull requests keep that. A concise warning about a
-concrete, easy-to-make mistake (the trap and its consequence) may stay. Delete
-local review artifacts, logs and scratch notes once they have been used.
+Follow [Writing documentation](docs/contributing/documentation.md) for
+package READMEs, Go examples and the division between guides and Go doc.
+
+Delete local review artifacts, logs and scratch notes once they have been used.
 
 ## Privacy review
 
