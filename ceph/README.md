@@ -19,7 +19,7 @@ an isolated Docker network: one MON, one MGR and two OSDs by default, each OSD
 on a sparse BlueStore file inside its container. The daemons need no privileged
 mode, host disks, LVM, Docker socket or systemd; Testcontainers itself (and
 Ryuk) still needs the Docker engine. Dependencies, requirements, installation
-and the versioning policy are in the [root README](../README.md#requirements).
+and the versioning policy are in the [root README](../README.md#getting-started).
 
 ## Usual order of use
 
