@@ -6,7 +6,9 @@ Use the [shared setup and helpers](rgw-s3.md) for these examples.
 
 Lifecycle rules count in days. `rgw_lc_debug_interval` makes one lifecycle day
 last the given number of seconds. Disabling the background lifecycle threads
-and processing the bucket explicitly makes the test deterministic:
+and processing the bucket explicitly lets the test control when expiration runs.
+Use small objects in an unversioned bucket. This example also imports
+`errors`, `io` and `github.com/aws/aws-sdk-go-v2/service/s3/types`.
 
 ```go
 cluster := startCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -27,17 +29,41 @@ client := newS3Client(endpoint, gateway.Region, gateway.AccessKey, gateway.Secre
 // Create bucket "logs", a rule expiring "tmp/" after 1 day, and objects
 // "tmp/a" and "keep/b" with the S3 client.
 
+readObject := func(key string) error {
+	obj, err := client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String("logs"), Key: aws.String(key),
+	})
+	if err != nil {
+		return err
+	}
+	defer obj.Body.Close()
+	_, err = io.Copy(io.Discard, obj.Body)
+	return err
+}
+for _, key := range []string{"tmp/a", "keep/b"} {
+	if err := readObject(key); err != nil {
+		t.Fatalf("before expiration: read %s: %v", key, err)
+	}
+}
+
 time.Sleep(3 * time.Second) // more than one lifecycle "day"
 if _, err := gateway.Admin(ctx, "lc", "process", "--bucket", "logs"); err != nil {
 	t.Fatal(err)
 }
 eventually(t, 30*time.Second, func() bool {
-	_, err := client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String("logs"), Key: aws.String("tmp/a"),
-	})
-	return err != nil // NotFound once expired
+	err := readObject("tmp/a")
+	if err == nil {
+		return false // still readable
+	}
+	var missing *types.NoSuchKey
+	if !errors.As(err, &missing) {
+		t.Fatalf("checking expiration of tmp/a: %v", err)
+	}
+	return true
 })
-// "keep/b" must still be readable.
+if err := readObject("keep/b"); err != nil {
+	t.Fatalf("retained object keep/b: %v", err)
+}
 ```
 
 With the background threads left enabled, the gateway processes lifecycle on
