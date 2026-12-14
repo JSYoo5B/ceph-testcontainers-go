@@ -356,13 +356,8 @@ _, _ = public, backend
 
 ## Related APIs
 
-- [`ceph`](cluster.md): `WithHostNetwork`, `NetworkConfig.WithHostAddress`,
-  `NetworkConfig.WithSeparateClusterNetwork`, `ConnectionConfig`, `WithClient`,
-  `ClientConfig.WithIdentity`, `CreateClient`, `ErrHostNetworkUnavailable`.
+- [`ceph`](cluster.md): `WithHostNetwork`, `NetworkConfig.WithHostAddress`, `NetworkConfig.WithSeparateClusterNetwork`, `ConnectionConfig`, `WithClient`, `ClientConfig.WithIdentity`, `CreateClient`, `ErrHostNetworkUnavailable`.
+- [Contexts, ownership and cleanup](contexts-and-cleanup.md): who terminates client containers.
 - [`rgw`](rgw.md): `S3Endpoint`, `S3SecureEndpoint`, `DaemonEndpoint`.
-- [Running native commands](native-commands.md): client containers and the
-  CLIs available in them.
-- [Contexts, ownership and cleanup](contexts-and-cleanup.md): who terminates
-  client containers.
-- [Testing this repository](../contributing/testing.md): the host-network and
-  Linux go-ceph test suites of this module.
+- [Running native commands](native-commands.md): client containers and the CLIs available in them.
+- [Testing this repository](../contributing/testing.md): the host-network and Linux go-ceph test suites of this module.

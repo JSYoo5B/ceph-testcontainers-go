@@ -1274,17 +1274,14 @@ them under a deadline instead of asserting once.
 
 ## Related APIs
 
+- [`ceph`](cluster.md): scrub helpers, `OSDContainer.Remove`, `OSDContainer.Release`, `OSDContainer.SetIn`, bounded filesystems and `ExhaustFilesystem`.
+- [Contexts, ownership and cleanup](contexts-and-cleanup.md): handles returned with errors.
 - [`fault`](fault.md): `Pause`, `ApplyCPULimit`, `ApplyIOLimit`, `ApplyMemoryLimit`, `InterruptNetwork`, `ApplyNetworkProfile`, `ApplyZoneProfile`, `InjectObjectDataError`.
 - [`fault/blockio`](fault-blockio.md): delay and EIO faults on an owned OSD device.
-- [Regional zones](regional-zones.md): `ceph.WithZoneConfig`, `Container.Zones`, `Container.WithZone`.
-- [`override`](override.md): `SetConfig`, `SetMessengerPolicy`, `AddBlocklist`, `SetFullRatios`, `SetOSDFlag`.
-- [`ceph`](cluster.md): scrub helpers, `OSDContainer.Remove`, `OSDContainer.Release`,
-  `OSDContainer.SetIn`, bounded filesystems and `ExhaustFilesystem`.
-- [`rbd`](rbd.md), [`rbd/mirror`](rbd-mirror.md),
-  [`cephfs`](cephfs.md), [`cephfs/mirror`](cephfs-mirror.md),
-  [`rgw/multisite`](rgw-multisite.md).
 - [Host network and native clients](host-network.md): which faults work in host mode.
-- [Contexts, ownership and cleanup](contexts-and-cleanup.md): handles returned with errors.
+- [`override`](override.md): `SetConfig`, `SetMessengerPolicy`, `AddBlocklist`, `SetFullRatios`, `SetOSDFlag`.
+- [`rbd`](rbd.md), [`rbd/mirror`](rbd-mirror.md), [`cephfs`](cephfs.md), [`cephfs/mirror`](cephfs-mirror.md), [`rgw/multisite`](rgw-multisite.md).
+- [Regional zones](regional-zones.md): `ceph.WithZoneConfig`, `Container.Zones`, `Container.WithZone`.
 - [Running native commands](native-commands.md): anything without a typed API.
 
 ## Limiting an OSD's I/O

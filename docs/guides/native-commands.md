@@ -848,18 +848,9 @@ refuse to overwrite outside edits.
 
 ## Related APIs
 
-- [`ceph`](cluster.md): `Ceph`, `RunNativeCommand`,
-  `ControlContainer`, `ClientContainer`, `WithClient`, `CreateClient`,
-  `ConnectionConfig`.
-- [`diagnostics`](ceph-diagnostics.md): `Collect`,
-  `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
-  `Redact`.
-- [`finalize`](ceph-finalize.md): `TerminateOnCleanup`, which writes
-  both reports into a failure archive.
-- [`override`](override.md): `SetConfig` and the other restorable
-  changes.
-- [`rbd/mirror`](rbd-mirror.md), [`cephfs/mirror`](cephfs-mirror.md),
-  [`rgw`](rgw.md) and [`rgw/multisite`](rgw-multisite.md):
-  the setup clients and typed observers above.
-- [Contexts, ownership and cleanup](contexts-and-cleanup.md): `Restore`
-  semantics and partial failures.
+- [`ceph`](cluster.md): `Ceph`, `RunNativeCommand`, `ControlContainer`, `ClientContainer`, `WithClient`, `CreateClient`, `ConnectionConfig`.
+- [Contexts, ownership and cleanup](contexts-and-cleanup.md): `Restore` semantics and partial failures.
+- [`diagnostics`](ceph-diagnostics.md): `Collect`, `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`, `Redact`.
+- [`finalize`](ceph-finalize.md): `TerminateOnCleanup`, which writes both reports into a failure archive.
+- [`override`](override.md): `SetConfig` and the other restorable changes.
+- [`rbd/mirror`](rbd-mirror.md), [`cephfs/mirror`](cephfs-mirror.md), [`rgw`](rgw.md) and [`rgw/multisite`](rgw-multisite.md): the setup clients and typed observers above.
