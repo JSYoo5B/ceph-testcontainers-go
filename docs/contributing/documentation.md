@@ -26,6 +26,13 @@ question.
 - Contributor guides explain how to change, test and release the library.
   Internal documentation explains implementation decisions.
 
+The [documentation home](../README.md) separates guides, best practices,
+concepts, internals and contributor instructions. Two pages can share a
+subject and title when they answer different questions. Put reference
+facts beside the task they affect. Use a comparison table when it helps a
+decision. Choose searchable headings over a second hand-maintained keyword
+index.
+
 ## Keep navigation predictable
 
 Repository entry points such as README files, CONTRIBUTING.md and AGENTS.md

@@ -5,6 +5,21 @@ clusters for integration tests of services that use Ceph. This page is the
 short path from a problem or an idea to a change that a reviewer can verify.
 The detailed commands and policies live in the guides it links to.
 
+## Choose a path
+
+Start with the [first local check](#first-checks-without-docker) for code changes.
+Use the [contributor guides](docs/contributing/README.md) for detailed procedures.
+
+| Task | Next step | What to verify |
+| --- | --- | --- |
+| Edit documentation | [Choose the page](docs/contributing/documentation.md) and check the [CI path classification](docs/contributing/ci.md#documentation-only-changes). | Review the diff and rendered links, including links into moved sections. A Markdown file can still be test input. |
+| Change a public API | Check [module contracts](docs/contributing/module-contracts.md), [purpose](docs/guides/api-purpose.md) and [naming](docs/contributing/api-naming.md). | For a replacement, follow the [grace period](docs/contributing/releasing.md#deprecation-and-grace-period). [Regenerate and approve](docs/contributing/testing.md#package-layout-and-the-export-inventory) the catalogue separately. |
+| Add an integration test | [Choose the package and tags](docs/contributing/testing.md#writing-a-new-integration-test), then [run the affected batch](docs/contributing/testing.md#one-ci-batch-exactly-as-ci-runs-it). | Compilation checks the build. Confirm that the intended test ran and inspect cleanup. |
+| Diagnose a failed batch | [Find the first failing phase](docs/contributing/ci.md#reading-a-failing-batch) and inspect the [failure archive](docs/contributing/ci.md#failure-archives). | Match the commit and attempt, then check test results and cleanup separately. |
+
+A local run qualifies only the behavior it exercised. For a release, follow
+the [candidate checklist](docs/contributing/releasing.md#candidate-checklist).
+
 ## Opening an issue
 
 Every issue has one of three GitHub issue types. Each form on the
@@ -67,16 +82,8 @@ merging. GitHub does not enforce that comment through the approval count.
 For documentation changes, see [Writing documentation](docs/contributing/documentation.md)
 to choose the right page and check examples and links.
 
-Before writing code, read:
-
-- [AGENTS.md](AGENTS.md): the module conventions every package keeps (one
-  `Run` entry point, configuration through the variadic options) and the
-  purpose a public API must serve.
-- [API naming](docs/contributing/api-naming.md) and
-  [API purpose and purpose tags](docs/guides/api-purpose.md) for a change to
-  the public API.
-- [Bug compatibility tags](docs/contributing/bug-compatibility.md) for a
-  change that depends on a Ceph defect of particular releases.
+Before publishing any change, review the
+[privacy guidance](docs/contributing/module-contracts.md#privacy-review).
 
 ## First checks, without Docker
 

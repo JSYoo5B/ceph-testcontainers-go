@@ -40,7 +40,7 @@ fails instead of passing. An `Example...` that starts a cluster has no
 The checks without Docker need:
 
 - GNU make (or a compatible `make`).
-- Go 1.21 or newer. It downloads the `toolchain` that [go.mod](../../go.mod)
+- Go 1.21 or newer. It downloads the `toolchain` that `go.mod`
   names (go1.26.10, which `make vulncheck` needs) when the installed one is
   older, unless `GOTOOLCHAIN=local` is set.
 - A C toolchain that cgo can use (`gcc` or `clang` as `CC`) on a platform the
@@ -133,7 +133,7 @@ Some changes need more:
 
 - An image requirement change: compare the library's operation registry with
   the images repository's documented contracts, as
-  [Image requirement checks](../guides/image-requirements.md) describes:
+  [Image requirement checks](../internals/image-requirements.md) describes:
 
   ```sh
   python3 .github/scripts/check_image_requirements.py --images-root ../ceph-testcontainers-images
@@ -313,7 +313,7 @@ another contract-1 helper instead. The engine host must already have loop
 devices and device-mapper with the `linear` and `error` targets. A missing
 `delay` target is recorded as not eligible, and fails the batch when
 `CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
-[`fault/blockio` README](../../fault/blockio/README.md).
+[Block I/O faults](../guides/fault-blockio.md).
 
 `osd_encrypted_store` (`TestEncryptedBlockDeviceOSD` in `internal/integration`)
 runs one BlueStore OSD on a linear device-mapper node over a LUKS2 dm-crypt
@@ -800,7 +800,7 @@ Each case has a tier that decides where it runs (see
     (`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-<release>-all`),
     or the upstream tag (`quay.io/ceph/ceph:v<release>`) of a release that
     has no published aggregate. The default never names a digest
-    ([Image references](../../AGENTS.md#image-references)); the manual and
+    ([image references](module-contracts.md#image-references)); the manual and
     its examples name images by tag too. An image that no longer reproduces
     the defect is one where the defect is resolved. The result comes from the
     symptom and the prerequisites observed on the image that ran, never from
@@ -908,7 +908,7 @@ for that defect. The manual says what each result means for the case.
 
 ### Messenger coverage manifest
 
-[`messenger_coverage.json`](../../internal/integration/testdata/messenger_coverage.json)
+`messenger_coverage.json`
 maps the environment requirements of a Messenger client to the tests that
 prove them; the
 [Messenger client fixtures guide](../guides/messenger-client-fixtures.md#coverage-manifest)
@@ -931,7 +931,7 @@ python3 .github/scripts/messenger_reference.py generate --source ~/ceph \
 
 The declaration/native-case evidence join, which connects reference
 declarations to validated receipts, is documented in
-[`messenger_evidence.py`](../../.github/scripts/messenger_evidence.py).
+`messenger_evidence.py`.
 
 ### OSD startup policy tests
 
@@ -991,7 +991,7 @@ this table.
 - A Go timeout prints `panic: test timed out after ...` with the running
   tests. Raise the timeout only after checking that the test was progressing.
 - Ceph reports health and placement changes with a delay. Use the fixture's
-  `Wait...` methods (see [Ceph](../../ceph/README.md)).
+  `Wait...` methods (see [Ceph](../guides/cluster.md)).
 - To check that a run leaked nothing (the checker deletes nothing and assumes
   no other testcontainers-go session on the engine):
 
@@ -1329,7 +1329,7 @@ extension registry on the cluster. Shared helpers live in
 imports a client library (go-ceph, an S3 or Swift SDK) or cgo. A client
 belongs to a separate Go module, such as `internal/integration/goceph/probe`
 or `internal/integration/awssdk/probe`, or to a consumer repository; see
-[Client dependencies](../guides/api-purpose.md#client-dependencies).
+[Client dependencies](../concepts/api-purpose.md#client-dependencies).
 
 `internal/apiinventory` checks that every exported function, type, method,
 constant and variable of a public package has a godoc comment, and that each

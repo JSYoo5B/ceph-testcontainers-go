@@ -186,7 +186,7 @@ made supported again.
 5. Identify the selected paths alongside source SHA, actual release/build,
    the image references that ran, platform and attempt/cleanup results. An
    image needs no registry digest to count
-   ([Image references](../../AGENTS.md#image-references)). Preserve failed
+   ([image references](module-contracts.md#image-references)). Preserve failed
    attempts; do not infer coverage from a later retry or an unrelated cohort.
 6. Review the catalogue, testing instructions, release implications and
    maintenance burden together. Published release tags remain immutable.
