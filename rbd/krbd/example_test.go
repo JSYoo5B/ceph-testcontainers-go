@@ -143,20 +143,32 @@ func ExampleRun_filesystem() {
 	}
 
 	run(ctx, admin, "rbd snap create krbd/volume@check")
-	defer run(ctx, admin, "rbd snap rm krbd/volume@check")
+	var reader testcontainers.Container
 	snapshot, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume", Snapshot: "check", ReadOnly: true,
 	}))
-	if snapshot != nil {
-		defer cleanup(snapshot)
-	}
+	// A failed release can leave the snapshot in use. Stop at the first
+	// failure and report it without replacing the original read error.
+	defer func() {
+		if reader != nil && !cleanup(reader) {
+			return
+		}
+		if snapshot != nil && !cleanup(snapshot) {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		code, _, err := admin.Exec(cleanupCtx, []string{"rbd", "snap", "rm", "krbd/volume@check"})
+		if err != nil {
+			log.Printf("snapshot removal failed: %v", err)
+		} else if code != 0 {
+			log.Printf("rbd snap rm exited %d", code)
+		}
+	}()
 	if err != nil {
 		panic(err)
 	}
-	reader, err := testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
-	if reader != nil {
-		defer cleanup(reader)
-	}
+	reader, err = testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
 	if err != nil {
 		panic(err)
 	}
@@ -260,14 +272,15 @@ func ExampleRun_clone() {
 	fmt.Println(reads[0] == seed, reads[1] == seed)
 }
 
-// cleanup also handles partial starts. An explicit early release must succeed
-// before remounting, snapshotting or deleting a snapshot.
-func cleanup(c testcontainers.Container) {
+// cleanup reports whether a dependent cleanup can proceed.
+func cleanup(c testcontainers.Container) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := c.Terminate(ctx); err != nil {
 		log.Printf("cleanup failed: %v", err)
+		return false
 	}
+	return true
 }
 
 // run runs a shell command in ctr and returns its first output field.
