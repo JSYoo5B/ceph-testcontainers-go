@@ -545,7 +545,19 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             # kept for that window.
             self.assertEqual(scalar(steps(sample_plan)[-1], "retention-days"), "30")
             self.assertIn("name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}\n", sample)
-            self.assertIn("name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}\n", sample)
+            self.assertIn("name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.chunk }}\n", sample)
+            # One job per chunk of the frozen plan, one at a time; each chunk
+            # yields to a release run before its native work.
+            self.assertEqual(scalar(sample, "chunk"), "${{ fromJSON(needs.sample-plan.outputs.chunks) }}")
+            self.assertEqual(scalar(sample, "fail-fast"), "false")
+            self.assertEqual(scalar(sample_plan.split("    steps:", 1)[0], "chunks"), "${{ steps.plan.outputs.chunks }}")
+            self.assertIn('--chunk "$SAMPLE_CHUNK"', sample)
+            self.assertEqual(scalar(sample, "SAMPLE_CHUNK"), "${{ matrix.chunk }}")
+            self.assertIn("python3 .github/scripts/periodic_gate.py --yield-to " + self.RELEASE_MATRIX, sample)
+            for step in steps(sample):
+                if "actions/checkout" in step or "periodic_gate.py" in step or "upload-artifact" in step:
+                    continue
+                self.assertEqual(scalar(step, "if"), "steps.yield.outputs.clear == 'true'", step)
             # History reads the sample receipt, so a re-run of a failed
             # History needs it for the same window.
             self.assertEqual(scalar(steps(sample)[-1], "retention-days"), "30")
@@ -1737,7 +1749,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(periodic["runtime"], "max-parallel"), str(engine.PERIODIC_CALLERS))
         self.assertEqual(scalar(periodic["environment"], "max_parallel"), str(engine.ENVIRONMENT_MAX_PARALLEL))
         self.assertEqual(scalar(periodic["representative"], "max_parallel"), str(engine.CAMPAIGN_MAX_PARALLEL))
-        self.assertNotIn("matrix:", periodic["sample"])
+        self.assertEqual(scalar(periodic["sample"], "max-parallel"), str(engine.SAMPLE_MAX_PARALLEL))
         report = engine.releases_report(self.plan, "all", "Periodic", "periodic")
         self.assertEqual(report["allocation"], "periodic")
         budget = report["runner_budget"]

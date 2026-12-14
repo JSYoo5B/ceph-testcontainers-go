@@ -137,8 +137,9 @@ class SelectionTests(unittest.TestCase):
             return [strip(v) for v in value] if isinstance(value, list) else value
         self.assertTrue(all(strip(day) == strip(days[0]) for day in days))
         self.assertEqual({day['mode'] for day in days}, {'sample'})
-        hours, rest = sample.SCHEDULE_CRON.split()[1], sample.SCHEDULE_CRON.split()[2:]
-        self.assertEqual((hours, rest), ('*/' + str(24 // sample.FIRINGS_PER_DAY), ['*', '*', '*']))
+        minute, hour, *rest = sample.SCHEDULE_CRON.split()
+        self.assertTrue(minute.isdigit() and hour.isdigit(), sample.SCHEDULE_CRON)
+        self.assertEqual((rest, sample.FIRINGS_PER_DAY), (['*', '*', '*'], 1))
         with self.assertRaisesRegex(ValueError, 'unknown sample mode'):
             sample.sample_plan(self.catalog, SHA, 'rotate', NOW, seed='control')
 
@@ -461,7 +462,7 @@ class SelectionTests(unittest.TestCase):
         for dirty in (False,True):
             bundle = self.bundle()
             calls = []
-            def leaf(path,directory,trial,runner,deadline,binaries):
+            def leaf(path,directory,trial,runner,deadline,binaries,chunk=None):
                 plan = json.loads(Path(path).read_text())
                 calls.append((deadline,id(binaries)))
                 sample.write(Path(directory)/'periodic-run.json',{
@@ -481,6 +482,82 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(len(calls),1 if dirty else len(bundle['runs']))
             self.assertEqual(len(receipt['unstarted_versions']),len(bundle['runs'])-len(calls))
 
+
+    def firing(self, mode='sample', seed='control', **kwargs):
+        return sample.chunked_plan(self.catalog, SHA, mode, NOW, seed=seed, **kwargs)
+
+    def test_a_firing_draws_its_chunks_in_turn_from_one_random_state(self):
+        first = self.firing()
+        self.assertEqual(first, self.firing())
+        sample.validate_chunked(first, self.catalog)
+        chunks = first['chunks']
+        self.assertEqual([b['chunk'] for b in chunks], list(range(sample.CHUNKS)))
+        self.assertEqual({b['seed'] for b in chunks}, {first['seed']})
+        # The chunks draw on, not again: each sees the starts that the
+        # chunks before it planned.
+        self.assertGreater(len({sample.canonical(b['runs']) for b in chunks}), 1)
+        earlier = {}
+        for bundle in chunks:
+            sample.validate_bundle(bundle, self.catalog)
+            selection = bundle['selection']
+            self.assertEqual(selection['planned_earlier'], dict(sorted(earlier.items())))
+            for key, value in earlier.items():
+                self.assertEqual(selection['snapshot'][key], chunks[0]['selection']['snapshot'][key] + value)
+            for plan in bundle['runs']:
+                for e in plan['entries']:
+                    if e['id'] not in plan.get('directed', []):
+                        key = sample.selection_key(e)
+                        earlier[key] = earlier.get(key, 0) + 1
+        self.assertEqual(first['maximum_runner_minutes'], 15 + 120 * sample.CHUNKS + 15)
+
+    def test_a_targeted_run_is_one_chunk(self):
+        firing = self.firing('targeted', release='20.2.5', profiles=self.roles_plan()['entries'][0]['profile']['id'])
+        sample.validate_chunked(firing, self.catalog)
+        self.assertEqual(len(firing['chunks']), 1)
+
+    def test_a_firing_rejects_changed_or_reordered_chunks(self):
+        firing = self.firing()
+        def sealed(change):
+            bad = copy.deepcopy(firing)
+            change(bad)
+            bad.pop('plan_sha256')
+            bad['plan_sha256'] = sample.digest(bad)
+            return bad
+        for change in (lambda f: f['chunks'].reverse(),
+                       lambda f: f['chunks'].append(f['chunks'][0]),
+                       lambda f: f.update(chunks=[]),
+                       lambda f: f['chunks'][1].update(seed='other'),
+                       lambda f: f.update(maximum_runner_minutes=150)):
+            with self.assertRaises(ValueError):
+                sample.validate_chunked(sealed(change), self.catalog)
+        unsealed = copy.deepcopy(firing)
+        unsealed['chunks'] = unsealed['chunks'][:1]
+        with self.assertRaises(ValueError):
+            sample.validate_chunked(unsealed, self.catalog)
+
+    def test_a_job_executes_only_its_chunk_and_its_receipts_name_it(self):
+        # This explicit leaf substitute checks which chunk is executed and
+        # how its receipts are named; it runs no Ceph.
+        firing = self.firing()
+        executed = []
+        def leaf(path,directory,trial,runner,deadline,binaries,chunk=None):
+            plan = json.loads(Path(path).read_text())
+            executed.append((plan['cell'], chunk))
+            sample.write(Path(directory)/'periodic-run.json',{
+                'release':plan['release'],'complete':True,'classification':'passed'})
+            return 0
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample.write(root/'plan/periodic-plan.json',firing)
+            with mock.patch.object(tags,'load_catalog',return_value=self.catalog), \
+                    mock.patch.object(executor,'execute',side_effect=leaf):
+                self.assertEqual(executor.execute_chunk(root/'plan/periodic-plan.json',2,root/'out',trial=True),0)
+                for chunk in (None, -1, len(firing['chunks'])):
+                    with self.assertRaises(ValueError):
+                        executor.execute_chunk(root/'plan/periodic-plan.json',chunk,root/'other',trial=True)
+            receipt = sample.validate_bundle_receipt(json.loads((root/'out/periodic-bundle.json').read_text()))
+        self.assertEqual(executed, [(plan['cell'], 2) for plan in firing['chunks'][2]['runs']])
+        self.assertEqual(receipt['chunk'], 2)
 
 
 class ExecutionControls(unittest.TestCase):
@@ -834,6 +911,28 @@ class CounterTests(unittest.TestCase):
             sample.selection_key(a): {'attempts': 1, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 10},
             sample.selection_key(b): {'attempts': 1, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 20}})
         self.assertEqual(names, ['10-1-20.2.4-pruned.json', '11-1-21.2.0-upstream.json', 'counters.json'])
+
+    def test_chunks_of_one_firing_keep_their_receipts_apart(self):
+        # Two chunks of one run attempt that drew the same cell.
+        a, b = list(self.items.values())[:2]
+        def chunked(entry, seconds, chunk):
+            row = self.receipt([entry], [started(entry, seconds)], execution='12-1')
+            row['chunk'] = chunk
+            row['receipt_sha256'] = sample.digest({k: v for k, v in row.items() if k != 'receipt_sha256'})
+            return row
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample.write(root / 'rows/0/periodic-run.json', chunked(a, 10, 0))
+            sample.write(root / 'rows/1/periodic-run.json', chunked(b, 20, 1))
+            scenario_history.collect(root / 'history', root / 'rows')
+            names = sorted(p.name for p in (root / 'history/periodic').iterdir())
+            saved = json.loads((root / 'history' / scenario_history.PERIODIC_COUNTERS).read_text())
+            for bad in ('../x', -1, sample.CHUNKS, True):
+                with self.assertRaises(ValueError):
+                    sample.validate_receipt(chunked(a, 10, bad))
+        self.assertEqual(names, ['12-1-c0-20.2.4-pruned.json', '12-1-c1-20.2.4-pruned.json', 'counters.json'])
+        self.assertEqual({key: row['attempts'] for key, row in saved['counters'].items()},
+                         {sample.selection_key(a): 1, sample.selection_key(b): 1})
 
     def test_a_new_candidate_keeps_its_starting_counter_across_draws(self):
         # Draw, start, collect, recompute, draw again: a candidate introduced

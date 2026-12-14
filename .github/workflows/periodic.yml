@@ -1,13 +1,13 @@
 name: Periodic
 
-# Four bounded samples a day, each drawn the same way: release-matrix
-# profiles on supported and historical cells from the pruned or the upstream
-# image. Full matrices and repeated representative campaigns require manual
-# dispatch. Every sample publishes one frozen source/image/test plan before
-# execution.
+# One sample a day: release-matrix profiles on supported and historical
+# cells from the pruned or the upstream image, drawn as six chunks that run
+# one job at a time. Full matrices and repeated representative campaigns
+# require manual dispatch. Every sample publishes one frozen
+# source/image/test plan before execution.
 on:
   schedule:
-    - cron: '41 */6 * * *'
+    - cron: '41 4 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -109,6 +109,7 @@ jobs:
       # artifact from the attempt that ran it. Sequential sample locates the
       # plan by this attempt, not by its own.
       plan_attempt: ${{ github.run_attempt }}
+      chunks: ${{ steps.plan.outputs.chunks }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -163,9 +164,17 @@ jobs:
           path: artifacts/periodic-plan.json
           if-no-files-found: warn
           retention-days: 30
+  # One job per chunk, one at a time: a firing holds one runner, and each
+  # chunk has its own deadline and a fresh runner.
   sample:
     name: Sequential sample
     needs: sample-plan
+    strategy:
+      fail-fast: false
+      # tag_scenarios.SAMPLE_MAX_PARALLEL
+      max-parallel: 1
+      matrix:
+        chunk: ${{ fromJSON(needs.sample-plan.outputs.chunks) }}
     cache-mode: read
     runs-on: ubuntu-24.04
     # The executor admits work within 110 minutes, leaving upload/cleanup margin.
@@ -175,30 +184,43 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.sample-plan.outputs.sha }}
+      # A firing lasts hours: a chunk that finds a Release matrix run queued
+      # or in progress starts no native work.
+      - name: Check for a Release matrix run in progress
+        id: yield
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/periodic_gate.py --yield-to release-matrix.yml
       - uses: actions/setup-go@v7
+        if: steps.yield.outputs.clear == 'true'
         id: go
         with:
           go-version: '1.26.x'
           check-latest: true
           cache: false
       - name: Restore the Go module cache
+        if: steps.yield.outputs.clear == 'true'
         uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
           key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
       - name: Restore the Go build cache
+        if: steps.yield.outputs.clear == 'true'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - uses: actions/download-artifact@v8
+        if: steps.yield.outputs.clear == 'true'
         with:
           name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}
           path: artifacts/plan
       - name: Run independent contracts in this allocation
+        if: steps.yield.outputs.clear == 'true'
         env:
           CGO_ENABLED: '0'
-        run: python3 .github/scripts/periodic_execute.py execute --plan artifacts/plan/periodic-plan.json --directory artifacts/periodic
+          SAMPLE_CHUNK: ${{ matrix.chunk }}
+        run: python3 .github/scripts/periodic_execute.py execute --plan artifacts/plan/periodic-plan.json --chunk "$SAMPLE_CHUNK" --directory artifacts/periodic
       # History reads this receipt, and a re-run of a failed History keeps
       # this job from an earlier attempt, so the receipt is kept as long as
       # the plan.
@@ -206,7 +228,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}
+          name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.chunk }}
           path: |
             artifacts/periodic/
             !artifacts/periodic/**/compile/*.test
