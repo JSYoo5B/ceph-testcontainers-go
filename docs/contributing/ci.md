@@ -6,33 +6,72 @@ run tests locally and how to add them is described in [Testing](testing.md).
 
 ## Workflows
 
-| Workflow | File | Triggers | What it checks |
+The last column identifies the status a branch rule requires for a merge.
+A workflow can run automatically without publishing a required status.
+See [pull request scope](#pull-request-scope) for path filters and labels.
+
+| Workflow | File | Trigger | Required for merge |
 | --- | --- | --- | --- |
-| Code checks | `code.yml` | maintained branch push or PR, manual; weekly (Monday 05:17 UTC) for the vulnerability check only | Unit tests, race detector, vet, lint, tag compilation, CI tooling tests, compiled tag coverage, Go vulnerability check |
-| Docker checks | `docker.yml` | development push or PR, manual | The `environment` category: Docker bridge behaviour without Ceph |
-| Short | `short.yml` | development push or PR, manual | The `short` category on Tentacle 20.2.5 |
-| Topology | `topology.yml` | development PR, manual | The `topology` category on Tentacle 20.2.5 |
-| Multicluster | `multicluster.yml` | development PR, manual | The `multicluster` category on Tentacle 20.2.5 |
-| Recovery | `recovery.yml` | development PR, manual | The `recovery` category on Tentacle 20.2.5 |
-| Periodic | `periodic.yml` | once a day (04:41 UTC); manual | Random flaky samples of release-matrix profiles on supported releases and historical patches, from pruned or upstream images; explicit full matrices and repeated investigations |
-| Release matrix | `release-matrix.yml` | PR targeting `main` or `support/*`, push to `main` or `support/*`; manual | Environment and every required runtime category on every supported Ceph release |
-| Structural review evidence | `structural-collect.yml` | pull request | Report-only structure and lint deltas of library changes, published as one PR comment by `structural-review.yml`; not a required check |
-| Experiments | `experiments.yml` | manual only | One known-defect case with `go test`: every result line `REPRODUCED` on its default image, then, when a fixed image is given, the same results `NOT_REPRODUCED` with it injected |
-| Native regressions | `native-regressions.yml` | manual only | One optional batch chosen from the workflow's `batch` input, taking only its pass or failure: an experiment case, another optional native check or the `failure_archive` proof (see [Native regressions](#native-regressions) for how to list and dispatch the choices) |
-| ARM64 | `arm64.yml` | weekly (Wednesday 05:37 UTC); pull request touching its planner, image, storage, runtime template, bootstrap or helper paths; manual | The source-owned arm64 cohort on a native GitHub-hosted ARM64 runner (see [Native ARM64 cohort](#native-arm64-cohort)); not a required check |
-| Block I/O qualification | `block-io.yml` | manual only | The public `optional/block_io` batch on every supported release, using the published helper and role images through `tagged-runtime.yml`; prepares `loop` and `dm_delay` on disposable hosted runners; not a required check |
-| Kernel client qualification | `kernel-clients.yml` | manual only | The kernel client batches (`krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery`, `kernel_client_diagnostics`) on the current release through `tagged-runtime.yml`; prepares `rbd` and `ceph` on disposable hosted runners; not a required check |
-| CI command | `ci-command.yml` | pull request comment `/ci run ...`, `/ci require ...`, `/ci retry ...` or `/ci drop ...` | The named runtime batches on the pull request's head commit (see [Running chosen batches from a comment](#running-chosen-batches-from-a-comment)); the last three also change the pull request's [required requested CI](#requiring-requested-ci-before-a-merge) |
-| Requested CI gate | `requested-ci-gate.yml` | every pull request run of Code checks, when it is requested; manual | Runs no test. Sets the commit status `Required requested CI` on the head of every open pull request (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)) |
+| [ARM64](#native-arm64-cohort) | `arm64.yml` | Wednesday 05:37 UTC, selected PR paths, manual | No |
+| [Block I/O qualification](#block-io-qualification) | `block-io.yml` | Manual | No |
+| [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment | Via requested CI |
+| [Code checks](#code-checks) | `code.yml` | Maintained branch push or PR, manual, Monday 05:17 UTC | Yes |
+| [Docker checks](#docker-checks) | `docker.yml` | Develop push or PR, manual | No |
+| [Experiments](#experiment-case-tiers) | `experiments.yml` | Manual | No |
+| [Kernel client qualification](#kernel-client-qualification) | `kernel-clients.yml` | Manual | No |
+| [Multicluster](#multicluster) | `multicluster.yml` | Develop push or PR, manual | No |
+| [Native regressions](#native-regressions) | `native-regressions.yml` | Manual | No |
+| [Periodic](#periodic-runs) | `periodic.yml` | Daily 04:41 UTC, manual | No |
+| [Recovery](#recovery) | `recovery.yml` | Develop push or PR, manual | No |
+| [Release matrix](#release-candidate-validation) | `release-matrix.yml` | Publication branch push or PR, rehearsal, manual | Publication PRs |
+| [Requested CI gate](#requiring-requested-ci-before-a-merge) | `requested-ci-gate.yml` | Code checks requested, manual | Required requested CI |
+| [Required Short](#required-short) | `required-short.yml` | Develop PR | Required Short checks |
+| [Short](#short) | `short.yml` | Develop push or PR, manual | No |
+| [Structural review comment](#structural-review-comment) | `structural-review.yml` | Evidence run completed | No |
+| [Structural review evidence](#structural-review-reports) | `structural-collect.yml` | PR | No |
+| [Tagged runtime template](#how-a-batch-runs) | `tagged-runtime.yml` | Workflow call | Through caller |
+| [Topology](#topology) | `topology.yml` | Develop push or PR, manual | No |
 
-The ordinary runtime workflows and explicit full periodic runs call the reusable template `tagged-runtime.yml`
-(`workflow_call` only). The workflows are independent: none waits for
-another, and each can be re-run on its own.
+### Docker checks
 
-Displayed check names are layered as `<workflow> / <caller job> / <batch>`,
-for example `Multicluster / Scenarios / mirror_initial_daemons` or
-`Periodic / Squid topology / empty_bootstrap`. Each runtime workflow
-also has a `Plan` job.
+The `environment` category tests Docker bridge behavior without starting Ceph.
+
+### Short
+
+The `short` category exercises the current release.
+[Declaration selection](#opting-in-to-declaration-selection) can narrow the PR run.
+
+### Required Short
+
+This independent workflow classifies the diff and checks the critical `daemon_basics` batch.
+Its gate requires successful classification and either a skipped batch for a documentation-only diff or a successful batch for other changes.
+
+### Topology
+
+The `topology` category checks cluster layout changes.
+The caller skips pushes and applies [PR selection](#pull-request-scope) on pull requests.
+
+### Multicluster
+
+The `multicluster` category exercises fixtures spanning clusters.
+The caller skips pushes and applies [PR selection](#pull-request-scope) on pull requests.
+
+### Recovery
+
+The `recovery` category exercises failures and recovery.
+The caller skips pushes and applies [PR selection](#pull-request-scope) on pull requests.
+
+### Structural review comment
+
+The publisher reads the completed collector's artifacts and updates a single report on the PR.
+It runs trusted default-branch code and never checks out the PR.
+
+### Runtime check names
+
+The ordinary runtime workflows and explicit full periodic runs call the reusable template `tagged-runtime.yml`.
+Each runtime workflow can be re-run independently.
+Displayed check names are layered as `<workflow> / <caller job> / <batch>`, for example `Multicluster / Scenarios / mirror_initial_daemons` or `Periodic / Squid topology / empty_bootstrap`.
+Each runtime workflow also has a `Plan` job.
 
 ### Pull request scope
 
@@ -1611,197 +1650,107 @@ batches on the recorded release, images and runner.
 
 ## Native regressions
 
-Optional (`ci_optional`) batches are outside every required check. Run one
-with `tag_scenarios.py optional --batch <name>`, with `/ci run <name>`, or
-through `Native regressions`, which runs the one batch its `batch` input names
-and takes only its pass or failure. The result of a known-defect reproducer is
-checked by `Experiments` (see [Experiment case tiers](#experiment-case-tiers)).
-
-The `options` of the workflow's `batch` input are the batches it accepts, and
-the source decides what each one runs. To list them, and to find the case
-manual of one:
+Optional batches run on request.
+Use `/ci run optional/<batch>` on a PR or [run one batch locally](testing.md#one-ci-batch-exactly-as-ci-runs-it).
+Use [requested CI](#requiring-requested-ci-before-a-merge) to make a selection mandatory for that PR.
+The **Native regressions** workflow accepts a subset and checks pass or failure.
+For a known-defect verdict, use [Experiments](#experiment-case-tiers).
 
 ```sh
-# The choices of the dispatch, failure_archive included.
+# Read membership from the source, then check which batches the manual workflow accepts.
+python3 .github/scripts/tag_scenarios.py plan --optional
 sed -n '/^      batch:/,/^      rgw_image:/p' .github/workflows/native-regressions.yml
-# The test files, and with them the case directory and its README.md, of one batch.
-grep -lw ci_batch_rgw_empty_sse_header internal/integration/experiments/*/*_test.go
-# Dispatch one.
+# Inspect a particular case and dispatch it.
+python3 .github/scripts/tag_scenarios.py plan --optional --batch rgw_empty_sse_header
 gh workflow run "Native regressions" --ref main -f batch=rgw_empty_sse_header
 ```
 
-Most choices are [experiment cases](testing.md#experiment-cases): each case's
-`README.md` gives its trigger, controls, command and the meaning of each
-outcome. A batch outside `internal/integration/experiments` is described with
-its feature below. A new optional batch joins the dispatch when it is added to
-the `batch` options; `test_scenario_shards.py` keeps the expected list and
-checks that every choice is an optional batch of the source.
+Most choices are [experiment cases](testing.md#experiment-cases).
+Each case manual describes its trigger, controls, command and outcomes.
+The workflow's `batch` options define its menu.
+`test_scenario_shards.py` checks the exact choices and verifies their optional profiles against the source.
 
-`native_rgw_translation` also tests a patched RGW image; an empty
-`rgw_image` uses the published role image, and the workflow never builds one:
+`native_rgw_translation` tests RGW sync policy translation with the published role image or an existing patched image.
+The workflow never builds the image.
+See [running an experiment](testing.md#running-an-experiment-case).
 
 ```sh
 gh workflow run "Native regressions" --ref main -f batch=native_rgw_translation \
   -f rgw_image=ghcr.io/example/ceph-rgw:patched
 ```
 
-`cephfs_fscrypt` (`TestCephFSFscrypt`) is another optional experiment case,
-`cephfs_fscrypt`,
-that passes on the published images. Its client containers mount CephFS
-with the engine's kernel and with `ceph-fuse` and get `CAP_SYS_ADMIN` and
-`apparmor=unconfined`; the kernel subtest also needs a host kernel that has
-the ceph filesystem type registered. It refuses, naming the missing
-requirement, and never loads a module or skips. Outside the tag runner,
-build it with `go test -tags all,cephfs_fscrypt`.
+`failure_archive` exercises [download and inspection of deliberately failed native runs](#controlled-failed-native-download-proof).
 
-The following optional batches are not experiment cases. They are a
-selection: the source declares every optional batch (see
-[Optional tests](testing.md#optional-tests)), and the timing and fault
-batches are described with their features, for example in
-[Daemon timing](../guides/daemon-timing.md) and the
-[Block I/O faults](../guides/fault-blockio.md).
+### Block I/O qualification
 
-Run the Block I/O batch on a pull request with `/ci run optional/block_io`
-or require it with `/ci require optional/block_io`. To qualify it separately
-on every supported release, dispatch **Block I/O qualification**
-(`block-io.yml`) on the pull request branch. Its matrix reads
-`run_image_matrix.SUPPORTED_RELEASES` and calls `tagged-runtime.yml` for
-each release, so adding a release needs no block I/O-specific list update.
-Dispatching admits `loop` and `dm_delay` module setup on disposable
-GitHub-hosted runners; the library never loads modules. Verify that the
-run's commit is the pull request head. Both routes pull the helper by tag in their test image
-preparation, whose summary records what the engine reported for it, and
-retain native and cleanup results.
+`block_io` exercises [faults on a live OSD device](../guides/fault-blockio.md).
+Use `/ci run optional/block_io` or `/ci require optional/block_io` for a PR.
+Dispatch **Block I/O qualification** on the PR branch to run every release in `run_image_matrix.SUPPORTED_RELEASES` through `tagged-runtime.yml`.
+This allows preparation of `loop` and `dm_delay` on disposable hosted runners.
+The library never loads modules.
+Both routes pull the helper by tag, record what the engine reported in the image summary and retain native and cleanup results.
+Check the run's commit against the PR head.
 
-`cephfs_fuse` (`TestCephFSFuseMount`) mounts CephFS with `ceph-fuse` in
-client containers given `/dev/fuse`, `CAP_SYS_ADMIN` and
-`apparmor=unconfined`. It needs a rootful engine whose kernel has FUSE: a
-Linux Docker Engine, or Docker Desktop (it passed with kernel
-7.0.14-linuxkit). On an engine that refuses the mount it fails naming the
-missing requirement and never skips. Outside the tag runner, build it with
-`go test -tags all,cephfs_fuse`.
+### Kernel client qualification
 
-`rolling_upgrade` (`TestRollingUpgradeSquidToTentacle`) upgrades a 19.2.5
-cluster to 20.2.4 one daemon at a time with the published official role
-images of both releases, which it names by tag; see
-[Rolling upgrade from Squid to Tentacle](../guides/releases-and-images.md#rolling-upgrade-from-squid-to-tentacle).
-It pulls the images of both releases whatever release the profile names.
+Dispatch **Kernel client qualification** on the PR branch to test a change to preparation on the current release.
+Check the run's commit against the PR head because `/ci run` uses workflow definitions from the default branch.
+The runtime template runs `.github/actions/kernel-client-modules` from the workflow commit on disposable hosted runners.
+It loads `rbd` and `ceph` and fails if the RBD bus or Ceph filesystem type is missing.
+Locally the tests skip affected mappings and mounts without loading modules.
+On Docker Desktop, [load the operator's modules](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients) first.
 
-`desktop_capabilities` (`TestDesktopRBDOverNBD`) maps an RBD image through
-`rbd-nbd` in a privileged helper from the official Ceph image and checks the
-bytes through the device and through librbd. It skips when the engine kernel
-has no loaded NBD driver or no `/dev/nbd` nodes, and never loads a module. It
-has been run on Docker Desktop, whose kernel has NBD built in.
+`cephfs_kernel_mount` checks [mount hand-off and compositions](../guides/cephfs-kernelmount.md#compositions).
+It exercises tenant isolation, read-only access, byte and file quotas, seeded clones, open descriptors and record locks across MDS takeover and client fencing.
 
-`desktop_kernel_clients` (`TestPreflightKernelClientsMatchRegistration`) runs
-on any engine: it checks that the kernel client preflight agrees with the
-engine kernel's registration of the RBD bus and the ceph filesystem type and
-leaves the engine's modules and mappings unchanged.
+`kernel_client_diagnostics` checks [scoped kernel client evidence](../guides/ceph-diagnostics.md#kernel-client-evidence) for selected mappings and mounts.
 
-`krbd_fixture` (`TestKRBDFixture`, `TestHostNetworkKRBDFixture`,
-`TestKRBDRefusals`, `TestKRBDDeviceReuse`, `TestKRBDHelperNetwork`,
-`TestKRBDLiveGrowth`, `TestKRBDFencedWriterHandover`) and `cephfs_kernel_mount`
-(`TestCephFSKernelMount`, `TestHostNetworkCephFSKernelMount`,
-`TestCephFSKernelMountRefusals`, `TestCephFSKernelMountKeyType`,
-`TestCephFSKernelMountDisplaced`) exercise `rbd/krbd` and `cephfs/kernelmount`:
-two independent mappings or mounts, their native identity, a payload that an
-ordinary consumer writes and flushes and that librbd or RADOS reads back, a
-read-only snapshot mapping or read-only mount that refuses writes, a release refused
-while a consumer holds the device or mount, a bystander that keeps its
-identity, session and I/O after the subject's release, a replacement that
-reuses the subject's device number or takes its mount point and is left in
-place, and refusals that leave nothing behind. `krbd_fixture` also grows the
-image of a live mapping and observes the image, mapping and device sizes
-separately, and hands the writes to an image from one kernel client to a
-replacement by fencing the original writer's exact session. `cephfs_kernel_mount` also
-composes the mount with subvolume policies for ordinary SUTs
-(`TestCephFSKernelMountTenants`, `TestCephFSKernelMountByteQuota`,
-`TestCephFSKernelMountFileQuota`, `TestCephFSKernelMountSeededClone`) and keeps
-kernel-mounted SUTs, their descriptors and a record lock across an MDS standby
-takeover and the fencing of one kernel client
-(`TestCephFSKernelMountMDSTakeover`, `TestCephFSKernelMountEviction`); see
-[CephFS kernel mounts](../guides/cephfs-kernelmount.md#compositions).
-`kernel_client_recovery` (`TestKernelClientOwnerLoss`)
-SIGKILLs separate go test processes that own mappings and mounts after
-creation, after SUT hand-off and while the kernel is still creating them,
-lets Ryuk remove their helpers, consumers and clusters, and requires
-`kernelclient.Recover` in a later process to release exactly what they left
-after a refused conflicting allocation and a retained busy device, while this
-process's own live mapping and mount stay, as do a live mapping and mount of
-the victim's own cluster and a replacement that reuses a released device
-number; it confirms each release from the
-engine kernel and does fresh I/O afterwards. `krbd_filesystem`
-(`TestKRBDFilesystem`, `TestHostNetworkKRBDFilesystem`,
-`TestKRBDFilesystemRefusals`, `TestKRBDFilesystemFailures`,
-`TestKRBDFilesystemOwnerLoss`, `TestKRBDFilesystemClones`,
-`TestHostNetworkKRBDFilesystemClones`, `TestKRBDFilesystemCloneRefusals`,
-`TestKRBDFilesystemLiveGrowth`)
-exercises the filesystem mode of `rbd/krbd`: a fresh ext4 filesystem and two
-clones of one prepared snapshot handed to ordinary SUTs, their native image,
-parent, mapping and mount identities, payloads read back through a remount
-and independently with debugfs, refusals that create or format nothing,
-failures after each preparation step, owner-loss recovery that unmounts
-before it unmaps, and an online ext4 resize by the SUT after the image grows
-(`TestKRBDFilesystemLiveGrowth`). Its formatter and seed writer are `debian:bookworm-slim`.
-Every test of the four batches, and every mapping or mount of
-`kernel_client_diagnostics`, skips when the engine kernel has no RBD bus or
-no ceph filesystem type registered, and none loads a module. On a
-GitHub-hosted runner, the runtime template loads `rbd` and `ceph` before
-these five batches (the composite action
-`.github/actions/kernel-client-modules`, checked out from the workflow's
-commit like the Block I/O preparation) and fails if the registration is still
-missing, so CI never reaches the skip. `desktop_kernel_clients` is not
-prepared: it checks the preflight against whatever the engine registers. To
-qualify a change of the preparation before it reaches the default branch,
-whose workflow definitions `/ci run` uses, dispatch **Kernel client
-qualification** (`kernel-clients.yml`) on the pull request branch and verify
-that the run's commit is the pull request head. On Docker Desktop, load
-operator-supplied modules first with the
-[module setup](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients).
+`kernel_client_recovery` requires Ryuk and checks [recovery after owner loss](testing.md#kernel-client-owner-loss).
+It verifies release in the engine kernel and fresh I/O on surviving resources.
 
-`zone_boundary` (`TestZoneBoundaryRegionalCluster`,
-`TestZoneBoundaryTwoSubnetRouting`) splits one cluster into two logical
-availability zones behind caller-owned routers on its public and cluster
-bridges, qualifies the boundary's round trips with netem, partitions it and
-reads the data back after recovery, and records whether the engine forwards
-between two Docker bridges through a container. Its helpers and routers run
-with `NET_ADMIN` and namespaced sysctls. It is the research proof behind
-`ceph.WithZoneConfig`, not the way a test builds zones; the test comments
-describe what it does and [Regional zones](../guides/regional-zones.md) the
-public fixture.
+`krbd_filesystem` checks [filesystem mode](../guides/rbd-krbd.md#filesystem-mode) with fresh ext4 and two clones of one snapshot.
+It uses `debian:bookworm-slim` for formatting and seed writes.
+It checks native image, parent, mapping and mount identities, remount and independent debugfs reads, refusals without creation or formatting, failures after each preparation step, unmount before unmap on owner loss and [online resize by the SUT](../guides/rbd-krbd.md#live-growth).
 
-`osd_encrypted_store` (`TestEncryptedBlockDeviceOSD`,
-`TestEncryptedBlockStoreKeepsACollidingMapping`) runs one BlueStore OSD on a
-linear device-mapper node over a test-owned LUKS2 dm-crypt mapping, locks and
-unlocks the store with a key only the test holds, and requires the original
-OSD, store and bytes after the unlock. A privileged keeper in the client role
-image binds the engine host's `/dev`; its cleanup removes a mapping or loop
-only while it still has the DM UUID, device number or backing inode the test
-recorded, and keeps a mapping that only shares the test's name. The engine
-host's kernel must have the device-mapper `crypt` target registered; the test
-fails naming it and never loads a module, except on a GitHub-hosted runner.
-Outside the tag runner, build it with `go test -tags all,osd_encrypted_store`
-(see [Testing](testing.md#one-ci-batch-exactly-as-ci-runs-it)).
+`krbd_fixture` checks raw mappings, [live growth](../guides/rbd-krbd.md#live-growth) of the image, mapping and device independently and [writer handover](../guides/rbd-krbd.md#handing-writes-over-to-a-replacement) by fencing the original writer's exact session.
 
-`process_interruption` (`TestFixtureProcessInterruption`) interrupts the
-process that owns a fixture: a child test process is killed with SIGKILL
-while a container is being created and after the cluster served a RADOS write
-and read, and is ended by a Go test timeout and by an unrecovered panic after
-that. Each time the controller records the child's session and the
-containers, networks and volumes labeled with it, and requires Ryuk to remove
-all of them within two minutes without the child's cleanup running; a
-foreign-session bystander must survive, the engine must then start a fresh
-fixture, and the runtime cleanup checker must find nothing left over. A
-resource Ryuk left is a failure, removed afterwards by the controller only by
-its recorded identity. It needs Ryuk enabled and pulls the essential and
-client role images. A Periodic sample can draw it, on one cell of a draw.
-It covers Docker resources of one Ryuk-enabled engine when the owning test
-process ends; a workflow cancellation, a lost runner, a Docker daemon or VM
-restart and kernel state (mappings and mounts) are not covered, and a clean
-Docker inventory says nothing about the kernel.
+Both the raw mapping and CephFS mount scenarios verify two independent identities, consumer writes and flushes read back through librbd or RADOS, read-only snapshot or mount refusals and release blocked by a holder.
+The bystander retains its identity, session and I/O, a replacement at the same device number or mount point survives, and refusals leave no resources behind.
 
-`failure_archive` is described in
-[Controlled failed-native download proof](#controlled-failed-native-download-proof).
+### Other optional runs
+
+These are selected examples.
+Use the [source plan](testing.md#optional-tests) for membership and the same PR or local dispatch as above.
+
+`cephfs_fscrypt` runs an [encryption experiment](testing.md#cephfs-mount-prerequisites) with kernel and FUSE clients on published images.
+The host must already register the Ceph filesystem type for the kernel subtest.
+Outside the runner, build with `go test -tags all,cephfs_fscrypt`.
+
+`cephfs_fuse` exercises [mounts and file locks](../guides/messenger-client-fixtures.md#mds-sessions) on a rootful Linux engine with FUSE, including Docker Desktop with kernel 7.0.14-linuxkit.
+See [mount prerequisites](testing.md#cephfs-mount-prerequisites) or build with `go test -tags all,cephfs_fuse`.
+
+`desktop_capabilities` uses a privileged helper from the official Ceph image to map an image with `rbd-nbd` and compare bytes through the device and librbd.
+It skips without a loaded NBD driver or `/dev/nbd` nodes and never loads a module.
+[Desktop engine capabilities](testing.md#prerequisites) include the tested kernel with built-in NBD.
+
+`desktop_kernel_clients` runs on any engine without module preparation.
+It compares [preflight](../guides/ceph-preflight.md#engine-facts) with RBD bus and Ceph filesystem registration, leaving modules and mappings unchanged.
+
+`osd_encrypted_store` checks [LUKS2 lock, unlock and cleanup](testing.md#encrypted-osd-store) with a privileged keeper and the device-mapper `crypt` target.
+Outside the runner, build with `go test -tags all,osd_encrypted_store`.
+
+`process_interruption` checks [Ryuk cleanup after loss of the test process](testing.md#fixture-process-interruption).
+It needs Ryuk and the essential and client images.
+A Periodic sample can draw it on one cell.
+
+`rolling_upgrade` performs a [daemon-by-daemon upgrade](../guides/releases-and-images.md#rolling-upgrade-from-squid-to-tentacle).
+It pulls the published official role tags for both 19.2.5 and 20.2.4 regardless of the profile release.
+
+`zone_boundary` tests the routing assumptions behind [regional zones](../guides/regional-zones.md#faults-at-the-boundary).
+Caller-owned routers split one cluster across two logical zones on public and cluster bridges.
+Helpers and routers need `NET_ADMIN` and namespaced sysctls.
+The probe measures round trips with netem, partitions the boundary, reads back data after recovery and records whether the engine forwards between bridges through a container.
+Build test zones with `ceph.WithZoneConfig`.
 
 ### Experiment case tiers
 
