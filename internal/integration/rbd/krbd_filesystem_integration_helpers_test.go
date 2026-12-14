@@ -267,7 +267,7 @@ type engineKernel struct {
 	Ext4    map[string][]string
 }
 
-const kernelInventory = `import json, os, re
+const kernelInventory = `import errno, json, os, re
 from pathlib import Path
 
 devices, mounts = {}, {}
@@ -286,8 +286,10 @@ for pid in pids:
     proc = Path("/proc") / pid
     try:
         lines = (proc / "mountinfo").read_bytes().splitlines()
-    except (FileNotFoundError, ProcessLookupError):
-        # A task can exit or drop its namespace between enumeration and open.
+    except OSError as err:
+        # Opening mountinfo can return EINVAL after the task drops its namespace.
+        if err.errno not in (errno.ENOENT, errno.ESRCH, errno.EINVAL):
+            raise
         try:
             (proc / "ns/mnt").stat()
         except (FileNotFoundError, ProcessLookupError):
