@@ -9,7 +9,7 @@ described in [Continuous integration](ci.md).
 | Layer | Location | Needs Docker | Selected by |
 | --- | --- | --- | --- |
 | Unit tests | Next to the code, no build tags | No | `go test ./...` |
-| Package examples | `examples_test.go` in `ceph`, `rbd`, `cephfs`, `rgw`, `fault`; `*_example_test.go` in `override` | No (Docker examples are only compiled) | `go test ./...` |
+| [Go examples](documentation.md#go-example-tests) | `Example...` functions in package test files | No (Docker examples are only compiled) | `go test ./...` |
 | Ceph integration tests | `internal/integration`, its `rbd`, `cephfs` and `rgw` test packages and its `experiments/<case>` packages, plus `*_integration_test.go` in `ceph`, `rbd/mirror`, `internal/debugoverhead` and `internal/capturearchive` | Yes, plus Ceph images | Build tags |
 | Docker environment tests | `internal/dockerbridge` and `capture`, `*_integration_test.go` | Docker only | Build tags |
 | CI tooling tests | `.github/scripts/test_*.py` | No | `python3 -m unittest` |
@@ -1333,8 +1333,8 @@ or `internal/integration/awssdk/probe`, or to a consumer repository; see
 
 `internal/apiinventory` checks that every exported function, type, method,
 constant and variable of a public package has a godoc comment, and that each
-package keeps its usage page, `<pkg>/README.md` (for example
-[ceph/README.md](../../ceph/README.md)). See [Writing documentation](documentation.md)
+package keeps its usage page, `<pkg>/README.md`.
+See [Writing documentation](documentation.md)
 for what belongs in the usage page and the Go doc for each export.
 
 The same tests check the per-package catalogues in
