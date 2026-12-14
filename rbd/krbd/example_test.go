@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"strings"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
@@ -22,9 +24,19 @@ func ExampleRun() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
-	if cluster != nil {
-		defer func() { _ = cluster.Terminate(context.Background()) }()
-	}
+	var mapping *krbd.Container
+	var sut testcontainers.Container
+	defer func() {
+		if sut != nil && !cleanup(sut) {
+			return
+		}
+		if mapping != nil && !cleanup(mapping) {
+			return
+		}
+		if cluster != nil {
+			cleanup(cluster)
+		}
+	}()
 	if err != nil {
 		panic(err)
 	}
@@ -48,20 +60,13 @@ func ExampleRun() {
 	if err != nil {
 		panic(err)
 	}
-	mapping, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+	mapping, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume",
 	}))
-	if mapping != nil {
-		// After the SUT's Terminate below: a device held open stays mapped.
-		defer func() { _ = mapping.Terminate(context.Background()) }()
-	}
 	if err != nil {
 		panic(err)
 	}
-	sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), mapping.WithDevice("/dev/xvdb"))
-	if sut != nil {
-		defer func() { _ = sut.Terminate(context.Background()) }()
-	}
+	sut, err = testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), mapping.WithDevice("/dev/xvdb"))
 	if err != nil {
 		panic(err)
 	}
@@ -78,12 +83,35 @@ func ExampleRun() {
 // ordinary image with e2fsprogs. The engine kernel must register the RBD
 // driver and ext4. This example is compiled, not run.
 func ExampleRun_filesystem() {
+	// A live consumer prevents Remount. Remove it before remounting.
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
-	if cluster != nil {
-		defer func() { _ = cluster.Terminate(context.Background()) }()
-	}
+	var volume, snapshot *krbd.Container
+	var sut, reader, admin testcontainers.Container
+	var snapshotAttempted bool
+	// A failed release can leave the snapshot in use. Keep the image and
+	// cluster available for recovery and preserve the original failure.
+	defer func() {
+		if sut != nil && !cleanup(sut) {
+			return
+		}
+		if reader != nil && !cleanup(reader) {
+			return
+		}
+		if snapshot != nil && !cleanup(snapshot) {
+			return
+		}
+		if snapshotAttempted && !removeSnapshot(admin) {
+			return
+		}
+		if volume != nil && !cleanup(volume) {
+			return
+		}
+		if cluster != nil {
+			cleanup(cluster)
+		}
+	}()
 	if err != nil {
 		panic(err)
 	}
@@ -93,7 +121,7 @@ func ExampleRun_filesystem() {
 	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
 		panic(err)
 	}
-	admin, err := cluster.ClientContainer(ctx)
+	admin, err = cluster.ClientContainer(ctx)
 	if err != nil {
 		panic(err)
 	}
@@ -106,19 +134,14 @@ func ExampleRun_filesystem() {
 		panic(err)
 	}
 
-	volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume",
 		Filesystem: &krbd.Filesystem{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
 	}))
-	if volume != nil {
-		// The deferred calls run in reverse: every consumer goes before the
-		// filesystem, whose mount a consumer's bind holds.
-		defer func() { _ = volume.Terminate(context.Background()) }()
-	}
 	if err != nil {
 		panic(err)
 	}
-	sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), volume.WithMount("/data"),
+	sut, err = testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), volume.WithMount("/data"),
 		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "1000:1000" }))
 	if err != nil {
 		panic(err)
@@ -127,26 +150,44 @@ func ExampleRun_filesystem() {
 	if err := sut.Terminate(ctx); err != nil {
 		panic(err)
 	}
+	sut = nil
 	if err := volume.Remount(ctx); err != nil {
 		panic(err)
 	}
 
+	// A lost reply can leave @check on this fresh, exclusively owned image.
+	// Even then, require confirmed removal before releasing the volume.
+	snapshotAttempted = true
 	run(ctx, admin, "rbd snap create krbd/volume@check")
-	snapshot, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+	snapshot, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume", Snapshot: "check", ReadOnly: true,
 	}))
 	if err != nil {
 		panic(err)
 	}
-	reader, err := testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
+	reader, err = testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
 	if err != nil {
 		panic(err)
 	}
 	read := run(ctx, reader, `debugfs -R "cat /payload" /dev/xvdb 2>/dev/null | sha256sum`)
-	_ = reader.Terminate(ctx)
-	_ = snapshot.Terminate(ctx)
-	run(ctx, admin, "rbd snap rm krbd/volume@check")
 	fmt.Println(written == read, volume.Prepared.ID == volume.Device.ImageID, volume.Mount.Type, volume.Mount.UUID)
+}
+
+func removeSnapshot(admin testcontainers.Container) bool {
+	// Only a successful removal settles the attempt. Even a missing snapshot
+	// could mean the create is still in flight, so retain the volume on error.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	code, _, err := admin.Exec(ctx, []string{"rbd", "snap", "rm", "krbd/volume@check"})
+	if err != nil {
+		log.Printf("snapshot removal failed: %v", err)
+		return false
+	}
+	if code != 0 {
+		log.Printf("rbd snap rm exited %d", code)
+		return false
+	}
+	return true
 }
 
 // A prepared ext4 snapshot seeds two independent filesystem fixtures: each
@@ -157,12 +198,24 @@ func ExampleRun_filesystem() {
 // snapshots and protects it, and keeps it until the clones are gone. This
 // example is compiled, not run.
 func ExampleRun_clone() {
+	// Finish seeding and unmap before taking the shared base snapshot.
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
-	if cluster != nil {
-		defer func() { _ = cluster.Terminate(context.Background()) }()
-	}
+	var retained bool
+	var raw *krbd.Container
+	var writer testcontainers.Container
+	defer func() {
+		if writer != nil && !cleanup(writer) {
+			return
+		}
+		if raw != nil && !cleanup(raw) {
+			return
+		}
+		if cluster != nil && !retained {
+			cleanup(cluster)
+		}
+	}()
 	if err != nil {
 		panic(err)
 	}
@@ -185,17 +238,23 @@ func ExampleRun_clone() {
 	if err != nil {
 		panic(err)
 	}
-	raw, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "seed"}))
+	raw, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "seed"}))
 	if err != nil {
 		panic(err)
 	}
-	writer, err := testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), raw.WithDevice("/dev/xvdb"))
+	writer, err = testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), raw.WithDevice("/dev/xvdb"))
 	if err != nil {
 		panic(err)
 	}
 	seed := run(ctx, writer, "mkdir /seed && echo seed > /seed/data && mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null && sha256sum < /seed/data")
-	_ = writer.Terminate(ctx)
-	_ = raw.Terminate(ctx)
+	if err := writer.Terminate(ctx); err != nil {
+		panic(err)
+	}
+	writer = nil
+	if err := raw.Terminate(ctx); err != nil {
+		panic(err)
+	}
+	raw = nil
 	run(ctx, admin, "rbd snap create krbd/seed@base && rbd snap protect krbd/seed@base")
 
 	var reads []string
@@ -204,22 +263,40 @@ func ExampleRun_clone() {
 			Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: name,
 			Filesystem: &krbd.Filesystem{Source: &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}},
 		}))
-		if child != nil {
-			defer func() { _ = child.Terminate(context.Background()) }()
-		}
+		// Release each clone independently. A retained clone still needs the cluster.
+		var sut testcontainers.Container
+		defer func() {
+			if sut != nil && !cleanup(sut) {
+				retained = true
+				return
+			}
+			if child != nil && !cleanup(child) {
+				retained = true
+			}
+		}()
 		if err != nil {
 			panic(err)
 		}
-		sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), child.WithMount("/data"))
+		sut, err = testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), child.WithMount("/data"))
 		if err != nil {
 			panic(err)
 		}
-		defer func() { _ = sut.Terminate(context.Background()) }()
 		reads = append(reads, run(ctx, sut, "sha256sum < /data/data"))
 		run(ctx, sut, "echo "+name+" > /data/data && sync")
 		fmt.Println(child.Prepared.Parent.ImageID != child.Prepared.ID, child.Prepared.Parent.SnapshotID)
 	}
 	fmt.Println(reads[0] == seed, reads[1] == seed)
+}
+
+// cleanup reports whether a dependent cleanup can proceed.
+func cleanup(c testcontainers.Container) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := c.Terminate(ctx); err != nil {
+		log.Printf("cleanup failed: %v", err)
+		return false
+	}
+	return true
 }
 
 // run runs a shell command in ctr and returns its first output field.
@@ -228,7 +305,10 @@ func run(ctx context.Context, ctr testcontainers.Container, script string) strin
 	if err != nil {
 		panic(err)
 	}
-	data, _ := io.ReadAll(out)
+	data, err := io.ReadAll(out)
+	if err != nil {
+		panic(err)
+	}
 	if code != 0 {
 		panic(fmt.Sprintf("%s exited %d: %s", script, code, data))
 	}

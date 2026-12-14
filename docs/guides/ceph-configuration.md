@@ -56,21 +56,19 @@ serve RBD, CephFS and S3 clients together:
 
 ```golang
 const image = "quay.io/ceph/ceph:v20.2.5"
-cluster, err := ceph.Run(ctx, image,
+var cluster *ceph.Container
+var filesystems []*cephfs.Filesystem
+var gateways []*rgw.Gateway
+
+cluster, err = ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)),
 	rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 	cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
 	rgw.WithGateways(rgw.Config{Name: "s3"}),
 )
-testcontainers.CleanupContainer(t, cluster)
-if err != nil {
-	t.Fatal(err)
-}
-filesystems := cephfs.Filesystems(cluster) // owned filesystem descriptors
-gateways, err := rgw.Gateways(ctx, cluster) // owned gateway descriptors
-if err != nil {
-	t.Fatal(err)
-}
+// Register cleanup even on partial startup. Continue only on success.
+filesystems = cephfs.Filesystems(cluster)
+gateways, err = rgw.Gateways(ctx, cluster)
 ```
 
 | Option | Creates during `Run` | Add to a running cluster | Details |

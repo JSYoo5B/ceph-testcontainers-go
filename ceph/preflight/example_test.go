@@ -12,7 +12,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
 )
 
-// Check image contracts independently of the engine capability verdicts.
+// An engine capability says nothing about the tools in a particular
+// image. Check each image contract before using it.
 func ExampleObserveImages() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -29,8 +30,7 @@ func ExampleObserveImages() {
 	for _, image := range report.Images {
 		fmt.Println(image.Contract, image.Verdict())
 	}
-	data, _ := json.MarshalIndent(report, "", "  ")
-	_ = os.WriteFile("image-preflight.json", data, 0o644)
+	saveReport("image-preflight.json", report)
 }
 
 // Observe the block I/O and network profile prerequisites of the selected
@@ -49,8 +49,7 @@ func ExampleObserve() {
 	})
 	if report != nil {
 		fmt.Print(report)
-		data, _ := json.MarshalIndent(report, "", "  ")
-		_ = os.WriteFile("preflight.json", data, 0o644)
+		saveReport("preflight.json", report)
 	}
 	if err != nil {
 		fmt.Println("preflight incomplete:", err)
@@ -88,8 +87,7 @@ func ExampleObserve_kernelClients() {
 	if report == nil {
 		return
 	}
-	data, _ := json.MarshalIndent(report, "", "  ")
-	_ = os.WriteFile("kernel-preflight.json", data, 0o644)
+	saveReport("kernel-preflight.json", report)
 	for _, capability := range []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS} {
 		switch report.Verdict(capability) {
 		case preflight.StateObserved:
@@ -106,5 +104,15 @@ func ExampleObserve_kernelClients() {
 	if check, ok := report.Lookup(preflight.CheckKeyKernelRBDDriver); ok && check.State == preflight.StateUnavailable {
 		// The engine kernel has no rbd driver: load one on the engine first.
 		fmt.Println(check.Guidance)
+	}
+}
+
+func saveReport(path string, report any) {
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		panic(err)
 	}
 }

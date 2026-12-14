@@ -9,6 +9,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// WithPools replaces the default pool selection. Wait for PG peering
+// before issuing I/O against the selected pool.
 func ExampleRun() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
@@ -24,9 +26,18 @@ func ExampleRun() {
 	if err != nil {
 		panic(err)
 	}
-	// Connect a native RBD client with cluster.ConnectionConfig().
+	observer, err := ceph.Observe(cluster.Container)
+	if err != nil {
+		panic(err)
+	}
+	if err := observer.WaitForClean(ctx); err != nil {
+		panic(err)
+	}
+	// Connect the client to volumes, the only selected RBD pool.
 }
 
+// The rbd application label alone does not initialize pool metadata.
+// Initialize the pool before creating a namespace.
 func ExampleInitPool() {
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
