@@ -24,3 +24,5 @@ func TestKRBDRefusals(t *testing.T) { testKRBDRefusals(t) }
 func TestKRBDDeviceReuse(t *testing.T) { testKRBDDeviceReuse(t) }
 
 func TestKRBDHelperNetwork(t *testing.T) { testKRBDHelperNetwork(t) }
+
+func TestKRBDLiveGrowth(t *testing.T) { testKRBDLiveGrowth(t) }
