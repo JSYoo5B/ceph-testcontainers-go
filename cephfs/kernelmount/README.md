@@ -170,6 +170,106 @@ is gone and another mount took its point, `Observe` reports it `replaced`,
 and `Terminate` reports it released and leaves the other mount and the point
 alone.
 
+## Compositions
+
+The mount composes with the server-side building blocks of
+[cephfs/subvolume](../subvolume/README.md) and the cluster's condition APIs.
+None of them needs anything from this package beyond `Run`, `WithMount` and
+`Mount`. The examples in `example_test.go` (`Example_tenantAccess`,
+`Example_byteQuota`, `Example_seededClone`) compile against the public API;
+the tests named below run each composition in the `cephfs_kernel_mount`
+batch on a Linux engine:
+
+```sh
+CGO_ENABLED=0 go test -tags integration,ci_optional,ci_batch_cephfs_kernel_mount -count=1 -v \
+  -run '^TestCephFSKernelMountTenants$' ./internal/integration/cephfs
+```
+
+### Tenants and read-only access
+
+Give each tenant a namespace-isolated subvolume and its own grant, and mount
+each with its own identity (`TestCephFSKernelMountTenants`). A mount of one
+tenant's identity at another tenant's root reaches the MDS, which refuses
+it; `Run` returns `ceph.ErrNativeFailure` with errno 13 and leaves nothing
+behind. Two kinds of read-only access differ:
+
+- `Config.ReadOnly` makes the mount read-only. The kernel refuses a write
+  with `EROFS` and nothing reaches the cluster, so it proves no
+  authorization boundary.
+- A grant with `Access: "r"`, mounted read-write, lets the SUT read. The
+  server refuses its writes: a create fails with `EACCES` from the MDS and an
+  overwrite with `EPERM`.
+
+A directory that a mount leaves out is not protected either: only the
+identity's caps are.
+
+### Live quotas
+
+`Subvolume.Resize` changes the byte quota of the subvolume root while a SUT
+keeps its mount, process and descriptor (`TestCephFSKernelMountByteQuota`).
+The kernel client enforces the quota itself, against the recursive byte
+count that the MDS last sent it:
+
+- It applies a new limit only once the MDS has sent it. A mount whose root is
+  the quota root reports the limit as its size (`df`) and as
+  `ceph.quota.max_bytes`; wait for it before you write.
+- `EDQUOT` can come after the limit rather than exactly at it. The test
+  accepts up to 32 MiB of acknowledged writes beyond a lowered 8 MiB limit,
+  in 64 KiB chunks with `fsync`; Linux 6.8 refused the first chunk past the
+  limit.
+- After the limit is raised and the client has it, the same descriptor
+  writes again; nothing has to be reopened or remounted.
+
+A file-count quota (`ceph.quota.max_files`) counts every file and directory
+below its directory, the directory included (`ceph.dir.rentries`). There is
+no API for it: set it as an xattr from an administrator's client
+(`TestCephFSKernelMountFileQuota`). With the limit at the current count a
+create anywhere below is refused with `EDQUOT`.
+
+### Seeded clones
+
+Write a seed through a mount, let the writers flush and close, and snapshot
+and clone the subvolume (`TestCephFSKernelMountSeededClone`). A snapshot is
+not an application transaction: what a writer has not flushed when it is
+taken is not in it. Authorize and mount the completed clone for another SUT.
+Changes in the clone leave the source and the snapshot as they were. Release
+in order: the SUT, the mount, the clone's grant (`Deauthorize`, then
+`Client.Remove`), the clone, the snapshot.
+
+### MDS takeover
+
+Two fixtures mount independent kernel client instances (their own sessions
+and superblocks), so a test can keep one SUT holding a POSIX `fcntl` lock
+while another contends for it (`TestCephFSKernelMountMDSTakeover`). Across
+a standby takeover of rank 0 (the active MDS container stopped and its GID
+failed with `mds fail`), both clients reconnect to the successor with their
+session IDs and addresses. The mounts, the SUT processes, their descriptors
+and the lock are preserved: before the holder makes a request the other
+client is still refused the locked range, and after the holder unlocks, the
+other acquires it and writes through its descriptor. The application
+reopens nothing. Start the stopped MDS again afterwards; it rejoins as
+standby.
+
+### Fencing a kernel client
+
+`override.AddBlocklist` with the address of a mount's MDS session (from
+`session.List`, by `Mount.SessionID`) fences that client alone: the address
+carries its nonce, so another mount of the same engine, which Ceph sees at
+the same IP, keeps its session and I/O (`TestCephFSKernelMountEviction`).
+The MDS removes the fenced session. The fixture mounts with the kernel's
+default `recover_session=no`, so the fenced client does not recover: reads,
+writes and lookups through it fail (with `EACCES` on Linux 6.8) until it is
+unmounted, and it cannot overwrite what other clients write. Recovery is a
+new `Run`, which is a new client instance and reads what the fenced client
+had flushed. Release the fenced side first (its SUT, then its mount; set a
+short `Config.Timeout` so that its unmount does not wait long for the
+cluster), then `Restore` the blocklist entry. When a release step fails,
+keep the entry: after an `ambiguous` unmount, `Terminate` has removed the
+helper and a second `Terminate` returns nil without the mount's outcome, so
+a retry does not show that the stale side is gone. `Restore` removes only the
+entry it added; an entry that Ceph added itself, such as on an MDS eviction,
+stays.
+
 ## Limits
 
 - The mount belongs to the engine kernel, not to a container. A test process

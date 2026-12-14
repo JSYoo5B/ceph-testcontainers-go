@@ -1713,7 +1713,15 @@ reuses the subject's device number or takes its mount point and is left in
 place, and refusals that leave nothing behind. `krbd_fixture` also grows the
 image of a live mapping and observes the image, mapping and device sizes
 separately, and hands the writes to an image from one kernel client to a
-replacement by fencing the original writer's exact session. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
+replacement by fencing the original writer's exact session. `cephfs_kernel_mount` also
+composes the mount with subvolume policies for ordinary SUTs
+(`TestCephFSKernelMountTenants`, `TestCephFSKernelMountByteQuota`,
+`TestCephFSKernelMountFileQuota`, `TestCephFSKernelMountSeededClone`) and keeps
+kernel-mounted SUTs, their descriptors and a record lock across an MDS standby
+takeover and the fencing of one kernel client
+(`TestCephFSKernelMountMDSTakeover`, `TestCephFSKernelMountEviction`); see
+[CephFS kernel mounts](../../cephfs/kernelmount/README.md#compositions).
+`kernel_client_recovery` (`TestKernelClientOwnerLoss`)
 SIGKILLs separate go test processes that own mappings and mounts after
 creation, after SUT hand-off and while the kernel is still creating them,
 lets Ryuk remove their helpers, consumers and clusters, and requires
