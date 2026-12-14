@@ -5,9 +5,12 @@ package rbd_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
@@ -27,7 +30,13 @@ func namespaceDigest(t *testing.T, ctx context.Context, admin testcontainers.Con
 func testKRBDFilesystemCloneNamespace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
-	cluster, admin, client := fsCluster(t, ctx)
+	// Cross-namespace clones require format 2. The automatic choice can
+	// select format 1 even when the cluster supports format 2.
+	path := filepath.Join(t.TempDir(), "clone.conf")
+	if err := os.WriteFile(path, []byte("[global]\nrbd_default_clone_format = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cluster, admin, client := fsCluster(t, ctx, ceph.WithConfigFile(path))
 	for _, name := range []string{"source", "target"} {
 		if _, err := rbd.CreateNamespace(ctx, cluster, fsPool, name); err != nil {
 			t.Fatal(err)

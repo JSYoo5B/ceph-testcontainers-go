@@ -269,7 +269,11 @@ independent: a write to one changes neither the other nor the snapshot.
 - **Clone prerequisites.** Protect the snapshot (`rbd snap protect`) unless
   the cluster clones with format 2, which a minimum compatible client of
   mimic or later selects; an unprotected snapshot under format 1 is refused
-  with `ceph.ErrInvalidRequest`. The clone inherits the source's image
+  with `ceph.ErrInvalidRequest`. Cloning between RBD namespaces requires
+  format 2. On the Ceph 20.2.5 test cluster, automatic selection refused
+  that clone even with a protected snapshot, so the test sets
+  `rbd_default_clone_format = 2` in `[global]` through `ceph.WithConfigFile`.
+  The clone inherits the source's image
   features: a feature that the kernel client does not support, such as
   journaling, is refused at the map with `ceph.ErrUnsupported`. Run never
   protects, unprotects, flattens or removes the source and changes no
