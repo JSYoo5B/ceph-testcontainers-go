@@ -17,15 +17,12 @@ import (
 // terminated. The collection does not change the test's verdict. This example
 // is compiled, not run.
 func ExampleFinalization_CollectKernelClient() {
-	kernelClientTest := func(t *testing.T, identity *ceph.ClientConfig) {
+	// Use the same cluster that owns the client identity and the image.
+	kernelClientTest := func(t *testing.T, cluster *ceph.Container, identity *ceph.ClientConfig) {
 		ctx := t.Context()
-		cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5")
-		finalization, ferr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})
+		finalization, err := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})
 		if err != nil {
 			t.Fatal(err)
-		}
-		if ferr != nil {
-			t.Fatal(ferr)
 		}
 		facts, err := ceph.FactsOf(cluster)
 		if err != nil {

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"strings"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
@@ -21,11 +23,13 @@ import (
 // kernel must register the ceph filesystem type. This example is compiled,
 // not run.
 func ExampleRun() {
+	// A consumer bind holds the mount. Register all non-nil handles,
+	// including partial starts, so the SUT is removed first.
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	if cluster != nil {
-		defer func() { _ = cluster.Terminate(context.Background()) }()
+		defer release(cluster)
 	}
 	if err != nil {
 		panic(err)
@@ -49,14 +53,14 @@ func ExampleRun() {
 	}))
 	if mounted != nil {
 		// After the SUT's Terminate below: a held mount stays mounted.
-		defer func() { _ = mounted.Terminate(context.Background()) }()
+		defer release(mounted)
 	}
 	if err != nil {
 		panic(err)
 	}
 	sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), mounted.WithMount("/data"))
 	if sut != nil {
-		defer func() { _ = sut.Terminate(context.Background()) }()
+		defer release(sut)
 	}
 	if err != nil {
 		panic(err)
@@ -66,9 +70,24 @@ func ExampleRun() {
 	if err != nil || code != 0 {
 		panic(fmt.Sprint(code, err))
 	}
-	data, _ := io.ReadAll(out)
+	data := must(io.ReadAll(out))
 	sums := strings.Fields(string(data))
 	fmt.Println(len(sums) == 4 && sums[0] == sums[2], mounted.Mount.Type, mounted.Mount.SessionID != 0)
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func release(c testcontainers.Container) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := c.Terminate(ctx); err != nil {
+		log.Printf("cleanup failed: %v", err)
+	}
 }
 
 // tenantCluster starts a CephFS cluster whose keys an older kernel client
@@ -76,10 +95,14 @@ func ExampleRun() {
 func tenantCluster(ctx context.Context) (*cephfs.Container, *cephfs.Filesystem, string) {
 	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	if err != nil {
+		if cluster != nil {
+			release(cluster)
+		}
 		panic(err)
 	}
 	facts, err := ceph.FactsOf(cluster.Container)
 	if err != nil {
+		release(cluster)
 		panic(err)
 	}
 	return cluster, cephfs.Filesystems(cluster.Container)[0], facts.Images.Client
@@ -89,6 +112,9 @@ func tenantCluster(ctx context.Context) (*cephfs.Container, *cephfs.Filesystem, 
 func sutWith(ctx context.Context, mounted *kernelmount.Container) testcontainers.Container {
 	sut, err := testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), mounted.WithMount("/data"))
 	if err != nil {
+		if sut != nil {
+			release(sut)
+		}
 		panic(err)
 	}
 	return sut
@@ -99,36 +125,50 @@ func shell(ctx context.Context, sut testcontainers.Container, script string) (in
 	if err != nil {
 		panic(err)
 	}
-	data, _ := io.ReadAll(out)
+	data := must(io.ReadAll(out))
 	return code, strings.TrimSpace(string(data))
 }
 
 // A tenant's read-only identity mounted read-write: reads succeed, and the
 // MDS refuses the SUT's create (EACCES). A read-only mount with the writer's
 // identity refuses writes in the kernel instead (EROFS), without reaching
-// the server. Another tenant's root is refused at mount time. Cleanup
-// (SUTs, then mounts, then the cluster) is left out. This example is
-// compiled, not run.
+// the server. Another tenant's root is refused at mount time.
 func Example_tenantAccess() {
 	ctx := context.Background()
 	cluster, fs, clientImage := tenantCluster(ctx)
-	defer func() { _ = cluster.Terminate(context.Background()) }()
-	a, _ := subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant-a", SizeBytes: 64 << 20, NamespaceIsolated: true})
-	b, _ := subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant-b", SizeBytes: 64 << 20, NamespaceIsolated: true})
-	writer, _ := a.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "a-writer", Access: "rw"})
-	reader, _ := a.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "a-reader", Access: "r"})
+	defer release(cluster)
+	a := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant-a", SizeBytes: 64 << 20, NamespaceIsolated: true}))
+	b := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant-b", SizeBytes: 64 << 20, NamespaceIsolated: true}))
+	writer := must(a.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "a-writer", Access: "rw"}))
+	reader := must(a.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "a-reader", Access: "r"}))
 
-	restricted, _ := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: reader.Client, Root: a.Path}))
-	code, out := shell(ctx, sutWith(ctx, restricted), "echo x > /data/new")
+	restricted, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: reader.Client, Root: a.Path}))
+	if restricted != nil {
+		defer release(restricted)
+	}
+	if err != nil {
+		panic(err)
+	}
+	first := sutWith(ctx, restricted)
+	defer release(first)
+	code, out := shell(ctx, first, "echo x > /data/new")
 	fmt.Println(code != 0, strings.Contains(out, "Permission denied"))
 
-	frozen, _ := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: writer.Client, Root: a.Path, ReadOnly: true}))
-	code, out = shell(ctx, sutWith(ctx, frozen), "echo x > /data/new")
+	frozen, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: writer.Client, Root: a.Path, ReadOnly: true}))
+	if frozen != nil {
+		defer release(frozen)
+	}
+	if err != nil {
+		panic(err)
+	}
+	second := sutWith(ctx, frozen)
+	defer release(second)
+	code, out = shell(ctx, second, "echo x > /data/new")
 	fmt.Println(code != 0, strings.Contains(out, "Read-only file system"))
 
 	refused, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: writer.Client, Root: b.Path}))
 	if refused != nil {
-		_ = refused.Terminate(ctx)
+		defer release(refused)
 	}
 	fmt.Println(errors.Is(err, ceph.ErrNativeFailure))
 }
@@ -136,45 +176,79 @@ func Example_tenantAccess() {
 // The subvolume's byte quota is lowered under a SUT that keeps writing, and
 // raised again. The kernel client enforces the quota against the recursive
 // byte count the MDS last sent it, so EDQUOT can come some chunks after the
-// limit; wait until the mount reports the new limit before writing. Cleanup is left out. This example is
-// compiled, not run.
+// limit; wait until the mount reports the new limit before writing.
 func Example_byteQuota() {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 	cluster, fs, clientImage := tenantCluster(ctx)
-	defer func() { _ = cluster.Terminate(context.Background()) }()
-	volume, _ := subvolume.Create(ctx, fs, subvolume.Config{Name: "quota", SizeBytes: 64 << 20, NamespaceIsolated: true})
-	grant, _ := volume.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "writer", Access: "rw"})
-	mounted, _ := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
+	defer release(cluster)
+	volume := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "quota", SizeBytes: 64 << 20, NamespaceIsolated: true}))
+	grant := must(volume.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "writer", Access: "rw"}))
+	mounted, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
+	if mounted != nil {
+		defer release(mounted)
+	}
+	if err != nil {
+		panic(err)
+	}
 	sut := sutWith(ctx, mounted)
+	defer release(sut)
 
-	_ = volume.Resize(ctx, 8<<20)
+	if err := volume.Resize(ctx, 8<<20); err != nil {
+		panic(err)
+	}
 	// The writes stop at the first failure; dd reports "Disk quota exceeded".
 	// A mount whose root carries the quota reports it as the filesystem size.
-	_, out := shell(ctx, sut, "until [ \"$(df -kP /data | awk 'NR==2{print $2}')\" = 8192 ]; do sleep 1; done; "+
+	code, out := shell(ctx, sut, "until [ \"$(df -kP /data | awk 'NR==2{print $2}')\" = 8192 ]; do sleep 1; done; "+
 		"i=0; while dd if=/dev/zero of=/data/file bs=65536 count=1 seek=$i conv=notrunc,fsync 2>/tmp/err; do i=$((i+1)); done; cat /tmp/err")
+	if code != 0 {
+		panic(out)
+	}
 	fmt.Println(strings.Contains(out, "Disk quota exceeded"))
-	_ = volume.Resize(ctx, 64<<20)
+	if err := volume.Resize(ctx, 64<<20); err != nil {
+		panic(err)
+	}
 }
 
 // A seed written through a kernel mount is snapshotted and cloned, and the
 // completed clone is mounted for a separate SUT. A snapshot is not an
-// application transaction: let the writers flush and close first. Cleanup
-// (SUTs, mounts, the clone's grant, the clone, the snapshot) is left out.
+// application transaction: let the writers flush and close first.
 // This example is compiled, not run.
 func Example_seededClone() {
 	ctx := context.Background()
 	cluster, fs, clientImage := tenantCluster(ctx)
-	defer func() { _ = cluster.Terminate(context.Background()) }()
-	source, _ := subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 64 << 20, NamespaceIsolated: true})
-	grant, _ := source.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "seeder", Access: "rw"})
-	seeding, _ := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: source.Path}))
-	shell(ctx, sutWith(ctx, seeding), "echo seed > /tmp/s && dd if=/tmp/s of=/data/seed conv=fsync 2>/dev/null")
+	defer release(cluster)
+	source := must(subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 64 << 20, NamespaceIsolated: true}))
+	grant := must(source.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "seeder", Access: "rw"}))
+	seeding, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: source.Path}))
+	if seeding != nil {
+		defer release(seeding)
+	}
+	if err != nil {
+		panic(err)
+	}
+	writer := sutWith(ctx, seeding)
+	defer release(writer)
+	if code, out := shell(ctx, writer, "echo seed > /tmp/s && dd if=/tmp/s of=/data/seed conv=fsync 2>/dev/null"); code != 0 {
+		panic(out)
+	}
 
-	snapshot, _ := source.CreateSnapshot(ctx, "seed")
-	clone, _ := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copy"})
-	copied, _ := clone.Wait(ctx)
-	cloneGrant, _ := copied.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "clone-user", Access: "rw"})
-	mounted, _ := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: cloneGrant.Client, Root: copied.Path}))
-	_, out := shell(ctx, sutWith(ctx, mounted), "cat /data/seed")
+	snapshot := must(source.CreateSnapshot(ctx, "seed"))
+	clone := must(snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copy"}))
+	copied := must(clone.Wait(ctx))
+	cloneGrant := must(copied.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "clone-user", Access: "rw"}))
+	mounted, err := kernelmount.Run(ctx, clientImage, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: cloneGrant.Client, Root: copied.Path}))
+	if mounted != nil {
+		defer release(mounted)
+	}
+	if err != nil {
+		panic(err)
+	}
+	reader := sutWith(ctx, mounted)
+	defer release(reader)
+	code, out := shell(ctx, reader, "cat /data/seed")
+	if code != 0 {
+		panic(out)
+	}
 	fmt.Println(out)
 }
