@@ -89,7 +89,7 @@ func ExampleRun_filesystem() {
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var volume, snapshot *krbd.Container
 	var sut, reader, admin testcontainers.Container
-	var createdSnapshot bool
+	var snapshotAttempted bool
 	// A failed release can leave the snapshot in use. Keep the image and
 	// cluster available for recovery and preserve the original failure.
 	defer func() {
@@ -102,7 +102,7 @@ func ExampleRun_filesystem() {
 		if snapshot != nil && !cleanup(snapshot) {
 			return
 		}
-		if createdSnapshot && !removeSnapshot(admin) {
+		if snapshotAttempted && !removeSnapshot(admin) {
 			return
 		}
 		if volume != nil && !cleanup(volume) {
@@ -155,8 +155,10 @@ func ExampleRun_filesystem() {
 		panic(err)
 	}
 
+	// A lost reply can leave @check on this fresh, exclusively owned image.
+	// Even then, require confirmed removal before releasing the volume.
+	snapshotAttempted = true
 	run(ctx, admin, "rbd snap create krbd/volume@check")
-	createdSnapshot = true
 	snapshot, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume", Snapshot: "check", ReadOnly: true,
 	}))
@@ -172,6 +174,8 @@ func ExampleRun_filesystem() {
 }
 
 func removeSnapshot(admin testcontainers.Container) bool {
+	// Only a successful removal settles the attempt. Even a missing snapshot
+	// could mean the create is still in flight, so retain the volume on error.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	code, _, err := admin.Exec(ctx, []string{"rbd", "snap", "rm", "krbd/volume@check"})
