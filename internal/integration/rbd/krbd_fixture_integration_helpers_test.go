@@ -141,6 +141,10 @@ func imageID(t *testing.T, ctx context.Context, admin testcontainers.Container, 
 // checkKRBDIdentity requires the native identity of a fresh mapping of image.
 func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, m *krbd.Container, image, snapshot string, readOnly bool) {
 	t.Helper()
+	namespace, name, named := strings.Cut(image, "/")
+	if !named {
+		namespace, name = "", image
+	}
 	fsid := strings.Trim(harness.ExecOutput(t, ctx, admin, "ceph", "fsid"), "\" \n")
 	d := m.Device
 	wantSnap := "-"
@@ -148,7 +152,7 @@ func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Containe
 		wantSnap = snapshot
 	}
 	switch {
-	case d.ClusterFSID != fsid || d.Pool != krbdPool || d.Namespace != "" || d.Image != image || d.Snapshot != wantSnap:
+	case d.ClusterFSID != fsid || d.Pool != krbdPool || d.Namespace != namespace || d.Image != name || d.Snapshot != wantSnap:
 		t.Fatalf("mapping %+v does not name cluster %s, %s/%s@%s", d, fsid, krbdPool, image, wantSnap)
 	case d.ImageID != imageID(t, ctx, admin, image):
 		t.Fatalf("mapping %+v has another image ID", d)
@@ -286,6 +290,69 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	}
 	t.Logf("KRBD_RESULT subject=%s client=%s bystander=%s client=%s payload=%s", subject.Device.Device, subject.Device.ClientID,
 		bystander.Device.Device, bystander.Device.ClientID, written)
+}
+
+// Both image names resolve. Dropping Namespace must hit a real device with
+// the wrong ID and bytes, rather than fail because the image is missing.
+func testKRBDNamespace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, admin, identity := krbdCluster(t, ctx, nil)
+	if _, err := rbd.CreateNamespace(ctx, cluster, krbdPool, "blue"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"disk", "blue/disk"} {
+		harness.ExecOutput(t, ctx, admin, "sh", "-ec", `
+dd if=/dev/zero of=/tmp/seed bs=1048576 count="$1" 2>/dev/null
+printf '%s' "$2" | dd of=/tmp/seed bs=1048576 seek="$3" conv=notrunc 2>/dev/null
+rbd import /tmp/seed "$2"`, "sh", strconv.Itoa(krbdImageMiB), krbdPool+"/"+name, strconv.Itoa(krbdOffsetMiB))
+	}
+	controlID, namedID := imageID(t, ctx, admin, "disk"), imageID(t, ctx, admin, "blue/disk")
+	controlBytes := librbdDigest(t, ctx, admin, krbdPool+"/disk")
+	namedBytes := librbdDigest(t, ctx, admin, krbdPool+"/blue/disk")
+	if controlID == namedID || controlBytes == namedBytes {
+		t.Fatalf("same-name controls must differ: %s %s / %s %s", controlID, controlBytes, namedID, namedBytes)
+	}
+	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "disk"}
+	control := startKRBD(t, ctx, cluster, config)
+	checkKRBDIdentity(t, ctx, cluster, admin, control, "disk", "", false)
+	reader := startKRBDConsumer(t, ctx, control)
+	if code, got := consumerRun(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes || got == namedBytes || control.Device.ImageID == namedID {
+		t.Fatalf("default mapping did not distinguish the named image: %+v, read %q (exit %d)", control.Device, got, code)
+	}
+	config.Namespace = "blue"
+	named := startKRBD(t, ctx, cluster, config)
+	checkKRBDIdentity(t, ctx, cluster, admin, named, "blue/disk", "", false)
+	if client, err := engineRBDClient(ctx, named.Device.Device); err != nil || client != named.Device.ClientID {
+		t.Fatalf("live named mapping: client=%q, err=%v", client, err)
+	}
+	consumer := startKRBDConsumer(t, ctx, named)
+	if code, got := consumerRun(t, ctx, consumer, krbdReadScript); code != 0 || got != namedBytes || named.Device.ImageID != namedID {
+		t.Fatalf("named mapping %+v read %q (exit %d), want %s", named.Device, got, code, namedBytes)
+	}
+	code, written := consumerRun(t, ctx, consumer, krbdPayloadScript("blue"))
+	if code != 0 || written == namedBytes || written == controlBytes {
+		t.Fatalf("write to blue/disk exited %d: %s", code, written)
+	}
+	if err := consumer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := named.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if client, err := engineRBDClient(ctx, named.Device.Device); err != nil || client == named.Device.ClientID {
+		t.Fatalf("named mapping release: client=%q, err=%v", client, err)
+	}
+	checkKRBDIdentity(t, ctx, cluster, admin, control, "disk", "", false)
+	if code, got := consumerRun(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes {
+		t.Fatalf("default device after release: exit %d, read %q, want %s", code, got, controlBytes)
+	}
+	if librbdDigest(t, ctx, admin, krbdPool+"/blue/disk") != written || librbdDigest(t, ctx, admin, krbdPool+"/disk") != controlBytes {
+		t.Fatal("librbd did not observe the changed named image and unchanged default image")
+	}
+	requireNamespaceImages(t, ctx, admin, krbdPool, "", map[string]string{"disk": controlID})
+	requireNamespaceImages(t, ctx, admin, krbdPool, "blue", map[string]string{"disk": namedID})
+	t.Logf("KRBD_NAMESPACE default=%s blue=%s control=%s written=%s", controlID, namedID, controlBytes, written)
 }
 
 // testKRBDRefusals checks the refusals that leave no mapping behind: an

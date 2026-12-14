@@ -297,6 +297,11 @@ func requireReleased(t *testing.T, ctx context.Context, cluster *ceph.Container,
 		}
 	}
 	requireNoReserved(t, ctx, admin)
+	requireKernelReleased(t, ctx, cluster, m)
+}
+
+func requireKernelReleased(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container) {
+	t.Helper()
 	state := readEngineKernel(t, ctx)
 	if m.Device.ClientID != "" && state.devices[m.Device.Device] == m.Device.ClientID {
 		t.Fatalf("the fixture's device %s of %s is still mapped", m.Device.Path, m.Device.ClientID)
@@ -335,10 +340,15 @@ func blkidOf(t *testing.T, ctx context.Context, path string) string {
 // payload's digest and the filesystem UUID.
 func seedFilesystem(t *testing.T, ctx context.Context, cluster *ceph.Container, client *ceph.ClientConfig, image string) (string, string) {
 	t.Helper()
-	m := requireKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: client, Pool: fsPool, Image: image})
+	return seedNamespaceFilesystem(t, ctx, cluster, client, "", image)
+}
+
+func seedNamespaceFilesystem(t *testing.T, ctx context.Context, cluster *ceph.Container, client *ceph.ClientConfig, namespace, image string) (string, string) {
+	t.Helper()
+	m := requireKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: client, Pool: fsPool, Namespace: namespace, Image: image})
 	writer := startContainer(t, ctx, fsToolImage, m.WithDevice("/dev/xvdb"))
-	digest := fsMust(t, ctx, writer, `set -e; mkdir -p /seed; yes seed | head -c 4194304 > /seed/payload; chown 1000:1000 /seed/payload
-mke2fs -q -t ext4 -d /seed -E root_owner=1000:1000 /dev/xvdb </dev/null; sync; sha256sum /seed/payload | cut -d' ' -f1`)
+	digest := harness.ExecOutput(t, ctx, writer, "sh", "-ec", `mkdir -p /seed; yes "$1" | head -c 4194304 > /seed/payload; chown 1000:1000 /seed/payload
+mke2fs -q -t ext4 -d /seed -E root_owner=1000:1000 /dev/xvdb </dev/null; sync; sha256sum /seed/payload | cut -d' ' -f1`, "sh", "seed"+namespace)
 	id := fsMust(t, ctx, writer, `dumpe2fs -h /dev/xvdb 2>/dev/null | awk '/^Filesystem UUID:/ {print $3}'`)
 	if err := writer.Terminate(ctx); err != nil {
 		t.Fatal(err)

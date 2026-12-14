@@ -28,6 +28,8 @@ func TestKRBDFilesystemOwnerLoss(t *testing.T) { testKRBDFilesystemOwnerLoss(t) 
 
 func TestKRBDFilesystemClones(t *testing.T) { testKRBDFilesystemClones(t) }
 
+func TestKRBDFilesystemCloneNamespace(t *testing.T) { testKRBDFilesystemCloneNamespace(t) }
+
 func TestHostNetworkKRBDFilesystemClones(t *testing.T) {
 	testKRBDFilesystemClones(t, ceph.WithHostNetwork())
 }
