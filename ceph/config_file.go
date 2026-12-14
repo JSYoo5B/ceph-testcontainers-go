@@ -48,11 +48,14 @@ type userConfigSection struct {
 // even when override.SetConfig succeeds.
 // Check a daemon's effective value with ceph config show.
 //
-// Run rejects fixture-owned keys, including daemon command-line options.
+// Run rejects fixture-owned keys in every section. These include the FSID,
+// MON membership, addresses, credentials, auth_* keys, Messenger modes,
+// ms_bind_* keys, daemon paths and logging, pool defaults, OSD storage
+// settings and MDS and RGW options supplied on the command line. Use
+// ClusterConfig for membership and pool defaults, NetworkConfig for
+// addresses and Messenger settings, and OSDStorage for the block size.
 // With AddressDualStack, ms_bind_prefer_ipv4 is allowed: false in a daemon's
 // section makes it advertise IPv6 first. RGW uses [client] or [client.admin].
-// See docs/guides/ceph-configuration.md for the reserved keys and their
-// replacements.
 //
 // Spaces, hyphens and underscores are equivalent in key names. An unescaped #
 // or ; starts a comment, even inside quotes, so a quoted value cut this way is

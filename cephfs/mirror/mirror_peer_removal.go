@@ -49,16 +49,21 @@ type PeerRemovalDaemonStatus struct {
 // The same UUID can be retried after an uncertain response. Rebootstrap and
 // expansion are refused while this explicit receipt lacks a drain proof.
 // External native policy and direct container lifecycle writers must not race
-// this operation or its observers. The first version requires the same session;
-// stopping/restarting/removing its cohort later can prevent a drain observation.
+// this operation or its observers. Stopping, restarting or removing the
+// original daemons can prevent a drain observation.
 //
 // Drained means every original daemon, in its original process and session,
 // unregistered the peer's admin command, which Ceph does only after joining the
 // replayer's workers and unmounting the remote filesystem; it does not prove a
 // completed snapshot, a released remote lock or unchanged destination metadata.
 // After Drained, call RebootstrapPeer; the new peer supersedes the receipt,
-// whose Status then returns a guard error. See the package documentation for an
-// interrupted removal.
+// whose Status then returns a guard error.
+//
+// If the original processes are lost, the removal stays pending. To unblock
+// the fixture, configure OriginalProcessClientFactory and verify each daemon's
+// ProcessObserverBindingStatus before starting removal. After an interruption,
+// remove every owned daemon with Daemon.Remove and call the receipt's
+// AcknowledgeProcessQuiescence. This does not establish Drained.
 //
 //purpose:condition,lifetime
 func (mirror *Container) BeginPeerRemoval(ctx context.Context, id string) (*PeerRemoval, error) {

@@ -24,17 +24,12 @@ const (
 // changes nothing, and each field records whether it was set, so an explicit
 // setting is different from an unspecified one.
 //
-//	storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
-//	const image = "quay.io/ceph/ceph:v20.2.5"
-//	cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
-//
 // Within one value a later call of the same method replaces the earlier one.
 // Run refuses a field that two WithOSDStorage options both set, even when they
 // agree, so argument order never decides a conflict. Incompatible combinations
 // (MemStore with in-memory, volume or bounded filesystem storage, and any two
 // of in-memory, volume and bounded filesystem storage) are refused before any
-// resource is created. The composition rules are in
-// docs/contributing/configuration-composition.md.
+// resource is created.
 type OSDStorage struct {
 	set         osdStorageField
 	blockSize   int64

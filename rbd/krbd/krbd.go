@@ -164,10 +164,11 @@ type Container struct {
 // instead of mapping again. The caller must Terminate a non-nil result, also
 // with an error.
 //
-// With Config.Filesystem, Run first creates the image that it then maps,
-// and after the map prepares and mounts its ext4 filesystem; see Filesystem
-// and the package README for the order, the refusals and the partial
-// states that Terminate releases.
+// With Config.Filesystem, Run needs an unused destination name. It creates
+// and formats a fresh image or clones a snapshot and keeps its ext4 data.
+// Use WithMount instead of WithDevice. Remove consumers before Terminate
+// so it can unmount, unmap and remove the image it can prove it created.
+// A partial failure can leave an image whose ownership is uncertain.
 //
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {

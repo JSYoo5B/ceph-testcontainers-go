@@ -85,7 +85,8 @@ func (h *DebugLevelHandle) Receipt() DebugLevelReceipt {
 // Restore every returned handle with a fresh context, including on error.
 // When collecting diagnostics, register it immediately with
 // Finalization.TrackDebugLevel and arrange restoration with Finalization.Cleanup.
-// See ceph/finalize/README.md for the cleanup and archive order.
+// This lets finalization capture the window before cleanup on test failure
+// and record its restoration separately before terminating the cluster.
 //
 // Each set is admitted only while the daemon still runs the window's
 // incarnation, and the cluster's own topology operations, such as

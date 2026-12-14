@@ -26,10 +26,6 @@ const (
 // and each field records whether it was set, so an explicit setting is
 // different from an unspecified one.
 //
-//	cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
-//	const image = "quay.io/ceph/ceph:v20.2.5"
-//	c, err := ceph.Run(ctx, image, ceph.WithClusterConfig(cluster))
-//
 // The managers (WithManagerCount, WithNoInitialManagers) are one field, and so
 // are the initial OSDs (WithOSDCount, WithInitialOSDs, WithNoInitialOSDs).
 // Within one value a later call of the same field replaces the earlier one. Run
@@ -37,8 +33,7 @@ const (
 // agree, so argument order never decides a conflict. Incompatible combinations
 // (no initial OSDs with initial pools or services, no initial managers with
 // initial CephFS or RGW services, a layout that cannot hold the pools) are
-// refused before any resource is created. The composition rules are in
-// docs/contributing/configuration-composition.md.
+// refused before any resource is created.
 type ClusterConfig struct {
 	set         clusterField
 	monitors    int
