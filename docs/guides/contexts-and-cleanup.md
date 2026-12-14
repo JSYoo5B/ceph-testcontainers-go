@@ -444,7 +444,7 @@ reports that daemons wrote; it also reads containers that have stopped.
 
 To run post-test checks, write both reports into a failure archive and remove
 caller-owned clients before `Terminate` on one ordered path, register
-[`finalize.TerminateOnCleanup`](../../ceph/finalize/README.md) right after
+[`finalize.TerminateOnCleanup`](ceph-finalize.md) right after
 `ceph.Run` instead of `testcontainers.CleanupContainer`. Each of its phases
 uses a fresh context bounded by its own timeout in `finalize.Config`.
 
@@ -698,16 +698,16 @@ func TestSomething(t *testing.T) {
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `Run`, `Terminate`, `WithStartupTimeout`,
+- [`ceph`](cluster.md): `Run`, `Terminate`, `WithStartupTimeout`,
   `RunNativeCommand`, context-aware getters.
-- [`diagnostics`](../../ceph/diagnostics/README.md): `Collect`,
+- [`diagnostics`](ceph-diagnostics.md): `Collect`,
   `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
   `Redact`.
-- [`finalize`](../../ceph/finalize/README.md): `TerminateOnCleanup` and the
+- [`finalize`](ceph-finalize.md): `TerminateOnCleanup` and the
   `Finalization` checks, cleanups and failure archive.
-- [`override`](../../override/README.md): the override calls and their
+- [`override`](override.md): the override calls and their
   restoration handles.
-- [`rbd`](../../rbd/README.md), [`cephfs`](../../cephfs/README.md), [`rgw`](../../rgw/README.md): service
+- [`rbd`](rbd.md), [`cephfs`](cephfs.md), [`rgw`](rgw.md): service
   and multicluster fixtures and their `Terminate`.
 - [Fault injection](fault-injection.md): pauses, interruptions and overrides
   in practice.

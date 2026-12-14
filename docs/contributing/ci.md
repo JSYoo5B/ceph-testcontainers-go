@@ -1200,7 +1200,7 @@ CPU/platform preflight is an environment result, not a Ceph failure.
 Two directed characterizations ride on their patches whenever a draw takes
 them, outside the counters. The `discovery_schedule` characterization on
 19.2.2/19.2.3
-([`rbd_schedule_remove`](../../internal/integration/experiments/rbd_schedule_remove/README.md)) records
+(`rbd_schedule_remove`) records
 malformed schedule removal with empty and populated schedules for both
 `rbd_support` schedule handlers, trash purge and mirror snapshot, which share
 one removal path. It asserts the refusal with a schedule present and preserves
@@ -1285,7 +1285,7 @@ the internal test aggregate) changes only with the current release.
 
 CI is a consumer of the published role images like any other: it selects
 them by tag, and it keeps no digest of them
-([Image references](../../AGENTS.md#image-references)). A compatible rebuild
+([image references](module-contracts.md#image-references)). A compatible rebuild
 that ceph-testcontainers-images publishes under the same tag needs no change
 here. The next job that pulls the tag uses it.
 
@@ -1646,7 +1646,7 @@ gh workflow run "Native regressions" --ref main -f batch=native_rgw_translation 
 ```
 
 `cephfs_fscrypt` (`TestCephFSFscrypt`) is another optional experiment case,
-[`cephfs_fscrypt`](../../internal/integration/experiments/cephfs_fscrypt/README.md),
+`cephfs_fscrypt`,
 that passes on the published images. Its client containers mount CephFS
 with the engine's kernel and with `ceph-fuse` and get `CAP_SYS_ADMIN` and
 `apparmor=unconfined`; the kernel subtest also needs a host kernel that has
@@ -1659,7 +1659,7 @@ selection: the source declares every optional batch (see
 [Optional tests](testing.md#optional-tests)), and the timing and fault
 batches are described with their features, for example in
 [Daemon timing](../guides/daemon-timing.md) and the
-[`fault/blockio` README](../../fault/blockio/README.md).
+[Block I/O faults](../guides/fault-blockio.md).
 
 Run the Block I/O batch on a pull request with `/ci run optional/block_io`
 or require it with `/ci require optional/block_io`. To qualify it separately
@@ -1720,7 +1720,7 @@ composes the mount with subvolume policies for ordinary SUTs
 kernel-mounted SUTs, their descriptors and a record lock across an MDS standby
 takeover and the fencing of one kernel client
 (`TestCephFSKernelMountMDSTakeover`, `TestCephFSKernelMountEviction`); see
-[CephFS kernel mounts](../../cephfs/kernelmount/README.md#compositions).
+[CephFS kernel mounts](../guides/cephfs-kernelmount.md#compositions).
 `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
 SIGKILLs separate go test processes that own mappings and mounts after
 creation, after SUT hand-off and while the kernel is still creating them,
@@ -2052,7 +2052,7 @@ is not wired into any workflow.
 The runner passes Go's artifact flags in both execution modes
 (`-artifacts -outputdir=<native>/test-artifacts`, or the `-test.` forms for
 the binary). A test that finalizes its cluster with
-[`finalize.TerminateOnCleanup`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#TerminateOnCleanup) and `Archive`
+`finalize.TerminateOnCleanup` and `Archive`
 writes its failure archive under
 `native/test-artifacts/_artifacts/<package>/<test>/<random>/ceph-<cluster>-<execution>/`
 with `diagnostics.json`, `crash-metadata.json` and `manifest.json`. A passing

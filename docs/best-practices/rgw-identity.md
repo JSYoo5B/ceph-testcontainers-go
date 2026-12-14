@@ -1,0 +1,290 @@
+# Tenants, accounts, credential rotation and STS
+
+Use the [shared setup and helpers](rgw-s3.md) for these examples.
+
+## Users and tenants
+
+The same local ID and bucket names in two tenants stay isolated:
+
+```go
+gateway, err := rgw.Start(ctx, cluster, rgw.Config{SkipUserCreation: true})
+if err != nil {
+	t.Fatal(err)
+}
+alpha, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "app", Tenant: "alpha"})
+if err != nil {
+	t.Fatal(err)
+}
+beta, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "app", Tenant: "beta"})
+if err != nil {
+	t.Fatal(err)
+}
+if alpha.ID() != "alpha$app" || beta.ID() != "beta$app" {
+	t.Fatalf("tenant IDs: %s, %s", alpha.ID(), beta.ID())
+}
+// Both users create a bucket "data"; each sees only its own.
+```
+
+- A tenant is letters, digits and underscores and must not look like an
+  account ID.
+- `CreateUser` refuses an existing ID and never changes its keys or policy.
+  An empty ID generates a unique one.
+- `UserConfig.AdminCaps` grants explicit Admin Ops capabilities (see
+  [Usage logs and Admin Ops](rgw-limits.md#usage-logs-and-admin-ops)); the fixture never
+  grants the global admin or the multisite system flag.
+  `UserConfig.MaxBuckets` limits bucket creation (`0` is unlimited, `-1`
+  forbids creating buckets).
+- `User.Info` reads the native policy: quotas, capabilities, suspension,
+  placement defaults and tags.
+
+## Accounts and root users
+
+An application that works with RGW accounts needs a fresh account, its quota
+and root users whose buckets the account owns. `account.Create` creates the
+account; a root user is an ordinary `*rgw.User` created with
+`UserConfig.Account`. The SUT receives the root user's keys and runs IAM
+operations itself.
+
+```go
+import (
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/account"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
+)
+
+gateway, err := rgw.Start(ctx, cluster, rgw.Config{SkipUserCreation: true})
+if err != nil {
+	t.Fatal(err)
+}
+acct, err := account.Create(ctx, gateway, account.Config{Name: "team", Tenant: "team"})
+if err != nil {
+	t.Fatal(err)
+}
+// Account quota sizes must be -1, zero or a multiple of 1024.
+if err := acct.SetQuota(ctx, rgw.Quota{Enabled: true, MaxSizeBytes: 1 << 20, MaxObjects: -1}); err != nil {
+	t.Fatal(err)
+}
+rootA, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "root-a", DisplayName: "root-a", Account: acct})
+if err != nil {
+	t.Fatal(err)
+}
+rootB, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "root-b", DisplayName: "root-b", Account: acct})
+if err != nil {
+	t.Fatal(err)
+}
+endpoint, err := gateway.S3Endpoint(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+// Give the SUT endpoint, gateway.Region and rootA's keys.
+_ = userClient(t, endpoint, gateway.Region, rootA)
+
+// After the SUT wrote two objects of 1024 bytes: the usage of either root
+// user is the account aggregate, so rootB reports rootA's objects.
+want := expect.UserUsage{
+	UserID: rootB.ID(), Scope: expect.UsageScopeAccount, OwnerID: acct.ID(),
+	Objects: 2, SizeBytes: 2048,
+}
+var last expect.UserUsageEvaluation
+eventually(t, time.Minute, func() bool {
+	usage, err := rootB.Usage(ctx)
+	if err != nil {
+		t.Fatal(err) // a failed query is never a mismatch
+	}
+	last, err = want.Evaluate(usage)
+	if err != nil {
+		t.Fatal(err) // an invalid expectation or a malformed observation
+	}
+	return last.Matched
+})
+t.Log(last) // names each identity or counter that differs
+```
+
+Notes:
+
+- The account's tenant is inherited by its root users when
+  `UserConfig.Tenant` is empty; a different tenant is refused, and
+  `DisplayName` must be a valid IAM user name.
+- Account-owned storage is limited on the account: `Account.SetQuota` for the
+  aggregate and `Account.SetBucketQuota` for each bucket. `User.SetQuota`
+  refuses a root user. Enforcement goes through caches and asynchronous
+  accounting, so poll with new writes.
+- `Account.Info` reads the account's native limits and quotas.
+- The account handle records the native lifetime of the account it created:
+  an account deleted and created again with the same ID is refused.
+- `expect.UserUsage.Evaluate` reads only its arguments. It compares the user,
+  tenant (when set), scope, owner, object count and logical size; polling
+  stays with the test. A match proves only what that one stats read reported,
+  not object content or quota enforcement.
+- Clean up by terminating the cluster. `User.Remove` and `Account.Remove` are
+  for tests of those steps: account buckets belong to the account and may
+  outlive a root user, and `Account.Remove` refuses an account that still has
+  users, buckets, roles, groups, OIDC providers or topics.
+
+## Rotate S3 credentials
+
+A test of how the SUT picks up a new key pair, and stops using the old one,
+adds a key to the same user and revokes the old one. The user and its data
+stay.
+
+```go
+user, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "app"})
+if err != nil {
+	t.Fatal(err)
+}
+oldKey := user.CreationKey()
+// Hand the SUT oldKey.Credentials(); it writes its objects.
+
+newKey, err := user.CreateS3Key(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+newAccess, newSecret, err := newKey.Credentials()
+if err != nil {
+	t.Fatal(err)
+}
+// Give the SUT newAccess and newSecret the way it reads its configuration.
+_, _ = newAccess, newSecret
+
+if err := oldKey.Revoke(ctx); err != nil {
+	t.Fatal(err)
+}
+// Poll with new requests: once the gateways' metadata caches see the removal,
+// requests signed with the old key fail with 403 and the SUT's requests with
+// the new key succeed.
+```
+
+- A key handle names one key pair for good. Its `Credentials` keep returning
+  the same keys after `Revoke`, so a test can hand a revoked key to the SUT
+  and check that RGW refuses it.
+- `Revoke` is irreversible. The last active fixture-created key of a user
+  cannot be revoked; create its replacement first.
+- Creating or revoking a key changes what RGW accepts, not what the SUT uses.
+  Assert with requests the SUT makes afterwards.
+- A failed `CreateS3Key` is never retried. A returned key whose outcome is
+  unknown is only revocable, and its `Revoke` settles and removes it.
+
+## STS AssumeRole
+
+STS issues temporary credentials for roles. Every gateway that should accept
+the session tokens needs the same `rgw_sts_key`, so set it before starting the
+gateways. `Gateway.CreateRole` creates the role with its trust policy and
+inline permission policies and hands off its ARN; AssumeRole and the use of
+the temporary credentials belong to the SUT.
+
+```go
+import tcexec "github.com/testcontainers/testcontainers-go/exec"
+
+cluster := startCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+
+// Generate a session-token key. Never log it.
+control, err := cluster.ControlContainer(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+_, out, err := control.Exec(ctx,
+	[]string{"ceph-authtool", "--gen-print-key"}, tcexec.Multiplexed())
+if err != nil {
+	t.Fatal(err)
+}
+key, err := io.ReadAll(out)
+if err != nil {
+	t.Fatal(err)
+}
+applyConfig(t, cluster,
+	ceph.ConfigSetting{Section: "client.admin", Name: "rgw_sts_key", Value: strings.TrimSpace(string(key))},
+	ceph.ConfigSetting{Section: "client.admin", Name: "rgw_s3_auth_use_sts", Value: "true"},
+)
+gateway, err := rgw.Start(ctx, cluster, rgw.Config{SkipUserCreation: true})
+if err != nil {
+	t.Fatal(err)
+}
+owner, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "owner"})
+if err != nil {
+	t.Fatal(err)
+}
+assumer, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "assumer"})
+if err != nil {
+	t.Fatal(err)
+}
+
+// Policy documents are single-line JSON strings.
+trust := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["arn:aws:iam:::user/assumer"]},"Action":["sts:AssumeRole"]}]}`
+permission := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::shared/*"}]}`
+role, err := gateway.CreateRole(ctx, rgw.RoleConfig{
+	Name: "reader", Path: "/app/", TrustPolicy: trust,
+	Policies: []rgw.RolePolicy{{Name: "read-shared", Document: permission}},
+})
+if err != nil {
+	t.Fatal(err)
+}
+roleARN, err := role.ARN()
+if err != nil {
+	t.Fatal(err)
+}
+
+// Hand the SUT endpoint, assumer's keys and roleARN. A test client playing
+// the SUT:
+endpoint, err := gateway.S3Endpoint(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+accessKey, secretKey, err := assumer.CreationKey().Credentials()
+if err != nil {
+	t.Fatal(err)
+}
+stsClient := sts.New(sts.Options{
+	BaseEndpoint: aws.String(endpoint),
+	Region:       gateway.Region,
+	Credentials:  credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+})
+assumed, err := stsClient.AssumeRole(ctx, &sts.AssumeRoleInput{
+	RoleArn:         aws.String(roleARN),
+	RoleSessionName: aws.String("test"),
+})
+if err != nil {
+	t.Fatal(err)
+}
+c := assumed.Credentials
+temporary := s3.New(s3.Options{
+	BaseEndpoint: aws.String(endpoint),
+	Region:       gateway.Region,
+	Credentials: credentials.NewStaticCredentialsProvider(
+		*c.AccessKeyId, *c.SecretAccessKey, *c.SessionToken),
+	UsePathStyle: true,
+})
+// owner creates bucket "shared" and its objects beforehand; temporary can
+// read shared/*, while writes and other keys are denied.
+_, _ = owner, temporary
+```
+
+Notes:
+
+- Without `rgw_sts_key` and `rgw_s3_auth_use_sts=true` the role exists but
+  AssumeRole fails.
+- The role is created in the empty tenant, outside any account. An existing
+  role of the same name is refused, never adopted. An empty `Name` generates
+  a unique one (`Role.Name`).
+- RGW re-reads the role on each S3 request made with a session token, so a
+  change to the role's permission policy (for example an explicit deny with
+  `gateway.Admin(ctx, "role-policy", "put", ...)`) applies to existing
+  sessions. A trust policy change controls new `AssumeRole` calls; do not rely
+  on it to revoke tokens already issued. Policy edits reach RGW through
+  metadata caches, so poll with new requests.
+- `Role.Remove` deletes only what the fixture created. It refuses a role whose
+  trust policy, tags or metadata changed, or that holds a policy the fixture
+  did not put, until the role is back as the fixture created it. Removing a
+  role does not revoke temporary credentials in RGW's caches at once.
+  `Role.ARN` stays the same after `Remove`, so the test can hand a removed
+  role to the SUT and check that STS refuses it.
+- If you sign STS requests yourself, sign `Content-Type` and
+  `x-amz-content-sha256` when the client sends them. Tentacle 20.2.4 refuses
+  a request that sends them unsigned with 403 `AccessDenied`.
+- Read a known role with `role get --role-name <name>`; a missing role exits
+  with status 2. Do not use `role list` with more than 100 roles: on Tentacle
+  20.2.4 it never ends.
+- The principal of a tenant user is `arn:aws:iam::<tenant>:user/<id>`.
+- OIDC/WebIdentity, Keycloak, LDAP and Keystone need separate identity
+  providers and are not covered here.
+
+See the Ceph [STS](https://docs.ceph.com/en/tentacle/radosgw/STS/) and
+[role](https://docs.ceph.com/en/tentacle/radosgw/role/) documentation.

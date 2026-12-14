@@ -5,7 +5,7 @@ package-scoped API catalogues and the naming convention for public API.
 
 ## Catalogues
 
-The `declarations.json` file of each public package in [internal/apiinventory/catalogues/](../../internal/apiinventory/catalogues)
+The `declarations.json` file of each public package in internal/apiinventory/catalogues/ (`internal/apiinventory/catalogues`)
 is a source-derived catalogue of package-level exports and declared methods on exported receiver
 types in the public packages. Every row names
 the current identifier, kind, proposed identifier and decision. Functions and

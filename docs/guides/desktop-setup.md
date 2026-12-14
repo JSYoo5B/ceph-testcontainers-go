@@ -139,7 +139,7 @@ through the Testcontainers API over a bind mount of a host folder: a shared
 folder crosses the host/VM boundary on every file operation. The module binds
 only `/dev`, in two helpers: the
 [block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device)
-and the block I/O probe of [`ceph/preflight`](../../ceph/preflight/README.md).
+and the block I/O probe of [`ceph/preflight`](ceph-preflight.md).
 That `/dev` is the VM's, not the host's.
 
 **Client location.** A native Ceph client connects to every daemon at the
@@ -353,8 +353,8 @@ engine VM, and that is the part this step prepares.
 | Block faults on an OSD device | `dmsetup` and `losetup` in the block fault helper image (`blockio.HelperImage`) | loop devices and device-mapper with its `linear`, `error` and `delay` targets | `loop`, `dm`, `dm-delay` |
 | OSD on a LUKS2 store | `cryptsetup` in the client role image | loop devices and the device-mapper `crypt` target | `loop`, `dm`, `dm-crypt` |
 
-Only the opt-in [`rbd/krbd`](../../rbd/krbd/README.md) and
-[`cephfs/kernelmount`](../../cephfs/kernelmount/README.md) fixtures map an
+Only the opt-in [`rbd/krbd`](rbd-krbd.md) and
+[`cephfs/kernelmount`](cephfs-kernelmount.md) fixtures map an
 image or mount CephFS through the kernel; their optional batches and the
 kernel subtest of the `cephfs_fscrypt` experiment use the kernel clients. The
 features exist so that an engine that ships those modules can be prepared for
@@ -497,7 +497,7 @@ docker run --rm --network none busybox:1.37.0 sh -c 'zcat /proc/config.gz | grep
 missing line is not built. The script checks the kernel, not the helper
 image, the privileges or the fixture path: a fixture's own preflight (for
 example `dmsetup targets` in the block fault keeper) decides at run time.
-[`ceph/preflight`](../../ceph/preflight/README.md) runs those preflights
+[`ceph/preflight`](ceph-preflight.md) runs those preflights
 from the Go test before a fixture starts and reports each capability.
 
 For a scenario this engine's kernel cannot run, use a different engine

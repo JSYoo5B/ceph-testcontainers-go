@@ -225,11 +225,11 @@ python3 scripts/desktop/module_setup.py load --image "$image" --confirm-engine-k
 
 Afterwards `/sys/bus/rbd` exists and `/proc/filesystems` lists `ceph`.
 Nothing else changes for the ordinary fixtures: they keep using librbd and
-libcephfs. Only the opt-in [`rbd/krbd`](../../rbd/krbd/README.md) and
-[`cephfs/kernelmount`](../../cephfs/kernelmount/README.md) fixtures map an
+libcephfs. Only the opt-in [`rbd/krbd`](rbd-krbd.md) and
+[`cephfs/kernelmount`](cephfs-kernelmount.md) fixtures map an
 image or mount a filesystem through the kernel, and hand the device or the
 mounted tree to a consumer container. Each runs the kernel client probe of
-[`preflight`](../../ceph/preflight/README.md) first and refuses with
+[`preflight`](ceph-preflight.md) first and refuses with
 `ceph.ErrEnvironmentUnavailable` on a kernel without the client, before
 `rbd device map` or a mount of type `ceph` could make the kernel request the
 module. `preflight.Observe` with `CapabilityKernelRBD` and
@@ -259,7 +259,7 @@ fixture's helper, its consumers and its cluster leaves it in place. Terminate
 a fixture after its consumers and while its cluster still runs. After a test
 process died, `kernelclient.Recover` releases what its fixtures recorded and
 leaves every other mapping and mount alone; see
-[Kernel client ownership](../../ceph/kernelclient/README.md). A release that
+[Kernel client ownership](ceph-kernelclient.md). A release that
 the kernel cannot finish is cleared only by a restart of the VM, after which
 the owner records of the earlier boot are `stale`.
 

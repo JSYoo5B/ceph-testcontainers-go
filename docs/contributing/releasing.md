@@ -154,6 +154,11 @@ way.
 
 ## Candidate checklist
 
+Before freezing the candidate, we recommend checking the guides and code
+fragments affected by changes since the prior tag. Focus on paths a user
+would follow differently. This review is advisory and adds no release gate.
+The link and example checks below still apply.
+
 1. Freeze the candidate's full commit SHA and confirm the worktree is clean.
    Review the diff from the prior tag, including exported signatures,
    `go.mod`/`go.sum`, bootstrap defaults and failure/cleanup contracts.

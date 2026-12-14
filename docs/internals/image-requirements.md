@@ -1,10 +1,10 @@
 # Image requirement checks
 
 The library owns the operation requirement list in
-[`ceph/preflight/images.go`](../../ceph/preflight/images.go). Its
+`ceph/preflight/images.go`. Its
 `imageContracts` registry selects shared operation probes; the names of image
 tags or roles never imply that a requirement was observed.
-[`preflight.ObserveImages`](../../ceph/preflight/README.md) checks only the
+[`preflight.ObserveImages`](../guides/ceph-preflight.md) checks only the
 contracts the caller requests. A complete role-image qualification remains the
 images repository's responsibility.
 
