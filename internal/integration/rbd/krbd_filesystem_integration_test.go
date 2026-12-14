@@ -33,3 +33,5 @@ func TestHostNetworkKRBDFilesystemClones(t *testing.T) {
 }
 
 func TestKRBDFilesystemCloneRefusals(t *testing.T) { testKRBDFilesystemCloneRefusals(t) }
+
+func TestKRBDFilesystemLiveGrowth(t *testing.T) { testKRBDFilesystemLiveGrowth(t) }
