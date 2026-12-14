@@ -248,8 +248,12 @@ func testCephFSKernelMountEviction(t *testing.T) {
 	// same order on success and on failure. Cleanups run in reverse, so this
 	// one, registered after the actor's, SUT's and mount's own, releases
 	// them first; when one of them cannot be released, the fence stays and
-	// the retained resource is reported.
+	// the retained resource is reported. A failed step is final and is not
+	// retried: a second call can report success without the first outcome,
+	// such as kernelmount's Terminate after an ambiguous unmount removed
+	// its helper.
 	released := 0
+	var releaseErr error
 	releaseStale := func(ctx context.Context) error {
 		steps := []struct {
 			name    string
@@ -259,13 +263,14 @@ func testCephFSKernelMountEviction(t *testing.T) {
 			{"SUT", func() error { return staleSUT.Terminate(ctx) }},
 			{"mount", func() error { return stale.Terminate(ctx) }},
 		}
-		for ; released < len(steps); released++ {
+		for ; releaseErr == nil && released < len(steps); released++ {
 			if err := steps[released].release(); err != nil {
-				return fmt.Errorf("the stale %s is retained: %w", steps[released].name, err)
+				releaseErr = fmt.Errorf("the stale %s is retained: %w", steps[released].name, err)
+				break
 			}
 			t.Logf("CEPHFS_KERNEL_STALE_RELEASED %s", steps[released].name)
 		}
-		return nil
+		return releaseErr
 	}
 	fence, err := override.AddBlocklist(ctx, cluster, staleSession.Address, 30*time.Minute)
 	fenceRestored := false

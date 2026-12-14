@@ -263,7 +263,10 @@ unmounted, and it cannot overwrite what other clients write. Recovery is a
 new `Run`, which is a new client instance and reads what the fenced client
 had flushed. Release the fenced side first (its SUT, then its mount; set a
 short `Config.Timeout` so that its unmount does not wait long for the
-cluster), then `Restore` the blocklist entry. `Restore` removes only the
+cluster), then `Restore` the blocklist entry. When a release step fails,
+keep the entry: after an `ambiguous` unmount, `Terminate` has removed the
+helper and a second `Terminate` returns nil without the mount's outcome, so
+a retry does not show that the stale side is gone. `Restore` removes only the
 entry it added; an entry that Ceph added itself, such as on an MDS eviction,
 stays.
 
