@@ -14,7 +14,7 @@ run tests locally and how to add them is described in [Testing](testing.md).
 | Topology | `topology.yml` | development PR, manual | The `topology` category on Tentacle 20.2.5 |
 | Multicluster | `multicluster.yml` | development PR, manual | The `multicluster` category on Tentacle 20.2.5 |
 | Recovery | `recovery.yml` | development PR, manual | The `recovery` category on Tentacle 20.2.5 |
-| Periodic | `periodic.yml` | four times a day (every six hours from 00:41 UTC); manual | Random flaky samples of release-matrix profiles on supported releases and historical patches, from pruned or upstream images; explicit full matrices and repeated investigations |
+| Periodic | `periodic.yml` | once a day (04:41 UTC); manual | Random flaky samples of release-matrix profiles on supported releases and historical patches, from pruned or upstream images; explicit full matrices and repeated investigations |
 | Release matrix | `release-matrix.yml` | PR targeting `main` or `support/*`, push to `main` or `support/*`; manual | Environment and every required runtime category on every supported Ceph release |
 | Structural review evidence | `structural-collect.yml` | pull request | Report-only structure and lint deltas of library changes, published as one PR comment by `structural-review.yml`; not a required check |
 | Experiments | `experiments.yml` | manual only | One known-defect case with `go test`: every result line `REPRODUCED` on its default image, then, when a fixed image is given, the same results `NOT_REPRODUCED` with it injected |
@@ -936,15 +936,18 @@ that already blocks the candidate; in the second case the candidate's run is
 cancelled (see [Candidate failures](releasing.md#candidate-failures)), which
 frees its runners.
 
-**Periodic.** Each sample is one job. A full matrix runs
+**Periodic.** A sample runs its chunks one job at a time, so it holds one
+runner. A full matrix runs
 `PERIODIC_CALLERS` callers at once with one runtime job each beside the
 environment caller, five runners; a storage qualification dispatch and the
 sample wait in the same concurrency group. The representative campaign has a
 group of its own and can run beside a full matrix, so the two add up to
 eight. Every run of Periodic first asks whether a Release matrix run is
 queued or in progress (`periodic_gate.py --yield-to release-matrix.yml`) and,
-if one is, starts no native work; the skipped run is not repeated. A Release
-matrix run that starts after Periodic did runs beside it.
+if one is, starts no native work; the skipped run is not repeated. Each
+chunk of a sample asks again before its native work, because a sample lasts
+hours. A Release matrix run that starts during a chunk, or during a full
+matrix, runs beside it.
 
 **Pull requests.** The entry points pass their category's bound, so a pull
 request that runs every category holds at most 16 runners, and two such pull
@@ -995,8 +998,8 @@ read as a hit or a write, and a missing log is `unknown`.
 ## Periodic runs
 
 Periodic primarily searches for flaky tests and patch-dependent differences.
-It fires four times a day (`41 */6 * * *`, UTC), and every firing draws the
-same way: no weekday or slot picks a mode, a pool or a release set. The
+It fires once a day (`41 4 * * *`, UTC), and every firing draws the same
+way: no weekday picks a mode, a pool or a release set. The
 scheduled run uses the default branch independently of candidate validation.
 No mode starts native work while a Release matrix run is queued or in progress
 ([Runner budget](#runner-budget)); that firing is skipped.
@@ -1061,7 +1064,13 @@ mean expected seconds`, at least one and at most every candidate. A
 candidate's expected seconds are its observed mean native time, else the
 median observed mean of the others, else `FALLBACK_NATIVE_SECONDS`, never
 more than its native bound. With the current receipts that is five or six
-entries a cell and about fifteen native starts a firing.
+entries a cell and about fifteen native starts a chunk.
+
+**Chunks.** A sample firing draws `CHUNKS` (6) bundles of three cells each,
+in turn from one random state. Each chunk's balancing share adds the starts
+that the chunks before it planned to the counters, so a firing spreads its
+starts instead of drawing the least-run candidates six times. A targeted run
+is one chunk.
 
 **Execution counters.** One counter is the number of native starts of a
 candidate, on any cell, in a `sample` draw: a start whose native checkpoint
@@ -1098,31 +1107,32 @@ source and references (tags), parent test names, tags, network modes and the
 selection record above. It resolves no image: the worker pulls the tags, and
 Ryuk and the images the tests name themselves, when it runs. The run
 identity seeds the draw, so later runs can select a different combination
-even at the same source SHA. The plan is uploaded as
+even at the same source SHA. The plan holds every chunk and is uploaded as
 `periodic-plan-<run>-<attempt>` before `Sequential sample` starts, and
 `Sample plan` names that attempt in its outputs. The plan is kept for 30
 days, as long as GitHub allows a failed job to be re-run. A re-run of failed jobs
 keeps a successful `Sample plan` job of an earlier attempt with its outputs
 and its plan, so `Sequential sample` downloads the plan of the attempt that
-`Sample plan` names and runs the same frozen plan again; its receipts and its
-`periodic-sample-<run>-<attempt>` artifact carry the attempt that executes
-it. That artifact is kept for 30 days too: `History` reads it, and a re-run
+`Sample plan` names and runs the same frozen chunk again; its receipts and its
+`periodic-sample-<run>-<attempt>-<chunk>` artifact carry the attempt that
+executes it. That artifact is kept for 30 days too: `History` reads it, and a re-run
 of a failed `History` keeps a successful `Sequential sample` of an earlier
 attempt. Every native case consumes that plan and the compiled binary's
 existing source/inventory receipt; an unknown test, expanded timeout or
 changed source, image source or reference is refused. The worker records the
 actual native build string and local image/platform IDs before tests.
 
-The worker executes the cells sequentially, with independent test-owned
-fixtures. There is no shared-cluster manager. Module/image preparation is
+`Sequential sample` is a matrix of one job per chunk with `max-parallel: 1`
+and `fail-fast: false`. A job executes the cells of its chunk sequentially,
+with independent test-owned fixtures. There is no shared-cluster manager. Module/image preparation is
 amortized; verified binaries can be reused only for the same source profile
-in this run. Only inadequate disk admission permits the existing standard
+in this job. Only inadequate disk admission permits the existing standard
 hosted cleanup; sufficient headroom causes no deletion. Every actual Docker
 storage filesystem must pass admission, including post-image and per-batch
-checks. A dirty cleanup stops further native admission; the executor never
-prunes other resources.
+checks. A dirty cleanup stops further native admission in that job; the next
+chunk starts on a fresh runner. The executor never prunes other resources.
 
-All cells share one 110-minute deadline; the executor reserves cleanup time,
+The cells of a chunk share one 110-minute deadline; the executor reserves cleanup time,
 and does not start a case without its full bounded native window. A case has
 at most twenty minutes and no more than its source timeout. A case that times
 out, skips, panics or fails its existing completion/checker assertions
@@ -1133,23 +1143,28 @@ inventory of ordinary CI are unchanged.
 
 | Setting | Value |
 | --- | --- |
-| Firings | 4 a day (`SCHEDULE_CRON`, `FIRINGS_PER_DAY`) |
-| Cells a firing | 3 (`CELLS`): one supported release, two from every cell |
-| Expected native time a firing | 60 minutes (`TARGET_NATIVE_SECONDS`) |
+| Firings | 1 a day (`SCHEDULE_CRON`, `FIRINGS_PER_DAY`) |
+| Chunks a firing | 6 (`CHUNKS`), one job each, one at a time |
+| Cells a chunk | 3 (`CELLS`): one supported release, two from every cell |
+| Expected native time a chunk | 60 minutes (`TARGET_NATIVE_SECONDS`) |
 | Cell overhead in the size | 120 seconds (`CELL_OVERHEAD_SECONDS`) |
 | Fallback native estimate | 185 seconds (`FALLBACK_NATIVE_SECONDS`) |
-| Deadline a firing | 110 minutes |
-| Runner minutes a firing, upper bound | 150: plan 15, worker 120 (upload margin included), history 15 |
-| Runner minutes a day, upper bound | 600 (4200 a week) |
+| Deadline a chunk | 110 minutes |
+| Runners at once | 1 |
+| Runner minutes a firing, upper bound | 755: release yield 5, plan 15, six workers of 120 (upload margin included), history 15 |
+| Runner minutes a day, upper bound | 755 (5285 a week) |
 
 The target is about half the deadline because native times are skewed: the
 measured median start is under two minutes, but a tenth take over six and the
 longest twenty, and a draw that admits on its expected time must still leave
 the long ones their full window. The receipts show preparation (modules and
 image pulls) of 6 to 42 seconds a cell, compilation of a few seconds a
-profile, and plan and history jobs of under a minute each, so four firings
-spend little on per-firing overhead; one larger firing a day would instead
-leave more drawn work unadmitted at its deadline. The upper bounds are what
+profile, and plan and history jobs of under a minute each. GitHub can
+create a scheduled run hours late or not at all, so one firing a day
+carries the volume; splitting it into chunks keeps the deadline of each
+job, and the share of drawn work left unadmitted at it, the same as a single
+small firing, and keeps every job far below the six-hour limit of a hosted
+job. History collects all chunks once, after the last one. The upper bounds are what
 the workflow timeouts allow, not a measurement; queue and dependency delay
 are separate. Full and repeated manual investigations keep their own bounds.
 
@@ -1162,9 +1177,9 @@ separate outcomes. The first failure remains recorded; there is no automatic
 retry until green. Dirty cleanup stops the remaining cells too.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
-`scenario-history` branch, keyed by run, attempt, release and image source
-(`<run>-<attempt>-<release>-<source>.json`), with a separate bundle receipt
-retaining unstarted cells. They retain the source and build identities, the
+`scenario-history` branch, keyed by run, attempt, chunk, release and image
+source (`<run>-<attempt>-c<chunk>-<release>-<source>.json`), with a separate
+bundle receipt for each chunk retaining unstarted cells. They retain the source and build identities, the
 image source and references with what the engine reported for them, the
 bug compatibility selection, the selected tests and the
 preparation/native/cleanup outcomes. They are not
@@ -1223,7 +1238,9 @@ gh workflow run "Periodic" -f mode=targeted -f ref=<same-original-sha> \
 gh workflow run "Periodic" -f mode=full
 ```
 
-The requested source must contain these planning/execution tools. Local
+The requested source must contain these planning/execution tools. A
+source whose planner names no chunks freezes one bundle, which one job runs
+with that source's executor. Local
 `periodic_execute.py execute --trial` records working-tree provenance rather
 than claiming a verified Git checkout. Measure downloaded packed receipts with
 the existing tooling:

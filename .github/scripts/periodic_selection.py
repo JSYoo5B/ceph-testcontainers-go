@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import random
 import re
+from collections import Counter
 
 import run_image_matrix as images
 import tag_scenarios as tags
@@ -15,12 +16,18 @@ import tag_scenarios as tags
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = 'ceph-periodic-sample/v2'
 BUNDLE_SCHEMA = SCHEMA + '/bundle'
+CHUNKED_SCHEMA = SCHEMA + '/chunks'
 COUNTER_SCHEMA = 'ceph-periodic-counters/v1'
-# Four firings a day (see "Cadence and volume" in docs/contributing/ci.md).
-SCHEDULE_CRON = '41 */6 * * *'
-FIRINGS_PER_DAY = 4
+# One firing a day (see "Cadence and volume" in docs/contributing/ci.md).
+SCHEDULE_CRON = '41 4 * * *'
+FIRINGS_PER_DAY = 1
+# A sample firing draws CHUNKS bundles. Each runs in its own job, one job at
+# a time, under its own BUDGET_SECONDS deadline: a firing holds one runner
+# however many chunks it has, and no job comes near the six-hour limit of a
+# hosted job.
+CHUNKS = 6
 BUDGET_SECONDS = 110 * 60
-RUNNER_MINUTES = {'plan': 15, 'sample_including_upload': 120, 'history': 15}
+RUNNER_MINUTES = {'yield': 5, 'plan': 15, 'sample_including_upload': 120 * CHUNKS, 'history': 15}
 NATIVE_SECONDS = 20 * 60
 # The expected native time a draw is sized to, out of BUDGET_SECONDS: the
 # rest absorbs long tails, image preparation and cleanup reserves.
@@ -319,7 +326,13 @@ def validate_receipt(receipt):
     dt.datetime.fromisoformat(receipt['selected_at'])
     if not isinstance(receipt.get('advances'), bool) or not isinstance(receipt.get('complete'), bool):
         raise ValueError('receipt lacks attempt/completion state')
+    validate_chunk_number(receipt)
     return receipt
+
+def validate_chunk_number(receipt):
+    """A chunk names a receipt's history file, so it is a small index."""
+    if 'chunk' in receipt and (type(receipt['chunk']) is not int or not 0 <= receipt['chunk'] < CHUNKS):
+        raise ValueError('invalid periodic chunk')
 
 def cell_name(plan):
     """The file and directory name of one cell: release and image source, so
@@ -424,14 +437,21 @@ def draw_cells(rng):
     return [first] + rng.sample(rest, min(len(rest), CELLS - 1))
 
 
+def default_seed(source_sha):
+    return source_sha + ':' + os.environ.get('GITHUB_RUN_ID', 'local') + ':' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
+
 def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='', network='', seed='',
-                counters_path=None, counters_status='absent', source='pruned'):
+                counters_path=None, counters_status='absent', source='pruned', rng=None, planned=None):
+    """One bundle: the cells of one job. rng and planned carry a firing's
+    random state and the starts its earlier chunks planned, so the balancing
+    share of a later chunk sees them."""
     if not SHA.fullmatch(source_sha):
         raise ValueError('source must be an exact commit SHA')
     if mode not in ('sample', 'targeted'):
         raise ValueError('unknown sample mode')
-    seed = seed or source_sha + ':' + os.environ.get('GITHUB_RUN_ID', 'local') + ':' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
-    rng = random.Random(seed)
+    seed = seed or default_seed(source_sha)
+    rng = random.Random(seed) if rng is None else rng
+    planned = Counter() if planned is None else planned
     required = required_profiles(catalog)
     optional = optional_profiles(catalog)
     selection = None
@@ -460,6 +480,7 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
         items = candidates(catalog)
         status, rows = read_counters(counters_path, counters_status)
         counters, baseline, initialized = initialize(items, rows if status == 'read' else {})
+        counters = {key: value + planned[key] for key, value in counters.items()}
         costs = expected_seconds(items, rows if status == 'read' else {})
         size = draw_size(costs, len(cells))
         drawn = hybrid_draw(rng, counters, size)
@@ -469,6 +490,7 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
                      'baseline': baseline, 'initialized': initialized, 'snapshot': counters,
                      'expected_seconds': costs, 'size': len(drawn), 'random': random_count,
                      'balancing': balancing_count, 'cells': len(cells), 'drawn': drawn,
+                     'planned_earlier': dict(sorted((k, v) for k, v in planned.items() if v)),
                      'target_native_seconds': TARGET_NATIVE_SECONDS,
                      'cell_overhead_seconds': CELL_OVERHEAD_SECONDS}
     runs = []
@@ -531,6 +553,43 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
     return bundle
 
 
+def chunked_plan(catalog, source_sha, mode, now, release='', profiles='', tests='', network='', seed='',
+                 counters_path=None, counters_status='absent', source='pruned'):
+    """A firing: CHUNKS bundles drawn in turn from one random state, each
+    seeing the starts that the chunks before it planned; a targeted run is
+    one chunk."""
+    seed = seed or default_seed(source_sha)
+    rng, planned, chunks = random.Random(seed), Counter(), []
+    for index in range(CHUNKS if mode == 'sample' else 1):
+        bundle = sample_plan(catalog, source_sha, mode, now, release, profiles, tests, network, seed,
+                             counters_path, counters_status, source, rng, planned)
+        bundle.pop('plan_sha256')
+        bundle['chunk'] = index
+        bundle['plan_sha256'] = digest(bundle)
+        chunks.append(bundle)
+        for plan in bundle['runs']:
+            planned.update(selection_key(e) for e in plan['entries'] if e['id'] not in plan.get('directed', []))
+    result = {'schema': CHUNKED_SCHEMA, 'source_sha': source_sha, 'mode': mode, 'seed': seed,
+              'selected_at': now.isoformat(), 'maximum_runner_minutes': sum(RUNNER_MINUTES.values()),
+              'chunks': chunks, 'scope': 'flaky_discovery_sample_not_support'}
+    result['plan_sha256'] = digest(result)
+    return result
+
+
+def validate_chunked(plan, catalog):
+    chunks = plan.get('chunks') if isinstance(plan.get('chunks'), list) else []
+    if (plan.get('schema') != CHUNKED_SCHEMA or not SHA.fullmatch(plan.get('source_sha', ''))
+            or plan.get('plan_sha256') != digest({k: v for k, v in plan.items() if k != 'plan_sha256'})
+            or plan.get('maximum_runner_minutes') != sum(RUNNER_MINUTES.values())
+            or not 1 <= len(chunks) <= (CHUNKS if plan.get('mode') == 'sample' else 1)):
+        raise ValueError('invalid frozen periodic firing')
+    for index, bundle in enumerate(chunks):
+        if (bundle.get('chunk') != index or bundle.get('source_sha') != plan['source_sha']
+                or bundle.get('mode') != plan['mode'] or bundle.get('seed') != plan['seed']):
+            raise ValueError('a chunk differs from its firing')
+        validate_bundle(bundle, catalog)
+
+
 def validate_bundle(bundle,catalog):
     if (bundle.get('schema') != BUNDLE_SCHEMA or not SHA.fullmatch(bundle.get('source_sha',''))
             or bundle.get('plan_sha256') != digest({k:v for k,v in bundle.items() if k != 'plan_sha256'})
@@ -549,6 +608,7 @@ def validate_bundle_receipt(receipt):
             or receipt.get('receipt_sha256') != digest({k:v for k,v in receipt.items() if k != 'receipt_sha256'})
             or not isinstance(receipt.get('complete'),bool) or not isinstance(receipt.get('versions'),list)):
         raise ValueError('invalid periodic bundle receipt')
+    validate_chunk_number(receipt)
     return receipt
 
 
@@ -568,33 +628,47 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     args = parser.parse_args()
     catalog = tags.load_catalog()
-    bundle = sample_plan(catalog,args.source,args.mode,dt.datetime.now(dt.timezone.utc),args.release,
-                         args.profiles,args.tests,'' if args.network == 'default' else args.network,args.seed,
-                         args.counters,args.counters_status,args.image_source)
-    validate_bundle(bundle,catalog)
-    write(args.output,bundle)
-    print(canonical({'mode':bundle['mode'],'cells':[cell_name(p) for p in bundle['runs']],'seed':bundle['seed'],
-                     'counters':bundle.get('selection',{}).get('counters')}))
+    firing = chunked_plan(catalog,args.source,args.mode,dt.datetime.now(dt.timezone.utc),args.release,
+                          args.profiles,args.tests,'' if args.network == 'default' else args.network,args.seed,
+                          args.counters,args.counters_status,args.image_source)
+    validate_chunked(firing,catalog)
+    write(args.output,firing)
+    print(canonical({'mode':firing['mode'],'seed':firing['seed'],
+                     'chunks':[[cell_name(p) for p in b['runs']] for b in firing['chunks']],
+                     'counters':firing['chunks'][0].get('selection',{}).get('counters')}))
+    output = os.environ.get('GITHUB_OUTPUT')
+    if output:
+        with open(output,'a') as out:
+            out.write('chunks='+canonical(list(range(len(firing['chunks']))))+'\n')
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary,'a') as out:
-            selection = bundle.get('selection')
-            out.write('### Frozen flaky/discovery sample\n\nSource `'+bundle['source_sha']+'`; seed `'+bundle['seed']
-                      +'`. This random sample does not certify complete coverage or release support.\n\n')
-            if selection:
-                out.write('Counters: `'+selection['counters']+'`; balancing '
-                          +('applied' if selection['balancing_applied'] else '**not applied**')
-                          +'; '+str(selection['random'])+' random and '+str(selection['balancing'])
-                          +' balancing entries on '+str(selection['cells'])+' cells.\n\n')
-            components = {d['key']: d['component'] for d in (selection or {}).get('drawn', [])}
-            out.write('| Release | Source | Bug compatibility | Profile | Tests | Network | Share |\n'
-                      '| --- | --- | --- | --- | --- | --- | --- |\n')
-            for plan in bundle['runs']:
-                bugs = ', '.join(plan['bug_compatibility']) or 'none'
-                for e in plan['entries']:
-                    share = components.get(selection_key(e), 'directed') if selection else 'explicit'
-                    out.write('| '+plan['release']+' | '+plan['source']+' | '+bugs+' | '+e['profile']['id']+' | '+', '.join(e['tests'])
-                              +' | '+(e['network'] or 'default')+' | '+share+' |\n')
+            out.write('### Frozen flaky/discovery sample\n\nSource `'+firing['source_sha']+'`; seed `'+firing['seed']
+                      +'`; '+str(len(firing['chunks']))+' chunks, one job each, run one at a time. '
+                      'This random sample does not certify complete coverage or release support.\n\n')
+        for bundle in firing['chunks']:
+            write_summary(summary, bundle)
+
+
+def write_summary(summary, bundle):
+    selection = bundle.get('selection')
+    with open(summary,'a') as out:
+        out.write('#### Chunk '+str(bundle['chunk'])+'\n\n')
+        if selection:
+            out.write('Counters: `'+selection['counters']+'`; balancing '
+                      +('applied' if selection['balancing_applied'] else '**not applied**')
+                      +'; '+str(selection['random'])+' random and '+str(selection['balancing'])
+                      +' balancing entries on '+str(selection['cells'])+' cells.\n\n')
+        components = {d['key']: d['component'] for d in (selection or {}).get('drawn', [])}
+        out.write('| Release | Source | Bug compatibility | Profile | Tests | Network | Share |\n'
+                  '| --- | --- | --- | --- | --- | --- | --- |\n')
+        for plan in bundle['runs']:
+            bugs = ', '.join(plan['bug_compatibility']) or 'none'
+            for e in plan['entries']:
+                share = components.get(selection_key(e), 'directed') if selection else 'explicit'
+                out.write('| '+plan['release']+' | '+plan['source']+' | '+bugs+' | '+e['profile']['id']+' | '+', '.join(e['tests'])
+                          +' | '+(e['network'] or 'default')+' | '+share+' |\n')
+        out.write('\n')
 
 
 if __name__ == '__main__':

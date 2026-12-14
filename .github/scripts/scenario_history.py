@@ -771,6 +771,9 @@ def collect(history_dir, rows_dir):
         # A cell is a release from one image source: both sources of one
         # release in a bundle keep separate receipts.
         suffix = "bundle" if bundle else receipt["release"] + "-" + receipt["images"]["source"]
+        # The chunks of one firing share its run attempt.
+        if "chunk" in receipt:
+            suffix = "c" + str(receipt["chunk"]) + "-" + suffix
         target = history_dir / "periodic" / (receipt["execution"] + "-" + suffix + ".json")
         if target.exists() and json.loads(target.read_text()) != receipt:
             raise ValueError("conflicting periodic receipt for " + receipt["execution"])

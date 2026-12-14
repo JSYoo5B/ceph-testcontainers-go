@@ -206,7 +206,7 @@ def persist(path, receipt):
     selection.write(path, receipt)
 
 
-def execute(plan_path, directory, trial=False, runner=command, deadline=None, binaries=None):
+def execute(plan_path, directory, trial=False, runner=command, deadline=None, binaries=None, chunk=None):
     plan_path, directory = Path(plan_path).resolve(), Path(directory).resolve()
     plan = json.loads(plan_path.read_text())
     catalog = tags.load_catalog()
@@ -225,6 +225,10 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                'release': plan['release'], 'source': plan['images']['source'], 'images': plan['images'],
                'bug_compatibility': plan['bug_compatibility'], 'plan': plan, 'entries': [],
                'advances': False, 'complete': False, 'classification': 'not_started'}
+    if chunk is not None:
+        # Chunks of one firing share the run attempt and can draw the same
+        # cell: the chunk keeps their receipts apart.
+        receipt['chunk'] = chunk
     result_path = directory / 'periodic-run.json'
     persist(result_path, receipt)
     started = time.monotonic()
@@ -413,6 +417,9 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
     receipt = {'schema': selection.BUNDLE_SCHEMA, 'source_sha': bundle['source_sha'],
                'execution': os.environ.get('GITHUB_RUN_ID', '0') + '-' + os.environ.get('GITHUB_RUN_ATTEMPT', '1'),
                'plan': bundle, 'versions': [], 'complete': False, 'classification': 'not_started'}
+    chunk = bundle.get('chunk')
+    if chunk is not None:
+        receipt['chunk'] = chunk
     result_path = directory / 'periodic-bundle.json'
     persist(result_path, receipt)
     try:
@@ -423,7 +430,7 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
             cell = selection.cell_name(plan)
             path = directory / (cell + '-plan.json')
             selection.write(path, plan)
-            execute(path, directory / cell, trial, runner, deadline, binaries)
+            execute(path, directory / cell, trial, runner, deadline, binaries, chunk)
             outcome = json.loads((directory / cell / 'periodic-run.json').read_text())
             receipt['versions'].append({'release': plan['release'], 'source': plan['images']['source'], 'cell': cell,
                                         'bug_compatibility': plan['bug_compatibility'],
@@ -446,6 +453,16 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
     return 0 if receipt['complete'] else 1
 
 
+def execute_chunk(plan_path, chunk, directory, trial=False, runner=command):
+    """Run one chunk of a frozen firing as a bundle with its own deadline."""
+    firing = json.loads(Path(plan_path).read_text())
+    selection.validate_chunked(firing, tags.load_catalog())
+    if chunk is None or not 0 <= chunk < len(firing['chunks']):
+        raise ValueError('the firing has no chunk ' + str(chunk))
+    path = Path(plan_path).resolve().with_name('chunk-' + str(chunk) + '.json')
+    selection.write(path, firing['chunks'][chunk])
+    return execute_bundle(path, directory, trial, runner)
+
 
 def interrupted(signum, frame):
     raise InterruptedError('periodic execution interrupted')
@@ -458,12 +475,15 @@ def main():
     parser.add_argument('--directory', required=True, type=Path)
     parser.add_argument('--entry')
     parser.add_argument('--compile', type=Path)
+    parser.add_argument('--chunk', type=int, help='The chunk of a frozen firing that this job executes')
     parser.add_argument('--trial', action='store_true', help='Record a local working-tree trial rather than a verified Git checkout')
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     if args.command == 'execute':
         plan = json.loads(args.plan.read_text())
+        if plan.get('schema') == selection.CHUNKED_SCHEMA:
+            return execute_chunk(args.plan, args.chunk, args.directory, args.trial)
         run = execute_bundle if plan.get('schema') == selection.BUNDLE_SCHEMA else execute
         return run(args.plan, args.directory, args.trial)
     plan = json.loads(args.plan.read_text())

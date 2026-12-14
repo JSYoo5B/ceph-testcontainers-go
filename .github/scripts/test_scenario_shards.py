@@ -545,7 +545,19 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             # kept for that window.
             self.assertEqual(scalar(steps(sample_plan)[-1], "retention-days"), "30")
             self.assertIn("name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}\n", sample)
-            self.assertIn("name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}\n", sample)
+            self.assertIn("name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.chunk }}\n", sample)
+            # One job per chunk of the frozen plan, one at a time; each chunk
+            # yields to a release run before its native work.
+            self.assertEqual(scalar(sample, "chunk"), "${{ fromJSON(needs.sample-plan.outputs.chunks) }}")
+            self.assertEqual(scalar(sample, "fail-fast"), "false")
+            self.assertEqual(scalar(sample_plan.split("    steps:", 1)[0], "chunks"), "${{ steps.plan.outputs.chunks }}")
+            self.assertIn('--chunk "$SAMPLE_CHUNK"', sample)
+            self.assertEqual(scalar(sample, "SAMPLE_CHUNK"), "${{ matrix.chunk }}")
+            self.assertIn("python3 .github/scripts/periodic_gate.py --yield-to " + self.RELEASE_MATRIX, sample)
+            for step in steps(sample):
+                if "actions/checkout" in step or "periodic_gate.py" in step or "upload-artifact" in step:
+                    continue
+                self.assertEqual(scalar(step, "if"), "steps.yield.outputs.clear == 'true'", step)
             # History reads the sample receipt, so a re-run of a failed
             # History needs it for the same window.
             self.assertEqual(scalar(steps(sample)[-1], "retention-days"), "30")
@@ -1726,6 +1738,52 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         return {"full": "Periodic-refs/heads/main" + match[2],
                 "representative": "Periodic-refs/heads/main" + match[1]}
 
+    def test_a_sample_of_a_ref_whose_planner_names_no_chunks_runs_in_one_job(self):
+        """A targeted run pinned to a source whose planner freezes one bundle
+        and writes no chunks output, and whose executor takes no --chunk, runs
+        that bundle in one job; a chunked plan passes each job its chunk. The
+        steps' own scripts run here with substitute planner and executor
+        commands that only record their arguments."""
+        periodic = self.jobs[self.PERIODIC]
+        plan_script = run_command(next(step for step in steps(periodic["sample-plan"]) if "periodic_selection.py" in step))
+        execute_script = run_command(next(step for step in steps(periodic["sample"]) if "periodic_execute.py" in step))
+        self.assertEqual(scalar(periodic["sample"], "chunk"), "${{ fromJSON(needs.sample-plan.outputs.chunks) }}")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "bin").mkdir()
+            recorder = root / "bin" / "python3"
+            recorder.write_text("#!/bin/sh\n"
+                                "printf '%s\\n' \"$*\" >> \"$RECORD\"\n"
+                                "case \"$1\" in *periodic_selection.py) [ -z \"$PLANNER_CHUNKS\" ] || "
+                                "echo \"chunks=$PLANNER_CHUNKS\" >> \"$GITHUB_OUTPUT\";; esac\n")
+            recorder.chmod(0o755)
+            def run(script, **variables):
+                (root / "record").write_text("")
+                (root / "output").write_text("")
+                environment = {"PATH": str(root / "bin") + ":/usr/bin:/bin", "RECORD": str(root / "record"),
+                               "GITHUB_OUTPUT": str(root / "output"), **variables}
+                subprocess.run(["bash", "-e", "-c", script.replace("$(git rev-parse HEAD)", "a" * 40)],
+                               env=environment, cwd=root, check=True)
+                return (root / "output").read_text(), (root / "record").read_text().splitlines()
+            output, _ = run(plan_script, PLANNER_CHUNKS="")
+            self.assertIn('chunks=["unchunked"]\n', output)
+            chunks = re.search(r"^chunks=(.*)$", output, re.M)[1]
+            self.assertEqual(json.loads(chunks), ["unchunked"])
+            output, _ = run(plan_script, PLANNER_CHUNKS="[0,1,2,3,4,5]")
+            self.assertEqual(re.findall(r"^chunks=(.*)$", output, re.M), ["[0,1,2,3,4,5]"])
+            _, calls = run(execute_script, SAMPLE_CHUNK="unchunked")
+            self.assertEqual(calls, [".github/scripts/periodic_execute.py execute --plan "
+                                     "artifacts/plan/periodic-plan.json --directory artifacts/periodic"])
+            _, calls = run(execute_script, SAMPLE_CHUNK="3")
+            self.assertEqual(calls, [".github/scripts/periodic_execute.py execute --plan "
+                                     "artifacts/plan/periodic-plan.json --chunk 3 --directory artifacts/periodic"])
+        # The chunk's gate runs the run's own checkout, before the sample
+        # checks out the frozen source.
+        sample = steps(periodic["sample"])
+        gate = next(index for index, step in enumerate(sample) if "periodic_gate.py" in step)
+        self.assertNotIn("ref:", sample[gate - 1])
+        self.assertIn("ref: ${{ needs.sample-plan.outputs.sha }}", sample[gate + 1])
+
     def test_periodic_stays_within_its_small_fixed_share(self):
         """Periodic's callers pass PERIODIC_MAX_PARALLEL, the caller matrix
         runs PERIODIC_CALLERS of them at once, and every mode together holds
@@ -1737,7 +1795,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(periodic["runtime"], "max-parallel"), str(engine.PERIODIC_CALLERS))
         self.assertEqual(scalar(periodic["environment"], "max_parallel"), str(engine.ENVIRONMENT_MAX_PARALLEL))
         self.assertEqual(scalar(periodic["representative"], "max_parallel"), str(engine.CAMPAIGN_MAX_PARALLEL))
-        self.assertNotIn("matrix:", periodic["sample"])
+        self.assertEqual(scalar(periodic["sample"], "max-parallel"), str(engine.SAMPLE_MAX_PARALLEL))
         report = engine.releases_report(self.plan, "all", "Periodic", "periodic")
         self.assertEqual(report["allocation"], "periodic")
         budget = report["runner_budget"]
