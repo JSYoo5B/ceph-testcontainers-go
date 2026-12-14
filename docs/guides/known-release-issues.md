@@ -49,7 +49,7 @@ their primary overrides.
 - Not affected: Tentacle 20.2.5 and Umbrella 21.2.0 remove every primary
   override of the pool and merge; overrides of other pools stay.
 - Guidance: restore the override before the reduction.
-- Evidence: [`mgr_pg_merge_primary_override`](../../internal/integration/experiments/mgr_pg_merge_primary_override/README.md).
+- Evidence: `mgr_pg_merge_primary_override`.
 
 ### Cephx key types before Tentacle 20.2.4
 
@@ -77,7 +77,7 @@ specifications select the intended namespace.
 - Affected: Squid 19.2.0.
 - Not affected: Squid 19.2.1, where both forms select it.
 - Guidance: give the group and the image as positional specifications.
-- Evidence: [`rbd_group_image_namespace`](../../internal/integration/experiments/rbd_group_image_namespace/README.md).
+- Evidence: `rbd_group_image_namespace`.
 
 ### Group snapshots and the skip quiesce mode
 
@@ -88,7 +88,7 @@ release.
 - Affected: Squid 19.2.2.
 - Not affected: Squid 19.2.3, where both calls honor skip.
 - Guidance: do not rely on skip for group snapshots on the affected release.
-- Evidence: [`rbd_group_snap_default_quiesce`](../../internal/integration/experiments/rbd_group_snap_default_quiesce/README.md).
+- Evidence: `rbd_group_snap_default_quiesce`.
 
 ### Image I/O statistics filtered by an erasure-coded data pool
 
@@ -99,7 +99,7 @@ image.
 - Affected: Squid 19.2.5.
 - Not affected: Squid 19.2.7, where the filtered query also identifies it.
 - Guidance: query without the pool filter and select the image yourself.
-- Evidence: [`rbd_perf_data_pool`](../../internal/integration/experiments/rbd_perf_data_pool/README.md).
+- Evidence: `rbd_perf_data_pool`.
 
 ### Group snapshot listed again after its removal
 
@@ -115,7 +115,7 @@ binding.
 - Guidance: a test that removes a group snapshot while another creation may
   still complete must not trust `rbd group snap ls` alone; check the member
   images' snapshots.
-- Evidence: [`rbd_group_snap_late_complete`](../../internal/integration/experiments/rbd_group_snap_late_complete/README.md).
+- Evidence: `rbd_group_snap_late_complete`.
 
 ### Python `rbd` snapshot list of a missing group
 
@@ -132,8 +132,7 @@ The module does not list the snapshots of a missing group.
   [Differences you may hit in your own native checks](releases-and-images.md#differences-you-may-hit-in-your-own-native-checks)).
 - Guidance: check that the group exists (`rbd group ls`) before listing its
   snapshots from Python on 20.2.4, or run the listing in a child process.
-- Evidence: native research in
-  [#502](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/502); no
+- Evidence: native research; no
   case manual.
 
 ### Python `RBD().trash_purge` with a cutoff
@@ -147,7 +146,7 @@ whose deferment ends five hours after it is removed.
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and Umbrella 21.2.0.
 - Guidance: run such a purge with `TZ=UTC`, or pass a naive datetime of the
   client's local time.
-- Evidence: [`rbd_trash_purge_timezone`](../../internal/integration/experiments/rbd_trash_purge_timezone/README.md).
+- Evidence: `rbd_trash_purge_timezone`.
 
 ### Mirror receiver stopped by an unlink from a trashed snapshot
 
@@ -166,7 +165,7 @@ replayer again; a later mirror snapshot then replicates.
   snapshots of a mirrored primary must not read a transient `up+error` of
   the destination as its own failure; wait for the next mirror snapshot to
   replicate.
-- Evidence: [`rbd_mirror_unlink_trashed_snapshot`](../../internal/integration/experiments/rbd_mirror_unlink_trashed_snapshot/README.md).
+- Evidence: `rbd_mirror_unlink_trashed_snapshot`.
 
 ### Snapshot copy resumed after a killed mirror receiver
 
@@ -189,9 +188,9 @@ primary").
   source. No release fixes it.
 - Guidance: a test that kills a receiver during a snapshot sync must compare
   the destination's data afterwards rather than trust the completed snapshot.
-- Evidence: [`rbd_mirror_resume_checkpoint`](../../internal/integration/experiments/rbd_mirror_resume_checkpoint/README.md)
+- Evidence: `rbd_mirror_resume_checkpoint`
   (the checkpoint and the lost object) and
-  [`rbd_mirror_demote_restart`](../../internal/integration/experiments/rbd_mirror_demote_restart/README.md)
+  `rbd_mirror_demote_restart`
   (the demotion copy).
 
 ## CephFS
@@ -209,7 +208,7 @@ symlink whose target exists and any other occupied name report `EEXIST`.
 - Guidance: a test that relies on `EEXIST` to detect an occupied name through
   libcephfs should check the name with `lstat` first, and a test that plants a
   symlink as an obstacle should point it at an existing entry.
-- Evidence: [`cephfs_dangling_symlink_create`](../../internal/integration/experiments/cephfs_dangling_symlink_create/README.md).
+- Evidence: `cephfs_dangling_symlink_create`.
 
 ### libcephfs snapshot listing with a small client cache
 
@@ -226,7 +225,7 @@ listing is exact.
 - Guidance: a test that lists a snapshot through libcephfs should keep the
   default cache size, or read the whole listing before it does anything else
   on the mount.
-- Evidence: [`cephfs_snapshot_readdir_eviction`](../../internal/integration/experiments/cephfs_snapshot_readdir_eviction/README.md).
+- Evidence: `cephfs_snapshot_readdir_eviction`.
 
 ### libcephfs snapshot listing after a snapdiff on the same mount
 
@@ -241,7 +240,7 @@ different hashes are listed in full.
   21.2.0.
 - Guidance: a test that lists a snapshot through libcephfs after a snapdiff
   should use a mount that did not read the snapdiff.
-- Evidence: [`cephfs_readdir_after_snapdiff`](../../internal/integration/experiments/cephfs_readdir_after_snapdiff/README.md).
+- Evidence: `cephfs_readdir_after_snapdiff`.
 
 ### libcephfs client diagnostics with concurrent requests
 
@@ -252,7 +251,7 @@ socket's `mds_requests` reply retains only the final request.
 - Not affected: Tentacle 20.2.4 reports both identities in an array.
 - Guidance: on Squid, do not read the reply with a decoder that keeps only
   the last value of a repeated key.
-- Evidence: [`cephfs_mds_requests_json`](../../internal/integration/experiments/cephfs_mds_requests_json/README.md).
+- Evidence: `cephfs_mds_requests_json`.
 
 ### libcephfs statfs below a byte quota and a nearer file quota
 
@@ -266,7 +265,7 @@ or with no quota of their own below one, report the quota.
   parent's byte quota there too.
 - Guidance: a test that reads capacity through statfs on 20.2.4 should read
   it at the directory that has the byte quota.
-- Evidence: [`cephfs_statfs_mixed_quota`](../../internal/integration/experiments/cephfs_statfs_mixed_quota/README.md).
+- Evidence: `cephfs_statfs_mixed_quota`.
 
 ### CephFS mirror daemons joining
 
@@ -281,8 +280,8 @@ mirror daemons as untested upstream.
   the replacement joined. This release is outside the support matrix and
   the run used temporary compatibility adjustments described in the evidence.
 - Guidance: call `cephfsmirror.Container.RebalanceDirectories` after
-  `AddDaemon`; see [`cephfs/mirror`](../../cephfs/mirror/README.md).
-- Evidence: [`cephfs_mirror_daemon_redistribution`](../../internal/integration/experiments/cephfs_mirror_daemon_redistribution/README.md).
+  `AddDaemon`; see [`cephfs/mirror`](cephfs-mirror.md).
+- Evidence: `cephfs_mirror_daemon_redistribution`.
 
 ### CephFS mirror directory changes and the MGR hang
 
@@ -297,7 +296,7 @@ daemons joining or leaving, can trigger it.
   before dispatching a removal. This admission neither proves daemon release
   nor fences independent native topology/policy changes. `ceph mgr fail`
   recovers a hung MGR; see
-  [`cephfs/mirror`](../../cephfs/mirror/README.md).
+  [`cephfs/mirror`](cephfs-mirror.md).
 
 ### CephFS mirror of a file whose object stayed empty
 
@@ -314,7 +313,7 @@ correctly.
 - Not affected: Tentacle 20.2.4 and Umbrella 21.2.0 answer the request and
   synchronize the snapshot.
 - Guidance: check the MDS container when a snapshot does not arrive on Squid.
-- Evidence: [`cephfs_mirror_blockdiff_empty_versions`](../../internal/integration/experiments/cephfs_mirror_blockdiff_empty_versions/README.md).
+- Evidence: `cephfs_mirror_blockdiff_empty_versions`.
 
 ### CephFS removal and the other filesystems' MDSs
 
@@ -334,8 +333,7 @@ cannot be prevented.
   affinity.
 - Guidance: do not assert which daemon is active right after removing another
   filesystem on Squid.
-- Evidence: native research in
-  [#506](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/506);
+- Evidence: native research;
   `TestCephFSRemovalKeepsSurvivorAffinity` covers the fixture's wait.
 
 ### Snapshot schedules of a removed filesystem
@@ -349,8 +347,7 @@ schedules, with their counts, and receives scheduled snapshots.
 - Not affected: Squid 19.2.7, Tentacle 20.2.4 and Umbrella 21.2.0 drop them.
 - Guidance: restore every `snapschedule.Lease`, and remove the schedules the
   SUT added, before removing a filesystem.
-- Evidence: native research in
-  [#507](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/507); no
+- Evidence: native research; no
   case manual.
 
 ### Session RESET after MDS journal replay
@@ -367,8 +364,7 @@ live client reconnected after the replay keeps its name.
   name and accept the RESET.
 - Guidance: a test of session reclaim after an MDS restart must expect
   `EPERM` on the affected releases.
-- Evidence: native research in
-  [#513](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/513); no
+- Evidence: native research; no
   case manual.
 
 ### Session open while the client's previous session is closing
@@ -387,7 +383,7 @@ MDS waits until the close is journaled and accepts the open.
 - Guidance: a test that reclaims a session and adopts its UUID under
   metadata-pool latency should keep `client_shutdown_timeout` above that
   latency, or expect `EPERM` from the mount on the affected releases.
-- Evidence: [`cephfs_reclaim_closing_open`](../../internal/integration/experiments/cephfs_reclaim_closing_open/README.md).
+- Evidence: `cephfs_reclaim_closing_open`.
 
 ### Unbuffered nonblocking writes when a data pool becomes full
 
@@ -402,8 +398,7 @@ writes fail with `ENOSPC` instead.
   `-ENOSPC` and recover when the pool has space again.
 - Guidance: do not let a data pool fill under such a client on the affected
   releases; its later calls do not return.
-- Evidence: native research in
-  [#514](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/514); no
+- Evidence: native research; no
   case manual.
 
 ### Subvolume removal with retained snapshots on a full cluster
@@ -422,7 +417,7 @@ through the volumes interface.
   change nothing; a retry after the cluster has space retains the snapshot.
 - Guidance: on the affected releases, do not remove a subvolume with
   retained snapshots while the cluster or its data pool is full.
-- Evidence: [`cephfs_retained_snapshot_full_pool`](../../internal/integration/experiments/cephfs_retained_snapshot_full_pool/README.md).
+- Evidence: `cephfs_retained_snapshot_full_pool`.
 
 ### CephFS authorization before Squid 19.2.5
 
@@ -436,7 +431,7 @@ refused reads of a snapshot of a directory it deleted before 19.2.3.
 
 - Affected: Squid before 19.2.5, as listed per defect above.
 - Guidance: use 19.2.5 or later.
-- Evidence: [`cephfs_authorization_isolation`](../../internal/integration/experiments/cephfs_authorization_isolation/README.md)
+- Evidence: `cephfs_authorization_isolation`
   checks all three on a chosen image.
 
 ## RGW
@@ -487,8 +482,7 @@ release only. All three releases accept signed requests. Every other unsigned
   19.2.5 checks no header at all.
 - Guidance: sign `Content-Type` and `x-amz-content-sha256` when the client
   sends them.
-- Evidence: native research in
-  [#498](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/498); no
+- Evidence: native research; no
   case manual. A check of the same header stops RGW multisite on Squid 19.2.6
   ([below](#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
 
@@ -507,7 +501,7 @@ and keys first written after suspension behave correctly.
   both.
 - Guidance: do not rely on conditional writes for keys written before
   versioning was suspended.
-- Evidence: [`rgw_suspended_conditional_writes`](../../internal/integration/experiments/rgw_suspended_conditional_writes/README.md).
+- Evidence: `rgw_suspended_conditional_writes`.
 
 ### Conditional writes on any bucket on Squid
 
@@ -522,8 +516,7 @@ create-once completion of the same key answers 200.
   evaluate both headers on the completion.
 - Guidance: send the ETag unquoted, and do not rely on conditional
   completions on Squid.
-- Evidence: native research in
-  [#499](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/499); no
+- Evidence: native research; no
   case manual.
 
 ### SSE-C multipart completion without the key
@@ -538,7 +531,7 @@ needs the key on every release, and a wrong key is refused.
   Squid 19.2.5 completes without it too, but also accepts a wrong key there
   and echoes no part checksum.
 - Guidance: repeat the customer-key headers on the completion.
-- Evidence: [`rgw_ssec_multipart_completion`](../../internal/integration/experiments/rgw_ssec_multipart_completion/README.md).
+- Evidence: `rgw_ssec_multipart_completion`.
 
 ### Multipart completion replay
 
@@ -550,7 +543,7 @@ releases.
 - Affected: Squid 19.2.5 and Tentacle 20.2.2.
 - Not affected: Tentacle 20.2.4 kept the ETag in the replayed XML.
 - Guidance: do not read the object's ETag from a replayed completion.
-- Evidence: [`rgw_multipart_completion_replay_etag`](../../internal/integration/experiments/rgw_multipart_completion_replay_etag/README.md).
+- Evidence: `rgw_multipart_completion_replay_etag`.
 
 ### Replication policy readback after upgrading a Squid writer
 
@@ -562,7 +555,7 @@ returned the correct destination for a policy it wrote itself.
 - Not affected: a Tentacle 20.2.4 reader returned the prefix once.
 - Guidance: a test that reads such a policy on 20.2.2 must expect the
   doubled prefix.
-- Evidence: [`rgw_legacy_replication_destination`](../../internal/integration/experiments/rgw_legacy_replication_destination/README.md).
+- Evidence: `rgw_legacy_replication_destination`.
 
 ### Empty `x-amz-server-side-encryption`
 
@@ -575,7 +568,7 @@ over an existing key).
   `InvalidArgument`, like an invalid algorithm. Squid 19.2.5 refuses an
   invalid algorithm with 400 `InvalidRequest`.
 - Guidance: a client must omit the header when it requests no encryption.
-- Evidence: [`rgw_empty_sse_header`](../../internal/integration/experiments/rgw_empty_sse_header/README.md).
+- Evidence: `rgw_empty_sse_header`.
 
 ### `x-amz-expiration` on a versioned bucket
 
@@ -588,7 +581,7 @@ the current-version `Expiration` (or no header).
   and nothing for an explicit version.
 - Guidance: do not derive an object's expiry from the header on the affected
   releases.
-- Evidence: [`rgw_lifecycle_expiration_header`](../../internal/integration/experiments/rgw_lifecycle_expiration_header/README.md).
+- Evidence: `rgw_lifecycle_expiration_header`.
 
 ### Copies of compressed objects to an uncompressed storage class
 
@@ -602,7 +595,7 @@ are too small, while GET returns every byte.
   length; Squid 19.2.5 keeps the copy compressed.
 - Guidance: do not compare listed sizes of such copies with the payload on
   20.2.4.
-- Evidence: [`rgw_compressed_copy_accounting`](../../internal/integration/experiments/rgw_compressed_copy_accounting/README.md).
+- Evidence: `rgw_compressed_copy_accounting`.
 
 ### Part reads of a multipart object in a non-default storage class
 
@@ -613,7 +606,7 @@ byte; a `STANDARD` object answers each part.
 
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and 20.2.5, Umbrella 21.2.0.
 - Guidance: read such objects whole or by range, not by part number.
-- Evidence: [`rgw_multipart_part_storage_class`](../../internal/integration/experiments/rgw_multipart_part_storage_class/README.md).
+- Evidence: `rgw_multipart_part_storage_class`.
 
 ### SSE-C multipart objects after a lifecycle transition
 
@@ -627,7 +620,7 @@ not moved are correct.
 - Not affected: Squid 19.2.7 and Tentacle 20.2.2 and 20.2.4.
 - Guidance: do not transition SSE-C multipart objects in a test on an
   affected release, or expect their reads to differ from the payload.
-- Evidence: [`rgw_encrypted_multipart_transition`](../../internal/integration/experiments/rgw_encrypted_multipart_transition/README.md).
+- Evidence: `rgw_encrypted_multipart_transition`.
 
 ### Received bytes of a browser form upload in the usage log
 
@@ -640,7 +633,7 @@ a `PUT` of the same payload is counted with the payload.
   read of the form body, the payload and the form fields around it.
 - Guidance: a test that checks a service's metering against the usage log
   must not expect the received bytes of form uploads on the affected releases.
-- Evidence: [`rgw_post_usage_bytes_received`](../../internal/integration/experiments/rgw_post_usage_bytes_received/README.md).
+- Evidence: `rgw_post_usage_bytes_received`.
 
 ### HEAD of a Swift static large object
 
@@ -653,7 +646,7 @@ head object.
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and 20.2.5, Umbrella 21.2.0.
 - Guidance: a test that counts OSD reads or bytes around a HEAD must not use
   an SLO as its large object.
-- Evidence: [`rgw_slo_head_segment_reads`](../../internal/integration/experiments/rgw_slo_head_segment_reads/README.md).
+- Evidence: `rgw_slo_head_segment_reads`.
 
 ### `radosgw-admin role list` beyond 100 roles
 
@@ -664,8 +657,7 @@ roles). 99 roles list correctly. The fixture never lists roles.
 - Affected: Tentacle 20.2.4.
 - Not affected: Squid 19.2.5 and Umbrella 21.2.0 list 105.
 - Guidance: read a known role with `role get` instead.
-- Evidence: native research in
-  [#500](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/500); no
+- Evidence: native research; no
   case manual.
 
 ### `radosgw-admin` reads of a bucket's index shards
@@ -716,9 +708,7 @@ contain. The module does not repeat the command.
   issue only when the error also shows the thread's submissions with their
   replies and the cluster was healthy, with every PG `active+clean`, when
   the command was stopped.
-- Evidence: native research in
-  [#909](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/909) and
-  [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469); no
+- Evidence: native research; no
   case manual.
 
 ### SSE-S3 key left in Vault
@@ -732,7 +722,7 @@ answers it with the key's description.
 - Affected: Squid 19.2.5.
 - Not affected: Tentacle 20.2.4 and Umbrella 21.2.0 delete the key.
 - Guidance: remove the key yourself.
-- Evidence: [`rgw_kms_failure_modes`](../../internal/integration/experiments/rgw_kms_failure_modes/README.md)
+- Evidence: `rgw_kms_failure_modes`
   reads the outcome from Vault's audit log on every release.
 
 ## RGW multisite
@@ -785,7 +775,7 @@ needs a body, cannot succeed.
 - Affected: Squid 19.2.2.
 - Not affected: Squid 19.2.7.
 - Guidance: a test that creates a bucket in a non-master zonegroup of an
-  [`rgw/multisite`](../../rgw/multisite/README.md) realm, through that
+  [`rgw/multisite`](rgw-multisite.md) realm, through that
   zonegroup's gateway, needs a release that is not affected. On 19.2.2 there
   is no request that makes such a bucket.
 - Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
@@ -798,7 +788,7 @@ While 100 of a gateway's reads of one source zone's data log wait for an
 answer, the gateway renews none of its sync leases. When the source answers
 after more than `rgw_sync_lease_period` (30 seconds for fixture gateways
 unless
-[`TimingProfile.SyncLeasePeriod`](../../rgw/multisite/README.md#sync-lease-period)
+[`TimingProfile.SyncLeasePeriod`](rgw-multisite.md#sync-lease-period)
 selects another, 120 by default), a shard that finds its lease lost inside the
 batch it read moves its position past the batch without syncing it: the
 objects stay missing in the destination, `sync status` keeps the shard behind
@@ -807,8 +797,8 @@ or a later change of the same bucket shard arrives.
 
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and Umbrella 21.2.0.
 - Guidance: select a sync lease period longer than twice the outage your test
-  makes (see the `rgw/multisite` README).
-- Evidence: [`rgw_sync_lease_lapse`](../../internal/integration/experiments/rgw_sync_lease_lapse/README.md).
+  makes (see [multisite](rgw-multisite.md)).
+- Evidence: `rgw_sync_lease_lapse`.
 
 ### A bucket's object lock rule in other zones
 
@@ -822,7 +812,7 @@ they store holds none.
   every zone, also after a change of it.
 - Guidance: a test that relies on a default retention outside the zone it
   wrote to must read the configuration from that zone first.
-- Evidence: [`rgw_multisite_object_lock_sync`](../../internal/integration/experiments/rgw_multisite_object_lock_sync/README.md).
+- Evidence: `rgw_multisite_object_lock_sync`.
 
 ### The redirect for a bucket of another zonegroup
 
@@ -834,7 +824,7 @@ the redirect names the gateway that was just asked.
 - Not affected: Tentacle 20.2.5 and Umbrella 21.2.0 build it from the
   endpoint of the zonegroup that holds the bucket.
 - Guidance: a test whose client follows redirects across the zonegroups of an
-  [`rgw/multisite`](../../rgw/multisite/README.md) realm does not reach the
+  [`rgw/multisite`](rgw-multisite.md) realm does not reach the
   owning zonegroup on the affected releases; send the request to that
   zonegroup's gateway instead.
-- Evidence: [`rgw_zonegroup_redirect_endpoint`](../../internal/integration/experiments/rgw_zonegroup_redirect_endpoint/README.md).
+- Evidence: `rgw_zonegroup_redirect_endpoint`.

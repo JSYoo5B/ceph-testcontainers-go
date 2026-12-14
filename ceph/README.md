@@ -88,4 +88,9 @@ cfg, err = cluster.ConnectionConfig(ctx)
 ## Further reading
 
 - [API reference](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph)
-- [User guides](TODO)
+- [Running a Ceph cluster](../docs/guides/cluster.md)
+- [User guides](../docs/guides/README.md)
+
+## Related packages
+
+[`ceph/preflight`](preflight/README.md) · [`ceph/expect`](expect/README.md) · [`ceph/diagnostics`](diagnostics/README.md) · [`ceph/finalize`](finalize/README.md) · [`ceph/kernelclient`](kernelclient/README.md)

@@ -189,7 +189,7 @@ Docker Desktop does not expose its host networking setting through the engine
 API, so the module tests the actual path instead of reading the setting.
 
 To learn before `Run` whether this path works, call
-[`ceph/preflight`](../../ceph/preflight/README.md) with
+[`ceph/preflight`](ceph-preflight.md) with
 `CapabilityHostNetwork`, the same host address as `Request.HostAddress` and
 the cluster's image at the helper level. It reserves a port on that address
 with `Run`'s reservation, makes it answer with a fixed banner and connects to
@@ -356,10 +356,10 @@ _, _ = public, backend
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `WithHostNetwork`, `NetworkConfig.WithHostAddress`,
+- [`ceph`](cluster.md): `WithHostNetwork`, `NetworkConfig.WithHostAddress`,
   `NetworkConfig.WithSeparateClusterNetwork`, `ConnectionConfig`, `WithClient`,
   `ClientConfig.WithIdentity`, `CreateClient`, `ErrHostNetworkUnavailable`.
-- [`rgw`](../../rgw/README.md): `S3Endpoint`, `S3SecureEndpoint`, `DaemonEndpoint`.
+- [`rgw`](rgw.md): `S3Endpoint`, `S3SecureEndpoint`, `DaemonEndpoint`.
 - [Running native commands](native-commands.md): client containers and the
   CLIs available in them.
 - [Contexts, ownership and cleanup](contexts-and-cleanup.md): who terminates

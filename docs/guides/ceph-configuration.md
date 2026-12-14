@@ -1,11 +1,9 @@
 # Ceph cluster configuration
 
-Concepts of `ceph.Run`'s configuration that span several options. Each
-option's own contract, defaults and refusals are in its godoc
-(`go doc github.com/JSYoo5B/ceph-testcontainers-go/ceph`, or
-[pkg.go.dev](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph));
-the [package README](../../ceph/README.md) gives the usual order of use, and
-[Releases and images](releases-and-images.md) the image roles.
+Choose the settings that affect your test, then combine them in one call
+to `ceph.Run`. Start with the [cluster guide](cluster.md) for a working
+sequence and [image selection](releases-and-images.md#choosing-an-image)
+for the roles each daemon needs.
 
 ## Composition model
 
@@ -23,8 +21,7 @@ A grouped value records which fields were set, so an explicit setting differs
 from an unspecified one. Within one value a later call replaces an earlier
 one; `Run` refuses a field that two carriers of the same group both set, even
 when they agree, so argument order never decides a conflict. All options are
-validated together before any Docker resource exists; `Run`'s godoc lists the
-refused combinations. The generic `testcontainers` options (`WithEnv`,
+validated together before any Docker resource exists. The generic `testcontainers` options (`WithEnv`,
 `WithLogger`, `WithFiles`, any `CustomizeRequestOption`) apply only to the
 container of MON `a`; replacing its image, network, entrypoint, command or
 internal paths breaks the bootstrap. The rules are in
@@ -78,16 +75,16 @@ if err != nil {
 
 | Option | Creates during `Run` | Add to a running cluster | Details |
 | --- | --- | --- | --- |
-| `rbd.WithPools(configs...)` | Replicated pools initialized with `rbd pool init` (application `rbd`) | `rbd.InitPool` on a pool from `CreatePool` | [rbd](../../rbd/README.md) |
-| `cephfs.WithFilesystems(configs...)` | Filesystems with their pools and MDS daemons | `cephfs.Start` | [cephfs](../../cephfs/README.md) |
-| `rgw.WithGateways(configs...)` | Named gateways sharing the cluster's zone, each with a test S3 user unless `SkipUserCreation` is set | `rgw.Start` | [rgw](../../rgw/README.md) |
+| `rbd.WithPools(configs...)` | Replicated pools initialized with `rbd pool init` (application `rbd`) | `rbd.InitPool` on a pool from `CreatePool` | [rbd](rbd.md) |
+| `cephfs.WithFilesystems(configs...)` | Filesystems with their pools and MDS daemons | `cephfs.Start` | [cephfs](cephfs.md) |
+| `rgw.WithGateways(configs...)` | Named gateways sharing the cluster's zone, each with a test S3 user unless `SkipUserCreation` is set | `rgw.Start` | [rgw](rgw.md) |
 
 `Run` creates `WithPools` pools first, then RBD pools, filesystems and gateways.
 All names, including the pools a filesystem creates, are validated together.
 Filesystems and gateways need OSDs and a manager, so they are rejected with
 `ClusterConfig.WithNoInitialOSDs` or `ClusterConfig.WithNoInitialManagers`; RBD pools need OSDs but no
 manager. The cluster owns all service containers: `Terminate` removes them, and
-[Observer.ServiceContainers](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Observer.ServiceContainers) lists them.
+Observer.ServiceContainers lists them.
 
 Each service package also has its own `Run`, which takes every `ceph.Run` option
 and adds that service's default when its own option is absent: `rbd.Run` creates
@@ -101,14 +98,13 @@ bootstraps, start with `ceph.Run` and add the service later.
 
 ## Address families
 
-`NetworkConfig.WithAddressFamily`'s godoc describes each family. The sections
-below cover what spans the network options, the configuration file, the
-observers and package `fault` on a dual-stack cluster.
+Use `NetworkConfig.WithAddressFamily` to select IPv4, IPv6 or dual stack.
+For dual stack, coordinate the advertised addresses, observers and faults.
 
 `AddressIPv6` and `AddressDualStack` need an engine that creates a dual-stack
 bridge and gives its containers a global IPv6 address; without one, `Run`
 fails with `ceph.ErrEnvironmentUnavailable`. To learn that before the cluster
-starts, use [`ceph/preflight`](../../ceph/preflight/README.md) with
+starts, use [`ceph/preflight`](ceph-preflight.md) with
 `CapabilityIPv6`, which creates the bridge as `Run` does and applies the MON
 bootstrap's address rule in a container on it. `AddressIPv4MappedIPv6` keeps
 an IPv4 bridge and does not need it.
@@ -120,7 +116,7 @@ The generated `ceph.conf` sets `ms_bind_ipv4`, `ms_bind_ipv6` and
 `ms_bind_prefer_ipv4` to `true` and `public network` to both subnets of the
 bridge, such as `172.19.0.0/16,fd62:93fe:2c9e::/64`. Every address vector
 then has one entry of each family for each enabled Messenger protocol: v2,
-and v1 unless [NetworkConfig.WithMessengerMode](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#NetworkConfig.WithMessengerMode) removes it.
+and v1 unless NetworkConfig.WithMessengerMode removes it.
 
 ```golang
 const image = "quay.io/ceph/ceph:v20.2.5"
@@ -155,8 +151,8 @@ daemons bind the concrete address of each family. The wildcard listener
 accepts connections to the advertised address, so clients are not affected,
 but a test that reads the MGR container's listening sockets sees `[::]`.
 
-`Run`, [AddManager](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.AddManager) and [ManagerContainer.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ManagerContainer.Remove) then read
-[DaemonAddresses](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#DaemonAddresses) and check that every MON, the active MGR
+`Run`, AddManager and ManagerContainer.Remove then read
+DaemonAddresses and check that every MON, the active MGR
 and every up OSD advertise exactly one concrete IPv4 and one concrete IPv6
 address for each protocol. An unspecified, IPv4-mapped or link-local address,
 or a missing family, fails the call with `ErrUnsupported` (see
@@ -174,7 +170,7 @@ reach MGRs, OSDs and MDSs over IPv4.
 
 To reach a daemon over IPv6, make it list its IPv6 address first with
 `ms_bind_prefer_ipv4 = false` in its section of a
-[WithConfigFile](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithConfigFile) file. `Run` accepts this key only with
+WithConfigFile file. `Run` accepts this key only with
 `AddressDualStack`.
 
 ```ini
@@ -219,7 +215,7 @@ identified by its name in the monmap.
 
 #### Cutting one family of a path
 
-[fault.ApplyNetworkProfile](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyNetworkProfile) with a `Peer`, a `PeerPort`
+fault.ApplyNetworkProfile with a `Peer`, a `PeerPort`
 and `Loss: 100` drops every packet that one container sends to one address
 and port. On a dual-stack cluster, a `Peer` that is a daemon's IPv6 address
 cuts only that family of the path: the same daemon stays reachable over IPv4,
@@ -251,7 +247,7 @@ the pending operation completes on the same TCP connection.
 The native tests `TestDualStackAddressFamily`,
 `TestDualStackSeparateClusterNetwork`, `TestDualStackServices`,
 `TestDualStackReplacement` and `TestDualStackFamilyCut` in
-[`internal/integration`](../../internal/integration/) check these
+`internal/integration` check these
 behaviours natively.
 
 ## Limitations and release differences
@@ -269,7 +265,7 @@ behaviours natively.
   Test data paths with user-space clients (librados, librbd, libcephfs, S3).
 - The module prepares and observes server-side conditions. It is not an
   operations SDK and does not wrap data APIs.
-- IPv4 is the default. [NetworkConfig.WithAddressFamily](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#NetworkConfig.WithAddressFamily) selects IPv6,
+- IPv4 is the default. NetworkConfig.WithAddressFamily selects IPv6,
   IPv4-mapped IPv6 or dual-stack on a bridge network; the host network is IPv4 only.
 
 ### Fixture defaults that differ from a stock cluster
@@ -295,7 +291,7 @@ behaviours natively.
   every MGR for MGR modules such as the Dashboard.
   Native RADOS, RBD and CephFS clients must run in a `WithClient` container; a
   host process cannot reach the OSDs. RGW's HTTP endpoint is published and
-  reachable from the host (see [rgw](../../rgw/README.md)).
+  reachable from the host (see [rgw](rgw.md)).
 - Host mode needs a Linux engine, or Docker Desktop with host networking enabled,
   and cannot be combined with a separate cluster network or Docker network
   interruption.
@@ -328,20 +324,20 @@ a helper applies or restores it.
   runs them on PRs and pushes to production and support branches.
   Ordinary development checks use Tentacle (see
   [Supported releases](../contributing/ci.md#supported-releases)).
-- Most release-specific behaviour is in the [rbd](../../rbd/README.md),
-  [cephfs](../../cephfs/README.md) and [rgw](../../rgw/README.md) packages,
+- Most release-specific behaviour is in the [rbd](rbd.md),
+  [cephfs](cephfs.md) and [rgw](rgw.md) packages,
   but two `ceph` operations differ too.
-  [`WithAuth`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithAuth)
+  `WithAuth`
   accepts only AES keys and ciphers on an image without key type support
   (Squid, and Tentacle before 20.2.4) and refuses another requested key type
   with `ErrUnsupported`. A revoked client
-  ([`ClientConfig.Revoke`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Revoke))
+  (`ClientConfig.Revoke`)
   that authenticated before loses its open MON session on Tentacle 20.2.4,
   while Squid 19.2.5 keeps it answering. The open MON session behavior on
   Umbrella 21.2.0 has not been characterized here.
 - Squid has no `messenger dump` admin command, so encryption of individual
   connections cannot be inspected there (see
-  [NetworkConfig.WithMessengerMode](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#NetworkConfig.WithMessengerMode)).
+  NetworkConfig.WithMessengerMode).
 - RGW multisite starts on Squid 19.2.6 only in a test binary built with the
   `ceph_bug_79803` tag; see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926).
@@ -360,7 +356,7 @@ See [Releases and images](releases-and-images.md) for details.
   out while native mClock startup calibration runs, because the benchmark
   writes to the small file. Select `WithStartupBenchmark(OSDBenchmarkSkip)` for
   such functional fixtures (see
-  [OSDStorage.WithBlockSize](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDStorage.WithBlockSize)).
+  OSDStorage.WithBlockSize).
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`
   stores and reads back another entry. `Observer.Configuration` reports the
   stored entry; `ceph config show <daemon> <key>` reports the daemon's

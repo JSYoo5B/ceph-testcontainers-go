@@ -60,12 +60,19 @@ connections and state observations shared across services.
 Each package guide includes examples and links to related features.
 You can start each service on its own or combine several on one cluster.
 
+Additional packages: [`capture`](capture/README.md) · [`dashboard`](dashboard/README.md) · [`fault`](fault/README.md) · [`override`](override/README.md)
+
 ## Documentation
 
-- [User guides](TODO) cover test setup, scenarios, observations, assertions and troubleshooting.
-- [Package guide](TODO) introduces additional tools for fault injection, configuration changes, diagnostics and recovery.
+Browse [all documentation](docs/README.md) or jump to
+[connecting a client](docs/guides/host-network.md),
+[reproducing and undoing a fault](docs/guides/fault-injection.md) or
+[handling a partial startup](docs/guides/contexts-and-cleanup.md#handles-returned-with-errors).
+
+- [User guides](docs/guides/README.md) cover test setup, scenarios, observations, assertions and troubleshooting.
+- [Best practices](docs/best-practices/README.md) show how to combine features in a test.
 - [Ceph releases and images](docs/guides/releases-and-images.md#choosing-an-image) helps you choose a supported release and image layout.
-- [API design principles](docs/guides/api-purpose.md) explain what the library is for and how that shapes its API.
+- [API design principles](docs/concepts/api-purpose.md) explain what the library is for and how that shapes its API.
 - [Versioning and compatibility](docs/contributing/releasing.md#stable-versions-and-public-apis) explains when deprecated APIs can be removed, including within v1.
 
 For documentation matching a published version, browse its Git tag.

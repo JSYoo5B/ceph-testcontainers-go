@@ -45,7 +45,7 @@ Which build a host runs is the caller's choice, as for any image reference:
   later fixture container. Record `docker image inspect` output for the
   containers in your own test run when you need exact-build evidence.
 
-Use [`preflight.ObserveImages`](../../ceph/preflight/README.md#image-requirements)
+Use [`preflight.ObserveImages`](ceph-preflight.md#image-requirements)
 to check the image requirements of selected operations before starting the
 fixture. An observed contract does not certify every role requirement or
 predict a successful fault or recovery. Engine prerequisites have their own
@@ -306,7 +306,7 @@ cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.With
   `Observer.WaitMGRModuleReady` knows only built-in modules; probe a module of
   your own through its own command. The Dashboard, which the official image
   ships and essential does not, is prepared by the
-  [`dashboard`](../../dashboard/README.md) package. The prometheus module
+  [`dashboard`](dashboard.md) package. The prometheus module
   that `Observer.ManagerMetrics` scrapes is not a baseline module either;
   the `mgr-modules` role ships it.
 - The enabled list of `ceph mgr dump` also names the release's
@@ -405,7 +405,7 @@ never installs packages at run time. This has visible consequences:
   BlueStore files; MemStore and memory-backed BlueStore are opt-in alternatives.
 - The default cluster can run without the Dashboard, cephadm, ceph-volume,
   NFS Ganesha and iSCSI gateways. Include the Dashboard module in the MGR
-  image when using the explicit [Dashboard fixture](../../dashboard/README.md).
+  image when using the explicit [Dashboard fixture](dashboard.md).
 
 Extra tools and services for your own tests (go-ceph programs, S3 SDKs, a
 Vault server for RGW server-side encryption, and so on) belong in their own
@@ -444,14 +444,14 @@ sends, on the whole interface or only to selected peers, families and TCP
 ports, and with `NetworkProfile.Direction` also what peers send to it (shaped
 at the peers' endpoints). The module checks the kernel's `prio` qdisc and u32
 classifier in its preflight helper before it selects peers. Packet inspection
-is the separate [`capture`](../../capture/README.md) package.
+is the separate [`capture`](capture.md) package.
 
 ## One daemon from another image
 
 `DaemonOptions.WithImage` starts one new MON or MGR, and `OSDOptions.WithImage` one new
 OSD, from an image other than the cluster's essential image. They are options of
 `AddMonitor`, `AddManager` and `AddOSD`; see
-[Per-daemon images](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#DaemonOptions.WithImage) for the full contract.
+Per-daemon images for the full contract.
 
 ```golang
 osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage("registry.example/ceph:other"))
@@ -541,7 +541,7 @@ have mixed releases, and each establishes only what it observed:
 | --- | --- | --- |
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
-| [Legacy replication destination readback](../../internal/integration/experiments/rgw_legacy_replication_destination/README.md) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
+| Legacy replication destination readback (`internal/integration/experiments/rgw_legacy_replication_destination/README.md`) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
@@ -555,14 +555,14 @@ None of these runs makes another pairing, another role or a downgrade supported.
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `Run`, `FactsOf`,
+- [`ceph`](cluster.md): `Run`, `FactsOf`,
   `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`),
   `DaemonOptions.WithImage`, the error categories.
 - [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and
   how to write tests that hold on every release.
-- [`cephfs/mirror`](../../cephfs/mirror/README.md): `Run`, `Container.RebalanceDirectories`.
-- [`rgw/multisite`](../../rgw/multisite/README.md): `Run`, `WithTopology`,
+- [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
+- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopology`,
   `Config.SetupImage`.
-- [`rbd/mirror`](../../rbd/mirror/README.md): `Run`, namespace mapping.
+- [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.
 - [Testing this repository](../contributing/testing.md): running the module's
   own suites against another image or release.

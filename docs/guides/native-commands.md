@@ -17,10 +17,10 @@ or uses cgo.
 | A daemon's admin socket command | `AdminSocket`, `ceph tell`, or `ceph --admin-daemon` | Control container or daemon container |
 | A read-only snapshot for failure analysis | `diagnostics.Collect(ctx, cluster, config)` | Docker API and the control container |
 
-The API contracts are in [`ceph`](../../ceph/README.md),
-[RunNativeCommand](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.RunNativeCommand),
-[ControlContainer](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.ControlContainer) and
-[ClientContainer](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.ClientContainer). This guide adds the
+The API contracts are in [`ceph`](cluster.md),
+RunNativeCommand,
+ControlContainer and
+ClientContainer. This guide adds the
 details and traps that matter when you use them.
 
 ## The ceph CLI
@@ -122,7 +122,7 @@ These commands do not give usable JSON:
 its own native queries. Use it for oracle and probe commands whose run time
 and output must be bounded and whose process must not outlive a canceled
 call. The fields and error categories are listed in
-[RunNativeCommand](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.RunNativeCommand).
+RunNativeCommand.
 
 ```golang
 result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
@@ -414,8 +414,8 @@ with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
 | Need | Use |
 | --- | --- |
 | Inspect stored central configuration | `Observer.Configuration(ctx)` |
-| Change a stored central entry for a test and restore it | [override.SetConfig](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/override#SetConfig) |
-| Options that must exist at bootstrap | [WithConfigFile](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithConfigFile) |
+| Change a stored central entry for a test and restore it | override.SetConfig |
+| Options that must exist at bootstrap | WithConfigFile |
 | A daemon's effective value | `cluster.Ceph(ctx, "config", "show", "osd.0", name)` |
 
 - `override.SetConfig` writes a central entry with a `Section` and optional
@@ -444,9 +444,9 @@ with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
 `WithClient` attaches your container to the cluster network with `ceph.conf`
 and the admin keyring. `ClientConfig.WithIdentity` copies only a restricted
 identity's keyring, at `client.KeyringPath()`. See
-[WithClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.WithClient),
-[ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity) and
-[CreateClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.CreateClient).
+WithClient,
+ClientConfig.WithIdentity and
+CreateClient.
 
 ```golang
 reader, err := cluster.CreateClient(ctx, "reader", ceph.ClientCaps{
@@ -491,7 +491,7 @@ process, which normally requires `ceph.WithHostNetwork()`; see
 
 For MON, MGR and OSD daemons, use the `AdminSocket` method of
 `MonitorContainer`, `ManagerContainer` and `OSDContainer` (see
-[AdminSocket](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.AdminSocket)). It reaches the socket of any
+AdminSocket). It reaches the socket of any
 owned daemon whatever its image, without the Messenger or Cephx:
 
 ```golang
@@ -549,7 +549,7 @@ Prefer the typed observers when they cover your case:
 No admin socket command prints a daemon's own key or its rotating service
 secrets.
 
-- **The daemon's key.** After [RotateKey](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.RotateKey) of
+- **The daemon's key.** After RotateKey of
   `OSDContainer` or `ManagerContainer`, `auth get-key` on the MONs returns the
   new key, and a restart of the daemon proves it authenticates with its
   keyring files.
@@ -762,7 +762,7 @@ _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "-
   split role images (`ImageSet`). The default aggregate image happens to have
   it, but that is not part of the fixture's contract.
 - For the persistent queue of a bucket notification topic, prefer
-  `notification.Queue` of [`rgw/notification`](../../rgw/notification/README.md)
+  `notification.Queue` of [`rgw/notification`](rgw-notification.md)
   to `topic stats` and `topic dump` through Admin: it checks the topic's tenant,
   name and ARN, bounds the sample and leaves out push endpoints and their
   arguments, which can carry credentials.
@@ -791,10 +791,10 @@ runs.
 
 ## Diagnostics
 
-[diagnostics.Collect](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics#Collect) gathers a
+diagnostics.Collect gathers a
 bounded, read-only, JSON-serializable snapshot with a fixed set of Ceph
 queries, also from partially bootstrapped or terminated clusters, and
-[diagnostics.CollectCrashMetadata](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics#CollectCrashMetadata) adds the
+diagnostics.CollectCrashMetadata adds the
 daemons' crash reports.
 
 - Call it with a fresh context; a canceled test context cannot collect.
@@ -842,24 +842,24 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 Resources you create natively (pools, images, users, buckets, CRUSH rules)
 are not owned by the fixture: typed removal helpers refuse them, and they
 disappear with the cluster. For changes you want undone within a test, prefer
-the [`override`](../../override/README.md) helpers (`override.SetConfig`,
+the [`override`](override.md) helpers (`override.SetConfig`,
 `override.SetOSDFlag` and the others), which record the original state and
 refuse to overwrite outside edits.
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `Ceph`, `RunNativeCommand`,
+- [`ceph`](cluster.md): `Ceph`, `RunNativeCommand`,
   `ControlContainer`, `ClientContainer`, `WithClient`, `CreateClient`,
   `ConnectionConfig`.
-- [`diagnostics`](../../ceph/diagnostics/README.md): `Collect`,
+- [`diagnostics`](ceph-diagnostics.md): `Collect`,
   `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
   `Redact`.
-- [`finalize`](../../ceph/finalize/README.md): `TerminateOnCleanup`, which writes
+- [`finalize`](ceph-finalize.md): `TerminateOnCleanup`, which writes
   both reports into a failure archive.
-- [`override`](../../override/README.md): `SetConfig` and the other restorable
+- [`override`](override.md): `SetConfig` and the other restorable
   changes.
-- [`rbd/mirror`](../../rbd/mirror/README.md), [`cephfs/mirror`](../../cephfs/mirror/README.md),
-  [`rgw`](../../rgw/README.md) and [`rgw/multisite`](../../rgw/multisite/README.md):
+- [`rbd/mirror`](rbd-mirror.md), [`cephfs/mirror`](cephfs-mirror.md),
+  [`rgw`](rgw.md) and [`rgw/multisite`](rgw-multisite.md):
   the setup clients and typed observers above.
 - [Contexts, ownership and cleanup](contexts-and-cleanup.md): `Restore`
   semantics and partial failures.

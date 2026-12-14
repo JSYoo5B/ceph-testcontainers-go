@@ -889,12 +889,12 @@ leaves the cause `unavailable`, as does a command that succeeded.
 
 ## Coverage manifest
 
-[`internal/integration/testdata/messenger_coverage.json`](../../internal/integration/testdata/messenger_coverage.json)
+`internal/integration/testdata/messenger_coverage.json`
 lists the environment requirements of the ceph-msgr-go SPEC at a pinned
 commit, each with its Ceph symbols, its status (`covered`, `partial` or
 `uncovered`), the proving tests and receipt markers, and otherwise the gap and
 any tracking issue. Symbols come from
-[`messenger_reference.json`](../../internal/integration/testdata/messenger_reference.json):
+`messenger_reference.json`:
 the OSD operations, message types and feature bits of the pinned Ceph headers,
 with feature aliases kept separate.
 
@@ -929,7 +929,7 @@ described in
   `override.SetConfig` entry; set them with `WithAuth`.
 - **Short MON tickets.** Under ten seconds, a MON client that renews late is
   refused with `EACCES` and does not authenticate again (see
-  [WithAuth](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithAuth)); this is Ceph's MON client
+  WithAuth); this is Ceph's MON client
   behaviour. A MGR busy loading modules can lose its session this way and
   abort, which is why the 1.5 s profile is optional. With 1.5 s MON tickets on
   Tentacle with AES256K keys, native librados sessions and MGR commands stop
