@@ -264,7 +264,7 @@ behaviours natively.
   policy without filling storage. `OSDStorage.WithFilesystemLimit` and
   `MonitorStorage.WithFilesystemLimit` instead prepare isolated tmpfs stores
   that `ExhaustFilesystem` can fill to ENOSPC; they never fill the engine
-  disk. See [bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems).
+  disk. See [bounded daemon filesystems](fault-injection.md#exhausting-an-isolated-daemon-filesystem).
 - Kernel RBD mapping and kernel or FUSE CephFS mounts are not part of the module.
   Test data paths with user-space clients (librados, librbd, libcephfs, S3).
 - The module prepares and observes server-side conditions. It is not an

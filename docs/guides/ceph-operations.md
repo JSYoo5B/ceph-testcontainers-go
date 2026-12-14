@@ -27,15 +27,46 @@ launch recipe recorded, or from the image of `OSDOptions.WithImage`; it refuses
 `WithPlacement`. See [OSD storage](../internals/osd-storage.md) for the store
 checks.
 
-`Release` is cleanup after an external purge, not a way to perform one. Keep
-the original handle; an uncertain container or store deletion keeps ownership
-and blocks new registrations until a retry completes. See
-[After the SUT purges an OSD](../../ceph/README.md#after-the-sut-purges-an-osd).
-
 For native recovery tools while the daemon is detached, and for copying and
 restoring one offline OSD store before reopening it, see
 [Offline daemon stores](offline-stores.md). That guide also describes the
 volume-backed MON detach/tool/reopen workflow and its quorum constraints.
+
+### After the application purges an OSD
+
+Use `OSDContainer.Release(ctx)` after the application completes `ceph osd purge`. It observes fresh OSDMap absence, removes the owned container and
+store, and releases the numeric ID for `AddOSD`. It issues no drain, out,
+reweight or purge commands. In contrast, `Remove` performs the drain and purge;
+`Detach` keeps the store and registration for `DetachedOSD.Reopen`.
+
+```go
+// original is an OSD returned by cluster.AddOSD or cluster.OSDs.
+// The application has drained, stopped and purged original's native registration.
+if err := original.Release(ctx); err != nil {
+    return err // retry with a fresh context, or terminate the fixture
+}
+replacement, err := cluster.AddOSD(ctx) // fresh store and UUID
+if err != nil {
+    return err
+}
+_ = replacement
+```
+
+Container-local BlueStore, MemStore, tmpfs (`WithInMemory`) and ordinary
+named-volume (`WithVolume`) stores are supported. Shared-volume cleanup
+removes only the selected OSD directory. Device-backed OSDs are refused before
+mutation; their backing storage belongs to a separate lease. A launch without
+a confirmed container requires cluster teardown to settle partial startup.
+
+A down/out registration, a replacement using the ID, malformed native output
+or a failed query cannot authorize cleanup. Once admitted, Release fences
+tracked native commands and blocks new OSD registration until cleanup finishes.
+Cancellation, container termination failure and an uncertain store-delete
+reply retain ownership; retry `Release`, not `Remove`, or terminate the cluster.
+Each retry rechecks native absence. A successful call is idempotent and never
+acts on a later replacement. Other stale or detached handles are refused.
+Do not race external registration or storage changes with this operation:
+the fixture's topology lock does not serialize external commands.
 
 ## Restarting a bridge MON
 

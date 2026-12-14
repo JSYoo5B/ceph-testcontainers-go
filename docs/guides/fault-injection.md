@@ -1001,9 +1001,22 @@ or restore quorum. Perform recovery explicitly and check the SUT's data.
 These tmpfs ceilings reserve no RAM and may encounter memory pressure before
 ENOSPC; budget total store and process memory against the engine. Ordinary
 volume-backed offline tools/checkpoints, shared OSD in-memory storage and
-MemStore cannot be combined with this backend. See
-[Independently bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems)
-for allocation limits, keeper lifetime and cleanup.
+MemStore cannot be combined with this backend.
+
+The limit applies to each daemon, including later additions. It is independent
+of the sparse BlueStore block size. The engine must support local tmpfs volumes
+and the essential image must include Python 3. Each keeper runs without network
+access. Losing a keeper or restarting the engine can lose data. The fixture
+refuses further operations after the keeper generation changes.
+
+Set a timeout of at most two minutes and a byte budget no greater than the
+filesystem ceiling plus 64 KiB. Check the allocation result, descriptor closure
+and block and inode counts before drawing conclusions. A second fill requires
+release of the first. Cluster teardown removes the filesystems only after
+confirming that their users are gone.
+See [FilesystemFill](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#FilesystemFill)
+and [FilesystemExhaustion](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#FilesystemExhaustion)
+for the request and cleanup contracts.
 
 ## Damaging a replica
 
