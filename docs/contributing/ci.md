@@ -1238,7 +1238,9 @@ gh workflow run "Periodic" -f mode=targeted -f ref=<same-original-sha> \
 gh workflow run "Periodic" -f mode=full
 ```
 
-The requested source must contain these planning/execution tools. Local
+The requested source must contain these planning/execution tools. A
+source whose planner names no chunks freezes one bundle, which one job runs
+with that source's executor. Local
 `periodic_execute.py execute --trial` records working-tree provenance rather
 than claiming a verified Git checkout. Measure downloaded packed receipts with
 the existing tooling:

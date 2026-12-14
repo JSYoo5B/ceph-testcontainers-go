@@ -153,6 +153,9 @@ jobs:
           sha=$(git rev-parse HEAD)
           python3 .github/scripts/tag_scenarios.py modules --directory artifacts/plan-modules
           python3 .github/scripts/periodic_selection.py --mode "$SAMPLE_MODE" --source "$sha" --release "$SAMPLE_RELEASE" --image-source "$SAMPLE_SOURCE" --profiles "$SAMPLE_PROFILES" --tests "$SAMPLE_TESTS" --network "$SAMPLE_NETWORK" --counters artifacts/periodic-counters.json --counters-status "$COUNTERS_STATUS" --output artifacts/periodic-plan.json
+          # The planner of a ref from before chunks freezes one bundle and
+          # names no chunks; its executor runs that bundle in one job.
+          grep -q '^chunks=' "$GITHUB_OUTPUT" || echo 'chunks=["unchunked"]' >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       # A failed job can be re-run for 30 days, and the re-run reads this
       # plan, so the plan is kept as long.
@@ -180,17 +183,22 @@ jobs:
     # The executor admits work within 110 minutes, leaving upload/cleanup margin.
     timeout-minutes: 120
     steps:
+      # A firing lasts hours: a chunk that finds a Release matrix run queued
+      # or in progress starts no native work. The gate is the run's own, as
+      # in Yield to a release, whatever ref the sample runs.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ needs.sample-plan.outputs.sha }}
-      # A firing lasts hours: a chunk that finds a Release matrix run queued
-      # or in progress starts no native work.
       - name: Check for a Release matrix run in progress
         id: yield
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/periodic_gate.py --yield-to release-matrix.yml
+      - uses: actions/checkout@v7
+        if: steps.yield.outputs.clear == 'true'
+        with:
+          persist-credentials: false
+          ref: ${{ needs.sample-plan.outputs.sha }}
       - uses: actions/setup-go@v7
         if: steps.yield.outputs.clear == 'true'
         id: go
@@ -220,7 +228,10 @@ jobs:
         env:
           CGO_ENABLED: '0'
           SAMPLE_CHUNK: ${{ matrix.chunk }}
-        run: python3 .github/scripts/periodic_execute.py execute --plan artifacts/plan/periodic-plan.json --chunk "$SAMPLE_CHUNK" --directory artifacts/periodic
+        run: |
+          set --
+          if [ "$SAMPLE_CHUNK" != unchunked ]; then set -- --chunk "$SAMPLE_CHUNK"; fi
+          python3 .github/scripts/periodic_execute.py execute --plan artifacts/plan/periodic-plan.json "$@" --directory artifacts/periodic
       # History reads this receipt, and a re-run of a failed History keeps
       # this job from an earlier attempt, so the receipt is kept as long as
       # the plan.
