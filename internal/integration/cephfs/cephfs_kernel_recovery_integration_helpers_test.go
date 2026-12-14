@@ -98,13 +98,12 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	}
 
 	// The trigger: stop the active MDS and fail its GID.
-	zero := time.Duration(0)
-	if err := daemon.Stop(ctx, &zero); err != nil {
-		t.Fatal(err)
-	}
 	// On a failure the stopped MDS is started again before the actors, SUTs
 	// and mounts are released, so a failed takeover does not leave their
-	// teardown without an MDS. Starting it does not unfence anything.
+	// teardown without an MDS. Starting it does not unfence anything. The
+	// fallback is armed before the stop, which can take effect even when it
+	// returns an error, and stays armed until a start succeeds; it starts
+	// the container only when Docker does not report it running.
 	restarted := false
 	t.Cleanup(func() {
 		if restarted {
@@ -112,10 +111,24 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 		}
 		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		state, err := daemon.State(cleanup)
+		if err != nil {
+			t.Errorf("read the state of MDS %s: %v", old.Name, err)
+			return
+		}
+		if state.Running {
+			return
+		}
 		if err := daemon.Start(cleanup); err != nil {
 			t.Errorf("start the stopped MDS %s again: %v", old.Name, err)
+			return
 		}
+		t.Logf("CEPHFS_KERNEL_MDS_RESTARTED %s by the cleanup", old.Name)
 	})
+	zero := time.Duration(0)
+	if err := daemon.Stop(ctx, &zero); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +187,10 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	holder.close(t, ctx)
 	contender.close(t, ctx)
 
-	restarted = true
 	if err := daemon.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	restarted = true
 	if _, _, err := boundedPoll(ctx, realPollClock, 2*time.Minute, 500*time.Millisecond, func(probe context.Context) (bool, bool, error) {
 		status, err := fs.MDSStatus(probe)
 		if err != nil {
