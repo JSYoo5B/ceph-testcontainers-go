@@ -408,23 +408,24 @@ fragment, `retain` is a caller-supplied handoff to a longer-lived owner.
 ```golang
 type terminate func(context.Context, ...testcontainers.TerminateOption) error
 var pending []terminate
-teardown := func() error {
-	for len(pending) > 0 {
-		last := len(pending) - 1
+teardown := func(steps []terminate) ([]terminate, error) {
+	for len(steps) > 0 {
+		last := len(steps) - 1
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		err := pending[last](ctx)
+		err := steps[last](ctx)
 		cancel()
 		if err != nil {
-			return err // keep this step and all its dependencies
+			return steps, err // failed step last, dependencies before it
 		}
-		pending = pending[:last]
+		steps = steps[:last]
 	}
-	return nil
+	return nil, nil
 }
 t.Cleanup(func() {
-	if err := teardown(); err != nil {
-		t.Errorf("teardown stopped with %d steps pending: %v", len(pending), err)
-		retain(err, teardown) // save the error and retry function for recovery
+	remaining, err := teardown(pending)
+	if err != nil {
+		t.Errorf("teardown stopped with %d steps pending: %v", len(remaining), err)
+		retain(err, remaining, teardown)
 	}
 })
 ```
@@ -448,11 +449,8 @@ Append each non-nil handle's method **before checking its startup error**:
 Cleanup now collects evidence with the SUT present, removes the SUT, releases
 the mount and any underlying mapping, then removes the client and cluster.
 If the consumer or fixture cannot be released, leave the client and cluster
-running. Keep the handles and the error with an owner that outlives the
-test. After [releasing the holders](#kernel-client-release), that owner can
-call `teardown` again to resume at the failed step. If ownership is uncertain,
-reconcile the record and any owned image first. A later nil return alone
-cannot establish release after an ambiguous unmount.
+running. The owner keeps the original error, handles and remaining steps.
+Choose how to resume based on [kernel client release](#kernel-client-release).
 
 ### Use fresh contexts in cleanup
 
@@ -705,7 +703,8 @@ General rules:
 identity. Use `errors.As` to find a `*kernelclient.UnresolvedError` and save
 each resource's `Holders` while the helper is available. A `retained` mount
 or device is still in use. Close open files and remove consumer binds you
-control, then retry the same handle's `Terminate` with a fresh deadline.
+control, then call `remaining, err = teardown(remaining)` to retry the
+same live handle with a fresh deadline.
 
 **Owner gone.** Use [`kernelclient.Inspect`](ceph-kernelclient.md#outcomes)
 on the same engine and match the saved record. Check the whole inventory
@@ -722,6 +721,20 @@ also removes the fixture-created image or clone by ID. After owner loss,
 clean up any such image yourself only after confirming its identity and
 kernel release. Keep a clone's source snapshot and image until the clone
 is gone.
+
+**Terminal fixture error.** After removing its helper, `krbd.Container.Terminate`
+repeats the saved error for an ambiguous mapping or an unresolved image.
+After an ambiguous unmount, `kernelmount.Container.Terminate` can instead return nil.
+Neither result proves release. Keep the original error. Only after the
+independent checks above confirm release and any owned image is reconciled,
+retire exactly that failed fixture step and continue with its dependencies:
+
+```golang
+// The owner has reconciled the fixture at the end of remaining.
+remaining, err = teardown(remaining[:len(remaining)-1])
+```
+
+If any check is inconclusive, keep the full remaining list for recovery.
 
 ## Sharing one cluster across tests
 
