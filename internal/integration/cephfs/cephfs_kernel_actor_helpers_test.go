@@ -475,21 +475,37 @@ type cephFSAdminResult struct {
 	Files  map[string]cephFSAdminFile `json:"files"`
 }
 
-// cephFSAdmin runs cephFSAdminFiles in the cluster's toolkit.
+// cephFSAdmin runs cephFSAdminFiles in the cluster's toolkit and fails the
+// test when it does not complete.
 func cephFSAdmin(t *testing.T, ctx context.Context, cluster *ceph.Container, filesystem, mode, directory, name, value string, paths ...string) cephFSAdminResult {
 	t.Helper()
+	out, err := runCephFSAdmin(ctx, cluster, filesystem, mode, directory, name, value, paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// runCephFSAdmin runs cephFSAdminFiles in the cluster's toolkit. The toolkit
+// lookup and the command both end with ctx, so a caller's deadline bounds
+// an in-flight read.
+func runCephFSAdmin(ctx context.Context, cluster *ceph.Container, filesystem, mode, directory, name, value string, paths ...string) (cephFSAdminResult, error) {
+	toolkit, err := cluster.ClientContainer(ctx)
+	if err != nil {
+		return cephFSAdminResult{}, fmt.Errorf("administrator %s: toolkit: %w", mode, err)
+	}
 	argv := append([]string{"python3", "-c", cephFSAdminFiles, filesystem, mode, directory, name, value}, paths...)
-	result, err := cluster.RunNativeCommand(ctx, harness.ToolkitContainer(t, cluster), ceph.NativeCommand{
+	result, err := cluster.RunNativeCommand(ctx, toolkit, ceph.NativeCommand{
 		Argv: argv, Timeout: time.Minute, MaxStdout: 64 << 10, MaxStderr: 16 << 10, Label: "CephFS administrator reader",
 	})
 	if err != nil || result.ExitCode != 0 || !result.Complete() {
-		t.Fatalf("administrator %s: exit=%d err=%v stderr=%.512s", mode, result.ExitCode, err, result.Stderr)
+		return cephFSAdminResult{}, fmt.Errorf("administrator %s: exit=%d err=%v stderr=%.512s", mode, result.ExitCode, err, result.Stderr)
 	}
 	var out cephFSAdminResult
 	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(result.Stdout))), &out); err != nil || out.Client == 0 {
-		t.Fatalf("administrator output: %v: %s", err, result.Stdout)
+		return cephFSAdminResult{}, fmt.Errorf("administrator output: %v: %s", err, result.Stdout)
 	}
-	return out
+	return out, nil
 }
 
 // patternHex is the hex of n bytes of seed repeated.

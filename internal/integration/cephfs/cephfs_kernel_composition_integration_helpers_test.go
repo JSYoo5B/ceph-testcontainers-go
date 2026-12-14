@@ -384,9 +384,13 @@ func testCephFSKernelMountFileQuota(t *testing.T) {
 	}
 	// The MDS propagates recursive counts lazily: wait until the
 	// administrator reads the known tree.
-	// A reading answered after the deadline does not count.
-	baseline, _, err := boundedPoll(ctx, realPollClock, time.Minute, 2*time.Second, func(context.Context) (cephFSAdminResult, bool, error) {
-		state := adminState("baseline", "read", 0)
+	// Every reading runs under the wait's deadline, and one answered after
+	// it does not count.
+	baseline, _, err := boundedPoll(ctx, realPollClock, time.Minute, 2*time.Second, func(probe context.Context) (cephFSAdminResult, bool, error) {
+		state, err := runCephFSAdmin(probe, cluster, fs.FilesystemName, "read", directory, "ceph.quota.max_files", "0")
+		if err != nil {
+			return state, false, err
+		}
 		return state, state.Dir["ceph.dir.rfiles"] == 2 && state.Dir["ceph.dir.rsubdirs"] == 2 && state.Dir["ceph.dir.rentries"] == entries && state.Dir["ceph.quota.max_files"] == 0, nil
 	})
 	if err != nil {
