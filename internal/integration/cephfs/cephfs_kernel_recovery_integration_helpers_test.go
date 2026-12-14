@@ -5,6 +5,7 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,6 +102,20 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	if err := daemon.Stop(ctx, &zero); err != nil {
 		t.Fatal(err)
 	}
+	// On a failure the stopped MDS is started again before the actors, SUTs
+	// and mounts are released, so a failed takeover does not leave their
+	// teardown without an MDS. Starting it does not unfence anything.
+	restarted := false
+	t.Cleanup(func() {
+		if restarted {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := daemon.Start(cleanup); err != nil {
+			t.Errorf("start the stopped MDS %s again: %v", old.Name, err)
+		}
+	})
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +174,7 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	holder.close(t, ctx)
 	contender.close(t, ctx)
 
+	restarted = true
 	if err := daemon.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -228,17 +244,46 @@ func testCephFSKernelMountEviction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fence is lifted only after the stale side is released, in the
+	// same order on success and on failure. Cleanups run in reverse, so this
+	// one, registered after the actor's, SUT's and mount's own, releases
+	// them first; when one of them cannot be released, the fence stays and
+	// the retained resource is reported.
+	released := 0
+	releaseStale := func(ctx context.Context) error {
+		steps := []struct {
+			name    string
+			release func() error
+		}{
+			{"actor", func() error { return actor.stop(ctx) }},
+			{"SUT", func() error { return staleSUT.Terminate(ctx) }},
+			{"mount", func() error { return stale.Terminate(ctx) }},
+		}
+		for ; released < len(steps); released++ {
+			if err := steps[released].release(); err != nil {
+				return fmt.Errorf("the stale %s is retained: %w", steps[released].name, err)
+			}
+			t.Logf("CEPHFS_KERNEL_STALE_RELEASED %s", steps[released].name)
+		}
+		return nil
+	}
 	fence, err := override.AddBlocklist(ctx, cluster, staleSession.Address, 30*time.Minute)
 	fenceRestored := false
 	t.Cleanup(func() {
-		if fenceRestored {
+		if fenceRestored || fence == nil {
 			return
 		}
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
+		if err := releaseStale(cleanup); err != nil {
+			t.Errorf("the owned blocklist entry %s stays: %v", fence.Address(), err)
+			return
+		}
 		if err := fence.Restore(cleanup); err != nil {
 			t.Errorf("restore the owned blocklist entry: %v", err)
+			return
 		}
+		t.Logf("CEPHFS_KERNEL_FENCE_RESTORED %s after the stale side", fence.Address())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -297,14 +342,8 @@ func testCephFSKernelMountEviction(t *testing.T) {
 	}
 
 	// Release the stale side before the owned entry: actor, SUT, mount.
-	if err := actor.stop(ctx); err != nil {
+	if err := releaseStale(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if err := staleSUT.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := stale.Terminate(ctx); err != nil {
-		t.Fatalf("release the fenced mount: %v", err)
 	}
 	entriesHeld, err := observer.BlocklistEntries(ctx)
 	if err != nil {
