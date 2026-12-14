@@ -63,7 +63,7 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	if rgwImage == "" {
 		rgwImage = image
 	}
-	fixture, err := multisite.Run(ctx, rgwImage, multisite.WithConfig(multisite.Config{Source: clusters[0], Destination: clusters[1]}))
+	fixture, err := multisite.Run(ctx, rgwImage, multisite.WithConfig(multisite.Config{Source: clusters[0], Destination: clusters[1], SourceZone: "tc-realm-source", DestinationZone: "tc-realm-destination"}))
 	if fixture != nil {
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -94,6 +94,20 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 			t.Log(line)
 		}
 	})
+	// Each zone initializes data sync from its peer once, within about 20
+	// seconds after its gateway can first read the peer's data log. On
+	// Tentacle (20.2.4 and 20.2.5) a peer outage during that initialization
+	// leaves remote shard reads outstanding when the initialization returns
+	// its error, and the gateway exits with SIGSEGV in
+	// RGWCoroutinesStack::operate after the retry backoff. The placement
+	// commit reloads both gateways in place and Reload restarts the
+	// destination, so finish initialization in both directions while both
+	// gateways are steady.
+	for _, pair := range [][2]string{{"tc-realm-source", "tc-realm-destination"}, {"tc-realm-destination", "tc-realm-source"}} {
+		if _, err := fixture.WaitSyncReady(ctx, pair[0], pair[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	config := placement.Config{Name: "tc-realm-tiered", IndexPool: "tc-realm-index", DataExtraPool: "tc-realm-extra", StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-realm-standard"}, {Name: "STANDARD_IA", DataPool: "tc-realm-ia"}}}
 	sourcePlacement, err := placement.Create(ctx, fixture.Source, config)
 	if err != nil {
