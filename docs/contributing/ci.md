@@ -1699,7 +1699,8 @@ engine kernel's registration of the RBD bus and the ceph filesystem type and
 leaves the engine's modules and mappings unchanged.
 
 `krbd_fixture` (`TestKRBDFixture`, `TestHostNetworkKRBDFixture`,
-`TestKRBDRefusals`, `TestKRBDDeviceReuse`) and `cephfs_kernel_mount`
+`TestKRBDRefusals`, `TestKRBDDeviceReuse`, `TestKRBDHelperNetwork`,
+`TestKRBDLiveGrowth`, `TestKRBDFencedWriterHandover`) and `cephfs_kernel_mount`
 (`TestCephFSKernelMount`, `TestHostNetworkCephFSKernelMount`,
 `TestCephFSKernelMountRefusals`, `TestCephFSKernelMountKeyType`,
 `TestCephFSKernelMountDisplaced`) exercise `rbd/krbd` and `cephfs/kernelmount`:
@@ -1709,7 +1710,10 @@ read-only snapshot mapping or read-only mount that refuses writes, a release ref
 while a consumer holds the device or mount, a bystander that keeps its
 identity, session and I/O after the subject's release, a replacement that
 reuses the subject's device number or takes its mount point and is left in
-place, and refusals that leave nothing behind. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
+place, and refusals that leave nothing behind. `krbd_fixture` also grows the
+image of a live mapping and observes the image, mapping and device sizes
+separately, and hands the writes to an image from one kernel client to a
+replacement by fencing the original writer's exact session. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
 SIGKILLs separate go test processes that own mappings and mounts after
 creation, after SUT hand-off and while the kernel is still creating them,
 lets Ryuk remove their helpers, consumers and clusters, and requires
@@ -1722,13 +1726,15 @@ engine kernel and does fresh I/O afterwards. `krbd_filesystem`
 (`TestKRBDFilesystem`, `TestHostNetworkKRBDFilesystem`,
 `TestKRBDFilesystemRefusals`, `TestKRBDFilesystemFailures`,
 `TestKRBDFilesystemOwnerLoss`, `TestKRBDFilesystemClones`,
-`TestHostNetworkKRBDFilesystemClones`, `TestKRBDFilesystemCloneRefusals`)
+`TestHostNetworkKRBDFilesystemClones`, `TestKRBDFilesystemCloneRefusals`,
+`TestKRBDFilesystemLiveGrowth`)
 exercises the filesystem mode of `rbd/krbd`: a fresh ext4 filesystem and two
 clones of one prepared snapshot handed to ordinary SUTs, their native image,
 parent, mapping and mount identities, payloads read back through a remount
 and independently with debugfs, refusals that create or format nothing,
-failures after each preparation step, and owner-loss recovery that unmounts
-before it unmaps. Its formatter and seed writer are `debian:bookworm-slim`.
+failures after each preparation step, owner-loss recovery that unmounts
+before it unmaps, and an online ext4 resize by the SUT after the image grows
+(`TestKRBDFilesystemLiveGrowth`). Its formatter and seed writer are `debian:bookworm-slim`.
 Every test of the four batches, and every mapping or mount of
 `kernel_client_diagnostics`, skips when the engine kernel has no RBD bus or
 no ceph filesystem type registered, and none loads a module. On a
