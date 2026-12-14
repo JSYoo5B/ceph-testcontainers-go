@@ -1709,7 +1709,15 @@ read-only snapshot mapping or read-only mount that refuses writes, a release ref
 while a consumer holds the device or mount, a bystander that keeps its
 identity, session and I/O after the subject's release, a replacement that
 reuses the subject's device number or takes its mount point and is left in
-place, and refusals that leave nothing behind. `kernel_client_recovery` (`TestKernelClientOwnerLoss`)
+place, and refusals that leave nothing behind. `cephfs_kernel_mount` also
+composes the mount with subvolume policies for ordinary SUTs
+(`TestCephFSKernelMountTenants`, `TestCephFSKernelMountByteQuota`,
+`TestCephFSKernelMountFileQuota`, `TestCephFSKernelMountSeededClone`) and keeps
+kernel-mounted SUTs, their descriptors and a record lock across an MDS standby
+takeover and the fencing of one kernel client
+(`TestCephFSKernelMountMDSTakeover`, `TestCephFSKernelMountEviction`); see
+[CephFS kernel mounts](../../cephfs/kernelmount/README.md#compositions).
+`kernel_client_recovery` (`TestKernelClientOwnerLoss`)
 SIGKILLs separate go test processes that own mappings and mounts after
 creation, after SUT hand-off and while the kernel is still creating them,
 lets Ryuk remove their helpers, consumers and clusters, and requires
