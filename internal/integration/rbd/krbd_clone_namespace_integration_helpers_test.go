@@ -96,9 +96,9 @@ func testKRBDFilesystemCloneNamespace(t *testing.T) {
 		t.Fatalf("unexpected clone mount: %+v for %+v", m.Mount, m.Device)
 	}
 	sut := startSUT(t, ctx, m, fsUser)
-	before := readEngineKernel(t, ctx)
-	if before.devices[m.Device.Device] != m.Device.ClientID || len(before.ext4[m.Mount.Device]) == 0 ||
-		before.devices[bystander.Device.Device] != bystander.Device.ClientID {
+	before := readEngineKernel(t, ctx, cluster)
+	if before.Devices[m.Device.Device] != m.Device.ClientID || len(before.Ext4[m.Mount.Device]) == 0 ||
+		before.Devices[bystander.Device.Device] != bystander.Device.ClientID {
 		t.Fatalf("kernel inventory failed to identify the live mappings and mount: %+v", before)
 	}
 	requireNamespaceImages(t, ctx, admin, fsPool, "target", map[string]string{"child": m.Prepared.ID})

@@ -250,7 +250,15 @@ func engineRBDClient(ctx context.Context, id string) (client string, err error) 
 // readEngineClient reads the kernel client ID of device id from the engine
 // kernel's RBD bus through probe, a privileged container.
 func readEngineClient(ctx context.Context, probe testcontainers.Container, id string) (string, error) {
-	code, r, err := probe.Exec(ctx, []string{"sh", "-c", fmt.Sprintf(`set -e; ls /sys/bus/rbd/devices >/dev/null; f=/sys/bus/rbd/devices/%s/client_id; if [ -e "$f" ]; then id=$(cat "$f"); echo "$id"; else echo absent; fi`, id)},
+	code, r, err := probe.Exec(ctx, []string{"sh", "-c", `set -e
+bus=/sys/bus/rbd/devices
+devices=$(ls -1 "$bus")
+for device in $devices; do
+    if [ "$device" = "$1" ]; then
+        exec cat "$bus/$device/client_id"
+    fi
+done
+echo absent`, "sh", id},
 		tcexec.Multiplexed())
 	if err != nil {
 		return "", err
