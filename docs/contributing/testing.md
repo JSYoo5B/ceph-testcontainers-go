@@ -298,12 +298,19 @@ Other optional batches include `native_shuffle`, `cephfs_fuse`,
 `cephfs_fscrypt` and `osd_encrypted_store`. Native experiments report
 `REPRODUCED` or `NOT_REPRODUCED` after their prerequisites and observations
 succeed. See [Experiment result lines](#experiment-result-lines) for how to
-interpret the result. `cephfs_fuse` needs `/dev/fuse`,
+interpret the result.
+
+#### CephFS mount prerequisites
+
+`cephfs_fuse` needs `/dev/fuse`,
 `CAP_SYS_ADMIN` and `apparmor=unconfined`, which a rootful engine whose kernel
 has FUSE allows: a Linux Docker Engine, or Docker Desktop (see
 [Native regressions](ci.md#native-regressions)). `cephfs_fscrypt` needs the same
 privileges and, for its kernel subtest, a host kernel with the ceph filesystem
 type already registered.
+Both batches report the missing requirement and fail without loading modules or skipping.
+
+#### Block I/O faults
 
 `block_io` (`TestBlockIOMainDeviceRecovery` and
 `TestBlockIORecoveryReadDeadline` in `internal/integration`) qualifies
@@ -314,6 +321,8 @@ devices and device-mapper with the `linear` and `error` targets. A missing
 `delay` target is recorded as not eligible, and fails the batch when
 `CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
 [Block I/O faults](../guides/fault-blockio.md).
+
+#### Encrypted OSD store
 
 `osd_encrypted_store` (`TestEncryptedBlockDeviceOSD` in `internal/integration`)
 runs one BlueStore OSD on a linear device-mapper node over a LUKS2 dm-crypt
@@ -343,6 +352,27 @@ Outside the tag runner:
 CGO_ENABLED=0 go test -tags all,osd_encrypted_store -count=1 -v -timeout=30m \
   -run '^TestEncryptedBlock(DeviceOSD|StoreKeepsACollidingMapping)$' ./internal/integration
 ```
+
+#### Kernel client owner loss
+
+The controller kills a separate owner with SIGKILL during creation, after creation and after SUT hand-off.
+Ryuk removes the victim's helpers, consumers and clusters.
+The test checks that a conflicting allocation is refused and a busy device is retained.
+A later process calls [kernelclient.Recover](../guides/ceph-kernelclient.md#recovery) and verifies each release independently in the engine kernel.
+Live mappings and mounts in both the controller's and the victim's cluster must survive, as must a replacement using a released device number.
+Fresh I/O checks that the surviving clients still work.
+
+#### Fixture process interruption
+
+The child process receives SIGKILL during container creation or after a successful RADOS write and read.
+Other runs end after I/O through a Go test timeout or an unrecovered panic.
+The controller records the child's session and its labeled containers, networks and volumes.
+Ryuk must remove them within two minutes without child cleanup.
+The controller fails on leftovers and removes them by recorded identity only.
+A foreign-session bystander must survive, a fresh fixture must start and the runtime cleanup check must find no leftovers.
+
+This probe covers one Ryuk-enabled engine.
+Workflow cancellation, runner loss, daemon or VM restart and [kernel state](../guides/ceph-kernelclient.md#three-kinds-of-cleanup) require separate evidence.
 
 ### Running tests in parallel
 

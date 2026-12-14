@@ -555,14 +555,9 @@ None of these runs makes another pairing, another role or a downgrade supported.
 
 ## Related APIs
 
-- [`ceph`](cluster.md): `Run`, `FactsOf`,
-  `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`),
-  `DaemonOptions.WithImage`, the error categories.
-- [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and
-  how to write tests that hold on every release.
+- [`ceph`](cluster.md): `Run`, `FactsOf`, `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`), `DaemonOptions.WithImage`, the error categories.
 - [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
-- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopology`,
-  `Config.SetupImage`.
+- [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and how to write tests that hold on every release.
 - [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.
-- [Testing this repository](../contributing/testing.md): running the module's
-  own suites against another image or release.
+- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopology`, `Config.SetupImage`.
+- [Testing this repository](../contributing/testing.md): running the module's own suites against another image or release.

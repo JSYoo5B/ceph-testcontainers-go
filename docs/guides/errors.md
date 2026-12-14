@@ -372,14 +372,8 @@ refusal before any change is the contract on that release.
 
 ## Related APIs
 
-- [`ceph`](#the-categories): the categories,
-  `OperationError`, `NativeFailure` and `MaxNativeFailureReason`;
-  [`StartupFailure`](#startup-failure-context) and `StartupEvidence`.
-- [Running native commands](native-commands.md): `Ceph`, `RunNativeCommand`
-  and reading native output.
-- [Releases and images](releases-and-images.md): release differences and
-  image requirements.
-- [Fault injection](fault-injection.md#delaying-packets-below-ceph): the netem
-  extension.
-- [Contexts, ownership and cleanup](contexts-and-cleanup.md): cancellation and
-  handles returned with errors.
+- [`ceph`](#the-categories): the categories, `OperationError`, `NativeFailure` and `MaxNativeFailureReason`; [`StartupFailure`](#startup-failure-context) and `StartupEvidence`.
+- [Contexts, ownership and cleanup](contexts-and-cleanup.md): cancellation and handles returned with errors.
+- [Fault injection](fault-injection.md#delaying-packets-below-ceph): the netem extension.
+- [Releases and images](releases-and-images.md): release differences and image requirements.
+- [Running native commands](native-commands.md): `Ceph`, `RunNativeCommand` and reading native output.
