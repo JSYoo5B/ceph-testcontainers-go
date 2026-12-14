@@ -150,6 +150,50 @@ func TestUnconfirmedFilesystemMount(t *testing.T) {
 	}
 }
 
+// TestFilesystemMountNeedsTheMapping judges a confirmed filesystem mount
+// only while the record's mapping keeps its whole identity. With the
+// mapping unmapped or replaced behind the record, an ext4 mount at the
+// record's point with the recorded mount ID, device numbers and source,
+// but other superblock options, is a replacement that the kernel reused
+// them for: inspect, observe, recover and unmap leave it alone instead of
+// taking it for the record's mount and unmounting it.
+func TestFilesystemMountNeedsTheMapping(t *testing.T) {
+	for name, mapped := range map[string]map[string]any{
+		"replaced mapping": mapping("1", "volume", "client4300"),
+		"absent mapping":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setup := func() engine {
+				e := newEngine(t)
+				write(t, filesystemFixture(t, e, "confirmed"), ext4With("90", fsPoint, "rw,relatime,errors=remount-ro"))
+				if err := os.RemoveAll(filepath.Join(e.sys, "bus/rbd/devices/1")); err != nil {
+					t.Fatal(err)
+				}
+				if mapped != nil {
+					e.device(t, mapped)
+				}
+				return e
+			}
+			e := setup()
+			got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]
+			if got["outcome"] != "released" {
+				t.Fatalf("inspect took the replacement for the record's mount: %v", got)
+			}
+			observed := e.run(t, "observe", filesystemRecord, "5")
+			if fs, _ := observed["fs"].(map[string]any); fs == nil || fs["state"] == "present" || fs["current"] != nil {
+				t.Fatalf("observe reports the replacement as the record's mount: %v", observed)
+			}
+			if recovered := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]; recovered["outcome"] != "released" || recovered["action"] != "retired" {
+				t.Fatalf("recover: %v", recovered)
+			}
+			e = setup()
+			if unmapped := e.run(t, "unmap", filesystemRecord, "5"); unmapped["outcome"] != "released" {
+				t.Fatalf("unmap tried to release the replacement: %v", unmapped)
+			}
+		})
+	}
+}
+
 // device writes the block device of mapping id with content.
 func (e engine) blockDevice(t *testing.T, id string, content []byte) {
 	t.Helper()

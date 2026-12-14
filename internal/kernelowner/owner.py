@@ -1084,10 +1084,25 @@ FS_ELSEWHERE = ("the record's point is empty, but a mount of its device exists e
                 "it may be the record's mount moved or copied away")
 
 
+def fs_mapping(record):
+    """The state of the mapping that carries a kernel RBD record's
+    filesystem. The mapping's whole identity, its kernel client ID
+    included, guards every judgment of the mount: a mounted filesystem keeps
+    its device mapped, so once the record's mapping is absent or replaced,
+    its mount is gone, and a mount at the record's point with the same
+    mount ID and device numbers is another one, which the kernel reused
+    them for."""
+    return rbd_state(record)[0]
+
+
 def fs_release(record, engine, lockfd):
     """Releases the filesystem mount of a kernel RBD record."""
     fs = record["fs"]
     try:
+        mapped = fs_mapping(record)
+        if mapped != "present":
+            return {"outcome": "released", "detail": "the record's mapping is %s, so its filesystem mount is gone; a mount at its point is not the record's and was left alone%s"
+                    % (mapped, remove_point(engine, fs.get("point") or (fs.get("native") or {}).get("point", "")))}
         if fs.get("phase") != "confirmed":
             state, entry = fs_candidate(record, engine)
             if state == "absent":
@@ -1190,6 +1205,8 @@ def fs_verdict(record, base, engine):
     """The verdict of a kernel RBD record by its filesystem mount, or None
     when the mount is gone and the mapping decides."""
     fs = record["fs"]
+    if fs_mapping(record) != "present":
+        return None
     if fs.get("phase") == "confirmed":
         state, _, held = mount_state(fs["native"], engine)
         if state == "present" and not held:
@@ -1375,8 +1392,11 @@ def main(argv):
             state, current = rbd_state(record)
             mounted = None
             if (record.get("fs") or {}).get("phase") == "confirmed":
-                fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
-                mounted = {"state": fstate, "current": entry, "holders": held}
+                if state == "present":
+                    fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
+                    mounted = {"state": fstate, "current": entry, "holders": held}
+                else:
+                    mounted = {"state": state, "current": None, "holders": []}
             emit(status="ok", state=state, current=current, fs=mounted, record=record)
         state, entry, held = mount_state(record.get("native") or {}, engine_pid())
         emit(status="ok", state=state, current=entry, holders=held, record=record)
