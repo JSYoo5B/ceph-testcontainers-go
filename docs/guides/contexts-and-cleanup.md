@@ -402,16 +402,17 @@ if err != nil {
 Register cleanup in this order, using a fresh bounded context for each callback:
 
 1. Register the cluster, then the client it serves.
-2. Call `krbd.Run` or `kernelmount.Run`. For **any non-nil handle**, save its
-   `RecordID` and any known native identity and register its `Terminate` before checking `err`.
+2. Call `krbd.Run` or `kernelmount.Run`. For **any non-nil handle**, register
+   its `Terminate` before checking `err`. Save the `RecordID` and any known
+   native identity.
    On failure, collect evidence for the partial handle before cleanup and skip the SUT.
 3. Start the SUT with [`mapping.WithDevice("/dev/xvdb")`](rbd-krbd.md) for a raw
    device or `WithMount("/data")` for a [krbd filesystem](rbd-krbd.md)
    or [CephFS mount](cephfs-kernelmount.md). Register any returned consumer
    before handling its startup error.
 4. Register [scoped diagnostics](ceph-diagnostics.md#kernel-client-evidence)
-   last, before reporting a SUT startup failure. On failure, call `diagnostics.CollectKernelClients` with the fixture
-   as the target. Keep partial reports even when collection fails.
+   last, before reporting a SUT startup failure. On failure, call
+   `diagnostics.CollectKernelClients` with the fixture as the target. Keep partial reports even when collection fails.
 
 Cleanup now collects evidence with the SUT present, removes the SUT, releases
 the mount and any underlying mapping, then removes the client and cluster.
@@ -676,6 +677,7 @@ on the same engine and match the saved record. Check the whole inventory
 before `kernelclient.Recover`, which acts on all eligible records.
 It can release an identified orphan. For `retained`, release the holders
 first. An `ambiguous` match gives no authority to unmount or unmap.
+The helper can be gone even when the record remains.
 For `pending` or `ErrBusy`, let the kernel command settle and inspect again.
 
 Verify the saved mount is absent from mount tables and any mapping is
