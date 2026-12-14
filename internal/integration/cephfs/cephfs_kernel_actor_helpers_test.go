@@ -345,12 +345,31 @@ func (a *kernelActor) describe(ctx context.Context) string {
 	return fmt.Sprintf("pid %d: %s", pid, strings.TrimSpace(out))
 }
 
-// stop kills the actor and confirms from /proc that it exited within 30
-// seconds; a zombie has exited (the SUT's sleep does not reap it). Every
-// probe runs under that deadline. A process that stays, such as one in an
-// uninterruptible kernel wait, or one whose exit cannot be confirmed by the
-// deadline, is reported as retained, with its state read under a separate
-// bound.
+// kernelActorStopProbe checks the actor process $1 started at clock tick $2
+// and kills it while it runs. Exit 3: the PID is gone; 4: the PID belongs to
+// another process; 5: the process is a zombie (the SUT's sleep does not reap
+// it); 0: it ran and was sent SIGKILL; 6: its state could not be read while
+// its /proc entry exists.
+const kernelActorStopProbe = `p=/proc/$1
+[ -d "$p" ] || exit 3
+s=$(cat "$p/stat" 2>/dev/null) || { [ -d "$p" ] && exit 6; exit 3; }
+rest=${s##*) }
+[ "$rest" != "$s" ] || exit 6
+set -f
+set -- $rest
+[ $# -ge 20 ] || exit 6
+[ "${20}" = "$ticks" ] || exit 4
+[ "$1" != Z ] || exit 5
+kill -9 "$pid" 2>/dev/null
+exit 0`
+
+// stop kills the actor and confirms from /proc, within 30 seconds, that
+// its process is gone, a zombie or replaced by another process with its PID.
+// Every probe runs under that deadline, and a probe answered after it
+// confirms nothing. A process that stays, such as one in an uninterruptible
+// kernel wait, one whose state cannot be read, or one whose exit cannot be
+// confirmed by the deadline, is reported as retained, with its state read
+// under a separate bound.
 func (a *kernelActor) stop(ctx context.Context) error {
 	if a.stopped || a.First.Identity.PID == 0 {
 		return nil
@@ -359,17 +378,19 @@ func (a *kernelActor) stop(ctx context.Context) error {
 	stopCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	for {
-		code, out, err := harness.SessionExec(stopCtx, a.ctr, "sh", "-c", fmt.Sprintf(
-			`[ -d /proc/%[1]d ] && [ "$(cut -d' ' -f22 /proc/%[1]d/stat)" = %[2]d ] && [ "$(cut -d' ' -f3 /proc/%[1]d/stat)" != Z ] || exit 3; kill -9 %[1]d 2>/dev/null; exit 0`, pid, a.First.Identity.StartTicks))
-		if err == nil && code == 3 {
+		code, out, err := harness.SessionExec(stopCtx, a.ctr, "sh", "-c", "pid=$1 ticks=$2; "+kernelActorStopProbe, "sh",
+			strconv.Itoa(pid), strconv.FormatInt(a.First.Identity.StartTicks, 10))
+		if stopCtx.Err() != nil || err != nil {
+			return fmt.Errorf("actor process retained: its exit after SIGKILL was not confirmed within 30s (%v): %s", err, a.describe(context.Background()))
+		}
+		switch code {
+		case 3, 4, 5:
 			a.stopped = true
 			return nil
-		}
-		if err == nil && code != 0 {
+		case 0, 6:
+			// Killed but not yet confirmed, or its state was unreadable.
+		default:
 			return fmt.Errorf("stop pid %d exited %d: %s", pid, code, out)
-		}
-		if err != nil || stopCtx.Err() != nil {
-			return fmt.Errorf("actor process retained: its exit after SIGKILL was not confirmed within 30s (%v): %s", err, a.describe(context.Background()))
 		}
 		select {
 		case <-stopCtx.Done():
