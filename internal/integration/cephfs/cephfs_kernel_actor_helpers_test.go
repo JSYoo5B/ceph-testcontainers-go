@@ -221,10 +221,16 @@ func startKernelActor(t *testing.T, ctx context.Context, ctr testcontainers.Cont
 		t.Fatal(err)
 	}
 	a := &kernelActor{ctr: ctr, name: name, dir: "/tmp/ctg-actor-" + name, token: hex.EncodeToString(nonce)}
-	if err := ctr.CopyToContainer(ctx, []byte(kernelActorScript), "/tmp/ctg-actor.py", 0o644); err != nil {
+	// The copy, the launch and the first receipt share one deadline.
+	deadline := time.Now().Add(2 * time.Minute)
+	launchCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if err := ctr.CopyToContainer(launchCtx, []byte(kernelActorScript), "/tmp/ctg-actor.py", 0o644); err != nil {
 		t.Fatal(err)
 	}
-	harness.ExecOutput(t, ctx, ctr, "sh", "-c", `mkdir -p "$1" && nohup python3 /tmp/ctg-actor.py "$1" "$2" "$3" > "$1/log" 2>&1 &`, "sh", a.dir, a.token, path)
+	if code, out, err := harness.SessionExec(launchCtx, ctr, "sh", "-c", `mkdir -p "$1" && nohup python3 /tmp/ctg-actor.py "$1" "$2" "$3" > "$1/log" 2>&1 &`, "sh", a.dir, a.token, path); err != nil || code != 0 {
+		t.Fatalf("launch actor %s: exit %d: %v: %s", name, code, err, out)
+	}
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
@@ -232,7 +238,7 @@ func startKernelActor(t *testing.T, ctx context.Context, ctr testcontainers.Cont
 			t.Errorf("actor %s: %v", name, err)
 		}
 	})
-	a.First = a.receipt(t, ctx, 0, 2*time.Minute)
+	a.First = a.receipt(t, ctx, 0, deadline)
 	if a.First.Identity.PID <= 0 || a.First.Identity.Inode == 0 {
 		t.Fatalf("actor %s started without identity: %+v", name, a.First)
 	}
@@ -264,8 +270,16 @@ func (a *kernelActor) send(t *testing.T, ctx context.Context, limit time.Duratio
 		t.Fatal(err)
 	}
 	a.seq++
-	harness.ExecOutput(t, ctx, a.ctr, "sh", "-c", `printf %s "$1" > "$2.tmp" && mv "$2.tmp" "$2"`, "sh", string(data), a.dir+"/cmd-"+strconv.Itoa(a.seq))
-	r := a.receipt(t, ctx, a.seq, limit)
+	// The submission and the receipt share the request's deadline: a Docker
+	// exec that stalls past it fails the request instead of extending it.
+	deadline := time.Now().Add(limit)
+	submitCtx, cancel := context.WithDeadline(ctx, deadline)
+	code, out, err := harness.SessionExec(submitCtx, a.ctr, "sh", "-c", `printf %s "$1" > "$2.tmp" && mv "$2.tmp" "$2"`, "sh", string(data), a.dir+"/cmd-"+strconv.Itoa(a.seq))
+	cancel()
+	if err != nil || code != 0 {
+		t.Fatalf("actor %s: submit %s within %s: exit %d: %v: %s; %s", a.name, op, limit, code, err, out, a.describe(context.Background()))
+	}
+	r := a.receipt(t, ctx, a.seq, deadline)
 	if r.Op != op {
 		t.Fatalf("actor %s answered %q for %q", a.name, r.Op, op)
 	}
@@ -284,16 +298,21 @@ func (a *kernelActor) close(t *testing.T, ctx context.Context) {
 	}
 }
 
-// receipt waits up to limit for receipt seq. When it does not come, the
-// failure reports the actor's process state and kernel wait channel: a
-// process blocked in the kernel keeps its operation and is not released by
-// the test's deadline.
-func (a *kernelActor) receipt(t *testing.T, ctx context.Context, seq int, limit time.Duration) kernelActorReceipt {
+// receipt waits until deadline for receipt seq; every read of it runs under
+// that deadline, and a receipt read after it is refused. When it does not
+// come, the failure reports, under a separate bound, the actor's process
+// state and kernel wait channel: a process blocked in the kernel keeps its
+// operation and is not released by the test's deadline.
+func (a *kernelActor) receipt(t *testing.T, ctx context.Context, seq int, deadline time.Time) kernelActorReceipt {
 	t.Helper()
 	path := fmt.Sprintf("%s/receipt-%d", a.dir, seq)
-	deadline := time.Now().Add(limit)
+	pollCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	for {
-		code, out, err := harness.SessionExec(ctx, a.ctr, "cat", path)
+		code, out, err := harness.SessionExec(pollCtx, a.ctr, "cat", path)
+		if pollCtx.Err() != nil || !time.Now().Before(deadline) {
+			t.Fatalf("actor %s gave no receipt %d by its deadline: %s", a.name, seq, a.describe(context.Background()))
+		}
 		if err == nil && code == 0 {
 			var r kernelActorReceipt
 			decoder := json.NewDecoder(strings.NewReader(out))
@@ -306,10 +325,10 @@ func (a *kernelActor) receipt(t *testing.T, ctx context.Context, seq int, limit 
 			}
 			return r
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			t.Fatalf("actor %s gave no receipt %d within %s: %s", a.name, seq, limit, a.describe(context.Background()))
+		select {
+		case <-pollCtx.Done():
+		case <-time.After(200 * time.Millisecond):
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
 }
 
@@ -327,31 +346,35 @@ func (a *kernelActor) describe(ctx context.Context) string {
 }
 
 // stop kills the actor and confirms from /proc that it exited within 30
-// seconds; a zombie has exited (the SUT's sleep does not reap it). A process that stays, such as one in an uninterruptible kernel
-// wait, is reported with its state as retained.
+// seconds; a zombie has exited (the SUT's sleep does not reap it). Every
+// probe runs under that deadline. A process that stays, such as one in an
+// uninterruptible kernel wait, or one whose exit cannot be confirmed by the
+// deadline, is reported as retained, with its state read under a separate
+// bound.
 func (a *kernelActor) stop(ctx context.Context) error {
 	if a.stopped || a.First.Identity.PID == 0 {
 		return nil
 	}
 	pid := a.First.Identity.PID
-	deadline := time.Now().Add(30 * time.Second)
+	stopCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	for {
-		code, out, err := harness.SessionExec(ctx, a.ctr, "sh", "-c", fmt.Sprintf(
+		code, out, err := harness.SessionExec(stopCtx, a.ctr, "sh", "-c", fmt.Sprintf(
 			`[ -d /proc/%[1]d ] && [ "$(cut -d' ' -f22 /proc/%[1]d/stat)" = %[2]d ] && [ "$(cut -d' ' -f3 /proc/%[1]d/stat)" != Z ] || exit 3; kill -9 %[1]d 2>/dev/null; exit 0`, pid, a.First.Identity.StartTicks))
-		if err != nil {
-			return fmt.Errorf("stop pid %d: %w", pid, err)
-		}
-		if code == 3 {
+		if err == nil && code == 3 {
 			a.stopped = true
 			return nil
 		}
-		if code != 0 {
+		if err == nil && code != 0 {
 			return fmt.Errorf("stop pid %d exited %d: %s", pid, code, out)
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("actor process retained after SIGKILL: %s", a.describe(ctx))
+		if err != nil || stopCtx.Err() != nil {
+			return fmt.Errorf("actor process retained: its exit after SIGKILL was not confirmed within 30s (%v): %s", err, a.describe(context.Background()))
 		}
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-stopCtx.Done():
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 }
 
