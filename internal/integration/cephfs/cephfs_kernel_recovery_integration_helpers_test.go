@@ -311,15 +311,8 @@ func testCephFSKernelMountEviction(t *testing.T) {
 		t.Fatalf("the blocklist lacks the owned entry %s: %+v, %v", fence.Address(), entries, err)
 	}
 	// The MDS removes the session of the fenced address.
-	removedIn := time.Now()
-	deadline := time.Now().Add(2 * time.Minute)
-	for sessionOpen(t, ctx, fs, staleSession.ID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the MDS still lists the fenced session %+v", staleSession)
-		}
-		time.Sleep(time.Second)
-	}
-	t.Logf("CEPHFS_KERNEL_EVICTED session=%d address=%s entry=%s after=%s", staleSession.ID, staleSession.Address, fence.Address(), time.Since(removedIn).Round(time.Second))
+	removedAfter := waitSessionClosed(t, ctx, fs, staleSession.ID, 2*time.Minute)
+	t.Logf("CEPHFS_KERNEL_EVICTED session=%d address=%s entry=%s after=%s", staleSession.ID, staleSession.Address, fence.Address(), removedAfter.Round(time.Second))
 	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
 		t.Fatalf("the bystander's session %d went with the fenced one", bystanderSession.ID)
 	}

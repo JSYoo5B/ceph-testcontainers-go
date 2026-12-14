@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -188,7 +189,7 @@ func testCephFSKernelMountTenants(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waitSessionClosed(t, ctx, fs, sessionA.ID)
+	waitSessionClosed(t, ctx, fs, sessionA.ID, time.Minute)
 	if !sessionOpen(t, ctx, fs, sessionB.ID) {
 		t.Fatalf("tenant B's session %d closed with tenant A's mounts", sessionB.ID)
 	}
@@ -202,17 +203,24 @@ func testCephFSKernelMountTenants(t *testing.T) {
 		sessionB.ID, mountB.Mount.SuperblockDevice, writerA.PoolNamespace, writerB.PoolNamespace)
 }
 
-// waitSessionClosed waits up to a minute until session id is no longer
-// listed.
-func waitSessionClosed(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, id uint64) {
+// waitSessionClosed waits up to limit until session id is no longer listed
+// and returns how long that took. Every listing runs under the deadline and
+// one answered after it does not count.
+func waitSessionClosed(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, id uint64, limit time.Duration) time.Duration {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
-	for sessionOpen(t, ctx, fs, id) {
-		if time.Now().After(deadline) {
-			t.Fatalf("MDS session %d is still listed", id)
+	started := time.Now()
+	_, _, err := boundedPoll(ctx, realPollClock, limit, time.Second, func(probe context.Context) (bool, bool, error) {
+		sessions, err := cephfssession.List(probe, fs)
+		if err != nil {
+			return false, false, err
 		}
-		time.Sleep(2 * time.Second)
+		gone := !slices.ContainsFunc(sessions, func(s cephfssession.Session) bool { return s.ID == id })
+		return gone, gone, nil
+	})
+	if err != nil {
+		t.Fatalf("MDS session %d is still listed after %s: %v", id, limit, err)
 	}
+	return time.Since(started)
 }
 
 const (
@@ -376,16 +384,13 @@ func testCephFSKernelMountFileQuota(t *testing.T) {
 	}
 	// The MDS propagates recursive counts lazily: wait until the
 	// administrator reads the known tree.
-	deadline := time.Now().Add(time.Minute)
-	for {
+	// A reading answered after the deadline does not count.
+	baseline, _, err := boundedPoll(ctx, realPollClock, time.Minute, 2*time.Second, func(context.Context) (cephFSAdminResult, bool, error) {
 		state := adminState("baseline", "read", 0)
-		if state.Dir["ceph.dir.rfiles"] == 2 && state.Dir["ceph.dir.rsubdirs"] == 2 && state.Dir["ceph.dir.rentries"] == entries && state.Dir["ceph.quota.max_files"] == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the administrator reads %+v, want rfiles 2, rsubdirs 2, rentries %d and no file quota", state.Dir, entries)
-		}
-		time.Sleep(2 * time.Second)
+		return state, state.Dir["ceph.dir.rfiles"] == 2 && state.Dir["ceph.dir.rsubdirs"] == 2 && state.Dir["ceph.dir.rentries"] == entries && state.Dir["ceph.quota.max_files"] == 0, nil
+	})
+	if err != nil {
+		t.Fatalf("the administrator reads %+v, want rfiles 2, rsubdirs 2, rentries %d and no file quota: %v", baseline.Dir, entries, err)
 	}
 	restored := false
 	t.Cleanup(func() {
@@ -523,7 +528,7 @@ func testCephFSKernelMountSeededClone(t *testing.T) {
 	if err := cloneMount.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitSessionClosed(t, ctx, fs, cloneSession.ID)
+	waitSessionClosed(t, ctx, fs, cloneSession.ID, time.Minute)
 	if err := cloneGrant.Deauthorize(ctx); err != nil {
 		t.Fatal(err)
 	}
