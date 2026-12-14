@@ -4,13 +4,23 @@ package rbd_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/moby/moby/api/types/container"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -139,6 +149,324 @@ done`, krbdOffsetMiB, krbdLengthMiB, baseline, liveMiB))
 		t.Fatal(err)
 	}
 	if err := m.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// krbdOwner waits until the image's clients satisfy want and returns the
+// observation. A handover moves the lock and the watches in separate native
+// reads, so one read can show it half done.
+func krbdOwner(t *testing.T, ctx context.Context, cluster *ceph.Container, image string, want expect.ImageClients) *rbd.ImageClientStatus {
+	t.Helper()
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := want.Evaluate(*status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Matched {
+			return status
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(result)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// krbdWatcherAddress returns the address of the image's watcher with
+// clientID.
+func krbdWatcherAddress(t *testing.T, ctx context.Context, cluster *ceph.Container, image, clientID string) string {
+	t.Helper()
+	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range status.Watchers {
+		if fmt.Sprintf("client%d", w.ClientID) == clientID {
+			return w.Address
+		}
+	}
+	t.Fatalf("no watcher of %s has the kernel client ID %s: %+v", image, clientID, status.Watchers)
+	return ""
+}
+
+// entity is the entity name of a kernel client ID: client.4235 for
+// client4235.
+func entity(clientID string) string { return "client." + strings.TrimPrefix(clientID, "client") }
+
+// distinct reports whether values has no repeated element.
+func distinct(values ...string) bool {
+	return len(slices.Compact(slices.Sorted(slices.Values(values)))) == len(values)
+}
+
+func blocklisted(t *testing.T, ctx context.Context, cluster *ceph.Container) map[string]time.Time {
+	t.Helper()
+	entries, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]time.Time{}
+	for _, e := range entries {
+		out[e.Address] = e.Until
+	}
+	return out
+}
+
+// engineRBDClient returns the kernel client ID that the engine kernel's RBD
+// bus reports for device id, or "" when the device does not exist, read
+// from a container that is neither fixture's.
+func engineRBDClient(t *testing.T, ctx context.Context, id string) string {
+	t.Helper()
+	probe, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sleep", "infinity"),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
+	testcontainers.CleanupContainer(t, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = probe.Terminate(ctx) }()
+	_, out := consumerRun(t, ctx, probe, fmt.Sprintf(`cat /sys/bus/rbd/devices/%s/client_id 2>/dev/null || true`, id))
+	return out
+}
+
+// testKRBDFencedWriterHandover hands the writes to one image from a kernel
+// client to a healthy replacement by fencing the original writer.
+//
+// Feature and mapping policy: the image has the default features, with
+// exclusive-lock, and both writers map it without the exclusive option. The
+// lock is then cooperative: a writer that needs it asks the holder, which
+// hands it over, so the lock serializes writers but excludes none. The test
+// shows that first, by moving the lock back and forth with plain writes. A
+// mapping with the exclusive option (Config.Exclusive) never hands the lock
+// over, which also keeps a replacement out; fencing is what stops a writer
+// that the test, as a volume manager, has given up on: override.AddBlocklist
+// blocklists its exact session, which the OSDs then refuse.
+//
+// The writers are two mappings of the image, each its own kernel client
+// instance (noshare): different global IDs, watches and session nonces from
+// the engine's one address. A bystander mapping of another image from the
+// same address keeps its session and I/O through the fence, which shows the
+// fence selected the writer alone. Writes use raw extents with direct I/O;
+// nothing mounts a filesystem through two mappings.
+//
+// After the fence, the old writer's watch goes and its lock stays behind.
+// The test breaks that stale lock as the volume manager would, without
+// blocklisting again, so the fence stays the only entry for the address and
+// its Restore applies. The replacement then writes and flushes a marker over
+// the old writer's extent, the old writer tries a conflicting write that the
+// OSDs refuse, and librbd reads the replacement's marker. The old writer is
+// unmapped while the fence still holds, and only then is the fence lifted.
+func testKRBDFencedWriterHandover(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
+	defer cancel()
+	const (
+		sharedMiB   = krbdOffsetMiB     // the extent both writers write
+		ownMiB      = 3 * krbdOffsetMiB // the replacement's own extent
+		bystandMiB  = krbdOffsetMiB     // the bystander's extent of its own image
+		fenceLength = 10 * time.Minute
+	)
+	cluster, admin, identity := krbdCluster(t, ctx, []string{"shared", "bystander"})
+	spec := krbdPool + "/shared"
+	var info struct {
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal([]byte(harness.ExecOutput(t, ctx, admin, "rbd", "info", "--format", "json", spec)), &info); err != nil {
+		t.Fatal(err)
+	}
+	features := strings.Join(info.Features, ",")
+	if !slices.Contains(info.Features, "exclusive-lock") {
+		t.Fatalf("the image has features %s, without exclusive-lock", features)
+	}
+	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "shared", Timeout: time.Minute}
+	old := startKRBD(t, ctx, cluster, config)
+	replacement := startKRBD(t, ctx, cluster, config)
+	byConfig := config
+	byConfig.Image = "bystander"
+	bystander := startKRBD(t, ctx, cluster, byConfig)
+	checkKRBDIdentity(t, ctx, cluster, admin, old, "shared", "", false)
+	checkKRBDIdentity(t, ctx, cluster, admin, replacement, "shared", "", false)
+	checkKRBDIdentity(t, ctx, cluster, admin, bystander, "bystander", "", false)
+
+	// Three kernel client instances, not three containers: each mapping has
+	// its own global ID and device, and each writer its own watch with its
+	// own session nonce.
+	if !distinct(old.Device.ClientID, replacement.Device.ClientID, bystander.Device.ClientID) ||
+		!distinct(old.Device.Device, replacement.Device.Device, bystander.Device.Device) {
+		t.Fatalf("the mappings share a kernel client or device: %+v %+v %+v", old.Device, replacement.Device, bystander.Device)
+	}
+	oldAddr := krbdWatcherAddress(t, ctx, cluster, "shared", old.Device.ClientID)
+	newAddr := krbdWatcherAddress(t, ctx, cluster, "shared", replacement.Device.ClientID)
+	byAddr := krbdWatcherAddress(t, ctx, cluster, "bystander", bystander.Device.ClientID)
+	if !distinct(oldAddr, newAddr, byAddr) {
+		t.Fatalf("the kernel clients share a session address: old %s, replacement %s, bystander %s", oldAddr, newAddr, byAddr)
+	}
+	t.Logf("KRBD_HANDOVER_CLIENTS features=%s old=%s/%s/%s replacement=%s/%s/%s bystander=%s/%s/%s", features,
+		old.Device.Path, old.Device.ClientID, oldAddr, replacement.Device.Path, replacement.Device.ClientID, newAddr,
+		bystander.Device.Path, bystander.Device.ClientID, byAddr)
+
+	oldC := startKRBDConsumer(t, ctx, old)
+	newC := startKRBDConsumer(t, ctx, replacement)
+	byC := startKRBDConsumer(t, ctx, bystander)
+	held := func(m *krbd.Container, departed ...string) *rbd.ImageClientStatus {
+		t.Helper()
+		return krbdOwner(t, ctx, cluster, "shared", expect.ImageClients{
+			Lock: expect.ExclusiveLockHeld, Owner: entity(m.Device.ClientID), OwnerWatches: true, Departed: departed})
+	}
+
+	// Cooperative transfer: each plain write takes the lock from the other
+	// writer, which hands it over.
+	mustConsumer(t, ctx, oldC, "the old writer's first write", extentWriteScript("ctg-krbd-old-1", sharedMiB, krbdLengthMiB))
+	held(old)
+	own := mustConsumer(t, ctx, newC, "the replacement's cooperative write", extentWriteScript("ctg-krbd-own", ownMiB, krbdLengthMiB))
+	held(replacement)
+	oldMarker := mustConsumer(t, ctx, oldC, "the old writer's second write", extentWriteScript("ctg-krbd-old-2", sharedMiB, krbdLengthMiB))
+	status := held(old)
+	if got := librbdExtent(t, ctx, admin, spec, sharedMiB, krbdLengthMiB); got != oldMarker {
+		t.Fatalf("librbd reads %s from the shared extent, the old writer wrote %s", got, oldMarker)
+	}
+	lock := status.ExclusiveOwner()
+	if lock.Address != oldAddr {
+		t.Fatalf("the lock owner's address %s is not the old writer's watch %s", lock.Address, oldAddr)
+	}
+	t.Logf("KRBD_HANDOVER_COOPERATIVE lock=%q owner=%s address=%s", lock.ID, lock.Locker, lock.Address)
+
+	// The fence: the old writer's exact session.
+	prior := blocklisted(t, ctx, cluster)
+	fence, err := override.AddBlocklist(ctx, cluster, lock.Address, fenceLength)
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := fence.Restore(cleanup); err != nil {
+			t.Errorf("lift the fence: %v", err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fenced := blocklisted(t, ctx, cluster)
+	until, ok := fenced[fence.Address()]
+	if !ok || len(fenced) != len(prior)+1 {
+		t.Fatalf("the blocklist %v does not add exactly %s to %v", fenced, fence.Address(), prior)
+	}
+	for _, other := range []string{newAddr, byAddr} {
+		if _, ok := fenced[other]; ok {
+			t.Fatalf("the fence of %s also blocklists %s", fence.Address(), other)
+		}
+	}
+	// The OSD drops the fenced session's watch; its lock stays behind.
+	stale := krbdOwner(t, ctx, cluster, "shared", expect.ImageClients{
+		Lock: expect.ExclusiveLockHeld, Owner: lock.Locker, Departed: []string{oldAddr}}).ExclusiveOwner()
+	if stale.ID != lock.ID || stale.Address != lock.Address {
+		t.Fatalf("the stale lock %+v is not the fenced writer's %+v", *stale, *lock)
+	}
+	if !krbdWatched(t, ctx, cluster, "shared", replacement.Device.ClientID) {
+		t.Fatal("the replacement's watch went with the fence")
+	}
+	harness.ExecOutput(t, ctx, admin, "rbd", "lock", "rm", "--rbd_blocklist_on_break_lock=false", spec, stale.ID, stale.Locker)
+	krbdOwner(t, ctx, cluster, "shared", expect.ImageClients{Lock: expect.ExclusiveLockFree, Departed: []string{oldAddr}})
+	if now := blocklisted(t, ctx, cluster); len(now) != len(fenced) || !now[fence.Address()].Equal(until) {
+		t.Fatalf("breaking the stale lock changed the blocklist from %v to %v", fenced, now)
+	}
+
+	// The replacement takes over and overwrites the old writer's extent.
+	newMarker := mustConsumer(t, ctx, newC, "the replacement's write", extentWriteScript("ctg-krbd-new", sharedMiB, krbdLengthMiB))
+	held(replacement, oldAddr)
+
+	// The old writer's conflicting write: the OSDs refuse the fenced
+	// session.
+	code, refusal := consumerRun(t, ctx, oldC, fmt.Sprintf(`yes ctg-krbd-conflict | head -c %d > /tmp/conflict; timeout 150 dd if=/tmp/conflict of=/dev/xvdb bs=1048576 seek=%d oflag=direct conv=fsync`,
+		krbdLengthMiB<<20, sharedMiB))
+	if code == 0 {
+		t.Fatalf("the fenced writer's conflicting write succeeded: %s", refusal)
+	}
+	if code == 124 {
+		t.Fatalf("the fenced writer's conflicting write neither failed nor completed: %s", refusal)
+	}
+	t.Logf("KRBD_HANDOVER_REFUSED exit=%d %q", code, refusal)
+	if got := librbdExtent(t, ctx, admin, spec, sharedMiB, krbdLengthMiB); got != newMarker {
+		t.Fatalf("librbd reads %s from the shared extent after the conflicting write, the replacement wrote %s", got, newMarker)
+	}
+	if got := mustConsumer(t, ctx, newC, "the replacement's read", extentReadScript(sharedMiB, krbdLengthMiB)); got != newMarker {
+		t.Fatalf("the replacement reads %s from the shared extent, it wrote %s", got, newMarker)
+	}
+	held(replacement, oldAddr)
+
+	// The bystander shares the engine's address and keeps its session.
+	byMarker := mustConsumer(t, ctx, byC, "the bystander's write", extentWriteScript("ctg-krbd-bystander", bystandMiB, krbdLengthMiB))
+	if got := librbdExtent(t, ctx, admin, krbdPool+"/bystander", bystandMiB, krbdLengthMiB); got != byMarker {
+		t.Fatalf("librbd reads %s from the bystander, it wrote %s", got, byMarker)
+	}
+	if got := krbdWatcherAddress(t, ctx, cluster, "bystander", bystander.Device.ClientID); got != byAddr {
+		t.Fatalf("the bystander's watch moved from %s to %s", byAddr, got)
+	}
+
+	// The old writer goes while the fence still holds, so it never gets the
+	// lock back.
+	helperID := old.GetContainerID()
+	if err := oldC.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Terminate(ctx); err != nil {
+		t.Fatalf("unmap the fenced writer: %v", err)
+	}
+	if got := engineRBDClient(t, ctx, old.Device.Device); got == old.Device.ClientID {
+		t.Fatalf("the engine kernel still maps device %s for the fenced client %s", old.Device.Device, got)
+	}
+	docker, err := mobycl.New(mobycl.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = docker.Close() }()
+	_, err = docker.ContainerInspect(ctx, helperID, mobycl.ContainerInspectOptions{})
+	harness.RequireContainerAbsent(t, "the fenced writer's helper", helperID, err)
+	inventory, err := kernelclient.Inspect(ctx, harness.StaticFacts(cluster).Images.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range inventory.Resources {
+		if r.ID == old.RecordID {
+			t.Fatalf("the fenced writer's record is left: %+v", r)
+		}
+	}
+
+	if err := fence.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := blocklisted(t, ctx, cluster)[fence.Address()]; ok {
+		t.Fatalf("the fence of %s is still in the blocklist after its Restore", fence.Address())
+	}
+	held(replacement, oldAddr)
+	for name, m := range map[string]*krbd.Container{"replacement": replacement, "bystander": bystander} {
+		if observed, err := m.Observe(ctx); err != nil || *observed != m.Device {
+			t.Fatalf("the %s's mapping changed: %+v, %v", name, observed, err)
+		}
+	}
+	if got := librbdExtent(t, ctx, admin, spec, sharedMiB, krbdLengthMiB); got != newMarker {
+		t.Fatalf("librbd reads %s from the shared extent after the fence was lifted, want %s", got, newMarker)
+	}
+	if got := librbdExtent(t, ctx, admin, spec, ownMiB, krbdLengthMiB); got != own {
+		t.Fatalf("librbd reads %s from the replacement's own extent, want %s", got, own)
+	}
+	after := mustConsumer(t, ctx, newC, "the replacement's write after the fence", extentWriteScript("ctg-krbd-after", ownMiB, krbdLengthMiB))
+	if got := librbdExtent(t, ctx, admin, spec, ownMiB, krbdLengthMiB); got != after {
+		t.Fatalf("librbd reads %s from the replacement's own extent, it wrote %s", got, after)
+	}
+	t.Logf("KRBD_HANDOVER_RESULT fence=%s until=%s old=%s replacement=%s marker=%s refused_exit=%d",
+		fence.Address(), until.Format(time.RFC3339), old.Device.ClientID, replacement.Device.ClientID, newMarker, code)
+
+	for _, c := range []testcontainers.Container{newC, byC} {
+		if err := c.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := replacement.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bystander.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
