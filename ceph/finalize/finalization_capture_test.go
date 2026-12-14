@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
@@ -16,16 +17,17 @@ import (
 
 // fakeSettler is a capture whose settlement records when it ran.
 type fakeSettler struct {
-	fx        *finalizationFixture
-	name      string
-	allowance time.Duration
-	delay     time.Duration
-	report    any
-	err       error
-	panicWith any
-	calls     int
-	ctxLeft   time.Duration
-	ctxErr    error
+	fx              *finalizationFixture
+	name            string
+	allowance       time.Duration
+	delay           time.Duration
+	waitForDeadline bool
+	report          any
+	err             error
+	panicWith       any
+	calls           int
+	ctxLeft         time.Duration
+	ctxErr          error
 }
 
 func (s *fakeSettler) SettlementAllowance() time.Duration { return s.allowance }
@@ -40,7 +42,16 @@ func (s *fakeSettler) Settle(ctx context.Context) (any, error) {
 	if s.panicWith != nil {
 		panic(s.panicWith)
 	}
-	// A settlement ignores its context's end, as capture.Session does.
+	if s.waitForDeadline {
+		select {
+		case <-ctx.Done():
+			// Let any finalizer that abandons settlement at the deadline
+			// advance before recording the end of this capture.
+			synctest.Wait()
+		case <-time.After(time.Second):
+			return nil, errors.New("settlement deadline was never delivered")
+		}
+	}
 	time.Sleep(s.delay)
 	s.fx.event("settle-end-" + s.name)
 	return s.report, s.err
@@ -157,10 +168,10 @@ func TestFinalizationPassingRunSettlesCaptureWithoutArchive(t *testing.T) {
 
 func TestFinalizationWaitsForSlowSettlementAndSettlesTheOthers(t *testing.T) {
 	fx := newFinalizationFixture(t, Config{Archive: true})
-	// The allowance is far shorter than the settlement: the finalization
-	// still waits for it instead of abandoning it before the target removal.
+	// Settlement finishes after its context expires. The finalizer must
+	// still wait for the report before moving on to the next capture.
 	slow := fx.settler("slow", map[string]any{"end": "stopped"}, nil)
-	slow.allowance, slow.delay = time.Millisecond, 60*time.Millisecond
+	slow.allowance, slow.waitForDeadline = time.Millisecond, true
 	boom := fx.settler("boom", nil, nil)
 	boom.panicWith = "settle exploded"
 	last := fx.settler("last", map[string]any{"end": "stopped"}, nil)
@@ -168,7 +179,7 @@ func TestFinalizationWaitsForSlowSettlementAndSettlesTheOthers(t *testing.T) {
 	fx.Capture("boom", boom)
 	fx.Capture("last", last)
 	fx.Cleanup("remove target", func(context.Context) error { fx.event("remove-target"); return nil })
-	fx.run()
+	synctest.Test(t, func(*testing.T) { fx.run() })
 	e := fx.events
 	if !(indexOf(e, "settle-end-slow") >= 0 && indexOf(e, "settle-end-slow") < indexOf(e, "settle-start-boom") &&
 		indexOf(e, "settle-start-last") > indexOf(e, "settle-start-boom") && indexOf(e, "settle-end-last") < indexOf(e, "remove-target")) {
