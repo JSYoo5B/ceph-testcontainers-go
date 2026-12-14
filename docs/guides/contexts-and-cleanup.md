@@ -329,6 +329,7 @@ terminated". `ceph.FactsOf` and the descriptor getters still answer.
 | Resource | How to clean it up |
 | --- | --- |
 | Containers attached with `WithClient` or `ClientConfig.WithIdentity` | Terminate them before the cluster. The cluster's networks cannot be removed while they are attached. |
+| Kernel mounts and RBD mappings | Remove consumers, then call the fixture's `Terminate` while the client and cluster are available. Kernel state can outlive the helper and the test process. |
 | `rbdmirror.Container`, `cephfsmirror.Container`, `multisite.Fixture` | `Terminate` before both clusters. They own their daemons, setup clients, the multisite HTTP network and the network attachments they added. Ceph-side peers, auth entities, realms and policies stay in the clusters. |
 | Handles from the package function `fault.InterruptLink` | `Restore` them; no fixture tracks them. |
 | Copies from `ConnectionConfig` and `ClientConfig.ConnectionConfig`, and files you write from them | Delete them; they contain credentials. |
@@ -396,6 +397,27 @@ if err != nil {
 }
 ```
 
+#### A SUT using a kernel client
+
+Register cleanup in this order, using a fresh bounded context for each callback:
+
+1. Register the cluster, then the client it serves.
+2. Call `krbd.Run` or `kernelmount.Run`. For **any non-nil handle**, save its
+   `RecordID` and any known native identity and register its `Terminate` before checking `err`.
+   On failure, collect evidence for the partial handle before cleanup and skip the SUT.
+3. Start the SUT with [`mapping.WithDevice("/dev/xvdb")`](rbd-krbd.md) for a raw
+   device or `WithMount("/data")` for a [krbd filesystem](rbd-krbd.md)
+   or [CephFS mount](cephfs-kernelmount.md). Register any returned consumer
+   before handling its startup error.
+4. Register [scoped diagnostics](ceph-diagnostics.md#kernel-client-evidence)
+   last, before reporting a SUT startup failure. On failure, call `diagnostics.CollectKernelClients` with the fixture
+   as the target. Keep partial reports even when collection fails.
+
+Cleanup now collects evidence with the SUT present, removes the SUT, releases
+the mount and any underlying mapping, then removes the client and cluster.
+If release fails, [handle it before returning from the fixture callback](#kernel-client-release).
+Go still runs earlier callbacks after a cleanup error.
+
 ### Use fresh contexts in cleanup
 
 `t.Context()` is cancelled just before cleanup functions run. Do not capture it
@@ -406,7 +428,7 @@ the multisite example above. The same applies to deferred `Restore` and
 `Resume` calls in the examples of these guides, written as `cleanupCtx`.
 
 If the test process dies, testcontainers' Ryuk reaper removes the labeled
-containers, networks and volumes, unless Ryuk is disabled.
+containers, networks and volumes, unless Ryuk is disabled. Helper removal does not confirm kernel release.
 
 ### Collect diagnostics before cleanup
 
@@ -485,7 +507,8 @@ result:
 
 | Call | Non-nil result on error | What to do |
 | --- | --- | --- |
-| `Run` (all service `Run`s) | Partially created cluster | `Terminate` it (`CleanupContainer` does) |
+| `krbd.Run`, `kernelmount.Run` | Partial mapping or mount fixture | Keep the handle for `Terminate`. After owner loss, [inspect its record](#kernel-client-release). |
+| `ceph.Run`, `rbd.Run`, `cephfs.Run`, `rgw.Run` | Partially created cluster | `Terminate` it (`CleanupContainer` does) |
 | `AddMonitor`, `AddManager`, `AddOSD`, `rgw.Start`, `cephfs.Start` | Partial daemon or service, owned by the cluster | Inspect it, or let `Terminate` remove it |
 | `CreatePool` | Pool whose creation was attempted | Inspect it or discard the cluster; data is never deleted automatically |
 | `rgw.Gateway.CreateRole` | Role whose creation or permission policies failed or are unknown | Use `Role.Remove` when native readback matches the owned role. For mismatching identity or policy state that cannot be reconciled, discard the cluster. |
@@ -611,8 +634,8 @@ daemon or undo data loss. For offline attachments and checkpoints, retry
 
 ## Partial failures and retries
 
-Operations made of several native steps can fail in the middle. None of them
-rolls back automatically. Each one keeps enough state to retry or to clean up:
+Operations made of several native steps can fail in the middle. Check what
+remains before retrying or cleaning up:
 
 | Operation | After an error |
 | --- | --- |
@@ -638,7 +661,30 @@ General rules:
   fixture never adopts a resource it cannot prove it created.
 - Do not run native commands that edit the same resources while a fixture
   operation runs. Ceph offers no compare-and-swap for most of these changes.
-- When in doubt, discard the cluster. It is disposable by design.
+- Release caller-owned resources before discarding a disposable cluster.
+
+### Kernel client release
+
+**Live owner.** If `Terminate` fails, preserve the record ID and native
+identity. Use `errors.As` to find a `*kernelclient.UnresolvedError` and save
+each resource's `Holders` while the helper is available. A `retained` mount
+or device is still in use. Close open files and remove consumer binds you
+control, then retry the same handle's `Terminate` with a fresh deadline.
+
+**Owner gone.** Use [`kernelclient.Inspect`](ceph-kernelclient.md#outcomes)
+on the same engine and match the saved record. Check the whole inventory
+before `kernelclient.Recover`, which acts on all eligible records.
+It can release an identified orphan. For `retained`, release the holders
+first. An `ambiguous` match gives no authority to unmount or unmap.
+For `pending` or `ErrBusy`, let the kernel command settle and inspect again.
+
+Verify the saved mount is absent from mount tables and any mapping is
+absent from the RBD bus independently. Recovery leaves Ceph objects alone.
+A raw mapping uses your existing image. For a filesystem, normal `Terminate`
+also removes the fixture-created image or clone by ID. After owner loss,
+clean up any such image yourself only after confirming its identity and
+kernel release. Keep a clone's source snapshot and image until the clone
+is gone.
 
 ## Sharing one cluster across tests
 
@@ -698,20 +744,11 @@ func TestSomething(t *testing.T) {
 
 ## Related APIs
 
-- [`ceph`](cluster.md): `Run`, `Terminate`, `WithStartupTimeout`,
-  `RunNativeCommand`, context-aware getters.
-- [`diagnostics`](ceph-diagnostics.md): `Collect`,
-  `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
-  `Redact`.
-- [`finalize`](ceph-finalize.md): `TerminateOnCleanup` and the
-  `Finalization` checks, cleanups and failure archive.
-- [`override`](override.md): the override calls and their
-  restoration handles.
-- [`rbd`](rbd.md), [`cephfs`](cephfs.md), [`rgw`](rgw.md): service
-  and multicluster fixtures and their `Terminate`.
-- [Fault injection](fault-injection.md): pauses, interruptions and overrides
-  in practice.
-- [Running native commands](native-commands.md): inspecting state after a
-  partial failure.
-- [Classified errors](errors.md): telling refused requests, missing features,
-  image tools, engine limits and native failures apart.
+- [`ceph`](cluster.md): `Run`, `Terminate`, `WithStartupTimeout`, `RunNativeCommand`, context-aware getters.
+- [Classified errors](errors.md): telling refused requests, missing features, image tools, engine limits and native failures apart.
+- [`diagnostics`](ceph-diagnostics.md): `Collect`, `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`, `Redact`.
+- [Fault injection](fault-injection.md): pauses, interruptions and overrides in practice.
+- [`finalize`](ceph-finalize.md): `TerminateOnCleanup` and the `Finalization` checks, cleanups and failure archive.
+- [`override`](override.md): the override calls and their restoration handles.
+- [`rbd`](rbd.md), [`cephfs`](cephfs.md), [`rgw`](rgw.md): service and multicluster fixtures and their `Terminate`.
+- [Running native commands](native-commands.md): inspecting state after a partial failure.
