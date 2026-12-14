@@ -399,25 +399,60 @@ if err != nil {
 
 #### A SUT using a kernel client
 
-Register cleanup in this order, using a fresh bounded context for each callback:
+Register one teardown callback before startup. Independent `t.Cleanup`
+callbacks still run after an error, so they could remove the cluster while
+a consumer holds the mount. Keep the remaining steps with the fixture owner.
+Do not also register `CleanupContainer` for these resources. In this
+fragment, `retain` is a caller-supplied handoff to a longer-lived owner.
 
-1. Register the cluster, then the client it serves.
-2. Call `krbd.Run` or `kernelmount.Run`. For **any non-nil handle**, register
-   its `Terminate` before checking `err`. Save the `RecordID` and any known
-   native identity.
+```golang
+type terminate func(context.Context, ...testcontainers.TerminateOption) error
+var pending []terminate
+teardown := func() error {
+	for len(pending) > 0 {
+		last := len(pending) - 1
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := pending[last](ctx)
+		cancel()
+		if err != nil {
+			return err // keep this step and all its dependencies
+		}
+		pending = pending[:last]
+	}
+	return nil
+}
+t.Cleanup(func() {
+	if err := teardown(); err != nil {
+		t.Errorf("teardown stopped with %d steps pending: %v", len(pending), err)
+		retain(err, teardown) // save the error and retry function for recovery
+	}
+})
+```
+
+Append each non-nil handle's method **before checking its startup error**:
+
+1. Start with `pending = append(pending, cluster.Terminate)`, then append
+   the client container's `Terminate` when you start it.
+2. Append the fixture's `Terminate` after `krbd.Run` or `kernelmount.Run`.
+   Save the `RecordID` and any known native identity.
    On failure, collect evidence for the partial handle before cleanup and skip the SUT.
 3. Start the SUT with [`mapping.WithDevice("/dev/xvdb")`](rbd-krbd.md) for a raw
    device or `WithMount("/data")` for a [krbd filesystem](rbd-krbd.md)
-   or [CephFS mount](cephfs-kernelmount.md). Register any returned consumer
-   before handling its startup error.
+   or [CephFS mount](cephfs-kernelmount.md). Append the consumer's `Terminate`.
 4. Register [scoped diagnostics](ceph-diagnostics.md#kernel-client-evidence)
-   last, before reporting a SUT startup failure. On failure, call
-   `diagnostics.CollectKernelClients` with the fixture as the target. Keep partial reports even when collection fails.
+   as a separate `t.Cleanup` last, before reporting a SUT startup failure.
+   On failure, use a fresh bounded context to call
+   `diagnostics.CollectKernelClients` with the fixture as the target.
+   Keep partial reports even when collection fails.
 
 Cleanup now collects evidence with the SUT present, removes the SUT, releases
 the mount and any underlying mapping, then removes the client and cluster.
-If release fails, [handle it before returning from the fixture callback](#kernel-client-release).
-Go still runs earlier callbacks after a cleanup error.
+If the consumer or fixture cannot be released, leave the client and cluster
+running. Keep the handles and the error with an owner that outlives the
+test. After [releasing the holders](#kernel-client-release), that owner can
+call `teardown` again to resume at the failed step. If ownership is uncertain,
+reconcile the record and any owned image first. A later nil return alone
+cannot establish release after an ambiguous unmount.
 
 ### Use fresh contexts in cleanup
 
