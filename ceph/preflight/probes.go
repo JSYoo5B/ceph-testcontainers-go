@@ -287,7 +287,7 @@ func imageFailed(report *Report, key CheckKey, guidance string) error {
 
 // helperLevel runs the helper level checks of each requested capability
 // whose gates were observed.
-func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks runChecks, request Request, report *Report) []error {
+func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks runChecks, request Request, report *Report, fs filesystemChecks) []error {
 	var errs []error
 	linux := report.state(CheckKeyEngineOS) == StateObserved
 	has := func(of ...Capability) bool { return len(pick(request.Capabilities, of...)) > 0 }
@@ -324,6 +324,9 @@ func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks run
 	}
 	for _, client := range []kernelClient{kernelRBD, kernelCephFS} {
 		if linux && has(client.capability) {
+			if client.capability == CapabilityKernelRBD {
+				client.fs = fs
+			}
 			errs = append(errs, observeKernelClient(ctx, probes, request.Images.Ceph, report, client)...)
 		}
 	}

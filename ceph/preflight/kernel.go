@@ -26,6 +26,7 @@ type kernelClient struct {
 	helper     string
 	start      CheckKey
 	gates      []kernelGate
+	fs         filesystemChecks
 }
 
 // kernelGate maps one gate of the probe onto a check.
@@ -78,7 +79,13 @@ func observeKernelClient(ctx context.Context, probes prober, image string, repor
 	r := &resources{report: report}
 	from := len(report.Helpers)
 	err := runKernelClient(ctx, probes, r, image, report, k)
-	return append([]error{err}, r.release(ctx, from)...)
+	errs := append([]error{err}, r.release(ctx, from)...)
+	if k.fs.formatter != "" && ctx.Err() == nil {
+		from = len(report.Helpers)
+		errs = append(errs, k.fs.lookup(ctx, probes, r))
+		errs = append(errs, r.release(ctx, from)...)
+	}
+	return errs
 }
 
 func runKernelClient(ctx context.Context, probes prober, r *resources, image string, report *Report, k kernelClient) error {
@@ -118,10 +125,13 @@ func runKernelClient(ctx context.Context, probes prober, r *resources, image str
 		// A gate that was not run stays for notRun: the bus it depends on
 		// was not observed.
 	}
-	if len(failed) > 0 {
-		return failure(ceph.ErrNativeFailure, "the kernel client probe could not observe %s", strings.Join(failed, ", "))
+	if k.fs.kind != "" {
+		err = k.fs.registration(ctx, helper, report)
 	}
-	return nil
+	if len(failed) > 0 {
+		return errors.Join(err, failure(ceph.ErrNativeFailure, "the kernel client probe could not observe %s", strings.Join(failed, ", ")))
+	}
+	return err
 }
 
 // kernelReason is the fixed reason and guidance of an unavailable gate.

@@ -1,0 +1,76 @@
+package preflight
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/krbdconfig"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+type filesystemChecks struct{ kind, formatter string }
+
+func filesystemRequirements(request Request) (filesystemChecks, error) {
+	if request.Filesystem == nil {
+		return filesystemChecks{}, nil
+	}
+	if !slices.Contains(request.Capabilities, CapabilityKernelRBD) {
+		return filesystemChecks{}, failure(ceph.ErrInvalidRequest, "Filesystem requires %s", CapabilityKernelRBD)
+	}
+	kind, formatter, _, err := krbdconfig.Requirements(request.Filesystem)
+	if err != nil {
+		return filesystemChecks{}, failure(ceph.ErrInvalidRequest, "invalid Filesystem: %w", err)
+	}
+	return filesystemChecks{kind, formatter}, nil
+}
+
+func (fs filesystemChecks) plan(report *Report) {
+	if fs.kind != "" {
+		report.Checks = append(report.Checks, Check{Key: CheckKeyKernelRBDFilesystem, Capabilities: []Capability{CapabilityKernelRBD}})
+	}
+	if fs.formatter != "" {
+		report.Checks = append(report.Checks, Check{Key: CheckKeyKernelRBDFormatter, Capabilities: []Capability{CapabilityKernelRBD}})
+	}
+}
+
+func (fs filesystemChecks) registration(ctx context.Context, helper probeContainer, report *Report) error {
+	const key = CheckKeyKernelRBDFilesystem
+	result, err := helper.Run(ctx, "filesystem registration", "cat", "/proc/filesystems")
+	registered, readErr := krbdconfig.Registered(fs.kind, result.ExitCode, result.Stdout)
+	if err != nil || ctx.Err() != nil || readErr != nil || commandFailed(result) {
+		return probeFailed(ctx, errors.Join(err, readErr, errors.New("incomplete filesystem probe")), report, key, kernelImageGuidance)
+	}
+	if !registered {
+		report.set(key, StateUnavailable, KindEnvironment, SourceHelperProbe, "the engine kernel has no "+fs.kind+" filesystem type registered", fmt.Sprintf(kernelModuleGuidance, fs.kind+" filesystem type"))
+	} else {
+		report.set(key, StateObserved, "", SourceHelperProbe, "", "")
+	}
+	return nil
+}
+
+func (fs filesystemChecks) lookup(ctx context.Context, probes prober, r *resources) error {
+	const key = CheckKeyKernelRBDFormatter
+	guidance := "use a formatter image with sh, sleep and mkfs." + fs.kind
+	helper, err := r.container(ctx, probes, "kernel.rbd.formatter", fs.formatter,
+		testcontainers.WithEntrypoint("sleep", "infinity"), testcontainers.WithCmd(),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.NetworkMode = "none" }))
+	if err != nil {
+		return startFailed(ctx, err, r.report, key, refused, "allow the isolated formatter container", guidance)
+	}
+	result, err := helper.Exec(ctx, "sh", "-c", krbdconfig.FormatterProbe(fs.kind))
+	switch {
+	case err != nil || ctx.Err() != nil || commandFailed(result):
+		return probeFailed(ctx, errors.Join(err, errors.New("incomplete tool lookup")), r.report, key, guidance)
+	case result.ExitCode == krbdconfig.FormatterMissing:
+		r.report.set(key, StateUnavailable, KindImage, SourceHelperProbe, "the formatter lacks mkfs."+fs.kind, guidance)
+	case result.ExitCode != 0:
+		return probeFailed(ctx, errors.New("formatter lookup failed"), r.report, key, guidance)
+	default:
+		r.report.set(key, StateObserved, "", SourceHelperProbe, "", "")
+	}
+	return nil
+}

@@ -20,9 +20,9 @@ during `check`; loading is a separate setup action.
 ## Image requirements
 
 `ObserveImages` checks an explicitly selected operation contract against an
-image reference. Its verdict concerns the image; `Observe` continues to judge
-the engine. An image that cannot run an engine probe still leaves that engine
-check unknown.
+image reference. `Observe` checks the engine and the image prerequisites of
+block I/O and fresh kernel RBD preparation. An image that cannot run an
+engine probe leaves that engine check unknown.
 
 ```go
 report, err := preflight.ObserveImages(ctx,
@@ -115,6 +115,24 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `kernel.rbd` | `CapabilityKernelRBD` | A kernel RBD mapping (`rbd device map -o noudev`) from a privileged client container that binds the engine's `/dev`. | `Ceph` |
 | `kernel.cephfs` | `CapabilityKernelCephFS` | A CephFS kernel mount (mount(2) of type `ceph`) from a privileged client container. | `Ceph` |
 
+### Kernel RBD preparation
+
+Pass the same `krbd.Config.Filesystem` value to `Request.Filesystem` with
+`CapabilityKernelRBD`. A nil interface selects a raw mapping. For a fresh
+volume, use e.g. `krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"}`.
+For a clone, set only `Source` on `krbd.Ext4`. A typed nil, unsupported
+configuration or conflicting preparation inputs fail before helper startup.
+
+At helper level both modes check for ext4 in `/proc/filesystems` in addition
+to the raw mapping checks. Only a fresh volume starts a second helper from
+`FormatImage`, without devices or network access, to look up `mkfs.ext4`.
+A missing tool affects only this preparation. A failed registration read
+leaves the check unknown even when its output includes ext4.
+
+[krbd.Run](rbd-krbd.md) repeats admission. Preflight never creates an
+image or checks the actual size, on-disk features, source identity or
+snapshot consistency. The test still owns quiescing the source.
+
 ## Levels
 
 | Level | What it does | What stays unknown |
@@ -165,7 +183,7 @@ fresh 30-second context when the caller's has ended. `Report.Helpers` records
 each temporary resource by a fixed name (`blockio.helper`, `network.helper`,
 `zone.router`, `zone.agent`, `cpu.helper`, `io.helper`, `memory.helper`,
 `host-network.listener`, `capture.helper`, `ipv6.bridge`, `ipv6.helper`,
-`immutable-object-cache.helper`, `kernel.rbd.helper`, `kernel.cephfs.helper`) and whether its removal was confirmed; when
+`immutable-object-cache.helper`, `kernel.rbd.helper`, `kernel.rbd.formatter`, `kernel.cephfs.helper`) and whether its removal was confirmed; when
 it was not, it names the container or bridge and `Observe` returns an error
 along with the report.
 
@@ -213,6 +231,8 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `kernel.rbd.control` | `kernel.rbd` | The bus control file that `rbd device map` writes is writable; it is never written. |
 | `kernel.rbd.devices` | `kernel.rbd` | The helper's `/dev` is a devtmpfs, where the kernel creates `/dev/rbdN` without udev. |
 | `kernel.rbd.privileges` | `kernel.rbd` | The helper holds `CAP_SYS_ADMIN` in the initial user namespace. |
+| `kernel.rbd.filesystem` | `kernel.rbd` with a filesystem | The selected filesystem type is registered. |
+| `kernel.rbd.formatter` | `kernel.rbd` with a fresh volume | The formatter image provides the selected mkfs tool. |
 | `kernel.cephfs.helper-start` | `kernel.cephfs` | The helper started with the privileged configuration. |
 | `kernel.cephfs.filesystem` | `kernel.cephfs` | The engine kernel registers the `ceph` filesystem type, as a module or built in. |
 | `kernel.cephfs.privileges` | `kernel.cephfs` | The helper holds `CAP_SYS_ADMIN` in the initial user namespace. |
@@ -224,16 +244,15 @@ kinds are the `State` and `Kind` constants:
 | State | Meaning |
 | --- | --- |
 | `observed` (`StateObserved`) | The prerequisite was observed. |
-| `unavailable` (`StateUnavailable`) | An observation proved it missing. Kind `environment` (`KindEnvironment`) is an engine, kernel or privilege limit, which operations report as `ceph.ErrEnvironmentUnavailable`; kind `image` (`KindImage`) is the block I/O helper image, reported as `ceph.ErrImageCapability`. |
+| `unavailable` (`StateUnavailable`) | An observation proved it missing. Kind `environment` (`KindEnvironment`) is an engine, kernel or privilege limit, which operations report as `ceph.ErrEnvironmentUnavailable`; kind `image` (`KindImage`) is the block I/O helper or fresh RBD formatter image, reported as `ceph.ErrImageCapability`. |
 | `unknown` (`StateUnknown`) | The observation failed or was inconclusive. It proves nothing either way. |
 | `not-run` (`StateNotRun`) | The check was not run at this level, or a gate before it was not observed. |
 
-Each probe is the operation's own, and so is the classification of what it
-saw: a check is `unavailable` exactly where the operation would return
-`ceph.ErrEnvironmentUnavailable` for the same observation. The capabilities
-other than block I/O judge the engine only. An image that does not meet the
-contract of its helper (missing tools, a capture helper that runs as root)
-leaves their checks `unknown`, with guidance to use an image that does; the
+Engine checks use the operation's criteria for
+`ceph.ErrEnvironmentUnavailable`. Image checks in `Observe` cover the
+block I/O helper and the formatter for a fresh RBD volume. An image that
+cannot run an engine probe (for example, a capture helper running as root)
+leaves that engine check `unknown`, with guidance to use a suitable image. The
 operation refuses such an image with `ceph.ErrImageCapability`. Where a
 probe would read an image's failure as the engine's, the helper first
 establishes that the image runs it: the CPU limit probe runs `cat`, and the
