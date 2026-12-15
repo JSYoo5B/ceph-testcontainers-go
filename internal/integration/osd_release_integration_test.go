@@ -76,9 +76,7 @@ func osdExternalPurgeRelease(t *testing.T, backing string) {
 	if err := harness.ObserveCluster(cluster).WaitForPGClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	harness.CephCommand(t, ctx, cluster, "osd", "safe-to-destroy", id)
-	grace := time.Second
-	if err := original.Stop(ctx, &grace); err != nil {
+	if err := stopOSDForExternalPurge(ctx, id, cluster.Ceph, original.Stop); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.NewTimer(time.Minute)
