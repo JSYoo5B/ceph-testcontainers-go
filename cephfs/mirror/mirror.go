@@ -82,6 +82,8 @@ type Daemon struct {
 	testcontainers.Container
 	DaemonName          string
 	owner               *Container
+	registeredID        string
+	registeredName      string
 	mu                  sync.Mutex
 	removed             bool
 	originalProcess     *cephFSBoundOriginalProcess
@@ -646,7 +648,7 @@ func (mirror *Container) lock(ctx context.Context) error {
 // Called under mirror.mu. Register partial startup results before propagating
 // an error so either Daemon.Remove or Terminate can release them later.
 func (mirror *Container) registerDaemonContainer(container testcontainers.Container, daemonName string) *Daemon {
-	daemon := &Daemon{Container: container, DaemonName: daemonName, owner: mirror}
+	daemon := &Daemon{Container: container, DaemonName: daemonName, owner: mirror, registeredID: container.GetContainerID(), registeredName: daemonName}
 	if mirror.roster.add(daemon) {
 		mirror.Container = daemon
 	}

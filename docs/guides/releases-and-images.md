@@ -508,6 +508,20 @@ writes is acknowledged. Tentacle MONs report the `AUTH_INSECURE_*` health
 checks for the keys Squid created, so the cluster is in `HEALTH_ERR` from the
 first Tentacle MON on; the fixture rotates no key.
 
+Before the first MON replacement, a Python worker in the Squid toolkit opens
+one librados client and one I/O context. At the source, after each MON
+replacement, MGR addition and removal, and OSD reopen, and after the final
+clean wait, the worker writes a distinct object. It checks all its writes
+and one write from each fresh batch. A separate client reads back every
+acknowledged object, including the worker's. Each reply must match the
+checkpoint sequence, object digest, process ID, startup nonce and Python
+client and I/O context identities. The worker closes both handles before
+cluster teardown.
+
+These ten checkpoints allow librados to reconnect internally. They do not
+establish continuous availability during a replacement. A worker failure
+ends the test without reopening the client.
+
 What stays on the source release: `ClusterFacts.CephVersion`, the fixture's
 Ceph CLI in the control container and the client toolkit. Command forms are
 chosen from them, so the fixture keeps using Squid command forms against the

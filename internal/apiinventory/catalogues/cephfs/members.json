@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs",
-  "count": 60,
+  "count": 64,
   "types": {
     "cephfs.Config": [
       "Config.ActiveMDS field int",
@@ -47,6 +47,12 @@
       "MDS embed testcontainers.Container",
       "MDS.FilesystemName field string",
       "MDS.ID field string"
+    ],
+    "cephfs.MDSCounterSnapshot": [
+      "MDSCounterSnapshot embed ceph.CounterSnapshot",
+      "MDSCounterSnapshot.Active field MDSDaemonStatus",
+      "MDSCounterSnapshot.FilesystemID field int64",
+      "MDSCounterSnapshot.FilesystemName field string"
     ],
     "cephfs.MDSDaemonStatus": [
       "MDSDaemonStatus.GID field uint64 `json:\"gid\"`",

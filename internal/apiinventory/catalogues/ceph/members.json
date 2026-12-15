@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 373,
+  "count": 399,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -71,6 +71,46 @@
     ],
     "ceph.Container": [
       "Container embed testcontainers.Container"
+    ],
+    "ceph.CounterAverage": [
+      "CounterAverage.Count field uint64",
+      "CounterAverage.Sum field json.Number"
+    ],
+    "ceph.CounterAxis": [
+      "CounterAxis.Buckets field int `json:\"buckets\"`",
+      "CounterAxis.Min field int64 `json:\"min\"`",
+      "CounterAxis.Name field string `json:\"name\"`",
+      "CounterAxis.QuantSize field int64 `json:\"quant_size\"`",
+      "CounterAxis.Scale field string `json:\"scale_type\"`"
+    ],
+    "ceph.CounterHistogram": [
+      "CounterHistogram.Axes field []CounterAxis `json:\"axes\"`",
+      "CounterHistogram.Values field [][]uint64 `json:\"values\"`"
+    ],
+    "ceph.CounterRow": [
+      "CounterRow.Labels field map[string]string",
+      "CounterRow.Values field map[string]CounterValue"
+    ],
+    "ceph.CounterSchema": [
+      "CounterSchema.Description field *string `json:\"description\"`",
+      "CounterSchema.MetricType field *string `json:\"metric_type\"`",
+      "CounterSchema.Type field *uint64 `json:\"type\"`",
+      "CounterSchema.Units field *string `json:\"units\"`",
+      "CounterSchema.ValueType field *string `json:\"value_type\"`"
+    ],
+    "ceph.CounterSnapshot": [
+      "CounterSnapshot.ContainerID field string",
+      "CounterSnapshot.Daemon field string",
+      "CounterSnapshot.Group field string",
+      "CounterSnapshot.Process field string",
+      "CounterSnapshot.Rows field []CounterRow"
+    ],
+    "ceph.CounterValue": [
+      "CounterValue.Average field *CounterAverage",
+      "CounterValue.Histogram field *CounterHistogram",
+      "CounterValue.Integer field *uint64",
+      "CounterValue.Real field *float64",
+      "CounterValue.Schema field CounterSchema"
     ],
     "ceph.DaemonAddress": [
       "DaemonAddress.Addrs field []EntityAddress",
