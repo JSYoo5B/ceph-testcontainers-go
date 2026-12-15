@@ -228,6 +228,12 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends xfsprogs
 ```
 
+Use GNU `dd` and writable space in the formatter for a sparse file the size
+of the new image. Direct `mkfs.xfs` can require permission to change the
+device block size. The isolated formatter creates the filesystem in that
+file and copies it to the verified fresh mapping with `dd conv=sparse,fsync`.
+It needs no additional capabilities. The container owns the temporary file.
+
 Start with 512 MiB. Formatter minimums depend on the tool version and
 geometry. Use one whole device with an internal log and no realtime device.
 The fixture checks the primary XFS magic and nonzero UUID. The kernel

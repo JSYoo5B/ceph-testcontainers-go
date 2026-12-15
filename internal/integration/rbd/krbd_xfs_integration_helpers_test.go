@@ -71,7 +71,8 @@ d--750 1000 1000
 payload ---640 1000 1000 /tmp/seed
 $
 PROTO
-mkfs.xfs -q -K -p /tmp/proto /dev/xvdb
+mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m
+dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync
 sync`)
 	id := fsMust(t, ctx, writer, "blkid -s UUID -o value /dev/xvdb")
 	if err := writer.Terminate(ctx); err != nil {

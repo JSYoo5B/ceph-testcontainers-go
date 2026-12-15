@@ -207,7 +207,7 @@ func ExampleRun_clone() {
 	if useXFS {
 		filesystem = krbd.XFS{Source: source}
 		formatter, size = "krbd-xfs", "512"
-		populate = `printf '%s\n' ignored '0 0' 'd--755 0 0' 'data ---644 0 0 /seed/data' '$' >/tmp/proto && mkfs.xfs -q -K -p /tmp/proto /dev/xvdb`
+		populate = `printf '%s\n' ignored '0 0' 'd--755 0 0' 'data ---644 0 0 /seed/data' '$' >/tmp/proto && mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m && dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync`
 	}
 
 	// Finish seeding and unmap before taking the shared base snapshot.

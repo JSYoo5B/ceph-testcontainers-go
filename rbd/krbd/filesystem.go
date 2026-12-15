@@ -36,7 +36,8 @@ func (Ext4) filesystem() {}
 
 // XFS selects a single-device, whole-image XFS filesystem. SizeMiB,
 // FormatImage, UID, GID and Mode have the same meanings as on Ext4.
-// Use a formatter with mkfs.xfs and enough space for its default geometry
+// Use a formatter with mkfs.xfs, GNU dd and writable temporary space for
+// a sparse filesystem image. Allow enough space for the default geometry
 // (for example 512 MiB with xfsprogs 6.6). For a clone set only Source.
 // The seed must be cleanly unmounted before taking its snapshot. Clones
 // mount with nouuid so two children can retain the same on-disk UUID.
@@ -144,7 +145,7 @@ type filesystemPlan struct {
 	Mode          fs.FileMode
 	UID, GID      int
 	Source        *SnapshotSource
-	formatCommand func(string) string
+	formatCommand func(string, int) string
 }
 
 func filesystemOf(value any) (filesystemPlan, error) {
@@ -175,11 +176,19 @@ func copySource(source *SnapshotSource) *SnapshotSource {
 	return &copied
 }
 
-func xfsCommand(id string) string {
-	return "mkfs.xfs -q -K -m uuid=" + id + " " + formatDevice + " </dev/null 2>&1"
+// Direct mkfs.xfs tries to set the block device sector size. Keep the
+// formatter unprivileged by staging a sparse regular file in its own layer.
+// Only a new blank mapping may receive the sparse copy. Leave the source
+// in the container so interruption needs no extra cleanup operation.
+func xfsCommand(id string, sizeMiB int) string {
+	return fmt.Sprintf(`set -e
+mkdir /tmp/krbd-%[1]s
+cd /tmp/krbd-%[1]s
+mkfs.xfs -q -K -m uuid=%[1]s -d file=1,name=volume,size=%[2]dm </dev/null
+dd if=volume of=%[3]s bs=1M conv=sparse,fsync`, id, sizeMiB, formatDevice)
 }
 
-func ext4Command(id string) string {
+func ext4Command(id string, _ int) string {
 	return "mkfs.ext4 -q -U " + id + " -E nodiscard " + formatDevice + " </dev/null 2>&1"
 }
 
@@ -646,8 +655,8 @@ func (c *Container) formatterCapability(ctx context.Context, kind, img string) (
 		return nativeFailure(operation, "formatter lookup failed (exit %d: %s)", code, out)
 	}
 	if code != 0 {
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "mkfs." + kind,
-			Err: fmt.Errorf("the formatter image %s has no mkfs.%s (exit %d: %s); nothing was created", img, kind, code, out)}
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: krbdconfig.FormatterTools(kind),
+			Err: fmt.Errorf("the formatter image %s lacks %s (exit %d: %s); nothing was created", img, krbdconfig.FormatterTools(kind), code, out)}
 	}
 	return nil
 }
@@ -708,7 +717,7 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 	if reply.Status != kernelowner.StatusOK {
 		return kernelowner.Refusal(op, reply)
 	}
-	code, out, err := execFormatter(ctx, ctr, f.formatCommand(id), c.config.Timeout)
+	code, out, err := execFormatter(ctx, ctr, f.formatCommand(id, f.SizeMiB), c.config.Timeout)
 	if err != nil {
 		return errors.Join(kernelowner.Classify(ctx, op, err), fmt.Errorf("the outcome of mkfs.%s is unknown; Terminate releases the owned image", f.kind))
 	}

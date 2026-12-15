@@ -426,7 +426,11 @@ func TestXFSPlan(t *testing.T) {
 	}
 	fresh := XFS{SizeMiB: 512, FormatImage: "formatter"}
 	plan, err = filesystemOf(fresh)
-	if err != nil || plan.validate() != nil || plan.formatCommand("id") != "mkfs.xfs -q -K -m uuid=id /dev/xvdb </dev/null 2>&1" {
+	if err != nil || plan.validate() != nil || plan.formatCommand("id", plan.SizeMiB) != `set -e
+mkdir /tmp/krbd-id
+cd /tmp/krbd-id
+mkfs.xfs -q -K -m uuid=id -d file=1,name=volume,size=512m </dev/null
+dd if=volume of=/dev/xvdb bs=1M conv=sparse,fsync` {
 		t.Fatalf("formatter %+v: %v", plan, err)
 	}
 	for _, fs := range []Filesystem{(*XFS)(nil), XFS{}, XFS{Source: &src, Mode: 0755}, XFS{Source: &src, FormatImage: "formatter"}, XFS{Source: &src, SizeMiB: 512}} {

@@ -90,7 +90,7 @@ func TestFilesystemChecks(t *testing.T) {
 				formatter := &testContainer{id: "formatter", exec: func(_ context.Context, argv []string) (supervised.Report, error) {
 					tool := "mkfs.ext4"
 					if _, ok := tc.value.(krbd.XFS); ok {
-						tool = "mkfs.xfs"
+						tool = "mkfs.xfs && command -v dd && dd if=/dev/null of=/dev/null bs=1M conv=sparse"
 					}
 					if !slices.Equal(argv, []string{"sh", "-c", "command -v " + tool + " || exit 42"}) {
 						t.Fatalf("unexpected command: %v", argv)
