@@ -611,7 +611,7 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	if !errors.Is(err, kernelclient.ErrUnresolved) {
 		t.Fatalf("Terminate with a SUT holding the mount returned %v", err)
 	}
-	t.Logf("KRBD_FS_BUSY %v", err)
+	t.Logf("KRBD_FS_BUSY consumer=%s %v", sut.GetContainerID(), err)
 	if err := fixture.Remount(ctx); !errors.Is(err, kernelclient.ErrUnresolved) {
 		t.Fatalf("Remount with a SUT holding the mount returned %v", err)
 	}
@@ -659,11 +659,15 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	if got := fsMust(t, ctx, again, digestScript("/data/payload")); got != written {
 		t.Fatalf("the SUT reads %s after the remount, wrote %s", got, written)
 	}
+	consumerID := again.GetContainerID()
 	if err := again.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := fixture.Terminate(ctx); err != nil {
+	removed := time.Now()
+	err = fixture.Terminate(ctx)
+	t.Logf("KRBD_FS_RELEASE consumer=%s removed=%s elapsed=%s helper=%s", consumerID, removed.UTC().Format(time.RFC3339Nano), time.Since(removed), fixture.GetContainerID())
+	if err != nil {
+		logFSBridgeEndpoints(t, cluster)
 		t.Fatal(err)
 	}
 	requireReleased(t, ctx, cluster, admin, fixture)
@@ -674,6 +678,35 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Fatalf("the bystander's bytes changed: %s, want %s", got, byDigest)
 	}
 	t.Logf("KRBD_FS_RESULT image=%s device=%s %d:%d client=%s uuid=%s payload=%s", p.ID, d.Path, d.Major, d.Minor, d.ClientID, before.UUID, written)
+}
+
+// logFSBridgeEndpoints snapshots the cluster bridge before registered
+// cleanup retries the release. A retained helper can itself keep an
+// endpoint, independently of the process holding the mount.
+func logFSBridgeEndpoints(t *testing.T, cluster *ceph.Container) {
+	t.Helper()
+	facts := harness.StaticFacts(cluster)
+	if facts.UsesHostNetwork {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	docker, err := mobycl.New(mobycl.FromEnv)
+	if err != nil {
+		t.Logf("open Docker client for bridge inspection: %v", err)
+		return
+	}
+	defer func() { _ = docker.Close() }()
+	bridge, err := docker.NetworkInspect(ctx, facts.NetworkName, mobycl.NetworkInspectOptions{})
+	if err != nil {
+		t.Logf("inspect cluster bridge: %v", err)
+		return
+	}
+	endpoints := make(map[string]string, len(bridge.Network.Containers))
+	for id, endpoint := range bridge.Network.Containers {
+		endpoints[id] = endpoint.EndpointID
+	}
+	t.Logf("KRBD_FS_BRIDGE network=%s endpoints_by_container=%v", bridge.Network.ID, endpoints)
 }
 
 // testKRBDFilesystemRefusals checks the refusals that create and format

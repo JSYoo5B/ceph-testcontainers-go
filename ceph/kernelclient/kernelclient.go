@@ -262,7 +262,12 @@ type UnresolvedError struct {
 func (e *UnresolvedError) Error() string {
 	parts := make([]string, 0, len(e.Resources))
 	for _, r := range e.Resources {
-		parts = append(parts, fmt.Sprintf("%s %s %s (%s)", r.Kind, r.ID, r.Outcome, r.Detail))
+		var part strings.Builder
+		fmt.Fprintf(&part, "%s %s %s (%s)", r.Kind, r.ID, r.Outcome, r.Detail)
+		for _, h := range r.Holders {
+			fmt.Fprintf(&part, " holder(namespace=%q pid=%d container=%q mounts=%q)", h.Namespace, h.PID, h.ContainerID, h.MountPoints)
+		}
+		parts = append(parts, part.String())
 	}
 	return fmt.Sprintf("%s: %v: %s; run kernelclient.Recover after the owners are gone", e.Op, ErrUnresolved, strings.Join(parts, "; "))
 }
