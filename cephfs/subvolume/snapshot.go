@@ -184,6 +184,10 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 	}
 	snapshot.Path = info.Path
 	identity.path, identity.createdAt, identity.dataPool, identity.ready = info.Path, info.CreatedAt, info.DataPool, true
+	if identity.subvolume.ownedSnapshots == nil {
+		identity.subvolume.ownedSnapshots = make(map[string]*snapshotRecord)
+	}
+	identity.subvolume.ownedSnapshots[name] = identity
 	return snapshot, nil
 }
 

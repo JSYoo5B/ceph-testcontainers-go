@@ -38,9 +38,9 @@ type retention struct {
 // disappearance or a retained descriptor with an empty list. Physical purging
 // may still be pending.
 //
-// After dispatch a retry only reconciles the captured snapshot set and retained
-// state, even if the reply was lost. A failed command can leave a live source
-// requiring native inspection or cluster cleanup. Never retry by name alone.
+// A retry first checks for retained state. After a refusal it can resend
+// only if the original live incarnation and captured snapshots still match.
+// An unreadable source requires native inspection or cluster cleanup.
 //
 //purpose:condition,lifetime
 func (volume *Subvolume) RemoveRetainingSnapshots(ctx context.Context) error {
@@ -57,8 +57,21 @@ func (volume *Subvolume) RemoveRetainingSnapshots(ctx context.Context) error {
 	if err := v.allowRemoval(id); err != nil {
 		return err
 	}
-	var commandErr error
-	if v.retention == nil {
+	if v.retention != nil {
+		if v.retention.confirmed {
+			return nil
+		}
+		info, err := fs.Volumes().SubvolumeInfo(ctx, v.Name, v.Group)
+		if err != nil {
+			return err
+		}
+		if info.State == "snapshot-retained" {
+			return v.confirmRetention(ctx, id)
+		}
+		if err := v.verifyLiveRetry(ctx, id); err != nil {
+			return err
+		}
+	} else {
 		if v.removalAttempted {
 			return errors.New("ordinary removal already attempted")
 		}
@@ -80,24 +93,54 @@ func (volume *Subvolume) RemoveRetainingSnapshots(ctx context.Context) error {
 		}
 		v.retention = &retention{snapshots: set}
 		v.Removed = true
-		args := fsbase.AppendGroup([]string{"fs", "subvolume", "rm", fs.Name(), v.Name}, v.Group)
-		_, commandErr = fs.Cluster().Ceph(ctx, append(args, "--retain-snapshots")...)
 	}
-	if v.retention.confirmed {
-		return nil
+	args := fsbase.AppendGroup([]string{"fs", "subvolume", "rm", fs.Name(), v.Name}, v.Group)
+	_, commandErr := fs.Cluster().Ceph(ctx, append(args, "--retain-snapshots")...)
+	return errors.Join(commandErr, v.confirmRetention(ctx, id))
+}
+
+// Dispatch fences ordinary live operations. Only this retry path may
+// recheck the original live identity after the fence has been raised.
+func (v *volumeRecord) verifyLiveRetry(ctx context.Context, id int64) error {
+	set, err := v.frozenSet(ctx)
+	if err != nil {
+		return err
 	}
+	if !maps.Equal(set, v.retention.snapshots) {
+		return errors.New("snapshot identities changed before retention retry")
+	}
+	info, err := v.Core.Volumes().SubvolumeInfo(ctx, v.Name, v.Group)
+	if err != nil {
+		return err
+	}
+	if info.State != "complete" || (info.Type != "subvolume" && info.Type != "clone") {
+		return errors.New("original live source unavailable for retention retry")
+	}
+	return v.CheckIdentity(id, info.Path, info.CreatedAt)
+}
+
+func (v *volumeRecord) confirmRetention(ctx context.Context, id int64) error {
 	if err := v.checkRetained(ctx, id); err != nil {
-		return errors.Join(commandErr, err)
+		return err
 	}
 	set, err := v.frozenSet(ctx)
 	if err != nil {
-		return errors.Join(commandErr, err)
+		return err
 	}
 	if !maps.Equal(set, v.retention.snapshots) {
-		return errors.Join(commandErr, errors.New("retained snapshot identities changed during removal"))
+		return errors.New("retained snapshot identities changed during removal")
 	}
+	// Check every snapshot across the transition, but keep obligations
+	// only for confirmed handles. Callers may later delete their own snapshots.
+	for name, saved := range set {
+		owned := v.ownedSnapshots[name]
+		if owned == nil || owned.removed || owned.path != saved.path || owned.createdAt != saved.createdAt || owned.dataPool != saved.pool {
+			delete(set, name)
+		}
+	}
+	v.retention.snapshots = set
 	v.retention.confirmed = true
-	return commandErr
+	return nil
 }
 
 func (v *volumeRecord) frozenSet(ctx context.Context) (map[string]frozenIdentity, error) {
@@ -108,6 +151,11 @@ func (v *volumeRecord) frozenSet(ctx context.Context) (map[string]frozenIdentity
 	}
 	set := make(map[string]frozenIdentity, len(names))
 	for _, name := range names {
+		if v.retention != nil && v.retention.confirmed {
+			if _, owned := v.retention.snapshots[name]; !owned {
+				continue
+			}
+		}
 		if err := validateName(name, false); err != nil {
 			return nil, err
 		}
@@ -151,7 +199,7 @@ func (s *snapshotRecord) checkSource(ctx context.Context, id int64) error {
 		return errors.New("reconcile the outstanding retained snapshot removal first")
 	}
 	saved := v.retention.snapshots[s.name]
-	if !v.retention.confirmed || saved.path != s.path || saved.createdAt != s.createdAt || saved.pool != s.dataPool {
+	if !v.retention.confirmed || v.ownedSnapshots[s.name] != s || saved.path != s.path || saved.createdAt != s.createdAt || saved.pool != s.dataPool {
 		return errors.New("snapshot identity not confirmed through retention")
 	}
 	return v.checkRetained(ctx, id)
@@ -196,6 +244,12 @@ func (s *snapshotRecord) reconcileRetained(ctx context.Context, id int64) error 
 		set, err := v.frozenSet(ctx)
 		if err != nil {
 			return err
+		}
+		if maps.Equal(set, v.retention.snapshots) {
+			// A refusal without effect leaves every original identity intact.
+			// Release the fence so a fresh call can repeat all dependency checks.
+			v.retention.pending = nil
+			return errors.New("retained snapshot remains present after removal")
 		}
 		if !maps.Equal(set, remaining) {
 			return errors.New("retained snapshot removal or surviving identities unconfirmed")

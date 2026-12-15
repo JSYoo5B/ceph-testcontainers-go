@@ -109,6 +109,7 @@ type volumeRecord struct {
 	volbase.Volume
 	removalAttempted bool
 	retention        *retention
+	ownedSnapshots   map[string]*snapshotRecord
 	fileQuota        *fileQuotaState
 	authorizations   map[*authorizationRecord]struct{}
 }
@@ -489,8 +490,8 @@ func (group *Group) Remove(ctx context.Context) error {
 // --retain-snapshots. Native Ceph refuses subvolumes with snapshots; use the
 // snapshot helpers to remove owned snapshots first. Trash purging is async.
 // Repeat removal after confirmed success is a no-op; external edits must not
-// race this operation. Restore this subvolume's pin overrides first. Its
-// filesystem, groups and pools remain available.
+// race this operation. Restore this subvolume's pin and file quota overrides
+// first. Its filesystem, groups and pools remain available.
 //
 //purpose:lifetime
 func (subvolume *Subvolume) Remove(ctx context.Context) error {
