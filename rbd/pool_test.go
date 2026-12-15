@@ -267,7 +267,9 @@ type rbdTestControl struct {
 	fail                      string
 	mapOverride, listOverride string
 	// watchers is the listwatchers output of the image's header.
-	watchers string
+	watchers            string
+	imageInfo, lockInfo string
+	missingImage        bool
 }
 
 func newRBDTestControl() *rbdTestControl {
@@ -330,9 +332,19 @@ func (control *rbdTestControl) Exec(_ context.Context, args []string, _ ...tcexe
 		case "rados --pool images listwatchers rbd_header.abc":
 			output = control.watchers
 		case "rbd info --pool images --image disk --format json":
-			output = `{"format":2,"id":"abc"}`
+			switch {
+			case control.missingImage:
+				output, code = "rbd: error opening image disk: (2) No such file or directory", 2
+			case control.imageInfo != "":
+				output = control.imageInfo
+			default:
+				output = `{"format":2,"id":"abc"}`
+			}
 		case "rados --pool images --format json lock info rbd_header.abc rbd_lock":
 			output = `{"name":"rbd_lock","type":"none","tag":"","lockers":[]}`
+			if control.lockInfo != "" {
+				output = control.lockInfo
+			}
 		default:
 			output, code = fmt.Sprintf("unexpected test command: %s", call), 1
 		}

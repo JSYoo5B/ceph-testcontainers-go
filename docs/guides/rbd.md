@@ -62,6 +62,20 @@ if err != nil {
 // The application in app uses /etc/ceph/ceph.conf and the pool "rbd".
 ```
 
+## Watch an exclusive lock handover
+
+Start `rbd.WatchImageClients(ctx, cluster.Container, "rbd", "", imageName, ceph.WatchConfig{})` before the first write.
+Read the buffered baseline, run the writers and evaluate each complete status with [rbd/expect](rbd-expect.md).
+A failed lock read produces a gap with no status, even if the watchers were readable.
+Check the result of `Stop` before fixture cleanup as described in [Watching state](contexts-and-cleanup.md#watching-state).
+
+The watch binds the cluster FSID, pool ID, namespace and format 2 image ID.
+It ends on confirmed loss or replacement, including reuse of the same name.
+A format 1 image lacks a stable ID.
+A poll reads watchers and locks separately, so it can straddle a handover or miss a short transition.
+`OwnerWatches` matches addresses and several handles can share one connection.
+Compare the managed lock cookie with the intended watcher and independently verify writes and fencing before concluding which client can write.
+
 ## Concepts and limits
 
 - Everything in [`ceph`](cluster.md) applies to the returned cluster:

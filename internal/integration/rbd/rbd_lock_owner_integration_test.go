@@ -113,20 +113,52 @@ func TestRBDPausedLockOwner(t *testing.T) {
 				}
 			}
 			harness.ExecOutput(t, ctx, first, "rbd", "create", pool+"/"+imageName, "--size", "16M")
+			w, err := rbd.WatchImageClients(ctx, cluster, pool, "", imageName, ceph.WatchConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := w.Stop(); err != nil {
+					t.Errorf("watch image clients: %v", err)
+				}
+			}()
 			clients := func(want expect.ImageClients) *rbd.ImageClientStatus {
 				t.Helper()
-				status, err := rbd.ImageClients(ctx, cluster, pool, "", imageName)
+				// Keep the immediate assertion independent of buffered samples.
+				current, err := rbd.ImageClients(ctx, cluster, pool, "", imageName)
 				if err != nil {
 					t.Fatal(err)
 				}
-				result, err := want.Evaluate(*status)
-				if err != nil {
-					t.Fatal(err)
+				if result, err := want.Evaluate(*current); err != nil || !result.Matched {
+					t.Fatalf("current clients: %+v, %v", result, err)
 				}
-				if !result.Matched {
-					t.Fatal(result)
+				wait, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				for {
+					select {
+					case <-wait.Done():
+						t.Fatalf("waiting for image clients %+v: %v", want, wait.Err())
+					case e, ok := <-w.Events():
+						if !ok {
+							t.Fatalf("image clients watch ended: %v", w.Stop())
+						}
+						if e.Err != nil {
+							t.Logf("image clients gap: %v", e.Err)
+							continue
+						}
+						result, err := want.Evaluate(*e.Status)
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Logf("RBD_LOCK event %d %s %+v matched=%t", e.Sequence, e.Kind, e.Status, result.Matched)
+						if result.Matched {
+							if e.Status.ImageID != current.ImageID {
+								t.Fatal("watch and immediate read disagree on image ID")
+							}
+							return current
+						}
+					}
 				}
-				return status
 			}
 			clients(expect.ImageClients{Lock: expect.ExclusiveLockFree, Unwatched: true})
 			start := func(ctr testcontainers.Container, workdir, payload string) {
