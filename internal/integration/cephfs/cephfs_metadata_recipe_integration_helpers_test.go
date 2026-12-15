@@ -438,10 +438,25 @@ func testCephFSMetadataRecipe(t *testing.T) {
 		t.Fatalf("%s/many was not split: %+v: %v", root, seen.Value, err)
 	}
 	frags := seen.Value
-	before := cephFSMDSReaddirRequests(t, ctx, cluster, mds)
+	sample := func() uint64 {
+		s, err := fs.MDSCounters(ctx, 0, "mds_server")
+		if err != nil || s.Active != m.MDS || len(s.Rows) != 1 {
+			t.Fatalf("MDS counter assignment: %v %+v", err, s.Active)
+		}
+		latency := s.Rows[0].Values["req_readdir_latency"].Average
+		if latency == nil || latency.Count != cephFSMDSReaddirRequests(t, ctx, cluster, mds) {
+			t.Fatal("readdir average disagrees with perf dump while client gated")
+		}
+		return latency.Count
+	}
+	before := sample()
 	actor.Open(t, ctx, "readdir")
 	listing := cephFSRecipeRows(t, actor.Receipt(t, ctx, 2))
-	requests := cephFSMDSReaddirRequests(t, ctx, cluster, mds) - before
+	after := sample()
+	if after < before {
+		t.Fatal("readdir counter reset")
+	}
+	requests := after - before
 	listing.get(t, "opendir", 0)
 	listing.get(t, "closedir", 0)
 	listed := listing.get(t, "readdir", 0)

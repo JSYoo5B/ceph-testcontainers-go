@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw",
-  "count": 63,
+  "count": 64,
   "entries": [
     {
       "current": "rgw.AdminCapability",
@@ -34,6 +34,14 @@
       "signature": "func(ctx context.Context, args ...string) ([]byte, error)",
       "receiver": "*Gateway",
       "proposed": "rgw.Gateway.Admin",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.Gateway.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (ceph.CounterSnapshot, error)",
+      "receiver": "*Gateway",
+      "proposed": "rgw.Gateway.Counters",
       "decision": "baseline"
     },
     {
