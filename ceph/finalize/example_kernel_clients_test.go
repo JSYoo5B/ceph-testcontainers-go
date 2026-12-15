@@ -14,8 +14,9 @@ import (
 // A test hands a kernel RBD mapping to its SUT. When the test fails, the
 // failure archive keeps the mapping's evidence (kernel-clients.json) before
 // the cleanups remove the SUT and then the mapping, and before the cluster is
-// terminated. The collection does not change the test's verdict. This example
-// is compiled, not run.
+// terminated. Finalization still terminates the cluster after a cleanup
+// error. If a retained mapping needs the cluster for a retry, manage the
+// cleanup sequence yourself. This example is compiled, not run.
 func ExampleFinalization_CollectKernelClient() {
 	// Use the same cluster that owns the client identity and the image.
 	kernelClientTest := func(t *testing.T, cluster *ceph.Container, identity *ceph.ClientConfig) {
