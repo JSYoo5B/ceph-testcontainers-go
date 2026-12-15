@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd/krbd",
-  "count": 33,
+  "count": 39,
   "types": {
     "rbd/krbd.Config": [
       "Config.Client field *ceph.ClientConfig",
@@ -46,6 +46,14 @@
       "SnapshotSource.Pool field string",
       "SnapshotSource.Snapshot field string",
       "SnapshotSource.SnapshotID field uint64"
+    ],
+    "rbd/krbd.XFS": [
+      "XFS.FormatImage field string",
+      "XFS.GID field int",
+      "XFS.Mode field fs.FileMode",
+      "XFS.SizeMiB field int",
+      "XFS.Source field *SnapshotSource",
+      "XFS.UID field int"
     ]
   }
 }

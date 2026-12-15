@@ -16,7 +16,7 @@ import (
 func TestFilesystemInvalidBeforeStart(t *testing.T) {
 	type unrecognized struct{ krbd.Ext4 }
 	for _, value := range []krbd.Filesystem{
-		(*krbd.Ext4)(nil),
+		(*krbd.Ext4)(nil), (*krbd.XFS)(nil), krbd.XFS{SizeMiB: 512, Source: &krbd.SnapshotSource{}},
 		unrecognized{},
 		krbd.Ext4{SizeMiB: 64},
 		krbd.Ext4{FormatImage: "formatter", Source: &krbd.SnapshotSource{Pool: "pool", Image: "base", Snapshot: "snap"}},
@@ -46,6 +46,7 @@ func TestFilesystemInspectLevel(t *testing.T) {
 }
 
 func TestFilesystemChecks(t *testing.T) {
+	xfs := krbd.XFS{SizeMiB: 512, FormatImage: "formatter"}
 	fresh := krbd.Ext4{SizeMiB: 64, FormatImage: "formatter"}
 	clone := krbd.Ext4{Source: &krbd.SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}}
 	for name, tc := range map[string]struct {
@@ -56,6 +57,10 @@ func TestFilesystemChecks(t *testing.T) {
 		fs, tool, verdict  State
 		failure            error
 	}{
+		"xfs":                  {value: xfs, registration: "xfs", fs: StateObserved, tool: StateObserved, verdict: StateObserved},
+		"xfs missing":          {value: xfs, registration: "ext4", fs: StateUnavailable, tool: StateObserved, verdict: StateUnavailable},
+		"xfs failed read":      {value: xfs, registration: "xfs", readExit: 1, fs: StateUnknown, tool: StateObserved, verdict: StateUnknown, failure: ceph.ErrNativeFailure},
+		"xfs clone":            {value: krbd.XFS{Source: clone.Source}, registration: "xfs", fs: StateObserved, verdict: StateObserved},
 		"raw":                  {verdict: StateObserved},
 		"clone":                {value: &clone, registration: "ext4", fs: StateObserved, verdict: StateObserved},
 		"fresh":                {value: fresh, registration: "nodev\tproc\n\text4\n", fs: StateObserved, tool: StateObserved, verdict: StateObserved},
@@ -83,7 +88,11 @@ func TestFilesystemChecks(t *testing.T) {
 			probes := &testProbes{starts: []testStart{{ctr: client}}}
 			if tc.tool != "" {
 				formatter := &testContainer{id: "formatter", exec: func(_ context.Context, argv []string) (supervised.Report, error) {
-					if !slices.Equal(argv, []string{"sh", "-c", "command -v mkfs.ext4 || exit 42"}) {
+					tool := "mkfs.ext4"
+					if _, ok := tc.value.(krbd.XFS); ok {
+						tool = "mkfs.xfs"
+					}
+					if !slices.Equal(argv, []string{"sh", "-c", "command -v " + tool + " || exit 42"}) {
 						t.Fatalf("unexpected command: %v", argv)
 					}
 					if tc.cancel {

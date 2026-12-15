@@ -102,9 +102,9 @@ type Config struct {
 	// host-network cluster is refused with ceph.ErrInvalidRequest: there the
 	// helper has no endpoint of its own.
 	HelperNetwork bool
-	// Filesystem selects the filesystem mode with an Ext4 value. Nil selects a raw mapping.
+	// Filesystem selects the filesystem mode with an Ext4 or XFS value. Nil selects a raw mapping.
 	// In filesystem mode, Run creates Image itself,
-	// maps it and mounts its ext4 filesystem for WithMount, instead of
+	// maps it and mounts its selected filesystem for WithMount, instead of
 	// mapping an existing image. It excludes Snapshot and ReadOnly.
 	Filesystem Filesystem
 }
@@ -173,7 +173,7 @@ type Container struct {
 // with an error.
 //
 // With Config.Filesystem, Run needs an unused destination name. It creates
-// and formats a fresh image or clones a snapshot and keeps its ext4 data.
+// and formats a fresh image or clones a snapshot and preserves its filesystem.
 // Use WithMount instead of WithDevice. Remove consumers before Terminate
 // so it can unmount, unmap and remove the image it can prove it created.
 // A partial failure can leave an image whose ownership is uncertain.

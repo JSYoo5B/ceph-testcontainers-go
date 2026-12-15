@@ -27,12 +27,29 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// Filesystem selects how Run prepares a mounted filesystem. Use Ext4 or
-// a non-nil *Ext4. WithConfig copies the configuration and snapshot source.
+// Filesystem selects how Run prepares a mounted filesystem. Use Ext4 or XFS,
+// by value or non-nil pointer. WithConfig copies the configuration and snapshot source.
 // A nil interface selects raw mapping. Other implementations are refused.
 type Filesystem interface{ filesystem() }
 
 func (Ext4) filesystem() {}
+
+// XFS selects a single-device, whole-image XFS filesystem. SizeMiB,
+// FormatImage, UID, GID and Mode have the same meanings as on Ext4.
+// Use a formatter with mkfs.xfs and enough space for its default geometry
+// (for example 512 MiB with xfsprogs 6.6). For a clone set only Source.
+// The seed must be cleanly unmounted before taking its snapshot. Clones
+// mount with nouuid so two children can retain the same on-disk UUID.
+// Ownership still depends on the image, mapping and mount identities.
+type XFS struct {
+	SizeMiB     int
+	FormatImage string
+	UID, GID    int
+	Mode        fs.FileMode
+	Source      *SnapshotSource
+}
+
+func (XFS) filesystem() {}
 
 // Ext4 configures the filesystem mode of Run: a fresh ext4
 // filesystem on a new image (SizeMiB and FormatImage), or the ext4
@@ -132,18 +149,34 @@ type filesystemPlan struct {
 
 func filesystemOf(value any) (filesystemPlan, error) {
 	switch f := value.(type) {
+	case *XFS:
+		if f != nil {
+			return filesystemOf(*f)
+		}
+	case XFS:
+		f.Source = copySource(f.Source)
+		return filesystemPlan{value: f, kind: "xfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: xfsCommand}, nil
 	case *Ext4:
 		if f != nil {
 			return filesystemOf(*f)
 		}
 	case Ext4:
-		if f.Source != nil {
-			source := *f.Source
-			f.Source = &source
-		}
+		f.Source = copySource(f.Source)
 		return filesystemPlan{value: f, kind: "ext4", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: ext4Command}, nil
 	}
 	return filesystemPlan{}, fmt.Errorf("unsupported or nil filesystem configuration %T", value)
+}
+
+func copySource(source *SnapshotSource) *SnapshotSource {
+	if source == nil {
+		return nil
+	}
+	copied := *source
+	return &copied
+}
+
+func xfsCommand(id string) string {
+	return "mkfs.xfs -q -K -m uuid=" + id + " " + formatDevice + " </dev/null 2>&1"
 }
 
 func ext4Command(id string) string {
@@ -166,7 +199,7 @@ func init() {
 func validateFilesystem(config Config) error {
 	switch {
 	case config.Snapshot != "":
-		return errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Ext4.Source")
+		return errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Source")
 	case config.ReadOnly:
 		return errors.New("Filesystem excludes ReadOnly")
 	}
@@ -177,25 +210,25 @@ func validateFilesystem(config Config) error {
 func (f filesystemPlan) validate() error {
 	switch {
 	case f.Mode&^fs.ModePerm != 0:
-		return fmt.Errorf("Ext4.Mode %v has bits other than permissions", f.Mode)
+		return fmt.Errorf("Mode %v has bits other than permissions", f.Mode)
 	case f.UID < 0 || f.GID < 0:
-		return errors.New("Ext4.UID and GID must not be negative")
+		return errors.New("UID and GID must not be negative")
 	}
 	if f.Source == nil {
 		switch {
 		case f.SizeMiB <= 0:
-			return errors.New("Ext4.SizeMiB must be positive for a fresh filesystem")
+			return errors.New("SizeMiB must be positive for a fresh filesystem")
 		case f.FormatImage == "":
-			return errors.New("Ext4.FormatImage is required for a fresh filesystem")
+			return errors.New("FormatImage is required for a fresh filesystem")
 		}
 		return nil
 	}
 	s := f.Source
 	switch {
 	case f.SizeMiB != 0 || f.FormatImage != "":
-		return errors.New("Ext4.Source excludes SizeMiB and FormatImage: a clone is never formatted")
+		return errors.New("Source excludes SizeMiB and FormatImage: a clone is never formatted")
 	case f.UID != 0 || f.GID != 0 || f.Mode != 0:
-		return errors.New("Ext4.Source excludes UID, GID and Mode: a clone keeps its snapshot's owners")
+		return errors.New("Source excludes UID, GID and Mode: a clone keeps its snapshot's owners")
 	case !naming.ExistingPool.MatchString(s.Pool):
 		return fmt.Errorf("invalid source pool name %q", s.Pool)
 	case s.Namespace != "" && !naming.PoolResource.MatchString(s.Namespace):
@@ -598,8 +631,7 @@ func execFormatter(ctx context.Context, ctr testcontainers.Container, script str
 	return code, strings.TrimSpace(string(data)), nil
 }
 
-// formatterCapability checks that FormatImage has mkfs.ext4 before anything
-// is created.
+// formatterCapability checks the selected mkfs tool before image creation.
 func (c *Container) formatterCapability(ctx context.Context, kind, img string) (err error) {
 	ctr, err := c.startFormatter(ctx, img, "")
 	defer func() { err = errors.Join(err, c.dropFormatters(ctx)) }()
@@ -644,9 +676,8 @@ func (c *Container) prepareFilesystem(ctx context.Context) error {
 // format starts a formatter container that holds the owned device open,
 // checks under the engine lock that the formatter holds the record's own
 // mapping and that it is blank, and then formats it with the filesystem
-// UUID id. mkfs.ext4 runs without -F, so it refuses a device that is in
-// use. The formatter is removed before format returns, or by Terminate
-// before the device is released.
+// UUID id. Neither formatter is forced. The formatter is removed before
+// format returns, or by Terminate before the device is released.
 func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (err error) {
 	const op = "format the filesystem image"
 	ctr, err := c.startFormatter(ctx, f.FormatImage, c.Device.Path)
@@ -696,6 +727,9 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 		return err
 	}
 	spec["fstype"] = f.kind
+	if f.kind == "xfs" && f.Source != nil {
+		spec["clone"] = true
+	}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return err
@@ -732,7 +766,7 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 // separately started consumer container at target: a bind mount whose
 // source is the mount point in the engine daemon's mount namespace, so the
 // consumer needs no Ceph or filesystem tool, credential, device or
-// privilege. Run the consumer as Ext4.UID to write to the root
+// privilege. Run the consumer as the configured UID to write to the root
 // directory. The consumer's bind keeps the filesystem mounted and the
 // device mapped: Terminate the consumer before the fixture, and before
 // Remount.

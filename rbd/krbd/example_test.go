@@ -314,3 +314,54 @@ func run(ctx context.Context, ctr testcontainers.Container, script string) strin
 	}
 	return strings.Fields(string(data) + " -")[0]
 }
+
+// Build krbd-xfs with xfsprogs as shown in the kernel RBD guide.
+// The file consumer uses the same mount handoff for ext4 and XFS.
+func ExampleXFS() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	var volume *krbd.Container
+	var sut testcontainers.Container
+	defer func() {
+		if sut != nil && !cleanup(sut) {
+			return
+		}
+		if volume != nil && !cleanup(volume) {
+			return
+		}
+		if cluster != nil {
+			cleanup(cluster)
+		}
+	}()
+	if err != nil {
+		panic(err)
+	}
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
+		panic(err)
+	}
+	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
+		panic(err)
+	}
+	client, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=krbd"})
+	if err != nil {
+		panic(err)
+	}
+	facts, err := ceph.FactsOf(cluster.Container)
+	if err != nil {
+		panic(err)
+	}
+	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+		Cluster: cluster.Container, Client: client, Pool: "krbd", Image: "work",
+		Filesystem: krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750},
+	}))
+	if err != nil {
+		panic(err)
+	}
+	sut, err = testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), volume.WithMount("/data"),
+		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "1000:1000" }))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(run(ctx, sut, "echo ready > /data/state && sync && cat /data/state"))
+}

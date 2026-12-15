@@ -349,3 +349,48 @@ func TestFilesystemRefusesIncompleteOrConflictingIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestXFSRecoveryIdentity(t *testing.T) {
+	for _, phase := range []string{"intent", "confirmed"} {
+		for _, change := range []string{"valid", "external log", "realtime", "zero", "wrong uuid", "wrong type"} {
+			t.Run(phase+"/"+change, func(t *testing.T) {
+				e := newEngine(t)
+				write(t, filesystemFixture(t, e, phase), strings.Replace(ext4With("90", fsPoint, "rw,nouuid"), "ext4", "xfs", 1))
+				record := loadRecord(t, e)
+				fs := record["fs"].(map[string]any)
+				fs["fstype"] = "xfs"
+				if phase == "confirmed" {
+					fs["native"].(map[string]any)["fstype"] = "xfs"
+				}
+				raw, _ := json.Marshal(record)
+				write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(raw))
+				block := make([]byte, 4096)
+				copy(block, "XFSB")
+				block[55] = 1
+				copy(block[32:48], ext4Image(4096, fsUUID)[1024+0x68:])
+				switch change {
+				case "external log":
+					block[55] = 0
+				case "realtime":
+					block[23] = 1
+				case "zero":
+					clear(block[32:48])
+				case "wrong uuid":
+					block[32]++
+				case "wrong type":
+					block = ext4Image(4096, fsUUID)
+				}
+				e.blockDevice(t, "1", block)
+				if change == "valid" {
+					if got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]; got["outcome"] != "orphaned" {
+						t.Fatal(got)
+					}
+					return
+				}
+				if got := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]; got["outcome"] != "ambiguous" {
+					t.Fatal(got)
+				}
+			})
+		}
+	}
+}
