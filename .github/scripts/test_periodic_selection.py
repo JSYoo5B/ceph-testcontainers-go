@@ -162,6 +162,70 @@ class SelectionTests(unittest.TestCase):
             if item['network'] in ('', networks[0]):
                 self.assertEqual(item['tests'], sorted(full))
 
+    def test_chunk_budget_tracks_the_actual_mix_and_directed_work(self):
+        cells = [('20.2.5', 'pruned'), ('19.2.6', 'pruned'), ('19.2.5', 'upstream')]
+        items = sample.candidates(self.catalog)
+        patch = sample.patch_entries(self.catalog, '19.2.6')[0]
+        patch_key = sample.selection_key(patch)
+        long = next(k for k, e in items.items() if e['native_seconds'] == 1200
+                    and not sample.once_per_draw(e) and not sample.optional_roles(e) and k != patch_key)
+        once = next(k for k, e in items.items() if sample.once_per_draw(e))
+        short = sorted(k for k, e in items.items() if not sample.once_per_draw(e)
+                       and not sample.optional_roles(e) and k not in (long, patch_key))[:15]
+        items = {k: items[k] for k in [once, long, patch_key, *short]}
+        costs = {k: min(60, e['native_seconds']) for k, e in items.items()}
+        costs.update({long: 950, patch_key: 300})
+        rows = {k: {'baseline': 0, 'attempts': 1, 'timed_attempts': 1, 'native_seconds': cost}
+                for k, cost in costs.items()}
+        sizes = {True: [], False: []}
+        saw_once = saw_directed = saw_overlap = False
+        with mock.patch.object(sample, 'candidates', return_value=items), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells), \
+                mock.patch.object(sample, 'read_counters', return_value=('read', {'counters': rows})):
+            for seed in range(30):
+                bundle = self.bundle(seed=f'mix-{seed}')
+                selection = bundle['selection']
+                keys = {d['key'] for d in selection['drawn']}
+                sizes[long in keys].append(len(keys))
+                entries = [e for run in bundle['runs'] for e in run['entries']]
+                saw_once |= any(sample.once_per_draw(e) for e in entries)
+                for run in bundle['runs'][1:]:
+                    self.assertEqual(sum(e['id'] == patch['id'] for e in run['entries']), 1)
+                    self.assertEqual(patch['id'] in run.get('directed', []), patch_key not in keys)
+                saw_directed |= patch_key not in keys
+                saw_overlap |= patch_key in keys
+                total = 120 * len(bundle['runs']) + sum(40 + costs[sample.selection_key(e)] for e in entries)
+                self.assertEqual(selection['estimated_seconds'], total)
+                self.assertEqual(selection['headroom_seconds'], 40 * 60)
+                self.assertLessEqual(total + selection['headroom_seconds'], 110 * 60)
+        self.assertTrue(saw_once)
+        self.assertTrue(saw_directed)
+        self.assertTrue(saw_overlap)
+        self.assertTrue(sizes[True] and sizes[False])
+        self.assertLess(max(sizes[True]), min(sizes[False]))
+
+    def test_balancing_skips_a_whole_group_only_when_its_cells_exceed_budget(self):
+        items = sample.candidates(self.catalog)
+        patch = sample.selection_key(sample.patch_entries(self.catalog, '19.2.6')[0])
+        long = next(k for k, e in items.items() if e['native_seconds'] == 1200
+                    and not sample.once_per_draw(e) and not sample.optional_roles(e) and k != patch)
+        # The long entry fits alone. Two extra 340-second executions would
+        # push the same group past the deadline on the second set of cells.
+        rows = {k: {'attempts': 1, 'baseline': 1, 'timed_attempts': 1, 'native_seconds': 60}
+                for k in items}
+        rows[long].update(baseline=0, native_seconds=1200)
+        rows[patch]['native_seconds'] = 300
+        plain = [('20.2.5', 'pruned'), ('20.2.5', 'upstream'), ('21.2.0', 'pruned')]
+        directed = [plain[0], ('19.2.6', 'pruned'), ('19.2.5', 'upstream')]
+        with mock.patch.object(sample, 'read_counters', return_value=('read', {'counters': rows})), \
+                mock.patch.object(sample, 'draw_cells', side_effect=[plain, directed]):
+            first = self.bundle(component='balancing')['selection']
+            second = self.bundle(component='balancing')['selection']
+        self.assertEqual(first['anchor'], long)
+        self.assertEqual(first['group'], [long])
+        self.assertNotIn(long, second['group'])
+        self.assertLessEqual(second['estimated_seconds'], 4200)
+
     def test_release_independent_entries_run_on_one_cell(self):
         for number in range(40):
             bundle = self.bundle(seed='once-' + str(number))
@@ -770,50 +834,30 @@ class HybridDrawTests(unittest.TestCase):
         self.assertEqual([sample.split(n) for n in range(1, 11)],
                          [(1, 0), (1, 1), (2, 1), (2, 2), (3, 2), (4, 2), (4, 3), (5, 3), (5, 4), (6, 4)])
 
-    def test_example_draw_of_five(self):
-        counters = {'k' + str(n): 10 for n in range(20)}
-        counters.update(low1=0, low2=1)
-        drawn = sample.hybrid_draw(random.Random('five'), counters, 5)
-        shares = [d['component'] for d in drawn]
-        self.assertEqual((shares.count('random'), shares.count('balancing')), (3, 2))
-        self.assertEqual(len({d['key'] for d in drawn}), 5)
-        balancing = {d['key'] for d in drawn if d['component'] == 'balancing'}
-        randoms = {d['key'] for d in drawn if d['component'] == 'random'}
-        # The balancing share takes the lowest counters the random share left.
-        lowest = sorted((k for k in counters if k not in randoms), key=counters.get)[:2]
-        self.assertEqual({counters[k] for k in balancing}, {counters[k] for k in lowest})
-
-    def test_random_share_ignores_counters_and_ties_break_at_random(self):
-        counters = {'high': 1000, **{'k' + str(n): 0 for n in range(9)}}
-        random_keys, balancing_firsts = set(), set()
-        for seed in range(400):
-            drawn = sample.hybrid_draw(random.Random(seed), counters, 2)
-            random_keys |= {d['key'] for d in drawn if d['component'] == 'random'}
-            balancing_firsts |= {d['key'] for d in drawn if d['component'] == 'balancing'}
-        # Every candidate stays reachable by the random share, the most
-        # executed one too, and no fixed name order decides a tie.
-        self.assertEqual(random_keys, set(counters))
-        self.assertNotIn('high', balancing_firsts)
-        self.assertGreater(len(balancing_firsts), 3)
-
-    def test_order_is_shuffled_so_balancing_is_not_always_last(self):
-        counters = {'k' + str(n): n for n in range(30)}
-        positions = set()
+    def test_anchor_selects_its_whole_group_only_once(self):
+        counters = {'high': 1000, 'low': 0, 'middle': 2, 'other': 3}
+        by_key = {'high': 0, 'low': 0, 'middle': 1, 'other': 1}
+        firsts = set()
         for seed in range(50):
-            drawn = sample.hybrid_draw(random.Random(seed), counters, 5)
-            positions |= {i for i, d in enumerate(drawn) if d['component'] == 'balancing'}
+            order = list(sample.group_order(random.Random(seed), by_key, counters, 'random'))
+            self.assertEqual(order, list(sample.group_order(random.Random(seed), by_key, counters, 'random')))
+            self.assertEqual(sorted(i for _, i in order), [0, 1])
+            firsts.add(order[0][0])
+            self.assertEqual(list(sample.group_order(random.Random(seed), by_key, counters, 'balancing')),
+                             [('low', 0), ('middle', 1)])
+        self.assertEqual(firsts, set(counters))
+
+    def test_shuffled_schedule_and_random_ties(self):
+        firsts, positions = set(), set()
+        for seed in range(50):
+            rng = random.Random(seed)
+            schedule = sample.group_schedule(rng)
+            self.assertEqual((schedule.count('random'), schedule.count('balancing')), sample.split(sample.CHUNKS))
+            positions.add(schedule.index('balancing'))
+            firsts.add(next(sample.group_order(rng, {'a': 0, 'b': 1}, {'a': 2, 'b': 2}, 'balancing'))[0])
+        self.assertEqual(firsts, {'a', 'b'})
         self.assertIn(0, positions)
-
-    def test_small_pools_draw_each_candidate_at_most_once(self):
-        for size in (1, 2, 5, 9):
-            drawn = sample.hybrid_draw(random.Random(size), {'a': 3, 'b': 0}, size)
-            self.assertEqual(len(drawn), min(size, 2))
-            self.assertEqual(len({d['key'] for d in drawn}), len(drawn))
-
-    def test_draw_is_reproducible_from_its_seed(self):
-        counters = {'k' + str(n): n % 4 for n in range(40)}
-        self.assertEqual(sample.hybrid_draw(random.Random('s'), counters, 7),
-                         sample.hybrid_draw(random.Random('s'), counters, 7))
+        self.assertGreater(len(positions), 1)
 
     def test_new_candidates_start_at_the_active_minimum(self):
         rows = {'old': {'attempts': 7, 'baseline': 0}, 'older': {'attempts': 1, 'baseline': 3},
@@ -824,28 +868,8 @@ class HybridDrawTests(unittest.TestCase):
         self.assertEqual(counters, {'old': 7, 'older': 4, 'new1': 4, 'new2': 4})
         self.assertEqual(initialized, ['new1', 'new2'])
         self.assertEqual(sample.initialize(['a', 'b'], {}), ({'a': 0, 'b': 0}, 0, ['a', 'b']))
-        # A low counter takes balancing slots, while the random share can
-        # still choose the others.
-        counters = {'new': 0, **{'k' + str(n): 9 for n in range(10)}}
-        seen = set()
-        for seed in range(100):
-            drawn = sample.hybrid_draw(random.Random(seed), counters, 2)
-            self.assertIn('new', {d['key'] for d in drawn})
-            seen |= {d['key'] for d in drawn}
-        self.assertEqual(seen, set(counters))
-
-    def test_size_follows_the_budget_and_observed_costs(self):
+    def test_costs_follow_observations_and_native_bounds(self):
         bound = {'native_seconds': 1200}
-        items = {'k' + str(n): bound for n in range(100)}
-        cheap = sample.expected_seconds(items, {k: {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 200}
-                                               for k in items})
-        dear = sample.expected_seconds(items, {k: {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 1600}
-                                              for k in items})
-        sizes = {sample.draw_size(cheap, cells) for cells in (1, 2, 3)}
-        self.assertEqual(len(sizes), 3)
-        self.assertGreater(sample.draw_size(cheap, 3), sample.draw_size(dear, 3))
-        per_cell = sample.TARGET_NATIVE_SECONDS / 3 - sample.CELL_OVERHEAD_SECONDS
-        self.assertEqual(sample.draw_size(cheap, 3), int(per_cell // 100))
         # An unobserved candidate costs the median observed mean, and nothing
         # more than its native bound; with no observation at all, the
         # measured fallback.
@@ -854,8 +878,6 @@ class HybridDrawTests(unittest.TestCase):
                                          'other': {'attempts': 3, 'timed_attempts': 3, 'native_seconds': 300}})
         self.assertEqual(mixed, {'seen': 300, 'other': 100, 'new': 60})
         self.assertEqual(sample.expected_seconds({'a': bound}, {}), {'a': sample.FALLBACK_NATIVE_SECONDS})
-        self.assertEqual(sample.draw_size({'a': 10, 'b': 10}, 1), 2)
-        self.assertEqual(sample.draw_size({'a': 100000}, 3), 1)
 
 
 class CounterTests(unittest.TestCase):
@@ -890,6 +912,83 @@ class CounterTests(unittest.TestCase):
             key(a): {'attempts': 2, 'baseline': 0, 'timed_attempts': 2, 'native_seconds': 80},
             key(b): {'attempts': 1, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0}})
 
+    def test_review_timeout_observation_is_capped_after_averaging(self):
+        key = next(k for k, e in self.items.items() if e['native_seconds'] == 1200)
+        item = self.items[key]
+        receipts = [self.receipt([item], [started(item, 1230.01)])]
+        projection = sample.counter_projection(receipts)
+        self.assertEqual(sample.group_inputs(self.catalog, projection)[1][key], 1200)
+        receipts.append(self.receipt([item], [started(item, 100)], execution='2-1'))
+        projection = sample.counter_projection(receipts)
+        self.assertEqual(sample.group_inputs(self.catalog, projection)[1][key], 665.005)
+
+    def test_review_directed_time_belongs_to_exact_cell_without_a_counter(self):
+        item = sample.patch_entries(self.catalog, '19.2.7')[0]
+        key = sample.selection_key(item)
+        receipt = self.receipt([item], [started(item, 243.57)], release='19.2.7',
+                               source='upstream', directed=[item['id']])
+        projection = sample.counter_projection([receipt])
+        self.assertEqual(projection['counters'], {})
+        self.assertEqual(projection['recent_seconds'], {})
+        cells = [('19.2.7', 'upstream'), ('19.2.7', 'pruned'), ('19.2.6', 'upstream')]
+        other = next(k for k, e in self.items.items() if k != key and not sample.optional_roles(e)
+                     and not sample.once_per_draw(e) and e['native_seconds'] >= 185)
+        with mock.patch.object(sample, 'read_counters', return_value=('read', projection)), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells), \
+                mock.patch.object(sample, 'pack_groups', return_value=[[other], [key]]), \
+                mock.patch.object(sample, 'group_order', side_effect=[[(other, 0)], [(key, 1)]]):
+            extra = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='extra')
+            overlap = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='overlap')
+        self.assertEqual(extra['selection']['estimated_seconds'], 3 * 120 + 6 * 40 + 5 * 185 + 243.57)
+        self.assertEqual(overlap['selection']['estimated_seconds'], 3 * (120 + 40) + 2 * 185 + 243.57)
+        run = overlap['runs'][0]
+        self.assertEqual(run['entries'], [item])
+        counted = self.receipt(run['entries'], [started(item, 250)], directed=run.get('directed', []))
+        self.assertEqual(sample.counter_projection([counted])['counters'][key]['attempts'], 1)
+        self.assertEqual(sample.group_inputs(self.catalog, projection)[2], 3 * (243.57 + 40))
+
+    def test_review_overlap_can_put_a_group_over_budget(self):
+        cells = [('20.2.5', 'pruned'), ('19.2.7', 'upstream'), ('19.2.2', 'upstream')]
+        rgw = sample.patch_entries(self.catalog, '19.2.7')[0]
+        discovery = sample.patch_entries(self.catalog, '19.2.2')[0]
+        key = sample.selection_key(rgw)
+        rows = {k: {'baseline': int(k != key), 'attempts': 1, 'timed_attempts': 1,
+                    'native_seconds': 1150 if k == key else 60} for k in self.items}
+        exact = {'19.2.7/upstream/' + rgw['id']: 1180, '19.2.2/upstream/' + discovery['id']: 200}
+        projection = {'counters': rows, 'directed_seconds': exact}
+        with mock.patch.object(sample, 'read_counters', return_value=('read', projection)), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells):
+            def draw():
+                return sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='boundary',
+                                          component='balancing')['selection']
+            # 360 cell setup + 160 execution overhead + 2*1150 + 1180 + 200.
+            at_limit = draw()
+            self.assertEqual(at_limit['anchor'], key)
+            self.assertEqual(at_limit['estimated_seconds'], 4200)
+            exact['19.2.7/upstream/' + rgw['id']] = 1200
+            self.assertNotIn(key, draw()['group'])
+
+    def test_review_excluded_anchor_does_not_consume_its_group(self):
+        mgr = next(k for k, e in self.items.items() if sample.optional_roles(e))
+        a, b = [k for k, e in self.items.items() if not sample.optional_roles(e)
+                and not sample.once_per_draw(e)][:2]
+        groups = [[mgr, a], [b]]
+        rows = {k: {'attempts': 0, 'baseline': n, 'timed_attempts': 0, 'native_seconds': 0}
+                for n, k in enumerate([mgr, b, a])}
+        cells = [('20.2.5', 'upstream'), ('21.2.0', 'upstream'), ('19.2.4', 'upstream')]
+        with mock.patch.object(sample, 'candidates', return_value={k: self.items[k] for k in rows}), \
+                mock.patch.object(sample, 'read_counters', return_value=('read', {'counters': rows})), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells), \
+                mock.patch.object(sample, 'pack_groups', return_value=groups):
+            def pick():
+                return sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='mgr',
+                                          component='balancing')['selection']['anchor']
+            self.assertEqual(pick(), b)
+            rows[b]['baseline'] = 3
+            self.assertEqual(pick(), a)
+            groups[:] = [[mgr], [a, b]]
+            self.assertEqual(pick(), a)
+
     def test_collection_is_idempotent_and_keeps_concurrent_runs(self):
         a, b = list(self.items.values())[:2]
         first = self.receipt([a], [started(a, 10)], execution='10-1')
@@ -907,10 +1006,50 @@ class CounterTests(unittest.TestCase):
             scenario_history.collect(root / 'history', root / 'two')
             saved = json.loads((root / 'history' / scenario_history.PERIODIC_COUNTERS).read_text())
             names = sorted(p.name for p in (root / 'history/periodic').iterdir())
+            index = json.loads((root / 'history' / scenario_history.PERIODIC_GROUPS).read_text())
+        self.assertEqual(sorted(k for group in index['groups'] for k in group), sorted(self.items))
         self.assertEqual(saved['counters'], {
             sample.selection_key(a): {'attempts': 1, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 10},
             sample.selection_key(b): {'attempts': 1, 'baseline': 0, 'timed_attempts': 1, 'native_seconds': 20}})
-        self.assertEqual(names, ['10-1-20.2.4-pruned.json', '11-1-21.2.0-upstream.json', 'counters.json'])
+        self.assertEqual(names, ['10-1-20.2.4-pruned.json', '11-1-21.2.0-upstream.json', 'counters.json', 'groups.json'])
+
+    def test_history_groups_are_reused_and_catalogue_drift_rebuilds_once(self):
+        key = next(iter(self.items))
+        receipts = [self.receipt([self.items[key]], [started(self.items[key], seconds)], execution=f'{n}-1')
+                    for n, seconds in enumerate([900, 10, 20, 30, 40, 50], 1)]
+        projection = sample.counter_projection(reversed(receipts))
+        self.assertEqual(projection['recent_seconds'][key], 30)
+        index = sample.group_projection(*sample.group_inputs(self.catalog, projection))
+        groups = index['groups']
+        self.assertEqual(sorted(k for group in groups for k in group), sorted(self.items))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'counters.json'
+            def firing():
+                sample.write(path, projection)
+                sample.write(path.with_name('groups.json'), index)
+                return sample.chunked_plan(self.catalog, SHA, 'sample', NOW, seed='groups',
+                                           counters_path=path, counters_status='read')
+            with mock.patch.object(sample, 'pack_groups', side_effect=AssertionError('repacked saved groups')):
+                for bundle in firing()['chunks']:
+                    selection = bundle['selection']
+                    self.assertEqual(selection['group_source'], 'history')
+                    self.assertIn(selection['group'], groups)
+                    self.assertIn(selection['anchor'], selection['group'])
+                    self.assertCountEqual(selection['group'], [d['key'] for d in selection['drawn']])
+            for change in ('missing', 'duplicate', 'stale', 'reversed'):
+                index = sample.group_projection(*sample.group_inputs(self.catalog, projection))
+                index['groups'] = copy.deepcopy(groups)
+                if change == 'missing':
+                    index['groups'][0].pop()
+                elif change == 'duplicate':
+                    index['groups'][0].append(key)
+                elif change == 'reversed':
+                    index['by_key'][key] = -1
+                else:
+                    index['inputs_sha256'] = 'old catalogue'
+                with mock.patch.object(sample, 'pack_groups', wraps=sample.pack_groups) as pack:
+                    self.assertTrue(all(b['selection']['group_source'] == 'rebuilt' for b in firing()['chunks']))
+                    pack.assert_called_once()
 
     def test_chunks_of_one_firing_keep_their_receipts_apart(self):
         # Two chunks of one run attempt that drew the same cell.
@@ -930,7 +1069,7 @@ class CounterTests(unittest.TestCase):
             for bad in ('../x', -1, sample.CHUNKS, True):
                 with self.assertRaises(ValueError):
                     sample.validate_receipt(chunked(a, 10, bad))
-        self.assertEqual(names, ['12-1-c0-20.2.4-pruned.json', '12-1-c1-20.2.4-pruned.json', 'counters.json'])
+        self.assertEqual(names, ['12-1-c0-20.2.4-pruned.json', '12-1-c1-20.2.4-pruned.json', 'counters.json', 'groups.json'])
         self.assertEqual({key: row['attempts'] for key, row in saved['counters'].items()},
                          {sample.selection_key(a): 1, sample.selection_key(b): 1})
 
@@ -1076,7 +1215,8 @@ class ImageSourceTests(unittest.TestCase):
         plain = [k for k, e in sample.candidates(self.catalog).items()
                  if not sample.optional_roles(e) and e['profile']['requires_ceph']][:3]
         counters = {mgr: 0, **{k: 0 for k in plain}}
-        with mock.patch.object(sample, 'hybrid_draw', return_value=[{'key': k, 'component': 'random'} for k in counters]), \
+        with mock.patch.object(sample, 'pack_groups', return_value=[list(counters)]), \
+                mock.patch.object(sample, 'group_order', return_value=[(mgr, 0)]), \
                 mock.patch.object(sample, 'draw_cells', return_value=[('20.2.5', 'pruned'), ('20.2.5', 'upstream'), ('19.2.2', 'pruned')]):
             bundle = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='mgr')
         sample.validate_bundle(bundle, self.catalog)

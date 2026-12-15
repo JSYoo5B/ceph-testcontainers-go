@@ -783,8 +783,14 @@ def collect(history_dir, rows_dir):
     # recomputed from every stored cell receipt, each counted once, so a
     # collection that runs again or retries after a lost push race neither
     # adds nor loses a start.
-    write_atomic(history_dir / PERIODIC_COUNTERS,
-                 json.dumps(counter_projection(periodic_receipts(history_dir)), indent=1, sort_keys=True) + "\n")
+    if paths:
+        from periodic_selection import group_inputs, group_projection
+        import tag_scenarios
+        projection = counter_projection(periodic_receipts(history_dir))
+        groups = group_projection(*group_inputs(tag_scenarios.load_catalog(), projection))
+        write_atomic(history_dir / PERIODIC_GROUPS, json.dumps(groups, indent=1, sort_keys=True) + "\n")
+        write_atomic(history_dir / PERIODIC_COUNTERS,
+                     json.dumps(projection, indent=1, sort_keys=True) + "\n")
     incoming, rejected = {}, []
     for path in sorted(rows_dir.rglob("history-row.json")):
         try:
@@ -809,6 +815,7 @@ def collect(history_dir, rows_dir):
 
 
 PERIODIC_COUNTERS = "periodic/counters.json"
+PERIODIC_GROUPS = "periodic/groups.json"
 
 
 def periodic_receipts(history_dir):
@@ -816,7 +823,7 @@ def periodic_receipts(history_dir):
     it can only cost the draw its order, never a test."""
     receipts = []
     for path in sorted((Path(history_dir) / "periodic").glob("*.json")):
-        if path.name == "counters.json" or path.name.endswith("-bundle.json"):
+        if path.name in ("counters.json", "groups.json") or path.name.endswith("-bundle.json"):
             continue
         try:
             receipts.append(json.loads(path.read_text(encoding="utf-8")))

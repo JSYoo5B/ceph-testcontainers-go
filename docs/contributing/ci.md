@@ -1086,29 +1086,61 @@ helper or the Vault service, are prepared for the entry; a failed pull of one
 is the entry's `image_preparation_failure`, and neither outcome is a native
 start.
 
-**Hybrid draw.** `periodic_selection.py` takes the draw size `n` from the
-budget, then draws `n` distinct candidates:
+**Precomputed groups.** After a sample, History saves groups of profile
+and network keys in [periodic/groups.json](https://github.com/JSYoo5B/ceph-testcontainers-go/blob/scenario-history/periodic/groups.json)
+on `scenario-history`, in the same commit as `periodic/counters.json`.
+Look up a key in `by_key` to find its zero-based index in `groups`.
+The file also records the native estimates and patch reserve.
+History estimates a key's native time from its five latest timed starts across
+cells (run and attempt, then chunk and cell name). Older projections use
+the cumulative mean. An unseen key uses the median of observed means or
+185 seconds without observations. A timed-out process can take longer than
+its limit to exit. Keep its elapsed time in the mean, then cap the estimate
+at the profile's native bound.
 
-1. The random share, `round_half_up(3n/5)` candidates, uniformly from every
-   candidate, whatever its counter (`n` = 1, 2, 3, 4, 5 gives 1+0, 1+1, 2+1,
-   2+2, 3+2).
-2. The balancing share, the rest, from the lowest execution counters of the
-   candidates the random share left, ties broken at random.
+Grouping depends only on cost. Allow 120 seconds per cell for module and
+image preparation and 40 seconds per execution for compilation, test images
+and cleanup. Count release-independent profiles once and others three times.
+History keeps the latest five timed starts of directed characterizations
+separate from execution counters and ordinary estimates. Each directed
+execution uses the capped mean for its exact release, image source and entry
+ID, falling back to the profile estimate without observations. Reserve space
+for the most expensive patch characterization on each cell.
+Place keys in decreasing cost order into the first group with room. A key
+larger than this conservative allowance gets its own group and can still
+run when the selected patches leave enough room.
 
-The draw's order is shuffled, so balancing entries are not always admitted
-last under the shared deadline. A pool smaller than `n` is drawn once each.
+**Hybrid draw.** Sample plan checks that the saved groups cover every
+current key exactly once and match the catalogue, costs and budget. It
+rebuilds them once per firing if they are missing or stale, so new tests
+participate immediately. It checks both directions of the index.
 
-**Size.** `n = (TARGET_NATIVE_SECONDS / cells - CELL_OVERHEAD_SECONDS) /
-mean expected seconds`, at least one and at most every candidate. A
-candidate's expected seconds are its observed mean native time, else the
-median observed mean of the others, else `FALLBACK_NATIVE_SECONDS`, never
-more than its native bound. With the current receipts that is five or six
-entries a cell and about fifteen native starts a chunk.
+Each chunk picks one key and takes its whole group. Of six chunks,
+`round_half_up(3 × 6 / 5)` (four) choose a key uniformly, and two take
+the lowest execution counter with random tie breaking. The seed shuffles
+these slots and the execution order. A key in a larger group has the same
+chance to lead a random draw as a key in a smaller one. A key can lead
+only if it runs as a drawn entry on at least one cell with eligible images.
+When a key is excluded everywhere, the other members keep their own places
+in the draw order.
+
+**Chunk cost.** Check the group against the actual cells. Omit entries
+excluded from aggregate cells. When the draw already supplies a patch
+characterization, charge it once using the exact release, image source and
+entry ID estimate if available. The execution still counts toward the drawn
+key's counter. If the total exceeds the budget, try the next group. Leave
+unused time free once a group fits.
+
+The plan records these allowances and the estimated total under `selection`.
+At most 70 minutes of work fit. Reserve 40 minutes for the widest cell
+admission check (20 minutes native, 120 seconds cleanup and 570 seconds
+setup) plus 8 minutes 30 seconds for runtime variation. These are planning
+estimates. The worker still checks the actual time left and records
+`budget_not_started` separately from native and cleanup failures.
 
 **Chunks.** A sample firing draws `CHUNKS` (6) bundles of three cells each,
-in turn from one random state. Each chunk's balancing share adds the starts
-that the chunks before it planned to the counters, so a firing spreads its
-starts instead of drawing the least-run candidates six times. A targeted run
+in turn from one random state. Balancing uses the counters plus the
+starts already planned by earlier chunks. A targeted run
 is one chunk.
 
 **Execution counters.** One counter is the number of native starts of a
@@ -1136,8 +1168,8 @@ be read or interpreted the plan records `unavailable` or `invalid`, draws
 every candidate at an equal counter and states that the balancing share was
 not applied. Neither ever fails planning, a native test or Required CI. The
 plan records the seed, the counter status, the snapshot and baseline, the
-expected costs and each drawn entry's share, so the draw can be explained and
-reproduced.
+expected costs, the selected key (`anchor`), its group and whether the
+groups came from history or were rebuilt.
 
 ### Frozen plan and bounded execution
 
@@ -1185,18 +1217,17 @@ inventory of ordinary CI are unchanged.
 | Firings | 1 a day (`SCHEDULE_CRON`, `FIRINGS_PER_DAY`) |
 | Chunks a firing | 6 (`CHUNKS`), one job each, one at a time |
 | Cells a chunk | 3 (`CELLS`): one supported release, two from every cell |
-| Expected native time a chunk | 60 minutes (`TARGET_NATIVE_SECONDS`) |
-| Cell overhead in the size | 120 seconds (`CELL_OVERHEAD_SECONDS`) |
+| Reserved headroom per chunk | 40 minutes (`HEADROOM_SECONDS`) |
+| Overhead per execution | 40 seconds (`ENTRY_OVERHEAD_SECONDS`) |
+| Overhead per cell | 120 seconds (`CELL_OVERHEAD_SECONDS`) |
 | Fallback native estimate | 185 seconds (`FALLBACK_NATIVE_SECONDS`) |
 | Deadline a chunk | 110 minutes |
 | Runners at once | 1 |
 | Runner minutes a firing, upper bound | 755: release yield 5, plan 15, six workers of 120 (upload margin included), history 15 |
 | Runner minutes a day, upper bound | 755 (5285 a week) |
 
-The target is about half the deadline because native times are skewed: the
-measured median start is under two minutes, but a tenth take over six and the
-longest twenty, and a draw that admits on its expected time must still leave
-the long ones their full window. The receipts show preparation (modules and
+Native times vary. The measured median start is under two minutes, but
+a tenth take over six and the longest twenty. The receipts show preparation (modules and
 image pulls) of 6 to 42 seconds a cell, compilation of a few seconds a
 profile, and plan and history jobs of under a minute each. GitHub can
 create a scheduled run hours late or not at all, so one firing a day
