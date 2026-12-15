@@ -108,6 +108,8 @@ type Metadata struct {
 type volumeRecord struct {
 	volbase.Volume
 	removalAttempted bool
+	retention        *retention
+	fileQuota        *fileQuotaState
 	authorizations   map[*authorizationRecord]struct{}
 }
 
@@ -502,23 +504,13 @@ func (subvolume *Subvolume) Remove(ctx context.Context) error {
 	}
 	defer done()
 	identity := subvolume.identity
+	if identity.retention != nil {
+		return servicehook.Invalid(errors.New("live removal unavailable after snapshot retention attempt"))
+	}
 	return removal{
 		name: identity.Name, removed: &identity.Removed, attempted: &identity.removalAttempted,
-		check: func() error {
-			if err := pinOverridesOf(fs).allowRemoval(identity); err != nil {
-				return err
-			}
-			for authorization := range identity.authorizations {
-				if !authorization.deauthorized {
-					return errors.New("subvolume has an owned or partial authorization; deauthorize it before removing data")
-				}
-			}
-			if identity.FilesystemID != fsID {
-				return servicehook.Invalid(errors.New("CephFS filesystem was replaced outside this fixture; refusing removal"))
-			}
-			return nil
-		},
-		list: func() ([]string, error) { return fs.Volumes().SubvolumeNames(ctx, identity.Group) },
+		check: func() error { return identity.allowRemoval(fsID) },
+		list:  func() ([]string, error) { return fs.Volumes().SubvolumeNames(ctx, identity.Group) },
 		verify: func() error {
 			info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
 			if err != nil {
@@ -532,4 +524,22 @@ func (subvolume *Subvolume) Remove(ctx context.Context) error {
 			return err
 		},
 	}.reconcile()
+}
+
+func (identity *volumeRecord) allowRemoval(fsID int64) error {
+	if identity.fileQuota != nil {
+		return servicehook.Invalid(errors.New("restore the file quota before removal"))
+	}
+	if err := pinOverridesOf(identity.Core).allowRemoval(identity); err != nil {
+		return err
+	}
+	for authorization := range identity.authorizations {
+		if !authorization.deauthorized {
+			return errors.New("subvolume has an owned or partial authorization; deauthorize it before removing data")
+		}
+	}
+	if identity.FilesystemID != fsID {
+		return servicehook.Invalid(errors.New("CephFS filesystem was replaced outside this fixture; refusing removal"))
+	}
+	return nil
 }

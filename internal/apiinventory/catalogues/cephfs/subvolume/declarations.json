@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/subvolume",
-  "count": 55,
+  "count": 59,
   "entries": [
     {
       "current": "cephfs/subvolume.Authorization",
@@ -149,6 +149,20 @@
       "kind": "function",
       "signature": "func(ctx context.Context, fs *cephfs.Filesystem, config GroupConfig) (*Group, error)",
       "proposed": "cephfs/subvolume.CreateGroup",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/subvolume.FileQuotaOverrideHandle",
+      "kind": "type",
+      "proposed": "cephfs/subvolume.FileQuotaOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/subvolume.FileQuotaOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*FileQuotaOverrideHandle",
+      "proposed": "cephfs/subvolume.FileQuotaOverrideHandle.Restore",
       "decision": "baseline"
     },
     {
@@ -349,6 +363,14 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs/subvolume.Subvolume.OverrideFileQuota",
+      "kind": "method",
+      "signature": "func(ctx context.Context, limit int64) (*FileQuotaOverrideHandle, error)",
+      "receiver": "*Subvolume",
+      "proposed": "cephfs/subvolume.Subvolume.OverrideFileQuota",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs/subvolume.Subvolume.OverridePin",
       "kind": "method",
       "signature": "func(ctx context.Context, setting PinSetting) (*PinOverrideHandle, error)",
@@ -370,6 +392,14 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*Subvolume",
       "proposed": "cephfs/subvolume.Subvolume.Remove",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/subvolume.Subvolume.RemoveRetainingSnapshots",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*Subvolume",
+      "proposed": "cephfs/subvolume.Subvolume.RemoveRetainingSnapshots",
       "decision": "baseline"
     },
     {
