@@ -30,6 +30,17 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 	if err != nil {
 		t.Fatal(err)
 	}
+	sample, err := gateway.Counters(ctx, "rgw")
+	if err != nil || len(sample.Rows) != 1 || sample.ContainerID != gateway.GetContainerID() {
+		t.Fatalf("RGW counters: %v", err)
+	}
+	raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", "ceph --admin-daemon /var/run/ceph/*.asok perf dump rgw")
+	var native map[string]map[string]json.RawMessage
+	var requests uint64
+	req := sample.Rows[0].Values["req"].Integer
+	if json.Unmarshal([]byte(raw), &native) != nil || json.Unmarshal(native["rgw"]["req"], &requests) != nil || req == nil || *req > requests {
+		t.Fatalf("RGW request counter disagrees with native dump: %.200s", raw)
+	}
 	endpoint, err := gateway.S3Endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)

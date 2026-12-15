@@ -48,6 +48,9 @@ osds[0].Start(ctx)
 
 ## Observing and verifying state
 
+Read [daemon counters and OSD histograms](../docs/guides/native-commands.md#daemon-counters)
+to check where work was recorded.
+
 Use an observer to wait for a condition or capture a snapshot.
 For example, after restarting the OSD, wait for the cluster to become clean
 and inspect the OSD states.

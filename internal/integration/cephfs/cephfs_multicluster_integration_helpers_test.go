@@ -102,9 +102,14 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-1", "/tmp/cephfs-backup-1.json")
 	t.Log("native cephfs-mirror: first snapshot reached the destination; content, names, symlink, modes and owners checked separately from user xattrs")
 
+	daemon := mirror.Daemons()[0]
+	initialCounters := readCephFSPeerCounters(t, ctx, daemon, expected)
 	stopTimeout := 5 * time.Second
 	if err := mirror.Stop(ctx, &stopTimeout); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := daemon.PeerCounters(ctx, expected.PeerID); err == nil {
+		t.Fatal("stopped mirror returned peer counters")
 	}
 	stoppedContainerID := mirror.GetContainerID()
 	stoppedState, err := mirror.State(ctx)
@@ -142,8 +147,16 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-1", "/tmp/cephfs-backup-1.json")
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-2", "/tmp/cephfs-backup-2.json")
 	t.Log("native cephfs-mirror restart: caught up changed bytes, deleted file, renamed file and new file; old snapshot retained its original data; user xattr differences reported explicitly")
+	restarted := readCephFSPeerCounters(t, ctx, daemon, expected)
+	if restarted.Process == initialCounters.Process || restarted.SnapshotsSynced == 0 {
+		t.Fatalf("missing replay on new process: %+v", restarted)
+	}
 	fsCommand(sourceClient, sourceFS.FilesystemName, "remove-snapshot", "backup-1")
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-1", false)
+	deleted := readCephFSPeerCounters(t, ctx, daemon, expected)
+	if deleted.Process != restarted.Process || deleted.SnapshotsDeleted != restarted.SnapshotsDeleted+1 {
+		t.Fatalf("missing snapshot deletion: %+v", deleted)
+	}
 	t.Log("native CephFS snapshot deletion propagated to the destination")
 
 	// Remove directory membership while the daemon stays running. Wait for the
@@ -219,6 +232,13 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-4", true)
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-4", "/tmp/cephfs-backup-4.json")
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-3", "/tmp/cephfs-backup-3.json")
+	if _, err := daemon.PeerCounters(ctx, removedPeer); err == nil {
+		t.Fatal("rebootstrap accepted stale peer UUID")
+	}
+	rebound := readCephFSPeerCounters(t, ctx, daemon, expected)
+	if rebound.PeerGeneration == restarted.PeerGeneration || rebound.SnapshotsSynced == 0 {
+		t.Fatalf("missing replay for new peer: %+v", rebound)
+	}
 	t.Logf("native CephFS peer membership: removed %s, new snapshot remained absent for 10s, retained destination snapshots readable; fresh bootstrap %s caught up new snapshot and bytes", removedPeer, newPeer)
 	harness.AdvanceServiceTopology(t, ctx, destination)
 

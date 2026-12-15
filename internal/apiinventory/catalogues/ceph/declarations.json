@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 368,
+  "count": 383,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -579,6 +579,48 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.CounterAverage",
+      "kind": "type",
+      "proposed": "ceph.CounterAverage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterAxis",
+      "kind": "type",
+      "proposed": "ceph.CounterAxis",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterHistogram",
+      "kind": "type",
+      "proposed": "ceph.CounterHistogram",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterRow",
+      "kind": "type",
+      "proposed": "ceph.CounterRow",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterSchema",
+      "kind": "type",
+      "proposed": "ceph.CounterSchema",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterSnapshot",
+      "kind": "type",
+      "proposed": "ceph.CounterSnapshot",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterValue",
+      "kind": "type",
+      "proposed": "ceph.CounterValue",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.CrashDir",
       "kind": "const",
       "proposed": "ceph.CrashDir",
@@ -756,6 +798,30 @@
       "current": "ceph.ErasureCodeConfig",
       "kind": "type",
       "proposed": "ceph.ErasureCodeConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterChanged",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterChanged",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterMalformed",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterMalformed",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterMissing",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterUnsupported",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterUnsupported",
       "decision": "baseline"
     },
     {
@@ -986,6 +1052,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ManagerContainer.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*ManagerContainer",
+      "proposed": "ceph.ManagerContainer.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ManagerContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1175,6 +1249,14 @@
       "signature": "func(ctx context.Context, args ...string) ([]byte, error)",
       "receiver": "*MonitorContainer",
       "proposed": "ceph.MonitorContainer.AdminSocket",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorContainer.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.Counters",
       "decision": "baseline"
     },
     {
@@ -1565,6 +1647,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDContainer.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDContainer.Detach",
       "kind": "method",
       "signature": "func(ctx context.Context) (*DetachedOSD, error)",
@@ -1586,6 +1676,14 @@
       "signature": "func(ctx context.Context, fill FilesystemFill) (*FilesystemExhaustion, error)",
       "receiver": "*OSDContainer",
       "proposed": "ceph.OSDContainer.ExhaustFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDContainer.Histograms",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Histograms",
       "decision": "baseline"
     },
     {

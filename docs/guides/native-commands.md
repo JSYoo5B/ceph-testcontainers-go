@@ -487,6 +487,59 @@ returns `ceph.conf` and the admin keyring. Daemons must be reachable from the
 process, which normally requires `ceph.WithHostNetwork()`; see
 [Host network and native clients](host-network.md).
 
+## Daemon counters
+
+Use a counter when the client result alone leaves a question about where
+work happened. Take one sample before the operation and one after it.
+Check the client result independently. Background work and other clients
+can contribute to a daemon-wide increase.
+
+On Squid 19.2.7, Tentacle 20.2.5 and Umbrella 21.2.0 the native commands
+are `counter schema` and `counter dump`. They include labeled instances
+that `perf dump` omits. The methods select one group locally and match
+schema and dump by the entire label set. A group can appear only after
+the corresponding service, peer or image starts.
+
+| Handle | Access path | Example group and interpretation |
+| --- | --- | --- |
+| MonitorContainer, ManagerContainer, OSDContainer | Counters via the shared admin socket | `cct.total_workers` is a worker count gauge |
+| Filesystem | MDSCounters via tell to the active GID | `mds_server.req_readdir_latency` counts directory reads and sums seconds |
+| Gateway | Counters via the gateway's private socket | `rgw.req` counts requests at that gateway |
+| CephFS mirror Daemon | Counters via the daemon socket | `cephfs_mirror_peers` has one row per peer binding. PeerCounters checks the session and UUID |
+| RBD mirror Daemon | Counters via the receiver socket | `rbd_mirror_journal_image` or `rbd_mirror_snapshot_image` belongs to an assigned replayer. ImageCounters checks that assignment |
+
+For example, after checking the error from `fs.MDSCounters(ctx, 0, "mds_server")`
+and verifying a single unlabeled row, read
+`sample.Rows[0].Values["req_readdir_latency"].Average`. Check that the
+average exists. Its Count is the native avgcount and Sum retains the
+native decimal number. An observed zero count has no meaningful mean.
+Read the field's Schema for native type, units and description. A nil
+metadata pointer means unreported. Native units of "none" can still
+describe a time in seconds or a number of events.
+
+A missing map key is an absent field. Use errors.Is with ErrCounterMissing
+for an absent group, ErrCounterMalformed for invalid data and
+ErrCounterChanged for a detected change during sampling. Command failures
+propagate as errors. Reads have a 30-second collection budget and respect
+shorter caller deadlines. Each command samples independently.
+
+Compare the daemon, ContainerID, Process, group and labels. For MDS,
+also compare filesystem ID, rank and GID. Start over after a replacement,
+reassignment, reset or decrease in a cumulative value. Native counters
+can reset while the process survives. A reset followed by enough work,
+or a change and return between reads, can go undetected.
+
+### OSD histograms
+
+On the same releases, `osd.Histograms(ctx, "osd")` pairs
+`perf histogram schema` with `perf histogram dump`. Each field's
+Histogram.Values[i][j] counts observations in bucket i of Axes[0] and
+bucket j of Axes[1]. Keep axis order, minimum, quantum, scale and bucket
+count together. Check the axis names for units. The counts are cumulative
+and do not give exact percentiles. A group without distributions returns
+ErrCounterUnsupported. Ordinary MON and MGR worker gauges do not provide
+these distributions.
+
 ## Daemon admin sockets
 
 For MON, MGR and OSD daemons, use the `AdminSocket` method of

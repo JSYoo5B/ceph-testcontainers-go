@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs",
-  "count": 41,
+  "count": 43,
   "entries": [
     {
       "current": "cephfs.Config",
@@ -56,6 +56,14 @@
       "signature": "func(ctx context.Context) ([]DataPoolState, error)",
       "receiver": "*Filesystem",
       "proposed": "cephfs.Filesystem.DataPools",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.Filesystem.MDSCounters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, rank int, group string) (MDSCounterSnapshot, error)",
+      "receiver": "*Filesystem",
+      "proposed": "cephfs.Filesystem.MDSCounters",
       "decision": "baseline"
     },
     {
@@ -179,6 +187,12 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*MDS",
       "proposed": "cephfs.MDS.RemoveStopped",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDSCounterSnapshot",
+      "kind": "type",
+      "proposed": "cephfs.MDSCounterSnapshot",
       "decision": "baseline"
     },
     {

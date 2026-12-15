@@ -55,6 +55,7 @@ func runMultiClusterRBDSnapshotMirror(t *testing.T, opts ...testcontainers.Conta
 	harness.RBDMultiClusterWaitMirror(t, ctx, destinationClient, image, before)
 	harness.RBDMultiClusterAssertPrimary(t, ctx, sourceClient, image, true)
 	harness.RBDMultiClusterAssertPrimary(t, ctx, destinationClient, image, false)
+	baseline := rbdImageWork(t, ctx, mirror, "replicated", nil)
 	after := bytes.Clone(before)
 	patch := harness.RBDMultiClusterPayload(1<<20, 83)
 	copy(after[4<<20:], patch)
@@ -62,6 +63,7 @@ func runMultiClusterRBDSnapshotMirror(t *testing.T, opts ...testcontainers.Conta
 	harness.ExecCommand(t, ctx, sourceClient, "rbd", "mirror", "image", "snapshot", image)
 	harness.RBDMirrorReplayReady(t, ctx, mirror, "replicated", rbdmirror.ModeSnapshot, "", "")
 	harness.RBDMultiClusterWaitMirror(t, ctx, destinationClient, image, after)
+	rbdImageWork(t, ctx, mirror, "replicated", &baseline)
 	t.Log("RBD native snapshot mirroring: initial and changed checkpoints reached an independent non-primary destination with exact 8 MiB bytes")
 
 	// Orderly failover propagates demotion before promotion. Avoid --force,
