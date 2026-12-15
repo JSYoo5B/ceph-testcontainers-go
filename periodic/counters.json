@@ -1,5 +1,11 @@
 {
  "counters": {
+  "environment-packet_capture-2376e114@default": {
+   "attempts": 1,
+   "baseline": 2,
+   "native_seconds": 56.044,
+   "timed_attempts": 1
+  },
   "environment-sdk_network-2956058c@default": {
    "attempts": 1,
    "baseline": 2,
@@ -11,6 +17,12 @@
    "baseline": 2,
    "native_seconds": 191.243,
    "timed_attempts": 1
+  },
+  "multicluster-mirror_initial_daemons-bc804276@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 1242.93,
+   "timed_attempts": 3
   },
   "multicluster-multicluster_control_admission-82788a62@host": {
    "attempts": 2,
@@ -24,6 +36,12 @@
    "native_seconds": 1278.52,
    "timed_attempts": 2
   },
+  "multicluster-multicluster_topology_rbd-b157b095@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 601.172,
+   "timed_attempts": 3
+  },
   "multicluster-multicluster_topology_rgw_endpoints_host-8266f619@default": {
    "attempts": 5,
    "baseline": 0,
@@ -31,10 +49,10 @@
    "timed_attempts": 5
   },
   "multicluster-multicluster_topology_rgw_master_failover-5c08687d@default": {
-   "attempts": 4,
+   "attempts": 7,
    "baseline": 0,
-   "native_seconds": 605.632,
-   "timed_attempts": 4
+   "native_seconds": 1033.034,
+   "timed_attempts": 7
   },
   "multicluster-multicluster_topology_rgw_multisite_host-06b1212d@default": {
    "attempts": 9,
@@ -61,10 +79,10 @@
    "timed_attempts": 5
   },
   "multicluster-rgw_sync_fixtures_policy_owned_host-4e8af13c@default": {
-   "attempts": 4,
+   "attempts": 6,
    "baseline": 0,
-   "native_seconds": 1927.842,
-   "timed_attempts": 4
+   "native_seconds": 2888.106,
+   "timed_attempts": 6
   },
   "recovery-cephfs_journal_restore-6279d2c0@default": {
    "attempts": 5,
@@ -97,10 +115,10 @@
    "timed_attempts": 3
   },
   "recovery-cephfs_removal_process_recovery_peer-d180b4f1@bridge": {
-   "attempts": 2,
+   "attempts": 5,
    "baseline": 0,
-   "native_seconds": 650.129,
-   "timed_attempts": 2
+   "native_seconds": 1608.919,
+   "timed_attempts": 5
   },
   "recovery-container_pause-b288784c@bridge": {
    "attempts": 3,
@@ -127,10 +145,10 @@
    "timed_attempts": 3
   },
   "recovery-ec_recovered_contribution-34927ff1@default": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 0,
-   "native_seconds": 185.91,
-   "timed_attempts": 3
+   "native_seconds": 384.435,
+   "timed_attempts": 6
   },
   "recovery-mds_replacements-39cc8b6b@bridge": {
    "attempts": 3,
@@ -138,11 +156,29 @@
    "native_seconds": 730.183,
    "timed_attempts": 3
   },
+  "recovery-osd_backoff-1af25f25@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 507.264,
+   "timed_attempts": 3
+  },
+  "recovery-rbd_receivers-3686041d@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 1543.044,
+   "timed_attempts": 3
+  },
   "recovery-rbd_receivers-3686041d@host": {
    "attempts": 6,
    "baseline": 0,
    "native_seconds": 3501.104,
    "timed_attempts": 6
+  },
+  "recovery-rgw_kms_failure_modes-9e1506c5@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 223.561,
+   "timed_attempts": 3
   },
   "recovery-scrub_inconsistency-1fd6f278@bridge": {
    "attempts": 2,
@@ -156,6 +192,12 @@
    "native_seconds": 437.217,
    "timed_attempts": 3
   },
+  "short-address_families-489b0b99@host": {
+   "attempts": 2,
+   "baseline": 2,
+   "native_seconds": 1566.582,
+   "timed_attempts": 2
+  },
   "short-cephfs_fixtures_admin-e2d1d199@bridge": {
    "attempts": 3,
    "baseline": 2,
@@ -168,6 +210,18 @@
    "native_seconds": 790.285,
    "timed_attempts": 3
   },
+  "short-cephfs_fixtures_data-2ef1f0ac@host": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 3105.076,
+   "timed_attempts": 3
+  },
+  "short-cephfs_fixtures_sessions-8c59743c@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 571.876,
+   "timed_attempts": 3
+  },
   "short-cephfs_mds_path_fault-e7873975@default": {
    "attempts": 2,
    "baseline": 0,
@@ -175,16 +229,22 @@
    "timed_attempts": 2
   },
   "short-client_auth-166fa706@default": {
-   "attempts": 2,
+   "attempts": 5,
    "baseline": 0,
-   "native_seconds": 632.983,
-   "timed_attempts": 2
+   "native_seconds": 1585.401,
+   "timed_attempts": 5
   },
   "short-cluster_fixtures-a45ee335@host": {
    "attempts": 5,
    "baseline": 0,
    "native_seconds": 1917.316,
    "timed_attempts": 5
+  },
+  "short-daemon_basics-10e33cde@default": {
+   "attempts": 1,
+   "baseline": 2,
+   "native_seconds": 592.036,
+   "timed_attempts": 1
   },
   "short-daemon_operations-51a1bb92@host": {
    "attempts": 9,
@@ -217,22 +277,22 @@
    "timed_attempts": 3
   },
   "short-pool_relocation-17f2a634@bridge": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 463.335,
-   "timed_attempts": 3
+   "native_seconds": 912.252,
+   "timed_attempts": 6
   },
   "short-rados_fixtures-460220e2@bridge": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 560.344,
-   "timed_attempts": 3
+   "native_seconds": 1128.897,
+   "timed_attempts": 6
   },
   "short-rados_fixtures_watchers-52f45dc3@host": {
-   "attempts": 3,
+   "attempts": 5,
    "baseline": 2,
-   "native_seconds": 183.305,
-   "timed_attempts": 3
+   "native_seconds": 302.938,
+   "timed_attempts": 5
   },
   "short-rbd_fixtures_basic-34624383@bridge": {
    "attempts": 2,
@@ -245,6 +305,12 @@
    "baseline": 0,
    "native_seconds": 704.792,
    "timed_attempts": 2
+  },
+  "short-rbd_fixtures_mirror_scope-4d955f0f@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 948.357,
+   "timed_attempts": 3
   },
   "short-rbd_fixtures_mirror_scope-4d955f0f@host": {
    "attempts": 3,
@@ -276,6 +342,12 @@
    "native_seconds": 166.631,
    "timed_attempts": 3
   },
+  "short-rgw_notifications-86874b7e@host": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 175.353,
+   "timed_attempts": 3
+  },
   "topology-bootstrap_combinations-04c41d18@default": {
    "attempts": 7,
    "baseline": 0,
@@ -287,6 +359,12 @@
    "baseline": 0,
    "native_seconds": 1085.435,
    "timed_attempts": 8
+  },
+  "topology-diagnostics-2673a40d@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 217.811,
+   "timed_attempts": 3
   },
   "topology-ec_reconstruction-1cfcd861@default": {
    "attempts": 3,
@@ -313,9 +391,21 @@
    "timed_attempts": 6
   },
   "topology-messenger_secure-ab6987e1@host": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 0,
-   "native_seconds": 404.657,
+   "native_seconds": 898.197,
+   "timed_attempts": 6
+  },
+  "topology-mgr_image-3f94c165@bridge": {
+   "attempts": 1,
+   "baseline": 2,
+   "native_seconds": 37.746,
+   "timed_attempts": 1
+  },
+  "topology-mon_majority_loss_client-8615800e@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 716.063,
    "timed_attempts": 3
   },
   "topology-mon_store_replace-f326c9ab@bridge": {
@@ -409,10 +499,10 @@
    "timed_attempts": 2
   },
   "topology-topology-a0bab960@default": {
-   "attempts": 2,
+   "attempts": 8,
    "baseline": 0,
-   "native_seconds": 610.112,
-   "timed_attempts": 2
+   "native_seconds": 2385.922,
+   "timed_attempts": 8
   },
   "topology-topology_extensions_cephfs_mirror_bridge-6684e5c5@default": {
    "attempts": 3,
@@ -432,11 +522,23 @@
    "native_seconds": 3086.529,
    "timed_attempts": 10
   },
+  "topology-topology_extensions_rbd_daemons-17618021@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 1328.346,
+   "timed_attempts": 3
+  },
   "topology-topology_extensions_rgw_initial_bridge-551664a1@default": {
    "attempts": 5,
    "baseline": 0,
    "native_seconds": 350.545,
    "timed_attempts": 5
+  },
+  "topology-topology_extensions_rgw_peer_network-f6062e73@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 1271.867,
+   "timed_attempts": 3
   },
   "topology-topology_extensions_rgw_removal_bridge-a07f83f3@default": {
    "attempts": 3,
