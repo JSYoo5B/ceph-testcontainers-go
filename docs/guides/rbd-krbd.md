@@ -250,13 +250,9 @@ UUID checks. Use image and parent IDs, the kernel mapping and mount identity
 to distinguish the two copies. Matching UUIDs alone cannot identify a clone
 or authorize recovery.
 
-Run `TestKRBDXFS` in the optional `krbd_filesystem` batch. Its growth case
-keeps a file open in a file-only consumer. Only the management container
-gets the mapped device and `CAP_SYS_ADMIN`. After RBD growth the test
-checks that `xfs_info /data` still reports the old data geometry. It runs
-`xfs_growfs -d /data` and compares the new geometry with the consumer's
-increased capacity and flushed writes. Internal log and metadata space
-make raw image size unsuitable as an expectation for free space.
+Run `TestKRBDXFS` in the optional `krbd_filesystem` batch to exercise
+fresh volumes, concurrent clones, [live growth](#live-growth) and recovery
+after owner loss.
 
 ### Preparation
 
@@ -431,7 +427,7 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   librbd for the resize and takes it back for the consumer's next write.
   The consumer keeps its open device, whose capacity
   (`blockdev --getsize64`) grows in place; nothing is mapped again.
-- **Filesystem mode.** The mounted ext4 filesystem keeps its size when the
+- **ext4.** The mounted ext4 filesystem keeps its size when the
   device grows. The SUT grows it online with `resize2fs <device>`, for which
   it needs the fixture's mount (`WithMount`), the mapping's device at
   `Device.Path` in its own container, so that `resize2fs` finds the mount by
@@ -453,6 +449,20 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   ext4 may change its superblock options as it grows (such as
   `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
   take them as the mount's identity. Shrinking is not covered.
+- **XFS.** Give the management container the verified mount through
+  `volume.WithMount("/data")` and `CAP_SYS_ADMIN`. The tested xfsprogs
+  6.1.0 setup also gives that container read and write access to the
+  mapped device at `volume.Device.Path`. The file consumer needs only
+  the mount and can keep a file open throughout.
+  After the image and device grow, check that `xfs_info /data` still
+  reports the original data block count and block size. Run
+  `xfs_growfs -d /data` in the management container against the mount
+  path. Verify the larger data geometry with `xfs_info` and check usable
+  capacity and free space independently from the consumer. Internal log
+  and metadata consume space, so raw image size cannot predict free space.
+  Check that the mount and UUID stayed the same, the open file still
+  returns the original bytes and new writes persist. This covers online
+  data growth on a single device.
 
 ## Handing writes over to a replacement
 

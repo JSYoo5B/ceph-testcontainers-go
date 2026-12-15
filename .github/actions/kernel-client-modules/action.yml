@@ -1,8 +1,11 @@
 name: Prepare the kernel clients
-description: Load rbd and ceph on a disposable GitHub-hosted runner and require their registration
+description: Prepare kernel clients and any requested XFS support on a disposable GitHub-hosted runner
 inputs:
   prepare_kernel:
     description: Allow loading rbd and ceph on this disposable runner
+    default: 'false'
+  require_xfs:
+    description: Require XFS for the krbd filesystem batch
     default: 'false'
 runs:
   using: composite
@@ -17,6 +20,15 @@ runs:
         uname -r
         sudo -n modprobe rbd
         sudo -n modprobe ceph
+    - name: Load XFS for krbd filesystem tests
+      if: inputs.prepare_kernel == 'true' && inputs.require_xfs == 'true'
+      shell: bash
+      run: sudo -n modprobe xfs
+    - name: Require the XFS filesystem type
+      if: inputs.require_xfs == 'true'
+      shell: bash
+      run: |
+        awk '$NF == "xfs" { found = 1 } END { exit !found }' /proc/filesystems
     # The registration that the fixtures read before they map or mount.
     - name: Require the RBD bus and the ceph filesystem type
       shell: bash

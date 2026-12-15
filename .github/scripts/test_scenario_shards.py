@@ -1138,7 +1138,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", step)
         self.assertEqual(scalar(prepare, "prepare_kernel"), "'true'")
         self.assertEqual(set(re.findall(r"(?m)^          (\w+): ", prepare.split("        with:\n", 1)[1])),
-                         {"prepare_kernel"})
+                         {"prepare_kernel", "require_xfs"})
+        self.assertEqual(scalar(prepare, "require_xfs"), "${{ matrix.batch == 'krbd_filesystem' }}")
         self.assertEqual(scalar(prepare, "name"), "Prepare the kernel clients")
         self.assertKernelClientPreparation((ROOT / KERNEL_CLIENT_MODULES).read_text())
         native = next(i for i, step in enumerate(runtime) if "        id: native\n" in step)
@@ -1180,7 +1181,15 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn('sudo -n modprobe rbd', action)
         self.assertIn('sudo -n modprobe ceph', action)
         self.assertEqual(set(re.findall(r'(?m)^  (\w+):$', action.split('\ninputs:\n', 1)[1].split('\nruns:\n', 1)[0])),
-                         {'prepare_kernel'})
+                         {'prepare_kernel', 'require_xfs'})
+        self.assertIn("default: 'false'", action.split("  require_xfs:", 1)[1].split("runs:", 1)[0])
+        load, check = [step for step in action.split("    - name: ") if "XFS" in step.splitlines()[0]]
+        self.assertIn("if: inputs.prepare_kernel == 'true' && inputs.require_xfs == 'true'\n", load)
+        self.assertIn("run: sudo -n modprobe xfs\n", load)
+        self.assertIn("if: inputs.require_xfs == 'true'\n", check)
+        self.assertIn('awk \'$NF == "xfs" { found = 1 } END { exit !found }\' /proc/filesystems', check)
+        for step in (load, check):
+            self.assertNotIn("continue-on-error", step)
         # The registration check runs whether or not this step loaded the
         # modules, so a runner without them fails before the batch skips.
         require = action.split('- name: Require the RBD bus and the ceph filesystem type\n', 1)[1]

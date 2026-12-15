@@ -6,6 +6,7 @@ package rbd_test
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ import (
 // The tests of this batch map through the engine kernel's RBD client and
 // mount ext4 or XFS in the engine daemon's mount namespace. They load no module:
 // an engine without the rbd driver is reported and skipped, and one without
-// ext4 fails. The XFS case skips kernels without XFS. Formatters use
+// ext4 fails. Missing XFS fails on hosted runners and skips locally. Formatters use
 // debian:bookworm-slim with e2fsprogs or a test build with xfsprogs.
 
 func TestKRBDFilesystem(t *testing.T) { testKRBDFilesystem(t) }
@@ -51,6 +52,9 @@ func TestKRBDXFS(t *testing.T) {
 	defer cancel()
 	probe := startContainer(t, ctx, fsConsumerImage)
 	if !slices.Contains(strings.Fields(fsMust(t, ctx, probe, "cat /proc/filesystems")), "xfs") {
+		if os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" {
+			t.Fatal("the hosted runner must register XFS before the krbd filesystem batch")
+		}
 		t.Skip("the engine does not register XFS")
 	}
 	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*\n"})
