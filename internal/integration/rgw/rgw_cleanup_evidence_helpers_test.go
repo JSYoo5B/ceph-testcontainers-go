@@ -38,6 +38,26 @@ func multisiteObjectMatches(status int, body []byte, wantStatus int, payload []b
 	}
 }
 
+// Count each expected operation and key independently. A redelivery cannot
+// compensate for a different event missing from the receiver's log.
+func notificationDeliveryCounts(want, observed []string) (map[string]int, error) {
+	counts := make(map[string]int, len(want))
+	for _, event := range want {
+		counts[event] = 0
+	}
+	for _, event := range observed {
+		if _, ok := counts[event]; ok {
+			counts[event]++
+		}
+	}
+	for _, event := range want {
+		if counts[event] == 0 {
+			return counts, fmt.Errorf("missing delivery %q after drain: %v", event, counts)
+		}
+	}
+	return counts, nil
+}
+
 func notificationLogWhileStopped(prior, observed, queued []string) error {
 	if len(prior) == 0 {
 		return fmt.Errorf("receiver log has no previously observed events")
