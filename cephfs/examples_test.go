@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 )
 
 func ExampleFilesystem_WaitReady_select() {
@@ -49,4 +50,30 @@ func ExampleFilesystem_WaitReady_select() {
 	// Output:
 	// consumer received error: true
 	// worker joined and channel closed
+}
+
+// A successful removal can leave work in the volumes module. Check the
+// observation error before interpreting zero, even on a fresh filesystem.
+func ExampleFilesystem_PendingSubvolumeDeletions() {
+	ctx := context.Background()
+	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.5")
+	if cluster != nil {
+		defer func() { _ = cluster.Terminate(context.Background()) }()
+	}
+	if err != nil {
+		panic(err)
+	}
+	fs := cephfs.Filesystems(cluster.Container)[0]
+	volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "scratch"})
+	if err != nil {
+		panic(err)
+	}
+	if err := volume.Remove(ctx); err != nil {
+		panic(err)
+	}
+	pending, err := fs.PendingSubvolumeDeletions(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("pending across %s: %d\n", fs.FilesystemName, pending)
 }
