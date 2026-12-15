@@ -265,3 +265,41 @@ sync-policy changes; after an uncertain update or commit, retry `Apply` on the
 same handle before another period writer runs. `Reload` never publishes or
 pulls a period. See [RGW Multisite](rgw-multisite.md) for the fixture and Ceph's
 [placement and storage classes](https://docs.ceph.com/en/tentacle/radosgw/placement/).
+
+## Follow an S3 version through placement and deletion
+
+Run the two independent scenarios from the repository root on a
+[Linux Docker engine with the integration images](../contributing/testing.md#choosing-images):
+
+```sh
+go test -tags=all ./internal/integration/rgw -run '^TestRGW(VersionReceipt|RadosReceipt)$' -count=1 -v -timeout=25m
+```
+
+`TestRGWRadosReceipt` checks an unversioned bucket and explicitly processes
+its garbage collection queue. `TestRGWVersionReceipt` lets the background
+worker run in a separate disposable cluster. It checks the following evidence.
+
+1. Save the version ID from each write. Read each version back, including
+   the previous version of an overwritten key. Match the exact binary
+   key and version in the bucket index. Use `Gateway.Admin` with
+   `object manifest --bucket NAME --bucket-id ID --object KEY --object-version VERSION`
+   to record each raw pool, object ID, locator, offset and size. Check the
+   bucket instance, marker and shard count around the reads. A shared shard
+   or a similar object name cannot establish which version owns a reference.
+2. Copy an 11 MiB multipart upload to a fresh key. If the copy response
+   omits its version, HEAD works here only because no other writer uses
+   that key. Verify the bytes and check that the two manifests share the
+   same data stripes and have separate heads.
+3. Delete the upload and an unrelated striped PUT by version. Check DELETE
+   and GET separately. Compare `gc list --include-all` with the saved raw
+   references and an independent data pool listing. The same queued stripe
+   can match both the upload and its copy. An empty queue cannot prove
+   removal. Wait for the unrelated objects to disappear, then verify that
+   the shared stripes remain and the copy still reads correctly.
+
+The fixture sets a 45-second minimum wait and a 10-second processor period
+before gateway startup and restores both on cleanup. It polls for up to
+three minutes. These samples are non-atomic and do not measure freed space.
+Use this recipe only for a small, isolated default placement with empty
+locators and a stable sharded index. Pool and queue listings can grow
+without bound on a shared deployment.
