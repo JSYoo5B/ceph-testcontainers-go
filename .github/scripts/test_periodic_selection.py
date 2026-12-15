@@ -162,6 +162,48 @@ class SelectionTests(unittest.TestCase):
             if item['network'] in ('', networks[0]):
                 self.assertEqual(item['tests'], sorted(full))
 
+    def test_chunk_budget_tracks_the_actual_mix_and_directed_work(self):
+        cells = [('20.2.5', 'pruned'), ('19.2.6', 'pruned'), ('19.2.5', 'upstream')]
+        items = sample.candidates(self.catalog)
+        patch = sample.patch_entries(self.catalog, '19.2.6')[0]
+        patch_key = sample.selection_key(patch)
+        long = next(k for k, e in items.items() if e['native_seconds'] == 1200
+                    and not sample.once_per_draw(e) and not sample.optional_roles(e) and k != patch_key)
+        once = next(k for k, e in items.items() if sample.once_per_draw(e))
+        short = sorted(k for k, e in items.items() if not sample.once_per_draw(e)
+                       and not sample.optional_roles(e) and k not in (long, patch_key))[:15]
+        items = {k: items[k] for k in [once, long, patch_key, *short]}
+        costs = {k: min(60, e['native_seconds']) for k, e in items.items()}
+        costs.update({long: 950, patch_key: 300})
+        rows = {k: {'baseline': 0, 'attempts': 1, 'timed_attempts': 1, 'native_seconds': cost}
+                for k, cost in costs.items()}
+        sizes = {True: [], False: []}
+        saw_once = saw_directed = saw_overlap = False
+        with mock.patch.object(sample, 'candidates', return_value=items), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells), \
+                mock.patch.object(sample, 'read_counters', return_value=('read', rows)):
+            for seed in range(30):
+                bundle = self.bundle(seed=f'mix-{seed}')
+                selection = bundle['selection']
+                keys = {d['key'] for d in selection['drawn']}
+                sizes[long in keys].append(len(keys))
+                entries = [e for run in bundle['runs'] for e in run['entries']]
+                saw_once |= any(sample.once_per_draw(e) for e in entries)
+                for run in bundle['runs'][1:]:
+                    self.assertEqual(sum(e['id'] == patch['id'] for e in run['entries']), 1)
+                    self.assertEqual(patch['id'] in run.get('directed', []), patch_key not in keys)
+                saw_directed |= patch_key not in keys
+                saw_overlap |= patch_key in keys
+                total = 120 * len(bundle['runs']) + sum(40 + costs[sample.selection_key(e)] for e in entries)
+                self.assertEqual(selection['estimated_seconds'], total)
+                self.assertEqual(selection['headroom_seconds'], 40 * 60)
+                self.assertLessEqual(total + selection['headroom_seconds'], 110 * 60)
+        self.assertTrue(saw_once)
+        self.assertTrue(saw_directed)
+        self.assertTrue(saw_overlap)
+        self.assertTrue(sizes[True] and sizes[False])
+        self.assertLess(max(sizes[True]), min(sizes[False]))
+
     def test_release_independent_entries_run_on_one_cell(self):
         for number in range(40):
             bundle = self.bundle(seed='once-' + str(number))
@@ -773,7 +815,7 @@ class HybridDrawTests(unittest.TestCase):
     def test_example_draw_of_five(self):
         counters = {'k' + str(n): 10 for n in range(20)}
         counters.update(low1=0, low2=1)
-        drawn = sample.hybrid_draw(random.Random('five'), counters, 5)
+        drawn = sample.hybrid_draw(random.Random('five'), counters, lambda keys: len(keys) <= 5)
         shares = [d['component'] for d in drawn]
         self.assertEqual((shares.count('random'), shares.count('balancing')), (3, 2))
         self.assertEqual(len({d['key'] for d in drawn}), 5)
@@ -787,7 +829,7 @@ class HybridDrawTests(unittest.TestCase):
         counters = {'high': 1000, **{'k' + str(n): 0 for n in range(9)}}
         random_keys, balancing_firsts = set(), set()
         for seed in range(400):
-            drawn = sample.hybrid_draw(random.Random(seed), counters, 2)
+            drawn = sample.hybrid_draw(random.Random(seed), counters, lambda keys: len(keys) <= 2)
             random_keys |= {d['key'] for d in drawn if d['component'] == 'random'}
             balancing_firsts |= {d['key'] for d in drawn if d['component'] == 'balancing'}
         # Every candidate stays reachable by the random share, the most
@@ -800,20 +842,20 @@ class HybridDrawTests(unittest.TestCase):
         counters = {'k' + str(n): n for n in range(30)}
         positions = set()
         for seed in range(50):
-            drawn = sample.hybrid_draw(random.Random(seed), counters, 5)
+            drawn = sample.hybrid_draw(random.Random(seed), counters, lambda keys: len(keys) <= 5)
             positions |= {i for i, d in enumerate(drawn) if d['component'] == 'balancing'}
         self.assertIn(0, positions)
 
     def test_small_pools_draw_each_candidate_at_most_once(self):
         for size in (1, 2, 5, 9):
-            drawn = sample.hybrid_draw(random.Random(size), {'a': 3, 'b': 0}, size)
+            drawn = sample.hybrid_draw(random.Random(size), {'a': 3, 'b': 0}, lambda keys: len(keys) <= size)
             self.assertEqual(len(drawn), min(size, 2))
             self.assertEqual(len({d['key'] for d in drawn}), len(drawn))
 
     def test_draw_is_reproducible_from_its_seed(self):
         counters = {'k' + str(n): n % 4 for n in range(40)}
-        self.assertEqual(sample.hybrid_draw(random.Random('s'), counters, 7),
-                         sample.hybrid_draw(random.Random('s'), counters, 7))
+        self.assertEqual(sample.hybrid_draw(random.Random('s'), counters, lambda keys: len(keys) <= 7),
+                         sample.hybrid_draw(random.Random('s'), counters, lambda keys: len(keys) <= 7))
 
     def test_new_candidates_start_at_the_active_minimum(self):
         rows = {'old': {'attempts': 7, 'baseline': 0}, 'older': {'attempts': 1, 'baseline': 3},
@@ -829,23 +871,13 @@ class HybridDrawTests(unittest.TestCase):
         counters = {'new': 0, **{'k' + str(n): 9 for n in range(10)}}
         seen = set()
         for seed in range(100):
-            drawn = sample.hybrid_draw(random.Random(seed), counters, 2)
+            drawn = sample.hybrid_draw(random.Random(seed), counters, lambda keys: len(keys) <= 2)
             self.assertIn('new', {d['key'] for d in drawn})
             seen |= {d['key'] for d in drawn}
         self.assertEqual(seen, set(counters))
 
-    def test_size_follows_the_budget_and_observed_costs(self):
+    def test_costs_follow_observations_and_native_bounds(self):
         bound = {'native_seconds': 1200}
-        items = {'k' + str(n): bound for n in range(100)}
-        cheap = sample.expected_seconds(items, {k: {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 200}
-                                               for k in items})
-        dear = sample.expected_seconds(items, {k: {'attempts': 2, 'timed_attempts': 2, 'native_seconds': 1600}
-                                              for k in items})
-        sizes = {sample.draw_size(cheap, cells) for cells in (1, 2, 3)}
-        self.assertEqual(len(sizes), 3)
-        self.assertGreater(sample.draw_size(cheap, 3), sample.draw_size(dear, 3))
-        per_cell = sample.TARGET_NATIVE_SECONDS / 3 - sample.CELL_OVERHEAD_SECONDS
-        self.assertEqual(sample.draw_size(cheap, 3), int(per_cell // 100))
         # An unobserved candidate costs the median observed mean, and nothing
         # more than its native bound; with no observation at all, the
         # measured fallback.
@@ -854,8 +886,6 @@ class HybridDrawTests(unittest.TestCase):
                                          'other': {'attempts': 3, 'timed_attempts': 3, 'native_seconds': 300}})
         self.assertEqual(mixed, {'seen': 300, 'other': 100, 'new': 60})
         self.assertEqual(sample.expected_seconds({'a': bound}, {}), {'a': sample.FALLBACK_NATIVE_SECONDS})
-        self.assertEqual(sample.draw_size({'a': 10, 'b': 10}, 1), 2)
-        self.assertEqual(sample.draw_size({'a': 100000}, 3), 1)
 
 
 class CounterTests(unittest.TestCase):

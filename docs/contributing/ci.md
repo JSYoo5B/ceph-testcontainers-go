@@ -1086,24 +1086,31 @@ helper or the Vault service, are prepared for the entry; a failed pull of one
 is the entry's `image_preparation_failure`, and neither outcome is a native
 start.
 
-**Hybrid draw.** `periodic_selection.py` takes the draw size `n` from the
-budget, then draws `n` distinct candidates:
+**Hybrid draw.** `periodic_selection.py` fills one slot at a time. After
+`n` slots, `round_half_up(3n/5)` are random, so the first five slots are
+random, balancing, random, balancing, random. A random slot samples uniformly
+among remaining candidates that fit. A balancing slot takes the lowest
+execution counter that fits, breaking ties at random. The first slot gives
+long profiles a chance before shorter work consumes the budget. The draw
+keeps each selection, stops when nothing else fits and shuffles execution
+order so balancing entries do not always run last.
 
-1. The random share, `round_half_up(3n/5)` candidates, uniformly from every
-   candidate, whatever its counter (`n` = 1, 2, 3, 4, 5 gives 1+0, 1+1, 2+1,
-   2+2, 3+2).
-2. The balancing share, the rest, from the lowest execution counters of the
-   candidates the random share left, ties broken at random.
+**Chunk cost.** Each trial expands the draw into the same cells as the
+frozen plan. Charge 120 seconds per active cell for module and image
+preparation, then 40 seconds per execution for compilation, test images and
+cleanup plus its estimated native time. Count a release-independent entry
+once, omit entries left out of aggregate cells and include each patch-directed
+execution unless the draw already supplies that exact entry in that cell.
+The native estimate uses the profile and network's mean across cells, or
+the median of observed means for unseen candidates, or 185 seconds without
+observations, capped at the entry's native bound.
 
-The draw's order is shuffled, so balancing entries are not always admitted
-last under the shared deadline. A pool smaller than `n` is drawn once each.
-
-**Size.** `n = (TARGET_NATIVE_SECONDS / cells - CELL_OVERHEAD_SECONDS) /
-mean expected seconds`, at least one and at most every candidate. A
-candidate's expected seconds are its observed mean native time, else the
-median observed mean of the others, else `FALLBACK_NATIVE_SECONDS`, never
-more than its native bound. With the current receipts that is five or six
-entries a cell and about fifteen native starts a chunk.
+The plan records these allowances and the estimated total under `selection`.
+At most 70 minutes of work fit. Reserve 40 minutes for the widest cell
+admission check (20 minutes native, 120 seconds cleanup and 570 seconds
+setup) plus 8 minutes 30 seconds for runtime variation. These are planning
+estimates. The worker still checks the actual time left and records
+`budget_not_started` separately from native and cleanup failures.
 
 **Chunks.** A sample firing draws `CHUNKS` (6) bundles of three cells each,
 in turn from one random state. Each chunk's balancing share adds the starts
@@ -1185,18 +1192,17 @@ inventory of ordinary CI are unchanged.
 | Firings | 1 a day (`SCHEDULE_CRON`, `FIRINGS_PER_DAY`) |
 | Chunks a firing | 6 (`CHUNKS`), one job each, one at a time |
 | Cells a chunk | 3 (`CELLS`): one supported release, two from every cell |
-| Expected native time a chunk | 60 minutes (`TARGET_NATIVE_SECONDS`) |
-| Cell overhead in the size | 120 seconds (`CELL_OVERHEAD_SECONDS`) |
+| Reserved headroom per chunk | 40 minutes (`HEADROOM_SECONDS`) |
+| Overhead per execution | 40 seconds (`ENTRY_OVERHEAD_SECONDS`) |
+| Overhead per cell | 120 seconds (`CELL_OVERHEAD_SECONDS`) |
 | Fallback native estimate | 185 seconds (`FALLBACK_NATIVE_SECONDS`) |
 | Deadline a chunk | 110 minutes |
 | Runners at once | 1 |
 | Runner minutes a firing, upper bound | 755: release yield 5, plan 15, six workers of 120 (upload margin included), history 15 |
 | Runner minutes a day, upper bound | 755 (5285 a week) |
 
-The target is about half the deadline because native times are skewed: the
-measured median start is under two minutes, but a tenth take over six and the
-longest twenty, and a draw that admits on its expected time must still leave
-the long ones their full window. The receipts show preparation (modules and
+Native times vary. The measured median start is under two minutes, but
+a tenth take over six and the longest twenty. The receipts show preparation (modules and
 image pulls) of 6 to 42 seconds a cell, compilation of a few seconds a
 profile, and plan and history jobs of under a minute each. GitHub can
 create a scheduled run hours late or not at all, so one firing a day

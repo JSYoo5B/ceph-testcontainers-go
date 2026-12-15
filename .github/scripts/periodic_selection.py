@@ -29,11 +29,12 @@ CHUNKS = 6
 BUDGET_SECONDS = 110 * 60
 RUNNER_MINUTES = {'yield': 5, 'plan': 15, 'sample_including_upload': 120 * CHUNKS, 'history': 15}
 NATIVE_SECONDS = 20 * 60
-# The expected native time a draw is sized to, out of BUDGET_SECONDS: the
-# rest absorbs long tails, image preparation and cleanup reserves.
-TARGET_NATIVE_SECONDS = 60 * 60
-# Measured image pull, test-image preparation and compilation of one cell.
-CELL_OVERHEAD_SECONDS = 120
+# Leave room for the executor's full native window, setup and cleanup
+# reserves even when the next entry has a short observed mean.
+# The widest cell check takes 31m30s. Allow another 8m30s for variation.
+HEADROOM_SECONDS = 40 * 60
+CELL_OVERHEAD_SECONDS = 120  # modules and images
+ENTRY_OVERHEAD_SECONDS = 40  # compilation, test images and cleanup
 # Measured mean native seconds of a started periodic entry, for a draw
 # without any observed cost (no counters, or counters that cannot be read).
 FALLBACK_NATIVE_SECONDS = 185
@@ -282,27 +283,26 @@ def expected_seconds(candidates, rows):
     return {key: round(min(item['native_seconds'], observed.get(key, fallback)), 3)
             for key, item in candidates.items()}
 
-def draw_size(costs, cells):
-    """Entries per cell that fit TARGET_NATIVE_SECONDS at the mean expected
-    cost of the candidates, at least one and at most all of them."""
-    mean = sum(costs.values()) / len(costs)
-    per_cell = TARGET_NATIVE_SECONDS / cells - CELL_OVERHEAD_SECONDS
-    return max(1, min(len(costs), int(per_cell // mean)))
-
-def hybrid_draw(rng, counters, size):
-    """Draw size distinct keys: the random share uniformly from every
-    candidate, then the balancing share from the lowest counters of the
-    rest, with ties broken at random. The order is shuffled, so neither share
-    is always admitted last under the shared deadline."""
-    keys = sorted(counters)
-    size = min(size, len(keys))
-    random_count, balancing_count = split(size)
-    drawn = rng.sample(keys, random_count)
-    rest = [key for key in keys if key not in set(drawn)]
-    ties = {key: rng.random() for key in rest}
-    balancing = sorted(rest, key=lambda key: (counters[key], ties[key]))[:balancing_count]
-    order = [{'key': key, 'component': 'random'} for key in drawn]
-    order += [{'key': key, 'component': 'balancing'} for key in balancing]
+def hybrid_draw(rng, counters, fits):
+    """Grow the rounded 3/5 split one slot at a time. Try keys in random
+    or lowest-counter order until one fits the remaining chunk budget."""
+    uniform = sorted(counters)
+    rng.shuffle(uniform)
+    balancing = sorted(counters)
+    rng.shuffle(balancing)
+    balancing.sort(key=counters.get)
+    chosen = {}
+    while len(chosen) < len(counters):
+        size = len(chosen)
+        random_slot = split(size + 1)[0] > split(size)[0]
+        pool = uniform if random_slot else balancing
+        for key in pool:
+            if key not in chosen and fits([*chosen, key]):
+                chosen[key] = 'random' if random_slot else 'balancing'
+                break
+        else:
+            break
+    order = [{'key': key, 'component': component} for key, component in chosen.items()]
     rng.shuffle(order)
     return order
 
@@ -437,6 +437,42 @@ def draw_cells(rng):
     return [first] + rng.sample(rest, min(len(rest), CELLS - 1))
 
 
+def patch_entries(catalog, version):
+    # Both image sources and multiple chunks can need the same lookup.
+    return derived(catalog, ('patch', version), lambda c: directed_entries(c, version))
+
+def directed_entries(catalog, version):
+    required = required_profiles(catalog)
+    if version in ('19.2.2', '19.2.3'):
+        profile = next(p for p in required if p['batch'] == 'discovery_schedule')
+        return [selected_entry(catalog, profile, ['TestDiscoveryTrashScheduleBoundary'])]
+    if version in ('19.2.5', '19.2.6', '19.2.7'):
+        name = 'TestMultiClusterRGWMultisite'
+        profile = next(p for p in required if name in tags.selected_tests(catalog, p['package'], p['tags']))
+        return [selected_entry(catalog, profile, [name])]
+    return []
+
+def expand_sample(cells, patches, entries):
+    """Use exactly the same cell expansion for admission and the frozen plan."""
+    for index, cell in enumerate(cells):
+        chosen = [e for e in entries if not index or not once_per_draw(e)]
+        if not chosen:
+            continue
+        ids = {e['id'] for e in chosen}
+        directed = [e for e in patches[cell] if e['id'] not in ids]
+        chosen += directed
+        ineligible = []
+        if aggregate_plan(*cell) and not all(optional_roles(e) for e in chosen):
+            ineligible = [{'id': e['id'], 'entry': e, 'roles': optional_roles(e),
+                           'reason': 'optional_role_unavailable'} for e in chosen if optional_roles(e)]
+            chosen = [e for e in chosen if not optional_roles(e)]
+        yield cell, chosen, [e['id'] for e in directed], ineligible
+
+def estimated_seconds(expanded, costs):
+    return round(sum(CELL_OVERHEAD_SECONDS + sum(
+        ENTRY_OVERHEAD_SECONDS + costs[selection_key(e)] for e in entries)
+        for _, entries, _, _ in expanded), 3)
+
 def default_seed(source_sha):
     return source_sha + ':' + os.environ.get('GITHUB_RUN_ID', 'local') + ':' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
 
@@ -474,7 +510,7 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
             entries.append(selected_entry(catalog, profile, chosen, network))
         if tests and set(tests.split(',')) != {t for e in entries for t in e['tests']}:
             raise ValueError('targeted test selection names unknown parents')
-        cells = [(release, source)]
+        expanded = [((release, source), entries, [], [])]
     else:
         cells = draw_cells(rng)
         items = candidates(catalog)
@@ -482,45 +518,27 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
         counters, baseline, initialized = initialize(items, rows if status == 'read' else {})
         counters = {key: value + planned[key] for key, value in counters.items()}
         costs = expected_seconds(items, rows if status == 'read' else {})
-        size = draw_size(costs, len(cells))
-        drawn = hybrid_draw(rng, counters, size)
-        entries = [items[d['key']] for d in drawn]
-        random_count, balancing_count = split(min(size, len(items)))
+        patches = {cell: patch_entries(catalog, cell[0]) for cell in cells}
+
+        def fits(keys):
+            trial = expand_sample(cells, patches, [items[key] for key in keys])
+            return estimated_seconds(trial, costs) + HEADROOM_SECONDS <= BUDGET_SECONDS
+
+        drawn = hybrid_draw(rng, counters, fits)
+        expanded = list(expand_sample(cells, patches, [items[d['key']] for d in drawn]))
+        random_count, balancing_count = split(len(drawn))
         selection = {'counters': status, 'balancing_applied': status in ('read', 'absent'),
                      'baseline': baseline, 'initialized': initialized, 'snapshot': counters,
                      'expected_seconds': costs, 'size': len(drawn), 'random': random_count,
                      'balancing': balancing_count, 'cells': len(cells), 'drawn': drawn,
                      'planned_earlier': dict(sorted((k, v) for k, v in planned.items() if v)),
-                     'target_native_seconds': TARGET_NATIVE_SECONDS,
+                     'estimated_seconds': estimated_seconds(expanded, costs),
+                     'headroom_seconds': HEADROOM_SECONDS,
+                     'entry_overhead_seconds': ENTRY_OVERHEAD_SECONDS,
                      'cell_overhead_seconds': CELL_OVERHEAD_SECONDS}
     runs = []
-    for index, (version, chosen_source) in enumerate(cells):
-        chosen = [e for e in entries if index == 0 or mode == 'targeted' or not once_per_draw(e)]
-        if not chosen:
-            # A draw of only once-per-draw entries takes one cell.
-            continue
-        # Directed characterizations of known patch differences; they are
-        # not draw candidates and add no counter.
-        directed = []
-        if mode == 'sample' and version in ('19.2.2','19.2.3'):
-            p = next(p for p in required if p['batch'] == 'discovery_schedule')
-            directed.append(selected_entry(catalog,p,['TestDiscoveryTrashScheduleBoundary']))
-        if mode == 'sample' and version in ('19.2.5','19.2.6','19.2.7'):
-            name = 'TestMultiClusterRGWMultisite'
-            p = next(p for p in required if name in tags.selected_tests(catalog,p['package'],p['tags']))
-            directed.append(selected_entry(catalog,p,[name]))
-        directed = [e for e in directed if e['id'] not in {c['id'] for c in chosen}]
-        chosen += directed
-        directed = [e['id'] for e in directed]
+    for (version, chosen_source), chosen, directed, ineligible in expanded:
         aggregate = aggregate_plan(version, chosen_source)
-        ineligible = []
-        if aggregate and mode != 'targeted' and any(optional_roles(e) for e in chosen) \
-                and not all(optional_roles(e) for e in chosen):
-            # An aggregate supplies no optional role: those entries are left
-            # out of this cell, recorded, and the others still run on it.
-            ineligible = [{'id': e['id'], 'entry': e, 'roles': optional_roles(e),
-                           'reason': 'optional_role_unavailable'} for e in chosen if optional_roles(e)]
-            chosen = [e for e in chosen if not optional_roles(e)]
         plan = {'schema':SCHEMA,'mode':mode,'source_sha':source_sha,'selected_at':now.isoformat(),
                 'cell':version+'/'+chosen_source+'/'+digest([e['id'] for e in chosen])[:12],
                 'reason':'explicit_target' if mode == 'targeted' else 'random_sample',
