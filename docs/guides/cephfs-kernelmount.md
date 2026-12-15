@@ -144,6 +144,15 @@ it returns an error that matches `kernelclient.ErrUnresolved` with the
 outcome `retained` and the holders, keeps the helper and can be called again
 after the consumer is gone. It never detaches lazily.
 
+Docker can report a consumer removed before every copy of the mount
+disappears. The error lists each holder's mount namespace, representative
+PID, container ID when known and mount points under the resource ID.
+The PID identifies a process in the namespace, which may differ from the
+process that opened a file. The fixture refuses release immediately. The
+caller controls the wait because only it knows which consumers it stopped.
+Check the holders before retrying a retained mount. An empty container ID
+alone does not establish that a holder is gone.
+
 A process outside every container can hold the mount as well. The private bind
 of `/run/ctg-kernel-clients/mounts` keeps later mounts from propagating, but a
 mount namespace created after the mount starts with a copy of it. A host

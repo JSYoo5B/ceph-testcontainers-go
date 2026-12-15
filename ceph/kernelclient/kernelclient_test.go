@@ -86,3 +86,24 @@ func TestDecodeRBDFilesystem(t *testing.T) {
 		t.Fatalf("a mapping without a filesystem: %+v", plain)
 	}
 }
+
+func TestUnresolvedErrorGroupsHoldersByRecord(t *testing.T) {
+	err := &UnresolvedError{Op: "release", Resources: []Resource{
+		{Kind: KindCephFSMount, ID: "a", Outcome: OutcomeRetained, Detail: "busy", Holders: []Holder{
+			{Namespace: "mnt:[1]", PID: 7, Command: "private", ContainerID: "abc", MountPoints: []string{"/data", "/line\nbreak"}},
+			{Namespace: "mnt:[2]", PID: 8, MountPoints: []string{"/copy"}},
+		}},
+		{Kind: KindRBDMapping, ID: "b", Outcome: OutcomeRetained, Detail: "busy", Holders: []Holder{
+			{Namespace: "mnt:[3]", PID: 9, ContainerID: "def", MountPoints: []string{"/data"}},
+		}},
+		{Kind: KindRBDMapping, ID: "c", Outcome: OutcomeAmbiguous, Detail: "unknown"},
+	}}
+	want := "release: unresolved kernel client resources: cephfs a retained (busy)" +
+		` holder(namespace="mnt:[1]" pid=7 container="abc" mounts=["/data" "/line\nbreak"])` +
+		` holder(namespace="mnt:[2]" pid=8 container="" mounts=["/copy"])` +
+		`; krbd b retained (busy) holder(namespace="mnt:[3]" pid=9 container="def" mounts=["/data"])` +
+		"; krbd c ambiguous (unknown); run kernelclient.Recover after the owners are gone"
+	if got := err.Error(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
