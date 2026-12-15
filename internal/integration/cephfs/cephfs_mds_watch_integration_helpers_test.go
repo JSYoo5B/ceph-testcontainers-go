@@ -75,6 +75,7 @@ func testCephFSMDSWatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	m := startCephFSStandbyFailover(t, ctx)
+	checkMDSPurgeQueue(t, ctx, m)
 	harness.ExecCommand(t, ctx, m.Client, "python3", "-c", cephFSClientScript, m.FS.FilesystemName, "seed")
 	// The cost of one read: the same roster snapshot and fs dump the watch makes.
 	const samples = 10
@@ -132,6 +133,12 @@ func testCephFSMDSWatch(t *testing.T) {
 		t.Fatalf("takeover event = %+v, want rank 0 on standby mds.%s/%d", took, m.standby.Name, m.standby.GID)
 	}
 	t.Logf("takeover: event %d %s FSMap epoch %d, observed %v after the kill returned", took.Sequence, took.Kind, took.Epoch, took.Finished.Sub(killed))
+
+	// Compare only to the new daemon's own counters after takeover.
+	replacement, _, err := comparePurgeQueue(ctx, m, holder, false)
+	if err != nil || replacement.FilesystemID != took.Status.FilesystemID {
+		t.Fatalf("purge queue after takeover: %+v, %v", replacement, err)
+	}
 
 	// The takeover advances the test: a new session reaches the new MDS.
 	harness.ExecCommand(t, ctx, m.Client, "python3", "-c", cephFSClientScript, m.FS.FilesystemName, "after-topology")

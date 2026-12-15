@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -157,6 +158,22 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err != nil || groupInfo.QuotaBytes != 0 {
 		t.Fatalf("group quota did not become unlimited: %+v error=%v", groupInfo, err)
 	}
+	// Pause on this dedicated cluster before the final client checks. Verify
+	// the actual backlog below, independently of the stored MGR setting.
+	requirePendingDeletions(t, ctx, cluster, fs, 0)
+	pause, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true"})
+	if pause != nil {
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := pause.Restore(cleanup); err != nil {
+				t.Errorf("restore purge setting: %v", err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "verify-grown", "tenant", 0)
 	if err := group.Remove(ctx); err == nil {
 		t.Fatal("nonempty group was removed")
@@ -179,6 +196,11 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := defaultSubvolume.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
+	requirePendingDeletions(t, ctx, cluster, fs, 2)
+	if err := pause.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requirePendingDeletions(t, ctx, cluster, fs, 0)
 	copyGroupBeforeRemoval := *group
 	if err := group.Remove(ctx); err != nil {
 		t.Fatal(err)
@@ -215,6 +237,33 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	t.Log("native CephFS volumes: existing filesystem/MDS/pools, group/default-group isolation, selected additional pool and RADOS namespace, duplicate refusal, actual subvolume/group EDQUOT write denial with preexisting bytes and independent neighbor retained, quota extension recovered the same payload in a fresh session, unlimited/no-shrink, safe removal and copied-handle replacement protection passed")
+}
+
+// Compare two sequential reads at a stable endpoint. While draining, a
+// transient nonzero sample is expected and cannot identify either volume.
+func requirePendingDeletions(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, want uint64) {
+	t.Helper()
+	type counts struct{ Fixture, Native uint64 }
+	seen, err := harness.Observe(ctx, 45*time.Second, 20*time.Second, time.Second, func(probe context.Context) (counts, bool, error) {
+		got, err := fs.PendingSubvolumeDeletions(probe)
+		if err != nil {
+			return counts{}, false, err
+		}
+		data, err := cluster.Ceph(probe, "fs", "volume", "info", fs.FilesystemName, "--format", "json")
+		if err != nil {
+			return counts{}, false, err
+		}
+		var native map[string]json.RawMessage
+		if err := json.Unmarshal(data, &native); err != nil {
+			return counts{}, false, err
+		}
+		count, err := strconv.ParseUint(string(native["pending_subvolume_deletions"]), 10, 64)
+		return counts{got, count}, got == want && count == want, err
+	})
+	if err != nil {
+		t.Fatalf("pending subvolume deletions: %+v want=%d: %v", seen.Value, want, err)
+	}
+	t.Logf("pending subvolume deletions: %+v", seen.Value)
 }
 
 func cephFSSubvolumeIO(t *testing.T, parent context.Context, client testcontainers.Container, filesystem string, info *subvolume.Metadata, phase, token string, quota int64, ancestorQuota ...string) {

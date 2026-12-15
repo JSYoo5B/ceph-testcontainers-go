@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs",
-  "count": 44,
+  "count": 53,
   "types": {
     "cephfs.Config": [
       "Config.ActiveMDS field int",
@@ -54,6 +54,17 @@
       "MDSDaemonStatus.Owned field bool `json:\"owned\"`",
       "MDSDaemonStatus.Rank field int `json:\"rank\"`",
       "MDSDaemonStatus.State field string `json:\"state\"`"
+    ],
+    "cephfs.MDSPurgeQueue": [
+      "MDSPurgeQueue.Daemon field MDSDaemonStatus",
+      "MDSPurgeQueue.Executed field uint64",
+      "MDSPurgeQueue.ExecutedOps field *uint64",
+      "MDSPurgeQueue.Executing field uint64",
+      "MDSPurgeQueue.ExecutingHighWater field *uint64",
+      "MDSPurgeQueue.ExecutingOps field uint64",
+      "MDSPurgeQueue.ExecutingOpsHighWater field *uint64",
+      "MDSPurgeQueue.FilesystemID field int64",
+      "MDSPurgeQueue.ItemsInJournal field uint64"
     ],
     "cephfs.MDSWatchEvent": [
       "MDSWatchEvent.Epoch field uint64",
