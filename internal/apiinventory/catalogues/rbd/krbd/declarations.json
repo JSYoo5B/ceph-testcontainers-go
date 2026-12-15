@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/krbd",
-  "count": 15,
+  "count": 16,
   "entries": [
     {
       "current": "rbd/krbd.Config",
@@ -62,6 +62,12 @@
       "signature": "func(target string) testcontainers.CustomizeRequestOption",
       "receiver": "*Container",
       "proposed": "rbd/krbd.Container.WithMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Ext4",
+      "kind": "type",
+      "proposed": "rbd/krbd.Ext4",
       "decision": "baseline"
     },
     {

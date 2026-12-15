@@ -64,6 +64,8 @@ type KernelClientState string
 
 // The states of a kernel client resource.
 const (
+	// KernelClientRaw means the mapping record has no filesystem mount.
+	KernelClientRaw KernelClientState = "raw"
 	// KernelClientPresent is the recorded mapping or mount with its whole
 	// recorded identity; a mount's Holders are the other mounts of its
 	// superblock.
@@ -160,7 +162,7 @@ type KernelMount struct {
 	SessionID        uint64 `json:"session_id,omitempty"`
 }
 
-// KernelHolder is another mount namespace with a mount of a CephFS kernel
+// KernelHolder is another mount namespace with a mount of a kernel
 // mount's superblock: its process, container and number of mount points. The
 // paths are not kept.
 type KernelHolder struct {
@@ -176,6 +178,16 @@ type KernelHolder struct {
 type KernelRecordVerdict struct {
 	Outcome kernelclient.Outcome `json:"outcome"`
 	Detail  string               `json:"detail,omitempty"`
+}
+
+// KernelRBDMount identifies a filesystem mount on the selected mapping.
+// Device is the block device major:minor. Only the recorded identity has
+// a UUID because mountinfo cannot verify a superblock UUID.
+type KernelRBDMount struct {
+	MountID string `json:"mount_id"`
+	Device  string `json:"dev"`
+	Type    string `json:"fstype"`
+	UUID    string `json:"uuid,omitempty"`
 }
 
 // KernelClientEvidence is what CollectKernelClients found for one target.
@@ -203,18 +215,24 @@ type KernelClientEvidence struct {
 	Request         *kernelclient.Request    `json:"request,omitempty"`
 	RecordedMapping *kernelclient.RBDMapping `json:"recorded_mapping,omitempty"`
 	CurrentMapping  *kernelclient.RBDMapping `json:"current_mapping,omitempty"`
-	RecordedMount   *KernelMount             `json:"recorded_mount,omitempty"`
-	CurrentMount    *KernelMount             `json:"current_mount,omitempty"`
-	Holders         []KernelHolder           `json:"holders,omitempty"`
-	Watchers        []rbd.ImageWatcher       `json:"watchers,omitempty"`
-	Locks           []rbd.ImageLock          `json:"locks,omitempty"`
-	OtherWatchers   int                      `json:"other_watchers,omitempty"`
-	OtherLocks      int                      `json:"other_locks,omitempty"`
-	Sessions        []session.Session        `json:"sessions,omitempty"`
-	OtherSessions   int                      `json:"other_sessions,omitempty"`
-	Verdict         *KernelRecordVerdict     `json:"verdict,omitempty"`
-	Observations    []KernelObservation      `json:"observations"`
-	Complete        bool                     `json:"complete"`
+	// RBDMountState describes the filesystem separately from the mapping's
+	// State. A record alone supplies no current mountinfo. Holders lists
+	// other mount counts by namespace for either kind of filesystem.
+	RBDMountState    KernelClientState    `json:"rbd_mount_state,omitempty"`
+	RecordedRBDMount *KernelRBDMount      `json:"recorded_rbd_mount,omitempty"`
+	CurrentRBDMount  *KernelRBDMount      `json:"current_rbd_mount,omitempty"`
+	RecordedMount    *KernelMount         `json:"recorded_mount,omitempty"`
+	CurrentMount     *KernelMount         `json:"current_mount,omitempty"`
+	Holders          []KernelHolder       `json:"holders,omitempty"`
+	Watchers         []rbd.ImageWatcher   `json:"watchers,omitempty"`
+	Locks            []rbd.ImageLock      `json:"locks,omitempty"`
+	OtherWatchers    int                  `json:"other_watchers,omitempty"`
+	OtherLocks       int                  `json:"other_locks,omitempty"`
+	Sessions         []session.Session    `json:"sessions,omitempty"`
+	OtherSessions    int                  `json:"other_sessions,omitempty"`
+	Verdict          *KernelRecordVerdict `json:"verdict,omitempty"`
+	Observations     []KernelObservation  `json:"observations"`
+	Complete         bool                 `json:"complete"`
 }
 
 // KernelClientReport is an independent, JSON-serializable report of the
@@ -235,7 +253,7 @@ type KernelClientReport struct {
 }
 
 // CollectKernelClients collects bounded, read-only evidence of the selected
-// kernel RBD mappings and CephFS kernel mounts of cluster, for a failed test
+// kernel RBD mappings, their filesystem mounts and CephFS kernel mounts of cluster, for a failed test
 // to keep before it releases them. Only the targets are reported: no other
 // mapping, mount or record of the engine, and no other client.
 //

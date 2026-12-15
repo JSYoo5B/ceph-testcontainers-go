@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/diagnostics",
-  "count": 154,
+  "count": 161,
   "types": {
     "ceph/diagnostics.Artifact": [
       "Artifact.ContainerID field string `json:\"container_id,omitempty\"`",
@@ -88,6 +88,7 @@
       "KernelClientEvidence.Complete field bool `json:\"complete\"`",
       "KernelClientEvidence.CurrentMapping field *kernelclient.RBDMapping `json:\"current_mapping,omitempty\"`",
       "KernelClientEvidence.CurrentMount field *KernelMount `json:\"current_mount,omitempty\"`",
+      "KernelClientEvidence.CurrentRBDMount field *KernelRBDMount `json:\"current_rbd_mount,omitempty\"`",
       "KernelClientEvidence.HelperID field string `json:\"helper_id,omitempty\"`",
       "KernelClientEvidence.Holders field []KernelHolder `json:\"holders,omitempty\"`",
       "KernelClientEvidence.Kind field kernelclient.Kind `json:\"kind,omitempty\"`",
@@ -98,9 +99,11 @@
       "KernelClientEvidence.OtherSessions field int `json:\"other_sessions,omitempty\"`",
       "KernelClientEvidence.OtherWatchers field int `json:\"other_watchers,omitempty\"`",
       "KernelClientEvidence.Phase field string `json:\"phase,omitempty\"`",
+      "KernelClientEvidence.RBDMountState field KernelClientState `json:\"rbd_mount_state,omitempty\"`",
       "KernelClientEvidence.RecordID field string `json:\"record_id,omitempty\"`",
       "KernelClientEvidence.RecordedMapping field *kernelclient.RBDMapping `json:\"recorded_mapping,omitempty\"`",
       "KernelClientEvidence.RecordedMount field *KernelMount `json:\"recorded_mount,omitempty\"`",
+      "KernelClientEvidence.RecordedRBDMount field *KernelRBDMount `json:\"recorded_rbd_mount,omitempty\"`",
       "KernelClientEvidence.Request field *kernelclient.Request `json:\"request,omitempty\"`",
       "KernelClientEvidence.Sessions field []session.Session `json:\"sessions,omitempty\"`",
       "KernelClientEvidence.State field KernelClientState `json:\"state\"`",
@@ -152,6 +155,12 @@
       "KernelObservation.StartedAt field time.Time `json:\"started_at\"`",
       "KernelObservation.Status field KernelObservationStatus `json:\"status\"`",
       "KernelObservation.Truncated field bool `json:\"truncated,omitempty\"`"
+    ],
+    "ceph/diagnostics.KernelRBDMount": [
+      "KernelRBDMount.Device field string `json:\"dev\"`",
+      "KernelRBDMount.MountID field string `json:\"mount_id\"`",
+      "KernelRBDMount.Type field string `json:\"fstype\"`",
+      "KernelRBDMount.UUID field string `json:\"uuid,omitempty\"`"
     ],
     "ceph/diagnostics.KernelRecordVerdict": [
       "KernelRecordVerdict.Detail field string `json:\"detail,omitempty\"`",

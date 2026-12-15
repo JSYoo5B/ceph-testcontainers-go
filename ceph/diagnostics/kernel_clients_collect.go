@@ -296,6 +296,10 @@ func (run *kernelRun) target(ctx context.Context, target KernelClientTarget, sel
 	if target.Mapping != nil {
 		choices++
 		expected, e.RecordID, helper = kernelclient.KindRBDMapping, target.Mapping.RecordID, target.Mapping.Container
+		e.RBDMountState = KernelClientUnknown
+		if m := target.Mapping.Mount; validRBDMount(m, &target.Mapping.Device, e.RecordID) {
+			e.RecordedRBDMount = allowRBDMount(m)
+		}
 		if target.Mapping.Device.Device != "" {
 			device := target.Mapping.Device
 			e.RecordedMapping = &device
@@ -405,16 +409,21 @@ func (run *kernelRun) liveRecord(ctx context.Context, e *KernelClientEvidence, h
 		truncated, err = run.applyRecord(e, kind, reply)
 		return err
 	})
+	if observation.Status != KernelObserved && kind == kernelclient.KindRBDMapping {
+		e.RBDMountState, e.CurrentRBDMount, e.Holders = KernelClientUnknown, nil, nil
+	}
 	observation.Truncated = truncated
 	e.Observations = append(e.Observations, observation)
 }
 
 // ownerObservation is the reply of owner.py's observe command.
 type ownerObservation struct {
+	FS      *mountObservation     `json:"fs"`
 	State   string                `json:"state"`
 	Current json.RawMessage       `json:"current"`
 	Holders []kernelclient.Holder `json:"holders"`
 	Record  *struct {
+		FS      *mountRecordData     `json:"fs"`
 		ID      string               `json:"id"`
 		Kind    kernelclient.Kind    `json:"kind"`
 		Phase   string               `json:"phase"`
@@ -482,11 +491,18 @@ func (run *kernelRun) applyRecord(e *KernelClientEvidence, kind kernelclient.Kin
 			e.CurrentMount = allowMount(current)
 		}
 	}
-	holders, truncated := bounded(observed.Holders, run.config.MaxItems)
+	if kind == kernelclient.KindRBDMapping {
+		return run.rbdMount(e, record.FS, observed.FS)
+	}
+	return run.addHolders(e, observed.Holders), nil
+}
+
+func (run *kernelRun) addHolders(e *KernelClientEvidence, all []kernelclient.Holder) bool {
+	holders, truncated := bounded(all, run.config.MaxItems)
 	for _, h := range holders {
 		e.Holders = append(e.Holders, KernelHolder{Namespace: h.Namespace, PID: h.PID, Command: h.Command, ContainerID: h.ContainerID, MountPoints: len(h.MountPoints)})
 	}
-	return truncated, nil
+	return truncated
 }
 
 // recorded fills the recorded identity from a record's native identity when
@@ -545,18 +561,15 @@ func (run *kernelRun) verdict(e *KernelClientEvidence, live bool) {
 			m := *r.RBD
 			e.RecordedMapping = &m
 		}
+		if r.Kind == kernelclient.KindRBDMapping && (!live || e.RecordedRBDMount == nil && e.RBDMountState == KernelClientUnknown) {
+			inspectedMount(e, r, live)
+		}
 		if e.RecordedMount == nil && r.CephFS != nil {
 			e.RecordedMount = allowMount(*r.CephFS)
 		}
-		if !live && len(r.Holders) > 0 {
-			holders, truncated := bounded(r.Holders, run.config.MaxItems)
-			for _, h := range holders {
-				e.Holders = append(e.Holders, KernelHolder{Namespace: h.Namespace, PID: h.PID, Command: h.Command, ContainerID: h.ContainerID, MountPoints: len(h.MountPoints)})
-			}
-			if truncated {
-				at := run.now()
-				e.Observations = append(e.Observations, KernelObservation{Source: kernelSourceInspection, Status: KernelObserved, StartedAt: at, FinishedAt: at, Truncated: true})
-			}
+		if !live && run.addHolders(e, r.Holders) {
+			at := run.now()
+			e.Observations = append(e.Observations, KernelObservation{Source: kernelSourceInspection, Status: KernelObserved, StartedAt: at, FinishedAt: at, Truncated: true})
 		}
 		return
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 )
 
 // An engine capability says nothing about the tools in a particular
@@ -72,12 +73,15 @@ func ExampleObserve() {
 // Before any cluster starts, observe whether the selected engine admits a
 // kernel RBD mapping and a CephFS kernel mount from the client image, keep
 // the snapshot, and decide each client from its typed verdict and checks.
-// Neither probe maps, mounts or loads a module.
+// Pass the same Ext4 value to krbd.Config.Filesystem. A snapshot source
+// skips the formatter lookup. Omit Filesystem for a raw mapping.
+// Neither probe maps, mounts, formats or loads a module.
 func ExampleObserve_kernelClients() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	report, err := preflight.Observe(ctx, preflight.Request{
 		Capabilities: []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS},
+		Filesystem:   krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"},
 		Level:        preflight.LevelHelper,
 		Images:       preflight.Images{Ceph: "quay.io/ceph/ceph:v20.2.5"},
 	})

@@ -39,12 +39,13 @@ func filesystemFixture(t *testing.T, e engine, phase string) string {
 	e.device(t, m)
 	record := map[string]any{"version": 1, "id": filesystemRecord, "kind": "krbd", "boot": boot, "phase": "confirmed", "created": "2026-12-10T00:00:00Z",
 		"timeout": 20, "spec": map[string]any{"fsid": fsid, "user": "kernel-rbd", "pool": "krbd", "image": "volume"}, "native": m}
+	e.blockDevice(t, "1", ext4Image(4096, fsUUID))
 	switch phase {
 	case "confirmed":
-		record["fs"] = map[string]any{"phase": "confirmed", "native": map[string]any{"mount_id": "90", "dev": "252:16", "root": "/", "point": fsPoint,
+		record["fs"] = map[string]any{"phase": "confirmed", "fstype": "ext4", "uuid": fsUUID, "native": map[string]any{"mount_id": "90", "dev": "252:16", "root": "/", "point": fsPoint,
 			"fstype": "ext4", "source": "/dev/rbd1", "options": "rw,relatime", "uuid": fsUUID}}
 	case "intent":
-		record["fs"] = map[string]any{"phase": "intent", "point": fsPoint, "uuid": fsUUID}
+		record["fs"] = map[string]any{"phase": "intent", "fstype": "ext4", "point": fsPoint, "uuid": fsUUID}
 	}
 	data, _ := json.Marshal(record)
 	write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(data))
@@ -203,6 +204,7 @@ func (e engine) blockDevice(t *testing.T, id string, content []byte) {
 // ext4Image is a device of size bytes with an ext4 superblock of uuid.
 func ext4Image(size int, uuid string) []byte {
 	data := make([]byte, size)
+	data[1024+0x60] = 0x40
 	binary.LittleEndian.PutUint16(data[1024+0x38:], 0xEF53)
 	raw := strings.ReplaceAll(uuid, "-", "")
 	for i := range 16 {
@@ -260,13 +262,17 @@ func TestFormatAndMountRefusals(t *testing.T) {
 		}
 	}
 
+	legacy := ext4Image(size, fsUUID)
+	legacy[1024+0x60] = 0 // Same magic without evidence of ext4 extents.
 	for name, tc := range map[string]struct {
 		content []byte
 		spec    string
 		message string
 	}{
-		"no superblock": {make([]byte, size), `{}`, "no ext4 superblock"},
-		"other uuid":    {ext4Image(size, fsUUID), `{"uuid": "11111111-2222-4333-8444-555555555555"}`, "not the expected"},
+		"unsupported type":  {ext4Image(size, fsUUID), `{"fstype":"other"}`, "unsupported filesystem type"},
+		"shared magic only": {legacy, `{"fstype":"ext4"}`, "no ext4 superblock"},
+		"no superblock":     {make([]byte, size), `{"fstype":"ext4"}`, "no ext4 superblock"},
+		"other uuid":        {ext4Image(size, fsUUID), `{"fstype":"ext4","uuid": "11111111-2222-4333-8444-555555555555"}`, "not the expected"},
 	} {
 		e.blockDevice(t, "1", tc.content)
 		got := e.run(t, "fsmount", filesystemRecord, tc.spec, "5")
@@ -279,16 +285,67 @@ func TestFormatAndMountRefusals(t *testing.T) {
 	}
 
 	write(t, filepath.Join(e.proc, "filesystems"), "nodev\tproc\n")
-	if got := e.run(t, "fsmount", filesystemRecord, `{}`, "5"); got["kind"] != "unregistered" {
+	if got := e.run(t, "fsmount", filesystemRecord, `{"fstype":"ext4"}`, "5"); got["kind"] != "unregistered" {
 		t.Errorf("no ext4: %v", got)
 	}
 
 	// A device number that now maps another image is not the record's.
 	e.device(t, mapping("1", "other", "client4300"))
 	e.blockDevice(t, "1", make([]byte, size))
-	for _, command := range [][]string{{"blank", filesystemRecord, "300", "5"}, {"fsmount", filesystemRecord, `{}`, "5"}} {
+	for _, command := range [][]string{{"blank", filesystemRecord, "300", "5"}, {"fsmount", filesystemRecord, `{"fstype":"ext4"}`, "5"}} {
 		if got := e.run(t, command...); got["status"] != "refused" || !strings.Contains(got["message"].(string), "replaced") {
 			t.Errorf("%s of a replaced mapping: %v", command[0], got)
+		}
+	}
+}
+
+func TestFilesystemRefusesIncompleteOrConflictingIdentity(t *testing.T) {
+	for _, phase := range []string{"confirmed", "intent"} {
+		for _, change := range []string{"legacy", "unknown", "uuid", "point", "pool", "fsid", "empty"} {
+			t.Run(phase+"/"+change, func(t *testing.T) {
+				e := newEngine(t)
+				write(t, filesystemFixture(t, e, phase), ext4At("90", fsPoint))
+				record := loadRecord(t, e)
+				fs := record["fs"].(map[string]any)
+				switch change {
+				case "empty":
+					record["fs"] = map[string]any{}
+				case "pool", "fsid":
+					key := "pool"
+					if change == "fsid" {
+						key = "cluster_fsid"
+					}
+					delete(record["native"].(map[string]any), key)
+				case "legacy":
+					delete(fs, "fstype")
+				case "unknown":
+					fs["fstype"] = "unknown"
+				case "uuid":
+					e.blockDevice(t, "1", ext4Image(4096, "11111111-2222-4333-8444-555555555555"))
+				case "point":
+					if phase == "confirmed" {
+						fs = fs["native"].(map[string]any)
+					}
+					fs["point"] = "/unrelated"
+				}
+				data, _ := json.Marshal(record)
+				write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(data))
+				if change != "uuid" {
+					if got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]; got["outcome"] != "inaccessible" {
+						t.Fatalf("inspect: %v", got)
+					}
+				}
+				result := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]
+				if result["outcome"] != "inaccessible" && result["outcome"] != "ambiguous" {
+					t.Fatalf("recovery: %v", result)
+				}
+				if got := e.run(t, "unmap", filesystemRecord, "5"); got["outcome"] != "inaccessible" && got["outcome"] != "ambiguous" {
+					t.Fatalf("unmap: %v", got)
+				}
+				if loadRecord(t, e)["fs"] == nil {
+					t.Fatal("lost mount record")
+				}
+			})
 		}
 	}
 }

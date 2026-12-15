@@ -64,7 +64,7 @@ func TestExt4Registered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			helper := &probeHelper{probe: supervised.Result{ExitCode: tc.exit, Stdout: []byte(tc.stdout)}}
 			c := &Container{Container: helper}
-			if err := c.ext4Registered(t.Context()); !errors.Is(err, tc.want) {
+			if err := c.checkRegistration(t.Context(), "ext4"); !errors.Is(err, tc.want) {
 				t.Fatalf("ext4 probe returned %v, want %v", err, tc.want)
 			}
 		})
@@ -72,7 +72,7 @@ func TestExt4Registered(t *testing.T) {
 }
 
 func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
-	for mode, fs := range map[string]*Filesystem{
+	for mode, fs := range map[string]*Ext4{
 		"create": {SizeMiB: 64, FormatImage: "formatter"},
 		"clone":  {Source: &SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}},
 	} {
@@ -166,14 +166,14 @@ func TestTerminateNil(t *testing.T) {
 
 func TestValidateFilesystem(t *testing.T) {
 	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
-	fresh := func() *Filesystem {
-		return &Filesystem{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750}
+	fresh := func() *Ext4 {
+		return &Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750}
 	}
-	clone := func() *Filesystem {
-		return &Filesystem{Source: &SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}}
+	clone := func() *Ext4 {
+		return &Ext4{Source: &SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}}
 	}
 	base := Config{Cluster: cluster, Client: client, Pool: "krbd", Image: "volume"}
-	for name, f := range map[string]*Filesystem{"fresh": fresh(), "clone": clone()} {
+	for name, f := range map[string]*Ext4{"fresh": fresh(), "clone": clone()} {
 		c := base
 		c.Filesystem = f
 		if _, err := validate("img", c); err != nil {
@@ -183,17 +183,17 @@ func TestValidateFilesystem(t *testing.T) {
 	for name, mutate := range map[string]func(*Config){
 		"snapshot":              func(c *Config) { c.Filesystem = fresh(); c.Snapshot = "s" },
 		"read-only":             func(c *Config) { c.Filesystem = fresh(); c.ReadOnly = true },
-		"no size":               func(c *Config) { c.Filesystem = fresh(); c.Filesystem.SizeMiB = 0 },
-		"no formatter":          func(c *Config) { c.Filesystem = fresh(); c.Filesystem.FormatImage = "" },
-		"mode with type bits":   func(c *Config) { c.Filesystem = fresh(); c.Filesystem.Mode = 0o750 | 1<<31 },
-		"negative owner":        func(c *Config) { c.Filesystem = fresh(); c.Filesystem.UID = -1 },
-		"clone with size":       func(c *Config) { c.Filesystem = clone(); c.Filesystem.SizeMiB = 64 },
-		"clone with formatter":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.FormatImage = "debian" },
-		"clone with owner":      func(c *Config) { c.Filesystem = clone(); c.Filesystem.UID = 1000 },
-		"clone without snap":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Snapshot = "" },
-		"clone with bad image":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Image = "a/b" },
-		"clone without pool":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Pool = "" },
-		"clone with bad space":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.Source.Namespace = "a/b" },
+		"no size":               func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).SizeMiB = 0 },
+		"no formatter":          func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).FormatImage = "" },
+		"mode with type bits":   func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).Mode = 0o750 | 1<<31 },
+		"negative owner":        func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).UID = -1 },
+		"clone with size":       func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).SizeMiB = 64 },
+		"clone with formatter":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).FormatImage = "debian" },
+		"clone with owner":      func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).UID = 1000 },
+		"clone without snap":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Snapshot = "" },
+		"clone with bad image":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Image = "a/b" },
+		"clone without pool":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Pool = "" },
+		"clone with bad space":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Namespace = "a/b" },
 		"bad destination image": func(c *Config) { c.Filesystem = fresh(); c.Image = "a@b" },
 	} {
 		c := base
@@ -208,7 +208,7 @@ func TestValidateFilesystem(t *testing.T) {
 // observation of a fixture that holds no confirmed filesystem mount, and the
 // raw device hand-off of a filesystem fixture.
 func TestFilesystemHandOffNeedsMount(t *testing.T) {
-	unmounted := &Container{confirmed: true, config: Config{Filesystem: &Filesystem{}}}
+	unmounted := &Container{confirmed: true, config: Config{Filesystem: &Ext4{}}}
 	req := &testcontainers.GenericContainerRequest{}
 	if err := unmounted.WithMount("/data")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Errorf("WithMount without a mount: %v", err)
@@ -223,7 +223,7 @@ func TestFilesystemHandOffNeedsMount(t *testing.T) {
 		t.Errorf("ObserveMount without a mount: %v", err)
 	}
 	mounted := &Container{confirmed: true, mounted: true, Mount: kernelclient.RBDMount{MountPoint: "/run/ctg-kernel-clients/mounts/x"},
-		config: Config{Filesystem: &Filesystem{}}}
+		config: Config{Filesystem: &Ext4{}}}
 	if err := mounted.WithMount("data")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Errorf("relative target: %v", err)
 	}
@@ -389,5 +389,29 @@ func TestTerminateKeepsUnknownTrashMove(t *testing.T) {
 	}
 	if !c.helperOff || c.owned.removed {
 		t.Fatalf("helper removed %v, image removed %v", c.helperOff, c.owned.removed)
+	}
+}
+
+func TestFilesystemCarrier(t *testing.T) {
+	type wrapped struct{ Filesystem }
+	for _, value := range []Filesystem{(*Ext4)(nil), wrapped{Ext4{SizeMiB: 64, FormatImage: "formatter"}}} {
+		if err := validateFilesystem(WithConfig(Config{Filesystem: value}).config); err == nil {
+			t.Fatalf("accepted %T", value)
+		}
+	}
+	for _, pointer := range []bool{false, true} {
+		s := SnapshotSource{Pool: "pool", Image: "original", Snapshot: "snap", ImageID: "abc", SnapshotID: 7}
+		f := Ext4{Source: &s}
+		var v Filesystem = f
+		if pointer {
+			v = &f
+		}
+		option := WithConfig(Config{Filesystem: v})
+		s.Image, s.ImageID, s.SnapshotID = "other", "xyz", 8
+		f.Source = nil
+		got := option.config.Filesystem.(Ext4)
+		if got.Source == nil || got.Source.Image != "original" || got.Source.ImageID != "abc" || got.Source.SnapshotID != 7 {
+			t.Fatalf("caller redirected source: %+v", got.Source)
+		}
 	}
 }

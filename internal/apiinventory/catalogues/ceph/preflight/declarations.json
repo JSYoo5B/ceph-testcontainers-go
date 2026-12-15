@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 114,
+  "count": 116,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -362,6 +362,18 @@
       "current": "ceph/preflight.CheckKeyKernelRBDDriver",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyKernelRBDDriver",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDFilesystem",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyKernelRBDFormatter",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyKernelRBDFormatter",
       "decision": "baseline"
     },
     {

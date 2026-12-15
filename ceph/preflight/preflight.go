@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 )
 
 // SchemaVersion is the Report.SchemaVersion of this package's reports. It
@@ -86,7 +87,7 @@ const (
 	// control file, a devtmpfs where the kernel creates the device node, and
 	// CAP_SYS_ADMIN in the initial user namespace. It does not establish
 	// that a map succeeds, that an image's features suit krbd or that Ceph
-	// authentication works.
+	// authentication works. Request.Filesystem adds the preparation checks.
 	CapabilityKernelRBD Capability = "kernel.rbd"
 	// CapabilityKernelCephFS is a CephFS kernel mount (mount(2) of type ceph)
 	// from a privileged client container: the engine kernel's registered
@@ -190,6 +191,10 @@ type Request struct {
 	Level        Level
 	Images       Images
 	HostAddress  string
+	// Filesystem selects the same preparation as krbd.Config.Filesystem for
+	// CapabilityKernelRBD. Nil checks raw mapping alone. A fresh volume adds
+	// filesystem registration and formatter lookup, a clone only registration.
+	Filesystem krbd.Filesystem
 }
 
 // State is the conclusion of one check or one capability.
@@ -220,9 +225,9 @@ const (
 	KindEnvironment Kind = "environment"
 	// KindImage is a missing image prerequisite, which an operation reports
 	// as ceph.ErrImageCapability. ObserveImages judges its requested image
-	// contracts; Observe retains its released block I/O image gate and its
-	// other capabilities judge the engine only. An image that cannot run
-	// those engine probes leaves their checks StateUnknown.
+	// contracts. Observe checks the block I/O image and the formatter of
+	// a fresh kernel RBD volume. An image that cannot run an engine probe
+	// leaves that check StateUnknown.
 	KindImage Kind = "image"
 )
 
@@ -348,6 +353,10 @@ const (
 	// CheckKeyKernelRBDPrivileges is the helper's effective CAP_SYS_ADMIN
 	// in the initial user namespace.
 	CheckKeyKernelRBDPrivileges CheckKey = "kernel.rbd.privileges"
+	// CheckKeyKernelRBDFilesystem checks the selected filesystem registration.
+	CheckKeyKernelRBDFilesystem CheckKey = "kernel.rbd.filesystem"
+	// CheckKeyKernelRBDFormatter checks the fresh volume formatter image for its mkfs tool.
+	CheckKeyKernelRBDFormatter CheckKey = "kernel.rbd.formatter"
 
 	// CheckKeyKernelCephFSHelperStart is the start of the helper with the
 	// privileged configuration of a mount's client container.
@@ -541,6 +550,10 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if err := validate(&request, hooks); err != nil {
 		return nil, err
 	}
+	fs, err := filesystemRequirements(request)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	report := &Report{
@@ -550,6 +563,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 		Process:       Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH},
 	}
 	report.Checks = plan(request.Capabilities)
+	fs.plan(report)
 	var errs []error
 	engine, info, err := c.inspect(ctx, report)
 	if engine != nil {
@@ -561,7 +575,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if info {
 		errs = append(errs, inspectLevel(report, request)...)
 		if request.Level == LevelHelper {
-			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report)...)
+			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report, fs)...)
 		}
 	}
 	notRun(report)

@@ -31,6 +31,12 @@ func ExampleCollectKernelClients() {
 		{Name: "tree", Mount: mounted},
 	}, diagnostics.KernelClientConfig{})
 	if report != nil {
+		for _, target := range report.Targets {
+			if target.RBDMountState != "" {
+				fmt.Printf("%s mapping=%s filesystem=%s recorded=%+v current=%+v holders=%+v\n",
+					target.Name, target.State, target.RBDMountState, target.RecordedRBDMount, target.CurrentRBDMount, target.Holders)
+			}
+		}
 		data, _ := json.MarshalIndent(report, "", "  ")
 		fmt.Printf("kernel clients:\n%s\n", data)
 	}

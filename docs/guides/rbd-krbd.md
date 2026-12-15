@@ -175,12 +175,21 @@ the same address. A longer cut is not verified.
 
 ## Filesystem mode
 
+Pass a `krbd.Ext4` value in the `krbd.Filesystem` interface. A nil interface
+selects raw mapping. `WithConfig` copies the value and its snapshot source,
+including when given a non-nil pointer. Run rejects typed nil pointers and
+unknown implementations before setup. Use the same value for
+[`ceph/preflight`](ceph-preflight.md) in `Request.Filesystem` with
+`CapabilityKernelRBD`. Run repeats the checks before creating an image.
+
 `Config.Filesystem` turns the fixture into a disposable ext4 filesystem for a
 file-based system under test. Run creates the image `Config.Image` itself in
 `Config.Pool` and `Config.Namespace`, maps it as above, and mounts its ext4
 filesystem in the engine daemon's mount namespace. `mapping.WithMount("/data")`
 hands the mounted tree to the consumer's container as a bind mount, so the
 consumer needs no Ceph or filesystem tool, credential, device or privilege.
+The tested fresh size is 64 MiB. The on-disk check requires the ext4
+extents feature and a nonzero UUID, including on snapshot sources.
 The raw mode stays as it is for consumers that prepare their own filesystem;
 `WithDevice` refuses a filesystem fixture, whose device carries a mounted
 filesystem.
@@ -195,7 +204,7 @@ filesystem.
 ```golang
 volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	Cluster: cluster, Client: identity, Pool: "krbd", Image: "volume",
-	Filesystem: &krbd.Filesystem{SizeMiB: 256, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
+	Filesystem: krbd.Ext4{SizeMiB: 256, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
 }))
 if volume != nil {
 	t.Cleanup(func() { _ = volume.Terminate(context.Background()) })
@@ -254,7 +263,7 @@ reattach the SUT's data; it is refused while a consumer holds the mount.
 
 ### Clone of a snapshot
 
-`Filesystem.Source` gives each test its own writable copy of a prepared
+`Ext4.Source` gives each test its own writable copy of a prepared
 filesystem: Run clones the snapshot into the new image and mounts the clone's
 filesystem without formatting it. Two fixtures from one snapshot are
 independent: a write to one changes neither the other nor the snapshot.

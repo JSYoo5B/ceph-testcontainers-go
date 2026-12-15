@@ -583,3 +583,83 @@ func TestCollectKernelClientsRefusesInvalidLimits(t *testing.T) {
 		t.Errorf("65 targets: err = %v", err)
 	}
 }
+
+func TestKernelRBDMountEvidence(t *testing.T) {
+	mount := kernelclient.RBDMount{MountID: "881", MountPoint: kernelowner.MountDir + "/" + mapRecord, Device: "251:0", Type: "ext4", Source: recordedDevice.Path, UUID: otherRecord, Options: "private-options"}
+	for _, tc := range []struct {
+		name   string
+		state  KernelClientState
+		change func(*mountObservation)
+		fail   bool
+	}{
+		{"present", KernelClientPresent, nil, false},
+		{"covered", KernelClientCovered, nil, false},
+		{"displaced", KernelClientDisplaced, func(o *mountObservation) { o.Current.MountPoint = "/private-path" }, false},
+		{"held", KernelClientHeld, func(o *mountObservation) { o.Current = nil }, false},
+		{"absent", KernelClientAbsent, func(o *mountObservation) { o.Current = nil; o.Holders = nil }, false},
+		{"replaced", KernelClientReplaced, func(o *mountObservation) { o.Current = nil; o.Holders = nil }, false},
+		{"missing current", KernelClientPresent, func(o *mountObservation) { o.Current = nil }, true},
+		{"another device with same UUID", KernelClientPresent, func(o *mountObservation) { o.Current.Device = "251:1" }, true},
+		{"changed type", KernelClientPresent, func(o *mountObservation) { o.Current.Type = "xfs" }, true},
+		{"changed UUID", KernelClientPresent, func(o *mountObservation) { o.Current.UUID = mountRecord }, true},
+		{"wrong mount ID", KernelClientPresent, func(o *mountObservation) { o.Current.MountID = "882" }, true},
+		{"unknown", KernelClientUnknown, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := presentEngine()
+			current := mount
+			o := mountObservation{State: tc.state, Current: &current, Holders: []kernelclient.Holder{{ContainerID: "reader", MountPoints: []string{"/private-path"}}, {ContainerID: "extra"}}}
+			if tc.change != nil {
+				tc.change(&o)
+			}
+			observed, _ := json.Marshal(o)
+			record, _ := json.Marshal(mountRecordData{Phase: "confirmed", Native: mount})
+			f.replies[mapRecord] = strings.Replace(f.replies[mapRecord], `"record":{`, fmt.Sprintf(`"fs":%s,"record":{"fs":%s,`, observed, record), 1)
+			targets := liveTargets()[:1]
+			targets[0].Mapping.Mount = mount
+			report, err := collectWith(t, f, targets, KernelClientConfig{MaxItems: 1, RedactValues: []string{otherRecord}})
+			e := report.Targets[0]
+			if (err != nil) != tc.fail || e.State != KernelClientPresent || e.RecordedRBDMount == nil || e.RecordedRBDMount.UUID != "" || e.RecordedMount != nil {
+				t.Fatalf("mapping: %+v %v", e, err)
+			}
+			if tc.fail {
+				if e.RBDMountState != KernelClientUnknown || e.CurrentRBDMount != nil || len(e.Holders) != 0 || e.Complete {
+					t.Fatalf("unverified state: %+v", e)
+				}
+				return
+			}
+			if e.RBDMountState != tc.state || (e.CurrentRBDMount == nil) != (o.Current == nil) || e.CurrentRBDMount != nil && e.CurrentRBDMount.UUID != "" {
+				t.Fatalf("mount state: %+v", e)
+			}
+			if len(o.Holders) > 0 && (len(e.Holders) != 1 || e.Holders[0].MountPoints != 1 || !observation(t, e, kernelSourceRecord).Truncated || e.Complete) {
+				t.Fatalf("holders: %+v", e)
+			}
+			data, _ := json.Marshal(report)
+			for _, s := range []string{otherRecord, "private-path", "private-options", mount.MountPoint, "extra"} {
+				if strings.Contains(string(data), s) {
+					t.Fatalf("unexpected %q in %s", s, data)
+				}
+			}
+		})
+	}
+}
+
+func TestKernelRBDMountWithoutCurrentRead(t *testing.T) {
+	mount := kernelclient.RBDMount{MountID: "881", MountPoint: kernelowner.MountDir + "/" + mapRecord, Device: "251:0", Type: "ext4", Source: recordedDevice.Path, UUID: otherRecord}
+	f := presentEngine()
+	f.observeErr[mapRecord] = context.DeadlineExceeded
+	targets := liveTargets()[:1]
+	targets[0].Mapping.Mount = mount
+	report, err := collectWith(t, f, targets, KernelClientConfig{})
+	if e := report.Targets[0]; err == nil || e.RBDMountState != KernelClientUnknown || e.RecordedRBDMount == nil || e.RecordedRBDMount.UUID != otherRecord || e.CurrentRBDMount != nil {
+		t.Fatalf("failed read: %+v %v", e, err)
+	}
+	for _, phase := range []string{"confirmed", "intent"} {
+		f.inventory = &kernelclient.Inventory{Resources: []kernelclient.Resource{{ID: mapRecord, Kind: kernelclient.KindRBDMapping, Phase: "confirmed", MountPhase: phase, RBD: &recordedDevice, Mount: &mount, Outcome: kernelclient.OutcomeOrphaned}}}
+		report, err = collectWith(t, f, []KernelClientTarget{{RecordID: mapRecord}}, KernelClientConfig{InspectionImage: "client"})
+		e := report.Targets[0]
+		if err != nil || e.CurrentRBDMount != nil || phase == "confirmed" && (e.RecordedRBDMount == nil || e.RBDMountState != KernelClientUnknown) || phase == "intent" && (e.RecordedRBDMount != nil || e.RBDMountState != KernelClientUnconfirmed) {
+			t.Fatalf("%s: %+v %v", phase, e, err)
+		}
+	}
+}
