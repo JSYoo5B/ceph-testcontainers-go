@@ -66,12 +66,19 @@ func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig,
 // nothing was mounted or loaded.
 func startKernelMount(t *testing.T, ctx context.Context, cluster *ceph.Container, config kernelmount.Config) *kernelmount.Container {
 	t.Helper()
+	return startKernelMountWithCleanup(t, ctx, cluster, config, func(ctx context.Context, m *kernelmount.Container) error {
+		return m.Terminate(ctx)
+	})
+}
+
+func startKernelMountWithCleanup(t *testing.T, ctx context.Context, cluster *ceph.Container, config kernelmount.Config, release func(context.Context, *kernelmount.Container) error) *kernelmount.Container {
+	t.Helper()
 	m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(config))
 	if m != nil {
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
-			if err := m.Terminate(cleanup); err != nil {
+			if err := release(cleanup, m); err != nil {
 				t.Errorf("terminate the mount of %s: %v", config.Root, err)
 			}
 		})

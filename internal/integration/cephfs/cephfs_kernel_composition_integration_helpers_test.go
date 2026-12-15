@@ -96,8 +96,17 @@ func testCephFSKernelMountTenants(t *testing.T) {
 	volumeB, grantsB := kernelTenant(t, ctx, fs, "tenant-b", subvolume.AuthorizationConfig{ClientID: "b-writer", Access: "rw"})
 	writerA, readerA, writerB := grantsA[0], grantsA[1], grantsB[0]
 
-	mountB := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: writerB.Client, Root: volumeB.Path})
-	mountA := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: writerA.Client, Root: volumeA.Path})
+	release := func(ctx context.Context, m *kernelmount.Container) error {
+		return releaseTenantMount(t, ctx, m.RecordID, m.Mount.MountPoint, func(ctx context.Context) error {
+			return m.Terminate(ctx)
+		})
+	}
+	startTenantMount := func(config kernelmount.Config) *kernelmount.Container {
+		t.Helper()
+		return startKernelMountWithCleanup(t, ctx, cluster, config, release)
+	}
+	mountB := startTenantMount(kernelmount.Config{Filesystem: fs, Client: writerB.Client, Root: volumeB.Path})
+	mountA := startTenantMount(kernelmount.Config{Filesystem: fs, Client: writerA.Client, Root: volumeA.Path})
 	sessionB := checkKernelMountIdentity(t, ctx, admin, fs, mountB, volumeB.Path, writerB.AuthID)
 	sessionA := checkKernelMountIdentity(t, ctx, admin, fs, mountA, volumeA.Path, writerA.AuthID)
 	sutB := startMountConsumer(t, ctx, mountB)
@@ -139,7 +148,7 @@ func testCephFSKernelMountTenants(t *testing.T) {
 	}
 
 	// The mount's own read-only flag: the kernel refuses the write locally.
-	frozen := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: writerA.Client, Root: volumeA.Path, ReadOnly: true})
+	frozen := startTenantMount(kernelmount.Config{Filesystem: fs, Client: writerA.Client, Root: volumeA.Path, ReadOnly: true})
 	if !frozen.Mount.ReadOnly {
 		t.Fatalf("the read-only mount reports a writable mount: %+v", frozen.Mount)
 	}
@@ -152,7 +161,7 @@ func testCephFSKernelMountTenants(t *testing.T) {
 	}
 
 	// The server's refusal: a writable mount with the read-only identity.
-	restricted := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: readerA.Client, Root: volumeA.Path})
+	restricted := startTenantMount(kernelmount.Config{Filesystem: fs, Client: readerA.Client, Root: volumeA.Path})
 	if restricted.Mount.ReadOnly {
 		t.Fatalf("the mount of the read-only identity is read-only: %+v", restricted.Mount)
 	}
@@ -185,7 +194,7 @@ func testCephFSKernelMountTenants(t *testing.T) {
 		}
 	}
 	for _, m := range []*kernelmount.Container{restricted, frozen, mountA} {
-		if err := m.Terminate(ctx); err != nil {
+		if err := release(ctx, m); err != nil {
 			t.Fatal(err)
 		}
 	}
