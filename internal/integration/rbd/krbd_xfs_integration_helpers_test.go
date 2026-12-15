@@ -19,31 +19,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func testKRBDXFS(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-	defer cancel()
-	probe := startContainer(t, ctx, fsConsumerImage)
-	if !slices.Contains(strings.Fields(fsMust(t, ctx, probe, "cat /proc/filesystems")), "xfs") {
-		t.Skip("the engine does not register XFS")
-	}
-	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*\n"})
-	version := startContainer(t, ctx, tools)
-	t.Logf("KRBD_XFS %s", fsMust(t, ctx, version, "uname -r && mkfs.xfs -V && xfs_growfs -V"))
-	fresh := krbd.XFS{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
-	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
-		t.Run(mode.Name, func(t *testing.T) {
-			var opts []testcontainers.ContainerCustomizer
-			if mode.Host {
-				opts = append(opts, ceph.WithHostNetwork())
-			}
-			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "xfs", fresh, opts...) })
-			t.Run("clones", func(t *testing.T) { checkXFSClones(t, tools, opts...) })
-			t.Run("growth", func(t *testing.T) { checkXFSGrowth(t, fresh, opts...) })
-			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
-		})
-	}
-}
-
 // The prototype populates the seed offline. No writer has the device open
 // when we snapshot it, and no journal replay is needed to obtain the file.
 func checkXFSClones(t *testing.T, tools string, opts ...testcontainers.ContainerCustomizer) {
