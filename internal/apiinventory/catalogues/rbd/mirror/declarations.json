@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/mirror",
-  "count": 56,
+  "count": 59,
   "entries": [
     {
       "current": "rbd/mirror.Config",
@@ -54,6 +54,14 @@
       "signature": "func(ctx context.Context, imageName string) error",
       "receiver": "*Container",
       "proposed": "rbd/mirror.Container.EnableImage",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.Container.ImageCounters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, imageName string) (ImageCounters, error)",
+      "receiver": "*Container",
+      "proposed": "rbd/mirror.Container.ImageCounters",
       "decision": "baseline"
     },
     {
@@ -151,6 +159,14 @@
       "decision": "baseline"
     },
     {
+      "current": "rbd/mirror.Daemon.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (ceph.CounterSnapshot, error)",
+      "receiver": "*Daemon",
+      "proposed": "rbd/mirror.Daemon.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "rbd/mirror.Daemon.InterruptPeerLink",
       "kind": "method",
       "signature": "func(ctx context.Context) (*fault.NetworkInterruption, error)",
@@ -186,6 +202,12 @@
       "current": "rbd/mirror.DaemonStatus",
       "kind": "type",
       "proposed": "rbd/mirror.DaemonStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.ImageCounters",
+      "kind": "type",
+      "proposed": "rbd/mirror.ImageCounters",
       "decision": "baseline"
     },
     {

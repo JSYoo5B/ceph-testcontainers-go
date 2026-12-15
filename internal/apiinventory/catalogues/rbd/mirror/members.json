@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd/mirror",
-  "count": 88,
+  "count": 101,
   "types": {
     "rbd/mirror.Config": [
       "Config.DaemonCount field int",
@@ -28,6 +28,21 @@
     ],
     "rbd/mirror.DaemonStatus": [
       "DaemonStatus.PoolReplayers field []PoolReplayerStatus `json:\"pool_replayers\"`"
+    ],
+    "rbd/mirror.ImageCounters": [
+      "ImageCounters.ContainerID field string",
+      "ImageCounters.Entries field *uint64",
+      "ImageCounters.Image field ImageStatus",
+      "ImageCounters.LastSyncBytes field *uint64",
+      "ImageCounters.LastSyncTime field *float64",
+      "ImageCounters.LocalTimestamp field *float64",
+      "ImageCounters.Process field string",
+      "ImageCounters.RemoteTimestamp field *float64",
+      "ImageCounters.ReplayBytes field *uint64",
+      "ImageCounters.ReplayLatency field *ceph.CounterAverage",
+      "ImageCounters.Snapshots field *uint64",
+      "ImageCounters.SyncBytes field *uint64",
+      "ImageCounters.SyncTime field *ceph.CounterAverage"
     ],
     "rbd/mirror.ImageStatus": [
       "ImageStatus.DaemonName field string",
