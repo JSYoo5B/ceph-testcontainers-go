@@ -93,12 +93,13 @@ With Go, make, a C toolchain for the race detector and Python 3 installed:
 make check   # unit tests, race detector, vet and tagged compilation
 ```
 
-This starts no container. Before pushing, run the complete list in
-[Local checks without Docker](docs/contributing/testing.md#local-checks-without-docker),
-which also names the prerequisites: lint (with the `.golangci.yml` tags and
-with `all` alone), the CI tooling tests and the batch profile verification.
-A public API change also regenerates and approves its catalogue, and a
-workflow change runs actionlint; the same section says how.
+Before pushing, run `make pre-push` with the
+[local prerequisites](docs/contributing/testing.md#prerequisites).
+It includes `make check`, both lint passes, the Python suites and batch
+profile verification. See [Local checks without Docker](docs/contributing/testing.md#local-checks-without-docker)
+to rerun one stage or run additional checks for your change. Workflow
+changes still need actionlint. For public API changes, regenerate and
+approve the catalogue separately and run the naming check.
 
 These checks do not show that a fixture works against a real Ceph cluster.
 
