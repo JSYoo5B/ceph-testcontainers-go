@@ -356,6 +356,8 @@ func (overrideHooks) MessengerPolicySettings(c *Container, policy MessengerPolic
 	return settings, nil
 }
 
+// IndividualNoOut compares the explicit bit with the owned registration.
+// The override hook caller holds Container.mu through WithTopology.
 func (overrideHooks) IndividualNoOut(ctx context.Context, c *Container, id int) (string, string, bool, error) {
 	session, err := c.observationSession(ctx, "individual noout")
 	if err != nil {
