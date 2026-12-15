@@ -67,9 +67,13 @@ type PeerCounters struct {
 }
 
 // PeerCounters checks the owned source filesystem, peer UUID, destination
-// and daemon session on both sides of a labeled counter read. A missing or
-// ambiguous row fails the read. Start a new baseline after peer rebootstrap,
-// process or session replacement, replayer recreation or a counter reset.
+// and daemon session on both sides of a labeled counter read.
+// A missing row matches ceph.ErrCounterMissing. Ambiguous rows and invalid
+// fields match ceph.ErrCounterMalformed. A change of session address
+// during sampling matches ceph.ErrCounterChanged.
+//
+// Start a new baseline after peer rebootstrap, process or session
+// replacement, replayer recreation or a counter reset.
 // Directory reassignment changes which work contributes to these totals.
 // They cannot identify retries or prove a particular checkpoint arrived.
 //
@@ -98,10 +102,7 @@ func (daemon *Daemon) PeerCounters(ctx context.Context, peerID string) (PeerCoun
 	if err != nil {
 		return PeerCounters{}, err
 	}
-	if before != after {
-		return PeerCounters{}, cephFSObserveGuard("CephFS mirror session changed during counter read")
-	}
-	result, err := m.pair.peerCounters(snapshot.Rows)
+	result, err := m.pair.peerCounters(before, after, snapshot.Rows)
 	if err != nil {
 		return PeerCounters{}, err
 	}
@@ -129,7 +130,10 @@ func (daemon *Daemon) counterSession(ctx context.Context) (string, error) {
 	return report.address, nil
 }
 
-func (p cephFSMirrorPair) peerCounters(rows []ceph.CounterRow) (PeerCounters, error) {
+func (p cephFSMirrorPair) peerCounters(before, after string, rows []ceph.CounterRow) (PeerCounters, error) {
+	if before != after {
+		return PeerCounters{}, &cephFSObservationError{message: "CephFS mirror session changed during counter read", cause: ceph.ErrCounterChanged, permanent: true}
+	}
 	var values map[string]ceph.CounterValue
 	matches := 0
 	for _, row := range rows {
@@ -144,7 +148,7 @@ func (p cephFSMirrorPair) peerCounters(rows []ceph.CounterRow) (PeerCounters, er
 		return PeerCounters{}, fmt.Errorf("missing CephFS mirror peer counter row: %w", ceph.ErrCounterMissing)
 	}
 	if matches > 1 {
-		return PeerCounters{}, cephFSObserveGuard("ambiguous CephFS mirror peer counter rows")
+		return PeerCounters{}, &cephFSObservationError{message: "ambiguous CephFS mirror peer counter rows", cause: ceph.ErrCounterMalformed, permanent: true}
 	}
 	result := PeerCounters{SourceFilesystem: p.sourceFilesystem, SourceFilesystemID: p.sourceFilesystemID, DestinationSite: p.destinationSite, DestinationFilesystem: p.destinationFilesystem}
 	for key, out := range map[string]*uint64{
@@ -156,13 +160,13 @@ func (p cephFSMirrorPair) peerCounters(rows []ceph.CounterRow) (PeerCounters, er
 	} {
 		v := values[key].Integer
 		if v == nil {
-			return PeerCounters{}, fmt.Errorf("CephFS mirror peer counter %s is missing or not an integer", key)
+			return PeerCounters{}, fmt.Errorf("CephFS mirror peer counter %s is missing or not an integer: %w", key, ceph.ErrCounterMalformed)
 		}
 		*out = *v
 	}
 	if v, ok := values["avg_sync_time"]; ok {
 		if v.Average == nil || (v.Schema.ValueType != nil && *v.Schema.ValueType != "real-integer-pair") || (v.Schema.Type != nil && *v.Schema.Type&1 == 0) {
-			return PeerCounters{}, cephFSObserveGuard("invalid CephFS mirror avg_sync_time")
+			return PeerCounters{}, &cephFSObservationError{message: "invalid CephFS mirror avg_sync_time", cause: ceph.ErrCounterMalformed, permanent: true}
 		}
 		result.AverageSyncTime = v.Average
 	}
