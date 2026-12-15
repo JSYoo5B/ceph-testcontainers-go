@@ -313,7 +313,16 @@ consumer, without waiting for it. A test that checks which consumers hold
 the mount leaves out only the holders without a container whose only
 mount point is `Mount.MountPoint`, and compares the rest with the
 containers it started; a holder that lists other points next to it also
-holds those mounts, so it stays. rbd moves an image to the
+holds those mounts, so it stays.
+
+After the final consumer exits, `TestKRBDFilesystem` and its host-network
+counterpart record the first refusal and inspect the cluster bridge when
+present. They retry for up to 30 seconds only while the sole retained
+record matches the mapping and every holder fits the inherited copy pattern
+above. Cleanup uses the same rule. The tests still require successful release
+and independently check the mount, mapping, owner record and image.
+
+rbd moves an image to the
 trash only by name: Terminate moves the owned image under the name its ID
 has at that moment, requires the owned ID in the trash afterwards and
 removes that trash entry by its ID. rbd refuses a move with `EBUSY` before

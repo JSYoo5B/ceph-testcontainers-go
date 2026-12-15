@@ -63,18 +63,28 @@ func fsCluster(t *testing.T, ctx context.Context, opts ...testcontainers.Contain
 // and no module was requested.
 func runKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, config krbd.Config) (*krbd.Container, error) {
 	t.Helper()
+	return runKRBDWithCleanup(t, ctx, cluster, config, func(ctx context.Context, m *krbd.Container) error {
+		return m.Terminate(ctx)
+	})
+}
+
+func runKRBDWithCleanup(t *testing.T, ctx context.Context, cluster *ceph.Container, config krbd.Config, release func(context.Context, *krbd.Container) error) (*krbd.Container, error) {
+	t.Helper()
 	m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(config))
 	if m != nil {
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			if err := m.Terminate(cleanup); err != nil {
+			if err := release(cleanup, m); err != nil {
 				t.Errorf("terminate the fixture of %s: %v", config.Image, err)
 			}
 		})
 	}
 	if rbdBusMissing(err) {
 		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
+	}
+	if err == nil && config.Filesystem != nil {
+		t.Logf("KRBD_FS record=%s prepared=%+v device=%+v mount=%+v", m.RecordID, m.Prepared, m.Device, m.Mount)
 	}
 	return m, err
 }
@@ -91,9 +101,6 @@ func requireKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, con
 	m, err := runKRBD(t, ctx, cluster, config)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if config.Filesystem != nil {
-		t.Logf("KRBD_FS record=%s prepared=%+v device=%+v mount=%+v", m.RecordID, m.Prepared, m.Device, m.Mount)
 	}
 	return m
 }
@@ -563,7 +570,14 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Fatal(err)
 	}
 
-	fixture := requireKRBD(t, ctx, cluster, fsConfig(cluster, identity, "volume", freshFilesystem()))
+	release := func(ctx context.Context, m *krbd.Container) error {
+		t.Helper()
+		return releaseKRBDMount(t, ctx, cluster, m, m.Terminate(ctx))
+	}
+	fixture, err := runKRBDWithCleanup(t, ctx, cluster, fsConfig(cluster, identity, "volume", freshFilesystem()), release)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p, d := fixture.Prepared, fixture.Device
 	if p.Name != "volume" || p.Pool != fsPool || p.Parent != nil || p.ID == "" || p.ID != rbdID(t, ctx, admin, "volume") || d.ImageID != p.ID {
 		t.Fatalf("prepared %+v, device %+v, native ID %s", p, d, rbdID(t, ctx, admin, "volume"))
@@ -666,8 +680,7 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	removed := time.Now()
 	err = fixture.Terminate(ctx)
 	t.Logf("KRBD_FS_RELEASE consumer=%s removed=%s elapsed=%s helper=%s", consumerID, removed.UTC().Format(time.RFC3339Nano), time.Since(removed), fixture.GetContainerID())
-	if err != nil {
-		logFSBridgeEndpoints(t, cluster)
+	if err := releaseKRBDMount(t, ctx, cluster, fixture, err); err != nil {
 		t.Fatal(err)
 	}
 	requireReleased(t, ctx, cluster, admin, fixture)
@@ -678,6 +691,20 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Fatalf("the bystander's bytes changed: %s, want %s", got, byDigest)
 	}
 	t.Logf("KRBD_FS_RESULT image=%s device=%s %d:%d client=%s uuid=%s payload=%s", p.ID, d.Path, d.Major, d.Minor, d.ClientID, before.UUID, written)
+}
+
+// Capture the first refusal before either a retry or registered cleanup
+// can change the holder set or remove the helper endpoint.
+func releaseKRBDMount(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container, err error) error {
+	t.Helper()
+	if err == nil {
+		return nil
+	}
+	t.Logf("KRBD_FS_RELEASE_ERROR %v", err)
+	logFSBridgeEndpoints(t, cluster)
+	return harness.RetryMountRelease(ctx, kernelclient.KindRBDMapping, m.RecordID, m.Mount.MountPoint, err, func(attempt context.Context) error {
+		return m.Terminate(attempt)
+	})
 }
 
 // logFSBridgeEndpoints snapshots the cluster bridge before registered
