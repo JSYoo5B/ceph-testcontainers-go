@@ -102,8 +102,10 @@ and reassessing them after every Desktop update, is up to you.
 
 ## Local checks without Docker
 
-These start no container. Run them before pushing; together they cover the
-Docker-free jobs of [Code checks](ci.md#code-checks):
+Run `make pre-push` from the repository root with the
+[prerequisites](#prerequisites) above. It starts no containers and stops at
+the first failed stage. To diagnose a failure, rerun the corresponding
+command below. These are the stages in execution order:
 
 ```sh
 make check        # make test, make race, make vet and make tag-compile
@@ -115,17 +117,19 @@ python3 -m unittest discover -s internal/integration/goceph -p test_run.py
 python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
 ```
 
-The separate targets of `make check`:
+To rerun just one part of `make check`:
 
 ```sh
 make test         # CGO_ENABLED=0 go test -mod=readonly ./...
 make race         # CGO_ENABLED=1 go test -mod=readonly -race ./...
 make vet          # CGO_ENABLED=0 go vet -mod=readonly ./...
 make tag-compile  # test-only-code and test-double checks, then compile the tag unions below
-make vulncheck    # govulncheck on every scanned platform and tag set
 ```
 
-Some changes need more:
+Run `make vulncheck` separately for the [vulnerability scan](ci.md#vulnerability-check).
+[Code checks](ci.md#code-checks) describes the hosted jobs.
+
+Some changes need additional checks outside `make pre-push`:
 
 - A public API change: regenerate and approve its catalogue and run
   `go run ./internal/tools/apinaming check` (see
@@ -159,8 +163,7 @@ because none of them sets `integration` together with a batch tag, and
 `make lint` does not see them either.
 `make tag-compile` cannot check every CI batch's helper dependencies;
 [`plan --verify`](#verify-batch-profiles-before-pushing) compiles every
-required and optional profile, which takes several minutes. See
-[Vulnerability check](ci.md#vulnerability-check) for the `vulncheck` policy.
+required and optional profile, which takes several minutes.
 
 ## Build tags
 

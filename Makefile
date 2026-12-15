@@ -1,4 +1,4 @@
-.PHONY: test test-all check race vet lint tag-compile vulncheck mutation integration hostnetwork multicluster
+.PHONY: test test-all check pre-push race vet lint tag-compile vulncheck mutation integration hostnetwork multicluster
 .PHONY: scenario scenario-default scenario-goceph-linux goceph-linux image-compatibility image-matrix
 
 MULTICLUSTER_TIMEOUT ?= 60m
@@ -44,6 +44,16 @@ check:
 	$(MAKE) race
 	$(MAKE) vet
 	$(MAKE) tag-compile
+
+# Keep stages ordered even under make -j. check already runs tag-compile.
+pre-push:
+	$(MAKE) check
+	$(MAKE) lint
+	golangci-lint run --build-tags all ./...
+	python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+	python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
+	python3 -m unittest discover -s internal/integration/goceph -p test_run.py
+	python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
 
 race:
 	CGO_ENABLED=1 go test -mod=readonly -race ./...
