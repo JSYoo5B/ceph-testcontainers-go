@@ -17,6 +17,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
@@ -450,6 +451,10 @@ func (c *Container) ext4Registered(ctx context.Context) error {
 	result, err := supervised.Command(ctx, c.Container, "ext4 probe", 30*time.Second, 64<<10, 8<<10, "cat", "/proc/filesystems")
 	if err != nil {
 		return kernelowner.Classify(ctx, operation, err)
+	}
+	if result.ExitCode != 0 {
+		// A partial filesystem list is neither a verdict nor an error message.
+		return fmt.Errorf("%s: ext4 probe: %w", operation, servicehook.NativeFailure("cat", result.ExitCode, nil, result.Stderr))
 	}
 	for _, line := range strings.Split(string(result.Stdout), "\n") {
 		if f := strings.Fields(line); len(f) > 0 && f[len(f)-1] == "ext4" {
