@@ -21,7 +21,8 @@ import (
 // Volume is the private identity of one owned subvolume or group, captured
 // when it is created: its filesystem's core and native FSMap ID, its name and
 // group, and its native path and birth time. Ready is set once the creation is
-// confirmed; Removed once a removal is confirmed. Editing a handle's exported
+// confirmed. Removed blocks live operations after ordinary removal succeeds
+// or as soon as snapshot retention dispatches. Editing a handle's exported
 // fields cannot redirect an operation, because operations use this record.
 type Volume struct {
 	Core                         *fsbase.Core

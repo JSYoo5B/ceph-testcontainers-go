@@ -489,9 +489,10 @@ func (group *Group) Remove(ctx context.Context) error {
 // Remove removes this owned directory tree and its contents without --force or
 // --retain-snapshots. Native Ceph refuses subvolumes with snapshots; use the
 // snapshot helpers to remove owned snapshots first. Trash purging is async.
-// Repeat removal after confirmed success is a no-op; external edits must not
-// race this operation. Restore this subvolume's pin and file quota overrides
-// first. Its filesystem, groups and pools remain available.
+// Repeating a confirmed ordinary removal is a no-op. Once
+// RemoveRetainingSnapshots dispatches, Remove returns ceph.ErrInvalidRequest.
+// Serialize external edits with removal. Restore this subvolume's pin and file
+// quota overrides first. Its filesystem, groups and pools remain available.
 //
 //purpose:lifetime
 func (subvolume *Subvolume) Remove(ctx context.Context) error {

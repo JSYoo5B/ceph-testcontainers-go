@@ -255,3 +255,60 @@ func TestRetainedOwnedSibling(t *testing.T) {
 		}
 	}
 }
+
+func TestRetentionAfterOrdinaryRefusal(t *testing.T) {
+	_, ctr, v, _ := snapshotFixture(t)
+	ctr.Output["fixture /volumes/group/volume/.snap/checkpoint"] = "55"
+	ctr.Output[retainedNames] = `[{"name":"checkpoint"}]`
+	ctr.Fail = "fs subvolume rm fixture volume --group_name group"
+	if v.Remove(t.Context()) == nil || !v.identity.removalAttempted {
+		t.Fatal("expected ordinary removal refusal")
+	}
+	ctr.Fail = ""
+	live := ctr.Output[retainedInfo]
+	ctr.Output[retainedInfo] = strings.Replace(live, "unique-id", "replacement", 1)
+	if v.RemoveRetainingSnapshots(t.Context()) == nil || v.identity.retention != nil {
+		t.Fatal("accepted replacement")
+	}
+	ctr.Output[retainedInfo] = live
+	if v.RemoveRetainingSnapshots(t.Context()) == nil || v.identity.retention == nil {
+		t.Fatal("intact original did not reach retention dispatch")
+	}
+	ctr.Output[retainedInfo] = retainedSource
+	if err := v.RemoveRetainingSnapshots(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetentionAfterLostSnapshotRemoval(t *testing.T) {
+	_, ctr, v, s := snapshotFixture(t)
+	ctr.Output[retainedNames] = `[{"name":"checkpoint"}]`
+	ctr.Output["fixture /volumes/group/volume/.snap/second"] = "65"
+	ctr.Output["fs subvolume snapshot info fixture volume second --group_name group --format json"] = `{"created_at":"time","data_pool":"additional","has_pending_clones":"no"}`
+	ctr.Output["fs subvolume snapshot getpath fixture volume second --group_name group"] = "/volumes/group/volume/.snap/second/unique-id"
+	if _, err := v.CreateSnapshot(t.Context(), "second"); err != nil {
+		t.Fatal(err)
+	}
+	ctr.Fail = "fs subvolume snapshot rm fixture volume checkpoint --group_name group"
+	if s.Remove(t.Context()) == nil || !s.identity.removalAttempted {
+		t.Fatal("expected uncertain snapshot removal")
+	}
+	ctr.Fail = ""
+	ctr.Output[retainedNames] = `[{"name":"second"}]`
+	if v.RemoveRetainingSnapshots(t.Context()) == nil || s.identity.removed {
+		t.Fatal("premature confirmation")
+	}
+	ctr.Output[retainedInfo] = retainedSource
+	if err := v.RemoveRetainingSnapshots(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctr.Calls = nil
+	if err := s.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range ctr.Calls {
+		if slices.Contains(call, "rm") {
+			t.Fatal("repeated deletion", call)
+		}
+	}
+}

@@ -28,6 +28,9 @@ type retention struct {
 // It needs a nonempty snapshot set, native v2 retention,
 // snapshot getpath and Python libcephfs snap_info in the client image.
 // The snapshot ID anchors identity across native birth timestamp changes.
+// After a refused ordinary Remove, the original live identity must still match.
+// A prior snapshot removal with a lost reply is confirmed if both snapshot
+// lists across the verified transition show that the name is absent.
 // Restore capacity before reconciling a failed removal on a full pool.
 // Release grants and overrides first. Serialize external changes with this call
 // and with later snapshot operations, since native removal selects by name.
@@ -73,9 +76,6 @@ func (volume *Subvolume) RemoveRetainingSnapshots(ctx context.Context) error {
 			return err
 		}
 	} else {
-		if v.removalAttempted {
-			return errors.New("ordinary removal already attempted")
-		}
 		if err := checkSnapshotSubvolume(ctx, fs, id, v); err != nil {
 			return err
 		}
@@ -130,6 +130,13 @@ func (v *volumeRecord) confirmRetention(ctx context.Context, id int64) error {
 	}
 	if !maps.Equal(set, v.retention.snapshots) {
 		return errors.New("retained snapshot identities changed during removal")
+	}
+	// A lost ordinary removal reply can be reconciled once both complete
+	// lists agree on absence across the verified transition.
+	for name, owned := range v.ownedSnapshots {
+		if _, present := set[name]; !present && owned.removalAttempted {
+			owned.removed = true
+		}
 	}
 	// Check every snapshot across the transition, but keep obligations
 	// only for confirmed handles. Callers may later delete their own snapshots.
