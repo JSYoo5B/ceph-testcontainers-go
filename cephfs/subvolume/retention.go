@@ -33,10 +33,11 @@ type retention struct {
 // and with later snapshot operations, since native removal selects by name.
 //
 // Dispatch invalidates live operations. Inspect with Info and SnapshotInfo.
-// Existing confirmed Snapshot handles can still Clone and Remove. Snapshots
-// made outside the fixture stay unowned. Last snapshot removal verifies logical
-// disappearance or a retained descriptor with an empty list. Physical purging
-// may still be pending.
+// Existing confirmed Snapshot handles can still Clone and Remove. After
+// retention, Remove verifies that the target is gone and all other owned
+// snapshots keep their identities. It neither requires nor checks snapshots
+// created outside the fixture. The retained source may disappear when the
+// last owned snapshot is removed. Physical purging may still be pending.
 //
 // A retry first checks for retained state. After a refusal it can resend
 // only if the original live incarnation and captured snapshots still match.
