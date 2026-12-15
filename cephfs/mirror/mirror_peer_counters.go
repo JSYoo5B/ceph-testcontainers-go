@@ -124,7 +124,7 @@ func (daemon *Daemon) counterSession(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if report.failed || !present || report.address == "" {
-		return "", cephFSObserveQuery("CephFS mirror peer session is unavailable", nil)
+		return "", cephFSObserveQuery("confirm active CephFS mirror peer session", nil)
 	}
 	return report.address, nil
 }

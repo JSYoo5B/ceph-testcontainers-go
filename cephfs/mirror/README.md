@@ -23,6 +23,7 @@ Use `daemon.Counters(ctx, "cephfs_mirror_peers")` for the labeled rows and schem
 events across this daemon's directories for the peer.
 `sync_bytes` counts bytes of files copied and `avg_sync_time` supplies a
 sample count and summed seconds when present.
+The replayer uses whole-second timestamps, so even a successful sync can add zero seconds.
 A stalled sync can report zero failures. A rise cannot identify retries of
 one snapshot. Check `WaitSnapshotSynced` and read the destination separately.
 

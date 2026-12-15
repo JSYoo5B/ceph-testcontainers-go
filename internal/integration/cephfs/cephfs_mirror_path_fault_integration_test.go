@@ -150,6 +150,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 	// of the directory is recorded as it is.
 	var samples int
 	var during cephFSMirrorReplay
+	var stalled cephfsmirror.PeerCounters
 	mappings := map[string]time.Duration{}
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
 		during, err = cephFSMirrorPeerReplay(ctx, daemon, expected)
@@ -158,6 +159,9 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		}
 		if during.Last != first || during.Synced != baseline.Synced {
 			t.Fatalf("the cut daemon advanced: %+v, before %+v", during, baseline)
+		}
+		if stalled.Process == "" && during.State == "syncing" && during.Current == second {
+			stalled = readCephFSPeerCounters(t, ctx, daemon, expected)
 		}
 		mapping := cephFSMirrorDirmap(t, ctx, source, sourceFS.FilesystemName)
 		if _, seen := mappings[mapping]; !seen {
@@ -173,8 +177,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("the cut daemon is not syncing %s: %+v", second.Name, during)
 	}
 	verify("backup-1")
-	stalled := readCephFSPeerCounters(t, ctx, daemon, expected)
-	if stalled.SnapshotsSynced != before.SnapshotsSynced || stalled.SyncFailures < before.SyncFailures {
+	if stalled.Process != before.Process || stalled.SessionAddress != before.SessionAddress || stalled.SnapshotsSynced != before.SnapshotsSynced || stalled.SyncFailures < before.SyncFailures {
 		t.Fatalf("unexpected peer progress during cut: before %+v, during %+v", before, stalled)
 	}
 	if stalled.SyncFailures == before.SyncFailures {
@@ -214,7 +217,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("%s is not reported synced: %+v, %v", second.Name, reported.Value, err)
 	}
 	final := reported.Value
-	checkCephFSPeerProgress(t, before, readCephFSPeerCounters(t, ctx, daemon, expected))
+
 	if copied, err := harness.CephFSSyncBytesContains(final.LastBytes, cephFSPathCutBytes); final.Synced != baseline.Synced+1 || !copied || err != nil {
 		t.Fatalf("after the restore: %+v (sync_bytes %s), before %+v; want one more snapshot synced with %d bytes copied: %v", final, final.LastBytes, baseline, cephFSPathCutBytes, err)
 	}
@@ -224,6 +227,23 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("the MGR does not map /federation again: %s, %v", remapped.Value, err)
+	}
+	// A delayed watcher can be blocklisted even after the copy succeeds.
+	// Wait for an active assignment before sampling a potentially new session.
+	if _, err := mirror.WaitDirectoryReady(ctx, "/federation"); err != nil {
+		t.Fatal(err)
+	}
+	recovered := readCephFSPeerCounters(t, ctx, daemon, expected)
+	if recovered.SessionAddress == before.SessionAddress {
+		checkCephFSPeerProgress(t, before, recovered)
+	} else {
+		t.Log("watcher replaced during the cut, starting a new peer baseline")
+		fsCommand(sourceClient, sourceFS.FilesystemName, "membership-checkpoint", "recovered", "backup-3")
+		third := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, "/federation", "backup-3")
+		archive("backup-3")
+		harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, "/federation", third)
+		verify("backup-3")
+		checkCephFSPeerProgress(t, recovered, readCephFSPeerCounters(t, ctx, daemon, expected))
 	}
 	t.Logf("CEPHFS_MIRROR_PATH_RECEIPT osd.%d dropped %d packets to cephfs-mirror %s (%s) on the source network, the MDS path left intact; for %d samples over 30 s the daemon stayed %s on %s/%d with last synced %s/%d (%d synced) while the source client wrote, snapshotted and read %s through osd.%d and the MDS; MGR dirmap states after the cut %v; the destination had no %s; %s after the restore it arrived with the new bytes, the daemon reported it synced (%d synced, sync_bytes %s) and the MGR mapped /federation again",
 		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, during.State, second.Name, second.ID, first.Name, first.ID, baseline.Synced, second.Name, osd.ID, mappings, second.Name, took, final.Synced, final.LastBytes)
