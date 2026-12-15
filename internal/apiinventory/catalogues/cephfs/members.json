@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs",
-  "count": 53,
+  "count": 60,
   "types": {
     "cephfs.Config": [
       "Config.ActiveMDS field int",
@@ -75,6 +75,17 @@
       "MDSWatchEvent.Sequence field uint64",
       "MDSWatchEvent.Started field time.Time",
       "MDSWatchEvent.Status field FilesystemStatus"
+    ],
+    "cephfs.SubtreeAuthority": [
+      "SubtreeAuthority.Boundary field string",
+      "SubtreeAuthority.FilesystemID field int64",
+      "SubtreeAuthority.Fragments field []SubtreeFragment",
+      "SubtreeAuthority.Inode field uint64",
+      "SubtreeAuthority.Path field string"
+    ],
+    "cephfs.SubtreeFragment": [
+      "SubtreeFragment.Daemon field MDSDaemonStatus",
+      "SubtreeFragment.Dirfrag field string"
     ],
     "cephfs.TimingProfile": [
       "TimingProfile.DirectoryPins field bool"
