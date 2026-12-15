@@ -1339,17 +1339,28 @@ job. The command fails unless every required profile runs on every
 release of the scope exactly once, and `test_scenario_shards.py` checks the
 same offline.
 
-To add a release, add its row once ceph-testcontainers-images publishes its
-role images under the `<variant>-<release>-<role>` tags, add it to the
-`release` options of `periodic.yml` and `arm64.yml`, whose workflow input
-choices cannot read the table (`test_scenario_shards.py` fails until they
-match), run the CI tooling tests,
-and for a new major release add it to
-every release-limited row of the test expectation table (see
-[Release differences](testing.md#release-differences)). A release that is not
-a row is refused. The default release (`RELEASE`, the `release` defaults of
-`tagged-runtime.yml`, `periodic.yml` and the scenario-images action, and
-the internal test aggregate) changes only with the current release.
+Once ceph-testcontainers-images publishes the `<variant>-<release>-<role>`
+tags, add or update the release row and its official image tag. CI refuses
+releases outside the table. Copy the choices to the `release` options in
+`periodic.yml` and `arm64.yml`, which cannot read the table. For a new major
+release, also update every release-limited row of the test expectation table
+(see [Release differences](testing.md#release-differences)).
+
+Review a patch update in three groups.
+
+- **Defaults.** If the default changes, update `RELEASE`, both dispatch
+  defaults and every `inputs.release` fallback, the `tagged-runtime.yml` and
+  scenario-images defaults, and the harness aggregate (`defaultImage`).
+  Review the go-ceph probe's `SOURCE_IMAGE` and general examples in
+  [Best practices](../best-practices/README.md) separately.
+- **Independent checks.** [Run `make pre-push`](testing.md#local-checks-without-docker).
+  Its `test_scenario_shards.py` suite compares workflow choices and defaults
+  with the table. Keep the explicit expected default and caller cases
+  independent of the table, including a release that must be rejected.
+- **Native evidence.** Preserve historical observations and pinned upgrade
+  pairs. Extending a timing profile in CephFS, RBD mirror or RGW multisite
+  to another patch requires fresh native results for that profile. Keep
+  previously qualified patches in its checks and documentation.
 
 ### Role images of a run
 
