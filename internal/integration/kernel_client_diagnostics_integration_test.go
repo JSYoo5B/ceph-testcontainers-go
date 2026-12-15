@@ -224,7 +224,8 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 			t.Fatalf("terminate %s: %v", m.Device.Image, err)
 		}
 	}
-	kernelDiagArchive(t, cluster, admin, volume, mounted, retired, []testcontainers.Container{consumer, reader})
+	files := kernelDiagFiles(t, ctx, cluster, identity)
+	kernelDiagArchive(t, cluster, admin, volume, mounted, retired, files, []testcontainers.Container{consumer, reader})
 }
 
 // kernelDiagArchive finalizes the cluster as a failed test would: the archive
@@ -232,12 +233,12 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 // then the mount and the mapping, then the admin client that shares the
 // cluster's network, and the cluster is terminated. The test itself must not
 // fail: a collection gap is only logged.
-func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontainers.Container, volume *krbd.Container, mounted *kernelmount.Container, retired *krbd.Container,
+func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontainers.Container, volume *krbd.Container, mounted *kernelmount.Container, retired *krbd.Container, files kernelDiagFilesystems,
 	consumers []testcontainers.Container) {
 	failed := &kernelDiagFailedTB{T: t}
 	root := t.TempDir()
 	finalization, err := finalize.TerminateOnCleanup(failed, cluster, finalize.Config{Archive: true, ArchiveDirectory: root,
-		Scenario: "kernel-client-diagnostics", KernelClients: diagnostics.KernelClientConfig{RedactValues: []string{kernelDiagSecret}}})
+		Scenario: "kernel-client-diagnostics", KernelClients: diagnostics.KernelClientConfig{InspectionImage: harness.StaticFacts(cluster).Images.Client, RedactValues: []string{kernelDiagSecret}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +248,15 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "tree", Mount: mounted})
 	finalization.Cleanup("terminate the mount", func(ctx context.Context) error { return mounted.Terminate(ctx) })
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "retired", Mapping: retired})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "held-files", Mapping: files.held})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "missing-files", Mapping: files.missing})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "lost-owner", RecordID: files.lost.RecordID})
+	finalization.Cleanup("release RBD filesystems", func(ctx context.Context) error {
+		kernelDiagRestart(t, files.lost)
+		return errors.Join(files.lost.Terminate(ctx), files.missing.Terminate(ctx), files.held.Terminate(ctx))
+	})
 	finalization.Cleanup("terminate the consumers", func(ctx context.Context) error {
-		var errs []error
+		errs := []error{files.reader.Terminate(ctx)}
 		for _, c := range consumers {
 			errs = append(errs, c.Terminate(ctx))
 		}
@@ -281,10 +289,11 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 	slices.Sort(held)
 	if report.Targets[0].State != diagnostics.KernelClientPresent || len(report.Targets[0].Watchers) != 1 ||
 		report.Targets[1].State != diagnostics.KernelClientPresent || !slices.Equal(held, harness.ContainerIDs(consumers...)) || len(report.Targets[1].Sessions) == 0 ||
-		report.Targets[2].State != diagnostics.KernelClientUnknown || report.Complete {
+		report.Targets[2].State != diagnostics.KernelClientUnrecorded || report.Complete {
 		t.Fatalf("archived kernel clients = %s", data)
 	}
-	for _, private := range []string{kernelDiagSecret, kernelDiagPrivate, "secret="} {
+	files.check(t, report)
+	for _, private := range []string{kernelDiagSecret, kernelDiagPrivate, "secret=", "/private-files", files.held.Mount.MountPoint, "\"options\""} {
 		if strings.Contains(string(data), private) {
 			t.Fatalf("the archive holds %q", private)
 		}
@@ -312,7 +321,7 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 		t.Fatal(err)
 	}
 	if !m.Final || len(m.Collectors) != 3 || m.Collectors[2].Name != "kernel-clients" || !m.Collectors[2].Reported || m.Collectors[2].Error == "" ||
-		len(m.Cleanups) != 4 || m.Termination == nil || m.Termination.Error != "" {
+		len(m.Cleanups) != 5 || m.Termination == nil || m.Termination.Error != "" {
 		t.Fatalf("manifest = %s", manifest)
 	}
 	for _, c := range m.Cleanups {
@@ -326,7 +335,7 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 		t.Fatal(err)
 	}
 	for _, r := range inventory.Resources {
-		if r.ID == volume.RecordID || r.ID == mounted.RecordID {
+		if r.ID == volume.RecordID || r.ID == mounted.RecordID || r.ID == files.held.RecordID || r.ID == files.lost.RecordID || r.ID == files.missing.RecordID {
 			t.Fatalf("record %s %s stayed after its cleanup", r.ID, r.Outcome)
 		}
 	}
@@ -468,8 +477,12 @@ func kernelDiagFSID(t *testing.T, ctx context.Context, cluster *ceph.Container) 
 
 func kernelDiagMap(t *testing.T, ctx context.Context, cluster *ceph.Container, identity *ceph.ClientConfig, image string) *krbd.Container {
 	t.Helper()
+	return kernelDiagVolume(t, ctx, cluster, identity, image, nil)
+}
+func kernelDiagVolume(t *testing.T, ctx context.Context, cluster *ceph.Container, identity *ceph.ClientConfig, image string, filesystem krbd.Filesystem) *krbd.Container {
+	t.Helper()
 	m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster, Client: identity,
-		Pool: kernelDiagPool, Image: image, Timeout: kernelDiagTimeout}), testcontainers.WithEnv(map[string]string{"CTG_PRIVATE_CONTROL": kernelDiagPrivate}))
+		Pool: kernelDiagPool, Image: image, Filesystem: filesystem, Timeout: kernelDiagTimeout}), testcontainers.WithEnv(map[string]string{"CTG_PRIVATE_CONTROL": kernelDiagPrivate}))
 	if m != nil {
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -528,7 +541,10 @@ func kernelDiagExec(t *testing.T, ctx context.Context, ctr testcontainers.Contai
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _ := io.ReadAll(r)
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
 	}
@@ -550,5 +566,89 @@ func kernelDiagRestart(t *testing.T, m *krbd.Container) {
 	}
 	if err := kernelowner.Leased(ctx, m.Container, m.RecordID); err != nil {
 		t.Errorf("the restarted helper holds no lease: %v", err)
+	}
+}
+
+type kernelDiagFilesystems struct {
+	held, missing, lost *krbd.Container
+	reader              testcontainers.Container
+}
+
+func kernelDiagFiles(t *testing.T, ctx context.Context, cluster *ceph.Container, identity *ceph.ClientConfig) kernelDiagFilesystems {
+	t.Helper()
+	fresh := func(name string) *krbd.Container {
+		return kernelDiagVolume(t, ctx, cluster, identity, name, krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim", Mode: 0o750})
+	}
+	f := kernelDiagFilesystems{held: fresh("held-files"), missing: fresh("missing-files"), lost: fresh("lost-files")}
+	f.reader = kernelDiagStart(t, ctx, "sleep infinity", f.held.WithMount("/private-files"))
+	// The consumer sees its own bind ID. Its block device and type must
+	// match the engine mount, whose ID we check in dockerd's namespace.
+	got := kernelDiagExec(t, ctx, f.reader, `set -e; echo payload >/private-files/check; awk '$5=="/private-files"{print $3, $(NF-2)}' /proc/self/mountinfo`)
+	if got != f.held.Mount.Device+" ext4" {
+		t.Fatalf("consumer mount = %q", got)
+	}
+	for _, v := range []*krbd.Container{f.held, f.missing, f.lost} {
+		// Simulate an external unmount only for the selected missing case.
+		// Keep the record intact so the collector must read the kernel.
+		kernelDiagExec(t, ctx, v, fmt.Sprintf(`python3 -I - <<'PY'
+import ctypes, os, pathlib
+point, mid, dev, source = %q, %q, %q, %q
+if point != %q: raise ValueError("unexpected fixture mount point")
+engines = []
+for comm in pathlib.Path("/proc").glob("[0-9]*/comm"):
+    try:
+        if comm.read_text().strip() == "dockerd":
+            engines.append(comm.parent)
+    except (FileNotFoundError, ProcessLookupError):
+        continue
+engine, = engines
+def entries():
+    return [s.split() for s in (engine / "mountinfo").read_text().splitlines() if s.split()[4] == point]
+row, = entries()
+if (row[0], row[2], row[-3], row[-2]) != (mid, dev, "ext4", source):
+    raise ValueError("mount identity mismatch")
+if "%t" == "true":
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.setns(os.open(engine / "ns/mnt", os.O_RDONLY), 0x20000) != 0:
+        raise OSError(ctypes.get_errno(), "enter engine namespace")
+    if libc.umount2(point.encode(), 0) != 0:
+        raise OSError(ctypes.get_errno(), "unmount selected filesystem")
+    if entries():
+        raise ValueError("mount still present")
+PY`, v.Mount.MountPoint, v.Mount.MountID, v.Mount.Device, v.Device.Path, kernelowner.MountDir+"/"+v.RecordID, v == f.missing))
+	}
+	stop := 10 * time.Second
+	if err := f.lost.Container.Stop(ctx, &stop); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { kernelDiagRestart(t, f.lost) })
+	return f
+}
+
+func (f kernelDiagFilesystems) check(t *testing.T, r diagnostics.KernelClientReport) {
+	t.Helper()
+	if len(r.Targets) != 6 || r.Targets[0].RBDMountState != diagnostics.KernelClientRaw || r.Targets[1].RBDMountState != "" {
+		t.Fatalf("unexpected targets: %+v", r.Targets)
+	}
+	held, missing, lost := r.Targets[3], r.Targets[4], r.Targets[5]
+	for i, v := range []*krbd.Container{f.held, f.missing, f.lost} {
+		e := r.Targets[i+3]
+		m := e.RecordedRBDMount
+		if e.RecordID != v.RecordID || m == nil || m.Type != "ext4" || m.UUID == "" || m.UUID != v.Mount.UUID || m.MountID != v.Mount.MountID || m.Device != v.Mount.Device || e.RecordedMount != nil {
+			t.Fatalf("recorded filesystem: %+v", e)
+		}
+	}
+	if held.State != diagnostics.KernelClientPresent || held.RBDMountState != diagnostics.KernelClientPresent || held.CurrentRBDMount == nil ||
+		held.CurrentRBDMount.MountID != f.held.Mount.MountID || held.CurrentRBDMount.Device != f.held.Mount.Device ||
+		!slices.ContainsFunc(held.Holders, func(h diagnostics.KernelHolder) bool {
+			return h.ContainerID == f.reader.GetContainerID() && h.MountPoints == 1
+		}) {
+		t.Fatalf("held filesystem: %+v", held)
+	}
+	if missing.State != diagnostics.KernelClientPresent || missing.RBDMountState != diagnostics.KernelClientAbsent || missing.CurrentRBDMount != nil {
+		t.Fatalf("missing filesystem: %+v", missing)
+	}
+	if lost.Verdict == nil || lost.Verdict.Outcome != kernelclient.OutcomeOrphaned || lost.RBDMountState != diagnostics.KernelClientUnknown || lost.CurrentRBDMount != nil {
+		t.Fatalf("lost owner: %+v", lost)
 	}
 }
