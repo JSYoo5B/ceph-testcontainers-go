@@ -307,26 +307,22 @@ What RGW answers when the token is revoked or the KMS is cut, and how key
 deletion differs between releases, is recorded by the experiment case
 `rgw_kms_failure_modes`.
 
-## Related guides
-
-- [Native commands](native-commands.md#rgw-administration)
-  (`radosgw-admin`, Admin Ops, RGW options),
-  [Host network](host-network.md),
-  [Contexts and cleanup](contexts-and-cleanup.md),
-  [Errors](errors.md).
-
 ## Observe and limit one SUT-created bucket
 
 After the SUT creates a bucket, call `user.BucketStats(ctx, name)` with its plain name.
-The fixture checks the user's gateway scope, tenant and effective owner, including account ownership.
+The fixture checks the user's gateway scope, tenant and effective owner.
 Keep the returned `Identity` and compare it on every later read.
 A deletion and recreation can reuse the name, while a reshard can change `NumShards` on the same instance.
-A missing `Usage["rgw.main"].NumObjects` means the count is unavailable.
+An unwritten bucket can have an empty `Usage` map.
+Check whether `rgw.main` exists before reading its counters.
+Within a reported category, a nil `NumObjects` means the count was omitted.
 Poll for asynchronous accounting and verify the bytes through the SUT.
 
 Pass that identity to `user.OverrideBucketQuota(ctx, stats.Identity, quota)` to test a single bucket.
 `User.SetBucketQuota` and `Account.SetBucketQuota` change owner defaults across buckets.
 A disabled individual quota can retain configured limits while the owner default applies.
+`BucketStats` preserves exact byte counts.
+The override refuses a positive byte limit on either policy that the CLI cannot represent in whole KiB.
 Check the S3 error code `QuotaExceeded` and a successful sibling write after allowing for gateway cache propagation.
 
 Keep the handle even on error and call `Restore` with a fresh bounded context before deleting the bucket through the SUT.
@@ -334,3 +330,11 @@ Coordinate edits and deletion during apply and restore because native quota comm
 A detected replacement or conflicting policy blocks restoration.
 If a write's completion remains unknown, dispose of the cluster.
 Neither operation grants the fixture ownership of the bucket.
+
+## Related guides
+
+- [Native commands](native-commands.md#rgw-administration)
+  (`radosgw-admin`, Admin Ops, RGW options),
+  [Host network](host-network.md),
+  [Contexts and cleanup](contexts-and-cleanup.md),
+  [Errors](errors.md).

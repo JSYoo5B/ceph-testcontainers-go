@@ -11,11 +11,28 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
+
+func TestRGWBucketUnowned(t *testing.T) {
+	for _, u := range []*User{nil, {}} {
+		if _, err := u.BucketStats(t.Context(), "one"); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("unowned stats: %v", err)
+		}
+		id := BucketIdentity{Name: "one"}
+		if _, err := u.OverrideBucketQuota(t.Context(), id, Quota{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("unowned override: %v", err)
+		}
+		h := &BucketQuotaOverrideHandle{user: u, state: &bucketQuotaState{id: id}}
+		if err := h.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("unowned restore: %v", err)
+		}
+	}
+}
 
 func TestRGWBucketEvidence(t *testing.T) {
 	b := bucketReader{name: "one", owner: "team$reader", tenant: "team"}
@@ -78,7 +95,7 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 	const prior = `{"enabled":false,"max_objects":2,"max_size":-1}`
 	const limited = `{"enabled":true,"max_objects":1,"max_size":-1}`
 	const disabled = `{"enabled":false,"max_objects":1,"max_size":-1}`
-	for _, mode := range []string{"silent", "lost", "conflict", "replacement", "partial", "canceled"} {
+	for _, mode := range []string{"unaligned", "silent", "lost", "conflict", "replacement", "partial", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
 			base := gwtest.NewPlacementContainer()
 			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: prior}
@@ -87,6 +104,9 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 			user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if mode == "unaligned" {
+				f.policy = `{"enabled":false,"max_objects":2,"max_size":1000000000}`
 			}
 			stats, err := user.BucketStats(t.Context(), "one")
 			if err != nil {
@@ -113,6 +133,12 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 				return nil
 			}
 			h, err := user.OverrideBucketQuota(t.Context(), stats.Identity, Quota{Enabled: true, MaxSizeBytes: -1, MaxObjects: 1})
+			if mode == "unaligned" {
+				if stats.Quota == nil || stats.Quota.MaxSizeBytes != 1000000000 || !errors.Is(err, ceph.ErrInvalidRequest) || writes != 0 || h.state != nil {
+					t.Fatalf("prior=%+v override=%v writes=%d", stats.Quota, err, writes)
+				}
+				return
+			}
 			if (err != nil) != (mode == "silent" || mode == "lost") || writes != 1 {
 				t.Fatalf("apply %v, writes %d", err, writes)
 			}
@@ -146,6 +172,8 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 			}
 			if err := h.Restore(t.Context()); err == nil {
 				t.Fatal("accepted unsafe restoration")
+			} else if mode == "lost" && (!mutation.Uncertain(err) || strings.Contains(err.Error(), "PRIVATE")) {
+				t.Fatalf("missing or exposed uncertain completion: %v", err)
 			}
 			if mode == "partial" {
 				if f.policy != disabled || writes != 3 {

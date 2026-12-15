@@ -248,7 +248,7 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			if err := user.Remove(ctx); err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("native individual quota denied excess object and preserved sibling bucket; disable restored writes; queued reshard %d→%d completed with all shard statuses idle, four payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
+			t.Logf("native individual quota denied excess object and preserved sibling bucket; Restore reinstated the original policy and writes succeeded; queued reshard %d→%d completed with all shard statuses idle, four payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
 		})
 	}
 }

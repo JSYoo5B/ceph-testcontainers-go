@@ -38,7 +38,9 @@ func (id BucketIdentity) quotaKey() string { return id.Tenant + "\x00" + id.Name
 // OverrideBucketQuota replaces the individual policy of the instance
 // identified by User.BucketStats. It leaves owner defaults and siblings
 // alone. A disabled quota retains its limits and can expose owner defaults.
-// Use KiB-aligned byte limits. Allow time for native cache propagation.
+// Both the requested and prior positive byte limits must be KiB-aligned
+// so the CLI can restore the original value exactly. An incompatible prior
+// policy is refused before writing. Allow time for native cache propagation.
 // Concurrent overrides of this instance are refused until restoration.
 //
 // Keep the returned handle even on error and call Restore with a fresh
@@ -61,11 +63,14 @@ func (u *User) OverrideBucketQuota(ctx context.Context, id BucketIdentity, q Quo
 		if stats.Quota == nil {
 			return errors.New("RGW bucket quota unavailable")
 		}
+		prior := *stats.Quota
+		if err := gwbase.CheckQuotaLimits(gwbase.Quota(prior), "existing RGW bucket"); err != nil {
+			return err
+		}
 		changes := b.overrides()
 		if changes[id.quotaKey()] != nil {
 			return errors.New("restore the existing RGW bucket quota override first")
 		}
-		prior := *stats.Quota
 		h.state = &bucketQuotaState{id: id, prior: prior, current: prior, possible: prior}
 		changes[id.quotaKey()] = h.state
 		return h.state.transition(b, prior, q)
@@ -91,7 +96,7 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 			return nil
 		}
 		if err := s.command.Wait(b.ctx); err != nil {
-			return errors.New("RGW bucket quota write completion uncertain")
+			return err
 		}
 		changes := b.overrides()
 		if changes[s.id.quotaKey()] != s {

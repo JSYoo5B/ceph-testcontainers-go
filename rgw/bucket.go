@@ -33,7 +33,9 @@ type BucketUsage struct {
 // unavailable. Usage preserves native categories such as rgw.main, including
 // the distinction between a missing category and reported zeros. Quota is
 // the bucket's own configuration. A disabled policy may retain limits while
-// an owner default applies. The report does not identify who set a value.
+// an owner default applies. MaxSizeBytes preserves the reported byte count
+// even if the CLI cannot restore it exactly. The report does not identify
+// who set a value.
 type BucketStats struct {
 	Identity      BucketIdentity
 	PlacementRule *string
@@ -101,7 +103,7 @@ func (u *User) withBucket(ctx context.Context, name string, fn func(bucketReader
 		admitted = true
 		return fn(bucketReader{ctx, g, &scoped, scope, native.Info.Tenant, name, owner})
 	})
-	if !admitted && err != nil {
+	if !admitted && err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
 		return rgwUserUsageReadError(ctx, err)
 	}
 	return err
@@ -184,9 +186,6 @@ func (b bucketReader) decode(data []byte) (BucketStats, error) {
 			return BucketStats{}, bad
 		}
 		s.Quota = &Quota{Enabled: *q.Enabled, MaxSizeBytes: *q.Size, MaxObjects: *q.Objects}
-		if gwbase.CheckQuotaLimits(gwbase.Quota(*s.Quota), "bucket") != nil {
-			return BucketStats{}, bad
-		}
 	}
 	return s, nil
 }
