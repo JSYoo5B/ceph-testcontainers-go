@@ -210,7 +210,7 @@ func validateFilesystem(config Config) error {
 func (f filesystemPlan) validate() error {
 	switch {
 	case f.Mode&^fs.ModePerm != 0:
-		return fmt.Errorf("Mode %v has bits other than permissions", f.Mode)
+		return fmt.Errorf("filesystem Mode %v has bits other than permissions", f.Mode)
 	case f.UID < 0 || f.GID < 0:
 		return errors.New("UID and GID must not be negative")
 	}
@@ -226,9 +226,9 @@ func (f filesystemPlan) validate() error {
 	s := f.Source
 	switch {
 	case f.SizeMiB != 0 || f.FormatImage != "":
-		return errors.New("Source excludes SizeMiB and FormatImage: a clone is never formatted")
+		return errors.New("snapshot Source excludes SizeMiB and FormatImage: a clone is never formatted")
 	case f.UID != 0 || f.GID != 0 || f.Mode != 0:
-		return errors.New("Source excludes UID, GID and Mode: a clone keeps its snapshot's owners")
+		return errors.New("snapshot Source excludes UID, GID and Mode: a clone keeps its snapshot's owners")
 	case !naming.ExistingPool.MatchString(s.Pool):
 		return fmt.Errorf("invalid source pool name %q", s.Pool)
 	case s.Namespace != "" && !naming.PoolResource.MatchString(s.Namespace):
