@@ -4,11 +4,13 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import random
 import re
 from collections import Counter
+from functools import cache
 
 import run_image_matrix as images
 import tag_scenarios as tags
@@ -181,6 +183,15 @@ def selection_key(item):
 def once_per_draw(item):
     return item['profile']['batch'] in ONCE_PER_DRAW or not item['profile']['requires_ceph']
 
+def valid_seconds(value):
+    return type(value) in (int, float) and value >= 0 and math.isfinite(value)
+
+def directed_key(cell, entry_id):
+    return '/'.join((*cell, entry_id))
+
+def recent_means(samples):
+    return {k: round(sum(v[-1] for v in values) / len(values), 3) for k, values in samples.items()}
+
 def counter_projection(receipts):
     """Fold stored per-cell receipts into one counter row per selection key.
     Only an entry whose native start checkpoint was reached counts, whether
@@ -196,7 +207,7 @@ def counter_projection(receipts):
     The counter a draw uses is baseline + attempts."""
     rows = {}
     first = {}
-    recent = {}
+    recent, patch_times = {}, {}
     for receipt in receipts:
         # A rotate cell of the previous sample schema ran whole profiles like a
         # sample; discovery and targeted cells ran chosen parents.
@@ -205,7 +216,7 @@ def counter_projection(receipts):
         plan = receipt.get('plan') if isinstance(receipt.get('plan'), dict) else {}
         directed = set(plan.get('directed') or ())
         planned = {e.get('id'): e for e in plan.get('entries') or ()
-                   if isinstance(e, dict) and e.get('id') not in directed}
+                   if isinstance(e, dict)}
         for record in receipt.get('entries') or ():
             if not isinstance(record, dict) or record.get('native_started') is not True:
                 continue
@@ -213,9 +224,22 @@ def counter_projection(receipts):
                 key = selection_key(planned[record.get('id')])
             except (KeyError, TypeError, IndexError):
                 continue
+            order = execution_order(receipt.get('execution'))
+            native = ((record.get('phases') or {}).get('native') or {}).get('elapsed_seconds')
+            extra = record['id'] in directed
+            if valid_seconds(native):
+                if extra:
+                    cell = (receipt.get('release', ''), (receipt.get('images') or {}).get('source', ''))
+                    samples = patch_times.setdefault(directed_key(cell, record['id']), [])
+                else:
+                    samples = recent.setdefault(key, [])
+                samples.append((order, receipt.get('chunk', 0), receipt.get('cell', ''), native))
+                samples.sort(reverse=True)
+                del samples[5:]
+            if extra:
+                continue
             row = rows.setdefault(key, {'attempts': 0, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0})
             row['attempts'] += 1
-            order = execution_order(receipt.get('execution'))
             initialized = plan.get('initialized') if isinstance(plan.get('initialized'), dict) else {}
             baseline = initialized.get(key, 0)
             if type(baseline) is not int or baseline < 0:
@@ -223,17 +247,11 @@ def counter_projection(receipts):
             if key not in first or order < first[key]:
                 first[key] = order
                 row['baseline'] = baseline
-            native = ((record.get('phases') or {}).get('native') or {}).get('elapsed_seconds')
-            if isinstance(native, (int, float)) and not isinstance(native, bool) and native >= 0:
-                samples = recent.setdefault(key, [])
-                samples.append((order, receipt.get('chunk', 0), receipt.get('cell', ''), native))
-                samples.sort(reverse=True)
-                del samples[5:]
+            if valid_seconds(native):
                 row['timed_attempts'] += 1
                 row['native_seconds'] = round(row['native_seconds'] + native, 3)
     return {'schema': COUNTER_SCHEMA, 'counters': dict(sorted(rows.items())),
-            'recent_seconds': {k: round(sum(v[-1] for v in samples) / len(samples), 3)
-                               for k, samples in recent.items()},
+            'recent_seconds': recent_means(recent), 'directed_seconds': recent_means(patch_times),
             'meaning': 'native starts of a periodic draw candidate on any release and image source'}
 
 def execution_order(execution):
@@ -255,8 +273,7 @@ def validate_counters(projection):
     for key, row in projection['counters'].items():
         values = [row.get(name) for name in ('attempts', 'timed_attempts', 'baseline')] if isinstance(row, dict) else [None, None]
         if (not isinstance(key, str) or any(type(v) is not int or v < 0 for v in values)
-                or values[1] > values[0] or not isinstance(row.get('native_seconds'), (int, float))
-                or isinstance(row['native_seconds'], bool) or row['native_seconds'] < 0):
+                or values[1] > values[0] or not valid_seconds(row.get('native_seconds'))):
             raise ValueError('invalid counter row')
     return projection
 
@@ -290,7 +307,7 @@ def expected_seconds(candidates, rows):
     return {key: round(min(item['native_seconds'], observed.get(key, fallback)), 3)
             for key, item in candidates.items()}
 
-def group_order(rng, by_key, counters, component):
+def group_order(rng, by_key, counters, component, eligible=None):
     """Pick a profile/network first. Check its whole group at most once."""
     keys = sorted(counters)
     rng.shuffle(keys)
@@ -299,7 +316,7 @@ def group_order(rng, by_key, counters, component):
     seen = set()
     for key in keys:
         index = by_key[key]
-        if index not in seen:
+        if index not in seen and (eligible is None or eligible(key, index)):
             seen.add(index)
             yield key, index
 
@@ -471,10 +488,17 @@ def expand_sample(cells, patches, entries):
             chosen = [e for e in chosen if not optional_roles(e)]
         yield cell, chosen, [e['id'] for e in directed], ineligible
 
-def estimated_seconds(expanded, costs):
-    return round(sum(CELL_OVERHEAD_SECONDS + sum(
-        ENTRY_OVERHEAD_SECONDS + costs[selection_key(e)] for e in entries)
-        for _, entries, _, _ in expanded), 3)
+def estimated_seconds(expanded, costs, patch_costs):
+    total = 0
+    for cell, entries, directed, _ in expanded:
+        total += CELL_OVERHEAD_SECONDS
+        for entry in entries:
+            if entry['id'] in directed:
+                seconds = patch_costs[directed_key(cell, entry['id'])]
+            else:
+                seconds = costs[selection_key(entry)]
+            total += ENTRY_OVERHEAD_SECONDS + seconds
+    return round(total, 3)
 
 def pack_groups(items, costs, reserve):
     """First fit decreasing. A long profile can occupy its own group and
@@ -500,22 +524,29 @@ def group_inputs(catalog, projection):
     recent = projection.get('recent_seconds')
     if isinstance(recent, dict):
         rows = {k: {'timed_attempts': 1, 'native_seconds': v} for k, v in recent.items()
-                if type(v) in (int, float) and 0 <= v <= NATIVE_SECONDS}
+                if valid_seconds(v)}
     costs = expected_seconds(items, rows)
     # Any of the three cells can carry one patch characterization.
-    directed = [e for version in patch_inventory() for e in patch_entries(catalog, version)]
-    largest = max((costs.get(selection_key(e), e['native_seconds']) + ENTRY_OVERHEAD_SECONDS
-                   for e in directed), default=0)
+    observed = projection.get('directed_seconds')
+    patch_costs = {}
+    for version in patch_inventory():
+        for entry in patch_entries(catalog, version):
+            fallback = costs.get(selection_key(entry), entry['native_seconds'])
+            for source in SOURCES:
+                key = directed_key((version, source), entry['id'])
+                value = observed.get(key) if isinstance(observed, dict) else None
+                patch_costs[key] = min(value, entry['native_seconds']) if valid_seconds(value) else fallback
+    largest = max(patch_costs.values(), default=0) + ENTRY_OVERHEAD_SECONDS
     reserve = round(CELLS * largest, 3)
-    signature = digest([catalogue_digest(catalog), costs, reserve, CELLS, BUDGET_SECONDS,
+    signature = digest([catalogue_digest(catalog), costs, patch_costs, reserve, CELLS, BUDGET_SECONDS,
                         HEADROOM_SECONDS, CELL_OVERHEAD_SECONDS, ENTRY_OVERHEAD_SECONDS])
-    return items, costs, reserve, signature
+    return items, costs, reserve, signature, patch_costs
 
-def group_projection(items, costs, reserve, signature):
+def group_projection(items, costs, reserve, signature, patch_costs):
     groups = pack_groups(items, costs, reserve)
     by_key = {key: i for i, group in enumerate(groups) for key in group}
     return {'inputs_sha256': signature, 'groups': groups, 'by_key': by_key,
-            'expected_seconds': costs, 'patch_reserve_seconds': reserve}
+            'expected_seconds': costs, 'directed_seconds': patch_costs, 'patch_reserve_seconds': reserve}
 
 def saved_groups(path, items, signature):
     """Accept a complete partition with an exact reverse index."""
@@ -537,10 +568,10 @@ def saved_groups(path, items, signature):
 
 def sample_pool(catalog, path, status):
     status, projection = read_counters(path, status)
-    items, costs, reserve, signature = group_inputs(catalog, projection)
+    items, costs, reserve, signature, patch_costs = group_inputs(catalog, projection)
     saved = saved_groups(path, items, signature) if status == 'read' and path else None
-    index = saved or group_projection(items, costs, reserve, signature)
-    return status, projection.get('counters', {}), items, costs, index, bool(saved)
+    index = saved or group_projection(items, costs, reserve, signature, patch_costs)
+    return status, projection.get('counters', {}), items, costs, patch_costs, index, bool(saved)
 
 def default_seed(source_sha):
     return source_sha + ':' + os.environ.get('GITHUB_RUN_ID', 'local') + ':' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
@@ -582,19 +613,33 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
         expanded = [((release, source), entries, [], [])]
     else:
         cells = draw_cells(rng)
-        status, rows, items, costs, lookup, reuse = pool or sample_pool(catalog, counters_path, counters_status)
+        status, rows, items, costs, patch_costs, lookup, reuse = pool or sample_pool(catalog, counters_path, counters_status)
         counters, baseline, initialized = initialize(items, rows)
         counters = {key: value + planned[key] for key, value in counters.items()}
         patches = {cell: patch_entries(catalog, cell[0]) for cell in cells}
         component = component or group_schedule(rng)[0]
         if status in ('unavailable', 'invalid'):
             component = 'random'
-        for anchor, index in group_order(rng, lookup['by_key'], counters, component):
-            group = lookup['groups'][index]
-            entries = [items[k] for k in group]
+        @cache
+        def trial_for(index):
+            entries = [items[k] for k in lookup['groups'][index]]
             rng.shuffle(entries)
-            expanded = list(expand_sample(cells, patches, entries))
-            if estimated_seconds(expanded, costs) + HEADROOM_SECONDS <= BUDGET_SECONDS:
+            return entries, list(expand_sample(cells, patches, entries))
+
+        def eligible(key, index):
+            # An excluded key cannot spend its group's turn. Keep the
+            # expansion for a later member in its own counter order.
+            _, trial = trial_for(index)
+            entry_id = items[key]['id']
+            return any(entry_id not in directed and any(e['id'] == entry_id for e in chosen)
+                       and image_selection(*cell, aggregate_plan(*cell), chosen)['eligibility'] == 'available'
+                       for cell, chosen, directed, _ in trial)
+
+        for anchor, index in group_order(rng, lookup['by_key'], counters, component, eligible):
+            group = lookup['groups'][index]
+            entries, expanded = trial_for(index)
+            estimate = estimated_seconds(expanded, costs, patch_costs)
+            if estimate + HEADROOM_SECONDS <= BUDGET_SECONDS:
                 break
         else:
             raise ValueError('no periodic group fits the selected cells')
@@ -605,7 +650,7 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
                      'anchor': anchor, 'group_index': index, 'group': group, 'group_source': 'history' if reuse else 'rebuilt',
                      'cells': len(cells), 'drawn': drawn,
                      'planned_earlier': dict(sorted((k, v) for k, v in planned.items() if v)),
-                     'estimated_seconds': estimated_seconds(expanded, costs),
+                     'estimated_seconds': estimate, 'directed_seconds': patch_costs,
                      'headroom_seconds': HEADROOM_SECONDS,
                      'entry_overhead_seconds': ENTRY_OVERHEAD_SECONDS,
                      'cell_overhead_seconds': CELL_OVERHEAD_SECONDS}

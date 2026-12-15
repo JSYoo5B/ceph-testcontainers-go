@@ -1094,12 +1094,18 @@ The file also records the native estimates and patch reserve.
 History estimates a key's native time from its five latest timed starts across
 cells (run and attempt, then chunk and cell name). Older projections use
 the cumulative mean. An unseen key uses the median of observed means or
-185 seconds without observations. The profile's native bound caps the estimate.
+185 seconds without observations. A timed-out process can take longer than
+its limit to exit. Keep its elapsed time in the mean, then cap the estimate
+at the profile's native bound.
 
 Grouping depends only on cost. Allow 120 seconds per cell for module and
 image preparation and 40 seconds per execution for compilation, test images
 and cleanup. Count release-independent profiles once and others three times.
-Reserve space for the most expensive patch characterization on each cell.
+History keeps the latest five timed starts of directed characterizations
+separate from execution counters and ordinary estimates. Each directed
+execution uses the capped mean for its exact release, image source and entry
+ID, falling back to the profile estimate without observations. Reserve space
+for the most expensive patch characterization on each cell.
 Place keys in decreasing cost order into the first group with room. A key
 larger than this conservative allowance gets its own group and can still
 run when the selected patches leave enough room.
@@ -1113,11 +1119,15 @@ Each chunk picks one key and takes its whole group. Of six chunks,
 `round_half_up(3 × 6 / 5)` (four) choose a key uniformly, and two take
 the lowest execution counter with random tie breaking. The seed shuffles
 these slots and the execution order. A key in a larger group has the same
-chance to lead a random draw as a key in a smaller one.
+chance to lead a random draw as a key in a smaller one. A key can lead
+only if it runs as a drawn entry on at least one cell with eligible images.
+When a key is excluded everywhere, the other members keep their own places
+in the draw order.
 
 **Chunk cost.** Check the group against the actual cells. Omit entries
 excluded from aggregate cells and charge each directed patch execution
-unless the group already includes that exact entry in that cell. If the
+unless the group already includes that exact entry in that cell. Such an
+overlap uses the ordinary estimate once. If the
 total exceeds the budget, try the next key from a different group. Leave
 unused time free once a group fits.
 

@@ -912,6 +912,58 @@ class CounterTests(unittest.TestCase):
             key(a): {'attempts': 2, 'baseline': 0, 'timed_attempts': 2, 'native_seconds': 80},
             key(b): {'attempts': 1, 'baseline': 0, 'timed_attempts': 0, 'native_seconds': 0}})
 
+    def test_review_timeout_observation_is_capped_after_averaging(self):
+        key = next(k for k, e in self.items.items() if e['native_seconds'] == 1200)
+        item = self.items[key]
+        receipts = [self.receipt([item], [started(item, 1230.01)])]
+        projection = sample.counter_projection(receipts)
+        self.assertEqual(sample.group_inputs(self.catalog, projection)[1][key], 1200)
+        receipts.append(self.receipt([item], [started(item, 100)], execution='2-1'))
+        projection = sample.counter_projection(receipts)
+        self.assertEqual(sample.group_inputs(self.catalog, projection)[1][key], 665.005)
+
+    def test_review_directed_time_belongs_to_exact_cell_without_a_counter(self):
+        item = sample.patch_entries(self.catalog, '19.2.7')[0]
+        key = sample.selection_key(item)
+        receipt = self.receipt([item], [started(item, 243.57)], release='19.2.7',
+                               source='upstream', directed=[item['id']])
+        projection = sample.counter_projection([receipt])
+        self.assertEqual(projection['counters'], {})
+        self.assertEqual(projection['recent_seconds'], {})
+        cells = [('19.2.7', 'upstream'), ('19.2.7', 'pruned'), ('19.2.6', 'upstream')]
+        other = next(k for k, e in self.items.items() if k != key and not sample.optional_roles(e)
+                     and not sample.once_per_draw(e) and e['native_seconds'] >= 185)
+        with mock.patch.object(sample, 'read_counters', return_value=('read', projection)), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells), \
+                mock.patch.object(sample, 'pack_groups', return_value=[[other], [key]]), \
+                mock.patch.object(sample, 'group_order', side_effect=[[(other, 0)], [(key, 1)]]):
+            extra = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='extra')
+            overlap = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='overlap')
+        self.assertEqual(extra['selection']['estimated_seconds'], 3 * 120 + 6 * 40 + 5 * 185 + 243.57)
+        self.assertEqual(overlap['selection']['estimated_seconds'], 3 * (120 + 40 + 185))
+        self.assertEqual(sample.group_inputs(self.catalog, projection)[2], 3 * (243.57 + 40))
+
+    def test_review_excluded_anchor_does_not_consume_its_group(self):
+        mgr = next(k for k, e in self.items.items() if sample.optional_roles(e))
+        a, b = [k for k, e in self.items.items() if not sample.optional_roles(e)
+                and not sample.once_per_draw(e)][:2]
+        groups = [[mgr, a], [b]]
+        rows = {k: {'attempts': 0, 'baseline': n, 'timed_attempts': 0, 'native_seconds': 0}
+                for n, k in enumerate([mgr, b, a])}
+        cells = [('20.2.5', 'upstream'), ('21.2.0', 'upstream'), ('19.2.4', 'upstream')]
+        with mock.patch.object(sample, 'candidates', return_value={k: self.items[k] for k in rows}), \
+                mock.patch.object(sample, 'read_counters', return_value=('read', {'counters': rows})), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells), \
+                mock.patch.object(sample, 'pack_groups', return_value=groups):
+            def pick():
+                return sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='mgr',
+                                          component='balancing')['selection']['anchor']
+            self.assertEqual(pick(), b)
+            rows[b]['baseline'] = 3
+            self.assertEqual(pick(), a)
+            groups[:] = [[mgr], [a, b]]
+            self.assertEqual(pick(), a)
+
     def test_collection_is_idempotent_and_keeps_concurrent_runs(self):
         a, b = list(self.items.values())[:2]
         first = self.receipt([a], [started(a, 10)], execution='10-1')
