@@ -110,11 +110,12 @@ func (u *User) withBucket(ctx context.Context, name string, fn func(bucketReader
 }
 
 func (b bucketReader) selector() []string {
-	args := []string{"--bucket", b.name}
+	// Use a qualified bucket name because --tenant alone requires --uid.
+	name := b.name
 	if b.tenant != "" {
-		args = append(args, "--tenant", b.tenant)
+		name = b.tenant + "/" + name
 	}
-	return args
+	return []string{"--bucket", name}
 }
 
 func (b bucketReader) check(want BucketIdentity) (BucketStats, error) {

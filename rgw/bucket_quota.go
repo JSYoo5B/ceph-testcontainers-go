@@ -3,6 +3,7 @@ package rgw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync/atomic"
 
@@ -140,10 +141,7 @@ func (s *bucketQuotaState) transition(b bucketReader, from, to Quota) error {
 		}
 		s.current, s.possible = from, next
 		if err := s.command.Record(b.g.MutateUser(b.ctx, b.user, args...)); err != nil {
-			if b.ctx.Err() != nil {
-				return b.ctx.Err()
-			}
-			return errors.New("RGW bucket quota write failed; retain the restoration handle")
+			return fmt.Errorf("RGW bucket quota write failed, retain the restoration handle: %w", err)
 		}
 		stats, err := b.check(s.id)
 		if err != nil {

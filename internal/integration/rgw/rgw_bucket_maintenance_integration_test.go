@@ -234,6 +234,7 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
 				t.Fatal("accepted stale identity")
 			}
+			checkTenantBucketQuota(t, ctx, gateway, client, limited, user, recreated)
 			other, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "tc-other-owner"})
 			if err != nil {
 				t.Fatal(err)
@@ -250,5 +251,49 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			}
 			t.Logf("native individual quota denied excess object and preserved sibling bucket; Restore reinstated the original policy and writes succeeded; queued reshard %d→%d completed with all shard statuses idle, four payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
 		})
+	}
+}
+
+// The same S3 name in two tenants must select two distinct policies.
+func checkTenantBucketQuota(t *testing.T, ctx context.Context, gateway *rgw.Gateway, client harness.S3HTTPClient, name string, original *rgw.User, baseline rgw.BucketStats) {
+	t.Helper()
+	u, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "tc-maintenance", Tenant: "team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.AccessKey, client.SecretKey, err = u.CreationKey().Credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Request(t, ctx, http.MethodPut, "/"+name, nil, http.StatusOK)
+	before, err := u.BucketStats(ctx, name)
+	if err != nil || before.Identity.Tenant != "team" || before.Identity.ID == baseline.Identity.ID || before.Quota == nil {
+		t.Fatalf("tenant bucket: %+v, %v", before, err)
+	}
+	h, err := u.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{Enabled: true, MaxObjects: 2, MaxSizeBytes: -1})
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := h.Restore(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := original.BucketStats(ctx, name)
+	if err != nil || unchanged.Identity != baseline.Identity || unchanged.Quota == nil || baseline.Quota == nil || *unchanged.Quota != *baseline.Quota {
+		t.Fatal("default tenant policy changed", err)
+	}
+	if err := h.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := u.BucketStats(ctx, name)
+	if err != nil || restored.Quota == nil || *restored.Quota != *before.Quota {
+		t.Fatal("tenant policy not restored", err)
+	}
+	client.Request(t, ctx, http.MethodDelete, "/"+name, nil, http.StatusNoContent)
+	if err := u.Remove(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -66,6 +66,7 @@ type bucketGateway struct {
 	*gwtest.AccountContainer
 	id     string
 	policy string
+	refuse bool
 	write  func(string) error
 }
 
@@ -75,12 +76,15 @@ func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.
 		cmd := strings.Join(gwtest.Command(argv), " ")
 		if cmd == "bucket stats" || strings.HasPrefix(cmd, "quota ") {
 			flag := gwtest.Flag(argv)
-			if flag("--bucket") != "one" || flag("--tenant") != "team" || flag("--uid") != "" {
+			if flag("--bucket") != "team/one" || flag("--tenant") != "" || flag("--uid") != "" {
 				return 0, nil, errors.New("wrong selector")
 			}
 			if cmd == "bucket stats" {
 				data := fmt.Sprintf(`{"bucket":"one","tenant":"team","owner":"team$reader","marker":"m","id":%q,"bucket_quota":%s}`, f.id, f.policy)
 				return gwtest.Reply(args, 0, gwtest.Stream(false, []byte(data)))
+			}
+			if f.refuse {
+				return gwtest.Reply(args, 22, gwtest.Stream(true, []byte("(22) Invalid argument PRIVATE")))
 			}
 			if err := f.write(cmd); err != nil {
 				return 0, nil, err
@@ -95,7 +99,7 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 	const prior = `{"enabled":false,"max_objects":2,"max_size":-1}`
 	const limited = `{"enabled":true,"max_objects":1,"max_size":-1}`
 	const disabled = `{"enabled":false,"max_objects":1,"max_size":-1}`
-	for _, mode := range []string{"unaligned", "silent", "lost", "conflict", "replacement", "partial", "canceled"} {
+	for _, mode := range []string{"unaligned", "silent", "lost", "refused", "restore-lost", "cancel-write", "conflict", "replacement", "partial", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
 			base := gwtest.NewPlacementContainer()
 			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: prior}
@@ -112,6 +116,9 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			applyCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.refuse = mode == "refused"
 			writes := 0
 			f.write = func(cmd string) error {
 				writes++
@@ -120,10 +127,17 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 					if mode != "silent" {
 						f.policy = limited
 					}
+					if mode == "cancel-write" {
+						cancel()
+						return errors.New("PRIVATE canceled transport")
+					}
 					if mode == "lost" {
 						return errors.New("PRIVATE lost reply")
 					}
 				case "quota disable":
+					if mode == "restore-lost" {
+						return errors.New("PRIVATE lost reply")
+					}
 					f.policy = disabled
 				case "quota set":
 					if mode != "partial" {
@@ -132,7 +146,25 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 				}
 				return nil
 			}
-			h, err := user.OverrideBucketQuota(t.Context(), stats.Identity, Quota{Enabled: true, MaxSizeBytes: -1, MaxObjects: 1})
+			h, err := user.OverrideBucketQuota(applyCtx, stats.Identity, Quota{Enabled: true, MaxSizeBytes: -1, MaxObjects: 1})
+			if mode == "cancel-write" {
+				if !errors.Is(err, context.Canceled) || !mutation.Uncertain(err) || strings.Contains(err.Error(), "PRIVATE") {
+					t.Fatalf("canceled mutation: %v", err)
+				}
+				return
+			}
+			if mode == "refused" {
+				if !errors.Is(err, ceph.ErrNativeFailure) || mutation.Uncertain(err) || strings.Contains(err.Error(), "PRIVATE") {
+					t.Fatalf("refusal: %v", err)
+				}
+				if err := h.Restore(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if mode == "lost" && (!mutation.Uncertain(err) || strings.Contains(err.Error(), "PRIVATE")) {
+				t.Fatalf("write uncertainty or redaction lost: %v", err)
+			}
 			if mode == "unaligned" {
 				if stats.Quota == nil || stats.Quota.MaxSizeBytes != 1000000000 || !errors.Is(err, ceph.ErrInvalidRequest) || writes != 0 || h.state != nil {
 					t.Fatalf("prior=%+v override=%v writes=%d", stats.Quota, err, writes)
@@ -172,7 +204,7 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 			}
 			if err := h.Restore(t.Context()); err == nil {
 				t.Fatal("accepted unsafe restoration")
-			} else if mode == "lost" && (!mutation.Uncertain(err) || strings.Contains(err.Error(), "PRIVATE")) {
+			} else if (mode == "lost" || mode == "restore-lost") && (!mutation.Uncertain(err) || strings.Contains(err.Error(), "PRIVATE")) {
 				t.Fatalf("missing or exposed uncertain completion: %v", err)
 			}
 			if mode == "partial" {
@@ -182,6 +214,10 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 				mode = "retry"
 				if err := h.Restore(t.Context()); err != nil || f.policy != prior || writes != 4 {
 					t.Fatalf("retry: %v writes %d", err, writes)
+				}
+			} else if mode == "restore-lost" {
+				if err := h.Restore(t.Context()); !mutation.Uncertain(err) || writes != 2 {
+					t.Fatalf("retried an uncertain restore: %v, writes %d", err, writes)
 				}
 			} else if writes != 1 {
 				t.Fatal("wrote through conflict or uncertain completion")
