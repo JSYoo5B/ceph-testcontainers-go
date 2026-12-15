@@ -119,6 +119,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("the daemon does not report %s synced: %+v, %v", first.Name, synced.Value, err)
 	}
 	baseline := synced.Value
+	before := readCephFSPeerCounters(t, ctx, daemon, expected)
 
 	peer := cephFSMirrorDaemonAddress(t, ctx, daemon, harness.StaticFacts(source).NetworkName)
 	osd := clusteraccess.OSDs(t, source)[0]
@@ -172,6 +173,15 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("the cut daemon is not syncing %s: %+v", second.Name, during)
 	}
 	verify("backup-1")
+	stalled := readCephFSPeerCounters(t, ctx, daemon, expected)
+	if stalled.SnapshotsSynced != before.SnapshotsSynced || stalled.SyncFailures < before.SyncFailures {
+		t.Fatalf("unexpected peer progress during cut: before %+v, during %+v", before, stalled)
+	}
+	if stalled.SyncFailures == before.SyncFailures {
+		t.Log("delayed checkpoint without a recorded sync failure")
+	} else {
+		t.Logf("peer recorded %d sync failures during the delay", stalled.SyncFailures-before.SyncFailures)
+	}
 	cut, err := lease.Status(ctx)
 	if err != nil || !cut.Applied || cut.Drops == 0 {
 		t.Fatalf("netem status during the cut: %+v, %v", cut, err)
@@ -204,6 +214,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("%s is not reported synced: %+v, %v", second.Name, reported.Value, err)
 	}
 	final := reported.Value
+	checkCephFSPeerProgress(t, before, readCephFSPeerCounters(t, ctx, daemon, expected))
 	if copied, err := harness.CephFSSyncBytesContains(final.LastBytes, cephFSPathCutBytes); final.Synced != baseline.Synced+1 || !copied || err != nil {
 		t.Fatalf("after the restore: %+v (sync_bytes %s), before %+v; want one more snapshot synced with %d bytes copied: %v", final, final.LastBytes, baseline, cephFSPathCutBytes, err)
 	}
