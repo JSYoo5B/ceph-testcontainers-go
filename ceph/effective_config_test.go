@@ -84,3 +84,32 @@ func TestEffectiveConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestEffectiveConfigKeepsAdminErrors(t *testing.T) {
+	c, _ := adminSocketCluster()
+	ctl := &adminLifetimeModel{id: "control", fail: true, refuseCancel: true}
+	c.Container = ctl
+	osd := c.fleet.osdHandles.get(0)
+	osd.owner = c
+	osd.Container = &debugLevelOSD{id: "instance", state: container.State{Running: true, StartedAt: "first"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctl.during = cancel
+	_, err := osd.EffectiveConfig(ctx, "key")
+	var pending *NativeCommandUnstoppedError
+	if !errors.As(err, &pending) || !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "transport unavailable") {
+		t.Errorf("lost cleanup or cancellation, or exposed transport details: %v", err)
+	}
+	ctl.refuseCancel = false
+	if pending != nil {
+		if err := pending.Stop(t.Context()); err != nil || c.native.calls.registered() != 0 {
+			t.Fatalf("cannot release pending command: %v", err)
+		}
+	}
+	if err := c.native.fence(t.Context(), osd.GetContainerID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := osd.EffectiveConfig(t.Context(), "key"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("lost admission refusal: %v", err)
+	}
+}

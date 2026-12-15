@@ -70,6 +70,8 @@ func (c *Container) runningDaemonIdentity(ctx context.Context, h interface {
 // Both sides of the command must identify the same running container generation.
 // A missing option, an unavailable daemon or an observed replacement fails the
 // read. The sample cannot guarantee that the setting remains in effect.
+// If the error contains a NativeCommandUnstoppedError, use its Stop
+// method with a fresh context to retry cleanup.
 //
 //purpose:observation
 func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (EffectiveConfig, error) {
@@ -87,11 +89,11 @@ func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (Effect
 		return EffectiveConfig{}, err
 	}
 	out, err := o.AdminSocket(ctx, "config", "get", name)
+	if err != nil {
+		return EffectiveConfig{}, errors.Join(safeNativeError(err), ctx.Err())
+	}
 	if ctx.Err() != nil {
 		return EffectiveConfig{}, ctx.Err()
-	}
-	if err != nil {
-		return EffectiveConfig{}, errors.New("OSD admin socket config get failed")
 	}
 	after, err := c.runningDaemonIdentity(ctx, o)
 	if err != nil {

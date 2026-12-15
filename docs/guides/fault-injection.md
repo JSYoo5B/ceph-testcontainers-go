@@ -1275,6 +1275,7 @@ if err != nil {
 | `OSDStates`, `OSDFlags` | Up/in state and weight of owned OSDs, global flags |
 | `Pool.PGs` | PG states, up/acting sets and primaries |
 | `QuorumStatus`, `ManagerStatus` | MON quorum and the active MGR |
+| `MonitorContainer.LocalStatus` | One MON's local view during an election or loss of quorum. Check peers and client outcomes before inferring an outage. |
 | `cephfs.Filesystem.MDSStatus`, `session.List` | Rank ownership, standbys and client sessions |
 | `BlocklistEntries`, `ObjectWatchers`, `rbd.ImageClients` | Fencing, watches and locks |
 

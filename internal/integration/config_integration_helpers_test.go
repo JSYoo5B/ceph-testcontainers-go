@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -164,6 +165,24 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 	harness.CephCommand(t, ctx, cluster, "config", "set", who, option, "1800")
 	restore(guard)
 	checkRuntime(osds[0], "3600")
+	// A restart keeps the daemon name and file setting but changes the
+	// generation even when Docker reuses the same container.
+	grace := 10 * time.Second
+	if err := osds[0].Stop(ctx, &grace); err != nil {
+		t.Fatal(err)
+	}
+	waitOSDPolicyState(t, ctx, cluster, expect.OSDs{Select: []ceph.OSDState{{ID: osds[0].ID}}, Up: false, In: true})
+	if err := osds[0].Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := osds[0].EffectiveConfig(ctx, local)
+	if err != nil || restarted.Daemon != sample.Daemon || restarted.Generation == "" ||
+		restarted.Generation == sample.Generation || restarted.Value() != sample.Value() {
+		t.Fatalf("OSD config across restart: %+v -> %+v, %v", sample, restarted, err)
+	}
 	// Observe actual native object I/O after all policy changes/restorations.
 	harness.ExecCommand(t, ctx, client, "python3", "-c", `import rados
 c=rados.Rados(conffile="/etc/ceph/ceph.conf")
