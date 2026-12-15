@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Captured from a three-monitor, two-OSD Ceph 20.2.5 cluster. Addresses
+// Captured from Ceph 20.2.5 clusters with two OSDs. Addresses
 // and UUIDs are replaced with documentation addresses and fixture IDs.
 func observationReply(t *testing.T, name string) string {
 	t.Helper()
@@ -28,13 +28,19 @@ func TestOSDCapacity(t *testing.T) {
 	const uuid = "61098f7f-474e-4403-ad31-a976f7c4e731"
 	dump := observationReply(t, "osd-dump")
 	df := observationReply(t, "osd-df")
-	for _, mode := range []string{"valid", "foreign", "replaced", "missing", "stale", "failure"} {
+	for _, mode := range []string{"valid", "outBefore", "outAfter", "foreign", "replaced", "missing", "stale", "failure"} {
 		t.Run(mode, func(t *testing.T) {
 			c, ctr := newPoolPGFixture()
 			ctr.outputs = []string{dump, df, dump}
 			o := &OSDContainer{owner: c, ID: 1, Container: ctr, nativeUUID: uuid}
 			c.fleet.osdHandles.register(1, o)
 			switch mode {
+			case "outBefore", "outAfter":
+				i := 0
+				if mode == "outAfter" {
+					i = 2
+				}
+				ctr.outputs[i] = strings.ReplaceAll(dump, `"in":1,"weight":1`, `"in":0,"weight":0`)
 			case "foreign":
 				ctr.outputs[0] = strings.ReplaceAll(dump, poolPGFixtureFSID, uuid)
 			case "replaced":
@@ -77,6 +83,18 @@ func TestOSDCapacityOptionalFields(t *testing.T) {
 	got, err := decodeOSDCapacity([]byte(df), 1)
 	if err != nil || got.MetadataBytes != nil || got.OMAPBytes == nil || *got.OMAPBytes != 0 || got.PGs == nil || *got.PGs != 0 {
 		t.Fatalf("optional fields: %+v, %v", got, err)
+	}
+}
+
+func TestOSDCapacityUnavailable(t *testing.T) {
+	df := observationReply(t, "osd-df-out")
+	if got, err := decodeOSDCapacity([]byte(df), 1); err == nil || got != (OSDCapacity{}) {
+		t.Fatalf("out OSD: %+v, %v", got, err)
+	}
+	full := strings.Replace(df, `"kb":0`, `"kb":1048576`, 1)
+	got, err := decodeOSDCapacity([]byte(full), 1)
+	if err != nil || got.AvailableBytes == nil || *got.AvailableBytes != 0 {
+		t.Fatalf("measured zero: %+v, %v", got, err)
 	}
 }
 

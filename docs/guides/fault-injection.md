@@ -928,6 +928,8 @@ A sparse BlueStore block file can reach its logical capacity while the backing f
 Check the filesystem independently when diagnosing host storage exhaustion.
 
 Ceph reports whole KiB. The byte fields retain that granularity, and a nil counter means the report omitted it.
+An out OSD or a reported total of zero makes `Capacity` return an error. Ceph can fill space fields with zeros before statistics arrive.
+Check for a positive total before interpreting zero available bytes as a full device.
 Wait for asynchronous reports before comparing samples from the same FSID, ID and UUID.
 Allocation, replication and background work can change the counters by a different amount than the client wrote.
 

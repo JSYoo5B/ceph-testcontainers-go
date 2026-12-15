@@ -10,7 +10,8 @@ import (
 // OSDCapacity is one osd df row for ID and UUID in cluster FSID.
 // Byte fields multiply the reported whole KiB by 1024 without recovering
 // sub-KiB precision. UtilizationPercent preserves Ceph's percentage and
-// PGs counts placement groups. A nil counter was omitted. The breakdown
+// PGs counts placement groups. A nil counter was omitted. Zero available
+// bytes is meaningful only with a positive reported total. The breakdown
 // can exclude space included in UsedBytes.
 type OSDCapacity struct {
 	FSID                                  string
@@ -24,7 +25,9 @@ type OSDCapacity struct {
 
 // Capacity reads the cluster's latest space report for this owned OSD.
 // Reporting is asynchronous and may lag writes or a stopped daemon.
-// The OSDMap must identify the original OSD before and after osd df.
+// The original OSD must be marked in on both sides of the osd df query.
+// An out OSD or a zero total returns an error because Ceph can report
+// placeholder zeros when capacity statistics are unavailable.
 // These reads cannot detect transient external replacements between them
 // or establish when the manager received the counters.
 //
@@ -89,8 +92,14 @@ func (o *OSDContainer) checkCapacityIdentity(ctx context.Context, s observationS
 	if err != nil {
 		return s.decodeFailed(ctx, err)
 	}
-	_, err = resolveOwnedOSDState(dump, o.ID, registrationOf(o))
-	return err
+	state, err := resolveOwnedOSDState(dump, o.ID, registrationOf(o))
+	if err != nil {
+		return err
+	}
+	if !state.In {
+		return errors.New("capacity unavailable for an out OSD")
+	}
+	return nil
 }
 
 type osdDFRow struct {
@@ -130,6 +139,9 @@ func decodeOSDCapacity(data []byte, id int) (OSDCapacity, error) {
 		return OSDCapacity{}, fmt.Errorf("missing osd.%d in osd df", id)
 	}
 	r := selected
+	if r.Total != nil && *r.Total == 0 {
+		return OSDCapacity{}, errors.New("capacity unavailable in zero-total osd df row")
+	}
 	if r.Utilization != nil && (*r.Utilization < 0 || *r.Utilization > 100) {
 		return OSDCapacity{}, errors.New("invalid osd df utilization")
 	}
