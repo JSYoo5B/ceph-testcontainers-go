@@ -47,7 +47,7 @@ type SubtreeFragment struct {
 //purpose:observation
 func (fs *Filesystem) SubtreeAuthority(ctx context.Context, directory string) (*SubtreeAuthority, error) {
 	if !path.IsAbs(directory) || path.Clean(directory) != directory || strings.ContainsRune(directory, 0) || !utf8.ValidString(directory) {
-		return nil, servicehook.Invalid(errors.New("expected a clean absolute CephFS directory path"))
+		return nil, invalidMDSObservation("expected a clean absolute CephFS directory path")
 	}
 	before, err := fs.MDSStatus(ctx)
 	if err != nil {
@@ -62,7 +62,7 @@ func (fs *Filesystem) SubtreeAuthority(ctx context.Context, directory string) (*
 	}
 	reports := make(map[string][]subtreeClaim)
 	for rank := range before.MaxMDS {
-		d, ok := purgeTarget(before, rank)
+		d, ok := activeMDSAtRank(before, rank)
 		if !ok || !d.Owned {
 			return nil, fmt.Errorf("missing owned active MDS for rank %d", rank)
 		}

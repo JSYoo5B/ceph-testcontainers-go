@@ -1,8 +1,11 @@
 package cephfs
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func TestSubtreeAuthority(t *testing.T) {
@@ -68,5 +71,14 @@ func TestSubtreeScope(t *testing.T) {
 	}
 	if sameSubtreeScope(&original, &original, chain, map[string]uint64{"/a": 11}) {
 		t.Fatal("accepted recreated directory")
+	}
+}
+
+func TestSubtreeRefusesUnqualifiedPath(t *testing.T) {
+	fs, c := newMDSWatchFixture()
+	for _, p := range []string{"", "a", "/a/../b", "/a/", "/a\x00b", "/a\xff"} {
+		if got, err := fs.SubtreeAuthority(t.Context(), p); got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || c.dumpCount() != 0 {
+			t.Fatalf("path %q: %+v, %v", p, got, err)
+		}
 	}
 }
