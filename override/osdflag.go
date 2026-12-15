@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
@@ -20,7 +21,7 @@ var supportedOSDFlags = []ceph.OSDFlag{
 	ceph.OSDFlagNoAutoscale,
 }
 
-// OSDFlagHandle manages restoration of one global OSDMap flag, retaining
+// OSDFlagHandle manages restoration of one global or individual OSDMap flag, retaining
 // prior state and ownership even when application is uncertain. Copies share
 // lifecycle state.
 // Restore explicitly when the condition should end; termination disposes of
@@ -39,6 +40,7 @@ type OSDFlagHandle struct {
 }
 
 type osdFlagState struct {
+	target                      *individualOSD
 	command                     mutation.Fence
 	previous, applied, restored bool
 	// token is the entry in the owner's registry of held overrides.
@@ -98,12 +100,16 @@ func SetOSDFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabl
 	if !slices.Contains(supportedOSDFlags, flag) {
 		return notAppliedOSDFlag(flag, errors.New("unsupported reversible global OSD flag"))
 	}
+	return applyFlag(ctx, c, flag, enabled, nil)
+}
+
+func applyFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool, target *individualOSD) (*OSDFlagHandle, error) {
 	var (
 		handle   *OSDFlagHandle
 		applyErr error
 	)
 	if err := overridehook.WithTopology(ctx, c, func() error {
-		handle, applyErr = setOSDFlagLocked(ctx, c, flag, enabled)
+		handle, applyErr = setOSDFlagLocked(ctx, c, flag, enabled, target)
 		return nil
 	}); err != nil {
 		return notAppliedOSDFlag(flag, err)
@@ -112,35 +118,39 @@ func SetOSDFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabl
 }
 
 // setOSDFlagLocked runs the apply with the cluster mutex held.
-func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool) (*OSDFlagHandle, error) {
+func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool, target *individualOSD) (*OSDFlagHandle, error) {
 	if err := overridehook.Ready(c); err != nil {
 		return notAppliedOSDFlag(flag, err)
 	}
 	// A restored override has left the registry, so a held one is active.
-	token, err := overridehook.Reserve(ctx, c, overridehook.OSDFlag, string(flag))
+	key := string(flag)
+	if target != nil {
+		key = "osd." + strconv.Itoa(target.id) + "/" + key
+	}
+	token, err := overridehook.Reserve(ctx, c, overridehook.OSDFlag, key)
 	if err != nil {
 		return notAppliedOSDFlag(flag, err)
 	}
 	ctx, cancel := operationDeadline(ctx, c)
 	defer cancel()
-	flags, err := overridehook.OSDMapFlags(ctx, c)
+	current, err := target.read(ctx, c, flag)
 	if err != nil {
 		_, _ = overridehook.Settle(c, token, nil)
 		return notAppliedOSDFlag(flag, err)
 	}
-	change := &OSDFlagHandle{owner: c, flag: flag, state: &osdFlagState{previous: slices.Contains(flags, string(flag)), applied: enabled, token: token}}
+	change := &OSDFlagHandle{owner: c, flag: flag, state: &osdFlagState{target: target, previous: current, applied: enabled, token: token}}
 	_, _ = overridehook.Settle(c, token, change)
 	if change.state.previous == enabled {
 		return change, nil
 	}
-	if err := change.state.command.Record(overridehook.SetOSDFlag(ctx, c, flag, enabled)); err != nil {
+	if err := change.state.command.Record(target.write(ctx, c, flag, enabled)); err != nil {
 		return change, err
 	}
-	flags, err = overridehook.OSDMapFlags(ctx, c)
+	current, err = target.read(ctx, c, flag)
 	if err != nil {
 		return change, err
 	}
-	if slices.Contains(flags, string(flag)) != enabled {
+	if current != enabled {
 		return change, errors.New("OSD flag readback differs from requested state")
 	}
 	return change, nil
@@ -192,11 +202,12 @@ func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Containe
 		return err
 	}
 
-	flags, err := overridehook.OSDMapFlags(ctx, c)
+	target := change.state.target
+	current, err := target.read(ctx, c, change.flag)
 	if err != nil {
 		return err
 	}
-	current := slices.Contains(flags, string(change.flag))
+
 	if current == change.state.previous {
 		change.finish(c)
 		return nil
@@ -204,14 +215,14 @@ func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Containe
 	if current != change.state.applied {
 		return overridehook.Invalid(errors.New("OSD flag changed outside this override; refusing restoration"))
 	}
-	if err := change.state.command.Record(overridehook.SetOSDFlag(ctx, c, change.flag, change.state.previous)); err != nil {
+	if err := change.state.command.Record(target.write(ctx, c, change.flag, change.state.previous)); err != nil {
 		return err
 	}
-	flags, err = overridehook.OSDMapFlags(ctx, c)
+	current, err = target.read(ctx, c, change.flag)
 	if err != nil {
 		return err
 	}
-	if slices.Contains(flags, string(change.flag)) != change.state.previous {
+	if current != change.state.previous {
 		return errors.New("OSD flag restoration readback differs from original state")
 	}
 	change.finish(c)
@@ -221,4 +232,53 @@ func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Containe
 func (change *OSDFlagHandle) finish(c *ceph.Container) {
 	change.state.restored = true
 	overridehook.Release(c, change.state.token)
+}
+
+// SetIndividualOSDFlag sets the explicit noout bit on one owned OSD.
+// Only ceph.OSDFlagNoOut is supported. An existing bit is leased without
+// writing. Global and inherited effects do not count as an explicit bit.
+// The handle follows SetOSDFlag's refusal, uncertainty and cleanup rules.
+// Restore checks the original FSID, ID and UUID before changing the bit.
+// Serialize external edits and replacements with both operations. The
+// monitor accepts a numeric ID without an expected UUID or generation.
+//
+//purpose:condition
+func SetIndividualOSDFlag(ctx context.Context, c *ceph.Container, id int, flag ceph.OSDFlag) (*OSDFlagHandle, error) {
+	if c == nil || id < 0 || flag != ceph.OSDFlagNoOut {
+		return notAppliedOSDFlag(flag, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "override.SetIndividualOSDFlag", Err: errors.New("expected a cluster, an owned OSD ID and noout")})
+	}
+	return applyFlag(ctx, c, flag, true, &individualOSD{id: id})
+}
+
+type individualOSD struct {
+	id         int
+	fsid, uuid string
+}
+
+// A nil target selects the global flag.
+func (target *individualOSD) read(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag) (bool, error) {
+	if target == nil {
+		flags, err := overridehook.OSDMapFlags(ctx, c)
+		return slices.Contains(flags, string(flag)), err
+	}
+	fsid, uuid, set, err := overridehook.IndividualNoOut(ctx, c, target.id)
+	if err != nil {
+		return false, err
+	}
+	return set, target.bind(fsid, uuid)
+}
+
+func (target *individualOSD) bind(fsid, uuid string) error {
+	if target.uuid != "" && (target.uuid != uuid || target.fsid != fsid) {
+		return overridehook.Invalid(errors.New("individual noout target changed"))
+	}
+	target.uuid, target.fsid = uuid, fsid
+	return nil
+}
+
+func (target *individualOSD) write(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool) error {
+	if target == nil {
+		return overridehook.SetOSDFlag(ctx, c, flag, enabled)
+	}
+	return overridehook.SetIndividualNoOut(ctx, c, target.id, enabled)
 }

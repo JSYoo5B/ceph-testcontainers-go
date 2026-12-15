@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "override",
-  "count": 41,
+  "count": 42,
   "entries": [
     {
       "current": "override.AddBlocklist",
@@ -260,6 +260,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, requested ceph.FullRatios) (*FullRatiosHandle, error)",
       "proposed": "override.SetFullRatios",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.SetIndividualOSDFlag",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, id int, flag ceph.OSDFlag) (*OSDFlagHandle, error)",
+      "proposed": "override.SetIndividualOSDFlag",
       "decision": "baseline"
     },
     {

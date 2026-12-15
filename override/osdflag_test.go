@@ -312,3 +312,32 @@ func TestOSDFlagZeroAndNilHandlesAreUnavailable(t *testing.T) {
 		t.Fatal("zero handle restored")
 	}
 }
+
+func TestSetIndividualOSDFlagRejectsBeforeMutation(t *testing.T) {
+	c, native := newOSDFlagFixture(t)
+	for _, flag := range []ceph.OSDFlag{"noin", "noout ", "*", "NOOUT", "noout,noup"} {
+		h, err := SetIndividualOSDFlag(t.Context(), c, 0, flag)
+		if !errors.Is(err, ceph.ErrInvalidRequest) || h.Restore(t.Context()) != nil {
+			t.Fatalf("flag %q: %v", flag, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h, err := SetIndividualOSDFlag(ctx, c, 1, ceph.OSDFlagNoOut)
+	if !errors.Is(err, context.Canceled) || h.Restore(t.Context()) != nil || len(native.calls) != 0 || len(heldOSDFlags(c)) != 0 {
+		t.Fatalf("canceled admission: %v", err)
+	}
+}
+
+func TestIndividualOSDFlagNeverRebindsToReplacement(t *testing.T) {
+	target := individualOSD{id: 7}
+	if err := target.bind("original", "osd-uuid"); err != nil {
+		t.Fatal(err)
+	}
+	if target.bind("foreign", "osd-uuid") == nil || target.bind("original", "replacement") == nil {
+		t.Fatal("accepted a changed FSID or OSD UUID")
+	}
+	if err := target.bind("original", "osd-uuid"); err != nil {
+		t.Fatal(err)
+	}
+}

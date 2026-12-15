@@ -869,6 +869,7 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 | Native change | Conflicts with | Prefer |
 | --- | --- | --- |
 | `config set`/`config rm` on a key held by an `override.SetConfig` handle | That handle's `Restore` | `override.SetConfig` |
+| `osd add-noout`/`osd rm-noout` on one owned OSD | `override.OSDFlagHandle.Restore` | `override.SetIndividualOSDFlag` |
 | `osd set`/`osd unset` of a global flag | `override.SetOSDFlag` | `override.SetOSDFlag` |
 | `osd set-nearfull-ratio`, `set-backfillfull-ratio`, `set-full-ratio` | `override.SetFullRatios` | `override.SetFullRatios` |
 | `mgr module enable`/`disable` | `override.SetMGRModule`; disabling `volumes` or `mirroring` breaks CephFS fixtures | `override.SetMGRModule` |

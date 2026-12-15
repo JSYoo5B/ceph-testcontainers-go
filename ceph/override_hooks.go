@@ -355,3 +355,54 @@ func (overrideHooks) MessengerPolicySettings(c *Container, policy MessengerPolic
 	}
 	return settings, nil
 }
+
+// IndividualNoOut compares the explicit bit with the owned registration.
+// The override hook caller holds Container.mu through WithTopology.
+func (overrideHooks) IndividualNoOut(ctx context.Context, c *Container, id int) (string, string, bool, error) {
+	session, err := c.observationSession(ctx, "individual noout")
+	if err != nil {
+		return "", "", false, err
+	}
+	data, err := session.query(ctx, "osd", "dump", "--format", "json")
+	if err != nil {
+		return "", "", false, err
+	}
+	uuid, set, err := decodeIndividualNoOut(data, session.fsid, id, registrationOf(c.fleet.osdHandles.get(id)))
+	return session.fsid, uuid, set, err
+}
+
+func decodeIndividualNoOut(data []byte, fsid string, id int, reg *osdRegistration) (string, bool, error) {
+	dump, err := decodeOSDPolicyDump(data)
+	if err != nil {
+		return "", false, err
+	}
+	state, err := resolveOwnedOSDState(dump, id, reg)
+	if err != nil {
+		return "", false, err
+	}
+	var report struct {
+		FSID string `json:"fsid"`
+		OSDs []struct {
+			OSD   int      `json:"osd"`
+			UUID  string   `json:"uuid"`
+			State []string `json:"state"`
+		} `json:"osds"`
+	}
+	if err := decodeNativeReport(data, &report); err != nil || report.FSID != fsid {
+		return "", false, errors.New("invalid individual OSD map identity")
+	}
+	for _, row := range report.OSDs {
+		if row.OSD == id && row.UUID == state.UUID && slices.Contains(row.State, "exists") {
+			return state.UUID, slices.Contains(row.State, "noout"), nil
+		}
+	}
+	return "", false, errors.New("missing explicit OSD state")
+}
+
+func (overrideHooks) SetIndividualNoOut(ctx context.Context, c *Container, id int, enabled bool) error {
+	op := "rm-noout"
+	if enabled {
+		op = "add-noout"
+	}
+	return c.overrideCommand(ctx, "osd", op, "osd."+strconv.Itoa(id))
+}
