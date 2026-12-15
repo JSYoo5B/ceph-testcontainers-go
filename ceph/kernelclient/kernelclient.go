@@ -211,6 +211,9 @@ type Resource struct {
 	RBD    *RBDMapping  `json:"-"`
 	CephFS *CephFSMount `json:"-"`
 	Mount  *RBDMount    `json:"-"`
+	// MountPhase is intent or confirmed for a recorded RBD filesystem
+	// mount. An intent can have a candidate in Mount without confirmation.
+	MountPhase string `json:"mount_phase,omitempty"`
 	// Candidates are the mappings that an ambiguous RBD record may have
 	// made.
 	Candidates []RBDMapping `json:"candidates"`

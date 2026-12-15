@@ -96,6 +96,21 @@ an atomic snapshot.
   stopped leaves the state `unknown` and the evidence it would read
   `unavailable`: collection never takes a missing helper for a release and
   never restarts it. The inspection's `Verdict` is reported apart from it.
+- For a kernel RBD target, read `State` for the mapping and
+  `RBDMountState` for its filesystem. A mapping can be `present` while its
+  mount is `absent`, `covered`, `displaced`, `replaced` or `held`. A live
+  consumer can also hold a bind while the original mount is still
+  `present`. Check `Holders` for the count of mount points in each reported
+  namespace. A `raw` record has no filesystem mount and `unconfirmed`
+  means the owner wrote its intent without confirming the mount.
+- Compare `RecordedRBDMount` with `CurrentRBDMount` by mount ID, block
+  device and filesystem type on the identified mapping. Clones can share
+  a UUID. Only the recorded identity includes it. Collection reads no
+  superblock, and omits RBD mount paths, sources and options. With only
+  `RecordID` and `InspectionImage`, a confirmed mount has recorded
+  identity and a recovery verdict but its current mount state is
+  `unknown`. A failed live read also leaves that state `unknown`.
+  `RecordedMount` and `CurrentMount` describe CephFS only.
 - Collection maps, mounts, unmaps, unmounts, retires and recovers nothing,
   and does no I/O on the device or the mount. Other mappings, mounts, records
   and clients are not reported; other watchers, locks and sessions are only

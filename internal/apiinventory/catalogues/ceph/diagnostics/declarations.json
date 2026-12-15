@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/diagnostics",
-  "count": 60,
+  "count": 62,
   "entries": [
     {
       "current": "ceph/diagnostics.Artifact",
@@ -178,6 +178,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/diagnostics.KernelClientRaw",
+      "kind": "const",
+      "proposed": "ceph/diagnostics.KernelClientRaw",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/diagnostics.KernelClientReplaced",
       "kind": "const",
       "proposed": "ceph/diagnostics.KernelClientReplaced",
@@ -259,6 +265,12 @@
       "current": "ceph/diagnostics.KernelObserved",
       "kind": "const",
       "proposed": "ceph/diagnostics.KernelObserved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/diagnostics.KernelRBDMount",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelRBDMount",
       "decision": "baseline"
     },
     {
