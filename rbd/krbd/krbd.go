@@ -186,7 +186,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err := helperNetworkScope(config); err != nil {
 		return nil, err
 	}
-	fsid, err := clusterFSID(ctx, config.Cluster)
+	fsid, err := probe.ClusterFSID(ctx, operation, config.Cluster.Ceph)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return c, kernelowner.Classify(ctx, operation, err)
 	}
-	if err := prerequisites(ctx, helper); err != nil {
+	if err := probe.RBD.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}
 	if config.Filesystem != nil {
@@ -318,49 +318,12 @@ func validate(img string, config Config) (Config, error) {
 	return config, nil
 }
 
-func clusterFSID(ctx context.Context, cluster *ceph.Container) (string, error) {
-	data, err := cluster.Ceph(ctx, "fsid", "--format", "json")
-	if err != nil {
-		return "", fmt.Errorf("%s: read the cluster FSID: %w", operation, err)
-	}
-	var out struct {
-		FSID string `json:"fsid"`
-	}
-	if err := json.Unmarshal(data, &out); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
-		return "", fmt.Errorf("%s: invalid cluster FSID output", operation)
-	}
-	return out.FSID, nil
-}
-
 func invalidOrEnvironment(err error) error {
 	var classified *ceph.OperationError
 	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
 		return err
 	}
 	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
-}
-
-// prerequisites runs the read-only kernel client probe of ceph/preflight in
-// the helper.
-func prerequisites(ctx context.Context, helper testcontainers.Container) error {
-	result, err := supervised.Command(ctx, helper, "kernel RBD probe", 30*time.Second, 64<<10, 8<<10, probe.ProbeCommand(probe.RBD)...)
-	if err != nil {
-		return kernelowner.Classify(ctx, operation, err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("%s: the kernel client probe exited %d", operation, result.ExitCode)
-	}
-	parsed, err := probe.Parse(probe.RBD, result.Stdout)
-	if err != nil {
-		return fmt.Errorf("%s: %w", operation, err)
-	}
-	for _, gate := range parsed.Gates {
-		if gate.State != probe.Observed {
-			return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation,
-				Err: fmt.Errorf("kernel client prerequisite %s is %s (%s); nothing was mapped and no module was requested", gate.Key, gate.State, gate.Cause)}
-		}
-	}
-	return nil
 }
 
 // imageIdentity reads the ID of the image, and checks the snapshot, with the
