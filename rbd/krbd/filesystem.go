@@ -166,7 +166,7 @@ func init() {
 func validateFilesystem(config Config) error {
 	switch {
 	case config.Snapshot != "":
-		return errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Filesystem.Source")
+		return errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Ext4.Source")
 	case config.ReadOnly:
 		return errors.New("Filesystem excludes ReadOnly")
 	}
@@ -177,25 +177,25 @@ func validateFilesystem(config Config) error {
 func (f filesystemPlan) validate() error {
 	switch {
 	case f.Mode&^fs.ModePerm != 0:
-		return fmt.Errorf("Filesystem.Mode %v has bits other than permissions", f.Mode)
+		return fmt.Errorf("Ext4.Mode %v has bits other than permissions", f.Mode)
 	case f.UID < 0 || f.GID < 0:
 		return errors.New("Ext4.UID and GID must not be negative")
 	}
 	if f.Source == nil {
 		switch {
 		case f.SizeMiB <= 0:
-			return errors.New("Filesystem.SizeMiB must be positive for a fresh filesystem")
+			return errors.New("Ext4.SizeMiB must be positive for a fresh filesystem")
 		case f.FormatImage == "":
-			return errors.New("Filesystem.FormatImage is required for a fresh filesystem")
+			return errors.New("Ext4.FormatImage is required for a fresh filesystem")
 		}
 		return nil
 	}
 	s := f.Source
 	switch {
 	case f.SizeMiB != 0 || f.FormatImage != "":
-		return errors.New("Filesystem.Source excludes SizeMiB and FormatImage: a clone is never formatted")
+		return errors.New("Ext4.Source excludes SizeMiB and FormatImage: a clone is never formatted")
 	case f.UID != 0 || f.GID != 0 || f.Mode != 0:
-		return errors.New("Filesystem.Source excludes UID, GID and Mode: a clone keeps its snapshot's owners")
+		return errors.New("Ext4.Source excludes UID, GID and Mode: a clone keeps its snapshot's owners")
 	case !naming.ExistingPool.MatchString(s.Pool):
 		return fmt.Errorf("invalid source pool name %q", s.Pool)
 	case s.Namespace != "" && !naming.PoolResource.MatchString(s.Namespace):
@@ -679,10 +679,10 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 	}
 	code, out, err := execFormatter(ctx, ctr, f.formatCommand(id), c.config.Timeout)
 	if err != nil {
-		return errors.Join(kernelowner.Classify(ctx, op, err), errors.New("the outcome of mkfs.ext4 is unknown; Terminate releases the owned image"))
+		return errors.Join(kernelowner.Classify(ctx, op, err), fmt.Errorf("the outcome of mkfs.%s is unknown; Terminate releases the owned image", f.kind))
 	}
 	if code != 0 {
-		return nativeFailure(op, "mkfs.ext4 exited %d: %s", code, out)
+		return nativeFailure(op, "mkfs.%s exited %d: %s", f.kind, code, out)
 	}
 	return nil
 }

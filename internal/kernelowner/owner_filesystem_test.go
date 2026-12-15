@@ -262,13 +262,17 @@ func TestFormatAndMountRefusals(t *testing.T) {
 		}
 	}
 
+	legacy := ext4Image(size, fsUUID)
+	legacy[1024+0x60] = 0 // Same magic without evidence of ext4 extents.
 	for name, tc := range map[string]struct {
 		content []byte
 		spec    string
 		message string
 	}{
-		"no superblock": {make([]byte, size), `{"fstype":"ext4"}`, "no ext4 superblock"},
-		"other uuid":    {ext4Image(size, fsUUID), `{"fstype":"ext4","uuid": "11111111-2222-4333-8444-555555555555"}`, "not the expected"},
+		"unsupported type":  {ext4Image(size, fsUUID), `{"fstype":"other"}`, "unsupported filesystem type"},
+		"shared magic only": {legacy, `{"fstype":"ext4"}`, "no ext4 superblock"},
+		"no superblock":     {make([]byte, size), `{"fstype":"ext4"}`, "no ext4 superblock"},
+		"other uuid":        {ext4Image(size, fsUUID), `{"fstype":"ext4","uuid": "11111111-2222-4333-8444-555555555555"}`, "not the expected"},
 	} {
 		e.blockDevice(t, "1", tc.content)
 		got := e.run(t, "fsmount", filesystemRecord, tc.spec, "5")
@@ -297,13 +301,21 @@ func TestFormatAndMountRefusals(t *testing.T) {
 
 func TestFilesystemRefusesIncompleteOrConflictingIdentity(t *testing.T) {
 	for _, phase := range []string{"confirmed", "intent"} {
-		for _, change := range []string{"legacy", "unknown", "uuid", "point"} {
+		for _, change := range []string{"legacy", "unknown", "uuid", "point", "pool", "fsid", "empty"} {
 			t.Run(phase+"/"+change, func(t *testing.T) {
 				e := newEngine(t)
 				write(t, filesystemFixture(t, e, phase), ext4At("90", fsPoint))
 				record := loadRecord(t, e)
 				fs := record["fs"].(map[string]any)
 				switch change {
+				case "empty":
+					record["fs"] = map[string]any{}
+				case "pool", "fsid":
+					key := "pool"
+					if change == "fsid" {
+						key = "cluster_fsid"
+					}
+					delete(record["native"].(map[string]any), key)
 				case "legacy":
 					delete(fs, "fstype")
 				case "unknown":
@@ -318,6 +330,11 @@ func TestFilesystemRefusesIncompleteOrConflictingIdentity(t *testing.T) {
 				}
 				data, _ := json.Marshal(record)
 				write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(data))
+				if change != "uuid" {
+					if got := verdicts(t, e.run(t, "inspect", "5"))[filesystemRecord]; got["outcome"] != "inaccessible" {
+						t.Fatalf("inspect: %v", got)
+					}
+				}
 				result := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]
 				if result["outcome"] != "inaccessible" && result["outcome"] != "ambiguous" {
 					t.Fatalf("recovery: %v", result)

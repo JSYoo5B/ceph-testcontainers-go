@@ -167,7 +167,10 @@ def save(record):
 def load(rid):
     try:
         with open(record_path(rid)) as f:
-            return json.load(f)
+            record = json.load(f)
+            if "fs" in record and (record.get("id") != rid or record.get("kind") != "krbd" or not isinstance(record["fs"], dict)):
+                return {"id": rid, "kind": "krbd", "invalid": True}
+            return record
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -507,7 +510,9 @@ def unmap_record(rid, lockfd):
     record = load(rid)
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
-    if record.get("fs"):
+    if record.get("invalid"):
+        emit(status="ok", outcome="inaccessible", detail="the owner record cannot be read")
+    if "fs" in record:
         # The filesystem goes first: its mount holds the device open.
         result = fs_release(record, engine_pid(), lockfd)
         if result["outcome"] != "released":
@@ -1042,7 +1047,7 @@ def cmd_blank(rid, holder, lock_seconds):
     formatter is gone."""
     lock(lock_seconds, rid)
     record, current = present_mapping(rid)
-    if record.get("fs"):
+    if "fs" in record:
         refuse("invalid", "the device has a filesystem mount")
     if current.get("read_only"):
         refuse("invalid", "the mapping is read-only")
@@ -1063,10 +1068,16 @@ def check_fs_record(record):
     fs = record["fs"]
     mapping = record.get("native") or {}
     kind = fs.get("fstype")
-    if (kind not in FS_UUID or record.get("phase") != "confirmed" or fs.get("phase") not in ("confirmed", "intent")
-            or not ID.fullmatch(fs.get("uuid") or "") or not (mapping.get("image_id") and mapping.get("client_id"))
+    spec = record.get("spec") or {}
+    if (not isinstance(kind, str) or kind not in FS_UUID or record.get("phase") != "confirmed" or fs.get("phase") not in ("confirmed", "intent")
+            or not ID.fullmatch(str(fs.get("uuid"))) or not ID.fullmatch(str(mapping.get("cluster_fsid")))
+            or not all(mapping.get(key) for key in ("pool", "name", "image_id", "client_id"))
+            or not isinstance(mapping.get("pool_ns"), str) or mapping.get("current_snap") != "-"
+            or not all(spec.get(key) for key in ("fsid", "pool", "image")) or not matches_spec(mapping, spec)
+            or (spec.get("image_id") and mapping.get("image_id") != spec["image_id"])
             or not str(mapping.get("id", "")).isdigit() or mapping.get("path") != "/dev/rbd" + str(mapping["id"])
-            or not isinstance(mapping.get("major"), int) or not isinstance(mapping.get("minor"), int)):
+            or not isinstance(mapping.get("major"), int) or not isinstance(mapping.get("minor"), int)
+            or mapping["major"] <= 0 or mapping["minor"] < 0):
         raise Unreadable("incomplete filesystem or mapping identity")
     native = fs.get("native") or {}
     if fs.get("phase") == "confirmed":
@@ -1156,7 +1167,7 @@ def cmd_fsmount(rid, spec, lock_seconds):
     spec expects, is refused before the mount."""
     lockfd = lock(lock_seconds, rid)
     record, current = present_mapping(rid)
-    if record.get("fs"):
+    if "fs" in record:
         refuse("invalid", "the device already has a filesystem mount")
     kind = spec.get("fstype")
     if kind not in FS_UUID:
@@ -1226,7 +1237,9 @@ def cmd_fsumount(rid, lock_seconds):
     mapping."""
     lockfd = lock(lock_seconds, rid)
     record = load(rid)
-    if record is None or not record.get("fs"):
+    if record and record.get("invalid"):
+        emit(status="ok", outcome="inaccessible", detail="the owner record cannot be read")
+    if record is None or "fs" not in record:
         emit(status="ok", outcome="released", detail="no filesystem mount")
     result = fs_release(record, engine_pid(), lockfd)
     if result["outcome"] == "released":
@@ -1293,6 +1306,8 @@ def verdict(record, boot, engine, unreadable, items):
     base = base_of(record)
     if record.get("invalid"):
         return dict(base, outcome="inaccessible", detail="the record cannot be read")
+    if "fs" in record:
+        check_fs_record(record)
     if owner_live(rid):
         return dict(base, outcome="owned", detail="the owner's helper holds its lease")
     if boot is None:
@@ -1300,7 +1315,7 @@ def verdict(record, boot, engine, unreadable, items):
     if record.get("boot") != boot:
         return dict(base, outcome="stale", detail="the record belongs to an earlier boot of the engine kernel")
     if record.get("kind") == "krbd":
-        if record.get("fs"):
+        if "fs" in record:
             judged = fs_verdict(record, base, engine if engine is not None else engine_pid())
             if judged is not None:
                 return judged
@@ -1376,7 +1391,7 @@ def cmd_recover(lock_seconds):
                 save(record)
             result = cephfs_release(record, engine, lockfd)
         else:
-            if record.get("fs"):
+            if "fs" in record:
                 # The filesystem first: its mount holds the device open.
                 if engine is None:
                     engine = engine_pid()
@@ -1426,8 +1441,9 @@ def main(argv):
         if record.get("kind") == "krbd":
             state, current = rbd_state(record)
             mounted = None
-            if (record.get("fs") or {}).get("phase") == "confirmed":
+            if "fs" in record:
                 check_fs_record(record)
+            if (record.get("fs") or {}).get("phase") == "confirmed":
                 if state == "present":
                     fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
                     mounted = {"state": fstate, "current": entry, "holders": held}
