@@ -246,3 +246,24 @@ Notes:
   fails to mount with `EPERM`, and an open session that lacks it is evicted.
   `Restore` removes only the features the handle added; an evicted session
   stays closed and its blocklist entry stays.
+
+## Test a client waiting for a file lock
+
+Use two independent CephFS clients and check the result at the client making the blocking call.
+
+1. Have the first client take an exclusive `flock` and signal when it holds the lock.
+2. Have the service request a blocking exclusive lock on the same inode.
+   Signal when the service starts the call and record its result separately so the test can still release the first lock.
+3. Check that the call has not returned while the first client holds the lock.
+   Release the lock and require the same call to succeed within the test deadline.
+4. Release the service's lock and close both clients, including on test failure.
+
+An MDS request can provide context, but its presence, disappearance or the total request count cannot establish either client outcome.
+For example, [two waiting writers on Ceph 20.2.5](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1336#issuecomment-7695575731) coincided with six in-flight operations.
+
+If you inspect `dump_ops_in_flight`, call `fs.MDSStatus(ctx)` before and after the read and compare the active daemon's GID for that rank.
+Discard the sample if either check fails or the GID changes, and start a new observation after a takeover.
+Select the request by client entity and transaction ID (TID).
+Check its inode, operation and wait stage against the [native flock example](../guides/messenger-client-fixtures.md#mds-sessions).
+Description wording can vary across releases.
+Treat an unreadable, truncated or redacted dump as inconclusive and keep raw dumps out of shared evidence because they can contain paths.
