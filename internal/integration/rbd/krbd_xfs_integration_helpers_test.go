@@ -1,0 +1,273 @@
+//go:build integration && ci_optional && ci_batch_krbd_filesystem
+
+package rbd_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+func testKRBDXFS(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	probe := startContainer(t, ctx, fsConsumerImage)
+	if !slices.Contains(strings.Fields(fsMust(t, ctx, probe, "cat /proc/filesystems")), "xfs") {
+		t.Skip("the engine does not register XFS")
+	}
+	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*\n"})
+	version := startContainer(t, ctx, tools)
+	t.Logf("KRBD_XFS %s", fsMust(t, ctx, version, "uname -r && mkfs.xfs -V && xfs_growfs -V"))
+	fresh := krbd.XFS{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
+	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+		t.Run(mode.Name, func(t *testing.T) {
+			var opts []testcontainers.ContainerCustomizer
+			if mode.Host {
+				opts = append(opts, ceph.WithHostNetwork())
+			}
+			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "xfs", fresh, opts...) })
+			t.Run("clones", func(t *testing.T) { checkXFSClones(t, tools, opts...) })
+			t.Run("growth", func(t *testing.T) { checkXFSGrowth(t, fresh, opts...) })
+			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
+		})
+	}
+}
+
+// The prototype populates the seed offline. No writer has the device open
+// when we snapshot it, and no journal replay is needed to obtain the file.
+func checkXFSClones(t *testing.T, tools string, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
+	defer cancel()
+	cluster, admin, client := fsCluster(t, ctx, opts...)
+	if _, err := rbd.CreateNamespace(ctx, cluster, fsPool, "trees"); err != nil {
+		t.Fatal(err)
+	}
+	config := func(name string, f krbd.Filesystem) krbd.Config {
+		cfg := fsConfig(cluster, client, name, f)
+		cfg.Namespace = "trees"
+		return cfg
+	}
+	const seed = "trees/seed"
+	harness.ExecOutput(t, ctx, admin, "rbd", "create", fsPool+"/"+seed, "--size", "512")
+	raw := requireKRBD(t, ctx, cluster, config("seed", nil))
+	writer := startContainer(t, ctx, tools, raw.WithDevice("/dev/xvdb"))
+	baseline := fsMust(t, ctx, writer, writePayloadScript("seed", "/tmp/seed"))
+	fsMust(t, ctx, writer, `set -e
+cat >/tmp/proto <<'PROTO'
+ignored
+0 0
+d--750 1000 1000
+payload ---640 1000 1000 /tmp/seed
+$
+PROTO
+mkfs.xfs -q -K -p /tmp/proto /dev/xvdb
+sync`)
+	id := fsMust(t, ctx, writer, "blkid -s UUID -o value /dev/xvdb")
+	if err := writer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"create", "protect"} {
+		harness.ExecOutput(t, ctx, admin, "rbd", "snap", op, fsPool+"/"+seed+"@base")
+	}
+	snap, protected := rbdSnapID(t, ctx, admin, seed, "base")
+	if !protected || snap == 0 || id == "" {
+		t.Fatal("missing seed identity")
+	}
+	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: rbdID(t, ctx, admin, seed), SnapshotID: snap}
+	digest := namespaceDigest(t, ctx, admin, seed+"@base")
+	clone := krbd.XFS{Source: &src}
+	checkFilesystemPreflight(t, ctx, cluster, clone, "")
+	a := requireKRBD(t, ctx, cluster, config("a", clone))
+	b := requireKRBD(t, ctx, cluster, config("b", clone))
+	if a.Device.Device == b.Device.Device || a.Prepared.ID == b.Prepared.ID || a.Mount.MountPoint == b.Mount.MountPoint {
+		t.Fatal("clones share device, image or mount")
+	}
+	verify := func(m *krbd.Container, want string) testcontainers.Container {
+		t.Helper()
+		info, ok := rbdInfo(t, ctx, admin, "trees/"+m.Prepared.Name, "")
+		parent, _ := info["parent"].(map[string]any)
+		mount, _, err := m.ObserveMount(ctx)
+		state := readEngineKernel(t, ctx, cluster)
+		if !slices.Contains(state.Mounts[m.Mount.Device], m.Mount.MountPoint) || state.Devices[m.Device.Device] != m.Device.ClientID {
+			t.Fatalf("live clone absent: %+v", state)
+		}
+		if !ok || info["id"] != m.Prepared.ID || m.Device.ImageID != m.Prepared.ID || parent["id"] != src.ImageID || parent["pool_namespace"] != "trees" || parent["snapshot"] != "base" || m.Prepared.Parent == nil || *m.Prepared.Parent != src {
+			t.Fatalf("child %+v parent %v", m.Prepared, parent)
+		}
+		if err != nil || mount.UUID != id || mount.Type != "xfs" || mount.Device != fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor) || !slices.Contains(strings.Split(mount.Options, ","), "nouuid") {
+			t.Fatalf("clone mount %+v: %v", mount, err)
+		}
+		sut := startSUT(t, ctx, m, fsUser)
+		if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mount.Device, Root: "/", Type: "xfs", Source: m.Device.Path}) {
+			t.Fatal(got)
+		}
+		if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data /data/payload"); got != "1000:1000 750\n1000:1000 640" {
+			t.Fatal(got)
+		}
+		if got := fsMust(t, ctx, sut, digestScript("/data/payload")); got != want {
+			t.Fatalf("read %s, want %s", got, want)
+		}
+		return sut
+	}
+	sa, sb := verify(a, baseline), verify(b, baseline)
+	change := func(m *krbd.Container, sut testcontainers.Container) (testcontainers.Container, string) {
+		t.Helper()
+		got := fsMust(t, ctx, sut, writePayloadScript(m.Prepared.Name, "/data/payload"))
+		if err := sut.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Remount(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return verify(m, got), got
+	}
+	sa, da := change(a, sa)
+	if fsMust(t, ctx, sb, digestScript("/data/payload")) != baseline {
+		t.Fatal("write to a changed b")
+	}
+	sb, db := change(b, sb)
+	if da == db || da == baseline || db == baseline || fsMust(t, ctx, sa, digestScript("/data/payload")) != da {
+		t.Fatal("clones did not diverge")
+	}
+	stale := src
+	stale.SnapshotID++
+	for name, f := range map[string]krbd.Filesystem{"stale": krbd.XFS{Source: &stale}, "wrong-type": krbd.Ext4{Source: &src}} {
+		partial, err := runKRBD(t, ctx, cluster, config(name, f))
+		if !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if partial != nil {
+			if err := partial.Terminate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			requireKernelReleased(t, ctx, cluster, partial)
+		}
+	}
+	for i, m := range []*krbd.Container{a, b} {
+		if i == 1 && fsMust(t, ctx, sb, digestScript("/data/payload")) != db {
+			t.Fatal("sibling bytes changed after the first release")
+		}
+		if err := []testcontainers.Container{sa, sb}[i].Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		requireKernelReleased(t, ctx, cluster, m)
+	}
+	requireNamespaceImages(t, ctx, admin, fsPool, "trees", map[string]string{"seed": src.ImageID})
+	if sid, protected := rbdSnapID(t, ctx, admin, seed, "base"); !protected || sid != snap || namespaceDigest(t, ctx, admin, seed+"@base") != digest || namespaceDigest(t, ctx, admin, seed) != digest {
+		t.Fatal("seed changed")
+	}
+}
+
+// xfs_info reports data geometry including the internal log. The observer's
+// usable block count need not equal the number of blocks in that geometry.
+func xfsGeometry(t *testing.T, ctx context.Context, manager testcontainers.Container) int64 {
+	t.Helper()
+	report := fsMust(t, ctx, manager, "xfs_info /data")
+	for line := range strings.SplitSeq(report, "\n") {
+		var size, blocks int64
+		if n, err := fmt.Sscanf(line, "data = bsize=%d blocks=%d,", &size, &blocks); err == nil && n == 2 && size > 0 && blocks > 0 {
+			return size * blocks
+		}
+	}
+	t.Fatalf("no XFS data geometry in %q", report)
+	return 0
+}
+
+func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, admin, identity := fsCluster(t, ctx, opts...)
+	volume := requireKRBD(t, ctx, cluster, fsConfig(cluster, identity, "grow", f))
+	device, mount := volume.Device, volume.Mount
+	const spec = fsPool + "/grow"
+	manager := startContainer(t, ctx, f.FormatImage, volume.WithMount("/data"), testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+		h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: device.Path, PathInContainer: device.Path, CgroupPermissions: "rw"})
+		h.CapAdd = append(h.CapAdd, "SYS_ADMIN")
+	}))
+	observer := startSUT(t, ctx, volume, fsUser)
+	expected := sutMount{Device: mount.Device, Root: "/", Type: "xfs", Source: device.Path}
+	for _, actor := range []testcontainers.Container{manager, observer} {
+		if got := sutMountOf(t, ctx, actor); got != expected {
+			t.Fatalf("unexpected /data before growth: %+v", got)
+		}
+	}
+	if !strings.Contains(blkidOf(t, ctx, device.Path), `UUID="`+mount.UUID+`"`) {
+		t.Fatal("unexpected UUID before growth")
+	}
+	old, newSize := int64(f.SizeMiB)<<20, int64(f.SizeMiB)<<21
+	before := xfsGeometry(t, ctx, manager)
+	if before != old || imageSize(t, ctx, admin, spec) != old || deviceCapacity(t, ctx, manager, device.Path) != old {
+		t.Fatalf("unexpected XFS geometry %d", before)
+	}
+	baseline := fsMust(t, ctx, observer, writePayloadScript("old", "/data/base"))
+	small := capacityOf(t, ctx, observer)
+	harness.StartBackground(t, ctx, observer, "live", fmt.Sprintf(`(
+ set -e
+ exec 3</data/base
+ echo 1 >/tmp/rounds.tmp && mv /tmp/rounds.tmp /tmp/rounds
+ end=$(( $(date +%%s) + 600 ))
+ while [ ! -e /tmp/stop ]; do [ "$(date +%%s)" -lt "$end" ] || exit 124; sleep 1; done
+ [ "$(sha256sum <&3 | cut -d' ' -f1)" = "%s" ]
+ )`, baseline))
+	waitLiveRounds(t, ctx, observer, 0)
+	harness.ExecOutput(t, ctx, admin, "rbd", "resize", spec, "--size", fmt.Sprint(2*f.SizeMiB))
+	waitMappingSize(t, ctx, volume, newSize)
+	waitDeviceCapacity(t, ctx, manager, device.Path, newSize)
+	if imageSize(t, ctx, admin, spec) != newSize || xfsGeometry(t, ctx, manager) != before || capacityOf(t, ctx, observer).Blocks != small.Blocks {
+		t.Fatal("device-only growth checkpoint failed")
+	}
+	fsMust(t, ctx, manager, "xfs_growfs -d /data")
+	after, large := xfsGeometry(t, ctx, manager), capacityOf(t, ctx, observer)
+	grew := func(geometry int64, space capacity, bind sutMount) bool {
+		return geometry == newSize && space.BlockSize == small.BlockSize && space.Blocks > small.Blocks && space.Available > small.Available && bind == expected
+	}
+	other := expected
+	other.Device = "other"
+	if grew(before, large, expected) || grew(after, small, expected) || grew(after, large, other) {
+		t.Fatal("accepted missing geometry, unchanged capacity or a different mount")
+	}
+	if !grew(after, large, sutMountOf(t, ctx, observer)) {
+		t.Fatalf("XFS %d -> %d, capacity %+v -> %+v", before, after, small, large)
+	}
+	stopLive(t, ctx, observer)
+	written := fsMust(t, ctx, observer, writePayloadScript("new", "/data/new"))
+	if written == baseline || fsMust(t, ctx, manager, digestScript("/data/new")) != written {
+		t.Fatal("new data mismatch")
+	}
+	current, _, err := volume.ObserveMount(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(blkidOf(t, ctx, device.Path), `UUID="`+mount.UUID+`"`) {
+		t.Fatal("unexpected UUID after growth")
+	}
+	current.Options = mount.Options
+	grown := waitMappingSize(t, ctx, volume, newSize)
+	if *current != mount || grown.ImageID != rbdID(t, ctx, admin, "grow") || mount.Type != "xfs" {
+		t.Fatalf("unexpected mount %+v, mapping %+v", current, grown)
+	}
+	t.Logf("XFS geometry %d -> %d capacity %+v -> %+v mount %+v image %s", before, after, small, large, mount, grown.ImageID)
+	for _, ctr := range []testcontainers.Container{observer, manager, volume} {
+		if err := ctr.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireReleased(t, ctx, cluster, admin, volume)
+}

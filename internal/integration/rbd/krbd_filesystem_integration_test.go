@@ -11,10 +11,10 @@ import (
 )
 
 // The tests of this batch map through the engine kernel's RBD client and
-// mount ext4 in the engine daemon's mount namespace. They load no module:
+// mount ext4 or XFS in the engine daemon's mount namespace. They load no module:
 // an engine without the rbd driver is reported and skipped, and one without
-// ext4 fails. The formatter is debian:bookworm-slim, an ordinary image with
-// e2fsprogs; the role images carry no filesystem tool.
+// ext4 fails. The XFS case skips kernels without XFS. Formatters use
+// debian:bookworm-slim with e2fsprogs or a test build with xfsprogs.
 
 func TestKRBDFilesystem(t *testing.T) { testKRBDFilesystem(t) }
 
@@ -37,3 +37,6 @@ func TestHostNetworkKRBDFilesystemClones(t *testing.T) {
 func TestKRBDFilesystemCloneRefusals(t *testing.T) { testKRBDFilesystemCloneRefusals(t) }
 
 func TestKRBDFilesystemLiveGrowth(t *testing.T) { testKRBDFilesystemLiveGrowth(t) }
+
+// TestKRBDXFS exercises only engines that already register XFS.
+func TestKRBDXFS(t *testing.T) { testKRBDXFS(t) }
