@@ -55,6 +55,7 @@ func testPoolObjectPlacement(t *testing.T, host bool) {
 		}
 		if size == 2 {
 			before = scoped
+			checkPlacementCapacity(t, ctx, cluster, client, scoped)
 		} else if scoped.OSDMapEpoch <= before.OSDMapEpoch || scoped.PoolID != before.PoolID || scoped.PGID != before.PGID || scoped.RawPGID != before.RawPGID || slices.Equal(scoped.Acting, before.Acting) {
 			t.Fatalf("replication change: %+v -> %+v", before, scoped)
 		}
