@@ -276,6 +276,12 @@ copied, err = clone.Wait(ctx)
 // Authorize the new client on copied and mount copied.Path.
 ```
 
+For a file-only SUT that needs a frozen dataset, grant the reader `Access: "r"` on the completed clone and mount `copied.Path` with `ReadOnly: true`.
+Directly mounting `Snapshot.Path` as `kernelmount.Config.Root` is unsupported.
+The kernel sends the mount path to the MDS as given, while a client walking an existing mount handles the virtual `.snap` directory separately.
+[Direct mounts on Linux 6.8](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1337#issuecomment-7694091652) failed with `ENOENT` on Ceph 19.2.7 and 21.2.0 and `EACCES` on 20.2.5.
+A [read-only mount of the parent](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1337#issuecomment-7695564072) exposed both the snapshot and the live files.
+
 ### MDS takeover
 
 Two fixtures mount independent kernel client instances (their own sessions
