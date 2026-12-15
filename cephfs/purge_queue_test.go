@@ -44,7 +44,9 @@ func TestMDSPurgeQueue(t *testing.T) {
 }
 
 func TestMDSPurgeQueueRechecksAssignment(t *testing.T) {
-	for _, next := range []string{mdsWatchFixtureDump(6, 41, 102), mdsWatchFixtureDump(6, 42, 101), "cancel"} {
+	successor := mdsWatchFixtureDump(6, 41, 102)
+	replay := strings.Replace(successor, "up:active", "up:replay", 1)
+	for _, next := range []string{successor, replay, mdsWatchFixtureDump(6, 42, 101), "cancel"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		fs, c := newMDSWatchFixture()
 		c.set(purgeCommand, purgeDump)
@@ -63,6 +65,9 @@ func TestMDSPurgeQueueRechecksAssignment(t *testing.T) {
 		cancel()
 		if !changed || q != nil || err == nil || next == "cancel" && !errors.Is(err, context.Canceled) {
 			t.Fatalf("after %s: %+v, %v", next, q, err)
+		}
+		if (next == replay || next == successor) && (errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "changed during purge queue read")) {
+			t.Errorf("rank changed after admission: %v", err)
 		}
 	}
 }
