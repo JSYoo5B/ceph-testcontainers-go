@@ -80,16 +80,35 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 	}
 	osds := clusteraccess.OSDs(t, cluster)
 	who := fmt.Sprintf("osd.%d", osds[0].ID)
+	// Store a different daemon-specific value under the local file setting.
+	const local = "bluestore_cache_size"
+	shadowed := apply(ceph.ConfigSetting{Section: who, Name: local, Value: "268435456"})
+	stored, err := cluster.Ceph(ctx, "config", "get", who, local)
+	if err != nil || strings.TrimSpace(string(stored)) != "268435456" {
+		t.Fatalf("central cache setting: %q %v", stored, err)
+	}
+	sample, err := osds[0].EffectiveConfig(ctx, local)
+	if err != nil || sample.Daemon != who || sample.Generation == "" || sample.Name != local || sample.Value() != "134217728" {
+		t.Fatalf("shadowed cache setting: %+v %v", sample, err)
+	}
+	restore(shadowed)
+	if _, err := osds[0].EffectiveConfig(ctx, "tc_missing_osd_option"); err == nil {
+		t.Fatal("absent option yielded an effective value")
+	}
 	checkRuntime := func(osd *ceph.OSDContainer, value string) {
 		t.Helper()
 		deadline := time.Now().Add(35 * time.Second)
 		for {
 			data, err := cluster.Ceph(ctx, "config", "show", fmt.Sprintf("osd.%d", osd.ID), option)
-			if err == nil && equalSeconds(string(data), value) {
+			sample, readErr := osd.EffectiveConfig(ctx, option)
+			if readErr != nil || sample.Daemon != fmt.Sprintf("osd.%d", osd.ID) || sample.Name != option || sample.Generation == "" {
+				t.Fatalf("local config get on osd.%d: %+v %v", osd.ID, sample, readErr)
+			}
+			if err == nil && equalSeconds(string(data), value) && equalSeconds(sample.Value(), value) {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("effective %s=%s not observed for osd.%d (output %q error %v)", option, value, osd.ID, data, err)
+				t.Fatalf("effective %s=%s not observed for osd.%d (report %q error %v, socket %q)", option, value, osd.ID, data, err, sample.Value())
 			}
 			select {
 			case <-ctx.Done():
