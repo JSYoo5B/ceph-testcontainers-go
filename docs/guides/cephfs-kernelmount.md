@@ -248,11 +248,10 @@ err = volume.Resize(ctx, 64<<20)
 // Wait for 65536 KiB before retrying the failed write.
 ```
 
-A file-count quota (`ceph.quota.max_files`) counts every file and directory
-below its directory, the directory included (`ceph.dir.rentries`). There is
-no API for it: set it as an xattr from an administrator's client
-(`TestCephFSKernelMountFileQuota`). With the limit at the current count a
-create anywhere below is refused with `EDQUOT`.
+A file-count quota (`ceph.quota.max_files`) counts recursive entries, including the directory itself (`ceph.dir.rentries`).
+For an owned subvolume root, use `Subvolume.OverrideFileQuota` and keep any returned handle for `Restore`, even on error.
+For a directory below that root, set the xattr from an administrator's client as in `TestCephFSKernelMountFileQuota`.
+Once the client sees the current count as the limit, a create anywhere below is refused with `EDQUOT`.
 
 ### Seeded clones
 
