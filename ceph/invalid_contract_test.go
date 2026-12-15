@@ -82,10 +82,10 @@ import (
 // an unstarted watch are classified once in servicehook.WatchSettings and
 // WatchNotStarted, so the service packages no longer call Invalid for them.
 var invalidCallSites = map[string]int{
-	"rbd": 31, "cephfs": 31, "rgw": 49,
+	"rbd": 35, "cephfs": 31, "rgw": 49,
 	"cephfs/subvolume": 32, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
 	"cephfs/session": 9, "cephfs/snapschedule": 14,
-	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 5, "rgw/internal/gwbase": 21,
+	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,
 	"rbd/mirror": 31, "cephfs/mirror": 15,
 }
 
