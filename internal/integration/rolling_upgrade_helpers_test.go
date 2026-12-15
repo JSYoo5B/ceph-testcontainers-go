@@ -66,10 +66,11 @@ func judgeUpgradeReadback(acked []attachMutation, raw []byte) ([]string, error) 
 // upgradeRun is the cluster under upgrade or replacement, its client and the writes that were
 // acknowledged so far.
 type upgradeRun struct {
-	cluster *ceph.Container
-	client  testcontainers.Container
-	acked   []attachMutation
-	steps   []map[string]any
+	cluster  *ceph.Container
+	client   testcontainers.Container
+	acked    []attachMutation
+	steps    []map[string]any
+	retained func(*testing.T, context.Context, string, attachMutation) attachMutation
 }
 
 func (u *upgradeRun) versions(t *testing.T, ctx context.Context) upgradeInventory {
@@ -127,6 +128,14 @@ func (u *upgradeRun) write(t *testing.T, ctx context.Context, name string, recor
 			t.Fatalf("%s: write %s not acknowledged (%v)", name, m.Key, l.Errnos)
 		}
 		u.acked = append(u.acked, m)
+	}
+	if u.retained != nil {
+		if len(l.Ledger) != 8 {
+			t.Fatalf("%s: incomplete fresh write batch", name)
+		}
+		m := u.retained(t, ctx, name, l.Ledger[0])
+		u.acked = append(u.acked, m)
+		record["retained_write"] = m.Key
 	}
 	record["writes"], record["max_s"] = len(l.Ledger), slicesMax(l.Seconds)
 	record["readback"] = u.readback(t, ctx, name)

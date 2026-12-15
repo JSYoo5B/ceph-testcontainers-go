@@ -53,7 +53,7 @@ func upgradeLayout(mon, mgr, osd [2]int) upgradeCheckpoint {
 // three MONs on store volumes, one MGR and three OSDs on store volumes, a
 // pool of three replicas, a toolkit client, and the "source" step. noout is
 // set for the upgrade.
-func startUpgradeCluster(t *testing.T, ctx context.Context, host bool) *upgradeRun {
+func startUpgradeCluster(t *testing.T, ctx context.Context, host bool, retained *upgradeClient) *upgradeRun {
 	t.Helper()
 	from, fromClient := upgradeFromEssential, upgradeFromClient
 	opts := []testcontainers.ContainerCustomizer{
@@ -88,6 +88,10 @@ func startUpgradeCluster(t *testing.T, ctx context.Context, host bool) *upgradeR
 	u.client = harness.ToolkitContainer(t, cluster)
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if retained != nil {
+		retained.start(t, ctx, u.client)
+		u.retained = retained.checkpoint
 	}
 	u.step(t, ctx, "source", upgradeLayout([2]int{3, 0}, [2]int{1, 0}, [2]int{3, 0}))
 	if _, err := cluster.Ceph(ctx, "osd", "set", "noout"); err != nil {
@@ -127,7 +131,8 @@ func rollingUpgrade(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	to := upgradeToEssential
-	u := startUpgradeCluster(t, ctx, host)
+	retained := &upgradeClient{}
+	u := startUpgradeCluster(t, ctx, host, retained)
 	cluster := u.cluster
 	defer func() {
 		t.Logf("ROLLING_UPGRADE_RECEIPT %s", mustMarshal(map[string]any{"from": upgradeFrom, "to": upgradeTo, "host": host, "steps": u.steps}))
@@ -170,6 +175,9 @@ func rollingUpgrade(t *testing.T, host bool) {
 		u.step(t, ctx, "osd-reopened-"+strconv.Itoa(osd.ID), upgradeLayout([2]int{0, 3}, [2]int{0, 1}, [2]int{2 - i, i + 1}))
 	}
 	u.finishUpgrade(t, ctx, identity)
+	if retained.seq != 10 {
+		t.Fatalf("retained client completed %d of 10 checkpoints", retained.seq)
+	}
 }
 
 // TestRollingUpgradeResumesAfterInterruptions upgrades the same Squid cluster
@@ -203,7 +211,7 @@ func interruptedUpgrade(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	from, to, toClient := upgradeFromEssential, upgradeToEssential, upgradeToClient
-	u := startUpgradeCluster(t, ctx, host)
+	u := startUpgradeCluster(t, ctx, host, nil)
 	cluster := u.cluster
 	defer func() {
 		t.Logf("INTERRUPTED_UPGRADE_RECEIPT %s", mustMarshal(map[string]any{"from": upgradeFrom, "to": upgradeTo, "host": host, "steps": u.steps}))
