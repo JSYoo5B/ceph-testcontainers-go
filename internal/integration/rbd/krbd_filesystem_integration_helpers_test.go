@@ -18,6 +18,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
@@ -105,12 +106,12 @@ func requireKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, con
 	return m
 }
 
-func fsConfig(cluster *ceph.Container, client *ceph.ClientConfig, image string, f *krbd.Filesystem) krbd.Config {
+func fsConfig(cluster *ceph.Container, client *ceph.ClientConfig, image string, f krbd.Filesystem) krbd.Config {
 	return krbd.Config{Cluster: cluster, Client: client, Pool: fsPool, Image: image, Filesystem: f, Timeout: time.Minute}
 }
 
-func freshFilesystem() *krbd.Filesystem {
-	return &krbd.Filesystem{SizeMiB: 64, FormatImage: fsToolImage, UID: 1000, GID: 1000, Mode: 0o750}
+func freshFilesystem() *krbd.Ext4 {
+	return &krbd.Ext4{SizeMiB: 64, FormatImage: fsToolImage, UID: 1000, GID: 1000, Mode: 0o750}
 }
 
 // fsRun runs a shell script in ctr and returns its exit code and output.
@@ -551,6 +552,34 @@ func buildFormatter(t *testing.T, ctx context.Context, script string) string {
 	return tag
 }
 
+// checkFilesystemPreflight checks the same configuration the scenario
+// passes to Run. Only a fresh volume should need a formatter.
+func checkFilesystemPreflight(t *testing.T, ctx context.Context, cluster *ceph.Container, fs krbd.Filesystem, formatter preflight.State) {
+	t.Helper()
+	report, err := preflight.Observe(ctx, preflight.Request{
+		Capabilities: []preflight.Capability{preflight.CapabilityKernelRBD},
+		Level:        preflight.LevelHelper, Images: preflight.Images{Ceph: harness.StaticFacts(cluster).Images.Client},
+		Filesystem: fs,
+	})
+	if err != nil {
+		t.Fatalf("filesystem preflight: %v, %v", err, report)
+	}
+	want := preflight.StateObserved
+	if formatter == preflight.StateUnavailable {
+		want = formatter
+	}
+	tool, ok := report.Lookup(preflight.CheckKeyKernelRBDFormatter)
+	registration, _ := report.Lookup(preflight.CheckKeyKernelRBDFilesystem)
+	if registration.State != preflight.StateObserved || ok != (formatter != "") || tool.State != formatter || report.Verdict(preflight.CapabilityKernelRBD) != want {
+		t.Fatalf("unexpected filesystem checks, want formatter %q: %v", formatter, report)
+	}
+	for _, helper := range report.Helpers {
+		if !helper.Released {
+			t.Fatalf("unreleased preflight helper: %+v", helper)
+		}
+	}
+}
+
 // testKRBDFilesystem prepares a fresh ext4 filesystem, hands it to an
 // ordinary SUT that writes and flushes a payload, checks the bounded
 // permissions, refuses the release and a remount while the SUT holds it,
@@ -574,7 +603,9 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Helper()
 		return releaseKRBDMount(t, ctx, cluster, m, m.Terminate(ctx))
 	}
-	fixture, err := runKRBDWithCleanup(t, ctx, cluster, fsConfig(cluster, identity, "volume", freshFilesystem()), release)
+	fresh := freshFilesystem()
+	checkFilesystemPreflight(t, ctx, cluster, fresh, preflight.StateObserved)
+	fixture, err := runKRBDWithCleanup(t, ctx, cluster, fsConfig(cluster, identity, "volume", fresh), release)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -755,7 +786,7 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 		kind   error
 	}{
 		"existing image": {ctx, fsConfig(cluster, identity, "existing", freshFilesystem()), ceph.ErrInvalidRequest},
-		"formatter without mkfs": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Filesystem{SizeMiB: 64, FormatImage: fsConsumerImage}),
+		"formatter without mkfs": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Ext4{SizeMiB: 64, FormatImage: fsConsumerImage}),
 			ceph.ErrImageCapability},
 		"snapshot": {ctx, func() krbd.Config {
 			c := fsConfig(cluster, identity, "fresh", freshFilesystem())
@@ -770,6 +801,9 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 		"cancelled": {cancelled, fsConfig(cluster, identity, "fresh", freshFilesystem()), context.Canceled},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.kind == ceph.ErrImageCapability {
+				checkFilesystemPreflight(t, ctx, cluster, tc.config.Filesystem, preflight.StateUnavailable)
+			}
 			m, err := krbd.Run(tc.ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(tc.config))
 			if m != nil {
 				if terminateErr := m.Terminate(ctx); terminateErr != nil {
@@ -1055,8 +1089,8 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 }
 
 // cloneFilesystem is the filesystem mode of a clone of image@snap.
-func cloneFilesystem(image, snap string) *krbd.Filesystem {
-	return &krbd.Filesystem{Source: &krbd.SnapshotSource{Pool: fsPool, Image: image, Snapshot: snap}}
+func cloneFilesystem(image, snap string) *krbd.Ext4 {
+	return &krbd.Ext4{Source: &krbd.SnapshotSource{Pool: fsPool, Image: image, Snapshot: snap}}
 }
 
 // testKRBDFilesystemClones seeds an ext4 image through a raw mapping,
@@ -1077,7 +1111,9 @@ func testKRBDFilesystemClones(t *testing.T, opts ...testcontainers.ContainerCust
 	snapID, _ := rbdSnapID(t, ctx, admin, "seed", "base")
 	sourceDigest, headDigest := exportDigest(t, ctx, admin, "seed@base"), exportDigest(t, ctx, admin, "seed")
 
-	a := requireKRBD(t, ctx, cluster, fsConfig(cluster, identity, "child-a", cloneFilesystem("seed", "base")))
+	clone := cloneFilesystem("seed", "base")
+	checkFilesystemPreflight(t, ctx, cluster, clone, "")
+	a := requireKRBD(t, ctx, cluster, fsConfig(cluster, identity, "child-a", clone))
 	pinned := cloneFilesystem("seed", "base")
 	pinned.Source.ImageID, pinned.Source.SnapshotID = seedID, snapID
 	b := requireKRBD(t, ctx, cluster, fsConfig(cluster, identity, "child-b", pinned))
@@ -1199,7 +1235,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		}
 		requireNoReserved(t, ctx, admin)
 	}
-	run := func(t *testing.T, ctx context.Context, image string, f *krbd.Filesystem) (*krbd.Container, error) {
+	run := func(t *testing.T, ctx context.Context, image string, f krbd.Filesystem) (*krbd.Container, error) {
 		t.Helper()
 		m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, image, f)))
 		if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable") {
@@ -1219,17 +1255,17 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 
 	for name, tc := range map[string]struct {
 		image string
-		f     *krbd.Filesystem
+		f     krbd.Filesystem
 		kind  error
 	}{
 		"missing snapshot": {"child", cloneFilesystem("seed", "missing"), ceph.ErrInvalidRequest},
 		"missing image":    {"child", cloneFilesystem("missing", "base"), ceph.ErrInvalidRequest},
-		"replaced image": {"child", func() *krbd.Filesystem {
+		"replaced image": {"child", func() *krbd.Ext4 {
 			f := cloneFilesystem("seed", "base")
 			f.Source.ImageID = "0123456789ab"
 			return f
 		}(), ceph.ErrInvalidRequest},
-		"replaced snapshot": {"child", func() *krbd.Filesystem {
+		"replaced snapshot": {"child", func() *krbd.Ext4 {
 			f := cloneFilesystem("seed", "base")
 			f.Source.SnapshotID = snapID + 1000
 			return f
