@@ -18,6 +18,7 @@ build test conditions; they are not a cluster administration tool. See
    | --- | --- | --- |
    | Fence one client session | `AddBlocklist` | `BlocklistHandle` |
    | Hold a global OSD flag (`noout`, `nodown`, ...) | `SetOSDFlag` | `OSDFlagHandle` |
+   | Keep one owned OSD in during a stop | `SetIndividualOSDFlag` | `OSDFlagHandle` |
    | Enable or disable an MGR module | `SetMGRModule` | `MGRModuleHandle` |
    | Make the cluster (near)full with little data | `SetFullRatios` | `FullRatiosHandle` |
    | Raise one OSD, MGR or MDS runtime debug level | `SetDebugLevel` | `DebugLevelHandle` |
@@ -39,6 +40,17 @@ if err != nil {
 }
 // Stop an OSD and check the SUT while data is not rebalanced away.
 ```
+
+To isolate one maintenance target, use
+`override.SetIndividualOSDFlag(ctx, cluster, osd.ID, ceph.OSDFlagNoOut)`.
+Only `noout` is supported. The override reads the selected OSD's explicit
+state in `osd dump`, even when a global or inherited flag already suppresses
+automatic out marking. It leaves an existing explicit bit in place. Check
+the unprotected control separately and keep global settings independent.
+Restore checks the original cluster FSID and registered OSD UUID. Do not
+race external replacements or flag changes with either call. A native
+numeric selector cannot enforce an expected UUID, and a repeated write
+of the same bit leaves no ownership evidence.
 
 ## Concepts and limits
 

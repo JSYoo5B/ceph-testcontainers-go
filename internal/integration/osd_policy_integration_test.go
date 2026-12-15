@@ -154,6 +154,7 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=30,check=Tr
 			if original.GetContainerID() != containerID {
 				t.Fatal("OSD restart replaced owned identity/container")
 			}
+			checkIndividualNoOut(t, ctx, cluster, original, osds[1], probe)
 			if err := interval.Restore(ctx); err != nil {
 				t.Fatal(err)
 			}
