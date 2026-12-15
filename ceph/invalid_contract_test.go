@@ -83,8 +83,10 @@ import (
 // WatchNotStarted, so the service packages no longer call Invalid for them.
 // MDSPurgeQueue classifies a negative rank and the absence of an active
 // daemon at the requested rank.
+// Bucket reads and overrides classify four more refusals for names,
+// instance changes, mismatched scope or owner, and conflicting quotas.
 var invalidCallSites = map[string]int{
-	"rbd": 35, "cephfs": 33, "rgw": 49,
+	"rbd": 35, "cephfs": 33, "rgw": 53,
 	"cephfs/subvolume": 32, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
 	"cephfs/session": 9, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,
