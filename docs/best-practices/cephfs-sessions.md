@@ -259,7 +259,7 @@ Use two independent CephFS clients and check the result at the client making the
 4. Release the service's lock and close both clients, including on test failure.
 
 An MDS request can provide context, but its presence, disappearance or the total request count cannot establish either client outcome.
-For example, [two waiting writers on Ceph 20.2.5](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1336#issuecomment-7695575731) coincided with six in-flight operations.
+In a [separate quiesce experiment on Ceph 20.2.5](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1336#issuecomment-7695575731), the MDS reported six in-flight operations while a quiesce set blocked two kernel writers.
 
 If you inspect `dump_ops_in_flight`, call `fs.MDSStatus(ctx)` before and after the read and compare the active daemon's GID for that rank.
 Discard the sample if either check fails or the GID changes, and start a new observation after a takeover.
