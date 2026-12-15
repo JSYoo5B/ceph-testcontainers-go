@@ -220,7 +220,7 @@ testcontainers.CleanupContainer(t, sut)
 ### XFS volumes
 
 Use a kernel that already lists `xfs` in `/proc/filesystems`. Build the
-formatter for [ExampleXFS](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd#example-XFS)
+formatter for the compiled `ExampleXFS`
 with `docker build -t krbd-xfs .` from this Dockerfile.
 
 ```dockerfile
@@ -236,6 +236,7 @@ checks mount compatibility.
 For two writable trees, prepare a consistent XFS seed offline or unmount it
 cleanly before taking the snapshot. Give each fixture a different destination
 image name and the same `krbd.XFS{Source: source}`. Set only `Source`.
+Set `useXFS` in `ExampleRun_clone` to try both children with the same formatter image for the seed.
 Each verified XFS clone mounts with `nouuid`, including after `Remount`.
 This bypasses the kernel's duplicate UUID check without rewriting the UUID.
 Run and Remount check the actual mount options. Fresh XFS volumes use normal
