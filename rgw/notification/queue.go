@@ -164,6 +164,17 @@ func normalize(topic Topic, sample Sample) (Sample, error) {
 }
 
 func queue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample) (QueueSnapshot, error) {
+	return readQueue(ctx, g, topic, sample, nil)
+}
+
+var errIdentityChanged = errors.New("RGW topic identity changed during the queue observation")
+
+// Tenant and name are checked by decodeTopic against the same selector.
+func sameTopic(a, b Metadata) bool {
+	return a.Owner == b.Owner && a.ARN == b.ARN && a.Queue == b.Queue
+}
+
+func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, baseline *Metadata) (QueueSnapshot, error) {
 	sample, err := normalize(topic, sample)
 	if err != nil {
 		return QueueSnapshot{}, err
@@ -200,6 +211,9 @@ func queue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample) (Que
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
+	if baseline != nil && !sameTopic(*baseline, before) {
+		return QueueSnapshot{}, errIdentityChanged
+	}
 	var snapshot QueueSnapshot
 	if data, err = read("stats", "topic", "stats"); err != nil {
 		return QueueSnapshot{}, err
@@ -231,8 +245,8 @@ func queue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample) (Que
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
-	if before.Owner != after.Owner || before.ARN != after.ARN || before.Queue != after.Queue {
-		return QueueSnapshot{}, errors.New("RGW topic identity changed during the queue observation")
+	if !sameTopic(before, after) {
+		return QueueSnapshot{}, errIdentityChanged
 	}
 	snapshot.Topic = after
 	return snapshot, nil

@@ -28,31 +28,61 @@ starts no container and adds no client or receiver. See
 5. **Clean up**: the topic stays the SUT's. Delete it with the client that
    created it, or terminate the cluster; this package removes nothing.
 
+## Watch the backlog during an outage
+
+Start [the watch](contexts-and-cleanup.md#watching-state) before triggering the write.
+Each poll runs `topic get`, `topic stats` and `topic get` on the same registered gateway in its configured scope.
+The baseline fixes the tenant, name, ARN and reported owner and queue name.
+A missing topic or queue, a changed identity or a switch to synchronous delivery ends the watch.
+A recreation with identical metadata between polls can go undetected.
+
 ```golang
 topic := notification.Topic{Name: "orders"}
-pending := func(s notification.QueueSnapshot) bool {
-	return s.Stats.Entries > 0 && slices.ContainsFunc(s.Pending, func(e notification.PendingEntry) bool {
-		return e.Key == "orders/42" && e.EventName == "ObjectCreated:Put"
-	})
-}
-// The consumer is down: after the SUT's write the event becomes pending in
-// RGW, but not necessarily before the first read.
 waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 defer cancel()
-for {
-	snapshot, err := notification.Queue(waitCtx, gateway, topic, notification.Sample{MaxEntries: 10})
-	if err == nil && pending(snapshot) {
+w, err := notification.WatchQueue(waitCtx, gateway, topic, ceph.WatchConfig{})
+if err != nil {
+	t.Fatal(err)
+}
+defer func() { _ = w.Stop() }()
+baseline := <-w.Events()
+if baseline.Stats.Entries != 0 {
+	t.Fatal("test requires an initially empty queue")
+}
+// Stop the receiver and write orders/42 through the SUT.
+for event := range w.Events() {
+	if event.Kind == ceph.WatchGap {
+		t.Log(event.Err)
+		continue
+	}
+	if event.Stats.Entries > 0 {
 		break
 	}
-	select {
-	case <-waitCtx.Done():
-		t.Fatalf("event is not pending in RGW: %+v, last error %v", snapshot, err)
-	case <-time.After(time.Second):
-	}
 }
-// Start the consumer, wait until it reports orders/42, then poll Queue the
-// same way until the entry has left the queue.
+if err := w.Stop(); err != nil {
+	t.Fatal(err)
+}
+snapshot, err := notification.Queue(ctx, gateway, topic, notification.Sample{MaxEntries: 10})
+if err != nil {
+	t.Fatal(err)
+}
+if snapshot.Topic.ARN != baseline.Topic.ARN || snapshot.Topic.Owner != baseline.Topic.Owner ||
+	snapshot.Topic.Queue != baseline.Topic.Queue {
+	t.Fatal("topic changed before sampling")
+}
+if !slices.ContainsFunc(snapshot.Pending, func(e notification.PendingEntry) bool {
+	return e.Key == "orders/42" && e.EventName == "ObjectCreated:Put"
+}) {
+	t.Fatal("expected PUT missing from the sample")
+}
 ```
+
+This example assumes an isolated topic with a single expected event.
+Only the explicit sample reads pending entries.
+The watch reports changes to any of the three counters, even if the committed count stays constant.
+A gap carries no statistics and the next successful event reports the current counters.
+After restarting the receiver, check its own record for the expected operation and key.
+Check queue drain separately because expiry and exhausted retries can also empty a queue.
 
 ## Concepts and limits
 

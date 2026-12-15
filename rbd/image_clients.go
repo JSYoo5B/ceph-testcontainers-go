@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/lockcookie"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 )
@@ -88,6 +90,10 @@ func ImageClients(ctx context.Context, c *ceph.Container, pool, namespace, image
 }
 
 func imageClients(ctx context.Context, c *ceph.Container, pool, namespace, image string) (*ImageClientStatus, error) {
+	return readImageClients(ctx, c, pool, namespace, image, nil)
+}
+
+func readImageClients(ctx context.Context, c *ceph.Container, pool, namespace, image string, pin *clientIdentity) (*ImageClientStatus, error) {
 	if err := resourcename.Check("pool", pool); err != nil {
 		return nil, servicehook.Invalid(err)
 	}
@@ -113,14 +119,48 @@ func imageClients(ctx context.Context, c *ceph.Container, pool, namespace, image
 		spec = append(spec, "--namespace", namespace)
 	}
 	name := imageSpec(pool, namespace, image)
-	info, err := servicehook.ClientCommand(ctx, c, append([]string{"rbd", "info"}, spec...)...)
-	if err != nil {
-		return nil, fmt.Errorf("read header of RBD image %s: %w", name, err)
+	if pin != nil {
+		if err := pin.checkPool(ctx, c, pool); err != nil {
+			return nil, err
+		}
 	}
-	id, header, err := imageHeader(info, image)
-	if err != nil {
-		return nil, fmt.Errorf("identify header of RBD image %s: %w", name, err)
+	resolve := func() (string, string, error) {
+		info, err := servicehook.ClientCommand(ctx, c, append([]string{"rbd", "info"}, spec...)...)
+		if err != nil {
+			if pin != nil && errors.Is(err, fs.ErrNotExist) {
+				err = watch.Fatal(err)
+			}
+			return "", "", fmt.Errorf("read header of RBD image %s: %w", name, err)
+		}
+		id, header, err := imageHeader(info, image)
+		if err != nil {
+			return "", "", fmt.Errorf("identify header of RBD image %s: %w", name, err)
+		}
+		if pin != nil {
+			if err := pin.checkImage(id); err != nil {
+				return "", "", err
+			}
+		}
+		return id, header, nil
 	}
+	id, header, err := resolve()
+	if err != nil {
+		return nil, err
+	}
+	status, err := readHeaderClients(ctx, c, pool, namespace, name, id, header)
+	if pin != nil {
+		// A missing header alone does not establish loss of the named image.
+		// Recheck even on partial reads before deciding whether to continue.
+		_, _, identityErr := resolve()
+		poolErr := pin.checkPool(ctx, c, pool)
+		if err != nil || identityErr != nil || poolErr != nil {
+			return nil, errors.Join(err, identityErr, poolErr)
+		}
+	}
+	return status, err
+}
+
+func readHeaderClients(ctx context.Context, c *ceph.Container, pool, namespace, name, id, header string) (*ImageClientStatus, error) {
 	// The watchers and the locks are read from the header object of the
 	// image ID that rbd info reported, never through the name again.
 	args := []string{"rados", "--pool", pool}

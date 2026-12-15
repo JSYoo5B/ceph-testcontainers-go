@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd",
-  "count": 20,
+  "count": 26,
   "types": {
     "rbd.Container": [
       "Container embed *ceph.Container"
@@ -11,6 +11,14 @@
       "ImageClientStatus.ImageID field string",
       "ImageClientStatus.Locks field []ImageLock",
       "ImageClientStatus.Watchers field []ImageWatcher"
+    ],
+    "rbd.ImageClientsWatchEvent": [
+      "ImageClientsWatchEvent.Err field error",
+      "ImageClientsWatchEvent.Finished field time.Time",
+      "ImageClientsWatchEvent.Kind field ceph.WatchEventKind",
+      "ImageClientsWatchEvent.Sequence field uint64",
+      "ImageClientsWatchEvent.Started field time.Time",
+      "ImageClientsWatchEvent.Status field *ImageClientStatus"
     ],
     "rbd.ImageLock": [
       "ImageLock.Address field string",
