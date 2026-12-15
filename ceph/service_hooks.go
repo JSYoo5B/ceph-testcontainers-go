@@ -88,6 +88,11 @@ func (serviceHooks) Command(ctx context.Context, ctr testcontainers.Container, a
 	return command(ctx, ctr, args...)
 }
 
+// Counters reads the service's schema and values from one process.
+func (serviceHooks) Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (CounterSnapshot, error) {
+	return collectCounters(ctx, ctr, daemon, group, false, run)
+}
+
 // DeleteService forgets a service container. The caller holds the mutex.
 func (serviceHooks) DeleteService(c *Container, name string) { c.members.roster.dropService(name) }
 

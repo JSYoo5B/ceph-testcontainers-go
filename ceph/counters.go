@@ -143,10 +143,6 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 	return CounterSnapshot{Daemon: daemon, ContainerID: containerID, Process: process, Group: group, Rows: rows}, nil
 }
 
-func (serviceHooks) Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (CounterSnapshot, error) {
-	return collectCounters(ctx, ctr, daemon, group, false, run)
-}
-
 // Counters reads one labeled counter group and its schema through AdminSocket.
 // It requires a current owned OSD and rejects restarts during the read.
 //
