@@ -44,6 +44,7 @@ type hooks interface {
 	Closed(c *ceph.Container) bool
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
 	Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error)
+	Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
 	Extension(c *ceph.Container, kind string, create func() any) any
@@ -138,6 +139,11 @@ func ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, erro
 // Command runs a CLI command in ctr and returns its standard output.
 func Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
 	return get().Command(ctx, ctr, args...)
+}
+
+// Counters brackets the service's native schema and dump commands with process checks.
+func Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
+	return get().Counters(ctx, ctr, daemon, group, run)
 }
 
 // DeleteService forgets a service container. The caller holds the mutex.

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/mirror",
-  "count": 58,
+  "count": 61,
   "entries": [
     {
       "current": "cephfs/mirror.Config",
@@ -183,11 +183,27 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs/mirror.Daemon.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (ceph.CounterSnapshot, error)",
+      "receiver": "*Daemon",
+      "proposed": "cephfs/mirror.Daemon.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs/mirror.Daemon.InterruptPeerLink",
       "kind": "method",
       "signature": "func(ctx context.Context) (*fault.NetworkInterruption, error)",
       "receiver": "*Daemon",
       "proposed": "cephfs/mirror.Daemon.InterruptPeerLink",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.Daemon.PeerCounters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, peerID string) (PeerCounters, error)",
+      "receiver": "*Daemon",
+      "proposed": "cephfs/mirror.Daemon.PeerCounters",
       "decision": "baseline"
     },
     {
@@ -336,6 +352,12 @@
       "current": "cephfs/mirror.OriginalProcessStatus",
       "kind": "type",
       "proposed": "cephfs/mirror.OriginalProcessStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.PeerCounters",
+      "kind": "type",
+      "proposed": "cephfs/mirror.PeerCounters",
       "decision": "baseline"
     },
     {

@@ -51,11 +51,13 @@ func runMultiClusterRBDJournalMirrorFailback(t *testing.T, opts ...testcontainer
 	rbdJournalAssertPrimary(t, ctx, sourceClient, image, true)
 	rbdJournalAssertPrimary(t, ctx, destinationClient, image, false)
 
+	baseline := rbdImageWork(t, ctx, forward, name, nil)
 	first := bytes.Clone(before)
 	patch := harness.RBDMultiClusterPayload(1<<20, 83)
 	copy(first[3<<20:], patch)
 	harness.RBDJournalWrite(t, ctx, sourceClient, sourceStatus.FSID, pool, name, 3<<20, patch)
 	harness.RBDJournalWaitBytes(t, ctx, destinationClient, destinationStatus.FSID, pool, name, first)
+	rbdImageWork(t, ctx, forward, name, &baseline)
 	t.Log("journal replay propagated a native ranged write without a manual mirror snapshot")
 
 	// Pause the receiver and prove its existing replica remains unchanged.
@@ -85,6 +87,10 @@ func runMultiClusterRBDJournalMirrorFailback(t *testing.T, opts ...testcontainer
 	}
 	harness.RBDJournalWaitBytes(t, ctx, destinationClient, destinationStatus.FSID, pool, name, backlog)
 
+	recovered := rbdImageWork(t, ctx, forward, name, nil)
+	if recovered.Process == baseline.Process && recovered.ContainerID == baseline.ContainerID || *recovered.Entries == 0 || *recovered.ReplayBytes == 0 {
+		t.Fatal("expected a fresh receiver with replayed backlog")
+	}
 	reverse := harness.RBDJournalRunLink(t, ctx, destination, source, pool, "destination", "source")
 	harness.RBDScenarioWaitTransmitPeer(t, ctx, forward.SourceRBD, pool, "destination")
 	harness.RBDScenarioWaitTransmitPeer(t, ctx, reverse.SourceRBD, pool, "source")
