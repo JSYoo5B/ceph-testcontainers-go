@@ -42,7 +42,7 @@ FALLBACK_NATIVE_SECONDS = 185
 # cell, the others from every cell, supported or historical.
 CELLS = 3
 MAX_CELLS = CELLS
-# Random to balancing share of a draw: 3 of every 5 entries are uniform.
+# Random to balancing share of a draw: 3 of every 5 draws pick a uniform key.
 RANDOM_SHARE = (3, 5)
 # Optional batches that a sample draws like the release matrix's profiles.
 # Each runs on one cell of a draw: it does not depend on the release or
@@ -196,6 +196,7 @@ def counter_projection(receipts):
     The counter a draw uses is baseline + attempts."""
     rows = {}
     first = {}
+    recent = {}
     for receipt in receipts:
         # A rotate cell of the previous sample schema ran whole profiles like a
         # sample; discovery and targeted cells ran chosen parents.
@@ -224,9 +225,15 @@ def counter_projection(receipts):
                 row['baseline'] = baseline
             native = ((record.get('phases') or {}).get('native') or {}).get('elapsed_seconds')
             if isinstance(native, (int, float)) and not isinstance(native, bool) and native >= 0:
+                samples = recent.setdefault(key, [])
+                samples.append((order, receipt.get('chunk', 0), receipt.get('cell', ''), native))
+                samples.sort(reverse=True)
+                del samples[5:]
                 row['timed_attempts'] += 1
                 row['native_seconds'] = round(row['native_seconds'] + native, 3)
     return {'schema': COUNTER_SCHEMA, 'counters': dict(sorted(rows.items())),
+            'recent_seconds': {k: round(sum(v[-1] for v in samples) / len(samples), 3)
+                               for k, samples in recent.items()},
             'meaning': 'native starts of a periodic draw candidate on any release and image source'}
 
 def execution_order(execution):
@@ -254,7 +261,7 @@ def validate_counters(projection):
     return projection
 
 def read_counters(path, status):
-    """The counter rows and how they were obtained. absent is the normal
+    """The counter projection and how it was obtained. absent is the normal
     first draw; unavailable and invalid fall back to equal counters, and the
     draw then records that its balancing share was not applied."""
     if status not in COUNTER_STATUSES:
@@ -262,12 +269,12 @@ def read_counters(path, status):
     if status != 'read':
         return status, {}
     try:
-        return 'read', validate_counters(json.loads(Path(path).read_text()))['counters']
+        return 'read', validate_counters(json.loads(Path(path).read_text()))
     except (OSError, ValueError):
         return 'invalid', {}
 
 def split(size):
-    """Random and balancing entries of a draw of size: 3/5 random, rounded
+    """Random and balancing chunks of a firing of size: 3/5 random, rounded
     half up, so 1 -> 1+0, 2 -> 1+1, 3 -> 2+1, 4 -> 2+2, 5 -> 3+2."""
     random_count = (2 * RANDOM_SHARE[0] * size + RANDOM_SHARE[1]) // (2 * RANDOM_SHARE[1])
     return random_count, size - random_count
@@ -283,28 +290,24 @@ def expected_seconds(candidates, rows):
     return {key: round(min(item['native_seconds'], observed.get(key, fallback)), 3)
             for key, item in candidates.items()}
 
-def hybrid_draw(rng, counters, fits):
-    """Grow the rounded 3/5 split one slot at a time. Try keys in random
-    or lowest-counter order until one fits the remaining chunk budget."""
-    uniform = sorted(counters)
-    rng.shuffle(uniform)
-    balancing = sorted(counters)
-    rng.shuffle(balancing)
-    balancing.sort(key=counters.get)
-    chosen = {}
-    while len(chosen) < len(counters):
-        size = len(chosen)
-        random_slot = split(size + 1)[0] > split(size)[0]
-        pool = uniform if random_slot else balancing
-        for key in pool:
-            if key not in chosen and fits([*chosen, key]):
-                chosen[key] = 'random' if random_slot else 'balancing'
-                break
-        else:
-            break
-    order = [{'key': key, 'component': component} for key, component in chosen.items()]
-    rng.shuffle(order)
-    return order
+def group_order(rng, by_key, counters, component):
+    """Pick a profile/network first. Check its whole group at most once."""
+    keys = sorted(counters)
+    rng.shuffle(keys)
+    if component == 'balancing':
+        keys.sort(key=counters.get)
+    seen = set()
+    for key in keys:
+        index = by_key[key]
+        if index not in seen:
+            seen.add(index)
+            yield key, index
+
+def group_schedule(rng):
+    random_count, balancing_count = split(CHUNKS)
+    schedule = ['random'] * random_count + ['balancing'] * balancing_count
+    rng.shuffle(schedule)
+    return schedule
 
 def initialize(keys, rows):
     """Counters of the active candidates: a candidate without a row starts at
@@ -473,11 +476,77 @@ def estimated_seconds(expanded, costs):
         ENTRY_OVERHEAD_SECONDS + costs[selection_key(e)] for e in entries)
         for _, entries, _, _ in expanded), 3)
 
+def pack_groups(items, costs, reserve):
+    """First fit decreasing. A long profile can occupy its own group and
+    run on cells whose actual patch surcharge leaves enough room."""
+    capacity = BUDGET_SECONDS - HEADROOM_SECONDS - CELLS * CELL_OVERHEAD_SECONDS - reserve
+    charges = {k: (costs[k] + ENTRY_OVERHEAD_SECONDS) * (1 if once_per_draw(e) else CELLS)
+               for k, e in items.items()}
+    groups, remaining = [], []
+    for key in sorted(items, key=lambda k: (-charges[k], k)):
+        for index, space in enumerate(remaining):
+            if charges[key] <= space:
+                groups[index].append(key)
+                remaining[index] -= charges[key]
+                break
+        else:
+            groups.append([key])
+            remaining.append(capacity - charges[key])
+    return groups
+
+def group_inputs(catalog, projection):
+    items = candidates(catalog)
+    rows = projection.get('counters', {})
+    recent = projection.get('recent_seconds')
+    if isinstance(recent, dict):
+        rows = {k: {'timed_attempts': 1, 'native_seconds': v} for k, v in recent.items()
+                if type(v) in (int, float) and 0 <= v <= NATIVE_SECONDS}
+    costs = expected_seconds(items, rows)
+    # Any of the three cells can carry one patch characterization.
+    directed = [e for version in patch_inventory() for e in patch_entries(catalog, version)]
+    largest = max((costs.get(selection_key(e), e['native_seconds']) + ENTRY_OVERHEAD_SECONDS
+                   for e in directed), default=0)
+    reserve = round(CELLS * largest, 3)
+    signature = digest([catalogue_digest(catalog), costs, reserve, CELLS, BUDGET_SECONDS,
+                        HEADROOM_SECONDS, CELL_OVERHEAD_SECONDS, ENTRY_OVERHEAD_SECONDS])
+    return items, costs, reserve, signature
+
+def group_projection(items, costs, reserve, signature):
+    groups = pack_groups(items, costs, reserve)
+    by_key = {key: i for i, group in enumerate(groups) for key in group}
+    return {'inputs_sha256': signature, 'groups': groups, 'by_key': by_key,
+            'expected_seconds': costs, 'patch_reserve_seconds': reserve}
+
+def saved_groups(path, items, signature):
+    """Accept a complete partition with an exact reverse index."""
+    try:
+        saved = json.loads(Path(path).with_name('groups.json').read_text())
+        if saved['inputs_sha256'] != signature:
+            return None
+        groups, by_key = saved['groups'], saved['by_key']
+        if (isinstance(groups, list) and isinstance(by_key, dict) and by_key.keys() == items.keys()
+                and all(isinstance(group, list) and group for group in groups)
+                and sum(map(len, groups)) == len(items)
+                and all(type(by_key[key]) is int and by_key[key] == i
+                        for i, group in enumerate(groups) for key in group)
+                and all(len(set(group)) == len(group) for group in groups)):
+            return saved
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+def sample_pool(catalog, path, status):
+    status, projection = read_counters(path, status)
+    items, costs, reserve, signature = group_inputs(catalog, projection)
+    saved = saved_groups(path, items, signature) if status == 'read' and path else None
+    index = saved or group_projection(items, costs, reserve, signature)
+    return status, projection.get('counters', {}), items, costs, index, bool(saved)
+
 def default_seed(source_sha):
     return source_sha + ':' + os.environ.get('GITHUB_RUN_ID', 'local') + ':' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
 
 def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='', network='', seed='',
-                counters_path=None, counters_status='absent', source='pruned', rng=None, planned=None):
+                counters_path=None, counters_status='absent', source='pruned', rng=None, planned=None, pool=None, component=None):
     """One bundle: the cells of one job. rng and planned carry a firing's
     random state and the starts its earlier chunks planned, so the balancing
     share of a later chunk sees them."""
@@ -513,24 +582,28 @@ def sample_plan(catalog, source_sha, mode, now, release='', profiles='', tests='
         expanded = [((release, source), entries, [], [])]
     else:
         cells = draw_cells(rng)
-        items = candidates(catalog)
-        status, rows = read_counters(counters_path, counters_status)
-        counters, baseline, initialized = initialize(items, rows if status == 'read' else {})
+        status, rows, items, costs, lookup, reuse = pool or sample_pool(catalog, counters_path, counters_status)
+        counters, baseline, initialized = initialize(items, rows)
         counters = {key: value + planned[key] for key, value in counters.items()}
-        costs = expected_seconds(items, rows if status == 'read' else {})
         patches = {cell: patch_entries(catalog, cell[0]) for cell in cells}
-
-        def fits(keys):
-            trial = expand_sample(cells, patches, [items[key] for key in keys])
-            return estimated_seconds(trial, costs) + HEADROOM_SECONDS <= BUDGET_SECONDS
-
-        drawn = hybrid_draw(rng, counters, fits)
-        expanded = list(expand_sample(cells, patches, [items[d['key']] for d in drawn]))
-        random_count, balancing_count = split(len(drawn))
+        component = component or group_schedule(rng)[0]
+        if status in ('unavailable', 'invalid'):
+            component = 'random'
+        for anchor, index in group_order(rng, lookup['by_key'], counters, component):
+            group = lookup['groups'][index]
+            entries = [items[k] for k in group]
+            rng.shuffle(entries)
+            expanded = list(expand_sample(cells, patches, entries))
+            if estimated_seconds(expanded, costs) + HEADROOM_SECONDS <= BUDGET_SECONDS:
+                break
+        else:
+            raise ValueError('no periodic group fits the selected cells')
+        drawn = [{'key': selection_key(e), 'component': component} for e in entries]
         selection = {'counters': status, 'balancing_applied': status in ('read', 'absent'),
                      'baseline': baseline, 'initialized': initialized, 'snapshot': counters,
-                     'expected_seconds': costs, 'size': len(drawn), 'random': random_count,
-                     'balancing': balancing_count, 'cells': len(cells), 'drawn': drawn,
+                     'expected_seconds': costs, 'size': len(drawn), 'component': component,
+                     'anchor': anchor, 'group_index': index, 'group': group, 'group_source': 'history' if reuse else 'rebuilt',
+                     'cells': len(cells), 'drawn': drawn,
                      'planned_earlier': dict(sorted((k, v) for k, v in planned.items() if v)),
                      'estimated_seconds': estimated_seconds(expanded, costs),
                      'headroom_seconds': HEADROOM_SECONDS,
@@ -578,9 +651,11 @@ def chunked_plan(catalog, source_sha, mode, now, release='', profiles='', tests=
     one chunk."""
     seed = seed or default_seed(source_sha)
     rng, planned, chunks = random.Random(seed), Counter(), []
-    for index in range(CHUNKS if mode == 'sample' else 1):
+    pool = sample_pool(catalog, counters_path, counters_status) if mode == 'sample' else None
+    schedule = group_schedule(rng) if pool else [None]
+    for index, component in enumerate(schedule):
         bundle = sample_plan(catalog, source_sha, mode, now, release, profiles, tests, network, seed,
-                             counters_path, counters_status, source, rng, planned)
+                             counters_path, counters_status, source, rng, planned, pool, component)
         bundle.pop('plan_sha256')
         bundle['chunk'] = index
         bundle['plan_sha256'] = digest(bundle)
@@ -675,8 +750,8 @@ def write_summary(summary, bundle):
         if selection:
             out.write('Counters: `'+selection['counters']+'`; balancing '
                       +('applied' if selection['balancing_applied'] else '**not applied**')
-                      +'; '+str(selection['random'])+' random and '+str(selection['balancing'])
-                      +' balancing entries on '+str(selection['cells'])+' cells.\n\n')
+                      +'; '+selection['component']+' group ('+selection['group_source']+'), '
+                      +str(selection['size'])+' entries on '+str(selection['cells'])+' cells.\n\n')
         components = {d['key']: d['component'] for d in (selection or {}).get('drawn', [])}
         out.write('| Release | Source | Bug compatibility | Profile | Tests | Network | Share |\n'
                   '| --- | --- | --- | --- | --- | --- | --- |\n')

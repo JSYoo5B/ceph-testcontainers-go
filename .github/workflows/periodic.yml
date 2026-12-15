@@ -138,6 +138,11 @@ jobs:
           if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/periodic/counters.json?ref=scenario-history" > artifacts/periodic-counters.json 2> artifacts/periodic-counters.err; then
             if grep -q 'HTTP 404' artifacts/periodic-counters.err; then status=absent; else status=unavailable; fi
           fi
+          # Groups are derived from counters. Missing or mismatched inputs
+          # trigger one local rebuild for the entire firing.
+          if [[ "$status" == read ]]; then
+            gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/periodic/groups.json?ref=scenario-history" > artifacts/groups.json || : > artifacts/groups.json
+          fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Freeze source, images and selected contracts
         id: plan
@@ -437,6 +442,12 @@ jobs:
         with:
           pattern: tag-scenario-*
           path: artifacts/rows
+      - uses: actions/setup-go@v7
+        if: needs.sample-plan.result == 'success'
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache: false
       - name: Download the packed periodic receipt
         if: needs.sample-plan.result == 'success'
         uses: actions/download-artifact@v8

@@ -1086,24 +1086,40 @@ helper or the Vault service, are prepared for the entry; a failed pull of one
 is the entry's `image_preparation_failure`, and neither outcome is a native
 start.
 
-**Hybrid draw.** `periodic_selection.py` fills one slot at a time. After
-`n` slots, `round_half_up(3n/5)` are random, so the first five slots are
-random, balancing, random, balancing, random. A random slot samples uniformly
-among remaining candidates that fit. A balancing slot takes the lowest
-execution counter that fits, breaking ties at random. The first slot gives
-long profiles a chance before shorter work consumes the budget. The draw
-keeps each selection, stops when nothing else fits and shuffles execution
-order so balancing entries do not always run last.
+**Precomputed groups.** After a sample, History saves groups of profile
+and network keys in [periodic/groups.json](https://github.com/JSYoo5B/ceph-testcontainers-go/blob/scenario-history/periodic/groups.json)
+on `scenario-history`, in the same commit as `periodic/counters.json`.
+Look up a key in `by_key` to find its zero-based index in `groups`.
+The file also records the native estimates and patch reserve.
+History estimates a key's native time from its five latest timed starts across
+cells (run and attempt, then chunk and cell name). Older projections use
+the cumulative mean. An unseen key uses the median of observed means or
+185 seconds without observations. The profile's native bound caps the estimate.
 
-**Chunk cost.** Each trial expands the draw into the same cells as the
-frozen plan. Charge 120 seconds per active cell for module and image
-preparation, then 40 seconds per execution for compilation, test images and
-cleanup plus its estimated native time. Count a release-independent entry
-once, omit entries left out of aggregate cells and include each patch-directed
-execution unless the draw already supplies that exact entry in that cell.
-The native estimate uses the profile and network's mean across cells, or
-the median of observed means for unseen candidates, or 185 seconds without
-observations, capped at the entry's native bound.
+Grouping depends only on cost. Allow 120 seconds per cell for module and
+image preparation and 40 seconds per execution for compilation, test images
+and cleanup. Count release-independent profiles once and others three times.
+Reserve space for the most expensive patch characterization on each cell.
+Place keys in decreasing cost order into the first group with room. A key
+larger than this conservative allowance gets its own group and can still
+run when the selected patches leave enough room.
+
+**Hybrid draw.** Sample plan checks that the saved groups cover every
+current key exactly once and match the catalogue, costs and budget. It
+rebuilds them once per firing if they are missing or stale, so new tests
+participate immediately. It checks both directions of the index.
+
+Each chunk picks one key and takes its whole group. Of six chunks,
+`round_half_up(3 × 6 / 5)` (four) choose a key uniformly, and two take
+the lowest execution counter with random tie breaking. The seed shuffles
+these slots and the execution order. A key in a larger group has the same
+chance to lead a random draw as a key in a smaller one.
+
+**Chunk cost.** Check the group against the actual cells. Omit entries
+excluded from aggregate cells and charge each directed patch execution
+unless the group already includes that exact entry in that cell. If the
+total exceeds the budget, try the next key from a different group. Leave
+unused time free once a group fits.
 
 The plan records these allowances and the estimated total under `selection`.
 At most 70 minutes of work fit. Reserve 40 minutes for the widest cell
@@ -1113,9 +1129,8 @@ estimates. The worker still checks the actual time left and records
 `budget_not_started` separately from native and cleanup failures.
 
 **Chunks.** A sample firing draws `CHUNKS` (6) bundles of three cells each,
-in turn from one random state. Each chunk's balancing share adds the starts
-that the chunks before it planned to the counters, so a firing spreads its
-starts instead of drawing the least-run candidates six times. A targeted run
+in turn from one random state. Balancing uses the counters plus the
+starts already planned by earlier chunks. A targeted run
 is one chunk.
 
 **Execution counters.** One counter is the number of native starts of a
@@ -1143,8 +1158,8 @@ be read or interpreted the plan records `unavailable` or `invalid`, draws
 every candidate at an equal counter and states that the balancing share was
 not applied. Neither ever fails planning, a native test or Required CI. The
 plan records the seed, the counter status, the snapshot and baseline, the
-expected costs and each drawn entry's share, so the draw can be explained and
-reproduced.
+expected costs, the selected key (`anchor`), its group and whether the
+groups came from history or were rebuilt.
 
 ### Frozen plan and bounded execution
 
