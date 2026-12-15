@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 361,
+  "count": 373,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -303,6 +303,20 @@
       "OSDWatchEvent.Sequence field uint64",
       "OSDWatchEvent.Started field time.Time",
       "OSDWatchEvent.States field []OSDState"
+    ],
+    "ceph.ObjectPlacement": [
+      "ObjectPlacement.Acting field []int",
+      "ObjectPlacement.ActingPrimary field int",
+      "ObjectPlacement.FSID field string",
+      "ObjectPlacement.Namespace field string",
+      "ObjectPlacement.OSDMapEpoch field uint32",
+      "ObjectPlacement.Object field string",
+      "ObjectPlacement.PGID field PGID",
+      "ObjectPlacement.PoolID field int64",
+      "ObjectPlacement.PoolName field string",
+      "ObjectPlacement.RawPGID field PGID",
+      "ObjectPlacement.Up field []int",
+      "ObjectPlacement.UpPrimary field int"
     ],
     "ceph.ObjectWatcher": [
       "ObjectWatcher.Address field string",

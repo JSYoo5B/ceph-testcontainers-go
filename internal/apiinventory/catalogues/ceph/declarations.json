@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 359,
+  "count": 361,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -1827,6 +1827,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ObjectPlacement",
+      "kind": "type",
+      "proposed": "ceph.ObjectPlacement",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ObjectWatcher",
       "kind": "type",
       "proposed": "ceph.ObjectWatcher",
@@ -2154,6 +2160,14 @@
       "current": "ceph.Pool",
       "kind": "type",
       "proposed": "ceph.Pool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.ObjectPlacement",
+      "kind": "method",
+      "signature": "func(ctx context.Context, object, namespace string) (ObjectPlacement, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.ObjectPlacement",
       "decision": "baseline"
     },
     {

@@ -318,30 +318,55 @@ func (p *Pool) PGs(ctx context.Context) (PoolPGSnapshot, error) {
 // marked with endObservation, which PGs removes and WatchPGs uses to end the
 // watch.
 func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, error) {
-	// Five CLI reads and no per-PG mapping fanout: the FSID and the pool's
-	// name and ID are checked before and after pg ls-by-pool. Empty, unready
-	// or unknown reports are observations; no clean, health, owned-OSD or
-	// PG-count predicate applies.
+	var ready bool
+	var pgs []PGState
+	bracket, err := p.observePlacement(ctx, c, "pool PGs", func(session observationSession, pool PoolState) error {
+		data, err := session.query(ctx, "pg", "ls-by-pool", pool.Name, "--format", "json")
+		if err != nil {
+			return err
+		}
+		ready, pgs, err = decodePoolPGReports(data, pool.ID)
+		if err != nil || ctx.Err() != nil {
+			return clientOperationError(ctx, "decode native pool PG reports failed", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return PoolPGSnapshot{}, err
+	}
+	return PoolPGSnapshot{FSID: bracket.fsid, PoolBefore: bracket.before, PoolAfter: bracket.after,
+		OSDMapEpochBefore: bracket.first, OSDMapEpochAfter: bracket.last, PGReady: ready, PGs: pgs}, nil
+}
+
+type placementBracket struct {
+	fsid          string
+	before, after PoolState
+	first, last   uint32
+}
+
+// observePlacement checks the cluster and pool on both sides of a native
+// read. Callers must discard the read result if the final checks fail.
+func (p *Pool) observePlacement(ctx context.Context, c *Container, subject string, read func(observationSession, PoolState) error) (placementBracket, error) {
 	name, handle := p.Name, p
 	if err := ctx.Err(); err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	if err := validateExistingPoolName(name); err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	if err := c.lockTopology(ctx); err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return PoolPGSnapshot{}, endObservation(errClusterTerminated, errClusterTerminated)
+		return placementBracket{}, endObservation(errClusterTerminated, errClusterTerminated)
 	}
 	if err := handle.matchLocked(name, -1); err != nil {
-		return PoolPGSnapshot{}, endObservation(err, err)
+		return placementBracket{}, endObservation(err, err)
 	}
-	session, err := c.observationSession(ctx, "pool PGs")
+	session, err := c.observationSession(ctx, subject)
 	if err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	readPool := func() (PoolState, uint32, error) {
 		data, err := session.query(ctx, "osd", "dump", "--format", "json")
@@ -359,39 +384,33 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 		return pool, epoch, nil
 	}
 	if err := session.checkFSID(ctx); err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	before, beforeEpoch, err := readPool()
 	if err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	if err := handle.matchLocked(name, before.ID); err != nil {
-		return PoolPGSnapshot{}, endObservation(err, err)
+		return placementBracket{}, endObservation(err, err)
 	}
-	data, err := session.query(ctx, "pg", "ls-by-pool", name, "--format", "json")
-	if err != nil {
-		return PoolPGSnapshot{}, err
-	}
-	ready, pgs, err := decodePoolPGReports(data, before.ID)
-	if err != nil || ctx.Err() != nil {
-		return PoolPGSnapshot{}, clientOperationError(ctx, "decode native pool PG reports failed", err)
+	if err := read(session, before); err != nil {
+		return placementBracket{}, err
 	}
 	after, afterEpoch, err := readPool()
 	if err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	if after.ID != before.ID {
 		failure := clientOperationError(ctx, "native pool was replaced during PG observation", nil)
-		return PoolPGSnapshot{}, endObservation(failure, invalid(fmt.Errorf("%w: pool %q was replaced by another pool (native ID %d, then %d)", errStalePool, name, before.ID, after.ID)))
+		return placementBracket{}, endObservation(failure, invalid(fmt.Errorf("%w: pool %q was replaced by another pool (native ID %d, then %d)", errStalePool, name, before.ID, after.ID)))
 	}
 	if err := session.checkFSID(ctx); err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return PoolPGSnapshot{}, err
+		return placementBracket{}, err
 	}
-	return PoolPGSnapshot{FSID: session.fsid, PoolBefore: before, PoolAfter: after,
-		OSDMapEpochBefore: beforeEpoch, OSDMapEpochAfter: afterEpoch, PGReady: ready, PGs: pgs}, nil
+	return placementBracket{session.fsid, before, after, beforeEpoch, afterEpoch}, nil
 }
 
 // SetPGCount requests a new PG count for this pool with autoscaling off or

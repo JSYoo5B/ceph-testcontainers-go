@@ -66,6 +66,11 @@ Compare a snapshot with [expected conditions](expect/README.md) or
 your application runs. Before teardown you can [collect diagnostics](diagnostics/README.md)
 or [run final checks](finalize/README.md).
 
+To select an OSD for a fault, ask the pool for the
+[object placement](object_placement_example_test.go) at the current OSDMap
+epoch. Pass the object name and namespace separately. A mapping exists even
+before a write, so use the application client to check the stored bytes.
+
 ## Connecting a client
 
 Your application uses its usual Ceph client. For a container on the default
