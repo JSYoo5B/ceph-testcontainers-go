@@ -214,3 +214,21 @@ finally:
     fs.shutdown()
     deadline.cancel()
 `
+
+func cephFSPinCheckBoundary(t *testing.T, parent context.Context, fs *cephfs.Filesystem, directory, boundary string, inode uint64, rank int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, time.Minute)
+	defer cancel()
+	for {
+		sample, err := fs.SubtreeAuthority(ctx, directory)
+		if err == nil && sample.Boundary == boundary && len(sample.Fragments) == 1 && sample.Fragments[0].Daemon.Rank == rank && sample.Fragments[0].Daemon.GID != 0 && (directory != boundary || sample.Inode == inode) {
+			t.Logf("subtree authority: %+v", sample)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s expected boundary %s on rank %d, got %+v: %v", directory, boundary, rank, sample, err)
+		case <-time.After(time.Second):
+		}
+	}
+}
