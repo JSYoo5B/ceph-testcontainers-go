@@ -1,0 +1,163 @@
+package rgw
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+)
+
+func TestRGWBucketEvidence(t *testing.T) {
+	b := bucketReader{name: "one", owner: "team$reader", tenant: "team"}
+	const start = `{"bucket":"one","owner":"team$reader","tenant":"team","id":"i","marker":"m"`
+	s, err := b.decode([]byte(start + `,"usage":{"rgw.main":{"size":0}}}`))
+	m := s.Usage["rgw.main"]
+	if err != nil || m.SizeBytes == nil || *m.SizeBytes != 0 || m.NumObjects != nil || s.Quota != nil || s.NumShards != nil {
+		t.Fatalf("missing or zero: %+v %v", s, err)
+	}
+	for _, changed := range []string{strings.Replace(start, `"tenant":"team"`, `"tenant":"other"`, 1), strings.Replace(start, `"team$reader"`, `"team$other"`, 1)} {
+		if _, err := b.decode([]byte(changed + "}")); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("accepted wrong tenant or owner: %v", err)
+		}
+	}
+	for _, suffix := range []string{`,"owner":"other"}`, `,"zonegroup":"other"}`, `,"usage":{"rgw.main":{"num_objects":-1}}}`, `,"bucket_quota":{"max_size":0,"max_objects":0}}`, `,"num_shards":null}`, `,"secret":PRIVATE}`} {
+		if _, err := b.decode([]byte(start + suffix)); err == nil || strings.Contains(err.Error(), "PRIVATE") {
+			t.Fatalf("malformed or exposed: %v", err)
+		}
+	}
+	for errno, want := range map[string]error{"ENOENT": fs.ErrNotExist, "EPERM": fs.ErrPermission, "EACCES": fs.ErrPermission, "": nil} {
+		err := bucketReadError(t.Context(), &ceph.NativeFailure{ExitCode: 2, Errno: errno, Reason: "PRIVATE"})
+		if err == nil || strings.Contains(err.Error(), "PRIVATE") || want != nil && !errors.Is(err, want) || want == nil && errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s: %v", errno, err)
+		}
+	}
+}
+
+// bucketGateway supplies only bucket replies. Each test controls what a
+// successful command actually changed and whether the reply arrived.
+type bucketGateway struct {
+	*gwtest.AccountContainer
+	id     string
+	policy string
+	write  func(string) error
+}
+
+func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	argv := gwtest.Argv(args)
+	if len(argv) > 0 && argv[0] == "radosgw-admin" {
+		cmd := strings.Join(gwtest.Command(argv), " ")
+		if cmd == "bucket stats" || strings.HasPrefix(cmd, "quota ") {
+			flag := gwtest.Flag(argv)
+			if flag("--bucket") != "one" || flag("--tenant") != "team" || flag("--uid") != "" {
+				return 0, nil, errors.New("wrong selector")
+			}
+			if cmd == "bucket stats" {
+				data := fmt.Sprintf(`{"bucket":"one","tenant":"team","owner":"team$reader","marker":"m","id":%q,"bucket_quota":%s}`, f.id, f.policy)
+				return gwtest.Reply(args, 0, gwtest.Stream(false, []byte(data)))
+			}
+			if err := f.write(cmd); err != nil {
+				return 0, nil, err
+			}
+			return gwtest.Reply(args, 0, gwtest.Stream(false, []byte("{}")))
+		}
+	}
+	return f.AccountContainer.Exec(ctx, args, opts...)
+}
+
+func TestRGWBucketQuotaOwnership(t *testing.T) {
+	const prior = `{"enabled":false,"max_objects":2,"max_size":-1}`
+	const limited = `{"enabled":true,"max_objects":1,"max_size":-1}`
+	const disabled = `{"enabled":false,"max_objects":1,"max_size":-1}`
+	for _, mode := range []string{"silent", "lost", "conflict", "replacement", "partial", "canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			base := gwtest.NewPlacementContainer()
+			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: prior}
+			owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
+			g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+			user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stats, err := user.BucketStats(t.Context(), "one")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes := 0
+			f.write = func(cmd string) error {
+				writes++
+				switch cmd {
+				case "quota enable":
+					if mode != "silent" {
+						f.policy = limited
+					}
+					if mode == "lost" {
+						return errors.New("PRIVATE lost reply")
+					}
+				case "quota disable":
+					f.policy = disabled
+				case "quota set":
+					if mode != "partial" {
+						f.policy = prior
+					}
+				}
+				return nil
+			}
+			h, err := user.OverrideBucketQuota(t.Context(), stats.Identity, Quota{Enabled: true, MaxSizeBytes: -1, MaxObjects: 1})
+			if (err != nil) != (mode == "silent" || mode == "lost") || writes != 1 {
+				t.Fatalf("apply %v, writes %d", err, writes)
+			}
+			switch mode {
+			case "silent":
+				if err := h.Restore(t.Context()); err != nil || writes != 1 {
+					t.Fatal(err)
+				}
+				return
+			case "canceled":
+				canceled, cancel := context.WithCancel(t.Context())
+				cancel()
+				if err := h.Restore(canceled); !errors.Is(err, context.Canceled) || writes != 1 {
+					t.Fatalf("canceled restore: %v", err)
+				}
+				if _, err := user.OverrideBucketQuota(t.Context(), stats.Identity, *stats.Quota); err == nil || writes != 1 {
+					t.Fatal("lost reservation")
+				}
+				copyHandle := *h
+				if err := copyHandle.Restore(t.Context()); err != nil || writes != 3 || f.policy != prior {
+					t.Fatalf("retry after cancellation: %v", err)
+				}
+				if err := h.Restore(t.Context()); err != nil || writes != 3 {
+					t.Fatal("restore not idempotent")
+				}
+				return
+			case "replacement":
+				f.id = "recreated"
+			case "conflict":
+				f.policy = `{"enabled":true,"max_objects":99,"max_size":-1}`
+			}
+			if err := h.Restore(t.Context()); err == nil {
+				t.Fatal("accepted unsafe restoration")
+			}
+			if mode == "partial" {
+				if f.policy != disabled || writes != 3 {
+					t.Fatal("missed partial transition")
+				}
+				mode = "retry"
+				if err := h.Restore(t.Context()); err != nil || f.policy != prior || writes != 4 {
+					t.Fatalf("retry: %v writes %d", err, writes)
+				}
+			} else if writes != 1 {
+				t.Fatal("wrote through conflict or uncertain completion")
+			}
+		})
+	}
+}

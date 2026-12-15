@@ -88,9 +88,27 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			// Quota is for this particular bucket, independent of the user's
 			// default bucket policy. Native cache configuration stays unchanged.
 			admin("quota", "set", "--quota-scope", "bucket", "--bucket", limited, "--max-objects", "1", "--max-size", "2097152")
-			admin("quota", "enable", "--quota-scope", "bucket", "--bucket", limited)
+			configured := readBucket(limited)
+			sample, err := user.BucketStats(ctx, limited)
+			if err != nil || sample.Identity.ID != prior.ID || sample.Quota == nil || sample.Quota.Enabled || sample.Quota.MaxObjects != 1 || sample.PlacementRule == nil || sample.NumShards == nil || *sample.NumShards != uint64(prior.Shards) {
+				t.Fatal("configured bucket observation", sample, err)
+			}
+			handle, err := user.OverrideBucketQuota(ctx, sample.Identity, rgw.Quota{Enabled: true, MaxObjects: 1, MaxSizeBytes: 4 << 20})
+			t.Cleanup(func() {
+				cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+				defer done()
+				if err := handle.Restore(cleanup); err != nil {
+					t.Error(err)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
+				t.Fatal("accepted concurrent override")
+			}
 			state := readBucket(limited)
-			if state.ID != prior.ID || !state.Quota.Enabled || state.Quota.MaxObjects != 1 || state.Quota.MaxSize != 2<<20 {
+			if state.ID != prior.ID || !state.Quota.Enabled || state.Quota.MaxObjects != 1 || state.Quota.MaxSize != 4<<20 {
 				t.Fatalf("individual bucket quota: %+v", state)
 			}
 			if readBucket(outside).Quota != otherPrior.Quota {
@@ -125,11 +143,38 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			for _, key := range []string{"unaffected-a", "unaffected-b"} {
 				client.Request(t, ctx, http.MethodPut, "/"+outside+"/"+key, payload, http.StatusOK)
 			}
-			admin("quota", "disable", "--quota-scope", "bucket", "--bucket", limited)
-			if state = readBucket(limited); state.ID != prior.ID || state.Quota.Enabled {
+			deadline = time.Now().Add(time.Minute)
+			for {
+				observed, err := user.BucketStats(ctx, limited)
+				if err != nil || observed.Identity != sample.Identity {
+					t.Fatal("bucket identity changed", err)
+				}
+				main := observed.Usage["rgw.main"]
+				if main.NumObjects != nil && *main.NumObjects == 1 && main.SizeBytes != nil && *main.SizeBytes == uint64(len(payload)) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("bucket usage did not converge")
+				}
+				time.Sleep(time.Second)
+			}
+			if err := handle.Restore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if state = readBucket(limited); state.ID != prior.ID || state.Quota != configured.Quota {
 				t.Fatal("quota did not restore admission")
 			}
-			client.Request(t, ctx, http.MethodPut, "/"+limited+"/after-disable", payload, http.StatusOK)
+			deadline = time.Now().Add(time.Minute)
+			for {
+				code, body, _ := rgwMaintenanceRequest(t, ctx, client, http.MethodPut, "/"+limited+"/after-disable", payload)
+				if code == http.StatusOK {
+					break
+				}
+				if code != http.StatusForbidden || !bytes.Contains(body, []byte("<Code>QuotaExceeded</Code>")) || time.Now().After(deadline) {
+					t.Fatalf("restored write failed: %d", code)
+				}
+				time.Sleep(time.Second)
+			}
 			// Queue -> process -> native status. The test owns a fresh cluster;
 			// process handles its whole queue, which contains only this task.
 			const shards = 17
@@ -181,6 +226,25 @@ func TestRGWBucketMaintenance(t *testing.T) {
 				}
 				client.Request(t, ctx, http.MethodDelete, "/"+site.bucket, nil, http.StatusNoContent)
 			}
+			client.Request(t, ctx, http.MethodPut, "/"+limited, nil, http.StatusOK)
+			recreated, err := user.BucketStats(ctx, limited)
+			if err != nil || recreated.Identity.ID == sample.Identity.ID {
+				t.Fatal("missing new bucket instance", err)
+			}
+			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
+				t.Fatal("accepted stale identity")
+			}
+			other, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "tc-other-owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.BucketStats(ctx, limited); err == nil {
+				t.Fatal("accepted unrelated owner")
+			}
+			if err := other.Remove(ctx); err != nil {
+				t.Fatal(err)
+			}
+			client.Request(t, ctx, http.MethodDelete, "/"+limited, nil, http.StatusNoContent)
 			if err := user.Remove(ctx); err != nil {
 				t.Fatal(err)
 			}

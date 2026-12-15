@@ -2,7 +2,9 @@ package rgw_test
 
 import (
 	"context"
+	"errors"
 	"log"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -39,4 +41,40 @@ func ExampleRun() {
 	}
 	// Sign S3 requests to endpoint with user.CreationKey().Credentials().
 	_, _ = user, endpoint
+}
+
+// SetBucketQuota changes the default for all of the owner's buckets.
+// Use the identity observed after the SUT creates its bucket to limit just
+// that instance. Keep the restoration handle even if the write fails.
+func ExampleUser_OverrideBucketQuota() {
+	exercise := func(ctx context.Context, user *rgw.User, name string) error {
+		before, err := user.BucketStats(ctx, name)
+		if err != nil {
+			return err
+		}
+		change, err := user.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{Enabled: true, MaxObjects: 1, MaxSizeBytes: -1})
+		defer func() {
+			cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+			defer done()
+			if err := change.Restore(cleanup); err != nil {
+				log.Printf("restore bucket quota: %v", err)
+			}
+		}()
+		if err != nil {
+			return err
+		}
+		// Have the SUT write one object, then check for QuotaExceeded on another.
+		after, err := user.BucketStats(ctx, name)
+		if err != nil {
+			return err
+		}
+		if after.Identity != before.Identity {
+			return errors.New("bucket was replaced")
+		}
+		if count := after.Usage["rgw.main"].NumObjects; count != nil {
+			log.Printf("reported objects: %d", *count)
+		}
+		return nil
+	}
+	_ = exercise
 }
