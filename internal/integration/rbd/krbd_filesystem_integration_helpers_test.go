@@ -287,11 +287,20 @@ for pid in pids:
     try:
         lines = (proc / "mountinfo").read_bytes().splitlines()
     except OSError as err:
-        # Opening mountinfo can return EINVAL after the task drops its namespace.
         if err.errno not in (errno.ENOENT, errno.ESRCH, errno.EINVAL):
             raise
         try:
-            (proc / "ns/mnt").stat()
+            try:
+                (proc / "ns/mnt").stat()
+                # exit_fs clears the root before exit_task_namespaces runs.
+                # Read the link so a missing root is distinguished from an
+                # error following the link into the task's filesystem.
+                os.readlink(proc / "root")
+            except PermissionError:
+                # Procfs can deny link access when the task has just vanished.
+                # Require the PID itself to be gone before accepting that error.
+                proc.stat()
+                raise
         except (FileNotFoundError, ProcessLookupError):
             continue
         raise
