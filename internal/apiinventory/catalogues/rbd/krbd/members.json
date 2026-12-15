@@ -8,7 +8,7 @@
       "Config.Client field *ceph.ClientConfig",
       "Config.Cluster field *ceph.Container",
       "Config.Exclusive field bool",
-      "Config.Filesystem field *Filesystem",
+      "Config.Filesystem field Filesystem",
       "Config.HelperNetwork field bool",
       "Config.Image field string",
       "Config.Namespace field string",
@@ -24,13 +24,13 @@
       "Container.Prepared field PreparedImage",
       "Container.RecordID field string"
     ],
-    "rbd/krbd.Filesystem": [
-      "Filesystem.FormatImage field string",
-      "Filesystem.GID field int",
-      "Filesystem.Mode field fs.FileMode",
-      "Filesystem.SizeMiB field int",
-      "Filesystem.Source field *SnapshotSource",
-      "Filesystem.UID field int"
+    "rbd/krbd.Ext4": [
+      "Ext4.FormatImage field string",
+      "Ext4.GID field int",
+      "Ext4.Mode field fs.FileMode",
+      "Ext4.SizeMiB field int",
+      "Ext4.Source field *SnapshotSource",
+      "Ext4.UID field int"
     ],
     "rbd/krbd.PreparedImage": [
       "PreparedImage.ID field string",

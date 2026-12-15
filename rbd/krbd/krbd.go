@@ -39,7 +39,14 @@ func (Option) Customize(*testcontainers.GenericContainerRequest) error { return 
 // exactly one.
 //
 //purpose:construction
-func WithConfig(config Config) Option { return Option{config: config} }
+func WithConfig(config Config) Option {
+	if config.Filesystem != nil {
+		if plan, err := filesystemOf(config.Filesystem); err == nil {
+			config.Filesystem = plan.value
+		}
+	}
+	return Option{config: config}
+}
 
 // Config selects the image to map and how.
 type Config struct {
@@ -95,10 +102,11 @@ type Config struct {
 	// host-network cluster is refused with ceph.ErrInvalidRequest: there the
 	// helper has no endpoint of its own.
 	HelperNetwork bool
-	// Filesystem selects the filesystem mode: Run creates Image itself,
+	// Filesystem selects the filesystem mode with an Ext4 value. Nil selects a raw mapping.
+	// In filesystem mode, Run creates Image itself,
 	// maps it and mounts its ext4 filesystem for WithMount, instead of
 	// mapping an existing image. It excludes Snapshot and ReadOnly.
-	Filesystem *Filesystem
+	Filesystem Filesystem
 }
 
 // Container is the mapping fixture. The embedded container is its helper,

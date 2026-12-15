@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/krbdconfig"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -26,13 +27,20 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// Filesystem configures the filesystem mode of Run: a fresh ext4
+// Filesystem selects how Run prepares a mounted filesystem. Use Ext4 or
+// a non-nil *Ext4. WithConfig copies the configuration and snapshot source.
+// A nil interface selects raw mapping. Other implementations are refused.
+type Filesystem interface{ filesystem() }
+
+func (Ext4) filesystem() {}
+
+// Ext4 configures the filesystem mode of Run: a fresh ext4
 // filesystem on a new image (SizeMiB and FormatImage), or the ext4
 // filesystem of an existing snapshot in a new clone of it (Source). Either
 // way the new image is Config.Image in Config.Pool and Config.Namespace,
 // which must not exist yet, and the fixture owns it, its mapping and its
 // mount until Terminate.
-type Filesystem struct {
+type Ext4 struct {
 	// SizeMiB is the size of a fresh image in MiB. It excludes Source.
 	SizeMiB int
 	// FormatImage is the image of the container that formats a fresh
@@ -109,17 +117,69 @@ type ownedImage struct {
 	kept error
 }
 
+// filesystemPlan separates the image lifecycle inputs from type-specific
+// formatting. The value is a private copy, including the source identity.
+type filesystemPlan struct {
+	value         Filesystem
+	kind          string
+	SizeMiB       int
+	FormatImage   string
+	Mode          fs.FileMode
+	UID, GID      int
+	Source        *SnapshotSource
+	formatCommand func(string) string
+}
+
+func filesystemOf(value any) (filesystemPlan, error) {
+	switch f := value.(type) {
+	case *Ext4:
+		if f != nil {
+			return filesystemOf(*f)
+		}
+	case Ext4:
+		if f.Source != nil {
+			source := *f.Source
+			f.Source = &source
+		}
+		return filesystemPlan{value: f, kind: "ext4", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: ext4Command}, nil
+	}
+	return filesystemPlan{}, fmt.Errorf("unsupported or nil filesystem configuration %T", value)
+}
+
+func ext4Command(id string) string {
+	return "mkfs.ext4 -q -U " + id + " -E nodiscard " + formatDevice + " </dev/null 2>&1"
+}
+
+func init() {
+	krbdconfig.Requirements = func(value any) (string, string, bool, error) {
+		if value == nil {
+			return "", "", false, nil
+		}
+		f, err := filesystemOf(value)
+		if err != nil {
+			return "", "", false, err
+		}
+		return f.kind, f.FormatImage, f.Source != nil, f.validate()
+	}
+}
+
 func validateFilesystem(config Config) error {
-	f := config.Filesystem
 	switch {
 	case config.Snapshot != "":
 		return errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Filesystem.Source")
 	case config.ReadOnly:
 		return errors.New("Filesystem excludes ReadOnly")
+	}
+	_, _, _, err := krbdconfig.Requirements(config.Filesystem)
+	return err
+}
+
+func (f filesystemPlan) validate() error {
+	switch {
 	case f.Mode&^fs.ModePerm != 0:
 		return fmt.Errorf("Filesystem.Mode %v has bits other than permissions", f.Mode)
 	case f.UID < 0 || f.GID < 0:
-		return errors.New("Filesystem.UID and GID must not be negative")
+		return errors.New("Ext4.UID and GID must not be negative")
 	}
 	if f.Source == nil {
 		switch {
@@ -230,12 +290,16 @@ func (c *Container) info(ctx context.Context, op, pool, namespace, name, id stri
 // to Config.Image.
 func (c *Container) prepareImage(ctx context.Context) error {
 	const op = "create the filesystem image"
-	config, f := c.config, c.config.Filesystem
-	if err := c.ext4Registered(ctx); err != nil {
+	config := c.config
+	f, err := filesystemOf(config.Filesystem)
+	if err != nil {
+		return err
+	}
+	if err := c.checkRegistration(ctx, f.kind); err != nil {
 		return err
 	}
 	if f.Source == nil {
-		if err := c.formatterCapability(ctx, f.FormatImage); err != nil {
+		if err := c.formatterCapability(ctx, f.kind, f.FormatImage); err != nil {
 			return err
 		}
 	}
@@ -368,7 +432,11 @@ func createFailure(op, verb string, result supervised.Result) error {
 // checks them against the caller's pins.
 func (c *Container) sourceIdentity(ctx context.Context) (*SnapshotSource, error) {
 	const op = "read the source snapshot"
-	s := *c.config.Filesystem.Source
+	f, err := filesystemOf(c.config.Filesystem)
+	if err != nil {
+		return nil, err
+	}
+	s := *f.Source
 	spec := imageSpec(s.Pool, s.Namespace, s.Image)
 	image, err := c.info(ctx, op, s.Pool, s.Namespace, s.Image, "")
 	if err != nil {
@@ -444,25 +512,22 @@ func (c *Container) verifyClone(ctx context.Context) error {
 	return nil
 }
 
-// ext4Registered refuses an engine kernel without the ext4 filesystem type
+// checkRegistration refuses an engine kernel without the selected filesystem type
 // before anything is created: a mount of an unregistered type would ask the
 // kernel for a module.
-func (c *Container) ext4Registered(ctx context.Context) error {
-	result, err := supervised.Command(ctx, c.Container, "ext4 probe", 30*time.Second, 64<<10, 8<<10, "cat", "/proc/filesystems")
+func (c *Container) checkRegistration(ctx context.Context, kind string) error {
+	result, err := supervised.Command(ctx, c.Container, kind+" probe", 30*time.Second, 64<<10, 8<<10, "cat", "/proc/filesystems")
 	if err != nil {
 		return kernelowner.Classify(ctx, operation, err)
 	}
-	if result.ExitCode != 0 {
-		// A partial filesystem list is neither a verdict nor an error message.
-		return fmt.Errorf("%s: ext4 probe: %w", operation, servicehook.NativeFailure("cat", result.ExitCode, nil, result.Stderr))
+	registered, err := krbdconfig.Registered(kind, result.ExitCode, result.Stdout)
+	if err != nil {
+		return fmt.Errorf("%s: %s probe: %w", operation, kind, servicehook.NativeFailure("cat", result.ExitCode, nil, result.Stderr))
 	}
-	for _, line := range strings.Split(string(result.Stdout), "\n") {
-		if f := strings.Fields(line); len(f) > 0 && f[len(f)-1] == "ext4" {
-			return nil
-		}
+	if registered {
+		return nil
 	}
-	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation,
-		Err: errors.New("the engine kernel has no ext4 filesystem type registered; nothing was created and no module was requested")}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Err: fmt.Errorf("the engine kernel has no %s filesystem type registered; nothing was created and no module was requested", kind)}
 }
 
 // formatterOptions run a formatter container: no network and an idle main
@@ -535,30 +600,36 @@ func execFormatter(ctx context.Context, ctr testcontainers.Container, script str
 
 // formatterCapability checks that FormatImage has mkfs.ext4 before anything
 // is created.
-func (c *Container) formatterCapability(ctx context.Context, img string) (err error) {
+func (c *Container) formatterCapability(ctx context.Context, kind, img string) (err error) {
 	ctr, err := c.startFormatter(ctx, img, "")
 	defer func() { err = errors.Join(err, c.dropFormatters(ctx)) }()
 	if err != nil {
 		return err
 	}
-	code, out, err := execFormatter(ctx, ctr, "command -v mkfs.ext4", time.Minute)
+	code, out, err := execFormatter(ctx, ctr, krbdconfig.FormatterProbe(kind), time.Minute)
 	if err != nil {
 		return kernelowner.Classify(ctx, "format the filesystem image", err)
 	}
+	if code != 0 && code != krbdconfig.FormatterMissing {
+		return nativeFailure(operation, "formatter lookup failed (exit %d: %s)", code, out)
+	}
 	if code != 0 {
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "mkfs.ext4",
-			Err: fmt.Errorf("the formatter image %s has no mkfs.ext4 (exit %d: %s); nothing was created", img, code, out)}
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "mkfs." + kind,
+			Err: fmt.Errorf("the formatter image %s has no mkfs.%s (exit %d: %s); nothing was created", img, kind, code, out)}
 	}
 	return nil
 }
 
 // prepareFilesystem formats a fresh image and mounts the filesystem.
 func (c *Container) prepareFilesystem(ctx context.Context) error {
-	f := c.config.Filesystem
+	f, err := filesystemOf(c.config.Filesystem)
+	if err != nil {
+		return err
+	}
 	spec := map[string]any{}
 	if f.Source == nil {
 		id := uuid.NewString()
-		if err := c.format(ctx, id); err != nil {
+		if err := c.format(ctx, f, id); err != nil {
 			return err
 		}
 		mode := f.Mode
@@ -576,9 +647,9 @@ func (c *Container) prepareFilesystem(ctx context.Context) error {
 // UUID id. mkfs.ext4 runs without -F, so it refuses a device that is in
 // use. The formatter is removed before format returns, or by Terminate
 // before the device is released.
-func (c *Container) format(ctx context.Context, id string) (err error) {
+func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (err error) {
 	const op = "format the filesystem image"
-	ctr, err := c.startFormatter(ctx, c.config.Filesystem.FormatImage, c.Device.Path)
+	ctr, err := c.startFormatter(ctx, f.FormatImage, c.Device.Path)
 	defer func() { err = errors.Join(err, c.dropFormatters(ctx)) }()
 	if err != nil {
 		return err
@@ -606,7 +677,7 @@ func (c *Container) format(ctx context.Context, id string) (err error) {
 	if reply.Status != kernelowner.StatusOK {
 		return kernelowner.Refusal(op, reply)
 	}
-	code, out, err := execFormatter(ctx, ctr, "mkfs.ext4 -q -U "+id+" -E nodiscard "+formatDevice+" </dev/null 2>&1", c.config.Timeout)
+	code, out, err := execFormatter(ctx, ctr, f.formatCommand(id), c.config.Timeout)
 	if err != nil {
 		return errors.Join(kernelowner.Classify(ctx, op, err), errors.New("the outcome of mkfs.ext4 is unknown; Terminate releases the owned image"))
 	}
@@ -620,6 +691,11 @@ func (c *Container) format(ctx context.Context, id string) (err error) {
 // confirms it in the engine daemon's mount namespace.
 func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 	const op = "mount the filesystem"
+	f, err := filesystemOf(c.config.Filesystem)
+	if err != nil {
+		return err
+	}
+	spec["fstype"] = f.kind
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return err
@@ -656,7 +732,7 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 // separately started consumer container at target: a bind mount whose
 // source is the mount point in the engine daemon's mount namespace, so the
 // consumer needs no Ceph or filesystem tool, credential, device or
-// privilege. Run the consumer as Filesystem.UID to write to the root
+// privilege. Run the consumer as Ext4.UID to write to the root
 // directory. The consumer's bind keeps the filesystem mounted and the
 // device mapped: Terminate the consumer before the fixture, and before
 // Remount.

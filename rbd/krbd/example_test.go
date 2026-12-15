@@ -136,7 +136,7 @@ func ExampleRun_filesystem() {
 
 	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume",
-		Filesystem: &krbd.Filesystem{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
+		Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
 	}))
 	if err != nil {
 		panic(err)
@@ -261,7 +261,7 @@ func ExampleRun_clone() {
 	for _, name := range []string{"child-a", "child-b"} {
 		child, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 			Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: name,
-			Filesystem: &krbd.Filesystem{Source: &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}},
+			Filesystem: krbd.Ext4{Source: &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}},
 		}))
 		// Release each clone independently. A retained clone still needs the cluster.
 		var sut testcontainers.Container
