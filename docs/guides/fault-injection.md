@@ -35,7 +35,8 @@ Clock offsets copy a file out of the clock helper, such as
 | A daemon drops or delays messages from one kind of peer | `override.SetConfig` with `ms_blackhole_*` or `ms_inject_delay_*` | The daemon stays up and keeps talking to the MON | Yes | `ConfigHandle.Restore` |
 | An OSD runs a client's write after the client gave up | `override.SetConfig` with `osd_debug_inject_dispatch_delay_*` | The call ends with ETIMEDOUT; the OSD runs the write later, or discards it if the client disconnected | Yes | `ConfigHandle.Restore` |
 | One client session is fenced | `override.AddBlocklist` | The OSDs reject that session | Yes | `BlocklistHandle.Restore` |
-| A failed OSD stays up or in | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
+| Failed OSDs stay up or in across the cluster | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Global map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
+| One stopped OSD stays in | `override.SetIndividualOSDFlag` (`noout`) | Suppresses automatic out marking for that OSD | Yes | `OSDFlagHandle.Restore` |
 | The cluster reports nearfull, backfillfull or full | `override.SetFullRatios` | `OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL` | Yes | `FullRatiosHandle.Restore` |
 | One OSD or MON filesystem runs out of bytes | `WithFilesystemLimit`, then the daemon's `ExhaustFilesystem` | Native ENOSPC; daemon failure and recovery need separate observations | Yes | `FilesystemExhaustion.Release`, then explicit daemon recovery |
 | A chosen OSD serves one PG, so a fault hits the serving target | `Pool.OverridePGPrimary`, then `OSDContainer.Stop` or `fault.Pause` of that OSD | The PG's acting primary is the chosen OSD; once that OSD is down, a survivor serves the PG | Yes | `PGPrimaryOverrideHandle.Restore` |
@@ -916,9 +917,13 @@ if err != nil {
 | Placement change or recovery stays incomplete | `nobackfill` and `norecover` together (`nobackfill` alone does not stop log-based recovery of small PGs) |
 | No background scrub interferes | `noscrub`, `nodeep-scrub` (they also keep `DeepScrubPG` from finishing) |
 
-`noout` suppresses only automatic out marking; `OSDContainer.SetIn(ctx, false)`
-still marks the OSD out. Per-OSD, CRUSH-node and device-class flags (such as
-`osd add-noout osd.1`) are set with `cluster.Ceph` and undone by you.
+`noout` suppresses only automatic out marking. `OSDContainer.SetIn(ctx, false)`
+still marks the OSD out. To protect one owned OSD, call
+`override.SetIndividualOSDFlag(ctx, cluster, osd.ID, ceph.OSDFlagNoOut)`
+and restore the returned handle after the test. Avoid changing that bit
+with `cluster.Ceph` while the handle is active. For other per-OSD flags,
+CRUSH-node flags and device-class flags, use `cluster.Ceph` and undo the
+changes yourself.
 
 ## Making the cluster full
 

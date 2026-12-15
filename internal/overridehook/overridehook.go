@@ -35,8 +35,9 @@ const (
 	// registry only records it for overlap and identity: Terminate does not
 	// undo it, the entry ends with the cluster.
 	Blocklist Kind = "Blocklist"
-	// OSDFlag tracks one global OSDMap flag per token. Terminate does not
-	// undo it: the OSDMap ends with the cluster.
+	// OSDFlag tracks global flags by token and individual flags by OSD ID
+	// and token. A global and an individual flag can share the same token.
+	// Terminate leaves both in place. The OSDMap ends with the cluster.
 	OSDFlag Kind = "OSDFlag"
 	// MGRModule tracks the override of one MGR module per module name. The
 	// registry only records it for overlap and identity: Terminate does not
