@@ -74,6 +74,52 @@ Notes:
 - Ceph copies the snapshot's quota and layout. `CloneConfig.DataPool` selects
   another data pool and then clears the inherited RADOS namespace.
 
+## Test a service at the clone limit
+
+Use a dedicated cluster with one MGR and no other clone jobs.
+Ceph counts outstanding clones across filesystems, so even a request on a second filesystem can hit the limit.
+Run the test twice, changing only `snapshot_clone_no_wait`.
+
+1. Prepare a source snapshot for a fixture clone A and a valid snapshot for the service to clone to B.
+   Check with `subvolume.Names` that each target name is absent in its group.
+2. Apply these settings with `override.SetConfig` and `Section: "mgr"`.
+   Before checking each error, register a `t.Cleanup` callback for any non-nil handle.
+   Have it call `Restore` with a fresh timeout and report any error.
+   This restores settings in reverse order even if setup stops halfway.
+   `ceph.Observer.Configuration` shows the stored policy, which can differ from the running MGR's effective settings.
+
+   - Set `mgr/volumes/max_concurrent_clones` to `1`.
+   - Set `mgr/volumes/snapshot_clone_delay` to `30` seconds.
+   - Set `mgr/volumes/snapshot_clone_no_wait` to `true` for refusal and `false` for queueing.
+
+3. Submit A with `Snapshot.Clone`.
+   Check that `Clone.Status` reports `pending` and that `subvolume.SnapshotInfo` lists A in `PendingClones`.
+   The delay gives you time to submit B while A is pending.
+   Avoid `pause_cloning` here because an idle worker on Tentacle can miss the pause when a clone arrives.
+4. Have the service submit B immediately and check that A is still pending afterward.
+   If the window closed, the run cannot establish how the service handles the limit.
+
+| `snapshot_clone_no_wait` | What to verify for B |
+| --- | --- |
+| `true` | The clone command reports `EAGAIN` and a successful `subvolume.Names` read still omits B. For a Go control request, use `errors.As(err, &failure)` with `var failure *ceph.NativeFailure` and check `failure.Errno == "EAGAIN"`. |
+| `false` | The request succeeds, B appears in the listing and `ceph fs clone status` reports `pending`. Allow time for B's own delay after A finishes, then check for `complete`. |
+
+[`EAGAIN` also occurred with both requests on the same snapshot](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1362#issuecomment-7694093319) on 20.2.5 and 21.2.0.
+In [two runs across filesystems on 20.2.5](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1362#issuecomment-7695703961), B was refused or queued according to the setting, yet [progress was empty in both runs](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1361#issuecomment-7695703519).
+Pending targets can still be in the delay, so neither their count nor an empty progress report tells you how many workers are copying or whether the next request will succeed.
+
+To check recovery after refusal, wait for `Clone.Cancel` on A to succeed, then verify that Ceph accepts B with the same settings.
+Budget for the remaining delay in the cancellation deadline.
+In [tests on 19.2.7, 20.2.5 and 21.2.0](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1361#issuecomment-7743224582), native cancellation blocked through the delay and the first submission after observing `canceled` and source release succeeded.
+
+After a submission timeout or lost reply, admission is uncertain.
+Check the target listing, native clone status and source snapshot references before retrying or cleaning up.
+A descriptor returned with a submission error is for inspection only.
+
+Before restoring the settings, use a fresh bounded context to finish or cancel accepted jobs.
+Remove completed subvolumes and use `Clone.RemovePartial` for failed or canceled targets owned by the fixture.
+Tear down the dedicated cluster if ownership remains uncertain.
+
 ## Take a consistent snapshot of several subvolumes
 
 Snapshots are taken one subvolume at a time and do not pause writers. To get one
