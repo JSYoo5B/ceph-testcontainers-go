@@ -129,13 +129,11 @@ type flockWait struct {
 // of w at an earlier stage, such as "acquired locks" while the MDS still
 // evaluates it, is found but not waiting.
 func (w flockWait) find(ops []mdsRequestOp) (seen waitingFlock, found, waiting bool) {
-	prefix := fmt.Sprintf("client_request(client.%d:", w.client)
 	shape := fmt.Sprintf("rule %d, type 2,", w.rule)
 	inode := fmt.Sprintf("#0x%x ", w.inode)
 	for _, op := range ops {
 		reqid := op.TypeData.ReqID
-		if reqid.Entity.Type != "client" || reqid.Entity.Num != w.client || !strings.HasPrefix(op.Description, prefix) ||
-			!strings.Contains(op.Description, " setfilelock ") {
+		if reqid.Entity.Num != w.client || op.clientOperation() != "setfilelock" {
 			continue
 		}
 		stage := waitingFlock{tid: reqid.TID, description: op.Description, flagPoint: op.TypeData.FlagPoint, events: op.Events()}
@@ -148,6 +146,21 @@ func (w flockWait) find(ops []mdsRequestOp) (seen waitingFlock, found, waiting b
 	return seen, false, false
 }
 
+// Reject the whole sample before either poll can treat an unidentifiable
+// client request as a waiter or conclude that it disappeared.
+func validateFlockOps(ops []mdsRequestOp) error {
+	for i, op := range ops {
+		id := op.TypeData.ReqID
+		if op.Description != "" && !strings.HasPrefix(op.Description, "client_request") && id.Entity.Type != "client" {
+			continue
+		}
+		if op.clientOperation() == "" {
+			return fmt.Errorf("ops[%d] has inconsistent request identity: %+v, description %.256q", i, id, op.Description)
+		}
+	}
+	return nil
+}
+
 // mdsFlockOps reads the MDS's requests in flight.
 func mdsFlockOps(ctx context.Context, m *cephFSSingleMDS) ([]mdsRequestOp, error) {
 	data, err := m.Cluster.Ceph(ctx, "tell", "mds."+m.MDS.Name, "dump_ops_in_flight")
@@ -157,6 +170,9 @@ func mdsFlockOps(ctx context.Context, m *cephFSSingleMDS) ([]mdsRequestOp, error
 	ops, err := parseMDSRequestOps(data)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %.512s", err, data)
+	}
+	if err := validateFlockOps(ops); err != nil {
+		return nil, err
 	}
 	return ops, nil
 }
