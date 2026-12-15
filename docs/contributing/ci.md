@@ -1125,10 +1125,10 @@ When a key is excluded everywhere, the other members keep their own places
 in the draw order.
 
 **Chunk cost.** Check the group against the actual cells. Omit entries
-excluded from aggregate cells and charge each directed patch execution
-unless the group already includes that exact entry in that cell. Such an
-overlap uses the ordinary estimate once. If the
-total exceeds the budget, try the next key from a different group. Leave
+excluded from aggregate cells. When the draw already supplies a patch
+characterization, charge it once using the exact release, image source and
+entry ID estimate if available. The execution still counts toward the drawn
+key's counter. If the total exceeds the budget, try the next group. Leave
 unused time free once a group fits.
 
 The plan records these allowances and the estimated total under `selection`.

@@ -940,8 +940,33 @@ class CounterTests(unittest.TestCase):
             extra = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='extra')
             overlap = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='overlap')
         self.assertEqual(extra['selection']['estimated_seconds'], 3 * 120 + 6 * 40 + 5 * 185 + 243.57)
-        self.assertEqual(overlap['selection']['estimated_seconds'], 3 * (120 + 40 + 185))
+        self.assertEqual(overlap['selection']['estimated_seconds'], 3 * (120 + 40) + 2 * 185 + 243.57)
+        run = overlap['runs'][0]
+        self.assertEqual(run['entries'], [item])
+        counted = self.receipt(run['entries'], [started(item, 250)], directed=run.get('directed', []))
+        self.assertEqual(sample.counter_projection([counted])['counters'][key]['attempts'], 1)
         self.assertEqual(sample.group_inputs(self.catalog, projection)[2], 3 * (243.57 + 40))
+
+    def test_review_overlap_can_put_a_group_over_budget(self):
+        cells = [('20.2.5', 'pruned'), ('19.2.7', 'upstream'), ('19.2.2', 'upstream')]
+        rgw = sample.patch_entries(self.catalog, '19.2.7')[0]
+        discovery = sample.patch_entries(self.catalog, '19.2.2')[0]
+        key = sample.selection_key(rgw)
+        rows = {k: {'baseline': int(k != key), 'attempts': 1, 'timed_attempts': 1,
+                    'native_seconds': 1150 if k == key else 60} for k in self.items}
+        exact = {'19.2.7/upstream/' + rgw['id']: 1180, '19.2.2/upstream/' + discovery['id']: 200}
+        projection = {'counters': rows, 'directed_seconds': exact}
+        with mock.patch.object(sample, 'read_counters', return_value=('read', projection)), \
+                mock.patch.object(sample, 'draw_cells', return_value=cells):
+            def draw():
+                return sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='boundary',
+                                          component='balancing')['selection']
+            # 360 cell setup + 160 execution overhead + 2*1150 + 1180 + 200.
+            at_limit = draw()
+            self.assertEqual(at_limit['anchor'], key)
+            self.assertEqual(at_limit['estimated_seconds'], 4200)
+            exact['19.2.7/upstream/' + rgw['id']] = 1200
+            self.assertNotIn(key, draw()['group'])
 
     def test_review_excluded_anchor_does_not_consume_its_group(self):
         mgr = next(k for k, e in self.items.items() if sample.optional_roles(e))

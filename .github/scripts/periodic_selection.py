@@ -490,13 +490,13 @@ def expand_sample(cells, patches, entries):
 
 def estimated_seconds(expanded, costs, patch_costs):
     total = 0
-    for cell, entries, directed, _ in expanded:
+    for cell, entries, _, _ in expanded:
         total += CELL_OVERHEAD_SECONDS
         for entry in entries:
-            if entry['id'] in directed:
-                seconds = patch_costs[directed_key(cell, entry['id'])]
-            else:
-                seconds = costs[selection_key(entry)]
+            # The directed marker controls counter credit. An exact timing
+            # still applies when the ordinary draw supplies the same entry.
+            key = directed_key(cell, entry['id'])
+            seconds = patch_costs[key] if key in patch_costs else costs[selection_key(entry)]
             total += ENTRY_OVERHEAD_SECONDS + seconds
     return round(total, 3)
 
