@@ -31,6 +31,7 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
+	Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
@@ -285,4 +286,9 @@ func Unlock(c *ceph.Container) { get().Unlock(c) }
 // returns. A fallback applies only when no bootstrap of its kind was given.
 func WithBootstrap(kind string, fallback bool, build func() (Bootstrap, error)) ceph.Option {
 	return get().ServiceBootstrap(kind, fallback, build)
+}
+
+// Counters brackets the service's native schema and dump commands with process checks.
+func Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
+	return get().Counters(ctx, ctr, daemon, group, run)
 }
