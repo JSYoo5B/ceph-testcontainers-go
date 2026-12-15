@@ -263,26 +263,67 @@ func exportDigest(t *testing.T, ctx context.Context, admin testcontainers.Contai
 // namespace without the owner records: the client ID of each RBD device and
 // the ext4 mounts of every mount namespace by device.
 type engineKernel struct {
-	devices map[string]string
-	ext4    map[string][]string
+	Devices map[string]string
+	Ext4    map[string][]string
 }
 
-func readEngineKernel(t *testing.T, ctx context.Context) engineKernel {
+const kernelInventory = `import errno, json, os, re
+from pathlib import Path
+
+devices, mounts = {}, {}
+for device in Path("/sys/bus/rbd/devices").iterdir():
+    client = (device / "client_id").read_text()
+    if not re.fullmatch(r"client[0-9]+\n", client):
+        raise ValueError(f"invalid {device}/client_id: {client!r}")
+    devices[device.name] = client.strip()
+
+pids = os.listdir("/proc")
+if str(os.getpid()) not in pids:
+    raise RuntimeError("incomplete /proc listing")
+for pid in pids:
+    if not pid.isdigit():
+        continue
+    proc = Path("/proc") / pid
+    try:
+        lines = (proc / "mountinfo").read_bytes().splitlines()
+    except OSError as err:
+        if err.errno not in (errno.ENOENT, errno.ESRCH, errno.EINVAL):
+            raise
+        try:
+            try:
+                (proc / "ns/mnt").stat()
+                # exit_fs clears the root before exit_task_namespaces runs.
+                # Read the link so a missing root is distinguished from an
+                # error following the link into the task's filesystem.
+                os.readlink(proc / "root")
+            except PermissionError:
+                # Procfs can deny link access when the task has just vanished.
+                # Require the PID itself to be gone before accepting that error.
+                proc.stat()
+                raise
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        raise
+    if not lines:
+        raise ValueError(f"empty {proc}/mountinfo")
+    for line in lines:
+        fields, fs = line.split(b" - ", 1)
+        kind, source, _ = fs.split(None, 2)
+        if kind == b"ext4" and source.startswith(b"/dev/rbd"):
+            parts = fields.split()
+            mounts.setdefault(parts[2].decode(), set()).add(os.fsdecode(parts[4]))
+
+print(json.dumps({"devices": devices, "ext4": {k: sorted(v) for k, v in mounts.items()}}))`
+
+func readEngineKernel(t *testing.T, ctx context.Context, cluster *ceph.Container) engineKernel {
 	t.Helper()
-	probe := startContainer(t, ctx, fsConsumerImage,
+	probe := startContainer(t, ctx, harness.StaticFacts(cluster).Images.Client,
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.PidMode = "host"; h.Privileged = true }))
 	defer func() { _ = probe.Terminate(ctx) }()
-	out := fsMust(t, ctx, probe, `for d in /sys/bus/rbd/devices/*; do [ -e "$d/client_id" ] && echo "rbd ${d##*/} $(cat $d/client_id)"; done
-for f in /proc/[0-9]*/mountinfo; do cat "$f" 2>/dev/null; done | awk '{for (i = 1; i <= NF; i++) if ($i == "-") { if ($(i+1) == "ext4" && $(i+2) ~ /^\/dev\/rbd/) print "ext4", $3, $5; break }}' | sort -u; true`)
-	state := engineKernel{devices: map[string]string{}, ext4: map[string][]string{}}
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		switch {
-		case len(f) == 3 && f[0] == "rbd":
-			state.devices[f[1]] = f[2]
-		case len(f) == 3 && f[0] == "ext4":
-			state.ext4[f[1]] = append(state.ext4[f[1]], f[2])
-		}
+	out := harness.ExecOutput(t, ctx, probe, "python3", "-c", kernelInventory)
+	var state engineKernel
+	if err := json.Unmarshal([]byte(out), &state); err != nil || state.Devices == nil || state.Ext4 == nil {
+		t.Fatalf("incomplete engine kernel inventory: %q, %v", out, err)
 	}
 	return state
 }
@@ -297,12 +338,17 @@ func requireReleased(t *testing.T, ctx context.Context, cluster *ceph.Container,
 		}
 	}
 	requireNoReserved(t, ctx, admin)
-	state := readEngineKernel(t, ctx)
-	if m.Device.ClientID != "" && state.devices[m.Device.Device] == m.Device.ClientID {
+	requireKernelReleased(t, ctx, cluster, m)
+}
+
+func requireKernelReleased(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container) {
+	t.Helper()
+	state := readEngineKernel(t, ctx, cluster)
+	if m.Device.ClientID != "" && state.Devices[m.Device.Device] == m.Device.ClientID {
 		t.Fatalf("the fixture's device %s of %s is still mapped", m.Device.Path, m.Device.ClientID)
 	}
 	if m.Mount.Device != "" {
-		if points := state.ext4[m.Mount.Device]; len(points) > 0 {
+		if points := state.Ext4[m.Mount.Device]; len(points) > 0 {
 			t.Fatalf("the fixture's filesystem %s is still mounted at %v", m.Mount.Device, points)
 		}
 	}
@@ -335,10 +381,15 @@ func blkidOf(t *testing.T, ctx context.Context, path string) string {
 // payload's digest and the filesystem UUID.
 func seedFilesystem(t *testing.T, ctx context.Context, cluster *ceph.Container, client *ceph.ClientConfig, image string) (string, string) {
 	t.Helper()
-	m := requireKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: client, Pool: fsPool, Image: image})
+	return seedNamespaceFilesystem(t, ctx, cluster, client, "", image)
+}
+
+func seedNamespaceFilesystem(t *testing.T, ctx context.Context, cluster *ceph.Container, client *ceph.ClientConfig, namespace, image string) (string, string) {
+	t.Helper()
+	m := requireKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: client, Pool: fsPool, Namespace: namespace, Image: image})
 	writer := startContainer(t, ctx, fsToolImage, m.WithDevice("/dev/xvdb"))
-	digest := fsMust(t, ctx, writer, `set -e; mkdir -p /seed; yes seed | head -c 4194304 > /seed/payload; chown 1000:1000 /seed/payload
-mke2fs -q -t ext4 -d /seed -E root_owner=1000:1000 /dev/xvdb </dev/null; sync; sha256sum /seed/payload | cut -d' ' -f1`)
+	digest := harness.ExecOutput(t, ctx, writer, "sh", "-ec", `mkdir -p /seed; yes "$1" | head -c 4194304 > /seed/payload; chown 1000:1000 /seed/payload
+mke2fs -q -t ext4 -d /seed -E root_owner=1000:1000 /dev/xvdb </dev/null; sync; sha256sum /seed/payload | cut -d' ' -f1`, "sh", "seed"+namespace)
 	id := fsMust(t, ctx, writer, `dumpe2fs -h /dev/xvdb 2>/dev/null | awk '/^Filesystem UUID:/ {print $3}'`)
 	if err := writer.Terminate(ctx); err != nil {
 		t.Fatal(err)
@@ -798,8 +849,8 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 			t.Fatalf("Run cancelled while formatting returned %v (formatter %q)", err, formatter)
 		}
 		t.Logf("KRBD_FS_FAILURE cancellation while formatting: %v", err)
-		state := readEngineKernel(t, ctx)
-		if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.devices[m.Device.Device] != m.Device.ClientID || len(state.ext4[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
+		state := readEngineKernel(t, ctx, cluster)
+		if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Ext4[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
 			t.Fatalf("the partial state is not the created, mapped and unmounted image: %+v", state)
 		}
 		if id := formatterRunning(t, ctx, stalls); id != "" {
@@ -825,9 +876,9 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 			t.Fatalf("Terminate of an image with a snapshot returned %v", err)
 		}
 		t.Logf("KRBD_FS_FAILURE release after mounting: %v", err)
-		state := readEngineKernel(t, ctx)
+		state := readEngineKernel(t, ctx, cluster)
 		trashed := trashIDs(t, ctx, admin)
-		if state.devices[m.Device.Device] == m.Device.ClientID || len(state.ext4[m.Mount.Device]) != 0 || trashed[m.Prepared.ID] != "mounted" {
+		if state.Devices[m.Device.Device] == m.Device.ClientID || len(state.Ext4[m.Mount.Device]) != 0 || trashed[m.Prepared.ID] != "mounted" {
 			t.Fatalf("the partial state is not the released mount and mapping with the image in the trash: %+v, trash %v", state, trashed)
 		}
 		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "purge", "--pool", fsPool, "--image-id", m.Prepared.ID)
@@ -903,8 +954,8 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 	if r := resource(inventory); r == nil || r.Outcome != kernelclient.OutcomeRetained || r.Action != "none" {
 		t.Fatalf("Recover acted on a held filesystem: %+v", r)
 	}
-	state := readEngineKernel(t, ctx)
-	if state.devices[m.Device.Device] != m.Device.ClientID || len(state.ext4[m.Mount.Device]) == 0 {
+	state := readEngineKernel(t, ctx, cluster)
+	if state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Ext4[m.Mount.Device]) == 0 {
 		t.Fatalf("Recover released a held filesystem or its device: %+v", state)
 	}
 	if got := fsMust(t, ctx, sut, digestScript("/data/payload")); got != written {
@@ -930,8 +981,8 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 	}
 	report, _ := json.Marshal(inventory.Resources)
 	t.Logf("KRBD_FS_OWNER_LOSS %s", report)
-	state = readEngineKernel(t, ctx)
-	if state.devices[m.Device.Device] == m.Device.ClientID || len(state.ext4[m.Mount.Device]) > 0 {
+	state = readEngineKernel(t, ctx, cluster)
+	if state.Devices[m.Device.Device] == m.Device.ClientID || len(state.Ext4[m.Mount.Device]) > 0 {
 		t.Fatalf("Recover left the filesystem or its device: %+v", state)
 	}
 	inventory, err = kernelclient.Inspect(ctx, helperImage)

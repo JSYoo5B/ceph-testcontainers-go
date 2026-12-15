@@ -17,6 +17,8 @@ import (
 
 func TestKRBDFixture(t *testing.T) { testKRBDFixture(t) }
 
+func TestKRBDNamespace(t *testing.T) { testKRBDNamespace(t) }
+
 func TestHostNetworkKRBDFixture(t *testing.T) { testKRBDFixture(t, ceph.WithHostNetwork()) }
 
 func TestKRBDRefusals(t *testing.T) { testKRBDRefusals(t) }
