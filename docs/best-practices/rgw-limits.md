@@ -4,8 +4,15 @@ Use the [shared setup and helpers](rgw-s3.md) for these examples.
 
 ## Usage logs and Admin Ops
 
-The usage log records dated request and byte counters per user and category.
-It is disabled by default. Enable it before the gateway starts and shorten the
+RGW counts requests and bytes by bucket owner (or payer under requester-pays)
+and operation category. Give the SUT its own user and bucket. Two authorized
+callers of a shared bucket can contribute to the same counters. Keep the S3
+status and byte counts as an independent record of what the SUT did.
+
+The usage log groups requests into hour-aligned windows. Entries identify
+buckets by name only, so recreating a bucket under the same name can mix its
+history with that of the previous instance.
+Logging is disabled by default. Enable it before the gateway starts and shorten the
 flush settings:
 
 ```go
@@ -93,6 +100,18 @@ grant an operation type, not access to particular users or buckets: scope each
 request with `uid` or `bucket`. When trimming usage, always pass the `uid`;
 never send `remove-all=true` or an unscoped trim, which clears the log of every
 user.
+
+To inspect the same detailed entries without signing an Admin Ops request,
+use `gateway.Admin(ctx, "usage", "show", "--uid", producer.ID(), "--show-log-sum=false")`.
+Compare with `show-entries=true&show-summary=false` on the HTTP endpoint.
+The CLI rejects `--show-summary=false` with exit 22.
+
+In the [Ceph 20.2.5 native comparison](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1345#issuecomment-7694350930),
+both readers returned the same entries. Two GETs that returned HTTP 404
+appeared under bucket `-` with `successful_ops=0`. Keep those failures
+unattributed. An empty result can mean unavailable history or a pending
+flush. Verify that a known successful control request appears in the expected
+window before interpreting a zero.
 
 The usage log is dated request accounting. Storage counters (objects and
 bytes a user or account holds) come from `User.Usage` instead; see
