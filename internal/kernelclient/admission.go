@@ -1,0 +1,61 @@
+package kernelclient
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+// ClusterFSID reads the canonical cluster identity before creating the helper.
+func ClusterFSID(ctx context.Context, operation string, command func(context.Context, ...string) ([]byte, error)) (string, error) {
+	data, err := command(ctx, "fsid", "--format", "json")
+	if err != nil {
+		return "", fmt.Errorf("%s: read the cluster FSID: %w", operation, err)
+	}
+	var out struct {
+		FSID string `json:"fsid"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
+		return "", fmt.Errorf("%s: invalid cluster FSID output", operation)
+	}
+	return out.FSID, nil
+}
+
+// Admit requires every gate in the fixture's helper to be observed before
+// mapping or mounting. Preflight reports individual gates separately.
+func (client Client) Admit(ctx context.Context, operation string, helper testcontainers.Container) error {
+	var label, action string
+	switch client {
+	case RBD:
+		label, action = "kernel RBD probe", "mapped"
+	case CephFS:
+		label, action = "kernel CephFS probe", "mounted"
+	default:
+		return fmt.Errorf("%s: unknown kernel client %q", operation, client)
+	}
+	result, err := supervised.Command(ctx, helper, label, 30*time.Second, 64<<10, 8<<10, ProbeCommand(client)...)
+	if err != nil {
+		return kernelowner.Classify(ctx, operation, err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("%s: the kernel client probe exited %d", operation, result.ExitCode)
+	}
+	parsed, err := Parse(client, result.Stdout)
+	if err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	for _, gate := range parsed.Gates {
+		if gate.State != Observed {
+			return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation,
+				Err: fmt.Errorf("kernel client prerequisite %s is %s (%s); nothing was %s and no module was requested", gate.Key, gate.State, gate.Cause, action)}
+		}
+	}
+	return nil
+}

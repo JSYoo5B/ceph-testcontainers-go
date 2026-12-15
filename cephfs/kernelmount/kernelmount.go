@@ -19,8 +19,6 @@ import (
 	probe "github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -168,7 +166,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 			return nil, invalid("HelperNetwork needs a bridge cluster: on a host network the helper has no endpoint of its own, and nothing was mounted")
 		}
 	}
-	fsid, err := clusterFSID(ctx, cluster)
+	fsid, err := probe.ClusterFSID(ctx, operation, cluster.Ceph)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +186,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return c, kernelowner.Classify(ctx, operation, err)
 	}
-	if err := prerequisites(ctx, helper); err != nil {
+	if err := probe.CephFS.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
@@ -260,43 +258,6 @@ func validate(img string, config Config) (Config, error) {
 		config.Timeout = defaultTimeout
 	}
 	return config, nil
-}
-
-func clusterFSID(ctx context.Context, cluster *ceph.Container) (string, error) {
-	data, err := cluster.Ceph(ctx, "fsid", "--format", "json")
-	if err != nil {
-		return "", fmt.Errorf("%s: read the cluster FSID: %w", operation, err)
-	}
-	var out struct {
-		FSID string `json:"fsid"`
-	}
-	if err := json.Unmarshal(data, &out); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
-		return "", fmt.Errorf("%s: invalid cluster FSID output", operation)
-	}
-	return out.FSID, nil
-}
-
-// prerequisites runs the read-only kernel client probe of ceph/preflight in
-// the helper.
-func prerequisites(ctx context.Context, helper testcontainers.Container) error {
-	result, err := supervised.Command(ctx, helper, "kernel CephFS probe", 30*time.Second, 64<<10, 8<<10, probe.ProbeCommand(probe.CephFS)...)
-	if err != nil {
-		return kernelowner.Classify(ctx, operation, err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("%s: the kernel client probe exited %d", operation, result.ExitCode)
-	}
-	parsed, err := probe.Parse(probe.CephFS, result.Stdout)
-	if err != nil {
-		return fmt.Errorf("%s: %w", operation, err)
-	}
-	for _, gate := range parsed.Gates {
-		if gate.State != probe.Observed {
-			return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation,
-				Err: fmt.Errorf("kernel client prerequisite %s is %s (%s); nothing was mounted and no module was requested", gate.Key, gate.State, gate.Cause)}
-		}
-	}
-	return nil
 }
 
 // Linux errno values of the engine kernel, which need not be the host's.
