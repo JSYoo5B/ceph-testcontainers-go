@@ -1,15 +1,33 @@
 package ceph
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
 
+// Captured from a three-monitor, two-OSD Ceph 20.2.5 cluster. Addresses
+// and UUIDs are replaced with documentation addresses and fixture IDs.
+func observationReply(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile("testdata/observations/20.2.5/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, data); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
 func TestOSDCapacity(t *testing.T) {
 	const uuid = "61098f7f-474e-4403-ad31-a976f7c4e731"
-	const dump = `{"fsid":"` + poolPGFixtureFSID + `","flags":"","osds":[{"osd":1,"uuid":"` + uuid + `","up":1,"in":1,"weight":1}]}`
-	const df = `{"nodes":[{"id":0,"name":"osd.0","kb":9},{"id":1,"name":"osd.1","kb":12,"kb_used":3,"kb_avail":9,"kb_used_data":2,"kb_used_omap":0,"utilization":25.1,"pgs":0}]}`
+	dump := observationReply(t, "osd-dump")
+	df := observationReply(t, "osd-df")
 	for _, mode := range []string{"valid", "foreign", "replaced", "missing", "stale", "failure"} {
 		t.Run(mode, func(t *testing.T) {
 			c, ctr := newPoolPGFixture()
@@ -41,10 +59,24 @@ func TestOSDCapacity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.ID != 1 || got.UUID != uuid || got.FSID != poolPGFixtureFSID || *got.TotalBytes != 12288 || *got.UsedBytes != 3072 || *got.AvailableBytes != 9216 || *got.DataBytes != 2048 || *got.OMAPBytes != 0 || got.MetadataBytes != nil || *got.UtilizationPercent != 25.1 || *got.PGs != 0 {
+			if got.ID != 1 || got.UUID != uuid || got.FSID != poolPGFixtureFSID ||
+				*got.TotalBytes != 1048576*1024 || *got.UsedBytes != 27476*1024 || *got.AvailableBytes != 1021100*1024 ||
+				*got.DataBytes != 620*1024 || *got.OMAPBytes != 11*1024 || *got.MetadataBytes != 26804*1024 ||
+				*got.UtilizationPercent != 2.6203155517578125 || *got.PGs != 17 {
 				t.Fatalf("got %+v", got)
 			}
 		})
+	}
+}
+
+func TestOSDCapacityOptionalFields(t *testing.T) {
+	df := observationReply(t, "osd-df")
+	df = strings.ReplaceAll(df, `"kb_used_meta":26804,`, "")
+	df = strings.ReplaceAll(df, `"kb_used_omap":11`, `"kb_used_omap":0`)
+	df = strings.ReplaceAll(df, `"pgs":17`, `"pgs":0`)
+	got, err := decodeOSDCapacity([]byte(df), 1)
+	if err != nil || got.MetadataBytes != nil || got.OMAPBytes == nil || *got.OMAPBytes != 0 || got.PGs == nil || *got.PGs != 0 {
+		t.Fatalf("optional fields: %+v, %v", got, err)
 	}
 }
 

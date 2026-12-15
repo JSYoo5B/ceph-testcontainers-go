@@ -8,9 +8,8 @@ import (
 	"testing"
 )
 
-const monitorLocalReply = `{"name":"b","rank":1,"state":"probing","election_epoch":15,"quorum":[],"monmap":{"fsid":"` + daemonWatchFSID + `","epoch":6,"mons":[{"name":"b","rank":1},{"name":"a","rank":0}]}}`
-
 func TestMonitorLocalStatus(t *testing.T) {
+	monitorLocalReply := observationReply(t, "mon-status")
 	c, _ := adminSocketCluster()
 	c.bootstrap.config = []byte("[global]\nfsid = " + daemonWatchFSID + "\nmon_host = mon\n")
 	c.bootstrap.keyring = []byte("confirmed")
@@ -30,12 +29,17 @@ func TestMonitorLocalStatus(t *testing.T) {
 	}
 	s, err := m.LocalStatus(t.Context())
 	if err != nil || s.Generation == "" || s.Name != "b" || s.FSID != daemonWatchFSID ||
-		s.State != "probing" || s.ElectionEpoch != 15 || s.MonMapEpoch != 6 ||
-		!slices.Equal(s.Members, []string{"a", "b"}) || s.QuorumNames == nil || len(s.QuorumNames) != 0 {
-		t.Fatalf("explicit empty quorum: %+v, %v", s, err)
+		s.State != "peon" || s.ElectionEpoch != 12 || s.MonMapEpoch != 3 ||
+		!slices.Equal(s.Members, []string{"a", "b", "c"}) || !slices.Equal(s.QuorumNames, []string{"a", "b", "c"}) {
+		t.Fatalf("formed: %+v, %v", s, err)
 	}
-	control.stdout = strings.Replace(monitorLocalReply, `"quorum":[]`, `"quorum":[1,0]`, 1)
-	control.stdout = strings.Replace(control.stdout, "probing", "peon", 1)
+	control.stdout = strings.Replace(monitorLocalReply, `"quorum":[0,1,2]`, `"quorum":[]`, 1)
+	control.stdout = strings.Replace(control.stdout, "peon", "probing", 1)
+	empty, err := m.LocalStatus(t.Context())
+	if err != nil || empty.State != "probing" || empty.QuorumNames == nil || len(empty.QuorumNames) != 0 || empty.Generation != s.Generation {
+		t.Fatalf("explicit empty quorum: %+v, %v", empty, err)
+	}
+	control.stdout = strings.Replace(monitorLocalReply, `"quorum":[0,1,2]`, `"quorum":[1,0]`, 1)
 	formed, err := m.LocalStatus(t.Context())
 	if err != nil || !slices.Equal(formed.QuorumNames, []string{"b", "a"}) || formed.Generation != s.Generation {
 		t.Fatalf("formed: %+v, %v", formed, err)
@@ -57,22 +61,26 @@ func TestMonitorLocalStatus(t *testing.T) {
 }
 
 func TestMonitorLocalStatusMalformed(t *testing.T) {
+	monitorLocalReply := observationReply(t, "mon-status")
 	for _, tc := range []struct{ old, new string }{
 		{`"name":"b"`, `"name":"a"`},
 		{daemonWatchFSID, daemonWatchOtherFSID},
 		{`"rank":1`, `"rank":0`},
-		{`"state":"probing",`, ""},
-		{`"election_epoch":15,`, ""},
-		{`"epoch":6,`, ""},
-		{`"quorum":[],`, ""},
-		{`"quorum":[]`, `"quorum":[],"quorum":[]`},
-		{"[]", "null"}, {"[]", "[null]"}, {"[]", "[2]"}, {"[]", "[1,1]"},
+		{`"state":"peon",`, ""},
+		{`"election_epoch":12,`, ""},
+		{`"epoch":3,`, ""},
+		{`"quorum":[0,1,2],`, ""},
+		{`"quorum":[0,1,2]`, `"quorum":[0,1,2],"quorum":[0,1,2]`},
+		{"[0,1,2]", "null"}, {"[0,1,2]", "[null]"}, {"[0,1,2]", "[3]"}, {"[0,1,2]", "[1,1]"},
 		{`"rank":0`, `"rank":1`}, {`"name":"a"`, `"name":"b"`},
-		{"}}", "}"},
+		{"}", ""},
 	} {
 		data := strings.Replace(monitorLocalReply, tc.old, tc.new, 1)
+		if data == monitorLocalReply {
+			t.Fatalf("missing fixture field %q", tc.old)
+		}
 		if _, err := decodeMonitorLocalStatus([]byte(data), "b", daemonWatchFSID); err == nil {
-			t.Errorf("accepted %s", data)
+			t.Errorf("accepted replacement of %q with %q", tc.old, tc.new)
 		}
 	}
 }
