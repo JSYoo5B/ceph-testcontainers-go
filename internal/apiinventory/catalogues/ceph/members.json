@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 373,
+  "count": 395,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -85,6 +85,11 @@
       "DaemonAddresses.OSDMapEpoch field int",
       "DaemonAddresses.OSDs field []OSDAddress",
       "DaemonAddresses.StandbyManagers field []string"
+    ],
+    "ceph.EffectiveConfig": [
+      "EffectiveConfig.Daemon field string",
+      "EffectiveConfig.Generation field string",
+      "EffectiveConfig.Name field string"
     ],
     "ceph.EntityAddress": [
       "EntityAddress.Addr field string",
@@ -229,6 +234,16 @@
       "MonitorContainer embed testcontainers.Container",
       "MonitorContainer.DaemonName field string"
     ],
+    "ceph.MonitorLocalStatus": [
+      "MonitorLocalStatus.ElectionEpoch field uint64",
+      "MonitorLocalStatus.FSID field string",
+      "MonitorLocalStatus.Generation field string",
+      "MonitorLocalStatus.Members field []string",
+      "MonitorLocalStatus.MonMapEpoch field uint64",
+      "MonitorLocalStatus.Name field string",
+      "MonitorLocalStatus.QuorumNames field []string",
+      "MonitorLocalStatus.State field string"
+    ],
     "ceph.MonitorWatchEvent": [
       "MonitorWatchEvent.ElectionEpoch field uint64",
       "MonitorWatchEvent.Err field error",
@@ -276,6 +291,19 @@
       "OSDAddress.In field bool",
       "OSDAddress.Public field []EntityAddress",
       "OSDAddress.Up field bool"
+    ],
+    "ceph.OSDCapacity": [
+      "OSDCapacity.AvailableBytes field *uint64",
+      "OSDCapacity.DataBytes field *uint64",
+      "OSDCapacity.FSID field string",
+      "OSDCapacity.ID field int",
+      "OSDCapacity.MetadataBytes field *uint64",
+      "OSDCapacity.OMAPBytes field *uint64",
+      "OSDCapacity.PGs field *uint64",
+      "OSDCapacity.TotalBytes field *uint64",
+      "OSDCapacity.UUID field string",
+      "OSDCapacity.UsedBytes field *uint64",
+      "OSDCapacity.UtilizationPercent field *float64"
     ],
     "ceph.OSDConfig": [
       "OSDConfig.DeviceClass field string",
