@@ -170,6 +170,12 @@ a container whose only mount point is `Mount.MountPoint`, and compares the rest
 with the containers it started. A holder that lists other points next to it
 also holds those mounts, so it stays.
 
+For example, `TestCephFSKernelMountTenants` retries for up to 30 seconds
+after a refusal only when the error reports a single retained record for
+that mount and every holder matches the inherited copy pattern above.
+Each attempt asks the fixture to check again. The test requires a successful
+release even if the only holder looks like an inherited copy.
+
 Another program on the engine host can displace the mount under its own
 point. While another mount covers it there, `Observe` reports it `covered`
 and `Terminate` returns an error that matches `kernelclient.ErrUnresolved`
