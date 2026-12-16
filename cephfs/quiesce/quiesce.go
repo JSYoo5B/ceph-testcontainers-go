@@ -25,12 +25,16 @@ type Config struct {
 	Timeout, Expiration time.Duration
 }
 
+// TODO(v2): Change Timeout and Expiration to time.Duration. Comparisons
+// with untyped constants would still compile but compare nanoseconds.
+
 // State describes one native set. Version changes on native state transitions
 // or edits. Members are native file: paths, not mutable handle fields.
 type State struct {
-	ID                  string
-	Version             uint64
-	State               string
+	ID      string
+	Version uint64
+	State   string
+	// Timeout and Expiration are native durations in seconds.
 	Timeout, Expiration float64
 	Members             []string
 }

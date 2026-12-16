@@ -32,7 +32,8 @@ type AdmissionSpec struct {
 // topology mutex, the startup timeout, and the release. Locks are taken in the
 // order of the package contract: setupMu, then LockTopology. The topology
 // mutex is released before Admit returns; the caller holds setupMu, through
-// the returned done, for the whole operation.
+// the returned done, for the whole operation. This serializes admission across
+// all filesystems of the cluster, including during quiesce --await-for.
 //
 // Every operation keeps its own predicate in spec.Check. Admit has no notion
 // of a valid filesystem: the flows differ on purpose: subvolume and session
