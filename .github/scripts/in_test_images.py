@@ -19,9 +19,9 @@ testcontainers-go version in go.mod. Nothing here creates a container or
 removes an image.
 
 A discovery cell (--discovery) runs every role from one aggregate of a
-single release and image source. It refuses a Ceph image that a test names
-itself, or completes at run time, because that would add another release or
-source to the cell; the harness role fallback stays replaced by the cell's
+single release and image source. Random samples allow explicit references
+only when the selected cell already prepared them. Targeted discovery
+refuses test-named Ceph images. In either case, the harness role fallback stays replaced by the cell's
 roles. Images that hold no Ceph daemon or client, such as an extension helper
 of ceph-testcontainers-images or a test's service under test, are prepared
 as on any other job, and a failed pull of one stays a preparation failure.
@@ -143,7 +143,19 @@ def ceph_dependency(reference):
     return repository in upstream or (repository == matrix.REGISTRY and not tag.startswith(EXTENSION_TAG))
 
 
-def plan_images(uses, release, roles_prepared, discovery=False):
+def sample_reference(use, release):
+    """Resolve only known Ceph dependencies, never arbitrary dynamic tags."""
+    ref = use["reference"]
+    if use.get("role_fallback") or not ceph_dependency(ref):
+        return None
+    if use["kind"] == "prefix":
+        if ref != "quay.io/ceph/ceph:v":
+            raise ValueError("cannot resolve test image prefix " + ref)
+        return ref + release
+    return ref
+
+
+def plan_images(uses, release, roles_prepared, discovery=False, sample_images=()):
     """(planned, skipped): the references to prepare, each with the
     analysis entries that named it, and the entries that need none."""
     planned, skipped = {}, []
@@ -160,6 +172,13 @@ def plan_images(uses, release, roles_prepared, discovery=False):
 
     for use in uses:
         reference = use.get("reference", "")
+        required = sample_reference(use, release) if sample_images else None
+        if required:
+            if required not in sample_images:
+                raise ValueError("sample image differs from prepared cell: " + required)
+            skipped.append({"reference": required, "position": use["position"],
+                            "reason": "already prepared for the sample cell"})
+            continue
         if discovery and (use["kind"] == "prefix"
                           or (use.get("role_fallback") is not True and ceph_dependency(reference))):
             # Helpers pass; a Ceph image would add a release or source.
@@ -214,7 +233,13 @@ def prepare(arguments, environ=os.environ, runner=run, sleep=None):
             raise ValueError("the image analysis failed: " + analysed.stderr.strip()[-500:])
         uses = validate_analysis(json.loads(analysed.stdout), package, tests)
         summary["analysis"] = uses
-        planned, summary["skipped"] = plan_images(uses, arguments.release, roles_prepared, discovery)
+        selected = ()
+        if getattr(arguments, "sample", False):
+            selected = tuple(environ[matrix.DECLARABLE_ROLE_ENV[role]]
+                             for role in matrix.parse_roles(environ["SCENARIO_IMAGE_ROLES"]))
+            if not roles_prepared or not selected:
+                raise ValueError("missing prepared sample images")
+        planned, summary["skipped"] = plan_images(uses, arguments.release, roles_prepared, discovery, selected)
         listed = capture(["go", "list", "-m", "-f", "{{.Dir}}", TESTCONTAINERS])
         if listed.returncode:
             raise ValueError("go list cannot locate " + TESTCONTAINERS)
@@ -274,6 +299,7 @@ def main(argv=None):
     parser.add_argument("--compile", type=Path, required=True, help="The compile directory with compile-report.json")
     parser.add_argument("--tests", default="", help="The matrix entry's comma-separated test selection")
     parser.add_argument("--release", required=True)
+    parser.add_argument("--sample", action="store_true", help="Bind explicit Ceph images to prepared sample roles")
     parser.add_argument("--discovery", action="store_true", help="Use the separate patch inventory; refuse test-named Ceph images, prepare helpers")
     parser.add_argument("--directory", type=Path, required=True, help="New directory for the receipt and pull logs")
     return prepare(parser.parse_args(argv))

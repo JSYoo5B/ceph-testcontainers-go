@@ -12,6 +12,7 @@ import re
 from collections import Counter
 from functools import cache
 
+import periodic_contracts as contracts
 import run_image_matrix as images
 import tag_scenarios as tags
 
@@ -224,6 +225,12 @@ def counter_projection(receipts):
                 key = selection_key(planned[record.get('id')])
             except (KeyError, TypeError, IndexError):
                 continue
+            # A partial start cannot stand in for a whole profile or supply
+            # its duration estimate. The receipt retains the exact subset.
+            rules = plan.get('contracts', {})
+            rule = rules.get(record['id']) if isinstance(rules, dict) else None
+            if 'contracts' in plan and (not isinstance(rule, dict) or rule.get('excluded') != []):
+                continue
             order = execution_order(receipt.get('execution'))
             native = ((record.get('phases') or {}).get('native') or {}).get('elapsed_seconds')
             extra = record['id'] in directed
@@ -375,6 +382,7 @@ def validate_plan(plan, catalog):
         raise ValueError('planned images differ from the source-declared references')
     if plan.get('bug_compatibility') != bug_compatibility(plan['release']):
         raise ValueError('planned bug compatibility selection differs from the patch catalogue')
+    contracts.validate(plan)
     profiles = {p['id']: p for p in required_profiles(catalog) + optional_profiles(catalog)}
     if len({e['id'] for e in plan['entries']}) != len(plan['entries']):
         raise ValueError('duplicate planned entry')
@@ -701,12 +709,18 @@ def chunked_plan(catalog, source_sha, mode, now, release='', profiles='', tests=
     for index, component in enumerate(schedule):
         bundle = sample_plan(catalog, source_sha, mode, now, release, profiles, tests, network, seed,
                              counters_path, counters_status, source, rng, planned, pool, component)
+        for cell in bundle['runs']:
+            cell.pop('plan_sha256')
+            contracts.freeze(cell)
+            cell['plan_sha256'] = digest(cell)
         bundle.pop('plan_sha256')
         bundle['chunk'] = index
         bundle['plan_sha256'] = digest(bundle)
         chunks.append(bundle)
         for plan in bundle['runs']:
-            planned.update(selection_key(e) for e in plan['entries'] if e['id'] not in plan.get('directed', []))
+            planned.update(selection_key(e) for e in contracts.eligible(plan)
+                           if e['id'] not in plan.get('directed', [])
+                           and not plan.get('contracts', {}).get(e['id'], {}).get('excluded'))
     result = {'schema': CHUNKED_SCHEMA, 'source_sha': source_sha, 'mode': mode, 'seed': seed,
               'selected_at': now.isoformat(), 'maximum_runner_minutes': sum(RUNNER_MINUTES.values()),
               'chunks': chunks, 'scope': 'flaky_discovery_sample_not_support'}
@@ -726,6 +740,8 @@ def validate_chunked(plan, catalog):
                 or bundle.get('mode') != plan['mode'] or bundle.get('seed') != plan['seed']):
             raise ValueError('a chunk differs from its firing')
         validate_bundle(bundle, catalog)
+        if plan['mode'] == 'sample' and any('contracts' not in cell for cell in bundle['runs']):
+            raise ValueError('frozen sample lacks parent contracts')
 
 
 def validate_bundle(bundle,catalog):
@@ -802,7 +818,11 @@ def write_summary(summary, bundle):
                   '| --- | --- | --- | --- | --- | --- | --- |\n')
         for plan in bundle['runs']:
             bugs = ', '.join(plan['bug_compatibility']) or 'none'
-            for e in plan['entries']:
+            for rule in plan.get('contracts', {}).values():
+                for row in rule['excluded']:
+                    out.write(f"| {plan['release']} | {plan['source']} | {bugs} | image conflict | "
+                              f"{row['parent']} requires {row['required']} | | excluded |\n")
+            for e in contracts.eligible(plan):
                 share = components.get(selection_key(e), 'directed') if selection else 'explicit'
                 out.write('| '+plan['release']+' | '+plan['source']+' | '+bugs+' | '+e['profile']['id']+' | '+', '.join(e['tests'])
                           +' | '+(e['network'] or 'default')+' | '+share+' |\n')
