@@ -144,6 +144,46 @@ why background work can continue after the old path disappears.
 Neither observation attributes work to a particular path or establishes
 when space becomes available.
 
+### Hold a small deletion backlog
+
+Use a dedicated cluster because the volumes purge queue serves multiple filesystems.
+Start with a populated disposable subvolume, a known running purge worker and zero pending deletions on each participating filesystem.
+Use `Observer.Configuration` to check for an existing `mgr/volumes/pause_purging` entry.
+If another caller controls the option or the effective state is uncertain, stop before creating work that requires a resume.
+A successful override of an already true entry gives you no ownership of the pause.
+
+1. Record the available active manager's name and GID with `Observer.ManagerStatus`.
+   Apply the [temporary setting](override.md) and register cleanup with the returned handle before checking the error.
+
+   ```go
+   hold, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{
+       Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true",
+   })
+   t.Cleanup(func() {
+       cleanup, cancel := context.WithTimeout(context.Background(), cleanupBudget)
+       defer cancel()
+       if err := hold.Restore(cleanup); err != nil {
+           t.Errorf("restore purge setting: %v", err)
+       }
+   })
+   if err != nil {
+       t.Fatal(err)
+   }
+   ```
+
+2. After a successful apply, remove the subvolume and verify its name disappeared.
+   Within a deadline, check that the expected trash count holds across several samples.
+   To detect partial progress, also check that the recursive file count (`ceph.dir.rfiles`) on `/volumes/_deleting` stays stable.
+   An existing job can keep deleting files while the entry count stays at one.
+3. Check the active registration throughout the test.
+   Abandon the hold on a change and proceed to cleanup.
+   In [failover trials](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1363) on 19.2.7, 20.2.5 and 21.2.0, the new manager drained the queue even though the stored value remained true.
+   Writing true again did not pause it.
+4. Call `hold.Restore` with a fresh bounded cleanup context, even after cancellation or a partial apply.
+   Retry a failed restore with the same handle and a live context.
+   Check the original entry and wait separately for each filesystem's count to return to zero.
+   Report unresolved restoration or drain failures.
+
 ## File size limit
 
 `fs.OverrideMaxFileSize(ctx, bytes)` lowers the filesystem's `max_file_size`,

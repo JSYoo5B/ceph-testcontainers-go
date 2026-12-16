@@ -383,6 +383,48 @@ Behavior to rely on:
 Cleanup: stop the watch before the fixture's cleanup, then the module is
 restored before its option.
 
+## Measure one volumes operation
+
+For a slow subvolume clone, time submission and completion separately at the caller.
+To see how much time the active manager spent handling commands, take two bounded samples around submission.
+Read `Observer.ManagerStatus` before and after each sample and select the owned manager matching `ActiveName`.
+Discard the interval if the active manager is unavailable, its name or `ActiveGID` changes, or a module reload or counter reset could have intervened.
+
+1. Read `mgr.AdminSocket(ctx, "perf", "schema")` and check for `mgr_module_volumes`.
+   In [native samples](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1359), 19.2.7 and 20.2.5 lacked the group.
+   On 21.2.0 the socket exposed it even though the default `ManagerMetrics` scrape omitted it.
+2. Read `mgr.AdminSocket(ctx, "perf", "dump")` at each endpoint.
+   For `cmd_avg_usec`, divide the increase in `sum` by the increase in `avgcount` only if the sum did not fall and the count increased.
+   The result is microseconds per recorded handler call, even though the sampled schema listed no unit.
+   Keep `notify_avg_usec` separate for notifications.
+3. Record every volumes call the test makes, including status polls.
+   A failed lookup contributed a sample, while background cloning continued without another command increment.
+   The average excludes queueing before the handler and cannot establish success or completion.
+   An explicit perf reset can leave the GID unchanged.
+
+### Separate daemon work from helper activity
+
+Use container statistics for the whole container, including helpers.
+For a short diagnostic, identify the daemon by executable and daemon ID in its owned container before reading `/proc/<pid>`.
+In [split image measurements](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1360), sampling alone increased container CPU usage while the manager's CPU ticks stayed flat.
+Verify the process on each image even when the previous daemon ran as PID 1.
+
+| Question | Process | Container on cgroup v2 |
+| --- | --- | --- |
+| How much CPU time elapsed? | Divide the change in user and system ticks from `stat` by `getconf CLK_TCK` | Change in `cpu.stat` usage_usec (µs) |
+| How much memory and how many tasks now? | `status` VmRSS (KiB) and Threads | `memory.current` (bytes) and `pids.current` (tasks) |
+| How much storage I/O? | `io` read_bytes and write_bytes | `io.stat` rbytes and wbytes per device |
+
+Record denied or missing fields as unavailable.
+Unprivileged readers could read `status` but lacked access to the manager's `io` on the three releases above.
+Avoid double counting stacked devices or interpreting storage counters as Ceph network traffic.
+Memory and task counts can fall between reads.
+
+Compare cumulative counters only across the same boot, container, PID, process start ticks, executable and daemon identity.
+Reject decreases and apply the active GID checks above.
+Restarting a container can preserve its ID while replacing the process.
+Changing a module can preserve even the process start ticks while the manager registers again and loses its module counters.
+
 ## Deliver alerts to an SMTP receiver the test owns
 
 Goal: a SUT that consumes Ceph health mail (a ticketing bridge, a pager
