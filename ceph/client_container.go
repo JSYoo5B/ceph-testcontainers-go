@@ -12,7 +12,8 @@ import (
 //
 // Run rados, rbd and the Python client bindings there. The first attachment is
 // serialized with MON topology changes and honours cancellation, and the
-// cluster owns the container's partial or successful teardown. RBD and CephFS
+// cluster owns the container's partial or successful teardown. After a failed
+// start the next call removes any partial container before retrying. RBD and CephFS
 // operations, ObjectWatchers and PGInconsistencies use it, while daemon-local
 // sockets and process observations stay on their daemon.
 //

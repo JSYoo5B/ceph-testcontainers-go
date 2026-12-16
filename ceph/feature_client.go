@@ -62,10 +62,7 @@ func (f featureClient) startedContainer(ctx context.Context) (testcontainers.Con
 	if f.native.calls.isClosed() {
 		return nil, errClusterTerminated
 	}
-	if f.toolkit.startupAttempted() {
-		if !f.toolkit.startupReady() {
-			return nil, fmt.Errorf("client startup failed; terminate the partial cluster")
-		}
+	if f.toolkit.startupReady() {
 		return f.toolkit.current(), nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.settings.startupTimeout)
@@ -74,12 +71,20 @@ func (f featureClient) startedContainer(ctx context.Context) (testcontainers.Con
 		return nil, errClusterTerminated
 	}
 	defer func() { f.native.calls.endClientStartup(); cancel() }()
+	if f.toolkit.startupAttempted() {
+		if partial := f.toolkit.current(); partial != nil {
+			if err := partial.Terminate(ctx); !onlyMissingHostResource(err) {
+				return nil, classifyDocker(ctx, fmt.Errorf("remove partial client before retry: %w", err))
+			}
+			f.toolkit.clear()
+		}
+	}
 	f.toolkit.markAttempted()
 	ctr, err := runContainer(ctx, images.Client, append([]testcontainers.ContainerCustomizer{
 		f.adminClient(), f.quorumMember("client"), f.startup.ownedLabel(), WithIdleEntrypoint(),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
 	}, f.runDir.mounts()...)...)
-	f.toolkit.publish(ctr) // A partial start remains owned and is never retried.
+	f.toolkit.publish(ctr)
 	if err == nil && ctr != nil {
 		output, versionErr := command(ctx, ctr, "ceph", "--version")
 		if versionErr != nil {

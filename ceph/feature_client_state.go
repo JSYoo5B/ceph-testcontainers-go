@@ -33,7 +33,7 @@ type featureClientState struct {
 	mu        sync.Mutex
 	publishMu sync.RWMutex
 	// client is the started container. A partial start stays published and
-	// owned, and is never retried.
+	// owned until removed before a retry or during teardown.
 	client testcontainers.Container
 	// attempted records that a startup began; ready that it succeeded.
 	attempted, ready bool
@@ -69,8 +69,8 @@ func (f *featureClientState) publish(ctr testcontainers.Container) {
 // markReady records the outcome of the startup. mu held.
 func (f *featureClientState) markReady(ready bool) { f.ready = ready }
 
-// clear forgets the client after Terminate removed it. attempted stays set, so
-// a terminated cluster never starts another one. mu held.
+// clear forgets the client after removal. The native admission gate
+// prevents a new startup during cluster termination. mu held.
 func (f *featureClientState) clear() {
 	f.publish(nil)
 	f.ready = false
