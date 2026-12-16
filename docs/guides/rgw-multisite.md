@@ -234,6 +234,8 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   starts a secondary zone only in a test binary built with the
   `ceph_bug_79803` tag (see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
+  For forwarded bucket creates also select
+  [`ceph_bug_ctg1420`](bug-compatibility.md#ceph_bug_ctg1420).
   Squid replicates nothing for a user-mode pipe with an
   account root user, which `CreatePipe` refuses with `ceph.ErrUnsupported`.
 - Out of scope: automatic failover, request routing between zones, recovery

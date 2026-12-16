@@ -56,7 +56,7 @@ SHA = re.compile(r'[a-f0-9]{40}\Z')
 # compatibility path. Every cell of such a patch compiles its binaries with
 # that selection, so its entries run the path that matches the image; the
 # cells of every other patch keep the ordinary build.
-BUG_COMPATIBILITY = {'19.2.6': ('ceph_bug_79803',)}
+BUG_COMPATIBILITY = {'19.2.6': ('ceph_bug_79803', 'ceph_bug_ctg1420')}
 UPSTREAM = 'quay.io/ceph/ceph'
 # pruned: the ceph-testcontainers-images role or aggregate tags; upstream:
 # the release tag of the official Ceph image, an aggregate.

@@ -783,6 +783,10 @@ release's RGW refuses an AWS signature version 4 request that carries an
 without a payload. The period commit that a secondary forwards to the
 metadata master is refused the same way. The defect is Ceph Tracker 79803.
 
+After bootstrap the secondary gateway can still produce a signature mismatch
+on forwarded bucket creates. For affected images also select
+[`ceph_bug_ctg1420`](bug-compatibility.md#ceph_bug_ctg1420).
+
 The release's `rgw_sigv4_insecure` option turns the check off in a gateway,
 and its release notes tell multisite deployments to set it while they
 upgrade. The fixture does not set it: the option would also turn the check
