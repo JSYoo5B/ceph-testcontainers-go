@@ -467,15 +467,15 @@ func (f *AccountContainer) account(original []string, command string, flag func(
 func (f *AccountContainer) user(original, args []string, command string, flag func(string) string) (int, io.Reader, error) {
 	var result any
 	code := 0
-	switch {
-	case command == "user list":
+	switch command {
+	case "user list":
 		ids := []string{}
 		for id := range f.Users {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
 		result = ids
-	case command == "user create":
+	case "user create":
 		id := flag("--uid")
 		if f.Users[id] != nil {
 			return nativeReply(original, 17, "existing user")
