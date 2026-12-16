@@ -12,6 +12,25 @@ for adding, maintaining and retiring one is in
 [Bug compatibility tags](../contributing/bug-compatibility.md); see also the
 [release/image guide](releases-and-images.md).
 
+## Choosing tags for your build
+
+Start with the operation you need and the contract the ordinary fixture cannot meet because of a particular defect.
+Check the actual fixes in your build.
+Two images reporting the same release can carry different backports.
+Omit each tag whose defect is fixed and select only those still present.
+For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwarded payload hash, select only `ceph_bug_74579`.
+
+- If the operation cannot work on that build, a tag can select tests alone.
+  The affected test must confirm the exact failure and its effects.
+  A passing characterization leaves the operation unsupported.
+  The ordinary test requires success and every postcondition.
+  See the [paired example](../contributing/bug-compatibility.md#paired-tests-for-an-unsupported-operation).
+- If a workaround breaks working builds, the tag selects the implementation that restores the same result.
+  A single safe implementation that needs no detection can serve all builds.
+- A costly, state-changing or unreliable probe also justifies explicit selection, even when a fixed build accepts the workaround.
+  For example, probing forwarding creates a bucket and a 403 alone cannot identify the defect.
+  With or without the forwarding tag, bucket creation must return HTTP 200.
+
 ## Registered tags
 
 | Tag | Defect | Affected images | Compatibility path |
@@ -146,7 +165,7 @@ Each entry has exactly these fields:
 | `tag` | The exact `ceph_bug_<id>` tag: lowercase letters and digits in `_`-separated words. |
 | `tracker` | The authoritative `https` tracker link for the bug. |
 | `status` | `supported`, or `retired` for a tag that can no longer be selected and must not guard a test. |
-| `sources` | The repository Go files of its ordinary and compatibility paths. Each must have one `//go:build` line that names the tag. Required for a supported tag. |
+| `sources` | The Go files selecting its ordinary and compatibility paths, which may be test files alone. Each must have one `//go:build` line that names the tag. Required for a supported tag. |
 
 `conflicts` lists pairs of registered tags that cannot be selected together.
 A unit test keeps this section and the record in agreement: every registered tag
