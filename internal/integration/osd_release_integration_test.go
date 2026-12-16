@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -68,9 +67,7 @@ func osdExternalPurgeRelease(t *testing.T, backing string) {
 		t.Fatal(err)
 	}
 	osdVolumeData(t, ctx, cluster, pool.Name, "seed")
-	if err := original.Release(ctx); err == nil || !strings.Contains(err.Error(), "is still registered") {
-		t.Fatalf("expected refusal containing %q, got %v", "is still registered", err)
-	}
+	requireRefusal(t, original.Release(ctx), "is still registered")
 	// These commands play the SUT: Release must only acknowledge their result.
 	harness.CephCommand(t, ctx, cluster, "osd", "crush", "reweight", "osd."+id, "0")
 	harness.CephCommand(t, ctx, cluster, "osd", "out", id)
@@ -104,9 +101,7 @@ func osdExternalPurgeRelease(t *testing.T, backing string) {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	if err := original.Release(ctx); err == nil || !strings.Contains(err.Error(), "is still registered") {
-		t.Fatalf("expected refusal containing %q, got %v", "is still registered", err)
-	}
+	requireRefusal(t, original.Release(ctx), "is still registered")
 	harness.CephCommand(t, ctx, cluster, "osd", "purge", id, "--yes-i-really-mean-it")
 	if err := original.Release(ctx); err != nil {
 		t.Fatal(err)

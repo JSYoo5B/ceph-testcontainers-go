@@ -8,10 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/containerd/errdefs"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/containerd/errdefs"
 )
 
 // The probe source is the same program passed to the native container.
@@ -65,4 +66,21 @@ func TestNetworkAbsenceRejectsFailedInspection(t *testing.T) {
 		}
 	}
 	requireNetworkAbsent(t, "fixture-network", fmt.Errorf("inspect: %w", errdefs.ErrNotFound))
+}
+
+func TestBootstrapCleanupRejectsRetainedContainer(t *testing.T) {
+	requireNoBootstrapContainers(t, nil)
+	if msg := evidenceRejected(func() { requireNoBootstrapContainers(evidenceFailure{}, []string{"retained"}) }); !strings.Contains(msg, "retained") {
+		t.Fatalf("retained container missed: %q", msg)
+	}
+}
+
+func TestRefusalRejectsSuccessAndUnrelatedFailure(t *testing.T) {
+	const reason = "is still registered"
+	requireRefusal(t, fmt.Errorf("osd.1 %s", reason), reason)
+	for _, err := range []error{nil, context.DeadlineExceeded, errors.New("Docker unavailable")} {
+		if msg := evidenceRejected(func() { requireRefusal(evidenceFailure{}, err, reason) }); !strings.Contains(msg, reason) {
+			t.Fatalf("accepted %v as a refusal: %q", err, msg)
+		}
+	}
 }

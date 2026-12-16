@@ -10,7 +10,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
-	cerrdefs "github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -33,9 +32,7 @@ func checkPartialCleanup(t *testing.T, ctx context.Context, cluster *ceph.Contai
 	}
 	checkEmpty := func() {
 		t.Helper()
-		if left := isolationOwnedContainers(t, ctx, docker, owner); len(left) != 0 {
-			t.Fatalf("unexpected bootstrap containers: %v", left)
-		}
+		requireNoBootstrapContainers(t, isolationOwnedContainers(t, ctx, docker, owner))
 	}
 	if missingImage {
 		checkEmpty()
@@ -57,12 +54,7 @@ func requireNetworkRemoved(t *testing.T, ctx context.Context, docker *testcontai
 		return
 	}
 	_, err := docker.NetworkInspect(ctx, network, mobycl.NetworkInspectOptions{})
-	switch {
-	case err == nil:
-		t.Fatalf("%s's network %.12s remains after Terminate", who, network)
-	case !cerrdefs.IsNotFound(err):
-		t.Fatalf("%s's network %.12s: inspection failed, so its removal is unproven: %v", who, network, err)
-	}
+	requireNetworkAbsent(t, who+" "+network, err)
 }
 
 // isolationOwnedContainers lists the IDs of every container, running or not,
@@ -93,4 +85,11 @@ func isolationNetworkID(t *testing.T, ctx context.Context, docker *testcontainer
 		t.Fatal(err)
 	}
 	return network.Network.ID
+}
+
+func requireNoBootstrapContainers(t testing.TB, left []string) {
+	t.Helper()
+	if len(left) != 0 {
+		t.Fatalf("unexpected bootstrap containers: %v", left)
+	}
 }

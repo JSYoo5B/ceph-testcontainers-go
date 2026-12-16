@@ -107,8 +107,9 @@ func TestOSDRemovalLifecycle(t *testing.T) {
 				t.Fatal("uncertain purge lost cleanup ownership or repeated the purge")
 			}
 			actions, stops, terminations := fault.mutations.Load(), originalCalls.stops.Load(), originalCalls.terminations.Load()
-			if _, err := cluster.AddOSD(ctx); err == nil || !strings.Contains(err.Error(), "before adding another OSD") {
-				t.Fatalf("expected refusal containing %q, got %v", "before adding another OSD", err)
+			{
+				_, err := cluster.AddOSD(ctx)
+				requireRefusal(t, err, "before adding another OSD")
 			}
 			if err := original.Remove(ctx); err != nil {
 				t.Fatal("retry uncertain purge", err)

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -100,8 +99,9 @@ func TestOverrideWaitsForNativeMutationCompletion(t *testing.T) {
 			t.Fatal("held write already visible")
 		}
 	}
-	if _, err := override.SetConfig(ctx, facade, setting); err == nil || !strings.Contains(err.Error(), "restore the existing configuration override first") {
-		t.Fatalf("expected refusal containing %q, got %v", "restore the existing configuration override first", err)
+	{
+		_, err := override.SetConfig(ctx, facade, setting)
+		requireRefusal(t, err, "restore the existing configuration override first")
 	}
 	exec("sh", "-c", `printf 'continue\n' > "$1"`, "sh", path)
 	testhelper.TestSetControlPlane(facade, client)
