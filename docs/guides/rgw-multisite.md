@@ -220,7 +220,11 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   realm. If a placement update or commit is uncertain, retry the original
   placement handle successfully before publishing through this fixture.
 - Sync policy: the fixture creates fresh groups only and checks every mutation
-  against the native policy. After caller cancellation, retries await the
+  against the native policy.
+  A zonegroup `Apply` publishes all confirmed pending groups together.
+  The fixture tracks its own commits and refuses unrelated edits with
+  `ceph.ErrInvalidRequest`.
+  After caller cancellation, retries await the
   dispatched writer's terminal response before readback or another mutation.
   A lost transport response leaves completion unconfirmed and blocks policy
   and topology publication, even if readback would match. Dispose of the

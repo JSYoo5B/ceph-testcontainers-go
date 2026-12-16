@@ -1,10 +1,11 @@
 package gwbase
 
 import (
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"reflect"
 	"sync"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
 // A cluster's placement writer and the multisite fixture use different locks.

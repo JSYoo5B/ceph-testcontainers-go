@@ -103,7 +103,7 @@ func newBucketReader(ctx context.Context, g *gwbase.Core, user *gwbase.User, nat
 		return bucketReader{}, err
 	}
 	if user.State.NativeScope != nil && scope != *user.State.NativeScope {
-		return bucketReader{}, errors.New("RGW user scope changed")
+		return bucketReader{}, servicehook.Invalid(errors.New("RGW user scope changed"))
 	}
 	scoped, state := *user, *user.State
 	state.NativeScope = &scope

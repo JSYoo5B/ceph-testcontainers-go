@@ -150,7 +150,6 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 		}
 	case args[0] == "radosgw-admin":
 		return f.adminReply(original, args)
-
 	default:
 		return 0, nil, fmt.Errorf("unexpected command %v", args)
 	}
@@ -171,7 +170,7 @@ func (f *PlacementContainer) adminReply(original, args []string) (int, io.Reader
 		if f.ForeignDefault {
 			return nativeReply(original, 0, map[string]any{"id": "foreign-default", "realm_id": ""})
 		}
-	} else if f.identity != nil && f.identity.AllowDefaultUserScope && flag("--zonegroup-id") == "" && flag("--zone-id") == "" && flag("--account-id") == "" && (strings.HasPrefix(command, "user ") || strings.HasPrefix(command, "caps ") || strings.HasPrefix(command, "quota ")) {
+	} else if f.identity != nil && f.identity.AllowDefaultUserScope && !strings.Contains(flag("--uid"), "$") && flag("--zonegroup-id") == "" && flag("--zone-id") == "" && flag("--account-id") == "" && (strings.HasPrefix(command, "user ") || strings.HasPrefix(command, "caps ") || strings.HasPrefix(command, "quota ")) {
 		// Ordinary users without a tenant use the configured gateway default.
 	} else if flag("--zonegroup-id") != "group-id" || flag("--zone-id") != "zone-id" {
 		return 0, nil, errors.New("wrong native scope")
