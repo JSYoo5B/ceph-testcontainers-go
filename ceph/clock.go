@@ -198,6 +198,8 @@ func clockHelperRequest(owner string) []testcontainers.ContainerCustomizer {
 	return append(clockimage.Options(), testcontainers.WithLabels(map[string]string{clusterOwnerLabel: owner}))
 }
 
+var errClockHelperRemoval = errors.New("remove clock helper container")
+
 // clockHelperFiles copies the interposer and manifest with the same bounded
 // reads as image preflight, then removes the created helper.
 //
@@ -209,7 +211,7 @@ var clockHelperFiles = func(ctx context.Context, image, owner string) (manifest,
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			if terminateErr := ctr.Terminate(cleanupCtx); terminateErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove clock helper container: %w", terminateErr))
+				err = errors.Join(err, fmt.Errorf("%w: %w", errClockHelperRemoval, terminateErr))
 			}
 		}()
 	}

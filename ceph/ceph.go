@@ -202,10 +202,10 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 		return options{}, invalidRequest("OSDStorage.WithVolume requires classic BlueStore and cannot be combined with OSDStorage.WithInMemory")
 	}
 	if settings.osdCapacity != 0 && (settings.osdMemorySize != 0 || settings.osdVolumeStorage || settings.objectStore() == OSDMemStore) {
-		return options{}, invalidRequest("bounded OSD filesystems require standalone BlueStore storage")
+		return options{}, invalidRequest("OSDStorage.WithFilesystemLimit cannot be combined with WithVolume, WithInMemory or WithObjectStore(OSDMemStore)")
 	}
 	if settings.monitorCapacity != 0 && settings.monitorVolume {
-		return options{}, invalidRequest("bounded MON filesystems cannot be combined with WithVolume")
+		return options{}, invalidRequest("MonitorStorage.WithFilesystemLimit cannot be combined with MonitorStorage.WithVolume")
 	}
 	if err := validateZones(settings); err != nil {
 		return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure ceph zones: %w", err))
@@ -250,14 +250,7 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 // Observer.WaitForClean before client I/O.
 //
 // Contradictory options fail before any Docker resource exists, regardless of
-// their order: a host address without WithHostNetwork; host networking with a
-// separate cluster network or with an address family other than AddressIPv4;
-// a Messenger policy with MessengerV2Secure; AddressIPv4MappedIPv6 with a
-// separate cluster network; one field set by two carriers of the same group;
-// no initial OSDs with initial pools or services; no initial managers with
-// initial filesystems or gateways; a default CRUSH root or an initial pool
-// that the initial layout cannot satisfy; and duplicate pool, filesystem or
-// gateway names, including the pools a filesystem creates. In host mode Run
+// their order. In host mode Run
 // fails with ErrHostNetworkUnavailable when the engine does not run Linux
 // containers, the selected address is not assigned on the Docker host, or the
 // test process cannot reach the first MON.
@@ -280,14 +273,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	ctx, cancel := context.WithTimeout(ctx, settings.startupTimeout)
 	defer cancel()
 	owner := uuid.NewString()
-	clock, err := loadClockInterposer(ctx, settings, owner)
-	if err != nil {
-		return nil, err
-	}
 	c, err := newCluster(ctx, settings, owner)
-	if c != nil {
-		c.clock = clock
-	}
 	if err != nil {
 		return c, err
 	}
@@ -311,7 +297,15 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 // returned cluster owns whatever was created, also with an error, so that
 // Terminate removes it. Run is its only caller.
 func newCluster(ctx context.Context, settings options, owner string) (*Container, error) {
-	var err error
+	clock, err := loadClockInterposer(ctx, settings, owner)
+	c := &Container{settings: settings, clock: clock, startup: newStartupIdentity(owner)}
+	if err != nil {
+		if errors.Is(err, errClockHelperRemoval) {
+			// Terminate retries removal through the cluster owner label.
+			return c, err
+		}
+		return nil, err
+	}
 	var nw *testcontainers.DockerNetwork
 	if settings.hostNetwork {
 		if err := checkHostNetworkEngine(ctx); err != nil {
@@ -320,7 +314,7 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 	} else {
 		nw, err = dockerbridge.NewFamily(ctx, settings.bridgeFamily())
 	}
-	c := &Container{settings: settings, nets: networkState{public: nw}, startup: newStartupIdentity(owner)}
+	c.nets.public = nw
 	if err != nil {
 		if nw == nil {
 			return nil, classifyDocker(ctx, fmt.Errorf("create ceph network: %w", err))

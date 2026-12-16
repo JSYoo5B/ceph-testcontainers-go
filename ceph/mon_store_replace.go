@@ -155,13 +155,8 @@ func (c *Container) monitorReplacementQuorum(ctx context.Context, name string) e
 	if err != nil {
 		return fmt.Errorf("inspect monitor membership: %w", err)
 	}
-	others := 0
-	for _, member := range status.QuorumNames {
-		if member != name {
-			others++
-		}
-	}
-	if others*2 <= len(status.MonMap.Mons) {
+	others, safe := status.quorumWithout(name)
+	if !safe {
 		return invalid(fmt.Errorf("replacing monitor %s would leave %d of %d monitors in quorum; add a monitor first", name, others, len(status.MonMap.Mons)))
 	}
 	return nil

@@ -314,8 +314,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	}
 	member := status.hasMonitor(name)
 	if member {
-		remaining := len(status.withoutMonitor(name).QuorumNames)
-		if len(status.MonMap.Mons) <= 1 || !monitorMajority(remaining, len(status.MonMap.Mons)) {
+		if _, safe := status.quorumWithout(name); !safe {
 			return errors.New("removing this monitor would lose quorum; add a replacement first")
 		}
 	}
@@ -403,15 +402,12 @@ func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
 	if c == nil {
 		return errors.New("ceph cluster is unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
 	return c.monitorTopology().refreshMonitorConfig(ctx)
 }
 
