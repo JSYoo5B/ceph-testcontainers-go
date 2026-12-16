@@ -269,10 +269,10 @@ func exportDigest(t *testing.T, ctx context.Context, admin testcontainers.Contai
 
 // engineKernel is the engine kernel's own view, read from the host PID
 // namespace without the owner records: the client ID of each RBD device and
-// the ext4 mounts of every mount namespace by device.
+// the ext4 and XFS mounts of every mount namespace by device.
 type engineKernel struct {
 	Devices map[string]string
-	Ext4    map[string][]string
+	Mounts  map[string][]string
 }
 
 const kernelInventory = `import errno, json, os, re
@@ -317,11 +317,11 @@ for pid in pids:
     for line in lines:
         fields, fs = line.split(b" - ", 1)
         kind, source, _ = fs.split(None, 2)
-        if kind == b"ext4" and source.startswith(b"/dev/rbd"):
+        if kind in (b"ext4", b"xfs") and source.startswith(b"/dev/rbd"):
             parts = fields.split()
             mounts.setdefault(parts[2].decode(), set()).add(os.fsdecode(parts[4]))
 
-print(json.dumps({"devices": devices, "ext4": {k: sorted(v) for k, v in mounts.items()}}))`
+print(json.dumps({"devices": devices, "mounts": {k: sorted(v) for k, v in mounts.items()}}))`
 
 func readEngineKernel(t *testing.T, ctx context.Context, cluster *ceph.Container) engineKernel {
 	t.Helper()
@@ -330,7 +330,7 @@ func readEngineKernel(t *testing.T, ctx context.Context, cluster *ceph.Container
 	defer func() { _ = probe.Terminate(ctx) }()
 	out := harness.ExecOutput(t, ctx, probe, "python3", "-c", kernelInventory)
 	var state engineKernel
-	if err := json.Unmarshal([]byte(out), &state); err != nil || state.Devices == nil || state.Ext4 == nil {
+	if err := json.Unmarshal([]byte(out), &state); err != nil || state.Devices == nil || state.Mounts == nil {
 		t.Fatalf("incomplete engine kernel inventory: %q, %v", out, err)
 	}
 	return state
@@ -356,7 +356,7 @@ func requireKernelReleased(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		t.Fatalf("the fixture's device %s of %s is still mapped", m.Device.Path, m.Device.ClientID)
 	}
 	if m.Mount.Device != "" {
-		if points := state.Ext4[m.Mount.Device]; len(points) > 0 {
+		if points := state.Mounts[m.Mount.Device]; len(points) > 0 {
 			t.Fatalf("the fixture's filesystem %s is still mounted at %v", m.Mount.Device, points)
 		}
 	}
@@ -456,7 +456,7 @@ for i in $(seq 120); do ceph osd pool ls detail | grep "'`+fsPool+`'" | grep -q 
 }
 
 // formatterRunning returns the ID of a running container of the formatter
-// image img whose mkfs.ext4 has started, or "".
+// image img whose mkfs has started, or "".
 func formatterRunning(t *testing.T, ctx context.Context, img string) string {
 	t.Helper()
 	docker, err := mobycl.New(mobycl.FromEnv)
@@ -504,13 +504,26 @@ func trashIDs(t *testing.T, ctx context.Context, admin testcontainers.Container)
 // mkfs.ext4 is script, and removes it when the test ends.
 func buildFormatter(t *testing.T, ctx context.Context, script string) string {
 	t.Helper()
-	files := map[string]string{
-		"Dockerfile": "FROM " + fsToolImage + "\nCOPY mkfs.ext4 /usr/local/sbin/mkfs.ext4\nRUN chmod 0755 /usr/local/sbin/mkfs.ext4\n",
-		"mkfs.ext4":  "#!/bin/sh\n" + script + "\n",
-	}
+	return buildScriptFormatter(t, ctx, "mkfs.ext4", script)
+}
+
+func buildScriptFormatter(t *testing.T, ctx context.Context, tool, script string) string {
+	t.Helper()
+	return buildFilesystemTools(t, ctx, map[string]string{
+		"Dockerfile": fmt.Sprintf("FROM %s\nCOPY %s /usr/local/sbin/%s\nRUN chmod 0755 /usr/local/sbin/%s\n", fsToolImage, tool, tool, tool),
+		tool:         "#!/bin/sh\n" + script + "\n",
+	})
+}
+
+func buildFilesystemTools(t *testing.T, ctx context.Context, files map[string]string) string {
+	t.Helper()
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
-	names := []string{"Dockerfile", "mkfs.ext4"}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
 	for _, name := range names {
 		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(files[name])), ModTime: time.Unix(0, 0)}); err != nil {
 			t.Fatal(err)
@@ -587,6 +600,11 @@ func checkFilesystemPreflight(t *testing.T, ctx context.Context, cluster *ceph.C
 // debugfs from a snapshot and through a second SUT, and releases the mount,
 // mapping and image while a bystander mapping keeps its identity and bytes.
 func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	checkFreshFilesystem(t, "ext4", freshFilesystem(), opts...)
+}
+
+func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts ...testcontainers.ContainerCustomizer) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	cluster, admin, identity := fsCluster(t, ctx, opts...)
@@ -603,7 +621,12 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Helper()
 		return releaseKRBDMount(t, ctx, cluster, m, m.Terminate(ctx))
 	}
-	fresh := freshFilesystem()
+
+	if xfs, ok := fresh.(krbd.XFS); ok {
+		stalls := buildScriptFormatter(t, ctx, "mkfs.xfs", "exec sleep 600")
+		xfs.FormatImage = stalls
+		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, xfs)
+	}
 	checkFilesystemPreflight(t, ctx, cluster, fresh, preflight.StateObserved)
 	fixture, err := runKRBDWithCleanup(t, ctx, cluster, fsConfig(cluster, identity, "volume", fresh), release)
 	if err != nil {
@@ -620,15 +643,22 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	if *mounted != fixture.Mount || len(harness.WithoutInheritedCopies(holders, fixture.Mount.MountPoint)) != 0 {
 		t.Fatalf("observed %+v with holders %+v, Run confirmed %+v", *mounted, holders, fixture.Mount)
 	}
-	if mounted.Type != "ext4" || mounted.Device != fmt.Sprintf("%d:%d", d.Major, d.Minor) || mounted.Source != d.Path {
-		t.Fatalf("the mount %+v is not ext4 on the mapping %+v", *mounted, d)
+	if mounted.Type != kind || mounted.Device != fmt.Sprintf("%d:%d", d.Major, d.Minor) || mounted.Source != d.Path {
+		t.Fatalf("the mount %+v is not the selected filesystem on the mapping %+v", *mounted, d)
 	}
-	if got := blkidOf(t, ctx, d.Path); !strings.Contains(got, `UUID="`+mounted.UUID+`"`) || !strings.Contains(got, `TYPE="ext4"`) {
+	if got := blkidOf(t, ctx, d.Path); !strings.Contains(got, `UUID="`+mounted.UUID+`"`) || !strings.Contains(got, `TYPE="`+kind+`"`) {
 		t.Fatalf("blkid reads %s, the fixture reports UUID %s", got, mounted.UUID)
 	}
 
+	state := readEngineKernel(t, ctx, cluster)
+	if !slices.Contains(state.Mounts[mounted.Device], mounted.MountPoint) || state.Devices[d.Device] != d.ClientID {
+		t.Fatalf("live filesystem missing: %+v", state)
+	}
+	if kind == "xfs" && slices.Contains(strings.Split(mounted.Options, ","), "nouuid") {
+		t.Fatal("fresh mount bypasses UUID check")
+	}
 	sut := startSUT(t, ctx, fixture, fsUser)
-	if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mounted.Device, Root: "/", Type: "ext4", Source: d.Path}) {
+	if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mounted.Device, Root: "/", Type: kind, Source: d.Path}) {
 		t.Fatalf("the SUT has %+v at /data, want the fixture's %+v", got, *mounted)
 	}
 	if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data"); got != "1000:1000 750" {
@@ -675,31 +705,33 @@ func testKRBDFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		t.Fatal(err)
 	}
 	after := fixture.Mount
-	if after.UUID != before.UUID || after.Device != before.Device || after.Type != "ext4" || after.MountPoint != before.MountPoint {
+	if after.UUID != before.UUID || after.Device != before.Device || after.Type != kind || after.MountPoint != before.MountPoint {
 		t.Fatalf("the remount %+v is not the filesystem %+v", after, before)
 	}
 	t.Logf("KRBD_FS_REMOUNT before=%+v after=%+v", before, after)
 
-	// An independent reader: debugfs reads the payload from a read-only
-	// mapping of a snapshot taken after the clean unmount, without the
-	// kernel's ext4.
-	harness.ExecOutput(t, ctx, admin, "rbd", "snap", "create", fsPool+"/volume@check")
-	snapshot := requireKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: identity, Pool: fsPool, Image: "volume", Snapshot: "check", ReadOnly: true})
-	reader := startContainer(t, ctx, fsToolImage, snapshot.WithDevice("/dev/xvdb"))
-	if got := fsMust(t, ctx, reader, `debugfs -R "cat /payload" /dev/xvdb 2>/dev/null | sha256sum | cut -d' ' -f1`); got != written {
-		t.Fatalf("debugfs reads %s from the snapshot, the SUT wrote %s", got, written)
-	}
-	if got := fsMust(t, ctx, reader, `dumpe2fs -h /dev/xvdb 2>/dev/null | awk '/^Filesystem UUID:/ {print $3}'`); got != before.UUID {
-		t.Fatalf("the snapshot's filesystem UUID is %s, want %s", got, before.UUID)
-	}
-	if err := reader.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := snapshot.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	harness.ExecOutput(t, ctx, admin, "rbd", "snap", "rm", fsPool+"/volume@check")
+	if kind == "ext4" {
+		// An independent reader: debugfs reads the payload from a read-only
+		// mapping of a snapshot taken after the clean unmount, without the
+		// kernel's ext4.
+		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "create", fsPool+"/volume@check")
+		snapshot := requireKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: identity, Pool: fsPool, Image: "volume", Snapshot: "check", ReadOnly: true})
+		reader := startContainer(t, ctx, fsToolImage, snapshot.WithDevice("/dev/xvdb"))
+		if got := fsMust(t, ctx, reader, `debugfs -R "cat /payload" /dev/xvdb 2>/dev/null | sha256sum | cut -d' ' -f1`); got != written {
+			t.Fatalf("debugfs reads %s from the snapshot, the SUT wrote %s", got, written)
+		}
+		if got := fsMust(t, ctx, reader, `dumpe2fs -h /dev/xvdb 2>/dev/null | awk '/^Filesystem UUID:/ {print $3}'`); got != before.UUID {
+			t.Fatalf("the snapshot's filesystem UUID is %s, want %s", got, before.UUID)
+		}
+		if err := reader.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := snapshot.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "rm", fsPool+"/volume@check")
 
+	}
 	again := startSUT(t, ctx, fixture, fsUser)
 	if got := fsMust(t, ctx, again, digestScript("/data/payload")); got != written {
 		t.Fatalf("the SUT reads %s after the remount, wrote %s", got, written)
@@ -912,45 +944,9 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 	// cancellation lands after the image was created and mapped and before
 	// anything was formatted or mounted.
 	t.Run("cancellation while formatting", func(t *testing.T) {
-		short, stop := context.WithCancel(ctx)
-		defer stop()
-		running := make(chan string, 1)
-		go func() {
-			defer stop()
-			for short.Err() == nil {
-				if id := formatterRunning(t, short, stalls); id != "" {
-					running <- id
-					return
-				}
-				time.Sleep(200 * time.Millisecond)
-			}
-		}()
 		f := freshFilesystem()
 		f.FormatImage = stalls
-		m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "mapped", f)))
-		if m != nil {
-			t.Cleanup(func() { _ = m.Terminate(context.Background()) })
-		}
-		if rbdBusMissing(err) {
-			t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
-		}
-		var formatter string
-		select {
-		case formatter = <-running:
-		default:
-		}
-		if formatter == "" || !errors.Is(err, context.Canceled) || m == nil || m.Prepared.ID == "" || m.Device.ClientID == "" {
-			t.Fatalf("Run cancelled while formatting returned %v (formatter %q)", err, formatter)
-		}
-		t.Logf("KRBD_FS_FAILURE cancellation while formatting: %v", err)
-		state := readEngineKernel(t, ctx, cluster)
-		if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Ext4[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
-			t.Fatalf("the partial state is not the created, mapped and unmounted image: %+v", state)
-		}
-		if id := formatterRunning(t, ctx, stalls); id != "" {
-			t.Fatalf("the interrupted formatter %s is left running", id)
-		}
-		terminate(t, m)
+		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, f)
 	})
 
 	// Terminate unmounts and unmaps, moves the image to the trash and then
@@ -972,7 +968,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 		t.Logf("KRBD_FS_FAILURE release after mounting: %v", err)
 		state := readEngineKernel(t, ctx, cluster)
 		trashed := trashIDs(t, ctx, admin)
-		if state.Devices[m.Device.Device] == m.Device.ClientID || len(state.Ext4[m.Mount.Device]) != 0 || trashed[m.Prepared.ID] != "mounted" {
+		if state.Devices[m.Device.Device] == m.Device.ClientID || len(state.Mounts[m.Mount.Device]) != 0 || trashed[m.Prepared.ID] != "mounted" {
 			t.Fatalf("the partial state is not the released mount and mapping with the image in the trash: %+v, trash %v", state, trashed)
 		}
 		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "purge", "--pool", fsPool, "--image-id", m.Prepared.ID)
@@ -1003,11 +999,16 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 // SUT holds them, and then to unmount the filesystem before it unmaps the
 // device, through the same owner record.
 func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	checkFilesystemOwnerLoss(t, freshFilesystem(), opts...)
+}
+
+func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testcontainers.ContainerCustomizer) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	cluster, _, identity := fsCluster(t, ctx, opts...)
 	helperImage := harness.StaticFacts(cluster).Images.Client
-	m, err := krbd.Run(ctx, helperImage, krbd.WithConfig(fsConfig(cluster, identity, "orphan", freshFilesystem())))
+	m, err := krbd.Run(ctx, helperImage, krbd.WithConfig(fsConfig(cluster, identity, "orphan", fresh)))
 	if m != nil {
 		// The helper is gone below; this releases it if the test fails
 		// before.
@@ -1038,7 +1039,7 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 		t.Fatal(err)
 	}
 	r := resource(inventory)
-	if r == nil || r.Outcome != kernelclient.OutcomeRetained || r.Mount == nil || r.Mount.UUID != m.Mount.UUID || len(r.Holders) == 0 {
+	if r == nil || r.Outcome != kernelclient.OutcomeRetained || r.Mount == nil || r.Mount.Type != m.Mount.Type || r.Mount.UUID != m.Mount.UUID || len(r.Holders) == 0 {
 		t.Fatalf("the orphaned filesystem held by the SUT is %+v", r)
 	}
 	inventory, err = kernelclient.Recover(ctx, helperImage)
@@ -1049,7 +1050,7 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 		t.Fatalf("Recover acted on a held filesystem: %+v", r)
 	}
 	state := readEngineKernel(t, ctx, cluster)
-	if state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Ext4[m.Mount.Device]) == 0 {
+	if state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Mounts[m.Mount.Device]) == 0 {
 		t.Fatalf("Recover released a held filesystem or its device: %+v", state)
 	}
 	if got := fsMust(t, ctx, sut, digestScript("/data/payload")); got != written {
@@ -1076,7 +1077,7 @@ func testKRBDFilesystemOwnerLoss(t *testing.T, opts ...testcontainers.ContainerC
 	report, _ := json.Marshal(inventory.Resources)
 	t.Logf("KRBD_FS_OWNER_LOSS %s", report)
 	state = readEngineKernel(t, ctx, cluster)
-	if state.Devices[m.Device.Device] == m.Device.ClientID || len(state.Ext4[m.Mount.Device]) > 0 {
+	if state.Devices[m.Device.Device] == m.Device.ClientID || len(state.Mounts[m.Mount.Device]) > 0 {
 		t.Fatalf("Recover left the filesystem or its device: %+v", state)
 	}
 	inventory, err = kernelclient.Inspect(ctx, helperImage)
@@ -1393,4 +1394,50 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	if left := inventory.Unresolved(); len(left) != 0 {
 		t.Fatalf("the refusals left records: %+v", left)
 	}
+}
+
+// checkInterruptedFormatter cancels after a formatter has the owned
+// mapping open, and checks the exact resources left for Terminate.
+func checkInterruptedFormatter(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, identity *ceph.ClientConfig, stalls string, f krbd.Filesystem) {
+	t.Helper()
+	short, stop := context.WithCancel(ctx)
+	defer stop()
+	running := make(chan string, 1)
+	go func() {
+		defer stop()
+		for short.Err() == nil {
+			if id := formatterRunning(t, short, stalls); id != "" {
+				running <- id
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
+	m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "mapped", f)))
+	if m != nil {
+		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
+	}
+	if rbdBusMissing(err) {
+		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
+	}
+	var formatter string
+	select {
+	case formatter = <-running:
+	default:
+	}
+	if formatter == "" || !errors.Is(err, context.Canceled) || m == nil || m.Prepared.ID == "" || m.Device.ClientID == "" {
+		t.Fatalf("Run cancelled while formatting returned %v (formatter %q)", err, formatter)
+	}
+	t.Logf("KRBD_FS_FAILURE cancellation while formatting: %v", err)
+	state := readEngineKernel(t, ctx, cluster)
+	if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Mounts[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
+		t.Fatalf("the partial state is not the created, mapped and unmounted image: %+v", state)
+	}
+	if id := formatterRunning(t, ctx, stalls); id != "" {
+		t.Fatalf("the interrupted formatter %s is left running", id)
+	}
+	if err := m.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireReleased(t, ctx, cluster, admin, m)
 }

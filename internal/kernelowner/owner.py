@@ -17,7 +17,7 @@ The child that removes an empty mount point is no kernel client command and
 does not hold the lock.
 
 The record of a kernel RBD mapping that a filesystem fixture prepared also
-holds the ext4 mount of its device (key "fs", with its own intent and
+holds the filesystem mount of its device (key "fs", with its own intent and
 confirmed phases). The mount is released before the mapping, and a consumer
 that holds the mount holds the mapping too.
 """
@@ -983,24 +983,41 @@ def device_path(m):
     return "%s/rbd%s" % (DEV, m["id"])
 
 
-def ext4_uuid(path):
-    """The UUID of an extent-capable ext4 superblock of the device at path,
-    or "" when the device has none."""
+def read_superblock(path, offset):
     try:
         fd = os.open(path, os.O_RDONLY)
         try:
-            data = os.pread(fd, 1024, 1024)
+            return os.pread(fd, 1024, offset)
         finally:
             os.close(fd)
     except OSError as e:
         raise Unreadable("cannot read %s: %s" % (path, e.strerror or e)) from e
+
+
+def xfs_uuid(path):
+    """Read the primary XFS UUID. Reject an external log or realtime device."""
+    data = read_superblock(path, 0)
+    if (len(data) < 512 or data[:4] != b"XFSB" or any(data[16:24])
+            or not any(data[48:56]) or not any(data[32:48])):
+        return ""
+    return format_uuid(data[32:48])
+
+
+def format_uuid(raw):
+    u = raw.hex()
+    return "%s-%s-%s-%s-%s" % (u[:8], u[8:12], u[12:16], u[16:20], u[20:])
+
+
+def ext4_uuid(path):
+    """The UUID of an extent-capable ext4 superblock of the device at path,
+    or "" when the device has none."""
+    data = read_superblock(path, 1024)
     if len(data) < 0x78 or int.from_bytes(data[0x38:0x3A], "little") != EXT_MAGIC:
         return ""
     # ext2 and ext3 share the magic. Require the ext4 extents feature.
     if not int.from_bytes(data[0x60:0x64], "little") & 0x40 or not any(data[0x68:0x78]):
         return ""
-    u = data[0x68:0x78].hex()
-    return "%s-%s-%s-%s-%s" % (u[:8], u[8:12], u[12:16], u[16:20], u[20:])
+    return format_uuid(data[0x68:0x78])
 
 
 def blank(path, size):
@@ -1060,7 +1077,7 @@ def cmd_blank(rid, holder, lock_seconds):
     emit(status="ok", native=current)
 
 
-FS_UUID = {"ext4": ext4_uuid}
+FS_UUID = {"ext4": ext4_uuid, "xfs": xfs_uuid}
 
 
 def check_fs_record(record):
@@ -1161,9 +1178,9 @@ def fs_release(record, engine, lockfd):
 
 
 def cmd_fsmount(rid, spec, lock_seconds):
-    """Mounts the ext4 filesystem of the record's device at the record's
+    """Mounts the selected filesystem of the record's device at the record's
     mount point in the engine daemon's mount namespace. It never formats:
-    a device without an ext4 superblock, or with another UUID than the one
+    a device without the expected superblock, or with another UUID than the one
     spec expects, is refused before the mount."""
     lockfd = lock(lock_seconds, rid)
     record, current = present_mapping(rid)
@@ -1174,16 +1191,17 @@ def cmd_fsmount(rid, spec, lock_seconds):
         refuse("invalid", "missing or unsupported filesystem type")
     with open(PROC + "/filesystems") as f:
         if not any(line.split() and line.split()[-1] == kind for line in f):
-            refuse("unregistered", "the engine kernel has no ext4 filesystem type registered; nothing was mounted, so nothing asked to load a module")
+            refuse("unregistered", f"the engine kernel has no {kind} filesystem type registered; nothing was mounted, so nothing asked to load a module")
     uuid = FS_UUID[kind](device_path(current))
     if not uuid:
-        refuse("invalid", "the device has no ext4 superblock; nothing was mounted or formatted")
+        refuse("invalid", f"the device has no {kind} superblock; nothing was mounted or formatted")
     if spec.get("uuid") and uuid != spec["uuid"]:
         refuse("invalid", "the device's filesystem UUID %s is not the expected %s; nothing was mounted" % (uuid, spec["uuid"]))
     engine = engine_pid()
     point = "%s/%s" % (MOUNTS, rid)
     record["fs"] = {"phase": "intent", "point": point, "uuid": uuid, "fstype": kind}
     save(record)
+    options = b"nouuid" if kind == "xfs" and spec.get("clone") else None
     flags = MS_RDONLY if current.get("read_only") else 0
     r, w = os.pipe()
     pid = os.fork()
@@ -1195,7 +1213,7 @@ def cmd_fsmount(rid, spec, lock_seconds):
             setns(engine, "mnt", CLONE_NEWNS)
             private_mounts()
             os.makedirs(point, mode=0o755, exist_ok=True)
-            if libc().mount(current["path"].encode(), point.encode(), kind.encode(), flags, None) != 0:
+            if libc().mount(current["path"].encode(), point.encode(), kind.encode(), flags, options) != 0:
                 code = ctypes.get_errno()
         except OSError as e:
             code = e.errno or errno.EIO
@@ -1212,6 +1230,8 @@ def cmd_fsmount(rid, spec, lock_seconds):
         native = dict(entry, point=point, uuid=uuid)
         record["fs"] = {"phase": "confirmed", "native": native, "fstype": kind, "uuid": uuid}
         save(record)
+        if kind == "xfs" and ("nouuid" in entry["options"].split(",")) != bool(options):
+            emit(status="uncertain", message="unexpected XFS UUID policy on the mounted device; the record is kept for recovery")
         owner = spec.get("owner")
         if owner:
             # The root directory of the mounted filesystem, through the

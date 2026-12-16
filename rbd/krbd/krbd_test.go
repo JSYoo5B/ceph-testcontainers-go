@@ -415,3 +415,27 @@ func TestFilesystemCarrier(t *testing.T) {
 		}
 	}
 }
+
+func TestXFSPlan(t *testing.T) {
+	src := SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}
+	option := WithConfig(Config{Filesystem: &XFS{Source: &src}})
+	src.Image = "changed"
+	plan, err := filesystemOf(option.config.Filesystem)
+	if err != nil || plan.kind != "xfs" || plan.Source.Image != "seed" || plan.validate() != nil {
+		t.Fatalf("clone %+v: %v", plan, err)
+	}
+	fresh := XFS{SizeMiB: 512, FormatImage: "formatter"}
+	plan, err = filesystemOf(fresh)
+	if err != nil || plan.validate() != nil || plan.formatCommand("id", plan.SizeMiB) != `set -e
+mkdir /tmp/krbd-id
+cd /tmp/krbd-id
+mkfs.xfs -q -K -m uuid=id -d file=1,name=volume,size=512m </dev/null
+dd if=volume of=/dev/xvdb bs=1M conv=sparse,fsync` {
+		t.Fatalf("formatter %+v: %v", plan, err)
+	}
+	for _, fs := range []Filesystem{(*XFS)(nil), XFS{}, XFS{Source: &src, Mode: 0755}, XFS{Source: &src, FormatImage: "formatter"}, XFS{Source: &src, SizeMiB: 512}} {
+		if validateFilesystem(Config{Filesystem: fs}) == nil {
+			t.Fatalf("accepted %+v", fs)
+		}
+	}
+}

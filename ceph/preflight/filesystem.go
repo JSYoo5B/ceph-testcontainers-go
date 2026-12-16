@@ -54,7 +54,7 @@ func (fs filesystemChecks) registration(ctx context.Context, helper probeContain
 
 func (fs filesystemChecks) lookup(ctx context.Context, probes prober, r *resources) error {
 	const key = CheckKeyKernelRBDFormatter
-	guidance := "use a formatter image with sh, sleep and mkfs." + fs.kind
+	guidance := "use a formatter image with sh, sleep and " + krbdconfig.FormatterTools(fs.kind)
 	helper, err := r.container(ctx, probes, "kernel.rbd.formatter", fs.formatter,
 		testcontainers.WithEntrypoint("sleep", "infinity"), testcontainers.WithCmd(),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.NetworkMode = "none" }))
@@ -66,7 +66,7 @@ func (fs filesystemChecks) lookup(ctx context.Context, probes prober, r *resourc
 	case err != nil || ctx.Err() != nil || commandFailed(result):
 		return probeFailed(ctx, errors.Join(err, errors.New("incomplete tool lookup")), r.report, key, guidance)
 	case result.ExitCode == krbdconfig.FormatterMissing:
-		r.report.set(key, StateUnavailable, KindImage, SourceHelperProbe, "the formatter lacks mkfs."+fs.kind, guidance)
+		r.report.set(key, StateUnavailable, KindImage, SourceHelperProbe, "the formatter lacks "+krbdconfig.FormatterTools(fs.kind), guidance)
 	case result.ExitCode != 0:
 		return probeFailed(ctx, errors.New("formatter lookup failed"), r.report, key, guidance)
 	default:

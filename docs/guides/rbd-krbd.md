@@ -3,7 +3,7 @@
 Import `github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd` to map an existing
 RBD image of a fixture cluster with the engine kernel's RBD client and hand
 the block device to the system under test in a separately started container,
-or to prepare a mounted ext4 filesystem on a new image and hand its tree to a
+or to prepare a mounted ext4 or XFS filesystem on a new image and hand its tree to a
 file-based system under test (see [Filesystem mode](#filesystem-mode)).
 The [rbd package](rbd.md) itself never maps through the kernel. See
 [API purpose and purpose tags](api-purpose.md).
@@ -175,20 +175,20 @@ the same address. A longer cut is not verified.
 
 ## Filesystem mode
 
-Pass a `krbd.Ext4` value in the `krbd.Filesystem` interface. A nil interface
+Pass a `krbd.Ext4` or `krbd.XFS` value in the `krbd.Filesystem` interface. A nil interface
 selects raw mapping. `WithConfig` copies the value and its snapshot source,
 including when given a non-nil pointer. Run rejects typed nil pointers and
 unknown implementations before setup. Use the same value for
 [`ceph/preflight`](ceph-preflight.md) in `Request.Filesystem` with
 `CapabilityKernelRBD`. Run repeats the checks before creating an image.
 
-`Config.Filesystem` turns the fixture into a disposable ext4 filesystem for a
+`Config.Filesystem` turns the fixture into a disposable filesystem for a
 file-based system under test. Run creates the image `Config.Image` itself in
-`Config.Pool` and `Config.Namespace`, maps it as above, and mounts its ext4
+`Config.Pool` and `Config.Namespace`, maps it as above, and mounts its selected
 filesystem in the engine daemon's mount namespace. `mapping.WithMount("/data")`
 hands the mounted tree to the consumer's container as a bind mount, so the
 consumer needs no Ceph or filesystem tool, credential, device or privilege.
-The tested fresh size is 64 MiB. The on-disk check requires the ext4
+The tested fresh ext4 size is 64 MiB. The ext4 check requires the
 extents feature and a nonzero UUID, including on snapshot sources.
 The raw mode stays as it is for consumers that prepare their own filesystem;
 `WithDevice` refuses a filesystem fixture, whose device carries a mounted
@@ -197,7 +197,7 @@ filesystem.
 | Field | Fresh filesystem | Clone of a snapshot |
 | --- | --- | --- |
 | `SizeMiB` | size of the new image | must be zero |
-| `FormatImage` | image of the formatter, with `sh`, `sleep` and `mkfs.ext4` | must be empty |
+| `FormatImage` | image of the formatter, with `sh`, `sleep` and the matching `mkfs.ext4` or `mkfs.xfs` | must be empty |
 | `UID`, `GID`, `Mode` | owner and permissions of the root directory (mode zero is `0755`) | must be zero |
 | `Source` | nil | the existing snapshot, with optional `ImageID` and `SnapshotID` pins |
 
@@ -217,11 +217,48 @@ sut, err := testcontainers.Run(ctx, sutImage, volume.WithMount("/data"),
 testcontainers.CleanupContainer(t, sut)
 ```
 
+### XFS volumes
+
+Use a kernel that already lists `xfs` in `/proc/filesystems`. Build the
+formatter for the compiled `ExampleXFS`
+with `docker build -t krbd-xfs .` from this Dockerfile.
+
+```dockerfile
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends xfsprogs
+```
+
+Use GNU `dd` and writable space in the formatter for a sparse file the size
+of the new image. Direct `mkfs.xfs` can require permission to change the
+device block size. The isolated formatter creates the filesystem in that
+file and copies it to the verified fresh mapping with `dd conv=sparse,fsync`.
+It needs no additional capabilities. The container owns the temporary file.
+
+Start with 512 MiB. Formatter minimums depend on the tool version and
+geometry. Use one whole device with an internal log and no realtime device.
+The fixture checks the primary XFS magic and nonzero UUID. The kernel
+checks mount compatibility.
+
+For two writable trees, prepare a consistent XFS seed offline or unmount it
+cleanly before taking the snapshot. Give each fixture a different destination
+image name and the same `krbd.XFS{Source: source}`. Set only `Source`.
+Set `useXFS` in `ExampleRun_clone` to try both children with the same formatter image for the seed.
+Each verified XFS clone mounts with `nouuid`, including after `Remount`.
+This bypasses the kernel's duplicate UUID check without rewriting the UUID.
+Run and Remount check the actual mount options. Fresh XFS volumes use normal
+UUID checks. Use image and parent IDs, the kernel mapping and mount identity
+to distinguish the two copies. Matching UUIDs alone cannot identify a clone
+or authorize recovery.
+
+Run `TestKRBDXFS` in the optional `krbd_filesystem` batch to exercise
+fresh volumes, concurrent clones, [live growth](#live-growth) and recovery
+after owner loss.
+
 ### Preparation
 
 1. Run refuses, before it creates anything, an engine kernel without the
-   `ext4` filesystem type (`ceph.ErrEnvironmentUnavailable`; nothing asks for
-   a module), a formatter image without `mkfs.ext4`
+   selected filesystem type (`ceph.ErrEnvironmentUnavailable`; nothing asks for
+   a module), a formatter image without the matching tool
    (`ceph.ErrImageCapability`) and a destination name that already exists
    (`ceph.ErrInvalidRequest`): it never adopts, maps for formatting or formats
    an existing image.
@@ -241,17 +278,17 @@ testcontainers.CleanupContainer(t, sut)
 4. For a fresh filesystem, it starts a container of `FormatImage` whose main
    process holds the owned device open, checks under the engine lock that the
    device it holds is the record's mapping and that its first and last MiB
-   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard` without `-F` there.
+   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard` or
+   `mkfs.xfs -K -m uuid=<uuid>` without forcing either formatter.
    The open device cannot be unmapped, nor its device numbers reused, until
    the container is removed. That container gets the owned device and
    nothing else: no privilege, network, credential or other device. A
    formatter that could not be removed stays a fixture resource, and
    Terminate removes it before it releases the device. The Ceph role images have
-   no `mkfs.ext4`, and the fixture's ordinary startup needs none; select any
-   image with e2fsprogs.
-5. It mounts the device with type `ext4` in the engine daemon's mount
+   no formatter requirement. Supply an image with e2fsprogs or xfsprogs.
+5. It mounts the device with the selected type in the engine daemon's mount
    namespace at `/run/ctg-kernel-clients/mounts/<RecordID>`, after it read
-   the ext4 superblock from the device; for a fresh filesystem the UUID must
+   the selected superblock from the device; for a fresh filesystem the UUID must
    be the one it formatted with. It confirms the mount by the mapping's
    device numbers and path, records it in the owner record, and sets the
    root directory's owner and mode. `Mount` holds it; `ObserveMount` reads it
@@ -263,18 +300,18 @@ reattach the SUT's data; it is refused while a consumer holds the mount.
 
 ### Clone of a snapshot
 
-`Ext4.Source` gives each test its own writable copy of a prepared
+`Ext4.Source` or `XFS.Source` gives each test its own writable copy of a prepared
 filesystem: Run clones the snapshot into the new image and mounts the clone's
 filesystem without formatting it. Two fixtures from one snapshot are
 independent: a write to one changes neither the other nor the snapshot.
 
 - **The caller prepares the source.** It is an existing snapshot of the same
-  cluster whose content is a whole-device ext4 filesystem, written for
+  cluster whose content is a whole-device ext4 or XFS filesystem, written for
   example through a raw mapping of this package and a tool container
   (`mke2fs -d` populates a filesystem without mounting it). Make it
   consistent before the snapshot: stop or quiesce the writer, or unmount the
   filesystem. The fixture does not certify the application's data, and an
-  uncoordinated snapshot may need ext4 journal recovery or not mount.
+  uncoordinated snapshot may need journal recovery or not mount.
 - **Clone prerequisites.** Protect the snapshot (`rbd snap protect`) unless
   the cluster clones with format 2, which a minimum compatible client of
   mimic or later selects; an unprotected snapshot under format 1 is refused
@@ -390,7 +427,7 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   librbd for the resize and takes it back for the consumer's next write.
   The consumer keeps its open device, whose capacity
   (`blockdev --getsize64`) grows in place; nothing is mapped again.
-- **Filesystem mode.** The mounted ext4 filesystem keeps its size when the
+- **ext4.** The mounted ext4 filesystem keeps its size when the
   device grows. The SUT grows it online with `resize2fs <device>`, for which
   it needs the fixture's mount (`WithMount`), the mapping's device at
   `Device.Path` in its own container, so that `resize2fs` finds the mount by
@@ -412,6 +449,20 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   ext4 may change its superblock options as it grows (such as
   `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
   take them as the mount's identity. Shrinking is not covered.
+- **XFS.** Give the management container the verified mount through
+  `volume.WithMount("/data")` and `CAP_SYS_ADMIN`. The tested xfsprogs
+  6.1.0 setup also gives that container read and write access to the
+  mapped device at `volume.Device.Path`. The file consumer needs only
+  the mount and can keep a file open throughout.
+  After the image and device grow, check that `xfs_info /data` still
+  reports the original data block count and block size. Run
+  `xfs_growfs -d /data` in the management container against the mount
+  path. Verify the larger data geometry with `xfs_info` and check usable
+  capacity and free space independently from the consumer. Internal log
+  and metadata consume space, so raw image size cannot predict free space.
+  Check that the mount and UUID stayed the same, the open file still
+  returns the original bytes and new writes persist. This covers online
+  data growth on a single device.
 
 ## Handing writes over to a replacement
 
@@ -453,11 +504,11 @@ filesystem read-write through two mappings of one image.
 
 ## Limits
 
-- One filesystem, ext4, on the whole device. No partitions and no other
+- One filesystem, ext4 or XFS, on the whole device. No partitions and no other
   filesystem; the fixture neither resizes nor grows it (see
   [Live growth](#live-growth)).
-- The engine kernel mounts what the formatter's `mkfs.ext4` makes: an older
-  kernel may refuse the default features of a newer e2fsprogs.
+- The engine kernel mounts what the formatter makes: an older
+  kernel may refuse the default features of a newer e2fsprogs or xfsprogs.
 - The mapping belongs to the engine kernel, not to a container. A test
   process that dies leaves it mapped until `kernelclient.Recover`.
 - Docker Desktop and Linux engines whose kernel registers the RBD driver.

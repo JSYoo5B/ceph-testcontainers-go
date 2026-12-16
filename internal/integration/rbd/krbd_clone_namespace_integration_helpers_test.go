@@ -97,7 +97,7 @@ func testKRBDFilesystemCloneNamespace(t *testing.T) {
 	}
 	sut := startSUT(t, ctx, m, fsUser)
 	before := readEngineKernel(t, ctx, cluster)
-	if before.Devices[m.Device.Device] != m.Device.ClientID || len(before.Ext4[m.Mount.Device]) == 0 ||
+	if before.Devices[m.Device.Device] != m.Device.ClientID || len(before.Mounts[m.Mount.Device]) == 0 ||
 		before.Devices[bystander.Device.Device] != bystander.Device.ClientID {
 		t.Fatalf("kernel inventory failed to identify the live mappings and mount: %+v", before)
 	}

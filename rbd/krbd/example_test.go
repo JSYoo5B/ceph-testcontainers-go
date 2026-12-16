@@ -190,14 +190,26 @@ func removeSnapshot(admin testcontainers.Container) bool {
 	return true
 }
 
-// A prepared ext4 snapshot seeds two independent filesystem fixtures: each
+// A prepared ext4 or XFS snapshot seeds two independent filesystem fixtures: each
 // clones the snapshot into its own image and mounts the clone without
 // formatting it, so a SUT's write to one leaves the other and the snapshot
 // unchanged. The caller seeds the source through a raw mapping and a tool
-// container (mke2fs -d writes a populated filesystem without mounting it),
+// container (both formatters populate the filesystem offline),
 // snapshots and protects it, and keeps it until the clones are gone. This
 // example is compiled, not run.
 func ExampleRun_clone() {
+	// Set useXFS to true with the krbd-xfs image from the kernel RBD guide.
+	const useXFS = false
+	source := &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}
+	var filesystem krbd.Filesystem = krbd.Ext4{Source: source}
+	formatter, size := "debian:bookworm-slim", "64"
+	populate := "mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null"
+	if useXFS {
+		filesystem = krbd.XFS{Source: source}
+		formatter, size = "krbd-xfs", "512"
+		populate = `printf '%s\n' ignored '0 0' 'd--755 0 0' 'data ---644 0 0 /seed/data' '$' >/tmp/proto && mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m && dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync`
+	}
+
 	// Finish seeding and unmap before taking the shared base snapshot.
 	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
@@ -229,7 +241,7 @@ func ExampleRun_clone() {
 	if err != nil {
 		panic(err)
 	}
-	run(ctx, admin, "rbd create krbd/seed --size 64")
+	run(ctx, admin, "rbd create krbd/seed --size "+size)
 	identity, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=krbd"})
 	if err != nil {
 		panic(err)
@@ -242,11 +254,11 @@ func ExampleRun_clone() {
 	if err != nil {
 		panic(err)
 	}
-	writer, err = testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), raw.WithDevice("/dev/xvdb"))
+	writer, err = testcontainers.Run(ctx, formatter, testcontainers.WithEntrypoint("sleep", "infinity"), raw.WithDevice("/dev/xvdb"))
 	if err != nil {
 		panic(err)
 	}
-	seed := run(ctx, writer, "mkdir /seed && echo seed > /seed/data && mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null && sha256sum < /seed/data")
+	seed := run(ctx, writer, "mkdir /seed && echo seed > /seed/data && "+populate+" && sync && sha256sum < /seed/data")
 	if err := writer.Terminate(ctx); err != nil {
 		panic(err)
 	}
@@ -261,7 +273,7 @@ func ExampleRun_clone() {
 	for _, name := range []string{"child-a", "child-b"} {
 		child, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 			Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: name,
-			Filesystem: krbd.Ext4{Source: &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}},
+			Filesystem: filesystem,
 		}))
 		// Release each clone independently. A retained clone still needs the cluster.
 		var sut testcontainers.Container
@@ -313,4 +325,55 @@ func run(ctx context.Context, ctr testcontainers.Container, script string) strin
 		panic(fmt.Sprintf("%s exited %d: %s", script, code, data))
 	}
 	return strings.Fields(string(data) + " -")[0]
+}
+
+// Build krbd-xfs with xfsprogs as shown in the kernel RBD guide.
+// The file consumer uses the same mount handoff for ext4 and XFS.
+func ExampleXFS() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	var volume *krbd.Container
+	var sut testcontainers.Container
+	defer func() {
+		if sut != nil && !cleanup(sut) {
+			return
+		}
+		if volume != nil && !cleanup(volume) {
+			return
+		}
+		if cluster != nil {
+			cleanup(cluster)
+		}
+	}()
+	if err != nil {
+		panic(err)
+	}
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
+		panic(err)
+	}
+	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
+		panic(err)
+	}
+	client, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=krbd"})
+	if err != nil {
+		panic(err)
+	}
+	facts, err := ceph.FactsOf(cluster.Container)
+	if err != nil {
+		panic(err)
+	}
+	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+		Cluster: cluster.Container, Client: client, Pool: "krbd", Image: "work",
+		Filesystem: krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750},
+	}))
+	if err != nil {
+		panic(err)
+	}
+	sut, err = testcontainers.Run(ctx, "busybox:1.37.0", testcontainers.WithEntrypoint("sleep", "infinity"), volume.WithMount("/data"),
+		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "1000:1000" }))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(run(ctx, sut, "echo ready > /data/state && sync && cat /data/state"))
 }

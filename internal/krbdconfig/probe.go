@@ -21,8 +21,19 @@ func Registered(kind string, exit int, stdout []byte) (bool, error) {
 // FormatterMissing distinguishes a negative lookup from a failed exec.
 const FormatterMissing = 42
 
+// FormatterTools describes the executables required for a fresh filesystem.
+func FormatterTools(kind string) string {
+	if kind == "xfs" {
+		return "mkfs.xfs and GNU dd"
+	}
+	return "mkfs." + kind
+}
+
 // FormatterProbe looks up the tool for a package-selected filesystem.
 // It runs in a shell without access to the mapping.
 func FormatterProbe(kind string) string {
+	if kind == "xfs" {
+		return "command -v mkfs.xfs && command -v dd && dd if=/dev/null of=/dev/null bs=1M conv=sparse || exit 42"
+	}
 	return "command -v mkfs." + kind + " || exit 42"
 }

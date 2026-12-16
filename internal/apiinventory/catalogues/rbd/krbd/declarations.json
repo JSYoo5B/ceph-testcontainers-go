@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/krbd",
-  "count": 16,
+  "count": 17,
   "entries": [
     {
       "current": "rbd/krbd.Config",
@@ -114,6 +114,12 @@
       "kind": "function",
       "signature": "func(config Config) Option",
       "proposed": "rbd/krbd.WithConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.XFS",
+      "kind": "type",
+      "proposed": "rbd/krbd.XFS",
       "decision": "baseline"
     }
   ]

@@ -5,16 +5,24 @@
 package rbd_test
 
 import (
+	"context"
+	"os"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // The tests of this batch map through the engine kernel's RBD client and
-// mount ext4 in the engine daemon's mount namespace. They load no module:
+// mount ext4 or XFS in the engine daemon's mount namespace. They load no module:
 // an engine without the rbd driver is reported and skipped, and one without
-// ext4 fails. The formatter is debian:bookworm-slim, an ordinary image with
-// e2fsprogs; the role images carry no filesystem tool.
+// ext4 fails. Missing XFS fails on hosted runners and skips locally. Formatters use
+// debian:bookworm-slim with e2fsprogs or a test build with xfsprogs.
 
 func TestKRBDFilesystem(t *testing.T) { testKRBDFilesystem(t) }
 
@@ -37,3 +45,32 @@ func TestHostNetworkKRBDFilesystemClones(t *testing.T) {
 func TestKRBDFilesystemCloneRefusals(t *testing.T) { testKRBDFilesystemCloneRefusals(t) }
 
 func TestKRBDFilesystemLiveGrowth(t *testing.T) { testKRBDFilesystemLiveGrowth(t) }
+
+// TestKRBDXFS exercises only engines that already register XFS.
+func TestKRBDXFS(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	probe := startContainer(t, ctx, fsConsumerImage)
+	if !slices.Contains(strings.Fields(fsMust(t, ctx, probe, "cat /proc/filesystems")), "xfs") {
+		if os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" {
+			t.Fatal("the hosted runner must register XFS before the krbd filesystem batch")
+		}
+		t.Skip("the engine does not register XFS")
+	}
+	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*\n"})
+	version := startContainer(t, ctx, tools)
+	t.Logf("KRBD_XFS %s", fsMust(t, ctx, version, "uname -r && mkfs.xfs -V && xfs_growfs -V"))
+	fresh := krbd.XFS{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
+	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+		t.Run(mode.Name, func(t *testing.T) {
+			var opts []testcontainers.ContainerCustomizer
+			if mode.Host {
+				opts = append(opts, ceph.WithHostNetwork())
+			}
+			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "xfs", fresh, opts...) })
+			t.Run("clones", func(t *testing.T) { checkXFSClones(t, tools, opts...) })
+			t.Run("growth", func(t *testing.T) { checkXFSGrowth(t, fresh, opts...) })
+			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
+		})
+	}
+}
