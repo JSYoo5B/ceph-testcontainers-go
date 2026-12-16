@@ -6,7 +6,14 @@ import re
 import in_test_images as images
 
 SCHEDULE = 'TestDiscoveryTrashScheduleBoundary'
-AUTH = {'TestAuthCiphersAndTicketLifetimes', 'TestAuthCiphersWithoutKeyTypeOption'}
+NEGATIVE_CONTROLS = {'TestAuthCiphersWithoutKeyTypeOption', 'TestMessengerClientProfileWithoutKeyTypes'}
+# Only profiles requesting AES256K probe the option. The managers case of
+# ModeRejection asks for AES directly and makes no capability observation.
+KEY_TYPE_PARENTS = NEGATIVE_CONTROLS | {
+    'TestAuthCiphersAndTicketLifetimes', 'TestRADOSMutationContracts',
+    'TestMessengerClientProfileSecure', 'TestMessengerClientProfileIdleTickets',
+    'TestMessengerClientProfileDelayedManagers', 'TestMessengerClientProfileUnreachableMonitor',
+}
 KEY_TYPE = 'ceph-authtool --key-type'
 # The client and control images must both report the observed build. The
 # empty-policy removals are the only varying cases in this experiment.
@@ -51,8 +58,13 @@ def exclusions(plan, item):
     return result
 
 
-def expectations(plan, tests):
-    rules = {name: {'capability': KEY_TYPE} for name in sorted(AUTH.intersection(tests))}
+def expectations(plan, tests, network=''):
+    cases = {name: [''] for name in KEY_TYPE_PARENTS}
+    cases.update(TestMessengerClientProfileAddressFamilies=['ipv6', 'ipv4-mapped'],
+                 TestMessengerClientProfileModeRejection=['monitors'],
+                 TestMessengerClientProfileCRC=[network] if network else ['host', 'bridge'])
+    rules = {name: {'capability': KEY_TYPE, 'subtests': cases[name]}
+             for name in sorted(set(tests).intersection(cases))}
     if SCHEDULE in tests:
         rule = {'operation': 'rbd_schedule_remove'}
         if plan['release'] in SCHEDULE_BUILDS:
@@ -68,7 +80,7 @@ def contract(plan, item):
     tests = sorted(set(item['tests']) - omitted)
     if omitted and tests and item['profile']['checker'] != 'none':
         raise ValueError('cannot split a checked suite')
-    return {'excluded': excluded, 'tests': tests, 'expectations': expectations(plan, tests)}
+    return {'excluded': excluded, 'tests': tests, 'expectations': expectations(plan, tests, item['network'])}
 
 
 def freeze(plan):
@@ -98,7 +110,7 @@ def validate(plan):
         omitted = {e['parent'] for e in rule['excluded']}
         tests = sorted(set(item['tests']) - omitted)
         if (not omitted <= set(item['tests']) or rule['tests'] != tests
-                or rule['expectations'] != expectations(plan, tests)):
+                or rule['expectations'] != expectations(plan, tests, item['network'])):
             raise ValueError('sample contract changed parent coverage or native expectations')
 
 
@@ -111,8 +123,8 @@ def verify_exclusions(plan):
             raise ValueError('sample exclusion lacks matching source evidence')
 
 
-def capability(log, parent):
-    rows = []
+def capability(log, parent, rule):
+    rows = {}
     for line in log.read_text().splitlines():
         if '{' not in line:
             continue
@@ -120,13 +132,18 @@ def capability(log, parent):
             row = json.loads(line[line.index('{'):])
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get('parent') == parent and row.get('capability') == KEY_TYPE:
-            rows.append(row)
-    if len(rows) != 1 or type(rows[0].get('supported')) is not bool:
-        raise ValueError('missing or ambiguous key type evidence')
-    if parent == 'TestAuthCiphersWithoutKeyTypeOption' and rows[0]['supported']:
+        if not isinstance(row, dict) or row.get('parent') != parent or row.get('capability') != rule['capability']:
+            continue
+        case = row.get('subtest', '')
+        if (case not in rule['subtests'] or case in rows or type(row.get('supported')) is not bool):
+            raise ValueError('invalid or duplicate key type evidence for ' + parent)
+        rows[case] = row['supported']
+    if set(rows) != set(rule['subtests']) or len(set(rows.values())) != 1:
+        raise ValueError('missing or inconsistent key type evidence for ' + parent)
+    supported = all(rows.values())
+    if parent in NEGATIVE_CONTROLS and supported:
         raise ValueError('negative control gained key type support')
-    return 'supported' if rows[0]['supported'] else 'unsupported_capability'
+    return 'supported' if supported else 'unsupported_capability'
 
 
 def schedule_verdict(rule, cases, native_build, client_version):

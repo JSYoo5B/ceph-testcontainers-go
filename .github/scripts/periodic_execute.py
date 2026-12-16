@@ -69,7 +69,7 @@ def observations(plan, item, record, log, prepared):
             cases = record['characterization']
             verdict = contracts.schedule_verdict(rule, cases, prepared.get('native_build'), cases['version']['build'])
         else:
-            verdict = contracts.capability(log, parent)
+            verdict = contracts.capability(log, parent, rule)
         record.setdefault('observations', {})[parent] = verdict
         if verdict in ('build_mismatch', 'unexpected_behavior'):
             record['classification'] = 'compatibility_difference'

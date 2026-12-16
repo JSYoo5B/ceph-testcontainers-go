@@ -826,6 +826,47 @@ class ExecutionControls(unittest.TestCase):
         sample.validate_plan(plan, self.catalog)
         return plan
 
+    @staticmethod
+    def messenger_rows(supported):
+        return [json.dumps({'parent': 'TestMessengerClientProfile' + name, 'subtest': subtest,
+                            'capability': contracts.KEY_TYPE, 'supported': supported})
+                for name, subtest in [('CRC', 'host'), ('AddressFamilies', 'ipv6'),
+                                      ('AddressFamilies', 'ipv4-mapped'), ('WithoutKeyTypes', '')]]
+
+    def test_matching_messenger_control_requires_native_evidence(self):
+        plan = self.frozen('messenger_client_cohorts', '20.2.3')
+        rule, = plan['contracts'].values()
+        self.assertEqual(rule['excluded'], [])
+        rows = self.messenger_rows(False)
+        code, result, _ = self.run_control(plan=plan, native_log='\n'.join(rows))
+        self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
+        record, = result['entries']
+        self.assertEqual(record['observations'], {
+            'TestMessengerClientProfileWithoutKeyTypes': 'unsupported_capability',
+            'TestMessengerClientProfileAddressFamilies': 'unsupported_capability',
+            'TestMessengerClientProfileCRC': 'unsupported_capability',
+        })
+        for invalid in [[], rows[:-1], rows[1:], rows[:2] + rows[3:], rows + rows[:1],
+                        rows[:-1] + self.messenger_rows(True)[-1:],
+                        rows[:2] + self.messenger_rows(True)[2:3] + rows[3:]]:
+            with self.subTest(rows=invalid):
+                self.assertNotEqual(self.run_control(plan=plan, native_log='\n'.join(invalid))[0], 0)
+        self.assertNotEqual(self.run_control('native', plan=plan, native_log='\n'.join(rows))[0], 0)
+
+    def test_other_profile_auth_cases_are_bound_to_the_selected_subtests(self):
+        profiles = self.frozen('messenger_client_profiles')
+        rule, = profiles['contracts'].values()
+        self.assertEqual({name: item['subtests'] for name, item in rule['expectations'].items()}, {
+            'TestMessengerClientProfileSecure': [''],
+            'TestMessengerClientProfileIdleTickets': [''],
+            'TestMessengerClientProfileDelayedManagers': [''],
+            'TestMessengerClientProfileUnreachableMonitor': [''],
+            'TestMessengerClientProfileModeRejection': ['monitors'],
+        })
+        cases = contracts.expectations({}, ['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
+        self.assertEqual(cases['TestRADOSMutationContracts']['subtests'], [''])
+        self.assertEqual(cases['TestMessengerClientProfileCRC']['subtests'], ['bridge'])
+
     def test_image_conflicts_use_real_parent_reachability(self):
         for batch, excluded in [('messenger_client_cohorts', 'TestMessengerClientProfileWithoutKeyTypes'),
                                 ('daemon_basics', 'TestAuthCiphersWithoutKeyTypeOption')]:
@@ -837,7 +878,8 @@ class ExecutionControls(unittest.TestCase):
             self.assertEqual(set(rule['tests']), set(plan['entries'][0]['tests']) - {excluded})
             self.assertTrue(rule['tests'])
             if batch == 'messenger_client_cohorts':
-                code, result, calls = self.run_control(plan=plan)
+                log = '\n'.join(self.messenger_rows(True)[:-1])
+                code, result, calls = self.run_control(plan=plan, native_log=log)
                 self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
                 self.assertEqual(result['entries'][0]['tests'], rule['tests'])
                 self.assertIn(','.join(rule['tests']), self.arguments[0])
@@ -845,7 +887,7 @@ class ExecutionControls(unittest.TestCase):
                 self.assertEqual(calls.count('native'), 1)
                 self.assertFalse(sample.counter_projection([result])['counters'])
                 self.assertNotEqual(self.run_control('native', plan=plan)[0], 0)
-                self.assertNotEqual(self.run_control(plan=plan, cleanup_pass=False)[0], 0)
+                self.assertNotEqual(self.run_control(plan=plan, cleanup_pass=False, native_log=log)[0], 0)
                 rule['excluded'][0]['required'] = 'other'
                 with self.assertRaises(ValueError):
                     contracts.verify_exclusions(plan)

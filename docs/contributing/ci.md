@@ -1259,9 +1259,12 @@ receipt for the remaining gaps. Partial profiles receive no whole-profile
 counter or timing credit.
 
 The plan names the operations to observe before execution. For AES256K, the
-native test checks key type support directly and records the result after
-its AES controls and client and cluster assertions. Only a successful parent
-with that structured evidence can report `unsupported_capability`. For the
+cipher and Messenger profile tests check key type support directly. Profiles
+that cannot use AES256K verify the refusal and exercise AES before recording
+the result. This also applies to the RADOS mutation profile. The plan requires
+evidence for each selected case, including both address families and the
+selected CRC network. Only a successful parent with complete, consistent
+evidence can report `unsupported_capability`. For the
 two directed schedule builds, the executor checks the client and control
 builds and every case exit code. Empty-policy malformed removals must return
 0 on the observed 19.2.2 build (`known_defect`) and 22 on the observed
