@@ -26,11 +26,12 @@ else
 $(error Unknown SCENARIO_IMAGE_LAYOUT)
 endif
 
-# The second line runs the unit tests of each registered bug compatibility
-# path (docs/guides/bug-compatibility-tags.json) with its tag selected.
+# Exercise the ordinary build, each multisite signer and their combination.
 test:
 	CGO_ENABLED=0 go test -mod=readonly ./...
 	CGO_ENABLED=0 go test -mod=readonly -tags=ceph_bug_79803 ./rgw/multisite/
+	CGO_ENABLED=0 go test -mod=readonly -tags=ceph_bug_ctg1420 ./rgw/multisite/
+	CGO_ENABLED=0 go test -mod=readonly -tags=ceph_bug_79803,ceph_bug_ctg1420 ./rgw/multisite/
 
 # Normal supported runtime tests and host unit tests. SDK consumers and strict
 # native upstream regressions require their additional explicit opt-in tags.
@@ -70,6 +71,8 @@ tag-compile:
 	CGO_ENABLED=0 go test -mod=readonly -tags=all,goceph,native_regression,role_images,ci_optional,ci_batch_role_routing,ci_batch_role_mirror_refresh -run '^$$' ./...
 	CGO_ENABLED=0 go test -mod=readonly -tags=all,cephfs_fuse,cephfs_fscrypt,osd_encrypted_store -run '^$$' ./...
 	CGO_ENABLED=0 go test -mod=readonly -tags=all,ceph_bug_79803 -run '^$$' ./...
+	CGO_ENABLED=0 go test -mod=readonly -tags=all,ceph_bug_ctg1420 -run '^$$' ./...
+	CGO_ENABLED=0 go test -mod=readonly -tags=all,ceph_bug_79803,ceph_bug_ctg1420 -run '^$$' ./...
 
 # The Docker targets run the integration test packages one at a time (-p 1):
 # each starts its own clusters, and parallel packages would compete for them.
