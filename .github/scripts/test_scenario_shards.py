@@ -2422,7 +2422,7 @@ class BugCompatibilityWorkflowTests(unittest.TestCase):
 
     def test_the_checked_in_registry_allows_only_its_registered_selections(self):
         registry = engine.load_bug_registry()
-        self.assertEqual(set(registry["tags"]), {"ceph_bug_79803"})
+        self.assertEqual(set(registry["tags"]), {"ceph_bug_79803", "ceph_bug_74579"})
         self.assertEqual(engine.bug_selection(registry, "")["selected"], ())
         self.assertEqual(engine.bug_selection(registry, "ceph_bug_79803")["selected"], ("ceph_bug_79803",))
         with contextlib.redirect_stderr(io.StringIO()) as error, contextlib.redirect_stdout(io.StringIO()):

@@ -679,6 +679,25 @@ func rgwSetupImage(override, clusterRGWImage string) (string, error) {
 	return image, nil
 }
 
+// A secondary can forward a bucket create to the metadata master. The
+// startup marker affects the daemon's outbound requests for its lifetime,
+// including after a restart. Inbound verification stays at the native default.
+func forwardingSigning(secondary bool) testcontainers.ContainerCustomizer {
+	const marker = "CEPH_RGW_FORWARD_V2"
+	return testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
+		if req.Env[marker] != "" {
+			return errors.New("RGW forwarding signer is selected by the multisite build")
+		}
+		if secondary && forwardV2 {
+			if req.Env == nil {
+				req.Env = make(map[string]string)
+			}
+			req.Env[marker] = "1"
+		}
+		return nil
+	})
+}
+
 // runGateway starts zone's gateway with start, the starter of a reserved host
 // port, or with rgw.Start when start is nil.
 func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Container, bridge *testcontainers.DockerNetwork, alias, zone string, start rgwhook.GatewayStart, opts ...testcontainers.ContainerCustomizer) (*rgw.Gateway, error) {
@@ -691,6 +710,7 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 			return rgw.Start(ctx, cluster, config, opts...)
 		}
 	}
+	opts = append(slices.Clone(opts), forwardingSigning(zone != f.realm.config.SourceZone))
 	gateway, err := start(ctx, rgw.Config{
 		Name: alias, Realm: f.realm.config.Realm, Zonegroup: f.realm.zoneGroupName(zone), Zone: zone,
 		Region: f.realm.zoneGroupName(zone), SkipUserCreation: true,

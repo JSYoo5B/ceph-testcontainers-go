@@ -340,13 +340,13 @@ class SelectionTests(unittest.TestCase):
         # ordinary build.
         for number in range(40):
             for plan in self.bundle(seed='bugs-' + str(number))['runs']:
-                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_79803'] if plan['release'] == '19.2.6' else [])
+                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_74579', 'ceph_bug_79803'] if plan['release'] == '19.2.6' else [])
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
         plan = self.plan('targeted', release='19.2.6', profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
-        self.assertEqual(plan['bug_compatibility'], ['ceph_bug_79803'])
+        self.assertEqual(plan['bug_compatibility'], ['ceph_bug_74579', 'ceph_bug_79803'])
         sample.validate_plan(plan, self.catalog)
-        for selection in ([], ['ceph_bug_synthetic_a'], ['ceph_bug_79803', 'ceph_bug_79803']):
+        for selection in ([], ['ceph_bug_79803'], ['ceph_bug_74579'], ['ceph_bug_synthetic_a'], ['ceph_bug_79803', 'ceph_bug_79803']):
             bad = copy.deepcopy(plan)
             bad['bug_compatibility'] = selection
             bad['plan_sha256'] = sample.digest({k: v for k, v in bad.items() if k != 'plan_sha256'})
@@ -777,7 +777,7 @@ class ExecutionControls(unittest.TestCase):
     def test_an_affected_patch_compiles_and_records_its_bug_compatibility_selection(self):
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
-        for release, selected in (('19.2.6', ['ceph_bug_79803']), ('19.2.5', []), ('19.2.7', [])):
+        for release, selected in (('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', [])):
             with self.subTest(release=release):
                 bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release,
                                             profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')

@@ -9,6 +9,15 @@
         "rgw/multisite/admin_signing.go",
         "rgw/multisite/admin_signing_ceph_bug_79803.go"
       ]
+    },
+    {
+      "tag": "ceph_bug_74579",
+      "tracker": "https://tracker.ceph.com/issues/74579",
+      "status": "supported",
+      "sources": [
+        "rgw/multisite/forward_signing.go",
+        "rgw/multisite/forward_signing_ceph_bug_74579.go"
+      ]
     }
   ],
   "conflicts": []

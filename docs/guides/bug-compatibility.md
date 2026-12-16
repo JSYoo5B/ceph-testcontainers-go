@@ -17,6 +17,7 @@ for adding, maintaining and retiring one is in
 | Tag | Defect | Affected images | Compatibility path |
 | --- | --- | --- | --- |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
+| [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
 
 ### `ceph_bug_79803`
 
@@ -58,8 +59,9 @@ for adding, maintaining and retiring one is in
   release's `radosgw-admin` runs it. On the compatibility path every command
   that the fixture runs in its CLI clients carries
   `--rgw-s3-client-max-sig-ver 2`, so `radosgw-admin` signs what it sends with
-  AWS signature version 2, which covers every `x-amz-` header. No gateway is
-  reconfigured: `rgw_sigv4_insecure` stays off, and every gateway verifies
+  AWS signature version 2, which covers every `x-amz-` header. This tag alone
+  leaves gateway settings unchanged. `rgw_sigv4_insecure` stays off, and
+  every gateway verifies
   every request, the SUT's included, as the release does. Both paths keep the
   final success criteria of `multisite.Run`: the secondary zone starts, every
   zone commits the same period, and the sync status, replication and cleanup
@@ -83,8 +85,8 @@ for adding, maintaining and retiring one is in
 - Verification: `TestRGWFixtureCommandsCarryTheBuildSigning`
   (`rgw/multisite`) runs in both builds (`make test`) and requires the build's
   signing options on every fixture command, the join's realm pull and period
-  commit included; `make tag-compile` compiles the module with
-  `all,ceph_bug_79803`; the planner's `plan`, `verify` and `compile` accept
+  commit included. `make tag-compile` compiles the module with this tag alone
+  and with both tags. The planner's `plan`, `verify` and `compile` accept
   the selection. Natively, `TestMultiClusterRGWMultisite` (bridge) and
   `TestHostNetworkRGWMultisite` (host) pass on 19.2.6 with the tag and fail
   without it with the symptom above; `TestMultiClusterRGWMultisite` passes on
@@ -92,6 +94,44 @@ for adding, maintaining and retiring one is in
 - Execution provenance: Periodic records the selection in each cell's plan
   and receipt and shows it in its job summaries beside the images that ran.
 - Maintenance: supported. Periodic selects it for every 19.2.6 cell.
+
+### `ceph_bug_74579`
+
+- Identity: `ceph_bug_74579` names Ceph Tracker 74579. The fix preserves
+  the hash already set by `forward_request` in `AWSSignerV4::prepare` when
+  the signer has no separate content buffer.
+- Defect evidence: after bootstrap a secondary gateway can forward a signed
+  bucket PUT to the metadata master. Squid 19.2.6 signs the original SHA-256
+  and then sends `UNSIGNED-PAYLOAD` in its place. The header is in SignedHeaders.
+  The master reports signature mismatch (-2027), both hops return 403 and no
+  bucket appears. The [comparison](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1417#issuecomment-7780432199)
+  distinguishes this from the CLI's missing signed header.
+- Behavior and scope: with this tag, every multisite gateway started outside
+  the realm's initial metadata master uses `--rgw-s3-client-max-sig-ver 2`.
+  This process-wide choice covers its other outgoing S3 requests too, including
+  after a restart. It requires peers that accept version 2. The setting follows
+  the gateway, even if the topology changes later. The metadata master's
+  initial gateway, standalone gateways, incoming verification, the original
+  application request and the fixture's CLI retain their own settings.
+- Selection and conflicts: for affected official 19.2.6 images use
+  `go test -tags=all,ceph_bug_74579,ceph_bug_79803` or
+  `--bug-compatibility ceph_bug_74579,ceph_bug_79803` with the planner.
+  The two tags compose independently. For custom builds select only the
+  defects present. Omit the forwarding tag when the forwarder preserves the
+  original hash. One binary cannot select different signing paths per realm.
+- Verification: `make test` exercises the two signers separately and together.
+  `TestForwardSigningScope` checks the startup arguments. The host parent
+  `TestHostNetworkRGWZonegroupsAndRemovalTopology` requires successful
+  forwarding and all data and removal checks. Qualification covers Linux
+  amd64, the upstream and pruned 19.2.6 aggregates (build
+  `f9fd95b4335bad6a26d7a74468f55d269e8dbef4`) and ordinary upstream 19.2.7
+  (`9ec952b9f9668e9fa97e29a4c2b51e951674df2a`). Other releases, architectures,
+  custom builds and bridge networking remain unverified for this defect.
+- Maintenance and provenance: supported. Periodic selects both tags for
+  catalogued 19.2.6 cells and records them in plans, receipts and summaries.
+  A refusal still fails the topology test.
+
+## Catalogue format
 
 The machine-readable record is
 [`bug-compatibility-tags.json`](bug-compatibility-tags.json). The CI planner
