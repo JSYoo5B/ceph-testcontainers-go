@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
+
 	"sync/atomic"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
@@ -126,32 +126,23 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 }
 
 func (s *bucketQuotaState) transition(b bucketReader, from, to Quota) error {
-	for from != to {
-		next, action := to, "set"
-		if to.Enabled {
-			action = "enable"
-		} else if from.Enabled {
-			action = "disable"
-			next = from
-			next.Enabled = false
-		}
-		args := append([]string{"quota", action, "--quota-scope", "bucket"}, b.selector()...)
-		if action != "disable" {
-			args = append(args, "--max-size", gwbase.QuotaSizeArgument(next.MaxSizeBytes), "--max-objects", strconv.FormatInt(next.MaxObjects, 10))
-		}
-		s.current, s.possible = from, next
+	return gwbase.TransitionQuota(gwbase.QuotaSnapshot{Limits: gwbase.Quota(from)}, gwbase.Quota(to), "bucket", b.selector(), func(old, next gwbase.Quota, args ...string) error {
+		s.current, s.possible = Quota(old), Quota(next)
 		if err := s.command.Record(b.g.MutateUser(b.ctx, b.user, args...)); err != nil {
 			return fmt.Errorf("RGW bucket quota write failed, retain the restoration handle: %w", err)
 		}
+		return nil
+	}, func() (gwbase.QuotaSnapshot, error) {
 		stats, err := b.check(s.id)
 		if err != nil {
-			return err
+			return gwbase.QuotaSnapshot{}, err
 		}
-		if stats.Quota == nil || *stats.Quota != next {
-			return errors.New("RGW bucket quota readback differs from requested policy")
+		if stats.Quota == nil {
+			return gwbase.QuotaSnapshot{}, errors.New("RGW bucket quota unavailable")
 		}
-		s.current = next
-		from = next
-	}
-	return nil
+		if *stats.Quota == s.possible {
+			s.current = s.possible
+		}
+		return gwbase.QuotaSnapshot{Limits: gwbase.Quota(*stats.Quota)}, nil
+	})
 }

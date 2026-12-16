@@ -34,7 +34,7 @@ func TestRGWUserOperationsWaitForTheClusterOnlyUntilTheContextEnds(t *testing.T)
 			_, err := u.Info(ctx)
 			return err
 		}},
-		"SetQuota": {[]rgwAdminResponse{{data: native}, {}, {}, {data: limited}}, func(ctx context.Context, _ *Gateway, u *User) error {
+		"SetQuota": {[]rgwAdminResponse{{data: native}, {}, {data: rgwAdminFixture("test-user", "PRIVATE-SECRET", false, Quota{MaxSizeBytes: quota.MaxSizeBytes, MaxObjects: quota.MaxObjects})}, {}, {data: limited}}, func(ctx context.Context, _ *Gateway, u *User) error {
 			return u.SetQuota(ctx, quota)
 		}},
 		"Suspend": {[]rgwAdminResponse{{data: native}, {}, {data: suspended}}, func(ctx context.Context, _ *Gateway, u *User) error {

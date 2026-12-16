@@ -43,6 +43,7 @@ type rateLimitGateway struct {
 	id           string
 	userPool     string
 	userDocument string
+	zonegroup    string
 	buckets      map[string]rateLimitBucket
 	policies     map[string]map[string]any
 	calls        [][]string
@@ -109,6 +110,9 @@ func (f *rateLimitGateway) Exec(_ context.Context, args []string, _ ...tcexec.Pr
 
 func (f *rateLimitGateway) answer(args []string) (string, int) {
 	command := rateLimitCommand(args)
+	if slices.Contains(args, "--tenant") && !slices.Contains(args, "--uid") {
+		return "missing user ID", 22
+	}
 	switch {
 	case slices.Equal(command, []string{"user", "info"}):
 		return f.userDocument, 0
@@ -121,7 +125,7 @@ func (f *rateLimitGateway) answer(args []string) (string, int) {
 			return "PRIVATE-SECRET no such bucket", 2
 		}
 		data, _ := json.Marshal(map[string]any{"bucket": rateLimitFlag(args, "--bucket"), "tenant": "", "id": bucket.id,
-			"marker": bucket.marker, "owner": bucket.owner, "usage": map[string]any{}})
+			"zonegroup": f.zonegroup, "marker": bucket.marker, "owner": bucket.owner, "usage": map[string]any{}})
 		return string(data), 0
 	case slices.Equal(command, []string{"metadata", "get"}):
 		key := args[slices.Index(args, "get")+1]
@@ -227,9 +231,8 @@ func rateLimitFlag(args []string, flag string) string {
 // belongs to another user.
 func newRateLimitFixture(t *testing.T) (*User, *rateLimitGateway) {
 	t.Helper()
-	gateway, _ := newRGWAdminTestGateway(Config{})
 	f := &rateLimitGateway{
-		userPool:     "default.rgw.meta:users.uid",
+		zonegroup: "group-id", userPool: "default.rgw.meta:users.uid",
 		userDocument: rgwAdminFixture("test-user", "PRIVATE-SECRET", false, Quota{MaxSizeBytes: -1, MaxObjects: -1}),
 		buckets: map[string]rateLimitBucket{
 			"limited":     {id: "zone.1", marker: "zone.1", owner: "test-user"},
@@ -238,8 +241,11 @@ func newRateLimitFixture(t *testing.T) (*User, *rateLimitGateway) {
 		},
 		policies: map[string]map[string]any{},
 	}
-	gateway.Container = f
-	testhelper.TestRecordService(gateway.base().Cluster(), rgwServiceName(gateway.config), f)
+	const serviceMap = `{"services":{"rgw":{"daemons":{"1":{"metadata":{"hostname":"gateway","pid":"1","frontend_config#0":"beast port=0","realm_id":"","realm_name":"","zonegroup_id":"group-id","zonegroup_name":"group","zone_id":"zone-id","zone_name":"zone"}}}}}}`
+	control := &clustertest.CannedCommandContainer{Output: map[string]string{"service dump --format json": serviceMap}}
+	config := Config{Name: "default"}
+	cluster := testCluster(control, testhelper.TestConfig{}, map[string]testcontainers.Container{rgwServiceName(config): f})
+	gateway := registerTestGateway(testGateway(cluster, f, config))
 	return rgwAdminOwnedTestUser(gateway), f
 }
 
@@ -719,7 +725,7 @@ func TestRGWRateLimitTargetSelectsTheNativeScope(t *testing.T) {
 		t.Fatalf("user selector = %v", got)
 	}
 	bucket := rateLimitTarget{uid: "tenant$test-user", bucket: "limited", tenant: "tenant", bucketID: "zone.1"}
-	if got := bucket.selector(); !slices.Equal(got, []string{"--ratelimit-scope", "bucket", "--bucket", "limited", "--tenant", "tenant"}) {
+	if got := bucket.selector(); !slices.Equal(got, []string{"--ratelimit-scope", "bucket", "--bucket", "tenant/limited"}) {
 		t.Fatalf("bucket selector = %v", got)
 	}
 	replaced := bucket
@@ -1229,5 +1235,37 @@ func TestRGWBucketAndTenantRulesKeepTheirVerdicts(t *testing.T) {
 		if (err == nil) != c.User || err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("user tenant %q: %v, want admitted %v", c.Name, err, c.User)
 		}
+	}
+}
+
+func TestBucketSelectorsRefuseForeignZonegroupAndReplacement(t *testing.T) {
+	u, f := newRateLimitFixture(t)
+	stats, err := u.BucketStats(t.Context(), "limited")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.zonegroup = "other"
+	_, read := u.BucketStats(t.Context(), "limited")
+	_, quota := u.OverrideBucketQuota(t.Context(), stats.Identity, Quota{})
+	_, rate := u.OverrideBucketRateLimit(t.Context(), stats.Identity, RateLimit{})
+	f.zonegroup = "group-id"
+	f.buckets["limited"] = rateLimitBucket{"different", "marker", "test-user"}
+	_, replaced := u.OverrideBucketRateLimit(t.Context(), stats.Identity, RateLimit{})
+	for _, err := range []error{read, quota, rate, replaced} {
+		if !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("foreign bucket: %v", err)
+		}
+	}
+}
+
+func TestRedactedRGWReadsRetainSupervision(t *testing.T) {
+	stop := &ceph.NativeCommandUnstoppedError{}
+	for _, read := range []func(context.Context, error) error{bucketReadError, rgwUserUsageReadError} {
+		err := read(t.Context(), errors.Join(stop, ceph.ErrImageCapability, &ceph.NativeFailure{Reason: "PRIVATE"}, errors.New("PRIVATE")))
+		var got *ceph.NativeCommandUnstoppedError
+		if !errors.As(err, &got) || got != stop || !errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, ceph.ErrNativeFailure) {
+			t.Fatal(err)
+		}
+		requireNoSecret(t, err)
 	}
 }

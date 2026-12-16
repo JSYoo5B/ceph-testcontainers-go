@@ -7,7 +7,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -364,29 +364,23 @@ func (u *User) setQuota(ctx context.Context, scope string, quota Quota) error {
 		if native.Info.AccountID != "" {
 			return servicehook.Invalid(errors.New("account-owned storage requires the account's SetQuota or SetBucketQuota"))
 		}
-		if _, err := g.UserCommand(ctx, user, "quota", "set", "--quota-scope", scope, "--uid", user.ID,
-			"--max-size", gwbase.QuotaSizeArgument(quota.MaxSizeBytes), "--max-objects", strconv.FormatInt(quota.MaxObjects, 10)); err != nil {
+		snapshot := func(n *gwbase.NativeUser) gwbase.QuotaSnapshot {
+			q, field := n.Info.UserQuota, "user_quota"
+			if scope == "bucket" {
+				q, field = n.Info.BucketQuota, "bucket_quota"
+			}
+			return gwbase.QuotaSnapshot{Limits: q, Policy: gwbase.QuotaPolicy(n.Document, field)}
+		}
+		return gwbase.TransitionQuota(snapshot(native), gwbase.Quota(quota), scope, []string{"--uid", user.ID}, func(_, _ gwbase.Quota, args ...string) error {
+			_, err := g.UserCommand(ctx, user, args...)
 			return err
-		}
-		action := "disable"
-		if quota.Enabled {
-			action = "enable"
-		}
-		if _, err := g.UserCommand(ctx, user, "quota", action, "--quota-scope", scope, "--uid", user.ID); err != nil {
-			return err
-		}
-		native, err := g.OwnedUser(ctx, user)
-		if err != nil {
-			return err
-		}
-		actual := native.Info.UserQuota
-		if scope == "bucket" {
-			actual = native.Info.BucketQuota
-		}
-		if Quota(actual) != quota {
-			return errors.New("RGW quota readback differs from requested policy")
-		}
-		return nil
+		}, func() (gwbase.QuotaSnapshot, error) {
+			n, err := g.OwnedUser(ctx, user)
+			if err != nil {
+				return gwbase.QuotaSnapshot{}, err
+			}
+			return snapshot(n), nil
+		})
 	})
 }
 

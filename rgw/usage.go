@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +48,8 @@ type UserUsage struct {
 //
 // Poll until the expected values appear. For an explicit synchronisation step
 // run gateway.Admin(ctx, "user", "stats", "--uid", user.ID(), "--sync-stats")
-// as separate setup.
+// as separate setup. Redacted identity reads preserve ceph.ErrNativeFailure,
+// ceph.ErrImageCapability and *ceph.NativeCommandUnstoppedError for Stop.
 //
 //purpose:observation
 func (u *User) Usage(ctx context.Context) (UserUsage, error) {
@@ -106,19 +109,31 @@ func (u *User) Usage(ctx context.Context) (UserUsage, error) {
 	return usage, nil
 }
 
-// Service-map/control reads in the existing identity guard may contain native
-// output in an error. Only canonical context causes may leave this check.
 func rgwUserUsageReadError(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
+	return rgwReadError(ctx, err, "RGW user storage identity read failed; native output is redacted")
+}
+
+// Keep the supervisor handle and canonical categories without forwarding
+// arbitrary service-map text or a native failure's diagnostic output.
+func rgwReadError(ctx context.Context, err error, message string) error {
+	causes := []error{errors.New(message)}
+	var stop *ceph.NativeCommandUnstoppedError
+	if errors.As(err, &stop) {
+		causes = append(causes, stop)
 	}
-	if errors.Is(err, context.Canceled) {
-		return context.Canceled
+	var failure *ceph.NativeFailure
+	if errors.As(err, &failure) {
+		safe := &ceph.NativeFailure{Program: "radosgw-admin", ExitCode: failure.ExitCode, Errno: failure.Errno}
+		causes[0] = fmt.Errorf("%s: %w; native output is redacted", message, safe)
+	} else if errors.Is(err, ceph.ErrNativeFailure) {
+		causes = append(causes, ceph.ErrNativeFailure)
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return context.DeadlineExceeded
+	for _, kind := range []error{ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, kind) || ctx.Err() == kind {
+			causes = append(causes, kind)
+		}
 	}
-	return errors.New("RGW user storage identity read failed; native output is redacted")
+	return errors.Join(causes...)
 }
 
 func decodeRGWUserUsage(data []byte) (UserUsage, error) {

@@ -533,7 +533,7 @@ func DecodeQuota(data json.RawMessage) (Quota, error) {
 	return Quota{Enabled: raw.Enabled, MaxSizeBytes: size, MaxObjects: *raw.MaxObjects}, nil
 }
 
-// MutateUser retains a rate-limit write's completion across caller cancellation.
+// MutateUser retains a user-scoped override write's completion across caller cancellation.
 // The caller holds the cluster mutex during admission. Only the captured
 // container and immutable command arguments are used after admission.
 func (g *Core) MutateUser(ctx context.Context, u *User, args ...string) error {

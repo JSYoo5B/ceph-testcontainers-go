@@ -383,22 +383,41 @@ func TestRGWQuotaUsesByteLimitsAndVerifiesReadback(t *testing.T) {
 	old := rgwAdminFixture("test-user", "PRIVATE-SECRET", false, Quota{MaxSizeBytes: -1, MaxObjects: -1})
 	quota := Quota{Enabled: true, MaxSizeBytes: 1048576, MaxObjects: 12}
 	updated := rgwAdminFixture("test-user", "PRIVATE-SECRET", false, quota)
-	gateway, ctr := newRGWAdminTestGateway(Config{}, rgwAdminResponse{data: old}, rgwAdminResponse{}, rgwAdminResponse{}, rgwAdminResponse{data: updated})
+	partial := quota
+	partial.Enabled = false
+	interim := rgwAdminFixture("test-user", "PRIVATE-SECRET", false, partial)
+	gateway, ctr := newRGWAdminTestGateway(Config{}, rgwAdminResponse{data: old}, rgwAdminResponse{}, rgwAdminResponse{data: interim}, rgwAdminResponse{}, rgwAdminResponse{data: updated})
 	user := rgwAdminOwnedTestUser(gateway)
 	if err := user.SetQuota(t.Context(), quota); err != nil {
 		t.Fatal(err)
 	}
 	lastArgs := ctr.calls[1][len(ctr.calls[1])-12:]
 	want := []string{"quota", "set", "--quota-scope", "user", "--uid", "test-user", "--max-size", "1048576B", "--max-objects", "12"}
-	if !slices.Equal(lastArgs[len(lastArgs)-len(want):], want) || !slices.Contains(ctr.calls[2], "enable") {
+	if !slices.Equal(lastArgs[len(lastArgs)-len(want):], want) || !slices.Contains(ctr.calls[3], "enable") {
 		t.Fatalf("incorrect quota units or activation: %v", ctr.calls)
 	}
-	if err := user.SetQuota(t.Context(), Quota{MaxSizeBytes: -2}); !errors.Is(err, ceph.ErrInvalidRequest) || len(ctr.calls) != 4 {
+	if err := user.SetQuota(t.Context(), Quota{MaxSizeBytes: -2}); !errors.Is(err, ceph.ErrInvalidRequest) || len(ctr.calls) != 5 {
 		t.Fatal("invalid quota reached native mutation")
 	}
-	gateway, _ = newRGWAdminTestGateway(Config{}, rgwAdminResponse{data: old}, rgwAdminResponse{}, rgwAdminResponse{}, rgwAdminResponse{data: old})
+	gateway, _ = newRGWAdminTestGateway(Config{}, rgwAdminResponse{data: old}, rgwAdminResponse{}, rgwAdminResponse{data: interim}, rgwAdminResponse{}, rgwAdminResponse{data: old})
 	if err := rgwAdminOwnedTestUser(gateway).SetQuota(t.Context(), quota); err == nil {
 		t.Fatal("stale quota readback was accepted")
+	}
+}
+
+func TestUserQuotaDisablesBeforeReplacingLimits(t *testing.T) {
+	q := Quota{Enabled: true, MaxObjects: 5}
+	doc := func(q Quota) rgwAdminResponse {
+		return rgwAdminResponse{data: rgwAdminFixture("test-user", "PRIVATE-SECRET", false, q)}
+	}
+	first := doc(q)
+	q.Enabled = false
+	gateway, ctr := newRGWAdminTestGateway(Config{}, first, rgwAdminResponse{}, doc(q), rgwAdminResponse{}, doc(Quota{}))
+	if err := rgwAdminOwnedTestUser(gateway).SetQuota(t.Context(), Quota{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(ctr.calls[1], "disable") || slices.Contains(ctr.calls[1], "--max-objects") || !slices.Contains(ctr.calls[3], "set") {
+		t.Fatal("new limits exposed before disable")
 	}
 }
 

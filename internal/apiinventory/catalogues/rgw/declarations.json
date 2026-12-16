@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw",
-  "count": 71,
+  "count": 72,
   "entries": [
     {
       "current": "rgw.AdminCapability",
@@ -437,6 +437,14 @@
       "signature": "func(ctx context.Context, id BucketIdentity, q Quota) (*BucketQuotaOverrideHandle, error)",
       "receiver": "*User",
       "proposed": "rgw.User.OverrideBucketQuota",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.OverrideBucketRateLimit",
+      "kind": "method",
+      "signature": "func(ctx context.Context, id BucketIdentity, limit RateLimit) (*RateLimitOverrideHandle, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.OverrideBucketRateLimit",
       "decision": "baseline"
     },
     {

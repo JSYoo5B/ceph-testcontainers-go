@@ -3,7 +3,6 @@ package rgw
 import (
 	"context"
 	"errors"
-	"io/fs"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -51,6 +50,8 @@ type BucketStats struct {
 // Concurrent changes between samples can go undetected. Native ENOENT and
 // access refusals on the bucket read match fs.ErrNotExist and fs.ErrPermission
 // respectively. An unclassified failure cannot establish absence.
+// Redacted failures retain ceph.ErrImageCapability, ceph.ErrNativeFailure
+// and *ceph.NativeCommandUnstoppedError for Stop.
 //
 //purpose:observation
 func (u *User) BucketStats(ctx context.Context, name string) (BucketStats, error) {
@@ -83,25 +84,12 @@ func (u *User) withBucket(ctx context.Context, name string, fn func(bucketReader
 	}
 	var admitted bool
 	err := u.withGateway(ctx, func(ctx context.Context, g *gwbase.Core, user *gwbase.User, native *gwbase.NativeUser) error {
-		scope, err := g.RuntimeScope(ctx)
+		b, err := newBucketReader(ctx, g, user, native, name)
 		if err != nil {
 			return err
 		}
-		if user.State.NativeScope != nil && scope != *user.State.NativeScope {
-			return errors.New("RGW user scope changed")
-		}
-		scoped, state := *user, *user.State
-		state.NativeScope = &scope
-		scoped.State = &state
-		if _, err := g.OwnedUserIn(ctx, user, scope); err != nil {
-			return err
-		}
-		owner := user.ID
-		if native.Info.AccountID != "" {
-			owner = native.Info.AccountID
-		}
 		admitted = true
-		return fn(bucketReader{ctx, g, &scoped, scope, native.Info.Tenant, name, owner})
+		return fn(b)
 	})
 	if !admitted && err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
 		return rgwUserUsageReadError(ctx, err)
@@ -109,6 +97,26 @@ func (u *User) withBucket(ctx context.Context, name string, fn func(bucketReader
 	return err
 }
 
+func newBucketReader(ctx context.Context, g *gwbase.Core, user *gwbase.User, native *gwbase.NativeUser, name string) (bucketReader, error) {
+	scope, err := g.RuntimeScope(ctx)
+	if err != nil {
+		return bucketReader{}, err
+	}
+	if user.State.NativeScope != nil && scope != *user.State.NativeScope {
+		return bucketReader{}, errors.New("RGW user scope changed")
+	}
+	scoped, state := *user, *user.State
+	state.NativeScope = &scope
+	scoped.State = &state
+	if _, err := g.OwnedUserIn(ctx, user, scope); err != nil {
+		return bucketReader{}, err
+	}
+	owner := user.ID
+	if native.Info.AccountID != "" {
+		owner = native.Info.AccountID
+	}
+	return bucketReader{ctx, g, &scoped, scope, native.Info.Tenant, name, owner}, nil
+}
 func (b bucketReader) selector() []string {
 	// Use a qualified bucket name because --tenant alone requires --uid.
 	name := b.name
@@ -144,19 +152,7 @@ func (b bucketReader) read() (BucketStats, error) {
 }
 
 func bucketReadError(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	var failure *ceph.NativeFailure
-	if errors.As(err, &failure) {
-		switch failure.Errno {
-		case "ENOENT":
-			return fs.ErrNotExist
-		case "EACCES", "EPERM":
-			return fs.ErrPermission
-		}
-	}
-	return errors.New("RGW bucket statistics unavailable")
+	return rgwReadError(ctx, err, "read RGW bucket identity (bucket stats)")
 }
 
 func (b bucketReader) decode(data []byte) (BucketStats, error) {
