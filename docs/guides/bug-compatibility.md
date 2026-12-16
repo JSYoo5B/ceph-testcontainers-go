@@ -17,7 +17,7 @@ for adding, maintaining and retiring one is in
 | Tag | Defect | Affected images | Compatibility path |
 | --- | --- | --- | --- |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
-| [`ceph_bug_ctg1420`](#ceph_bug_ctg1420) | Repository issue 1420 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
+| [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
 
 ### `ceph_bug_79803`
 
@@ -95,10 +95,11 @@ for adding, maintaining and retiring one is in
   and receipt and shows it in its job summaries beside the images that ran.
 - Maintenance: supported. Periodic selects it for every 19.2.6 cell.
 
-### `ceph_bug_ctg1420`
+### `ceph_bug_74579`
 
-- Identity: `ctg1420` refers to [repository issue 1420](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1420).
-  The `ctg` prefix distinguishes this local identifier from a Ceph Tracker number.
+- Identity: `ceph_bug_74579` names Ceph Tracker 74579. The fix preserves
+  the hash already set by `forward_request` in `AWSSignerV4::prepare` when
+  the signer has no separate content buffer.
 - Defect evidence: after bootstrap a secondary gateway can forward a signed
   bucket PUT to the metadata master. Squid 19.2.6 signs the original SHA-256
   and then sends `UNSIGNED-PAYLOAD` in its place. The header is in SignedHeaders.
@@ -113,8 +114,8 @@ for adding, maintaining and retiring one is in
   initial gateway, standalone gateways, incoming verification, the original
   application request and the fixture's CLI retain their own settings.
 - Selection and conflicts: for affected official 19.2.6 images use
-  `go test -tags=all,ceph_bug_79803,ceph_bug_ctg1420` or
-  `--bug-compatibility ceph_bug_79803,ceph_bug_ctg1420` with the planner.
+  `go test -tags=all,ceph_bug_74579,ceph_bug_79803` or
+  `--bug-compatibility ceph_bug_74579,ceph_bug_79803` with the planner.
   The two tags compose independently. For custom builds select only the
   defects present. Omit the forwarding tag when the forwarder preserves the
   original hash. One binary cannot select different signing paths per realm.

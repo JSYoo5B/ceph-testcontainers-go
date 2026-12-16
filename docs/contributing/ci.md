@@ -1286,7 +1286,7 @@ binary of its cells with that bug's tag (`BUG_COMPATIBILITY` in
 build. Squid 19.2.6 selects
 [`ceph_bug_79803`](../guides/bug-compatibility.md#ceph_bug_79803) for
 CLI bootstrap and
-[`ceph_bug_ctg1420`](../guides/bug-compatibility.md#ceph_bug_ctg1420)
+[`ceph_bug_74579`](../guides/bug-compatibility.md#ceph_bug_74579)
 for outbound signing by secondary gateways
 ([known release issues](../guides/known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
 The plan, the cell receipt and its bundle row record the selection beside the

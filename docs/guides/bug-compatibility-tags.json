@@ -11,12 +11,12 @@
       ]
     },
     {
-      "tag": "ceph_bug_ctg1420",
-      "tracker": "https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1420",
+      "tag": "ceph_bug_74579",
+      "tracker": "https://tracker.ceph.com/issues/74579",
       "status": "supported",
       "sources": [
         "rgw/multisite/forward_signing.go",
-        "rgw/multisite/forward_signing_ceph_bug_ctg1420.go"
+        "rgw/multisite/forward_signing_ceph_bug_74579.go"
       ]
     }
   ],

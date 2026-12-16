@@ -411,7 +411,7 @@ Tentacle 20.2.x is the default. For Squid, set
 `CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.7`, the patch CI runs; other patches
 are covered only as far as
 [Supported releases](../guides/releases-and-images.md#supported-releases)
-says. For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_79803,ceph_bug_ctg1420`
+says. For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_74579,ceph_bug_79803`
 for bootstrap and forwarded creates (see
 [Bug compatibility](../guides/bug-compatibility.md#registered-tags)).
 

@@ -1,4 +1,4 @@
-//go:build !ceph_bug_ctg1420
+//go:build !ceph_bug_74579
 
 package multisite
 
