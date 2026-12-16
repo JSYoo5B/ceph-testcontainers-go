@@ -72,3 +72,35 @@ func TestRetryMountRelease(t *testing.T) {
 		}
 	})
 }
+
+func TestMountRetention(t *testing.T) {
+	const kind = kernelclient.KindCephFSMount
+	copyHolder := kernelclient.Holder{MountPoints: []string{"/mount"}}
+	extra := kernelclient.Holder{MountPoints: []string{"/mount", "/bind"}}
+	live := kernelclient.Holder{ContainerID: "sut", MountPoints: []string{"/mount"}}
+	victim := kernelclient.Resource{ID: "victim", Kind: kind, Outcome: kernelclient.OutcomeRetained}
+	other := victim
+	other.ID = "other"
+	other.Holders = []kernelclient.Holder{copyHolder}
+	inventory := &kernelclient.Inventory{Resources: []kernelclient.Resource{other, victim}}
+	for _, tc := range []struct {
+		name    string
+		holders []kernelclient.Holder
+		retry   bool
+	}{
+		{"copy", []kernelclient.Holder{copyHolder}, true},
+		{"extra bind", []kernelclient.Holder{extra}, false},
+		{"mixed", []kernelclient.Holder{copyHolder, live}, false},
+		{"unknown", nil, false},
+	} {
+		inventory.Resources[1].Holders = tc.holders
+		err := mountRetention(inventory, kind, victim.ID)
+		if !errors.Is(err, kernelclient.ErrUnresolved) || onlyMountCopies(err, kind, victim.ID, "/mount") != tc.retry {
+			t.Errorf("%s: got %v, want retention with retry=%t", tc.name, err, tc.retry)
+		}
+	}
+	inventory.Resources[1].Outcome = kernelclient.OutcomeOrphaned
+	if err := mountRetention(inventory, kind, victim.ID); err != nil {
+		t.Fatalf("unrelated retention blocked the orphan: %v", err)
+	}
+}

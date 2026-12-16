@@ -246,14 +246,14 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", Mapping: volume})
 	finalization.Cleanup("terminate the mapping", func(ctx context.Context) error { return volume.Terminate(ctx) })
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "tree", Mount: mounted})
-	finalization.Cleanup("terminate the mount", func(ctx context.Context) error { return mounted.Terminate(ctx) })
+	finalization.Cleanup("terminate the mount", func(ctx context.Context) error { return harness.TerminateCephFS(t, ctx, mounted) })
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "retired", Mapping: retired})
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "held-files", Mapping: files.held})
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "missing-files", Mapping: files.missing})
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "lost-owner", RecordID: files.lost.RecordID})
 	finalization.Cleanup("release RBD filesystems", func(ctx context.Context) error {
 		kernelDiagRestart(t, files.lost)
-		return errors.Join(files.lost.Terminate(ctx), files.missing.Terminate(ctx), files.held.Terminate(ctx))
+		return errors.Join(harness.TerminateKRBD(t, ctx, files.lost), harness.TerminateKRBD(t, ctx, files.missing), harness.TerminateKRBD(t, ctx, files.held))
 	})
 	finalization.Cleanup("terminate the consumers", func(ctx context.Context) error {
 		errs := []error{files.reader.Terminate(ctx)}
@@ -487,7 +487,7 @@ func kernelDiagVolume(t *testing.T, ctx context.Context, cluster *ceph.Container
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			if err := m.Terminate(cleanup); err != nil {
+			if err := harness.TerminateKRBD(t, cleanup, m); err != nil {
 				t.Errorf("terminate the mapping of %s: %v", image, err)
 			}
 		})
@@ -509,7 +509,7 @@ func kernelDiagMount(t *testing.T, ctx context.Context, cluster *ceph.Container,
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			if err := m.Terminate(cleanup); err != nil {
+			if err := harness.TerminateCephFS(t, cleanup, m); err != nil {
 				t.Errorf("terminate the mount: %v", err)
 			}
 		})

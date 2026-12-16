@@ -274,7 +274,7 @@ func testCephFSKernelMountEviction(t *testing.T) {
 		}{
 			{"actor", func() error { return actor.stop(ctx) }},
 			{"SUT", func() error { return staleSUT.Terminate(ctx) }},
-			{"mount", func() error { return stale.Terminate(ctx) }},
+			{"mount", func() error { return harness.TerminateCephFS(t, ctx, stale) }},
 		}
 		for ; releaseErr == nil && released < len(steps); released++ {
 			if err := steps[released].release(); err != nil {

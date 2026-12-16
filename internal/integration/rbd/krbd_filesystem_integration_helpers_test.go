@@ -65,7 +65,7 @@ func fsCluster(t *testing.T, ctx context.Context, opts ...testcontainers.Contain
 func runKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, config krbd.Config) (*krbd.Container, error) {
 	t.Helper()
 	return runKRBDWithCleanup(t, ctx, cluster, config, func(ctx context.Context, m *krbd.Container) error {
-		return m.Terminate(ctx)
+		return harness.TerminateKRBD(t, ctx, m)
 	})
 }
 
@@ -701,7 +701,7 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 	}
 
 	before := fixture.Mount
-	if err := fixture.Remount(ctx); err != nil {
+	if err := remountKRBD(t, ctx, fixture); err != nil {
 		t.Fatal(err)
 	}
 	after := fixture.Mount
@@ -754,6 +754,15 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 		t.Fatalf("the bystander's bytes changed: %s, want %s", got, byDigest)
 	}
 	t.Logf("KRBD_FS_RESULT image=%s device=%s %d:%d client=%s uuid=%s payload=%s", p.ID, d.Path, d.Major, d.Minor, d.ClientID, before.UUID, written)
+}
+
+func remountKRBD(t *testing.T, ctx context.Context, m *krbd.Container) error {
+	t.Helper()
+	err := m.Remount(ctx)
+	if err != nil {
+		t.Logf("KRBD_FS_REMOUNT_ERROR %v", err)
+	}
+	return harness.RetryMountRelease(ctx, kernelclient.KindRBDMapping, m.RecordID, m.Mount.MountPoint, err, m.Remount)
 }
 
 // Capture the first refusal before either a retry or registered cleanup
@@ -961,7 +970,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 			t.Fatal(err)
 		}
 		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "create", fsPool+"/mounted@pin")
-		err = m.Terminate(ctx)
+		err = harness.TerminateKRBD(t, ctx, m)
 		if !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "trash rm") {
 			t.Fatalf("Terminate of an image with a snapshot returned %v", err)
 		}
@@ -1060,7 +1069,7 @@ func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testc
 		t.Fatal(err)
 	}
 
-	inventory, err = kernelclient.Inspect(ctx, helperImage)
+	inventory, err = harness.InspectAfterConsumers(t, ctx, helperImage, nil, kernelclient.KindRBDMapping, m.RecordID, m.Mount.MountPoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1175,7 +1184,7 @@ func testKRBDFilesystemClones(t *testing.T, opts ...testcontainers.ContainerCust
 		}
 	}
 	for _, m := range []*krbd.Container{a, b} {
-		if err := m.Terminate(ctx); err != nil {
+		if err := harness.TerminateKRBD(t, ctx, m); err != nil {
 			t.Fatal(err)
 		}
 		requireReleased(t, ctx, cluster, admin, m)
@@ -1374,7 +1383,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		if err := sut.Terminate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Terminate(ctx); err != nil {
+		if err := harness.TerminateKRBD(t, ctx, m); err != nil {
 			t.Fatal(err)
 		}
 		requireReleased(t, ctx, cluster, admin, m)

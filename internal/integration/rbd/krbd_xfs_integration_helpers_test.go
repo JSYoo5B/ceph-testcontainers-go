@@ -106,7 +106,7 @@ sync`)
 		if err := sut.Terminate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Remount(ctx); err != nil {
+		if err := remountKRBD(t, ctx, m); err != nil {
 			t.Fatal(err)
 		}
 		return verify(m, got), got
@@ -140,7 +140,7 @@ sync`)
 		if err := []testcontainers.Container{sa, sb}[i].Terminate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Terminate(ctx); err != nil {
+		if err := harness.TerminateKRBD(t, ctx, m); err != nil {
 			t.Fatal(err)
 		}
 		requireKernelReleased(t, ctx, cluster, m)
@@ -240,10 +240,13 @@ func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCu
 		t.Fatalf("unexpected mount %+v, mapping %+v", current, grown)
 	}
 	t.Logf("XFS geometry %d -> %d capacity %+v -> %+v mount %+v image %s", before, after, small, large, mount, grown.ImageID)
-	for _, ctr := range []testcontainers.Container{observer, manager, volume} {
+	for _, ctr := range []testcontainers.Container{observer, manager} {
 		if err := ctr.Terminate(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := harness.TerminateKRBD(t, ctx, volume); err != nil {
+		t.Fatal(err)
 	}
 	requireReleased(t, ctx, cluster, admin, volume)
 }

@@ -538,7 +538,7 @@ func testCephFSKernelMountSeededClone(t *testing.T) {
 	if err := sut.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := cloneMount.Terminate(ctx); err != nil {
+	if err := harness.TerminateCephFS(t, ctx, cloneMount); err != nil {
 		t.Fatal(err)
 	}
 	waitSessionClosed(t, ctx, fs, cloneSession.ID, time.Minute)

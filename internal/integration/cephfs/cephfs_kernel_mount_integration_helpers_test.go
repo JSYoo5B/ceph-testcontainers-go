@@ -67,7 +67,7 @@ func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig,
 func startKernelMount(t *testing.T, ctx context.Context, cluster *ceph.Container, config kernelmount.Config) *kernelmount.Container {
 	t.Helper()
 	return startKernelMountWithCleanup(t, ctx, cluster, config, func(ctx context.Context, m *kernelmount.Container) error {
-		return m.Terminate(ctx)
+		return harness.TerminateCephFS(t, ctx, m)
 	})
 }
 
@@ -230,7 +230,7 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 	if err := reader.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := frozen.Terminate(ctx); err != nil {
+	if err := harness.TerminateCephFS(t, ctx, frozen); err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,7 +247,7 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 	if err := consumer.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := subject.Terminate(ctx); err != nil {
+	if err := harness.TerminateCephFS(t, ctx, subject); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Minute)
@@ -328,7 +328,7 @@ func testCephFSKernelMountKeyType(t *testing.T) {
 	m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
 	if m != nil {
 		defer func() {
-			if err := m.Terminate(ctx); err != nil {
+			if err := harness.TerminateCephFS(t, ctx, m); err != nil {
 				t.Errorf("terminate: %v", err)
 			}
 		}()
@@ -533,7 +533,7 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	if _, _, err := replaced.Observe(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "replaced") {
 		t.Fatalf("Observe of a replaced mount returned %v", err)
 	}
-	if err := replaced.Terminate(ctx); err != nil {
+	if err := harness.TerminateCephFS(t, ctx, replaced); err != nil {
 		t.Fatalf("Terminate of a replaced mount: %v", err)
 	}
 	if state := engine.state(t, ctx, point); len(state.Here) != 1 || state.top() != "tmpfs" || state.Marker != "replacement" || !state.Exists {
@@ -586,6 +586,9 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 
 	// Without the cover, the mount of the gone owner is an orphan.
 	engine.run(t, ctx, "uncover", point)
+	if _, err := harness.InspectAfterConsumers(t, ctx, helperImage, nil, kernelclient.KindCephFSMount, covered.RecordID, point); err != nil {
+		t.Fatal(err)
+	}
 	inventory, err = kernelclient.Recover(ctx, helperImage)
 	if err != nil {
 		t.Fatalf("Recover after the cover is gone: %v", err)
@@ -798,7 +801,7 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := subject.Terminate(ctx); err != nil {
+	if err := harness.TerminateCephFS(t, ctx, subject); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Minute)

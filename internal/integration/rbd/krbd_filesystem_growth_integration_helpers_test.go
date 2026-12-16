@@ -188,7 +188,7 @@ done`, baseline))
 			t.Fatal(err)
 		}
 	}
-	if err := volume.Terminate(ctx); err != nil {
+	if err := harness.TerminateKRBD(t, ctx, volume); err != nil {
 		t.Fatal(err)
 	}
 	requireReleased(t, ctx, cluster, admin, volume)
