@@ -140,6 +140,10 @@ type Container struct {
 // instead of mounting again. The caller must Terminate a non-nil result, also
 // with an error.
 //
+// A failed prerequisite wraps *kernelclient.GateError with Key (such as
+// "cephfs.filesystem"), State and Cause. An unavailable gate is
+// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+//
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
 	if err := ctx.Err(); err != nil {
@@ -153,10 +157,16 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return nil, err
 	}
-	cluster := fsbase.Of(config.Filesystem).Cluster()
-	if cluster == nil {
-		return nil, invalid("the filesystem has no cluster")
+	core := fsbase.Of(config.Filesystem)
+	_, _, done, err := core.AdmitActive(ctx, true)
+	if err != nil {
+		return nil, err
 	}
+	// Keep the setup gate through the mount, but release it before session.List
+	// takes the same gate. The native mount has its own timeout.
+	release := sync.OnceFunc(done)
+	defer release()
+	cluster := core.Cluster()
 	if config.HelperNetwork {
 		facts, err := ceph.FactsOf(cluster)
 		if err != nil {
@@ -190,7 +200,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, err
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
-		Filesystem: config.Filesystem.FilesystemName, Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
+		Filesystem: core.Name(), Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
 		HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
@@ -220,6 +230,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	c.mu.Lock()
 	c.Mount, c.confirmed = mounted.Native, true
 	c.mu.Unlock()
+	release()
 	if err := c.locateSession(ctx); err != nil {
 		return c, err
 	}
@@ -279,7 +290,7 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 	}
 	_ = reply.Decode(&failed)
 	refused := fmt.Errorf("the kernel refused the mount of %s:%s with errno %d (%s); nothing is mounted",
-		config.Filesystem.FilesystemName, config.Root, failed.Errno, strings.TrimPrefix(reply.Message, "the kernel refused the mount: "))
+		fsbase.Of(config.Filesystem).Name(), config.Root, failed.Errno, strings.TrimPrefix(reply.Message, "the kernel refused the mount: "))
 	switch {
 	case failed.Errno == errnoENOENT:
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}
