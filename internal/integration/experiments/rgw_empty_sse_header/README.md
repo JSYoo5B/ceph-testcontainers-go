@@ -14,7 +14,7 @@ encryption, so an empty value is an invalid algorithm and the PUT is refused:
 | --- | --- | --- |
 | control (before the subtests) | `AES-INVALID` | 400 `InvalidArgument`, no object |
 | `omitted` | absent | 200, an unencrypted object with the exact bytes |
-| `empty-new-key` | present and empty | 400 `InvalidArgument` with the control's message, no object |
+| `empty-new-key` | present and empty | 400 `InvalidArgument`, no object |
 | `empty-overwrite` | present and empty, on an existing key of a versioned bucket | 400 `InvalidArgument`, the seed version stays the only version with its bytes |
 
 The defect: `rgw_s3_prepare_encrypt` in Tentacle 20.2.4 enters its

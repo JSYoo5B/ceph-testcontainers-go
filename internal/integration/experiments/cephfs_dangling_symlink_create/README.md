@@ -41,8 +41,9 @@ on, and not on Squid 19.2.2.
 ## Requirements
 
 - One cluster with one filesystem (`cephfs.Run`) and its client toolkit,
-  whose `python3` has the `cephfs` module of the same release. Image roles
-  `essential`, `client` and `cephfs`, of one release.
+  whose `python3` has the `cephfs` module of the same release. Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables.
 - The client mounts as `client.admin` with its defaults. The kernel client
   and `ceph-fuse` are not used: the kernel resolves the last component
   itself before the filesystem is asked, which hides this path.
@@ -136,7 +137,11 @@ Standalone runs, Linux amd64 host, bridge networking, one run per image:
 - Squid 19.2.2 aggregate `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all`:
   `NOT_REPRODUCED` in 39 s.
 
-The release comparison ran on the 20.2.4 role images (`official-20.2.4-essential`, `official-20.2.4-client`, `official-20.2.4-cephfs`), the
+The following historical comparison predates the standalone case.
+It used the earlier batch configuration. Those role tags cannot be
+injected as a set into the current test.
+
+The historical comparison ran on the 20.2.4 role images (`official-20.2.4-essential`, `official-20.2.4-client`, `official-20.2.4-cephfs`), the
 19.2.5 role images (`official-19.2.5-essential`, `official-19.2.5-client`, `official-19.2.5-cephfs`), the 21.2.0 role images
 (`official-21.2.0-essential`, `official-21.2.0-client`, `official-21.2.0-cephfs`) and the upstream aggregates of 20.2.5
 (`quay.io/ceph/ceph:v20.2.5`), 19.2.3 (`quay.io/ceph/ceph:v19.2.3`) and 19.2.2 (`quay.io/ceph/ceph:v19.2.2`), each with the client module

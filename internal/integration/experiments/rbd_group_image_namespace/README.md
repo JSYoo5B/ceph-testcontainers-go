@@ -16,12 +16,18 @@ injection are the shared ones of
 
 ## Run and interpret the result
 
+`TestRBDGroupImageNamespace` starts its 15-minute step deadline before
+cluster startup. Startup uses the test context and consumes part of that
+budget. Each `harness.ExecOutput` call, including the entire Python probe,
+has a three-minute limit within the remaining time. The outer `go test`
+timeout is 20 minutes including cleanup.
+
 The cluster and client run one aggregate image (essential and client roles); the default is `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all`. The case prints a separate [result line](../../../../docs/contributing/testing.md#experiment-result-lines) for add and for remove: `REPRODUCED` when the operation changes the default namespace's group, `NOT_REPRODUCED` when it changes only the named group. 19.2.0 printed `REPRODUCED`, 19.2.1 `NOT_REPRODUCED`. A missing prerequisite or an unclassified result fails the test.
 
 ```sh
 pkg=github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_group_image_namespace
-go test -tags=all,native_regression -count=1 -v -timeout=20m "$pkg"
-go test -tags=all,native_regression -count=1 -v -timeout=20m \
+go test -run '^TestRBDGroupImageNamespace$' -tags=all,native_regression -count=1 -v -timeout=20m "$pkg"
+go test -run '^TestRBDGroupImageNamespace$' -tags=all,native_regression -count=1 -v -timeout=20m \
   -ldflags "-X ${pkg}_test.image=quay.io/ceph/ceph:v19.2.1" "$pkg"
 ```
 
