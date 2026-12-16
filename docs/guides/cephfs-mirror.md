@@ -16,6 +16,11 @@ Import it with an alias, because the RBD family also uses the package name
 import cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 ```
 
+The fixture sets `--cephfs-mirror-directory-scan-interval 1` on every daemon
+it starts, including later additions. The one-second scan shortens the wait
+for directory discovery. Allow for this fixed override when measuring pickup
+or reassignment latency. It sets no deadline for replication.
+
 ## Order of use
 
 1. **Start two clusters with filesystems** (`cephfs.Run`, or `ceph.Run` with

@@ -4,7 +4,9 @@ Timing profiles prepare disposable fixture state. They shorten selected daemon
 waits whose native behavior has been checked, or, for the RGW sync lease
 period, replace a wait the fixture itself shortened; they do not accelerate clocks,
 physical I/O, authentication expiry or failure detection. Every profile is
-opt-in and the ordinary fixture keeps its normal timing.
+opt-in. Separately, [CephFS mirroring](cephfs-mirror.md) always sets a
+one-second directory scan interval on every owned daemon to shorten discovery
+delays, even without a timing profile.
 
 | Scenario | Configuration | Scope |
 | --- | --- | --- |
