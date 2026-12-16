@@ -4,14 +4,12 @@ package harness
 
 import (
 	"context"
-	"io"
 	"strings"
 	"testing"
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // Helpers shared by fault fixtures that run in separate CI batches.
@@ -27,20 +25,7 @@ func MustCeph(t *testing.T, ctx context.Context, cluster *ceph.Container, args .
 
 func ExecOutput(t *testing.T, ctx context.Context, ctr testcontainers.Container, args ...string) string {
 	t.Helper()
-	execCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	code, r, err := ctr.Exec(execCtx, args, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("%s exited %d: %s", args[0], code, out)
-	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(mustExec(t, ctx, ctr, 3*time.Minute, args...)))
 }
 
 // NativeBinaryRelease is the Ceph release that binary in ctr reports with

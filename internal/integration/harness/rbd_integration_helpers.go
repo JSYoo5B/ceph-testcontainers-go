@@ -11,28 +11,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func RBDOutput(t *testing.T, ctx context.Context, client testcontainers.Container, args ...string) []byte {
 	t.Helper()
-	args = append([]string{"rbd"}, args...)
-	code, r, err := client.Exec(ctx, args, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("%s exited %d: %s", strings.Join(args, " "), code, out)
-	}
-	return out
+	return mustExec(t, ctx, client, 4*time.Minute, append([]string{"rbd"}, args...)...)
 }
 
 // RBDMirrorPoolInfo returns `rbd mirror pool info --format json` for pool or
@@ -98,18 +85,7 @@ func rbdClientCeph19(ctx context.Context, client testcontainers.Container) (bool
 // rbdClientExec returns stdout alone: rados getomapval reports its output
 // file on stderr, which must not join the value.
 func rbdClientExec(ctx context.Context, client testcontainers.Container, args ...string) ([]byte, error) {
-	code, reader, err := client.Exec(ctx, args)
-	if err != nil {
-		return nil, err
-	}
-	var stdout, stderr bytes.Buffer
-	if _, err := stdcopy.StdCopy(&stdout, &stderr, reader); err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("%s exited %d: %s%s", strings.Join(args, " "), code, stdout.Bytes(), stderr.Bytes())
-	}
-	return stdout.Bytes(), nil
+	return checkedExec(ctx, client, false, args...)
 }
 
 // RBDNamespaceMappingUnsupported reports whether cluster's client toolkit

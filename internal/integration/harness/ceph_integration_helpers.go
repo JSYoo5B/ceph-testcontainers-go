@@ -4,14 +4,12 @@ package harness
 
 import (
 	"context"
-	"io"
-	"strings"
 	"testing"
+	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func LogStatus(t *testing.T, ctx context.Context, cluster *ceph.Container, stage string) {
@@ -33,17 +31,7 @@ func CephCommand(t *testing.T, ctx context.Context, cluster *ceph.Container, arg
 
 func ExecCommand(t *testing.T, ctx context.Context, ctr testcontainers.Container, args ...string) {
 	t.Helper()
-	code, r, err := ctr.Exec(ctx, args, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("%s exited %d: %s", strings.Join(args, " "), code, out)
-	}
+	mustExec(t, ctx, ctr, 4*time.Minute, args...)
 }
 
 func OSDContainers(t testing.TB, cluster *ceph.Container) []testcontainers.Container {

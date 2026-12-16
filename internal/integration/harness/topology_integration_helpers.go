@@ -4,31 +4,18 @@ package harness
 
 import (
 	"context"
-	"io"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // Every native process and CLI probe has a container-side watchdog as well as
 // the Docker request deadline. Cancelling Exec alone does not kill a C call.
 func TopologyExecOutput(t *testing.T, parent context.Context, ctr testcontainers.Container, args ...string) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 50*time.Second)
-	defer cancel()
-	command := TopologyCommandWithTimeout(45*time.Second, args...)
-	code, reader, err := ctr.Exec(ctx, command, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := io.ReadAll(reader)
-	if err != nil || code != 0 {
-		t.Fatalf("bounded topology probe exited %d: %v: %s", code, err, output)
-	}
-	return output
+	return mustExec(t, parent, ctr, 50*time.Second, TopologyCommandWithTimeout(45*time.Second, args...)...)
 }
 
 func TopologyCommandWithTimeout(timeout time.Duration, args ...string) []string {

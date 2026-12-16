@@ -57,11 +57,11 @@ const (
 // from a release prefix of its own.
 type releaseCapability struct {
 	ID capabilityID
-	// detect probes the target that runs the operation. A row with a probe
+	// Detect probes the target that runs the operation. A row with a probe
 	// never looks at the release, so a patched image is classified by what
 	// it actually has.
 	Detect func(t *testing.T, ctx context.Context, cluster *ceph.Container) bool
-	// releases classifies the rows that no tool reveals, and the rows whose
+	// Releases classifies the rows that no tool reveals, and the rows whose
 	// fixture detection the contract must not trust to set its own
 	// expectation, by major release.
 	// Every supported release is listed; a release that is not is an

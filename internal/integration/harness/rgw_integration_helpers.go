@@ -78,23 +78,48 @@ func (s S3HTTPClient) ListKeys(t *testing.T, ctx context.Context, bucket string)
 }
 
 func (s S3HTTPClient) Sign(req *http.Request, payload []byte, now time.Time) {
+	signRequest(req, s, payload, now, "s3", []string{"host", "x-amz-content-sha256", "x-amz-date"})
+}
+
+// S3FeatureSign signs every x-amz header, including ACL, retention and temporary session-token
+// headers. Keep authentication material out of error output.
+func S3FeatureSign(req *http.Request, client S3HTTPClient, payload []byte, now time.Time, service string) {
+	names := []string{"host", "x-amz-content-sha256", "x-amz-date"}
+	for name := range req.Header {
+		name = strings.ToLower(name)
+		if strings.HasPrefix(name, "x-amz-") || name == "content-md5" || name == "content-type" {
+			names = append(names, name)
+		}
+	}
+	signRequest(req, client, payload, now, service, names)
+}
+
+func signRequest(req *http.Request, client S3HTTPClient, payload []byte, now time.Time, service string, names []string) {
 	now = now.UTC()
 	stamp, day := now.Format("20060102T150405Z"), now.Format("20060102")
 	payloadHash := S3Hash(payload)
 	req.Header.Set("X-Amz-Date", stamp)
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
-	const signedHeaders = "host;x-amz-content-sha256;x-amz-date"
-	canonicalHeaders := "host:" + req.URL.Host + "\nx-amz-content-sha256:" + payloadHash + "\nx-amz-date:" + stamp + "\n"
+	slices.Sort(names)
+	names = slices.Compact(names)
+	var canonical strings.Builder
+	for _, name := range names {
+		value := req.Header.Get(name)
+		if name == "host" {
+			value = req.URL.Host
+		}
+		canonical.WriteString(name + ":" + strings.Join(strings.Fields(value), " ") + "\n")
+	}
+	signedHeaders := strings.Join(names, ";")
 	canonicalQuery := strings.ReplaceAll(req.URL.Query().Encode(), "+", "%20")
-	canonicalRequest := strings.Join([]string{req.Method, S3CanonicalURI(req.URL.Path), canonicalQuery, canonicalHeaders, signedHeaders, payloadHash}, "\n")
-	scope := day + "/" + s.Region + "/s3/aws4_request"
+	canonicalRequest := strings.Join([]string{req.Method, S3CanonicalURI(req.URL.Path), canonicalQuery, canonical.String(), signedHeaders, payloadHash}, "\n")
+	scope := day + "/" + client.Region + "/" + service + "/aws4_request"
 	stringToSign := "AWS4-HMAC-SHA256\n" + stamp + "\n" + scope + "\n" + S3Hash([]byte(canonicalRequest))
-	key := S3HMAC([]byte("AWS4"+s.SecretKey), day)
-	key = S3HMAC(key, s.Region)
-	key = S3HMAC(key, "s3")
+	key := S3HMAC([]byte("AWS4"+client.SecretKey), day)
+	key = S3HMAC(key, client.Region)
+	key = S3HMAC(key, service)
 	key = S3HMAC(key, "aws4_request")
-	signature := hex.EncodeToString(S3HMAC(key, stringToSign))
-	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", s.AccessKey, scope, signedHeaders, signature))
+	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", client.AccessKey, scope, signedHeaders, hex.EncodeToString(S3HMAC(key, stringToSign))))
 }
 
 // AWS4 encodes decoded UTF-8 path bytes using only unreserved characters and

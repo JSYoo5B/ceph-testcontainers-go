@@ -39,7 +39,7 @@ const (
 	CloneTimelineDataCheck       = "data-check"
 	CloneTimelineFinalDataCheck  = "final-data-check"
 	CloneTimelineCleanup         = "cleanup"
-	cloneTimelineOutcomeOK       = "ok"
+	CloneTimelineOutcomeOK       = "ok"
 	CloneTimelineOutcomeFailed   = "failed"
 	CloneTimelineOutcomeUnsure   = "inconclusive"
 	CloneTimelineVerdictComplete = "complete"
@@ -92,26 +92,26 @@ type CloneTimelineVerdict struct {
 	Missing []string              `json:"missing,omitempty"`
 }
 
-// cloneTimeline collects spans. Monotonic times are nanoseconds since the
+// CloneTimeline collects spans. Monotonic times are nanoseconds since the
 // recorder was created, taken from the process monotonic clock.
-type cloneTimeline struct {
+type CloneTimeline struct {
 	mu      sync.Mutex
 	base    time.Time
 	receipt CloneTimelineReceipt
 	open    map[int]bool
 }
 
-type cloneTimelineHandle struct {
-	timeline *cloneTimeline
+type CloneTimelineHandle struct {
+	timeline *CloneTimeline
 	index    int
 }
 
-func NewCloneTimeline(scenario string, clones ...CloneTimelineClone) *cloneTimeline {
-	return &cloneTimeline{base: time.Now(), receipt: CloneTimelineReceipt{Scenario: scenario, Clones: clones}, open: map[int]bool{}}
+func NewCloneTimeline(scenario string, clones ...CloneTimelineClone) *CloneTimeline {
+	return &CloneTimeline{base: time.Now(), receipt: CloneTimelineReceipt{Scenario: scenario, Clones: clones}, open: map[int]bool{}}
 }
 
 // Begin starts a span. The span stays unfinished until End or Ok is called.
-func (c *cloneTimeline) Begin(clone CloneTimelineIdentity, phase, detail string) *cloneTimelineHandle {
+func (c *CloneTimeline) Begin(clone CloneTimelineIdentity, phase, detail string) *CloneTimelineHandle {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -121,11 +121,11 @@ func (c *cloneTimeline) Begin(clone CloneTimelineIdentity, phase, detail string)
 	})
 	index := len(c.receipt.Spans) - 1
 	c.open[index] = true
-	return &cloneTimelineHandle{timeline: c, index: index}
+	return &CloneTimelineHandle{timeline: c, index: index}
 }
 
 // End finishes a span with an outcome.
-func (h *cloneTimelineHandle) End(outcome string) {
+func (h *CloneTimelineHandle) End(outcome string) {
 	c := h.timeline
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -137,12 +137,12 @@ func (h *cloneTimelineHandle) End(outcome string) {
 }
 
 // Ok finishes a span whose checks all passed.
-func (h *cloneTimelineHandle) Ok() { h.End(cloneTimelineOutcomeOK) }
+func (h *CloneTimelineHandle) Ok() { h.End(CloneTimelineOutcomeOK) }
 
 // Receipt closes every unfinished span and returns a copy. An unfinished span
 // has no end time. It is failed when the scenario failed, because a fatal check
 // ended it, and inconclusive otherwise.
-func (c *cloneTimeline) Receipt(scenarioFailed bool) CloneTimelineReceipt {
+func (c *CloneTimeline) Receipt(scenarioFailed bool) CloneTimelineReceipt {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	outcome := CloneTimelineOutcomeUnsure
@@ -162,7 +162,7 @@ func (c *cloneTimeline) Receipt(scenarioFailed bool) CloneTimelineReceipt {
 // Emit logs the receipt, the verdicts and any shape problem. It is meant for
 // defer, so it runs on every outcome, before the test's own cleanup functions
 // destroy the cluster. It never fails the test.
-func (c *cloneTimeline) Emit(t *testing.T) {
+func (c *CloneTimeline) Emit(t *testing.T) {
 	t.Helper()
 	receipt := c.Receipt(t.Failed())
 	encoded, err := json.Marshal(receipt)
@@ -232,7 +232,7 @@ func JudgeCloneTimeline(receipt CloneTimelineReceipt) ([]CloneTimelineVerdict, [
 		default:
 			spansOf[span.Clone] = append(spansOf[span.Clone], span)
 		}
-		if !slices.Contains([]string{cloneTimelineOutcomeOK, CloneTimelineOutcomeFailed, CloneTimelineOutcomeUnsure}, span.Outcome) {
+		if !slices.Contains([]string{CloneTimelineOutcomeOK, CloneTimelineOutcomeFailed, CloneTimelineOutcomeUnsure}, span.Outcome) {
 			problem("span %d has outcome %q", span.Seq, span.Outcome)
 		}
 		if span.StartMono <= 0 || span.StartWall.IsZero() {
@@ -246,7 +246,7 @@ func JudgeCloneTimeline(receipt CloneTimelineReceipt) ([]CloneTimelineVerdict, [
 				problem("span %d ends before it starts", span.Seq)
 			}
 		} else {
-			if span.Outcome == cloneTimelineOutcomeOK {
+			if span.Outcome == CloneTimelineOutcomeOK {
 				problem("span %d is unfinished but ok", span.Seq)
 			}
 			if span.EndMono != 0 || !span.EndWall.IsZero() {
@@ -288,7 +288,7 @@ func JudgeCloneTimeline(receipt CloneTimelineReceipt) ([]CloneTimelineVerdict, [
 		switch {
 		case failed:
 			verdict.Verdict = CloneTimelineOutcomeFailed
-		case len(verdict.Missing) > 0 || slices.ContainsFunc(spans, func(s CloneTimelineSpan) bool { return s.Outcome != cloneTimelineOutcomeOK }):
+		case len(verdict.Missing) > 0 || slices.ContainsFunc(spans, func(s CloneTimelineSpan) bool { return s.Outcome != CloneTimelineOutcomeOK }):
 			verdict.Verdict = CloneTimelineOutcomeUnsure
 		}
 		verdicts = append(verdicts, verdict)

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 )
 
@@ -88,79 +87,10 @@ func CephFSDirectoryAdditionWaitScope(t *testing.T, ctx context.Context, p CephF
 // name+IDs, MON+MGR peer UUID/tuple, and strict full expected directory policy.
 // It does not consult receipt state or production decoders.
 func CephFSDirectoryAdditionCheckScope(ctx context.Context, p CephFSOriginalProcessPolicy, wantPaths []string) error {
-	var sourcePeers map[string]json.RawMessage
-	for i, cluster := range []*ceph.Container{p.Source, p.Destination} {
-		// A failed read is no identity change; report it as what it is.
-		data, err := cluster.Ceph(ctx, "fsid")
-		if err != nil {
-			return fmt.Errorf("read independent original addition cluster FSID: %w", err)
-		}
-		if strings.TrimSpace(string(data)) != p.FSIDs[i] {
-			return errors.New("independent original addition cluster FSID changed")
-		}
-		fs := []*cephfs.Filesystem{p.SourceFS, p.DestinationFS}[i]
-		data, err = cluster.Ceph(ctx, "fs", "get", fs.FilesystemName, "--format", "json")
-		if err != nil {
-			return err
-		}
-		var value struct {
-			ID     *int `json:"id"`
-			MDSMap *struct {
-				Name *string `json:"fs_name"`
-				Pool *int64  `json:"metadata_pool"`
-			} `json:"mdsmap"`
-			MirrorInfo *struct {
-				Peers map[string]json.RawMessage `json:"peers"`
-			} `json:"mirror_info"`
-		}
-		if json.Unmarshal(data, &value) != nil || value.ID == nil || *value.ID != []int{p.Expected.SourceFilesystemID, p.Expected.DestinationFilesystemID}[i] || value.MDSMap == nil || value.MDSMap.Name == nil || *value.MDSMap.Name != fs.FilesystemName || value.MDSMap.Pool == nil || *value.MDSMap.Pool != p.Pools[i] {
-			return errors.New("independent original addition filesystem/metadata pool changed")
-		}
-		data, err = cluster.Ceph(ctx, "osd", "lspools", "--format", "json")
-		if err != nil {
-			return err
-		}
-		var pools []struct {
-			ID   int64  `json:"poolnum"`
-			Name string `json:"poolname"`
-		}
-		if json.Unmarshal(data, &pools) != nil {
-			return errors.New("independent addition pool catalog malformed")
-		}
-		matches := 0
-		for _, pool := range pools {
-			if pool.Name == fs.MetadataPool {
-				if pool.ID != p.Pools[i] {
-					return errors.New("independent original addition metadata pool name rebound")
-				}
-				matches++
-			}
-		}
-		if matches != 1 {
-			return errors.New("independent original addition metadata pool unavailable")
-		}
-		if i == 0 {
-			if value.MirrorInfo == nil || value.MirrorInfo.Peers == nil {
-				return errors.New("independent addition MON peer policy unavailable")
-			}
-			sourcePeers = value.MirrorInfo.Peers
-		}
-	}
-	if err := p.checkPeers(sourcePeers, true, true); err != nil {
+	if err := p.checkIdentity(ctx, true); err != nil {
 		return err
 	}
-	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "peer_list", p.SourceFS.FilesystemName)
-	if err != nil {
-		return err
-	}
-	var peers map[string]json.RawMessage
-	if json.Unmarshal(data, &peers) != nil {
-		return errors.New("independent addition MGR peer policy malformed")
-	}
-	if err := p.checkPeers(peers, false, true); err != nil {
-		return err
-	}
-	data, err = p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
+	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
 	if err != nil {
 		return err
 	}

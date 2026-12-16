@@ -23,10 +23,9 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 )
-
-const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
 
 // helperImage is the published reference helper of packet-capture contract
 // 1, which the test uses without CEPH_TEST_CAPTURE_IMAGE; the SDK chooses no
@@ -121,10 +120,7 @@ func TestCaptureFailureArchive(t *testing.T) {
 			if endpoint == nil {
 				t.Fatal("no capture endpoint")
 			}
-			image := os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE")
-			if image == "" {
-				image = testImage
-			}
+			image := harness.EssentialImage(t)
 			cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
 			if cluster != nil {
 				t.Cleanup(func() {
