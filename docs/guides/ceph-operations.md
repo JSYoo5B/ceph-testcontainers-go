@@ -29,6 +29,48 @@ restoring one offline OSD store before reopening it, see
 [Offline daemon stores](offline-stores.md). That guide also describes the
 volume-backed MON detach/tool/reopen workflow and its quorum constraints.
 
+### Observing an application drain
+
+When the application controls removal, check the cluster FSID, OSD ID and registration UUID before and after each native decision.
+Discard the result if the registration disappears or changes.
+In [drain trials on Ceph 20.2.5 and 21.2.0](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1353), both commands still answered affirmatively for a purged ID.
+
+| Question | Native check | How to interpret the JSON reply |
+| --- | --- | --- |
+| Can the OSD stop without taking PGs offline? | `ceph osd ok-to-stop <id> -f json` | Check `ok_to_stop` and the affected PGs. A structured refusal can accompany a nonzero exit. |
+| Has Ceph cleared this OSD for destruction? | `ceph osd safe-to-destroy <id> -f json` | Require membership in `safe_to_destroy`. An OSD in `active` can still serve PGs even when the command exits successfully. |
+
+Keep contradictory replies, missing statistics, unavailable quorum and command failures without a valid report inconclusive.
+`WaitForPGClean` can return while the target still appears in `active`.
+Each decision describes only that instant and cannot authorize a later purge.
+
+### Diagnosing a stalled PG
+
+Start with `Pool.PGs` or `Pool.WatchPGs`.
+For one affected PG, bound the time and output of `ceph pg <pgid> query` and reject truncated replies.
+Compare the FSID, numeric pool ID, PG ID, primary, up and acting sets before and after the query.
+Keep report epochs separate from the surrounding map epochs.
+In a [Ceph 20.2.5 evacuation](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1354), the primary reported `WaitUpThru` at epoch 27 with acting set `[2,0]`.
+The next summary still reported `active+clean` at epoch 26 with `[1,2]`.
+
+Read `down_osds_we_would_probe`, `peering_blocked_by` and `peering_blocked_by_detail` independently.
+A down peer alone does not identify a blocker.
+After a timeout or `ENOENT`, refresh the mapping and pool identity before treating a retry as a separate observation.
+
+### Checking a temporary OSD reweight
+
+`Observer.OSDStates` reports the OSDMap override in `OSDState.Weight`.
+CRUSH capacity weights are separate, and `SetIn` controls membership.
+In [reweight trials on Ceph 20.2.5 and 21.2.0](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1355), a request for `0.3` read back as `0.29998779296875` while the selected PG retained its acting set.
+Check placement and client reads independently of the weight.
+
+For a partial override on a disposable cluster, serialize all writers and save the exact original and applied values.
+Avoid values below `1/65536`, which can round down to zero and mark the OSD out.
+After cancellation, use a fresh cleanup deadline to settle the command and read back the result.
+Leave cleanup unresolved if the write is uncertain, the FSID, ID or UUID changed, removal started or another writer changed the weight.
+An out/in cycle can restore the same fractional value, so matching readback alone cannot establish ownership.
+When restoration is safe, write the original value without rounding and verify it again.
+
 ### After the application purges an OSD
 
 Use `OSDContainer.Release(ctx)` after the application completes `ceph osd purge`. It observes fresh OSDMap absence, removes the owned container and

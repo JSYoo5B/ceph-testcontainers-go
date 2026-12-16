@@ -528,6 +528,20 @@ chosen from them, so the fixture keeps using Squid command forms against the
 upgraded daemons. Mixing releases is therefore still not a general contract:
 this upgrade is one pair, run forward only. Downgrade is not attempted.
 
+### Identify the daemon that upgraded
+
+At a stable checkpoint, enumerate `Monitors(ctx)`, `Managers(ctx)` and `OSDs(ctx)` on the cluster.
+Record each role, daemon ID and container ID alongside the handle's `Version(ctx)` result.
+It reads the running daemon's admin socket and returns major.minor.patch.
+Refresh the roster after the reads and repeat any comparison affected by replacement.
+Sequential reads cannot establish a simultaneous inventory.
+
+For example, in a [bridge run](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1356) the first replacement reported 20.2.4 on mon.a while mon.b and mon.c still reported 19.2.5.
+The old mon.a handle was stale.
+`ceph versions` gave the correct counts but could not identify which MON had changed.
+Keep an absent handle, a stale handle, an unreachable socket and missing cluster reports distinct.
+None supplies a version for that daemon.
+
 ### An interrupted upgrade, resumed
 
 `TestRollingUpgradeResumesAfterInterruptions` (same batch, both network modes)
