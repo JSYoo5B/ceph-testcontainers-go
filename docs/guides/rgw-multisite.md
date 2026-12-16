@@ -23,9 +23,9 @@ quotas) stays in [`rgw`](rgw.md), accounts in
    its endpoint and credentials to a SUT that sends signed requests. `Run`
    creates the user on the master and exposes its keys on the gateways. Call
    `WaitSyncReady(ctx, secondaryZone)` with no source arguments to wait for
-   metadata to catch up. With Python and curl in the zone's setup image,
+   metadata to catch up. Every fixture command requires python3 in the setup image. With curl,
    this compares metadata shard progress with the master without contacting
-   data peers. Otherwise it uses combined sync status, which can be delayed
+   data peers. Only a missing curl selects combined sync status, which can be delayed
    by an unavailable data peer. Use `SyncStatus` to inspect data streams.
 4. **Hand the endpoints to the SUT**: each `Zone`'s `rgw.Gateway`
    (`Source`, `Destination`, `Zones()`) gives `S3Endpoint`, `Region` and the
@@ -33,8 +33,8 @@ quotas) stays in [`rgw`](rgw.md), accounts in
 5. **Shape replication** when the scenario needs it: `CreateSyncGroup`, then
    `SyncGroup.CreateFlow` / `CreatePipe` / `SetStatus` and `SyncGroup.Apply`
    for zonegroup policy; `InterruptZoneLink` and `ApplyZoneLinkProfile` cut or
-   slow the link between zones; `PullSourcePeriod` / `PullDestinationPeriod`
-   carry a planned master change.
+   slow the link between zones; `PullPeriod(ctx, zone, fromZone)`
+   carries a planned master change.
 6. **Observe and verify**: `WaitSyncReady` (metadata and data catch-up),
    `SyncGroup.WaitBucketPolicyReady`, `SyncGroup.WaitBucketSyncReady`, then read
    the objects through the other zone's endpoint. `WatchSync` and

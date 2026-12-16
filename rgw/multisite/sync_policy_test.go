@@ -32,6 +32,7 @@ func rgwTestObjectVersion(ver int) map[string]any {
 }
 
 type rgwSyncCLI struct {
+	addedZoneID string
 	testcontainers.Container
 	group, current, staging map[string]any
 	bucketID                string
@@ -100,7 +101,7 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 		c.onExec(ctx, args)
 	}
 	c.calls = append(c.calls, slices.Clone(args))
-	if syncTestFlag(args, "--realm-id") != "realm" || syncTestFlag(args, "--zonegroup-id") != "group-id" || !slices.Contains([]string{"source-id", "dest-id"}, syncTestFlag(args, "--zone-id")) {
+	if syncTestFlag(args, "--realm-id") != "realm" || syncTestFlag(args, "--zonegroup-id") != "group-id" || !slices.Contains([]string{"source-id", "dest-id"}, syncTestFlag(args, "--zone-id")) && (c.addedZoneID == "" || syncTestFlag(args, "--zone-id") != c.addedZoneID) {
 		return 0, nil, errors.New("secret native scope error")
 	}
 	var result any
@@ -614,5 +615,64 @@ func TestRGWSyncBucketAndTenantRulesKeepTheirVerdicts(t *testing.T) {
 	}
 	for _, c := range gwtest.TenantNames {
 		check("tenant", c, SyncPolicyScope{Bucket: "bucket", Tenant: c.Name}, SyncBucketSelector{Name: "bucket", Tenant: c.Name})
+	}
+}
+
+func TestAlternateSyncGroups(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	create := func(id string) *SyncGroup {
+		g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: id, Status: SyncAllowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	a, b := create("a"), create("b")
+	for _, g := range []*SyncGroup{a, b} {
+		if err := g.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.SetStatus(t.Context(), SyncForbidden); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cli.current["period_config"].(map[string]any)["foreign"] = true
+	if err := b.Apply(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncGroupAfterAddedZoneCommit(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model the completed join at the point where AddZone has verified all zones.
+	state := &rgwZoneState{Zone: Zone{Name: "third", ID: "third-id", Zonegroup: "group", PeerEndpoint: "http://third:7480", Gateway: &rgw.Gateway{Container: &rgwLifecycleContainer{running: true}}}, cluster: zoneCluster(), client: cli}
+	cli.addedZoneID = state.ID
+	f.topology.additional = map[string]*rgwZoneState{"third": state}
+	cli.group["zones"] = append(cli.group["zones"].([]any), map[string]any{"name": state.Name, "id": state.ID, "endpoints": []any{state.PeerEndpoint}})
+	cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
+	if err := f.recordTopologyCommit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.topology.removed = map[string]*rgwZoneRemoval{"destination": {detached: true}}
+	for _, pull := range []func(context.Context) error{f.PullSourcePeriod, f.PullDestinationPeriod} {
+		if err := pull(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatal(err)
+		}
 	}
 }

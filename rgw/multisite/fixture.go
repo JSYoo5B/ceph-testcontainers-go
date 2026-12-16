@@ -77,7 +77,11 @@ func (s realmSpec) zones() []ZoneConfig {
 // for each WithTopology zone, AddZone or AddZonegroup. Bridge mode adds a
 // private HTTP network; host mode uses allocated gateway ports on the Docker
 // host. Source and Destination expose matching ordinary S3 test credentials.
+// Pair fields keep describing the original pair after removal. Use Zones
+// for current membership.
 type Fixture struct {
+	syncBase                                 map[string]any
+	syncOwned                                map[[2]string]*rgwSyncGroupState
 	Source, Destination                      *rgw.Gateway
 	RealmID, SourceZoneID, DestinationZoneID string
 	// realm is how the fixture reaches the realm: the configuration, the
@@ -813,9 +817,7 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 //
 //purpose:condition
 func (f *Fixture) PullSourcePeriod(ctx context.Context) error {
-	return f.pullPeriod(ctx, func() (testcontainers.Container, string, string, error) {
-		return f.realm.sourceClient, f.realm.config.SourceZone, f.realm.destinationURL, nil
-	})
+	return f.PullPeriod(ctx, f.realm.config.SourceZone, f.realm.config.DestinationZone)
 }
 
 // PullDestinationPeriod imports the source's realm and current committed
@@ -828,9 +830,7 @@ func (f *Fixture) PullSourcePeriod(ctx context.Context) error {
 //
 //purpose:condition
 func (f *Fixture) PullDestinationPeriod(ctx context.Context) error {
-	return f.pullPeriod(ctx, func() (testcontainers.Container, string, string, error) {
-		return f.realm.destinationClient, f.realm.config.DestinationZone, f.realm.sourceURL, nil
-	})
+	return f.PullPeriod(ctx, f.realm.config.DestinationZone, f.realm.config.SourceZone)
 }
 
 // PullPeriod imports the realm and current committed period of the owned
