@@ -1,0 +1,1219 @@
+{
+  "chunk": 0,
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 4174.572,
+  "execution": "49835237750-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "chunk": 0,
+    "maximum_runner_minutes": 755,
+    "mode": "sample",
+    "plan_sha256": "571a97191fe7744c31bbb2fc269bf5dd9982137bc58ccc08aa64e708be90db38",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "bug_compatibility": [],
+        "catalogue_sha256": "c4f59e9bef9090d23a3d7b0b03cae765093a689532cbbeb18bdb0898071aae81",
+        "cell": "19.2.7/pruned/745b0580d850",
+        "directed": [
+          "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c"
+        ],
+        "entries": [
+          {
+            "core": false,
+            "id": "multicluster-messenger_secure_mix-21b8d797-8635556413",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "messenger_secure_mix",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-messenger_secure_mix-21b8d797",
+              "image_roles": "essential,client,cephfs,rbd-aux,rgw",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "multicluster/messenger_secure_mix/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/messenger_secure_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_messenger_secure_mix",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMessengerSecureDefaultMix",
+              "TestRBDMessengerSecureDefaultMix"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-osd_retained_partial_detach-9afdb3bb-c1367e2889",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "osd_retained_partial_detach",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-osd_retained_partial_detach-9afdb3bb",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/osd_retained_partial_detach/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/osd_retained_partial_detach_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_osd_retained_partial_detach",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestOSDRetainedPartialDetach"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-cephfs_mirror_path_fault-583577b6-8903b5fe89",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_mirror_path_fault",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-cephfs_mirror_path_fault-583577b6",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestCephFSMirrorPeerPathCut"
+              ],
+              "networks": [
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "multicluster/cephfs_mirror_path_fault/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/cephfs/cephfs_mirror_path_fault_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_cephfs_mirror_path_fault",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMirrorPeerPathCut"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-multicluster_control_admission-82788a62-344d35db66",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_control_admission",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_control_admission-82788a62",
+              "image_roles": "essential",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestMultiClusterControlAdmissionInspectsLiveDocker"
+              ],
+              "networks": [
+                "bridge",
+                "host"
+              ],
+              "package": "./internal/integration",
+              "profile": "multicluster/multicluster_control_admission/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/multicluster_control_admission_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_control_admission",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestMultiClusterControlAdmissionInspectsLiveDocker"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-mirror_initial_daemons-bc804276-12d77a1613",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "mirror_initial_daemons",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-mirror_initial_daemons-bc804276",
+              "image_roles": "essential,client,cephfs,rbd-aux",
+              "job_timeout": 160,
+              "network_tests": [
+                "TestMultiClusterNoInitialMirrorDaemons"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "multicluster/mirror_initial_daemons/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 320,
+              "sources": [
+                "internal/integration/mirror_initial_daemons_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_mirror_initial_daemons",
+              "timeout": "150m"
+            },
+            "tests": [
+              "TestMultiClusterNoInitialMirrorDaemons"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_topology_rgw_multisite_bridge",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334",
+              "image_roles": "essential,client,rgw",
+              "job_timeout": 70,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "multicluster/multicluster_topology_rgw_multisite_bridge/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/rgw/rgw_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_topology_rgw_multisite_bridge",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestMultiClusterRGWMultisite"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "roles",
+          "references": {
+            "cephfs": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-cephfs",
+            "client": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-client",
+            "essential": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-essential",
+            "rbd-aux": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-rbd-aux",
+            "rgw": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-rgw"
+          },
+          "source": "pruned"
+        },
+        "initialized": {
+          "multicluster-messenger_secure_mix-21b8d797@default": 2,
+          "multicluster-mirror_initial_daemons-bc804276@host": 2,
+          "multicluster-multicluster_control_admission-82788a62@bridge": 2
+        },
+        "maximum_runner_minutes": 755,
+        "mode": "sample",
+        "plan_sha256": "7bc3b0460d5e3b9992e5a2d2f2794257e5985ee3a1d84b37569a56b1ebd1c5d2",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.7",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-16T15:38:51.541871+00:00",
+        "source": "pruned",
+        "source_sha": "542602328f1ae4f6e4ff803645ca15d35c9d6f62"
+      },
+      {
+        "budget_seconds": 6600,
+        "bug_compatibility": [
+          "ceph_bug_79803"
+        ],
+        "catalogue_sha256": "c4f59e9bef9090d23a3d7b0b03cae765093a689532cbbeb18bdb0898071aae81",
+        "cell": "19.2.6/pruned/745b0580d850",
+        "directed": [
+          "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c"
+        ],
+        "entries": [
+          {
+            "core": false,
+            "id": "multicluster-messenger_secure_mix-21b8d797-8635556413",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "messenger_secure_mix",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-messenger_secure_mix-21b8d797",
+              "image_roles": "essential,client,cephfs,rbd-aux,rgw",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "multicluster/messenger_secure_mix/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/messenger_secure_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_messenger_secure_mix",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMessengerSecureDefaultMix",
+              "TestRBDMessengerSecureDefaultMix"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-osd_retained_partial_detach-9afdb3bb-c1367e2889",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "osd_retained_partial_detach",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-osd_retained_partial_detach-9afdb3bb",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/osd_retained_partial_detach/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/osd_retained_partial_detach_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_osd_retained_partial_detach",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestOSDRetainedPartialDetach"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-cephfs_mirror_path_fault-583577b6-8903b5fe89",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_mirror_path_fault",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-cephfs_mirror_path_fault-583577b6",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestCephFSMirrorPeerPathCut"
+              ],
+              "networks": [
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "multicluster/cephfs_mirror_path_fault/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/cephfs/cephfs_mirror_path_fault_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_cephfs_mirror_path_fault",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMirrorPeerPathCut"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-multicluster_control_admission-82788a62-344d35db66",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_control_admission",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_control_admission-82788a62",
+              "image_roles": "essential",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestMultiClusterControlAdmissionInspectsLiveDocker"
+              ],
+              "networks": [
+                "bridge",
+                "host"
+              ],
+              "package": "./internal/integration",
+              "profile": "multicluster/multicluster_control_admission/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/multicluster_control_admission_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_control_admission",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestMultiClusterControlAdmissionInspectsLiveDocker"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-mirror_initial_daemons-bc804276-12d77a1613",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "mirror_initial_daemons",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-mirror_initial_daemons-bc804276",
+              "image_roles": "essential,client,cephfs,rbd-aux",
+              "job_timeout": 160,
+              "network_tests": [
+                "TestMultiClusterNoInitialMirrorDaemons"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "multicluster/mirror_initial_daemons/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 320,
+              "sources": [
+                "internal/integration/mirror_initial_daemons_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_mirror_initial_daemons",
+              "timeout": "150m"
+            },
+            "tests": [
+              "TestMultiClusterNoInitialMirrorDaemons"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_topology_rgw_multisite_bridge",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334",
+              "image_roles": "essential,client,rgw",
+              "job_timeout": 70,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "multicluster/multicluster_topology_rgw_multisite_bridge/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 140,
+              "sources": [
+                "internal/integration/rgw/rgw_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_topology_rgw_multisite_bridge",
+              "timeout": "60m"
+            },
+            "tests": [
+              "TestMultiClusterRGWMultisite"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "aggregate",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.6-all",
+          "source": "pruned"
+        },
+        "initialized": {
+          "multicluster-messenger_secure_mix-21b8d797@default": 2,
+          "multicluster-mirror_initial_daemons-bc804276@host": 2,
+          "multicluster-multicluster_control_admission-82788a62@bridge": 2
+        },
+        "maximum_runner_minutes": 755,
+        "mode": "sample",
+        "plan_sha256": "a480d96dde00162d608b43a77de34b9e33308e3189c520853a2dd215d36c7fb4",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "19.2.6",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-16T15:38:51.541871+00:00",
+        "source": "pruned",
+        "source_sha": "542602328f1ae4f6e4ff803645ca15d35c9d6f62"
+      },
+      {
+        "budget_seconds": 6600,
+        "bug_compatibility": [],
+        "catalogue_sha256": "c4f59e9bef9090d23a3d7b0b03cae765093a689532cbbeb18bdb0898071aae81",
+        "cell": "20.2.2/upstream/9d9f9489e2a2",
+        "entries": [
+          {
+            "core": false,
+            "id": "multicluster-messenger_secure_mix-21b8d797-8635556413",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "messenger_secure_mix",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-messenger_secure_mix-21b8d797",
+              "image_roles": "essential,client,cephfs,rbd-aux,rgw",
+              "job_timeout": 40,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "multicluster/messenger_secure_mix/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/messenger_secure_multicluster_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_messenger_secure_mix",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMessengerSecureDefaultMix",
+              "TestRBDMessengerSecureDefaultMix"
+            ]
+          },
+          {
+            "core": false,
+            "id": "topology-osd_retained_partial_detach-9afdb3bb-c1367e2889",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "osd_retained_partial_detach",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "topology",
+              "checker": "none",
+              "id": "topology-osd_retained_partial_detach-9afdb3bb",
+              "image_roles": "essential,client",
+              "job_timeout": 30,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration",
+              "profile": "topology/osd_retained_partial_detach/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/osd_retained_partial_detach_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_topology,ci_batch,ci_batch_osd_retained_partial_detach",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestOSDRetainedPartialDetach"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-cephfs_mirror_path_fault-583577b6-8903b5fe89",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "cephfs_mirror_path_fault",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-cephfs_mirror_path_fault-583577b6",
+              "image_roles": "essential,client,cephfs",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestCephFSMirrorPeerPathCut"
+              ],
+              "networks": [
+                "bridge"
+              ],
+              "package": "./internal/integration/cephfs",
+              "profile": "multicluster/cephfs_mirror_path_fault/internal-integration-cephfs",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/cephfs/cephfs_mirror_path_fault_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_cephfs_mirror_path_fault",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestCephFSMirrorPeerPathCut"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-multicluster_control_admission-82788a62-344d35db66",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "multicluster_control_admission",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-multicluster_control_admission-82788a62",
+              "image_roles": "essential",
+              "job_timeout": 40,
+              "network_tests": [
+                "TestMultiClusterControlAdmissionInspectsLiveDocker"
+              ],
+              "networks": [
+                "bridge",
+                "host"
+              ],
+              "package": "./internal/integration",
+              "profile": "multicluster/multicluster_control_admission/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 80,
+              "sources": [
+                "internal/integration/multicluster_control_admission_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_multicluster_control_admission",
+              "timeout": "30m"
+            },
+            "tests": [
+              "TestMultiClusterControlAdmissionInspectsLiveDocker"
+            ]
+          },
+          {
+            "core": false,
+            "id": "multicluster-mirror_initial_daemons-bc804276-12d77a1613",
+            "native_seconds": 1200,
+            "network": "host",
+            "profile": {
+              "architecture": "",
+              "batch": "mirror_initial_daemons",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "multicluster",
+              "checker": "none",
+              "id": "multicluster-mirror_initial_daemons-bc804276",
+              "image_roles": "essential,client,cephfs,rbd-aux",
+              "job_timeout": 160,
+              "network_tests": [
+                "TestMultiClusterNoInitialMirrorDaemons"
+              ],
+              "networks": [
+                "host",
+                "bridge"
+              ],
+              "package": "./internal/integration",
+              "profile": "multicluster/mirror_initial_daemons/internal-integration",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 320,
+              "sources": [
+                "internal/integration/mirror_initial_daemons_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_multicluster,ci_batch,ci_batch_mirror_initial_daemons",
+              "timeout": "150m"
+            },
+            "tests": [
+              "TestMultiClusterNoInitialMirrorDaemons"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "aggregate",
+          "reference": "quay.io/ceph/ceph:v20.2.2",
+          "source": "upstream"
+        },
+        "initialized": {
+          "multicluster-messenger_secure_mix-21b8d797@default": 2,
+          "multicluster-mirror_initial_daemons-bc804276@host": 2,
+          "multicluster-multicluster_control_admission-82788a62@bridge": 2
+        },
+        "maximum_runner_minutes": 755,
+        "mode": "sample",
+        "plan_sha256": "b8897848f911286a907a93bd7e45335a853c6f6c42659364b89341bbd116604d",
+        "platform": "linux/amd64",
+        "reason": "random_sample",
+        "release": "20.2.2",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-16T15:38:51.541871+00:00",
+        "source": "upstream",
+        "source_sha": "542602328f1ae4f6e4ff803645ca15d35c9d6f62"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v2/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "542602328f1ae4f6e4ff803645ca15d35c9d6f62:49835237750:1",
+    "selected_at": "2026-12-16T15:38:51.541871+00:00",
+    "selection": {
+      "anchor": "topology-osd_retained_partial_detach-9afdb3bb@default",
+      "balancing_applied": true,
+      "baseline": 2,
+      "cell_overhead_seconds": 120,
+      "cells": 3,
+      "component": "random",
+      "counters": "read",
+      "directed_seconds": {
+        "19.2.2/pruned/topology-discovery_schedule-b4b3c09d-6e966e9998": 24.93,
+        "19.2.2/upstream/topology-discovery_schedule-b4b3c09d-6e966e9998": 25.614,
+        "19.2.3/pruned/topology-discovery_schedule-b4b3c09d-6e966e9998": 22.221,
+        "19.2.3/upstream/topology-discovery_schedule-b4b3c09d-6e966e9998": 26.529,
+        "19.2.5/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 216.59,
+        "19.2.5/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 228.395,
+        "19.2.6/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 133.48,
+        "19.2.6/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 214.639,
+        "19.2.7/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 220.923,
+        "19.2.7/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 222.339
+      },
+      "drawn": [
+        {
+          "component": "random",
+          "key": "multicluster-messenger_secure_mix-21b8d797@default"
+        },
+        {
+          "component": "random",
+          "key": "topology-osd_retained_partial_detach-9afdb3bb@default"
+        },
+        {
+          "component": "random",
+          "key": "multicluster-cephfs_mirror_path_fault-583577b6@bridge"
+        },
+        {
+          "component": "random",
+          "key": "multicluster-multicluster_control_admission-82788a62@bridge"
+        },
+        {
+          "component": "random",
+          "key": "multicluster-mirror_initial_daemons-bc804276@host"
+        }
+      ],
+      "entry_overhead_seconds": 40,
+      "estimated_seconds": 3823.755,
+      "expected_seconds": {
+        "environment-packet_capture-2376e114@default": 56.044,
+        "environment-packet_capture_killed-22d27bd8@default": 27.383,
+        "environment-sdk_network-2956058c@default": 28.989,
+        "multicluster-cephfs_mirror_path_fault-583577b6@bridge": 191.243,
+        "multicluster-messenger_secure_mix-21b8d797@default": 190.625,
+        "multicluster-mirror_initial_daemons-bc804276@bridge": 414.31,
+        "multicluster-mirror_initial_daemons-bc804276@host": 190.625,
+        "multicluster-multicluster_control_admission-82788a62@bridge": 190.625,
+        "multicluster-multicluster_control_admission-82788a62@host": 63.904,
+        "multicluster-multicluster_topology_cephfs-97f4614d@default": 190.625,
+        "multicluster-multicluster_topology_infra-61353553@bridge": 190.625,
+        "multicluster-multicluster_topology_infra-61353553@host": 616.635,
+        "multicluster-multicluster_topology_rbd-b157b095@bridge": 200.391,
+        "multicluster-multicluster_topology_rbd-b157b095@host": 190.625,
+        "multicluster-multicluster_topology_rgw_endpoints_host-8266f619@default": 57.778,
+        "multicluster-multicluster_topology_rgw_master_failover-5c08687d@default": 150.384,
+        "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334@default": 190.625,
+        "multicluster-multicluster_topology_rgw_multisite_host-06b1212d@default": 181.154,
+        "multicluster-multicluster_topology_rgw_three_zone_bridge-ba2cd72b@default": 190.625,
+        "multicluster-multicluster_topology_rgw_three_zone_host-4e263383@default": 210.321,
+        "multicluster-rbd_mirror_bandwidth-2d96e920@bridge": 190.625,
+        "multicluster-rbd_mirror_path_fault-6c16eabb@bridge": 190.625,
+        "multicluster-rgw_sync_fixtures_account-b2b41bb7@default": 319.059,
+        "multicluster-rgw_sync_fixtures_policy_owned_bridge-9b6bfd7a@default": 837.452,
+        "multicluster-rgw_sync_fixtures_policy_owned_host-4e8af13c@default": 469.833,
+        "multicluster-rgw_sync_fixtures_policy_selective-15f21c41@default": 190.625,
+        "multicluster-rgw_sync_fixtures_translation-7b6db000@default": 190.625,
+        "optional-process_interruption-6799bbf3@default": 190.625,
+        "recovery-cephfs_journal_restore-6279d2c0@default": 55.271,
+        "recovery-cephfs_removal_directory_intent-69433cbb@bridge": 442.365,
+        "recovery-cephfs_removal_directory_intent-69433cbb@host": 190.625,
+        "recovery-cephfs_removal_directory_release-817fea49@bridge": 322.209,
+        "recovery-cephfs_removal_directory_release-817fea49@host": 190.625,
+        "recovery-cephfs_removal_directory_serialization-c311fb5f@default": 122.45,
+        "recovery-cephfs_removal_peer_drain-ea7546cb@bridge": 190.625,
+        "recovery-cephfs_removal_peer_drain-ea7546cb@host": 190.625,
+        "recovery-cephfs_removal_process_quiescence_directory-c03cc194@bridge": 190.625,
+        "recovery-cephfs_removal_process_quiescence_directory-c03cc194@host": 335.308,
+        "recovery-cephfs_removal_process_quiescence_peer-4a5c5c4b@bridge": 306.523,
+        "recovery-cephfs_removal_process_quiescence_peer-4a5c5c4b@host": 307.05,
+        "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@bridge": 186.51,
+        "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@host": 430.552,
+        "recovery-cephfs_removal_process_recovery_peer-d180b4f1@bridge": 321.784,
+        "recovery-cephfs_removal_process_recovery_peer-d180b4f1@host": 190.625,
+        "recovery-clock_offset-8f11a137@default": 190.625,
+        "recovery-container_pause-b288784c@bridge": 193.427,
+        "recovery-container_pause-b288784c@host": 189.96,
+        "recovery-cpu_limit-3a06e731@default": 190.625,
+        "recovery-ec_admission-422f15fb@default": 221.905,
+        "recovery-ec_below_k-c7bc6eef@default": 190.625,
+        "recovery-ec_eligible_fragments-d64c22c7@default": 58.612,
+        "recovery-ec_four_two-25e68b6c@default": 190.625,
+        "recovery-ec_recovered_contribution-34927ff1@default": 67.564,
+        "recovery-io_limit-62fba392@default": 190.625,
+        "recovery-mds_replacements-39cc8b6b@bridge": 243.394,
+        "recovery-mds_replacements-39cc8b6b@host": 190.625,
+        "recovery-memory_limit-0169ce36@default": 190.625,
+        "recovery-osd_backoff-1af25f25@default": 169.088,
+        "recovery-rbd_receivers-3686041d@bridge": 514.348,
+        "recovery-rbd_receivers-3686041d@host": 631.87,
+        "recovery-rgw_kms_failure_modes-9e1506c5@bridge": 74.52,
+        "recovery-scratch_tmpfs-c9a748cc@bridge": 811.6,
+        "recovery-scratch_tmpfs-c9a748cc@host": 51.984,
+        "recovery-scrub_inconsistency-1fd6f278@bridge": 53.486,
+        "recovery-scrub_inconsistency-1fd6f278@host": 55.747,
+        "short-address_families-489b0b99@bridge": 145.739,
+        "short-address_families-489b0b99@host": 783.291,
+        "short-cephfs_clients-6921438c@default": 441.276,
+        "short-cephfs_fixtures_admin-e2d1d199@bridge": 228.404,
+        "short-cephfs_fixtures_admin-e2d1d199@host": 190.625,
+        "short-cephfs_fixtures_data-2ef1f0ac@bridge": 263.428,
+        "short-cephfs_fixtures_data-2ef1f0ac@host": 1035.025,
+        "short-cephfs_fixtures_pins-f96d5502@bridge": 190.625,
+        "short-cephfs_fixtures_pins-f96d5502@host": 190.625,
+        "short-cephfs_fixtures_sessions-8c59743c@bridge": 190.625,
+        "short-cephfs_fixtures_sessions-8c59743c@host": 190.625,
+        "short-cephfs_mds_path_fault-e7873975@default": 302.414,
+        "short-client_auth-166fa706@default": 317.08,
+        "short-cluster_fixtures-01b0969f@bridge": 190.625,
+        "short-cluster_fixtures-01b0969f@host": 190.625,
+        "short-cluster_fixtures-6dcfeb1b@default": 190.625,
+        "short-cluster_fixtures-a45ee335@bridge": 190.625,
+        "short-cluster_fixtures-a45ee335@host": 383.463,
+        "short-daemon_basics-10e33cde@default": 592.036,
+        "short-daemon_operations-51a1bb92@bridge": 190.625,
+        "short-daemon_operations-51a1bb92@host": 386.984,
+        "short-default-0b24074f@bridge": 190.625,
+        "short-default-0b24074f@host": 169.546,
+        "short-default-192c51f2@default": 208.778,
+        "short-default-32feb160@default": 190.625,
+        "short-default-a488da21@bridge": 190.625,
+        "short-default-a488da21@host": 353.769,
+        "short-layout_receipts-2e097c6f@default": 190.625,
+        "short-layout_receipts-f9a9c17b@default": 40.008,
+        "short-messenger_policy-09c1080d@default": 190.625,
+        "short-network_faults-fe3dceb6@default": 190.625,
+        "short-pool_relocation-17f2a634@bridge": 149.495,
+        "short-pool_relocation-17f2a634@host": 190.625,
+        "short-rados_fixtures-460220e2@bridge": 189.344,
+        "short-rados_fixtures-460220e2@host": 190.625,
+        "short-rados_fixtures_watchers-52f45dc3@bridge": 190.625,
+        "short-rados_fixtures_watchers-52f45dc3@host": 60.588,
+        "short-rbd_fixtures_basic-34624383@bridge": 178.675,
+        "short-rbd_fixtures_basic-34624383@host": 190.625,
+        "short-rbd_fixtures_mirror-1da472ec@bridge": 190.625,
+        "short-rbd_fixtures_mirror-1da472ec@host": 352.396,
+        "short-rbd_fixtures_mirror_scope-4d955f0f@bridge": 316.119,
+        "short-rbd_fixtures_mirror_scope-4d955f0f@host": 382.139,
+        "short-rbd_namespaces-b9a3d504@bridge": 250.386,
+        "short-rbd_namespaces-b9a3d504@host": 149.522,
+        "short-rgw_fixtures-1b87492c@bridge": 683.95,
+        "short-rgw_fixtures-1b87492c@host": 190.625,
+        "short-rgw_kms-ab22f2d0@bridge": 190.625,
+        "short-rgw_notifications-86874b7e@bridge": 55.544,
+        "short-rgw_notifications-86874b7e@host": 58.451,
+        "topology-bootstrap_combinations-04c41d18@default": 97.167,
+        "topology-cephfs_authorization_isolation-7d5ddf9c@default": 190.625,
+        "topology-correlated_outage-cb5fb3ab@default": 141.418,
+        "topology-diagnostics-2673a40d@bridge": 72.604,
+        "topology-diagnostics-2673a40d@host": 206.634,
+        "topology-discovery_schedule-b4b3c09d@default": 22.221,
+        "topology-ec_reconstruction-1cfcd861@default": 126.7,
+        "topology-empty_bootstrap-a97a2d21@bridge": 132.928,
+        "topology-empty_bootstrap-a97a2d21@host": 758.894,
+        "topology-empty_bootstrap-c8d40663@bridge": 190.625,
+        "topology-empty_bootstrap-c8d40663@host": 190.625,
+        "topology-messenger_client_cohorts-35379b66@bridge": 190.625,
+        "topology-messenger_client_cohorts-35379b66@host": 141.551,
+        "topology-messenger_client_profiles-e281eaba@default": 765.331,
+        "topology-messenger_secure-ab6987e1@bridge": 136.731,
+        "topology-messenger_secure-ab6987e1@host": 149.582,
+        "topology-mgr_dashboard-36bf1be5@bridge": 190.625,
+        "topology-mgr_dashboard-36bf1be5@host": 190.625,
+        "topology-mgr_image-3f94c165@bridge": 37.746,
+        "topology-mgr_image-3f94c165@host": 190.625,
+        "topology-mon_majority_loss-0b8eea6b@default": 190.625,
+        "topology-mon_majority_loss_client-8615800e@default": 238.688,
+        "topology-mon_store_replace-f326c9ab@bridge": 188.867,
+        "topology-mon_store_replace-f326c9ab@host": 190.625,
+        "topology-osd_abrupt_write-a28798e1@default": 45.716,
+        "topology-osd_fullness_barrier-53bb1c50@default": 155.407,
+        "topology-osd_fullness_live_client-047f04db@default": 157.403,
+        "topology-osd_min_size_boundary-ba4867cb@default": 142.065,
+        "topology-osd_retained_concurrency-01b4c57f@default": 35.359,
+        "topology-osd_retained_partial_detach-9afdb3bb@default": 46.666,
+        "topology-osd_retained_reopen-94c13454@default": 82.884,
+        "topology-osd_second_fault-e2e6003d@default": 117.138,
+        "topology-osd_volume_storage-096d8798@bridge": 293.066,
+        "topology-osd_volume_storage-096d8798@host": 69.467,
+        "topology-rados_compound_tuple-ed7bae3d@default": 23.143,
+        "topology-rbd_encrypted_clone_flatten-7f97b6d8@default": 72.257,
+        "topology-rbd_namespace_observation-bed555a1@bridge": 594.029,
+        "topology-rbd_namespace_observation-bed555a1@host": 190.625,
+        "topology-rbd_zone_locality-f1b93223@default": 61.229,
+        "topology-regional_zones-2d8b9b9d@default": 293.305,
+        "topology-rgw_lifecycle_delete_marker-314846f1@default": 190.625,
+        "topology-rgw_single_part_read-0a50ae09@default": 190.625,
+        "topology-rgw_topology-b06f1cc3@bridge": 190.625,
+        "topology-rgw_topology-b06f1cc3@host": 39.748,
+        "topology-rgw_zone_ingress-eaae4f15@default": 57.572,
+        "topology-topology-070a6672@bridge": 434.76,
+        "topology-topology-070a6672@host": 619.197,
+        "topology-topology-a0bab960@default": 294.771,
+        "topology-topology_extensions_cephfs_mirror_bridge-6684e5c5@default": 369.351,
+        "topology-topology_extensions_cephfs_mirror_host-53a2f032@default": 353.995,
+        "topology-topology_extensions_network_recovery-c30bb4c3@default": 311.299,
+        "topology-topology_extensions_rbd_daemons-17618021@default": 442.782,
+        "topology-topology_extensions_rgw_initial_bridge-551664a1@default": 70.109,
+        "topology-topology_extensions_rgw_initial_host-adf0a917@default": 76.641,
+        "topology-topology_extensions_rgw_peer_network-f6062e73@default": 423.956,
+        "topology-topology_extensions_rgw_removal_bridge-a07f83f3@default": 180.863,
+        "topology-topology_extensions_rgw_removal_host-d10a400b@default": 203.457,
+        "topology-two_domain_outage-42986014@default": 205.797
+      },
+      "group": [
+        "multicluster-cephfs_mirror_path_fault-583577b6@bridge",
+        "multicluster-messenger_secure_mix-21b8d797@default",
+        "multicluster-mirror_initial_daemons-bc804276@host",
+        "multicluster-multicluster_control_admission-82788a62@bridge",
+        "topology-osd_retained_partial_detach-9afdb3bb@default"
+      ],
+      "group_index": 26,
+      "group_source": "rebuilt",
+      "headroom_seconds": 2400,
+      "initialized": [
+        "multicluster-messenger_secure_mix-21b8d797@default",
+        "multicluster-mirror_initial_daemons-bc804276@host",
+        "multicluster-multicluster_control_admission-82788a62@bridge",
+        "multicluster-multicluster_topology_cephfs-97f4614d@default",
+        "multicluster-multicluster_topology_infra-61353553@bridge",
+        "multicluster-multicluster_topology_rbd-b157b095@host",
+        "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334@default",
+        "multicluster-multicluster_topology_rgw_three_zone_bridge-ba2cd72b@default",
+        "multicluster-rbd_mirror_bandwidth-2d96e920@bridge",
+        "multicluster-rbd_mirror_path_fault-6c16eabb@bridge",
+        "multicluster-rgw_sync_fixtures_policy_selective-15f21c41@default",
+        "multicluster-rgw_sync_fixtures_translation-7b6db000@default",
+        "optional-process_interruption-6799bbf3@default",
+        "recovery-cephfs_removal_directory_intent-69433cbb@host",
+        "recovery-cephfs_removal_directory_release-817fea49@host",
+        "recovery-cephfs_removal_peer_drain-ea7546cb@bridge",
+        "recovery-cephfs_removal_peer_drain-ea7546cb@host",
+        "recovery-cephfs_removal_process_quiescence_directory-c03cc194@bridge",
+        "recovery-cephfs_removal_process_recovery_peer-d180b4f1@host",
+        "recovery-clock_offset-8f11a137@default",
+        "recovery-cpu_limit-3a06e731@default",
+        "recovery-ec_below_k-c7bc6eef@default",
+        "recovery-ec_four_two-25e68b6c@default",
+        "recovery-io_limit-62fba392@default",
+        "recovery-mds_replacements-39cc8b6b@host",
+        "recovery-memory_limit-0169ce36@default",
+        "short-cephfs_fixtures_admin-e2d1d199@host",
+        "short-cephfs_fixtures_pins-f96d5502@bridge",
+        "short-cephfs_fixtures_pins-f96d5502@host",
+        "short-cephfs_fixtures_sessions-8c59743c@host",
+        "short-cluster_fixtures-01b0969f@bridge",
+        "short-cluster_fixtures-01b0969f@host",
+        "short-cluster_fixtures-6dcfeb1b@default",
+        "short-cluster_fixtures-a45ee335@bridge",
+        "short-daemon_operations-51a1bb92@bridge",
+        "short-default-0b24074f@bridge",
+        "short-default-32feb160@default",
+        "short-default-a488da21@bridge",
+        "short-layout_receipts-2e097c6f@default",
+        "short-messenger_policy-09c1080d@default",
+        "short-network_faults-fe3dceb6@default",
+        "short-pool_relocation-17f2a634@host",
+        "short-rados_fixtures-460220e2@host",
+        "short-rados_fixtures_watchers-52f45dc3@bridge",
+        "short-rbd_fixtures_basic-34624383@host",
+        "short-rbd_fixtures_mirror-1da472ec@bridge",
+        "short-rgw_fixtures-1b87492c@host",
+        "short-rgw_kms-ab22f2d0@bridge",
+        "topology-cephfs_authorization_isolation-7d5ddf9c@default",
+        "topology-empty_bootstrap-c8d40663@bridge",
+        "topology-empty_bootstrap-c8d40663@host",
+        "topology-messenger_client_cohorts-35379b66@bridge",
+        "topology-mgr_dashboard-36bf1be5@bridge",
+        "topology-mgr_dashboard-36bf1be5@host",
+        "topology-mgr_image-3f94c165@host",
+        "topology-mon_majority_loss-0b8eea6b@default",
+        "topology-mon_store_replace-f326c9ab@host",
+        "topology-rbd_namespace_observation-bed555a1@host",
+        "topology-rgw_lifecycle_delete_marker-314846f1@default",
+        "topology-rgw_single_part_read-0a50ae09@default",
+        "topology-rgw_topology-b06f1cc3@bridge"
+      ],
+      "planned_earlier": {},
+      "size": 5,
+      "snapshot": {
+        "environment-packet_capture-2376e114@default": 3,
+        "environment-packet_capture_killed-22d27bd8@default": 3,
+        "environment-sdk_network-2956058c@default": 3,
+        "multicluster-cephfs_mirror_path_fault-583577b6@bridge": 3,
+        "multicluster-messenger_secure_mix-21b8d797@default": 2,
+        "multicluster-mirror_initial_daemons-bc804276@bridge": 5,
+        "multicluster-mirror_initial_daemons-bc804276@host": 2,
+        "multicluster-multicluster_control_admission-82788a62@bridge": 2,
+        "multicluster-multicluster_control_admission-82788a62@host": 4,
+        "multicluster-multicluster_topology_cephfs-97f4614d@default": 2,
+        "multicluster-multicluster_topology_infra-61353553@bridge": 2,
+        "multicluster-multicluster_topology_infra-61353553@host": 7,
+        "multicluster-multicluster_topology_rbd-b157b095@bridge": 5,
+        "multicluster-multicluster_topology_rbd-b157b095@host": 2,
+        "multicluster-multicluster_topology_rgw_endpoints_host-8266f619@default": 5,
+        "multicluster-multicluster_topology_rgw_master_failover-5c08687d@default": 7,
+        "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334@default": 2,
+        "multicluster-multicluster_topology_rgw_multisite_host-06b1212d@default": 9,
+        "multicluster-multicluster_topology_rgw_three_zone_bridge-ba2cd72b@default": 2,
+        "multicluster-multicluster_topology_rgw_three_zone_host-4e263383@default": 3,
+        "multicluster-rbd_mirror_bandwidth-2d96e920@bridge": 2,
+        "multicluster-rbd_mirror_path_fault-6c16eabb@bridge": 2,
+        "multicluster-rgw_sync_fixtures_account-b2b41bb7@default": 5,
+        "multicluster-rgw_sync_fixtures_policy_owned_bridge-9b6bfd7a@default": 5,
+        "multicluster-rgw_sync_fixtures_policy_owned_host-4e8af13c@default": 6,
+        "multicluster-rgw_sync_fixtures_policy_selective-15f21c41@default": 2,
+        "multicluster-rgw_sync_fixtures_translation-7b6db000@default": 2,
+        "optional-process_interruption-6799bbf3@default": 2,
+        "recovery-cephfs_journal_restore-6279d2c0@default": 5,
+        "recovery-cephfs_removal_directory_intent-69433cbb@bridge": 3,
+        "recovery-cephfs_removal_directory_intent-69433cbb@host": 2,
+        "recovery-cephfs_removal_directory_release-817fea49@bridge": 2,
+        "recovery-cephfs_removal_directory_release-817fea49@host": 2,
+        "recovery-cephfs_removal_directory_serialization-c311fb5f@default": 5,
+        "recovery-cephfs_removal_peer_drain-ea7546cb@bridge": 2,
+        "recovery-cephfs_removal_peer_drain-ea7546cb@host": 2,
+        "recovery-cephfs_removal_process_quiescence_directory-c03cc194@bridge": 2,
+        "recovery-cephfs_removal_process_quiescence_directory-c03cc194@host": 5,
+        "recovery-cephfs_removal_process_quiescence_peer-4a5c5c4b@bridge": 5,
+        "recovery-cephfs_removal_process_quiescence_peer-4a5c5c4b@host": 5,
+        "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@bridge": 5,
+        "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@host": 5,
+        "recovery-cephfs_removal_process_recovery_peer-d180b4f1@bridge": 5,
+        "recovery-cephfs_removal_process_recovery_peer-d180b4f1@host": 2,
+        "recovery-clock_offset-8f11a137@default": 2,
+        "recovery-container_pause-b288784c@bridge": 5,
+        "recovery-container_pause-b288784c@host": 3,
+        "recovery-cpu_limit-3a06e731@default": 2,
+        "recovery-ec_admission-422f15fb@default": 6,
+        "recovery-ec_below_k-c7bc6eef@default": 2,
+        "recovery-ec_eligible_fragments-d64c22c7@default": 5,
+        "recovery-ec_four_two-25e68b6c@default": 2,
+        "recovery-ec_recovered_contribution-34927ff1@default": 9,
+        "recovery-io_limit-62fba392@default": 2,
+        "recovery-mds_replacements-39cc8b6b@bridge": 5,
+        "recovery-mds_replacements-39cc8b6b@host": 2,
+        "recovery-memory_limit-0169ce36@default": 2,
+        "recovery-osd_backoff-1af25f25@default": 5,
+        "recovery-rbd_receivers-3686041d@bridge": 5,
+        "recovery-rbd_receivers-3686041d@host": 6,
+        "recovery-rgw_kms_failure_modes-9e1506c5@bridge": 5,
+        "recovery-scratch_tmpfs-c9a748cc@bridge": 5,
+        "recovery-scratch_tmpfs-c9a748cc@host": 5,
+        "recovery-scrub_inconsistency-1fd6f278@bridge": 2,
+        "recovery-scrub_inconsistency-1fd6f278@host": 5,
+        "short-address_families-489b0b99@bridge": 5,
+        "short-address_families-489b0b99@host": 4,
+        "short-cephfs_clients-6921438c@default": 5,
+        "short-cephfs_fixtures_admin-e2d1d199@bridge": 5,
+        "short-cephfs_fixtures_admin-e2d1d199@host": 2,
+        "short-cephfs_fixtures_data-2ef1f0ac@bridge": 5,
+        "short-cephfs_fixtures_data-2ef1f0ac@host": 5,
+        "short-cephfs_fixtures_pins-f96d5502@bridge": 2,
+        "short-cephfs_fixtures_pins-f96d5502@host": 2,
+        "short-cephfs_fixtures_sessions-8c59743c@bridge": 5,
+        "short-cephfs_fixtures_sessions-8c59743c@host": 2,
+        "short-cephfs_mds_path_fault-e7873975@default": 2,
+        "short-client_auth-166fa706@default": 5,
+        "short-cluster_fixtures-01b0969f@bridge": 2,
+        "short-cluster_fixtures-01b0969f@host": 2,
+        "short-cluster_fixtures-6dcfeb1b@default": 2,
+        "short-cluster_fixtures-a45ee335@bridge": 2,
+        "short-cluster_fixtures-a45ee335@host": 5,
+        "short-daemon_basics-10e33cde@default": 3,
+        "short-daemon_operations-51a1bb92@bridge": 2,
+        "short-daemon_operations-51a1bb92@host": 9,
+        "short-default-0b24074f@bridge": 2,
+        "short-default-0b24074f@host": 2,
+        "short-default-192c51f2@default": 5,
+        "short-default-32feb160@default": 2,
+        "short-default-a488da21@bridge": 2,
+        "short-default-a488da21@host": 6,
+        "short-layout_receipts-2e097c6f@default": 2,
+        "short-layout_receipts-f9a9c17b@default": 3,
+        "short-messenger_policy-09c1080d@default": 2,
+        "short-network_faults-fe3dceb6@default": 2,
+        "short-pool_relocation-17f2a634@bridge": 8,
+        "short-pool_relocation-17f2a634@host": 2,
+        "short-rados_fixtures-460220e2@bridge": 8,
+        "short-rados_fixtures-460220e2@host": 2,
+        "short-rados_fixtures_watchers-52f45dc3@bridge": 2,
+        "short-rados_fixtures_watchers-52f45dc3@host": 7,
+        "short-rbd_fixtures_basic-34624383@bridge": 2,
+        "short-rbd_fixtures_basic-34624383@host": 2,
+        "short-rbd_fixtures_mirror-1da472ec@bridge": 2,
+        "short-rbd_fixtures_mirror-1da472ec@host": 2,
+        "short-rbd_fixtures_mirror_scope-4d955f0f@bridge": 5,
+        "short-rbd_fixtures_mirror_scope-4d955f0f@host": 5,
+        "short-rbd_namespaces-b9a3d504@bridge": 6,
+        "short-rbd_namespaces-b9a3d504@host": 3,
+        "short-rgw_fixtures-1b87492c@bridge": 4,
+        "short-rgw_fixtures-1b87492c@host": 2,
+        "short-rgw_kms-ab22f2d0@bridge": 2,
+        "short-rgw_notifications-86874b7e@bridge": 3,
+        "short-rgw_notifications-86874b7e@host": 5,
+        "topology-bootstrap_combinations-04c41d18@default": 7,
+        "topology-cephfs_authorization_isolation-7d5ddf9c@default": 2,
+        "topology-correlated_outage-cb5fb3ab@default": 8,
+        "topology-diagnostics-2673a40d@bridge": 5,
+        "topology-diagnostics-2673a40d@host": 5,
+        "topology-discovery_schedule-b4b3c09d@default": 5,
+        "topology-ec_reconstruction-1cfcd861@default": 5,
+        "topology-empty_bootstrap-a97a2d21@bridge": 5,
+        "topology-empty_bootstrap-a97a2d21@host": 5,
+        "topology-empty_bootstrap-c8d40663@bridge": 2,
+        "topology-empty_bootstrap-c8d40663@host": 2,
+        "topology-messenger_client_cohorts-35379b66@bridge": 2,
+        "topology-messenger_client_cohorts-35379b66@host": 2,
+        "topology-messenger_client_profiles-e281eaba@default": 5,
+        "topology-messenger_secure-ab6987e1@bridge": 6,
+        "topology-messenger_secure-ab6987e1@host": 6,
+        "topology-mgr_dashboard-36bf1be5@bridge": 2,
+        "topology-mgr_dashboard-36bf1be5@host": 2,
+        "topology-mgr_image-3f94c165@bridge": 3,
+        "topology-mgr_image-3f94c165@host": 2,
+        "topology-mon_majority_loss-0b8eea6b@default": 2,
+        "topology-mon_majority_loss_client-8615800e@default": 5,
+        "topology-mon_store_replace-f326c9ab@bridge": 3,
+        "topology-mon_store_replace-f326c9ab@host": 2,
+        "topology-osd_abrupt_write-a28798e1@default": 5,
+        "topology-osd_fullness_barrier-53bb1c50@default": 5,
+        "topology-osd_fullness_live_client-047f04db@default": 5,
+        "topology-osd_min_size_boundary-ba4867cb@default": 2,
+        "topology-osd_retained_concurrency-01b4c57f@default": 2,
+        "topology-osd_retained_partial_detach-9afdb3bb@default": 5,
+        "topology-osd_retained_reopen-94c13454@default": 3,
+        "topology-osd_second_fault-e2e6003d@default": 4,
+        "topology-osd_volume_storage-096d8798@bridge": 5,
+        "topology-osd_volume_storage-096d8798@host": 5,
+        "topology-rados_compound_tuple-ed7bae3d@default": 8,
+        "topology-rbd_encrypted_clone_flatten-7f97b6d8@default": 2,
+        "topology-rbd_namespace_observation-bed555a1@bridge": 5,
+        "topology-rbd_namespace_observation-bed555a1@host": 2,
+        "topology-rbd_zone_locality-f1b93223@default": 5,
+        "topology-regional_zones-2d8b9b9d@default": 4,
+        "topology-rgw_lifecycle_delete_marker-314846f1@default": 2,
+        "topology-rgw_single_part_read-0a50ae09@default": 2,
+        "topology-rgw_topology-b06f1cc3@bridge": 2,
+        "topology-rgw_topology-b06f1cc3@host": 5,
+        "topology-rgw_zone_ingress-eaae4f15@default": 5,
+        "topology-topology-070a6672@bridge": 3,
+        "topology-topology-070a6672@host": 2,
+        "topology-topology-a0bab960@default": 8,
+        "topology-topology_extensions_cephfs_mirror_bridge-6684e5c5@default": 5,
+        "topology-topology_extensions_cephfs_mirror_host-53a2f032@default": 4,
+        "topology-topology_extensions_network_recovery-c30bb4c3@default": 10,
+        "topology-topology_extensions_rbd_daemons-17618021@default": 5,
+        "topology-topology_extensions_rgw_initial_bridge-551664a1@default": 5,
+        "topology-topology_extensions_rgw_initial_host-adf0a917@default": 5,
+        "topology-topology_extensions_rgw_peer_network-f6062e73@default": 5,
+        "topology-topology_extensions_rgw_removal_bridge-a07f83f3@default": 5,
+        "topology-topology_extensions_rgw_removal_host-d10a400b@default": 5,
+        "topology-two_domain_outage-42986014@default": 5
+      }
+    },
+    "source_sha": "542602328f1ae4f6e4ff803645ca15d35c9d6f62"
+  },
+  "receipt_sha256": "7d68849ba150dcdbec963a70aa46274fa49a3b26ef69aa085ad4e72c95dd6bff",
+  "schema": "ceph-periodic-sample/v2/bundle",
+  "source_sha": "542602328f1ae4f6e4ff803645ca15d35c9d6f62",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "bug_compatibility": [],
+      "cell": "19.2.7-pruned",
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.7",
+      "source": "pruned"
+    },
+    {
+      "bug_compatibility": [
+        "ceph_bug_79803"
+      ],
+      "cell": "19.2.6-pruned",
+      "classification": "passed",
+      "complete": true,
+      "release": "19.2.6",
+      "source": "pruned"
+    },
+    {
+      "bug_compatibility": [],
+      "cell": "20.2.2-upstream",
+      "classification": "passed",
+      "complete": true,
+      "release": "20.2.2",
+      "source": "upstream"
+    }
+  ]
+}
