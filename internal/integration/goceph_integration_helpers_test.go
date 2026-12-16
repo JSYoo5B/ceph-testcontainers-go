@@ -115,6 +115,10 @@ func goCephLinuxClusterPair(t *testing.T, mode, clientImage, goCeph string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if session := os.Getenv("TESTCONTAINERS_SESSION_ID"); session != "" && inspect.Config.Labels["org.testcontainers.sessionId"] != session {
+			t.Fatal("go-ceph client is missing the runner's session label")
+		}
+		t.Logf("GOCEPH_CLIENT id=%s source_image=%s", inspect.ID, image)
 		if mode == "host" && inspect.HostConfig.NetworkMode != "host" {
 			t.Fatal("WithClient did not select host networking")
 		}
