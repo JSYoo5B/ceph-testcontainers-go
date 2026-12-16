@@ -33,6 +33,13 @@ go test -run '^TestGroupSnapDefaultQuiesce$' -tags=all,native_regression -count=
   -ldflags "-X ${pkg}_test.image=quay.io/ceph/ceph:v19.2.3" "$pkg"
 ```
 
+Measured on Linux amd64, Docker 29.9.1, bridge networking, one run per image:
+
+| Image | Result | Test time |
+| --- | --- | --- |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all` | `REPRODUCED` | 28.37 s |
+| `quay.io/ceph/ceph:v19.2.3` | `NOT_REPRODUCED` | 28.25 s |
+
 The fixture removes the owned cluster, client and their disposable storage at teardown. This result characterizes upstream behavior and changes no fixture API.
 
 [Ceph Tracker 70632](https://tracker.ceph.com/issues/70632) · [Correction](https://github.com/ceph/ceph/commit/b91ab48ccc621431b5327d0806137152e8fbb092)

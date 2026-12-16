@@ -35,4 +35,11 @@ go test -run '^TestRBDPerfDataPool$' -tags=all,native_regression -count=1 -v -ti
   -ldflags "-X ${pkg}_test.image=quay.io/ceph/ceph:v19.2.7" "$pkg"
 ```
 
+Measured on Linux amd64, Docker 29.9.1, bridge networking, one run per image:
+
+| Image | Result | Test time |
+| --- | --- | --- |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all` | `REPRODUCED` | 53.31 s |
+| `quay.io/ceph/ceph:v19.2.7` | `NOT_REPRODUCED` | 62.34 s |
+
 [Ceph Tracker 75480](https://tracker.ceph.com/issues/75480) · [Correction](https://github.com/ceph/ceph/commit/47472df795ced490e757d974e6d5e9117f5b7a9b)

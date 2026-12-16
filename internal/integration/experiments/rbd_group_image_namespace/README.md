@@ -31,6 +31,13 @@ go test -run '^TestRBDGroupImageNamespace$' -tags=all,native_regression -count=1
   -ldflags "-X ${pkg}_test.image=quay.io/ceph/ceph:v19.2.1" "$pkg"
 ```
 
+Measured on Linux amd64, Docker 29.9.1, bridge networking, one run per image:
+
+| Image | Result | Test time |
+| --- | --- | --- |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all` | `REPRODUCED` | 25.21 s |
+| `quay.io/ceph/ceph:v19.2.1` | `NOT_REPRODUCED` | 24.49 s |
+
 The fixture removes the owned cluster, client and their disposable storage at teardown. This result characterizes upstream behavior and changes no fixture API.
 
 [Ceph Tracker 69324](https://tracker.ceph.com/issues/69324) · [Correction](https://github.com/ceph/ceph/commit/5a5f0f03aa59682c1d69828f8ac90045da42b809)
