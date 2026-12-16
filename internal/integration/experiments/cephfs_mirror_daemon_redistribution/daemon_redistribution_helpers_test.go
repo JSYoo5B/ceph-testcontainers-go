@@ -8,9 +8,15 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
+
+// Allow one minute beyond the MGR's 300-second throttle.
+func redistributionWindowElapsed(elapsed time.Duration) bool {
+	return elapsed >= 6*time.Minute
+}
 
 // redistributionMembership keeps service registrations and filesystem
 // watchers in their own identity spaces.

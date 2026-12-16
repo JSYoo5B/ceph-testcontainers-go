@@ -257,21 +257,19 @@ func (f *fscryptClient) mount(t *testing.T, ctx context.Context, admission fscry
 	fstype := "ceph"
 	switch f.path {
 	case kernelPath:
-		var mounted struct {
-			Errno    int    `json:"errno"`
-			Monitors int    `json:"monitors"`
-			KeyType  int    `json:"key_type"`
-			Error    string `json:"error"`
-		}
+		var mounted kernelMountReport
 		f.probe(t, ctx, &mounted, nil, "kmount", f.identity.User(), f.c.fs.FilesystemName, "/", f.point, "")
-		if mounted.KeyType != 1 {
-			return &fscryptRefusal{Path: f.path, Requirement: fscryptNeedsAESKey, Detail: fmt.Sprintf("client %s has a Cephx key of type %d; the kernel client decodes only AES (1) keys", f.name, mounted.KeyType)}
+		if err := mounted.validate(); err != nil {
+			t.Fatal(err)
 		}
-		if mounted.Errno != 0 {
-			if refusal := mountRefusal(f.path, mounted.Errno, admission); refusal != nil {
+		if *mounted.KeyType != 1 {
+			return &fscryptRefusal{Path: f.path, Requirement: fscryptNeedsAESKey, Detail: fmt.Sprintf("client %s has a Cephx key of type %d; the kernel client decodes only AES (1) keys", f.name, *mounted.KeyType)}
+		}
+		if *mounted.Errno != 0 {
+			if refusal := mountRefusal(f.path, *mounted.Errno, admission); refusal != nil {
 				return refusal
 			}
-			t.Fatalf("kernel mount of %s by client %s: errno %d %s (%d MONs)", f.c.fs.FilesystemName, f.name, mounted.Errno, mounted.Error, mounted.Monitors)
+			t.Fatalf("kernel mount of %s by client %s: errno %d %s (%d MONs)", f.c.fs.FilesystemName, f.name, *mounted.Errno, mounted.Error, mounted.Monitors)
 		}
 	case fusePath:
 		fstype = "fuse.ceph-fuse"

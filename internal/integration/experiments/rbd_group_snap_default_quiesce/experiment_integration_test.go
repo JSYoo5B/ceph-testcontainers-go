@@ -6,6 +6,7 @@ package rbd_group_snap_default_quiesce_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -27,9 +28,13 @@ func TestGroupSnapDefaultQuiesce(t *testing.T) {
 	out := harness.ExecOutput(t, ctx, client, "python3", "-c", probe)
 	t.Log(out)
 	for _, line := range strings.Split(out, "\n") {
-		verdict, symptoms, ok := strings.Cut(line, "|")
+		verdict, raw, ok := strings.Cut(line, "|")
 		if ok && (verdict == "REPRODUCED" || verdict == "NOT_REPRODUCED") {
-			t.Logf("EXPERIMENT_RESULT case=rbd_group_snap_default_quiesce result=%s image=%s symptoms=%s", verdict, image, symptoms)
+			var symptoms []string
+			if err := json.Unmarshal([]byte(raw), &symptoms); err != nil || symptoms == nil || (verdict == "REPRODUCED") != (len(symptoms) > 0) {
+				t.Fatalf("invalid symptoms in %q", line)
+			}
+			t.Logf("EXPERIMENT_RESULT case=rbd_group_snap_default_quiesce result=%s image=%s symptoms=%q", verdict, image, symptoms)
 			return
 		}
 	}

@@ -22,6 +22,13 @@ func intPointer(v int) *int { return &v }
 // The admission refuses each missing prerequisite of its path by name and
 // admits a container that has them all.
 func TestFscryptAdmissionNamesTheMissingPrerequisite(t *testing.T) {
+	var report kernelMountReport
+	if err := json.Unmarshal([]byte(`{"errno":-1,"error":"no IPv4 Messenger v2 MON address in mon_host"}`), &report); err != nil {
+		t.Fatal(err)
+	}
+	if err := report.validate(); err == nil || !strings.Contains(err.Error(), "no IPv4 Messenger") {
+		t.Fatalf("missing probe failure: %v", err)
+	}
 	ready := fscryptAdmission{Kernel: "6.8.0", KernelCeph: true, KernelFuse: true, CephFuse: true, CapSysAdmin: true, Label: "unconfined"}
 	for _, test := range []struct {
 		name      string

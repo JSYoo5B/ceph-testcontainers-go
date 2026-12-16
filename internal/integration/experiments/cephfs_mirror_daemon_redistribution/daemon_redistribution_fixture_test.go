@@ -4,7 +4,10 @@
 
 package cephfs_mirror_daemon_redistribution_test
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestRedistributionCandidate(t *testing.T) {
 	prior := map[string]bool{"1": true, "2": true}
@@ -27,6 +30,9 @@ func TestRedistributionCandidate(t *testing.T) {
 }
 
 func TestRedistributionRequiresCompleteCurrentEvidence(t *testing.T) {
+	if redistributionWindowElapsed(3*time.Minute) || redistributionWindowElapsed(300*time.Second) || !redistributionWindowElapsed(6*time.Minute) {
+		t.Fatal("the final sample must allow the throttle plus a minute")
+	}
 	paired := map[string]bool{"2": true, "3": true}
 	admitted := redistributionMembership{services: map[string]bool{"42": true, "43": true}, watchers: paired}
 	stuck := `{"mapping":{"2":"4 directories","3":"0 directories"}}`
