@@ -2,6 +2,9 @@ package multicluster
 
 import "errors"
 
+// ErrMirrorGuard marks permanent observation failures in both mirror packages.
+var ErrMirrorGuard = errors.New("permanent mirror observation guard")
+
 // EveryBranch reports whether every branch of err ends in an error that leaf
 // accepts. It follows Unwrap() error to the innermost error, and into each
 // non-nil child of a joined error. A nil err, and a join without a non-nil

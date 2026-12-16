@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/mirror",
-  "count": 61,
+  "count": 62,
   "entries": [
     {
       "current": "cephfs/mirror.Config",
@@ -332,6 +332,13 @@
       "current": "cephfs/mirror.DirectoryWatchEvent",
       "kind": "type",
       "proposed": "cephfs/mirror.DirectoryWatchEvent",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.IsObservationGuard",
+      "kind": "function",
+      "signature": "func(err error) bool",
+      "proposed": "cephfs/mirror.IsObservationGuard",
       "decision": "baseline"
     },
     {

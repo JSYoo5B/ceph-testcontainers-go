@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/mirror",
-  "count": 59,
+  "count": 60,
   "entries": [
     {
       "current": "rbd/mirror.Config",
@@ -242,6 +242,13 @@
       "current": "rbd/mirror.ImageWatchEvent",
       "kind": "type",
       "proposed": "rbd/mirror.ImageWatchEvent",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.IsObservationGuard",
+      "kind": "function",
+      "signature": "func(err error) bool",
+      "proposed": "rbd/mirror.IsObservationGuard",
       "decision": "baseline"
     },
     {
