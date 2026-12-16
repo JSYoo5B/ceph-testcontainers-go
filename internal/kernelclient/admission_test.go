@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -96,7 +97,7 @@ func TestAdmit(t *testing.T) {
 			"nonzero with malformed output": {"{", 0, 7, "probe exited 7", nil},
 			"malformed":                     {"{", 0, 0, "invalid kernel client probe output", nil},
 			"unavailable":                   {report(Unavailable, CauseNoSysAdmin), 0, 0, "privileges is unavailable (no-sys-admin)" + refusal, ceph.ErrEnvironmentUnavailable},
-			"unknown":                       {report(Unknown, CauseUnreadable), 0, 0, "privileges is unknown (unreadable)" + refusal, ceph.ErrEnvironmentUnavailable},
+			"unknown":                       {report(Unknown, CauseUnreadable), 0, 0, "privileges is unknown (unreadable)" + refusal, ceph.ErrNativeFailure},
 			"missing python":                {"", 127, 0, fixture.label, ceph.ErrImageCapability},
 		} {
 			t.Run(string(client)+"/"+name, func(t *testing.T) {
@@ -107,6 +108,17 @@ func TestAdmit(t *testing.T) {
 				}
 				if tc.kind != nil && !errors.Is(err, tc.kind) {
 					t.Errorf("missing %v: %v", tc.kind, err)
+				}
+				if name == "unknown" || name == "unavailable" {
+					op, ok := errors.AsType[*ceph.OperationError](err)
+					gate, found := errors.AsType[*kernelclient.GateError](err)
+					expectedCause := CauseNoSysAdmin
+					if name == "unknown" {
+						expectedCause = CauseUnreadable
+					}
+					if !ok || op.Capability != "privileges" || !found || gate.Key != op.Capability || gate.State != name || gate.Cause != string(expectedCause) {
+						t.Fatalf("missing gate: %v", err)
+					}
 				}
 				if len(h.commands) != 1 {
 					t.Fatalf("got %d commands, want only the probe", len(h.commands))

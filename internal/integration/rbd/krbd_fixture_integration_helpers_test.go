@@ -73,7 +73,7 @@ func startKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, confi
 			}
 		})
 	}
-	if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable") {
+	if harness.KernelGateUnavailable(err, "rbd.bus") {
 		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
 	}
 	if err != nil {
