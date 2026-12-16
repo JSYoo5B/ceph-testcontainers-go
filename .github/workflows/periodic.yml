@@ -16,7 +16,7 @@ on:
         options: [sample, targeted, full, representative, storage]
         default: sample
       storage_policy:
-        description: Storage qualification only; auto skips when safe, always is the control, pressure exercises reclamation; pressure-supplemental exhausts standard cleanup first
+        description: Storage qualification only; no current budgets, auto reclaims and pressure modes refuse
         type: choice
         options: [auto, always, pressure, pressure-supplemental]
         default: auto
@@ -257,19 +257,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.gate.outputs.run }}
-      campaign: ${{ steps.gate.outputs.campaign }}
+      run: ${{ inputs.mode == 'full' }}
+      campaign: ${{ inputs.mode == 'representative' }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Decide whether the matrix or the campaign runs
-        id: gate
+      - run: echo "Dispatching $MODE"
         env:
-          GH_TOKEN: ${{ github.token }}
-          PERIODIC_SCHEDULE: ${{ github.event.schedule }}
-          PERIODIC_MODE: ${{ inputs.mode }}
-        run: python3 .github/scripts/periodic_gate.py --workflow periodic.yml --campaign-schedule '23 4 * * *'
+          MODE: ${{ inputs.mode }}
   environment:
     name: Environment
     needs: gate
