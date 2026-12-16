@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -36,6 +37,12 @@ type ClientCaps struct {
 	MDS string
 }
 
+// credentialRedaction keeps internal records opaque to fmt, including
+// bootstrap records whose mutex must never be copied by a value method.
+type credentialRedaction struct{}
+
+func (credentialRedaction) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[REDACTED]") }
+
 // ClientConfig describes a client identity created by this cluster. Credentials
 // remain private; ConnectionConfig returns copies for an external native client.
 // The cluster owns the auth database, while callers own attached containers.
@@ -46,7 +53,7 @@ type ClientConfig struct {
 	keyring []byte
 	created bool
 	ready   bool
-	revoked bool
+	removed bool
 	// replacedBy is the descriptor of the key that ClientConfig.ReplaceKey gave the
 	// identity in place of this descriptor's key.
 	replacedBy *ClientConfig
@@ -73,6 +80,9 @@ func (client ClientConfig) String() string { return "Cephx client " + client.nam
 
 // GoString excludes credentials from formatted Go representations as well.
 func (client ClientConfig) GoString() string { return client.String() }
+
+// Format prints only the client label for every verb, including numeric verbs.
+func (client ClientConfig) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, client.String()) }
 
 // ConnectionConfig returns independent ceph.conf and keyring copies. The config
 // is a snapshot at creation; ClientConfig.WithIdentity uses the current MON addresses.
@@ -188,7 +198,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 		return nil, err
 	}
 	if l.authRecords.revocation(entity) != nil {
-		return nil, fmt.Errorf("cephx identity %q is revoked temporarily; restore it or delete it first", entity)
+		return nil, fmt.Errorf("cephx identity %q is revoked temporarily; call Restore or Remove first", entity)
 	}
 	data, err := authStore{l.conn}.clientCommand(ctx, "check existing identity", "auth", "ls", "--format", "json")
 	if err != nil {
@@ -209,7 +219,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 	}
 	control, err := l.conn.controlContainer(ctx)
 	if err != nil {
-		return client, err
+		return nil, err
 	}
 	secret, err := command(ctx, control, generate...)
 	if err != nil || len(bytes.TrimSpace(secret)) == 0 {

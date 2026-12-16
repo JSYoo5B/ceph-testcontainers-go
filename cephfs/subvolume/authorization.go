@@ -74,7 +74,7 @@ type authorizationRecord struct {
 // attempted, clean it up with Authorization.Deauthorize. When only the Client
 // was created and the grant was never attempted, Deauthorize refuses the
 // result with ceph.ErrInvalidRequest because the principal holds no file-data
-// rights: remove it with grant.Client.Delete. External auth/layout edits must
+// rights: remove it with grant.Client.Remove. External auth/layout edits must
 // not race these operations.
 //
 //purpose:construction,handoff
@@ -504,7 +504,7 @@ func (grant *Authorization) Deauthorize(ctx context.Context) error {
 // client's connection address. A native error may represent partial eviction
 // across MDS ranks; a retry repeats the same owned scope.
 //
-// To remove the principal itself afterwards, call grant.Client.Delete.
+// To remove the principal itself afterwards, call grant.Client.Remove.
 //
 //purpose:condition
 func (grant *Authorization) EvictClients(ctx context.Context) error {

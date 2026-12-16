@@ -40,13 +40,13 @@ func TestClientOwnerAdmissionQueuedDeadline(t *testing.T) {
 				return err
 			}
 			assertContextLockQueued(t, &cluster.mu, operation)
-			if len(control.calls) != before || created != nil || !client.created || !client.ready || client.revoked || !bytes.Equal(config, client.config) || !bytes.Equal(keyring, client.keyring) {
+			if len(control.calls) != before || created != nil || !client.created || !client.ready || client.removed || !bytes.Equal(config, client.config) || !bytes.Equal(keyring, client.keyring) {
 				t.Fatal("queued owner admission changed native auth or the existing credentials")
 			}
 			if err := operation(t.Context()); err != nil {
 				t.Fatalf("fresh context could not use the same auth fixture: %v", err)
 			}
-			if name == "create" && (created == nil || !created.created || !created.ready) || name == "delete" && !client.revoked {
+			if name == "create" && (created == nil || !created.created || !created.ready) || name == "delete" && !client.removed {
 				t.Fatal("fresh operation did not publish the confirmed native result")
 			}
 		})
@@ -78,7 +78,7 @@ func TestClientControlAdmissionQueuedDeadline(t *testing.T) {
 				return err
 			}
 			assertSnapshotReadLockQueued(t, &cluster.controlPlane.mu, operation)
-			if len(control.calls) != before || created != nil || client.revoked || !client.created || !client.ready {
+			if len(control.calls) != before || created != nil || client.removed || !client.created || !client.ready {
 				t.Fatal("queued control selection performed native auth or lost the active identity")
 			}
 			if err := operation(t.Context()); err != nil {
@@ -88,7 +88,7 @@ func TestClientControlAdmissionQueuedDeadline(t *testing.T) {
 	}
 }
 
-func TestCreateClientLateControlAdmissionRetainsPartialIdentity(t *testing.T) {
+func TestCreateClientLateControlAdmissionReturnsNoIdentity(t *testing.T) {
 	control := &clientAdmissionControl{authFixtureContainer: &authFixtureContainer{}}
 	cluster := authFixtureCluster(control)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -181,8 +181,8 @@ func TestCreateClientLateControlAdmissionRetainsPartialIdentity(t *testing.T) {
 		t.Fatal("late control admission stole or unlocked the busy cache gate")
 	}
 	cleanup()
-	if !errors.Is(got.err, context.Canceled) || got.client == nil || got.client.owner != cluster || got.client.name != "client.reader" || got.client.created || got.client.ready || len(got.client.config) == 0 || len(got.client.keyring) != 0 || len(control.calls) != 1 || len(control.copied) != 0 {
-		t.Fatal("late control cancellation lost the partial identity or attempted credential creation")
+	if !errors.Is(got.err, context.Canceled) || got.client != nil || len(control.calls) != 1 || len(control.copied) != 0 {
+		t.Fatal("late control cancellation published a descriptor or attempted credential creation")
 	}
 	control.afterRead = nil
 	fresh, err := cluster.CreateClient(t.Context(), "reader", ClientCaps{Mon: "allow r"})
@@ -327,7 +327,7 @@ func TestClientConfirmedNativePublicationSurvivesCancellation(t *testing.T) {
 			} else if err != nil || !client.ready {
 				t.Fatalf("confirmed native completion was discarded after cancellation: %v", err)
 			}
-			if stage == "auth del" && !client.revoked || stage != "auth del" && client.revoked {
+			if stage == "auth del" && !client.removed || stage != "auth del" && client.removed {
 				t.Fatal("revocation state disagrees with confirmed native deletion")
 			}
 			if (stage == "auth add" || stage == "auth get") && !clientAdmissionCleanupSeen(control.authFixtureContainer) {
@@ -341,7 +341,7 @@ func TestClientConfirmedNativePublicationSurvivesCancellation(t *testing.T) {
 				}
 			} else {
 				before := len(control.calls)
-				if err := client.Delete(t.Context()); err != nil || !client.revoked {
+				if err := client.Delete(t.Context()); err != nil || !client.removed {
 					t.Fatalf("fresh context could not revoke the retained confirmed identity: %v", err)
 				}
 				if stage == "auth del" && len(control.calls) != before {

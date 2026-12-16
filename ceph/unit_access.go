@@ -174,7 +174,7 @@ func (unitAccess) UnitRecordService(c *Container, name string, ctr testcontainer
 
 // UnitClientState returns a client identity's owner and lifecycle flags.
 func (unitAccess) UnitClientState(client *ClientConfig) (owner *Container, created, ready, revoked bool) {
-	return client.owner, client.created, client.ready, client.revoked
+	return client.owner, client.created, client.ready, client.removed
 }
 
 // UnitApply applies options to empty settings and returns the service
