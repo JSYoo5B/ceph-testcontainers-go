@@ -22,8 +22,7 @@ redesign of the product itself. A planned API removal does not need one.
 
 By default, preserve import paths, public signatures and documented behavior
 throughout a product line. Move implementation behind the existing entry
-point when possible. The one exception is the removal of a deprecated API
-after its grace period, described below.
+point when possible. The exceptions below cover removal and redefinition after deprecation.
 
 This is the project's compatibility policy, and it differs from conventional
 [Go module semantic versioning](https://go.dev/ref/mod#versions), under which
@@ -35,6 +34,58 @@ upgrading. Requiring a new product for each planned removal would turn
 routine API maintenance into repeated major releases and module-path
 migrations; the announced grace period gives consumers the time to move
 instead.
+
+### Choosing a change to a released API
+
+| Situation | Route |
+| --- | --- |
+| Behavior is correct but a convention or the documentation differs | Document what callers get today. Keep the API. |
+| The implementation violates the documented contract | Fix the bug under the same name and record the correction in the GitHub Release notes. |
+| Callers need a new capability or a corrected API shape | Add a new name and deprecate the API it replaces. |
+| The released name must carry the new meaning and every old use fails to compile | Follow the [redefinition procedure](#redefining-a-released-name). |
+| Any other change of meaning | Keep the current meaning and [track the change for the next product](#changes-for-the-next-product). |
+
+### Redefining a released name
+
+Within a product line, reuse a released name for a different definition only if **every use of the old definition fails to compile** against the new one.
+Apply this test even if the name has already been removed.
+Callers can skip the releases that carry the deprecation notice.
+Once the name is redefined, Staticcheck SA1019 can no longer warn those callers.
+
+A single surviving use rules out redefinition.
+Swapping two string arguments can silently select another object.
+Changing seconds from `float64` to `time.Duration` leaves `s.Timeout > 5` valid but changes the threshold to five nanoseconds.
+Treating false as unspecified silently disables the check in `OSDs{Up: false}`.
+Changing a JSON key changes stored output while the same marshal call still compiles.
+
+1. In a stable feature release, introduce the new meaning under a temporary name.
+   Keep the old definition and tests and state in its `Deprecated:` paragraph that the name will be redefined.
+   Name the temporary replacement and follow the [notice and grace rules](#deprecation-and-grace-period).
+2. Only in a stable feature release after that grace period, redefine the original name and deprecate the temporary name in favor of it.
+   Keep the temporary name equivalent through a type alias, a function or method wrapper, or by populating both result fields with the same value.
+   Identify the redefinition in that release's GitHub Release notes.
+   Use the ordinary [catalogue regeneration and approval process](testing.md#package-layout-and-the-export-inventory).
+3. Start a fresh grace period for the temporary name at its own declaration of deprecation.
+   Remove it only under the [ordinary removal rule](#removal-after-the-grace-period).
+
+### Changes for the next product
+
+Record the released API, intended change, surviving old use, interim v1 behavior and source issue in the [next product tracker](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1462).
+Each entry points to every affected declaration.
+In the same pull request that settles the v1 behavior, mark each affected type, field, function or method with `// TODO(v2):` followed by the intended change and the old use that would still compile in v1.
+For example, a field declaration might read
+
+```go
+// TODO(v2): Use time.Duration. The expression s.Timeout > 5 would still compile but compare nanoseconds.
+
+// Timeout is the interval in seconds.
+Timeout float64
+```
+
+Keep the blank line so Go doc omits the marker.
+Leave issue numbers, pull requests and release references out of the marker.
+Use `grep -rn 'TODO(v2)' --include='*.go' .` to reconcile the declarations with the tracker.
+Remove a marker only when the change ships in the next product or the tracker entry is dropped.
 
 ### Deprecation and grace period
 

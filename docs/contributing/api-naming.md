@@ -33,6 +33,8 @@ subject to the
 [compatibility policy](releasing.md#deprecation-and-grace-period): the new
 name ships beside the old one, the old one gets a `Deprecated:` notice naming
 the new one, and it is removed only after its grace period.
+Before reusing a released name, apply the [change decision table](releasing.md#choosing-a-change-to-a-released-api) and [redefinition rule](releasing.md#redefining-a-released-name).
+Catalogue approval follows the same process for a redefinition.
 
 The API reference inventory test also checks this catalogue
 against source names and signatures, catches stale proposal keys, and refuses
