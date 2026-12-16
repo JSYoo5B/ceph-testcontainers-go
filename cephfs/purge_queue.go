@@ -41,13 +41,13 @@ type MDSPurgeQueue struct {
 //purpose:observation
 func (fs *Filesystem) MDSPurgeQueue(ctx context.Context, rank int) (*MDSPurgeQueue, error) {
 	if rank < 0 {
-		return nil, servicehook.Invalid(fmt.Errorf("negative MDS rank %d", rank))
+		return nil, invalidMDSObservation("negative MDS rank %d", rank)
 	}
 	status, err := fs.MDSStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
-	before, ok := purgeTarget(status, rank)
+	before, ok := activeMDSAtRank(status, rank)
 	if !ok {
 		return nil, servicehook.Invalid(fmt.Errorf("cephfs %q has no active MDS at rank %d", status.FilesystemName, rank))
 	}
@@ -60,7 +60,7 @@ func (fs *Filesystem) MDSPurgeQueue(ctx context.Context, rank int) (*MDSPurgeQue
 	if err != nil {
 		return nil, err
 	}
-	after, ok := purgeTarget(current, rank)
+	after, ok := activeMDSAtRank(current, rank)
 	if !ok {
 		return nil, fmt.Errorf("MDS rank %d changed during purge queue read from %+v to no active daemon", rank, before)
 	}
@@ -75,15 +75,6 @@ func (fs *Filesystem) MDSPurgeQueue(ctx context.Context, rank int) (*MDSPurgeQue
 		return nil, err
 	}
 	return sample, nil
-}
-
-func purgeTarget(status *FilesystemStatus, rank int) (MDSDaemonStatus, bool) {
-	for _, d := range status.Active {
-		if d.Rank == rank && d.State == "up:active" && d.GID != 0 && d.Name != "" {
-			return d, true
-		}
-	}
-	return MDSDaemonStatus{}, false
 }
 
 func (q *MDSPurgeQueue) decode(data []byte) error {

@@ -32,7 +32,7 @@ func (fs *Filesystem) MDSCounters(ctx context.Context, rank int, group string) (
 	if err != nil {
 		return MDSCounterSnapshot{}, err
 	}
-	active, ok := purgeTarget(status, rank)
+	active, ok := activeMDSAtRank(status, rank)
 	if !ok || !active.Owned || rank < 0 {
 		return MDSCounterSnapshot{}, servicehook.Invalid(fmt.Errorf("no owned active MDS at rank %d", rank))
 	}
@@ -64,6 +64,6 @@ func (fs *Filesystem) MDSCounters(ctx context.Context, rank int, group string) (
 }
 
 func sameCounterRank(before *FilesystemStatus, active MDSDaemonStatus, after *FilesystemStatus) bool {
-	current, ok := purgeTarget(after, active.Rank)
+	current, ok := activeMDSAtRank(after, active.Rank)
 	return ok && before.FilesystemID == after.FilesystemID && before.FilesystemName == after.FilesystemName && active == current
 }

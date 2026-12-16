@@ -18,3 +18,5 @@ func TestCephFSKernelMountByteQuota(t *testing.T) { testCephFSKernelMountByteQuo
 func TestCephFSKernelMountFileQuota(t *testing.T) { testCephFSKernelMountFileQuota(t) }
 
 func TestCephFSKernelMountSeededClone(t *testing.T) { testCephFSKernelMountSeededClone(t) }
+
+func TestCephFSKernelMountQuiesce(t *testing.T) { testCephFSKernelMountQuiesce(t) }

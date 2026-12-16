@@ -215,6 +215,21 @@ anything about other ranks, or that a client which had a session with the
 faulted process can write after the replacement. Mount a new client for each
 phase.
 
+## Checking directory authority
+
+After changing a pin, call `fs.SubtreeAuthority(ctx, directory)` to see
+the nearest boundary reported by the active ranks. Use the path and inode
+from `PinPolicy` for the pin target. A subvolume's live path can be below
+that target. Check that the observed inode still matches and that
+`Boundary == Path` before claiming direct authority.
+
+Each fragment names the reporting daemon, including its rank and GID.
+Different fragments can belong to different ranks. When the boundary is
+an ancestor, the observation does not resolve a child's hash to a fragment.
+An error during migration leaves authority unknown. Take another sample
+within the test deadline. Check the client's result separately because a
+sample cannot identify which daemon served a request.
+
 ## Directory-pin timing
 
 For a fixture that prepares several directory-pin handoffs on two or more

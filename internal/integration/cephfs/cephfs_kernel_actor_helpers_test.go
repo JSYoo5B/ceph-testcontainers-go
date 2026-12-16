@@ -61,7 +61,39 @@ def quota(directory, name):
         if error.errno == errno.ENODATA:
             return 0
         raise
+# The actor can inspect a sibling thread's syscall without ptrace access
+# to another process. A single write on the held descriptor separates
+# waiting for write capabilities from pathname lookup and the later fsync.
+def checkpoint_write(data, result):
+    try:
+        result["written"] = os.pwrite(fd, data, 0)
+        os.fsync(fd)
+        result["synced"] = True
+    except OSError as error:
+        result["errno"] = error.errno or -1
 def run(op, a):
+    global writer, result_write
+    if op == "start-write":
+        import threading
+        result_write = {}
+        writer = threading.Thread(target=checkpoint_write, args=(bytes.fromhex(a["hex"]), result_write))
+        writer.start()
+        return {}
+    if op == "pending-write":
+        # Linux pwrite64 syscall numbers in the container's native ABI.
+        number = {"x86_64": 18, "aarch64": 68}[os.uname().machine]
+        deadline = time.monotonic() + 5
+        while writer.is_alive() and time.monotonic() < deadline:
+            with open("/proc/self/task/%d/syscall" % writer.native_id) as f:
+                fields = f.read().split()
+            if (len(fields) >= 5 and fields[0] == str(number) and int(fields[1], 0) == fd
+                    and int(fields[3], 0) == a["size"] and int(fields[4], 0) == 0):
+                return dict(pending=True)
+            time.sleep(.01)
+        return dict(pending=False)
+    if op == "finish-write":
+        writer.join(30)
+        return dict(timed_out=True) if writer.is_alive() else result_write
     if op in ("lock", "unlock"):
         mode = fcntl.LOCK_UN if op == "unlock" else fcntl.LOCK_EX | fcntl.LOCK_NB
         fcntl.lockf(fd, mode, a["len"], a["start"], os.SEEK_SET)
@@ -181,6 +213,8 @@ type kernelActorReceipt struct {
 	PID      int                 `json:"pid"`
 	Lock     *fcntlLockView      `json:"lock"`
 	Written  int                 `json:"written"`
+	Pending  bool                `json:"pending"`
+	Synced   bool                `json:"synced"`
 	Size     int64               `json:"size"`
 	SHA256   string              `json:"sha256"`
 	Inode    uint64              `json:"inode"`
