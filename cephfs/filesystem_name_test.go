@@ -38,19 +38,15 @@ func TestWaitReadyUsesCreationIdentityNotEditedDescriptor(t *testing.T) {
 	}
 }
 
-// ScaleMDS keyed its ownership check by the exported copy, so an edit made it
-// refuse with the ownership text. It now passes that check with the creation
-// identity and goes on to read native state (the fixture has no pool map, so
-// it stops there with a different error).
+// A malformed map gives both calls a distinguishable failure after admission.
 func TestScaleMDSOwnershipUsesCreationIdentityNotEditedDescriptor(t *testing.T) {
-	const ownership = "cephfs must be an initialized filesystem owned by a running cluster"
-	fs, _, _, _ := cephFSContextAdmissionFixture()
-	if err := fs.ScaleMDS(t.Context(), 1, 0); err != nil && err.Error() == ownership {
-		t.Fatalf("the control is refused before the edit: %v", err)
-	}
-	fs.FilesystemName = "sibling"
-	if err := fs.ScaleMDS(t.Context(), 1, 0); err != nil && err.Error() == ownership {
-		t.Fatalf("ScaleMDS ownership followed the edited FilesystemName: %v", err)
+	fs, control, _, _ := cephFSContextAdmissionFixture()
+	control.Output["fs dump --format json"] = "{"
+	for _, name := range []string{fs.FilesystemName, "sibling"} {
+		fs.FilesystemName = name
+		if err := fs.ScaleMDS(t.Context(), 1, 0); err == nil || err.Error() != "decode filesystem pool map" {
+			t.Fatalf("ScaleMDS with descriptor %q: got %v, want pool map decode failure", name, err)
+		}
 	}
 	assertCephFSContextAdmissionReleased(t, fs.base().Cluster())
 }

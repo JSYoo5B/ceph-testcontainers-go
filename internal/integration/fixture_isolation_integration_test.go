@@ -17,7 +17,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	cerrdefs "github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -199,22 +198,6 @@ func TestFixtureIsolation(t *testing.T) {
 	}
 }
 
-// requireNetworkRemoved fails unless Docker reports the network as not found.
-// Any other inspection error is no evidence of removal.
-func requireNetworkRemoved(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, who, network string) {
-	t.Helper()
-	if network == "" {
-		return
-	}
-	_, err := docker.NetworkInspect(ctx, network, mobycl.NetworkInspectOptions{})
-	switch {
-	case err == nil:
-		t.Fatalf("%s's network %.12s remains after Terminate", who, network)
-	case !cerrdefs.IsNotFound(err):
-		t.Fatalf("%s's network %.12s: inspection failed, so its removal is unproven: %v", who, network, err)
-	}
-}
-
 // isolationProbe runs fixtureIsolationProbe on the fixture's client and
 // returns the FSID it reached.
 func isolationProbe(t *testing.T, ctx context.Context, f *isolationFixture, phase, payload string) string {
@@ -243,34 +226,4 @@ func isolationOwner(t *testing.T, ctx context.Context, docker *testcontainers.Do
 		t.Fatal("the cluster's first MON has no owner label")
 	}
 	return owner
-}
-
-// isolationOwnedContainers lists the IDs of every container, running or not,
-// that carries owner, sorted.
-func isolationOwnedContainers(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, owner string) []string {
-	t.Helper()
-	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("label", clusterutil.OwnerLabel+"="+owner)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := make([]string, 0, len(list.Items))
-	for _, ctr := range list.Items {
-		ids = append(ids, ctr.ID)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
-// isolationNetworkID returns the ID of the cluster's public bridge.
-func isolationNetworkID(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, cluster *ceph.Container) string {
-	t.Helper()
-	facts, err := ceph.FactsOf(cluster)
-	if err != nil {
-		t.Fatal(err)
-	}
-	network, err := docker.NetworkInspect(ctx, facts.NetworkName, mobycl.NetworkInspectOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return network.Network.ID
 }

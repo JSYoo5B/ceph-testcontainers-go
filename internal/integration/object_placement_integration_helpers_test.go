@@ -72,8 +72,8 @@ func testPoolObjectPlacement(t *testing.T, host bool) {
 	if err != nil || replacement.PoolID == before.PoolID {
 		t.Fatalf("replacement %+v: %v", replacement, err)
 	}
-	if _, err := stale.ObjectPlacement(ctx, "held", "scope"); err == nil {
-		t.Fatal("old handle accepted a replacement pool")
+	if _, err := stale.ObjectPlacement(ctx, "held", "scope"); err == nil || !strings.Contains(err.Error(), "was replaced by another pool") {
+		t.Fatalf("expected refusal containing %q, got %v", "was replaced by another pool", err)
 	}
 }
 
