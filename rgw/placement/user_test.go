@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+
 	"reflect"
 	"slices"
 	"strings"
@@ -14,80 +14,25 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-type rgwUserPlacementTestContainer struct {
-	*gwtest.PlacementContainer
-	user       map[string]any
-	onModify   func(map[string]any)
-	failModify bool
-}
-
-func (f *rgwUserPlacementTestContainer) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
-	original := args
-	args = gwtest.Argv(args)
-	flag := gwtest.Flag(args)
-	if args[0] != "radosgw-admin" || !slices.Contains(args, "user") {
-		code, stream, err := f.PlacementContainer.Exec(ctx, original, opts...)
-		if err == nil && code == 0 && slices.Contains(args, "zonegroup") && slices.Contains(args, "add") && flag("--tags") != "" {
-			target := groupTarget(f.Group, flag("--placement-id"))
-			tags := strings.Split(flag("--tags"), ",")
-			values := make([]any, len(tags))
-			for i := range tags {
-				values[i] = tags[i]
-			}
-			target["tags"] = values
-		}
-		return code, stream, err
-	}
-	f.Calls = append(f.Calls, slices.Clone(args))
-	if flag("--uid") != "test-user" || flag("--zonegroup-id") != "group-id" || flag("--zone-id") != "zone-id" {
-		return 0, nil, errors.New("unexpected native user scope")
-	}
-	code := 0
-	var data []byte
-	if slices.Contains(args, "modify") {
-		if f.failModify {
-			code = 1
-			data = []byte("PRIVATE-ACCESS PRIVATE-SECRET modify failed")
-		} else {
-			f.user["default_placement"] = flag("--placement-id")
-			f.user["default_storage_class"] = flag("--storage-class")
-			if flag("--storage-class") == "STANDARD" {
-				// Native rgw_placement_rule persists STANDARD without a suffix,
-				// then from_str clears the raw class on a later user info read.
-				f.user["default_storage_class"] = ""
-			}
-			if flag("--tags") != "" {
-				f.user["placement_tags"] = strings.Split(flag("--tags"), ",")
-			}
-			if f.onModify != nil {
-				f.onModify(f.user)
-			}
-		}
-	}
-	if code == 0 {
-		data, _ = json.Marshal(f.user)
-	}
-	return gwtest.Reply(original, code, gwtest.Stream(code != 0, data))
-}
-
-func newRGWUserPlacementFixture(t *testing.T) (*gwtest.Gateway, *rgwUserPlacementTestContainer, *Placement, *gwbase.User) {
+func newRGWUserPlacementFixture(t *testing.T) (*gwtest.Gateway, *gwtest.AccountContainer, *Placement, *gwbase.User) {
 	t.Helper()
 	g, base := newRGWPlacementFixture()
-	f := &rgwUserPlacementTestContainer{PlacementContainer: base}
+	f := gwtest.NewAccountContainer(base)
+	var doc map[string]any
 	g.Replace(f)
-	_ = json.Unmarshal([]byte(gwtest.UserDocument("test-user", "PRIVATE-SECRET", false, gwbase.Quota{Enabled: true, MaxSizeBytes: 98304, MaxObjects: 8})), &f.user)
-	f.user["default_placement"] = ""
-	f.user["default_storage_class"] = ""
-	f.user["placement_tags"] = []string{}
-	f.user["op_mask"] = "read, write, delete"
-	f.user["caps"] = []map[string]any{{"type": "users", "perm": "read"}}
-	f.user["type"] = "rgw"
-	f.user["path"] = "/"
-	f.user["mfa_ids"] = []string{"device-one"}
-	f.user["unknown_future_attribute"] = map[string]any{"nested": "preserve"}
+	_ = json.Unmarshal([]byte(gwtest.UserDocument("test-user", "PRIVATE-SECRET", false, gwbase.Quota{Enabled: true, MaxSizeBytes: 98304, MaxObjects: 8})), &doc)
+	f.Users["test-user"] = doc
+	f.Users["test-user"]["default_placement"] = ""
+	f.Users["test-user"]["default_storage_class"] = ""
+	f.Users["test-user"]["placement_tags"] = []string{}
+	f.Users["test-user"]["op_mask"] = "read, write, delete"
+	f.Users["test-user"]["caps"] = []map[string]any{{"type": "users", "perm": "read"}}
+	f.Users["test-user"]["type"] = "rgw"
+	f.Users["test-user"]["path"] = "/"
+	f.Users["test-user"]["mfa_ids"] = []string{"device-one"}
+	f.Users["test-user"]["unknown_future_attribute"] = map[string]any{"nested": "preserve"}
 	config := testConfig()
 	config.Tags = []string{"writer", "premium"}
 	p, err := create(t.Context(), g.Core, config)
@@ -106,7 +51,7 @@ func TestRGWUserPlacementGrantsDefaultsPreservesTagsAndNativePolicy(t *testing.T
 	if err := setUserDefault(t.Context(), p, user, UserDefault{StorageClass: "STANDARD_IA", Tags: []string{"writer", "premium"}}); err != nil {
 		t.Fatal(err)
 	}
-	native, err := gwbase.DecodeUser(mustRGWUserPlacementJSON(t, f.user))
+	native, err := gwbase.DecodeUser(mustRGWUserPlacementJSON(t, f.Users["test-user"]))
 	if err != nil || native.Info.DefaultPlacement != "tiered" || native.Info.DefaultStorageClass != "STANDARD_IA" || !slices.Equal(native.Info.PlacementTags, []string{"premium", "writer"}) {
 		t.Fatal("requested user placement policy was not read back")
 	}
@@ -119,14 +64,14 @@ func TestRGWUserPlacementGrantsDefaultsPreservesTagsAndNativePolicy(t *testing.T
 	if err := setUserDefault(t.Context(), p, user, UserDefault{}); err != nil {
 		t.Fatal(err)
 	}
-	after, err := gwbase.DecodeUser(mustRGWUserPlacementJSON(t, f.user))
+	after, err := gwbase.DecodeUser(mustRGWUserPlacementJSON(t, f.Users["test-user"]))
 	if err != nil || after.Info.DefaultStorageClass != "" || !slices.Equal(after.Info.PlacementTags, []string{"premium", "writer"}) || !reflect.DeepEqual(before, unrelatedUserPolicy(after.Document)) {
 		t.Fatal("nil tags or unrelated type, caps, quotas, keys and native attributes were not preserved")
 	}
 	if err := setUserDefault(t.Context(), p, user, UserDefault{Tags: []string{"unmatched"}}); err != nil {
 		t.Fatal(err)
 	}
-	after, _ = gwbase.DecodeUser(mustRGWUserPlacementJSON(t, f.user))
+	after, _ = gwbase.DecodeUser(mustRGWUserPlacementJSON(t, f.Users["test-user"]))
 	if !slices.Equal(after.Info.PlacementTags, []string{"unmatched"}) {
 		t.Fatal("old grant tags survived exact nonmatching replacement")
 	}
@@ -134,8 +79,8 @@ func TestRGWUserPlacementGrantsDefaultsPreservesTagsAndNativePolicy(t *testing.T
 
 func TestRGWUserPlacementRejectsMigratedAccountIdentity(t *testing.T) {
 	_, f, p, user := newRGWUserPlacementFixture(t)
-	f.user["type"], f.user["account_id"] = "root", "RGW12345678901234567"
-	before := mustRGWUserPlacementJSON(t, f.user)
+	f.Users["test-user"]["type"], f.Users["test-user"]["account_id"] = "root", "RGW12345678901234567"
+	before := mustRGWUserPlacementJSON(t, f.Users["test-user"])
 	f.Calls = nil
 	if err := setUserDefault(t.Context(), p, user, UserDefault{Tags: []string{"premium"}}); err == nil {
 		t.Fatal("ordinary user's original key adopted an externally migrated account root")
@@ -145,7 +90,7 @@ func TestRGWUserPlacementRejectsMigratedAccountIdentity(t *testing.T) {
 			t.Fatal("account migration reached native placement mutation")
 		}
 	}
-	if !bytes.Equal(before, mustRGWUserPlacementJSON(t, f.user)) {
+	if !bytes.Equal(before, mustRGWUserPlacementJSON(t, f.Users["test-user"])) {
 		t.Fatal("rejected account migration changed native user policy")
 	}
 }
@@ -173,43 +118,43 @@ func TestRGWUserPlacementRejectsInvalidConfigurationBeforeNativeCalls(t *testing
 func TestRGWUserPlacementRejectsOwnershipScopePoolMappingAndKeyChanges(t *testing.T) {
 	for _, check := range []struct {
 		name string
-		edit func(*gwtest.Gateway, *rgwUserPlacementTestContainer, *Placement, *gwbase.User)
+		edit func(*gwtest.Gateway, *gwtest.AccountContainer, *Placement, *gwbase.User)
 		// invalid marks a refusal before any native command.
 		invalid bool
 	}{
-		{"foreign user", func(_ *gwtest.Gateway, _ *rgwUserPlacementTestContainer, _ *Placement, user *gwbase.User) {
+		{"foreign user", func(_ *gwtest.Gateway, _ *gwtest.AccountContainer, _ *Placement, user *gwbase.User) {
 			user.Origin = gwtest.Foreign()
 		}, false},
-		{"foreign scope", func(g *gwtest.Gateway, _ *rgwUserPlacementTestContainer, _ *Placement, user *gwbase.User) {
+		{"foreign scope", func(g *gwtest.Gateway, _ *gwtest.AccountContainer, _ *Placement, user *gwbase.User) {
 			user.Origin = gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Scope: gwbase.Scope{Zone: "elsewhere"},
 				Gateways: func() []*gwbase.Core { return g.Registered }})
 		}, false},
-		{"different captured native scope", func(_ *gwtest.Gateway, _ *rgwUserPlacementTestContainer, p *Placement, user *gwbase.User) {
+		{"different captured native scope", func(_ *gwtest.Gateway, _ *gwtest.AccountContainer, p *Placement, user *gwbase.User) {
 			scope := p.scope
 			scope.ZoneID = "elsewhere"
 			user.State.NativeScope = &scope
 		}, false},
-		{"removed user", func(_ *gwtest.Gateway, _ *rgwUserPlacementTestContainer, _ *Placement, user *gwbase.User) {
+		{"removed user", func(_ *gwtest.Gateway, _ *gwtest.AccountContainer, _ *Placement, user *gwbase.User) {
 			user.State.Removed = true
 		}, true},
-		{"unconfirmed placement", func(_ *gwtest.Gateway, _ *rgwUserPlacementTestContainer, p *Placement, _ *gwbase.User) {
+		{"unconfirmed placement", func(_ *gwtest.Gateway, _ *gwtest.AccountContainer, p *Placement, _ *gwbase.User) {
 			p.confirmed = false
 		}, true},
-		{"foreign placement", func(_ *gwtest.Gateway, _ *rgwUserPlacementTestContainer, p *Placement, _ *gwbase.User) {
+		{"foreign placement", func(_ *gwtest.Gateway, _ *gwtest.AccountContainer, p *Placement, _ *gwbase.User) {
 			p.origin = gwbase.NewOrigin(gwtest.Foreign())
 		}, false},
-		{"replaced pool", func(_ *gwtest.Gateway, f *rgwUserPlacementTestContainer, _ *Placement, _ *gwbase.User) { f.PoolID = 99 }, false},
-		{"changed native scope", func(_ *gwtest.Gateway, f *rgwUserPlacementTestContainer, _ *Placement, _ *gwbase.User) {
+		{"replaced pool", func(_ *gwtest.Gateway, f *gwtest.AccountContainer, _ *Placement, _ *gwbase.User) { f.PoolID = 99 }, false},
+		{"changed native scope", func(_ *gwtest.Gateway, f *gwtest.AccountContainer, _ *Placement, _ *gwbase.User) {
 			f.Zone["id"] = "elsewhere"
 		}, false},
-		{"changed mapping", func(_ *gwtest.Gateway, f *rgwUserPlacementTestContainer, _ *Placement, _ *gwbase.User) {
+		{"changed mapping", func(_ *gwtest.Gateway, f *gwtest.AccountContainer, _ *Placement, _ *gwbase.User) {
 			zonePlacement(f.Zone, "tiered")["data_extra_pool"] = "elsewhere"
 		}, false},
-		{"changed target tags", func(_ *gwtest.Gateway, f *rgwUserPlacementTestContainer, _ *Placement, _ *gwbase.User) {
+		{"changed target tags", func(_ *gwtest.Gateway, f *gwtest.AccountContainer, _ *Placement, _ *gwbase.User) {
 			groupTarget(f.Group, "tiered")["tags"] = []any{"foreign"}
 		}, false},
-		{"replaced native keys", func(_ *gwtest.Gateway, f *rgwUserPlacementTestContainer, _ *Placement, _ *gwbase.User) {
-			f.user["keys"] = []gwbase.NativeKey{{AccessKey: "REPLACED", SecretKey: "SECRET"}}
+		{"replaced native keys", func(_ *gwtest.Gateway, f *gwtest.AccountContainer, _ *Placement, _ *gwbase.User) {
+			f.Users["test-user"]["keys"] = []gwbase.NativeKey{{AccessKey: "REPLACED", SecretKey: "SECRET"}}
 		}, false},
 	} {
 		t.Run(check.name, func(t *testing.T) {
@@ -250,13 +195,13 @@ func TestRGWUserPlacementReportsNativeReadbackDriftAndRedactsFailures(t *testing
 		func(user map[string]any) { user["unknown_future_attribute"] = nil },
 	} {
 		_, f, p, user := newRGWUserPlacementFixture(t)
-		f.onModify = edit
+		f.OnModify = edit
 		if err := setUserDefault(t.Context(), p, user, UserDefault{StorageClass: "STANDARD_IA", Tags: []string{"writer"}}); err == nil || strings.Contains(err.Error(), "PRIVATE") {
 			t.Fatalf("native drift was hidden or keys were exposed: %v", err)
 		}
 	}
 	_, f, p, user := newRGWUserPlacementFixture(t)
-	f.failModify = true
+	f.FailModify = true
 	if err := setUserDefault(t.Context(), p, user, UserDefault{Tags: []string{"writer"}}); err == nil || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatalf("native failure was hidden or keys were exposed: %v", err)
 	}

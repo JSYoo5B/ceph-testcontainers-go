@@ -103,7 +103,7 @@ recovery need the default two OSDs or more.
   as the example's Tentacle aggregate, unless `ceph.ImageOptions.WithImageSet`
   selects an `ImageSet` whose `RGW` role differs, and
   `ceph.ImageOptions.WithRGWImage` replaces either. The gateway image must
-  contain `radosgw` and `radosgw-admin` (`Gateway.Admin` runs inside the
+  contain `radosgw`, python3 with Linux process-group support and `radosgw-admin` (`Gateway.Admin` runs inside the
   gateway). Keep every role on the same Ceph
   release and architecture. The examples select Tentacle 20.2.5; Squid
   19.2.7 is supported. See
@@ -187,9 +187,9 @@ recovery need the default two OSDs or more.
   keys, and a failed call never includes native output. Every key the
   fixture created or tried to create, revoked ones included, is masked in
   diagnostics reports.
-- Gateways run 4 worker threads: functional tests, not load tests. Docker exec
-  cancellation does not stop a native worker already running (such as
-  `bucket sync run`).
+- Gateways run 4 worker threads: functional tests, not load tests. On cancellation,
+  the supervisor stops the command or `Gateway.Admin` returns a
+  `*ceph.NativeCommandUnstoppedError`. See [RGW administration](native-commands.md#rgw-administration).
 - Out of scope: managing a KMS (see
   [Server-side encryption with an external KMS](#server-side-encryption-with-an-external-kms)
   for wiring a test-owned Vault), other KMS backends, Swift large objects,

@@ -103,6 +103,7 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			base := gwtest.NewPlacementContainer()
 			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: prior}
+			f.AllowDefaultUserScope = true
 			owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
 			g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
 			user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})

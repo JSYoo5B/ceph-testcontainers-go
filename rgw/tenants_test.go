@@ -24,6 +24,7 @@ import (
 func newRGWAccountTestGateway() (*Gateway, *gwtest.AccountContainer) {
 	base := gwtest.NewPlacementContainer()
 	f := gwtest.NewAccountContainer(base)
+	f.AllowDefaultUserScope = true
 	owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
 	return registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", "")), f
 }
