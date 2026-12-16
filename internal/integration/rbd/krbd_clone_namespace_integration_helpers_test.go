@@ -115,7 +115,7 @@ func testKRBDFilesystemCloneNamespace(t *testing.T) {
 	if err := sut.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Terminate(ctx); err != nil {
+	if err := harness.TerminateKRBD(t, ctx, m); err != nil {
 		t.Fatal(err)
 	}
 	requireKernelReleased(t, ctx, cluster, m)

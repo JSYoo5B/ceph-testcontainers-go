@@ -117,7 +117,7 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 			t.Logf("OWNER_LOSS_INVENTORY %s %s", mode, report)
 			switch mode {
 			case "creation", "handoff":
-				requireOrphaned(t, left, checkpoint)
+				requireOrphaned(t, ctx, helperImage, left, checkpoint)
 				requireConflictRefused(t, ctx, cluster, client)
 			default:
 				requireUncertain(t, left, strings.TrimPrefix(mode, "uncertain-"))
@@ -165,7 +165,7 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 		}
 		point := ownerLossCheckpoint{Mode: "same-cluster", Mapping: victim.RecordID, Device: victim.Device, Mount: victimMount.RecordID, Mounted: victimMount.Mount}
 		left := waitOwnerGone(t, ctx, helperImage, live.RecordID, liveMount.RecordID)
-		requireOrphaned(t, left, point)
+		requireOrphaned(t, ctx, helperImage, left, point)
 		recovered := recoverAll(t, ctx, helperImage)
 		report, _ := json.Marshal(recovered.Resources)
 		t.Logf("OWNER_LOSS_SAME_CLUSTER %s", report)
@@ -367,7 +367,7 @@ func ownerLossTerminate(t *testing.T, m *krbd.Container, mounted *kernelmount.Co
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	if err := mounted.Terminate(ctx); err != nil {
+	if err := harness.TerminateCephFS(t, ctx, mounted); err != nil {
 		t.Errorf("terminate the mount: %v", err)
 	}
 	if err := m.Terminate(ctx); err != nil {
@@ -609,8 +609,12 @@ func resourceOf(inventory *kernelclient.Inventory, id string) *kernelclient.Reso
 	return nil
 }
 
-func requireOrphaned(t *testing.T, inventory *kernelclient.Inventory, point ownerLossCheckpoint) {
+func requireOrphaned(t *testing.T, ctx context.Context, img string, inventory *kernelclient.Inventory, point ownerLossCheckpoint) {
 	t.Helper()
+	inventory, err := harness.InspectAfterConsumers(t, ctx, img, inventory, kernelclient.KindCephFSMount, point.Mount, point.Mounted.MountPoint)
+	if err != nil {
+		t.Fatal(err)
+	}
 	m, mounted := resourceOf(inventory, point.Mapping), resourceOf(inventory, point.Mount)
 	if m == nil || mounted == nil || m.Outcome != kernelclient.OutcomeOrphaned || mounted.Outcome != kernelclient.OutcomeOrphaned {
 		t.Fatalf("the victim's mapping %+v and mount %+v are not orphaned", m, mounted)
