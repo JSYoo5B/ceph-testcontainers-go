@@ -92,10 +92,11 @@ func TestQueryStatus(t *testing.T) {
 	for err, want := range map[error]string{
 		nil:                      StatusComplete,
 		context.DeadlineExceeded: StatusTimedOut,
-		fmt.Errorf("%w: timed out true, truncated false", ceph.ErrNativeCommandIncomplete): StatusTimedOut,
-		fmt.Errorf("%w: timed out false, truncated true", ceph.ErrNativeCommandIncomplete): StatusTruncated,
-		errors.New(`no valid command found; 10 closest matches`):                           StatusUnsupported,
-		errors.New("connection refused"):                                                   StatusFailed,
+		fmt.Errorf("truncated true: %w", &incompleteCommand{timedOut: true}): StatusTimedOut,
+		fmt.Errorf("%w: timed out true", ceph.ErrNativeCommandIncomplete):    StatusFailed,
+		&incompleteCommand{truncated: true}:                                  StatusTruncated,
+		errors.New(`no valid command found; 10 closest matches`):             StatusUnsupported,
+		errors.New("connection refused"):                                     StatusFailed,
 	} {
 		if got := queryStatus(err); got != want {
 			t.Errorf("%v: %s, want %s", err, got, want)

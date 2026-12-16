@@ -292,7 +292,7 @@ func tellVersion(ctx context.Context, cluster *ceph.Container, target string, bo
 		printed = append(slices.Clone(result.Stdout), result.Stderr...)
 		control.ExitCode, control.Complete = result.ExitCode, err == nil && result.Complete()
 		if err == nil && !result.Complete() {
-			err = fmt.Errorf("%w: timed out %t, truncated %t", ceph.ErrNativeCommandIncomplete, result.TimedOut, result.StdoutTruncated || result.StderrTruncated)
+			err = &incompleteCommand{timedOut: result.TimedOut, truncated: result.StdoutTruncated || result.StderrTruncated}
 		}
 		return err
 	})

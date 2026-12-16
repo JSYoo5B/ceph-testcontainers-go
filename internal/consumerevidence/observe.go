@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -45,8 +46,18 @@ type Query struct {
 // Complete reports whether the read is an observation.
 func (q Query) Complete() bool { return q.Status == StatusComplete }
 
+type incompleteCommand struct{ timedOut, truncated bool }
+
+func (e *incompleteCommand) Error() string {
+	return fmt.Sprintf("%v: timed out %t, truncated %t", ceph.ErrNativeCommandIncomplete, e.timedOut, e.truncated)
+}
+
+func (*incompleteCommand) Unwrap() error { return ceph.ErrNativeCommandIncomplete }
+
 // queryStatus classifies the error of a read.
 func queryStatus(err error) string {
+	var incomplete *incompleteCommand
+	hasIncomplete := errors.As(err, &incomplete)
 	var syntax *json.SyntaxError
 	var kind *json.UnmarshalTypeError
 	text := ""
@@ -60,9 +71,9 @@ func queryStatus(err error) string {
 		return StatusTimedOut
 	case errors.Is(err, errMissing):
 		return StatusMissing
-	case errors.Is(err, errOversized), errors.Is(err, ceph.ErrNativeCommandIncomplete) && strings.Contains(text, "truncated true"):
+	case errors.Is(err, errOversized), hasIncomplete && incomplete.truncated:
 		return StatusTruncated
-	case errors.Is(err, ceph.ErrNativeCommandIncomplete) && strings.Contains(text, "timed out true"):
+	case hasIncomplete && incomplete.timedOut:
 		return StatusTimedOut
 	case errors.As(err, &syntax) || errors.As(err, &kind) || errors.Is(err, errMalformed):
 		return StatusParse
