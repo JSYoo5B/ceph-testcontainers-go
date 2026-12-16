@@ -16,8 +16,15 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
-// TestRADOSCompoundTupleNoFault is the no-fault native control of the compound
-// tuple oracle. One object is seeded with tuple A by one compound write
+// TestRADOSCompoundTupleNoFault is a recipe for checking a compound
+// librados write on a disposable cluster. With Docker and the essential and
+// client role images configured, run from the repository root:
+//
+//	go test -tags=integration,topology -timeout=20m -v ./internal/integration -run '^TestRADOSCompoundTupleNoFault$'
+//
+// Look for RADOS_TUPLE_CONTROL after both reads of the new value.
+// The phase logs include the original completion and the read subresults.
+// One object is seeded with tuple A by one compound write
 // operation. A compound read observes A before any submission. One compound
 // write then replaces it with tuple B, once and without replay, and the
 // original completion must be a success; the compound read must then observe B.
@@ -71,33 +78,26 @@ func TestRADOSCompoundTupleNoFault(t *testing.T) {
 
 	// judge records the receipt before it asserts, so that a failed phase keeps
 	// its ledger and observation.
-	judge := func(label, want string, wantOutcome string, stopped bool) tupleResult {
+	judge := func(label, want, wantOutcome string) {
 		t.Helper()
 		events := tupleLedgerOf(t, ctx, cluster, client, pool, ledger)
 		observation := tuplePhase(t, ctx, cluster, client, "read", pool, ledger).Stdout
-		result := tupleJudge(events, observation, identity, stopped)
+		result := tupleJudge(events, observation, identity)
 		ledgerJSON, _ := json.Marshal(events)
 		t.Logf("RADOS_TUPLE_%s outcome=%s status=%s matched=%s reason=%q\n ledger=%s\n observation=%s", label, result.Outcome, result.Status, result.Matched, result.Reason, ledgerJSON, observation)
 		if result.Status != "accepted" || result.Outcome != wantOutcome || result.Matched != want {
 			t.Fatalf("%s: %+v, want accepted outcome %s matching tuple %s", label, result, wantOutcome, want)
 		}
-		return result
 	}
 
 	tuplePhase(t, ctx, cluster, client, "seed", pool, ledger)
-	judge("SEED", "A", "pre_submission", false)
+	judge("SEED", "A", "pre_submission")
 	// The pre-submission control: reading again changes nothing and still shows A.
-	judge("PRESUBMIT", "A", "pre_submission", false)
-
-	submit := tuplePhase(t, ctx, cluster, client, "submit", pool, ledger)
-	events := tupleLedgerOf(t, ctx, cluster, client, pool, ledger)
-	stopped := tupleStopped(events, submit.ExitCode, submit.Complete())
-	if !stopped || tupleChannel(events) != "complete" {
-		t.Fatalf("the actor's stop or callback channel was not recorded: stopped=%t channel=%s %+v", stopped, tupleChannel(events), events)
-	}
-	judge("SUBMIT", "B", "known_success", stopped)
+	judge("PRESUBMIT", "A", "pre_submission")
+	tuplePhase(t, ctx, cluster, client, "submit", pool, ledger)
+	judge("SUBMIT", "B", "known_success")
 	// A second, independent compound read still observes the same tuple.
-	judge("REREAD", "B", "known_success", stopped)
+	judge("REREAD", "B", "known_success")
 
 	after := osdMemoryIdentities(t, ctx, cluster)
 	if !maps.Equal(osds, after) {

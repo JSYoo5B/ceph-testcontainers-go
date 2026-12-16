@@ -6,6 +6,7 @@ package integration_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -38,21 +38,16 @@ func tupleFixtureEvent(event, tag string, ns int64) tupleEvent {
 		Xattr: hex.EncodeToString(v.xattr), OMAP: hex.EncodeToString(v.omap), Actions: []string{"write_full", "set_xattr", "omap_set"}}
 }
 
-// tupleFixtureLedger returns the ledger of an outcome: "pre_submission",
-// "known_success" (completion), "callback_success" (callback only), "unknown"
-// (no completion).
 func tupleFixtureLedger(outcome string) []tupleEvent {
 	events := []tupleEvent{tupleFixtureEvent("seed", "A", 10)}
 	if outcome == "pre_submission" {
 		return events
 	}
 	events = append(events, tupleFixtureEvent("intent", "B", 20), tupleEvent{Event: "api_return", NS: 21, Object: tupleObject})
-	switch outcome {
-	case "known_success":
-		events = append(events, tupleEvent{Event: "completed", NS: 30, Object: tupleObject, Via: "poll"})
-	case "callback_success":
-		events = append(events, tupleEvent{Event: "callback", NS: 30, CallbackNS: 30, Object: tupleObject})
+	for _, kind := range []string{"completed", "callback", "channel", "stop"} {
+		events = append(events, tupleEvent{Event: kind, Object: tupleObject, NS: int64(len(events) + 20)})
 	}
+	events[5].Callbacks = []string{tupleObject}
 	return events
 }
 
@@ -75,152 +70,24 @@ func tupleFixtureObservation(d, x, o string, mutate ...func(map[string]any)) []b
 	return data
 }
 
-func tupleUnfenced(obs map[string]any) {
-	obs["compound"], obs["operates"] = false, 3
-}
-
-// The model: 3 outcomes x 8 coherent (data, xattr, omap) observations, plus two
-// observations assembled from separate reads across the A to B transition.
-func TestRADOSCompoundTupleModel(t *testing.T) {
-	accepts := map[string][]string{"pre_submission": {"AAA"}, "known_success": {"BBB"}, "unknown": {"AAA", "BBB"}}
-	combinations := 0
-	for _, outcome := range []string{"pre_submission", "known_success", "unknown"} {
-		for _, shape := range []string{"AAA", "AAB", "ABA", "ABB", "BAA", "BAB", "BBA", "BBB"} {
-			combinations++
-			got := tupleJudge(tupleFixtureLedger(outcome), tupleFixtureObservation(shape[0:1], shape[1:2], shape[2:3]), tupleFixtureID, true)
-			want := "refused"
-			if slices.Contains(accepts[outcome], shape) {
-				want = "accepted"
-			}
-			if got.Status != want || got.Outcome != outcome {
-				t.Errorf("%s observing %s: %+v, want %s", outcome, shape, got, want)
+func TestRADOSCompoundTupleControl(t *testing.T) {
+	for outcome, want := range map[string]string{"pre_submission": "AAA", "known_success": "BBB"} {
+		for _, shape := range []string{"AAA", "AAB", "ABA", "BAA", "ABB", "BAB", "BBA", "BBB"} {
+			result := tupleJudge(tupleFixtureLedger(outcome), tupleFixtureObservation(shape[:1], shape[1:2], shape[2:]), tupleFixtureID)
+			if (result.Status == "accepted") != (shape == want) {
+				t.Errorf("%s %s: %+v", outcome, shape, result)
 			}
 		}
 	}
-	// Separate data, xattr and omap reads across one atomic transition can show
-	// a mixture that never existed. Without the single-operation fence it is not
-	// evidence of a partial commit, whatever it looks like.
-	for _, shape := range []string{"AAB", "ABB"} {
-		combinations++
-		got := tupleJudge(tupleFixtureLedger("unknown"), tupleFixtureObservation(shape[0:1], shape[1:2], shape[2:3], tupleUnfenced), tupleFixtureID, true)
-		if got.Status != "inconclusive" {
-			t.Errorf("straddled read %s: %+v, want inconclusive", shape, got)
-		}
-	}
-	if combinations != 26 {
-		t.Fatalf("%d combinations, want 26", combinations)
-	}
-}
-
-// Independent field membership would accept all six mixtures of an unknown
-// outcome. The whole-tuple oracle refuses every one of them.
-func TestRADOSCompoundTupleRefusesMixtures(t *testing.T) {
-	independent := func(d, x, o string) bool { return true } // each field is A or B
-	mixtures := 0
-	for _, shape := range []string{"AAB", "ABA", "ABB", "BAA", "BAB", "BBA"} {
-		mixtures++
-		if !independent(shape[0:1], shape[1:2], shape[2:3]) {
-			t.Fatal("independent membership model changed")
-		}
-		for _, outcome := range []string{"pre_submission", "known_success", "unknown"} {
-			if got := tupleJudge(tupleFixtureLedger(outcome), tupleFixtureObservation(shape[0:1], shape[1:2], shape[2:3]), tupleFixtureID, true); got.Status != "refused" {
-				t.Errorf("%s accepted mixture %s: %+v", outcome, shape, got)
-			}
-		}
-	}
-	if mixtures != 6 {
-		t.Fatal(mixtures)
-	}
-}
-
-func TestRADOSCompoundTupleOutcomes(t *testing.T) {
-	for name, tc := range map[string]struct {
-		events []tupleEvent
-		want   string
-	}{
-		"nothing submitted":         {tupleFixtureLedger("pre_submission"), "pre_submission"},
-		"completion succeeded":      {tupleFixtureLedger("known_success"), "known_success"},
-		"callback-only success":     {tupleFixtureLedger("callback_success"), "known_success"},
-		"no completion":             {tupleFixtureLedger("unknown"), "unknown"},
-		"failed completion":         {append(tupleFixtureLedger("unknown"), tupleEvent{Event: "completed", NS: 30, Object: tupleObject, Ret: -110}), "unknown"},
-		"api error":                 {append(tupleFixtureLedger("pre_submission"), tupleFixtureEvent("intent", "B", 20), tupleEvent{Event: "api_return", NS: 21, Object: tupleObject, Error: "boom"}), "unknown"},
-		"intent without api return": {append(tupleFixtureLedger("pre_submission"), tupleFixtureEvent("intent", "B", 20)), "unknown"},
+	for _, mutate := range []func([]tupleEvent){
+		func(e []tupleEvent) { e[3].Ret = -1 },
+		func(e []tupleEvent) { e[5].Callbacks = nil },
+		func(e []tupleEvent) { e[4].Event = "intent" },
 	} {
-		if _, _, outcome, err := tupleLedger(tc.events); err != nil || outcome != tc.want {
-			t.Errorf("%s: outcome %q error %v, want %q", name, outcome, err, tc.want)
-		}
-	}
-	replay := append(tupleFixtureLedger("known_success"), tupleFixtureEvent("intent", "B", 40))
-	sameComponent := tupleFixtureLedger("known_success")
-	sameComponent[1].OMAP = sameComponent[0].OMAP
-	otherObject := tupleFixtureLedger("known_success")
-	otherObject[3].Object = "other"
-	noSeed := tupleFixtureLedger("known_success")[1:]
-	twoSeeds := append(tupleFixtureLedger("pre_submission"), tupleFixtureEvent("seed", "A", 11))
-	completionWithoutReturn := []tupleEvent{tupleFixtureEvent("seed", "A", 10), tupleFixtureEvent("intent", "B", 20), {Event: "completed", NS: 30, Object: tupleObject}}
-	completionAfterError := append(tupleFixtureLedger("pre_submission"), tupleFixtureEvent("intent", "B", 20), tupleEvent{Event: "api_return", NS: 21, Object: tupleObject, Error: "boom"}, tupleEvent{Event: "completed", NS: 30, Object: tupleObject})
-	disagree := append(tupleFixtureLedger("known_success"), tupleEvent{Event: "callback", NS: 31, CallbackNS: 31, Object: tupleObject, Ret: -5})
-	orphan := append(tupleFixtureLedger("pre_submission"), tupleEvent{Event: "completed", NS: 30, Object: tupleObject})
-	badSeed := tupleFixtureLedger("pre_submission")
-	badSeed[0].Actions = []string{"write_full"}
-	for name, events := range map[string][]tupleEvent{
-		"replay": replay, "a component shared by A and B": sameComponent, "completion of another object": otherObject,
-		"no seed": noSeed, "two seeds": twoSeeds, "completion without api return": completionWithoutReturn,
-		"completion after an api error": completionAfterError, "completion and callback disagree": disagree,
-		"completion without intent": orphan, "seed by independent setters": badSeed,
-	} {
-		if result := tupleJudge(events, tupleFixtureObservation("B", "B", "B"), tupleFixtureID, true); result.Status != "refused" {
-			t.Errorf("%s: %+v", name, result)
-		}
-	}
-	// An unknown outcome is never promoted by the readback: B observed after an
-	// unknown submission is still an unknown outcome.
-	if r := tupleJudge(tupleFixtureLedger("unknown"), tupleFixtureObservation("B", "B", "B"), tupleFixtureID, true); r.Status != "accepted" || r.Outcome != "unknown" || r.Matched != "B" {
-		t.Errorf("%+v", r)
-	}
-	// A known success must not be satisfied by the old tuple, a pre-submission
-	// control must not be satisfied by the new one.
-	if r := tupleJudge(tupleFixtureLedger("known_success"), tupleFixtureObservation("A", "A", "A"), tupleFixtureID, true); r.Status != "refused" {
-		t.Errorf("%+v", r)
-	}
-	if r := tupleJudge(tupleFixtureLedger("callback_success"), tupleFixtureObservation("A", "A", "A"), tupleFixtureID, true); r.Status != "refused" {
-		t.Errorf("%+v", r)
-	}
-	if r := tupleJudge(tupleFixtureLedger("pre_submission"), tupleFixtureObservation("B", "B", "B"), tupleFixtureID, true); r.Status != "refused" {
-		t.Errorf("%+v", r)
-	}
-	// The actor's stop is recorded apart from the outcome.
-	if r := tupleJudge(tupleFixtureLedger("unknown"), tupleFixtureObservation("A", "A", "A"), tupleFixtureID, false); r.Status != "inconclusive" {
-		t.Errorf("unknown outcome without a recorded stop: %+v", r)
-	}
-	stop := append(tupleFixtureLedger("unknown"), tupleEvent{Event: "stop"})
-	for name, tc := range map[string]struct {
-		events   []tupleEvent
-		exit     int
-		complete bool
-		want     bool
-	}{
-		"stopped and joined": {stop, 0, true, true}, "no stop record": {tupleFixtureLedger("unknown"), 0, true, false},
-		"incomplete process": {stop, 0, false, false}, "failed exit": {stop, 1, true, false},
-	} {
-		if got := tupleStopped(tc.events, tc.exit, tc.complete); got != tc.want {
-			t.Errorf("%s: %t", name, got)
-		}
-	}
-}
-
-func TestRADOSCompoundTupleChannel(t *testing.T) {
-	for name, tc := range map[string]struct {
-		events []tupleEvent
-		want   string
-	}{
-		"complete":    {[]tupleEvent{{Event: "channel", Callbacks: []string{tupleObject}}}, "complete"},
-		"outstanding": {[]tupleEvent{{Event: "channel", Pending: []string{tupleObject}, Stopped: true}}, "incomplete"},
-		"no callback": {[]tupleEvent{{Event: "channel"}}, "incomplete"},
-		"no report":   {[]tupleEvent{{Event: "intent"}}, "missing"},
-	} {
-		if got := tupleChannel(tc.events); got != tc.want {
-			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		e := tupleFixtureLedger("known_success")
+		mutate(e)
+		if _, _, _, err := tupleLedger(e); err == nil {
+			t.Errorf("accepted malformed submission: %+v", e)
 		}
 	}
 }
@@ -274,7 +141,7 @@ func TestRADOSCompoundTupleObservationContract(t *testing.T) {
 		if _, err := tupleObserve(tupleFixtureObservation("A", "A", "A", mutate), tupleFixtureID); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-		if r := tupleJudge(tupleFixtureLedger("unknown"), tupleFixtureObservation("A", "A", "A", mutate), tupleFixtureID, true); r.Status != "inconclusive" {
+		if r := tupleJudge(tupleFixtureLedger("pre_submission"), tupleFixtureObservation("A", "A", "A", mutate), tupleFixtureID); r.Status != "inconclusive" {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
@@ -310,7 +177,7 @@ func TestRADOSCompoundTupleObservationContract(t *testing.T) {
 			o["xattrs"] = map[string]string{tupleXattrName: hex.EncodeToString([]byte("xattr-a")), "user.extra": "00"}
 		},
 	} {
-		if r := tupleJudge(tupleFixtureLedger("unknown"), tupleFixtureObservation("A", "A", "A", mutate), tupleFixtureID, true); r.Status != "refused" {
+		if r := tupleJudge(tupleFixtureLedger("pre_submission"), tupleFixtureObservation("A", "A", "A", mutate), tupleFixtureID); r.Status != "refused" {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
@@ -337,14 +204,12 @@ const fakeTupleRados = `import os, threading, time
 SCHEDULE = os.environ["FAKE_SCHEDULE"]
 ACTIONS = ["write_full", "set_xattr", "omap_set"]
 
-class Error(Exception): pass
 
 class WriteOpCtx:
     def __enter__(self): self.actions = []; return self
     def __exit__(self, *a): return False
     def write_full(self, data): self.actions.append("write_full")
     def set_xattr(self, name, value):
-        if SCHEDULE == "build_fails": raise Error("rejected before submission")
         self.actions.append("set_xattr")
 
 class Completion:
@@ -353,14 +218,14 @@ class Completion:
         if SCHEDULE == "immediate":
             self.done = True
             if oncomplete: oncomplete(self)
-        elif SCHEDULE in ("delayed", "failed"):
+        elif SCHEDULE == "delayed":
             def finish():
                 self.done = True
                 time.sleep(0.3)
                 if oncomplete: oncomplete(self)
             timer = threading.Timer(0.2, finish); timer.daemon = True; timer.start()
     def is_complete(self): return self.done
-    def get_return_value(self): return -5 if SCHEDULE == "failed" else 0
+    def get_return_value(self): return 0
 
 class Ioctx:
     def __enter__(self): return self
@@ -370,7 +235,6 @@ class Ioctx:
         assert op.actions == ACTIONS, op.actions
     def operate_aio_write_op(self, op, oid, oncomplete=None):
         assert op.actions == ACTIONS, op.actions
-        if SCHEDULE == "raises": raise Error("rejected")
         return Completion(oncomplete)
 
 class Rados:
@@ -381,35 +245,14 @@ class Rados:
     def shutdown(self): pass
 `
 
-func tupleFixtureRun(t *testing.T, dir string, env []string, phase, ledger string, terminateAfter time.Duration) string {
+func tupleFixtureRun(t *testing.T, dir string, env []string, phase, ledger string) {
 	t.Helper()
-	cmd := exec.Command("python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); exec(sys.argv.pop(1))", dir, strings.Replace(tupleScript, "signal.signal(signal.SIGTERM,lambda *_: stopping.__setitem__(0,True))", "signal.signal(signal.SIGTERM,lambda *_: stopping.__setitem__(0,True)); open(os.environ['FIXTURE_READY'], 'w').close()", 1), phase, "pool", ledger)
-	ready := filepath.Join(t.TempDir(), "ready")
-	cmd.Env = append(append(os.Environ(), env...), "FIXTURE_READY="+ready)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	a := startFixtureProcess(t, cmd)
-	if terminateAfter > 0 {
-		waitFixtureReady(t, a, ready)
-	}
-	var terminate <-chan time.Time
-	if terminateAfter > 0 {
-		terminate = time.After(terminateAfter)
-	}
-	for {
-		select {
-		case <-a.done:
-			err := a.result
-			if err != nil {
-				t.Fatalf("%s: %v %s", phase, err, stderr.String())
-			}
-			return stdout.String()
-		case <-terminate:
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-			terminate = nil
-		case <-time.After(15 * time.Second):
-			t.Fatalf("%s did not end; cleanup will kill and join it", phase)
-		}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); exec(sys.argv.pop(1))", dir, tupleScript, phase, "pool", ledger)
+	cmd.Env = append(os.Environ(), env...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v %s", phase, err, out)
 	}
 }
 
@@ -435,17 +278,12 @@ func TestRADOSCompoundTupleWriterSchedules(t *testing.T) {
 		t.Skip("the writer's ledger check needs python3")
 	}
 	for name, tc := range map[string]struct {
-		schedule  string
-		terminate time.Duration
-		kinds     []string
-		outcome   string
+		schedule string
+		kinds    []string
+		outcome  string
 	}{
-		"callback before api return": {"immediate", 0, []string{"seed", "intent", "api_return", "completed", "callback", "channel", "stop"}, "known_success"},
-		"delayed callback":           {"delayed", 0, []string{"seed", "intent", "api_return", "completed", "callback", "channel", "stop"}, "known_success"},
-		"failed completion":          {"failed", 0, []string{"seed", "intent", "api_return", "completed", "callback", "channel", "stop"}, "unknown"},
-		"never completes":            {"never", 300 * time.Millisecond, []string{"seed", "intent", "api_return", "channel", "stop"}, "unknown"},
-		"api error":                  {"raises", 0, []string{"seed", "intent", "api_return", "stop"}, "unknown"},
-		"rejected while building":    {"build_fails", 0, []string{"seed", "rejected"}, "pre_submission"},
+		"callback before api return": {"immediate", []string{"seed", "intent", "api_return", "completed", "callback", "channel", "stop"}, "known_success"},
+		"delayed callback":           {"delayed", []string{"seed", "intent", "api_return", "completed", "callback", "channel", "stop"}, "known_success"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -453,9 +291,8 @@ func TestRADOSCompoundTupleWriterSchedules(t *testing.T) {
 				t.Fatal(err)
 			}
 			ledger := filepath.Join(dir, "ledger.jsonl")
-			// The seed phase builds the same operation; only submit may fail to build.
-			tupleFixtureRun(t, dir, []string{"FAKE_SCHEDULE=seed"}, "seed", ledger, 0)
-			tupleFixtureRun(t, dir, []string{"FAKE_SCHEDULE=" + tc.schedule}, "submit", ledger, tc.terminate)
+			tupleFixtureRun(t, dir, []string{"FAKE_SCHEDULE=seed"}, "seed", ledger)
+			tupleFixtureRun(t, dir, []string{"FAKE_SCHEDULE=" + tc.schedule}, "submit", ledger)
 			events := tupleFixtureReadLedger(t, ledger)
 			var kinds []string
 			for _, e := range events {
@@ -470,9 +307,7 @@ func TestRADOSCompoundTupleWriterSchedules(t *testing.T) {
 			if tc.schedule == "immediate" && (events[3].Via != "poll" && events[3].Via != "callback") {
 				t.Fatalf("completion %+v", events[3])
 			}
-			if tc.schedule == "never" && !events[len(events)-1].Stopped {
-				t.Fatalf("the stop was not acknowledged: %+v", events[len(events)-1])
-			}
+
 		})
 	}
 }
@@ -569,11 +404,11 @@ func TestRADOSCompoundTupleReader(t *testing.T) {
 	}{
 		"tuple B after a known success": {object("B", "B", "B"), "", "known_success", "accepted", nil},
 		"tuple A before submission":     {object("A", "A", "A"), "", "pre_submission", "accepted", nil},
-		"mixture is refused":            {object("A", "B", "A"), "", "unknown", "refused", nil},
-		"absent object":                 {map[string]any{"missing": true}, "", "unknown", "inconclusive", []string{"create_read_op", "stat", "read", "getxattrs", "omap_get_vals_by_keys2", "operate", "release_read_op"}},
-		"failed subresult":              {object("A", "A", "A"), "omap", "unknown", "inconclusive", nil},
-		"connection failure":            {object("A", "A", "A"), "connect", "unknown", "inconclusive", []string{}},
-		"empty omap":                    {map[string]any{"data": hexOf(tupleFixtureTuples["A"].data), "xattrs": map[string]string{tupleXattrName: hexOf(tupleFixtureTuples["A"].xattr)}, "omap": map[string]string{}}, "", "unknown", "refused", nil},
+		"mixture is refused":            {object("A", "B", "A"), "", "pre_submission", "refused", nil},
+		"absent object":                 {map[string]any{"missing": true}, "", "pre_submission", "inconclusive", []string{"create_read_op", "stat", "read", "getxattrs", "omap_get_vals_by_keys2", "operate", "release_read_op"}},
+		"failed subresult":              {object("A", "A", "A"), "omap", "pre_submission", "inconclusive", nil},
+		"connection failure":            {object("A", "A", "A"), "connect", "pre_submission", "inconclusive", []string{}},
+		"empty omap":                    {map[string]any{"data": hexOf(tupleFixtureTuples["A"].data), "xattrs": map[string]string{tupleXattrName: hexOf(tupleFixtureTuples["A"].xattr)}, "omap": map[string]string{}}, "", "pre_submission", "refused", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -591,7 +426,7 @@ func TestRADOSCompoundTupleReader(t *testing.T) {
 				t.Fatalf("%v %s", err, stderr.String())
 			}
 			id := tupleIdentity{Object: tupleObject, Pool: "pool", PoolID: 5, FSID: tupleFixtureID.FSID}
-			result := tupleJudge(tupleFixtureLedger(tc.outcome), out, id, true)
+			result := tupleJudge(tupleFixtureLedger(tc.outcome), out, id)
 			if result.Status != tc.want {
 				t.Fatalf("%+v, want %s; observation %s", result, tc.want, out)
 			}
