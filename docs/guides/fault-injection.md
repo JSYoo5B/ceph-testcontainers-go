@@ -927,6 +927,17 @@ changes yourself.
 
 ## Making the cluster full
 
+Use `OSDContainer.Capacity(ctx)` to inspect the latest `osd df` report for one owned OSD.
+It covers all pools on that OSD. Use `Pool.Usage` for pool accounting and `Observer.FullRatios` for the policy thresholds.
+A sparse BlueStore block file can reach its logical capacity while the backing filesystem still has space.
+Check the filesystem independently when diagnosing host storage exhaustion.
+
+Ceph reports whole KiB. The byte fields retain that granularity, and a nil counter means the report omitted it.
+An out OSD or a reported total of zero makes `Capacity` return an error. Ceph can fill space fields with zeros before statistics arrive.
+Check for a positive total before interpreting zero available bytes as a full device.
+Wait for asynchronous reports before comparing samples from the same FSID, ID and UUID.
+Allocation, replication and background work can change the counters by a different amount than the client wrote.
+
 `override.SetFullRatios` lowers the
 nearfull, backfillfull and full thresholds, so a cluster with little data
 reports the full states without filling a device.
@@ -1271,6 +1282,7 @@ if err != nil {
 | `OSDStates`, `OSDFlags` | Up/in state and weight of owned OSDs, global flags |
 | `Pool.PGs` | PG states, up/acting sets and primaries |
 | `QuorumStatus`, `ManagerStatus` | MON quorum and the active MGR |
+| `MonitorContainer.LocalStatus` | One MON's local view during an election or loss of quorum. Check peers and client outcomes before inferring an outage. |
 | `cephfs.Filesystem.MDSStatus`, `session.List` | Rank ownership, standbys and client sessions |
 | `BlocklistEntries`, `ObjectWatchers`, `rbd.ImageClients` | Fencing, watches and locks |
 

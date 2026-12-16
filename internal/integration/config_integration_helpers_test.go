@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -80,16 +81,35 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 	}
 	osds := clusteraccess.OSDs(t, cluster)
 	who := fmt.Sprintf("osd.%d", osds[0].ID)
+	// Store a different daemon-specific value under the local file setting.
+	const local = "bluestore_cache_size"
+	shadowed := apply(ceph.ConfigSetting{Section: who, Name: local, Value: "268435456"})
+	stored, err := cluster.Ceph(ctx, "config", "get", who, local)
+	if err != nil || strings.TrimSpace(string(stored)) != "268435456" {
+		t.Fatalf("central cache setting: %q %v", stored, err)
+	}
+	sample, err := osds[0].EffectiveConfig(ctx, local)
+	if err != nil || sample.Daemon != who || sample.Generation == "" || sample.Name != local || sample.Value() != "134217728" {
+		t.Fatalf("shadowed cache setting: %+v %v", sample, err)
+	}
+	restore(shadowed)
+	if _, err := osds[0].EffectiveConfig(ctx, "tc_missing_osd_option"); err == nil {
+		t.Fatal("absent option yielded an effective value")
+	}
 	checkRuntime := func(osd *ceph.OSDContainer, value string) {
 		t.Helper()
 		deadline := time.Now().Add(35 * time.Second)
 		for {
 			data, err := cluster.Ceph(ctx, "config", "show", fmt.Sprintf("osd.%d", osd.ID), option)
-			if err == nil && equalSeconds(string(data), value) {
+			sample, readErr := osd.EffectiveConfig(ctx, option)
+			if readErr != nil || sample.Daemon != fmt.Sprintf("osd.%d", osd.ID) || sample.Name != option || sample.Generation == "" {
+				t.Fatalf("local config get on osd.%d: %+v %v", osd.ID, sample, readErr)
+			}
+			if err == nil && equalSeconds(string(data), value) && equalSeconds(sample.Value(), value) {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("effective %s=%s not observed for osd.%d (output %q error %v)", option, value, osd.ID, data, err)
+				t.Fatalf("effective %s=%s not observed for osd.%d (report %q error %v, socket %q)", option, value, osd.ID, data, err, sample.Value())
 			}
 			select {
 			case <-ctx.Done():
@@ -145,6 +165,24 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 	harness.CephCommand(t, ctx, cluster, "config", "set", who, option, "1800")
 	restore(guard)
 	checkRuntime(osds[0], "3600")
+	// A restart keeps the daemon name and file setting but changes the
+	// generation even when Docker reuses the same container.
+	grace := 10 * time.Second
+	if err := osds[0].Stop(ctx, &grace); err != nil {
+		t.Fatal(err)
+	}
+	waitOSDPolicyState(t, ctx, cluster, expect.OSDs{Select: []ceph.OSDState{{ID: osds[0].ID}}, Up: false, In: true})
+	if err := osds[0].Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := osds[0].EffectiveConfig(ctx, local)
+	if err != nil || restarted.Daemon != sample.Daemon || restarted.Generation == "" ||
+		restarted.Generation == sample.Generation || restarted.Value() != sample.Value() {
+		t.Fatalf("OSD config across restart: %+v -> %+v, %v", sample, restarted, err)
+	}
 	// Observe actual native object I/O after all policy changes/restorations.
 	harness.ExecCommand(t, ctx, client, "python3", "-c", `import rados
 c=rados.Rados(conffile="/etc/ceph/ceph.conf")

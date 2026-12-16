@@ -357,8 +357,11 @@ See [Releases and images](releases-and-images.md) for details.
   OSDStorage.WithBlockSize).
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`
   stores and reads back another entry. `Observer.Configuration` reports the
-  stored entry; `ceph config show <daemon> <key>` reports the daemon's
-  effective value. `mon_allow_pool_delete = false` in a config file blocks
+  stored entry. `ceph config show <daemon> <key>` shows the daemon's report.
+  Use `OSDContainer.EffectiveConfig(ctx, name)` to read one option directly from
+  the running OSD's admin socket. Compare `Generation` before combining samples
+  and call `Value()` only when you need the potentially sensitive value.
+- `mon_allow_pool_delete = false` in a config file blocks
   `Pool.Remove`.
 - `t.Context()` is canceled before cleanup functions run. Use a fresh context in
   `t.Cleanup` for `Restore`, `Pool.Remove` and `diagnostics.Collect`.

@@ -343,7 +343,8 @@ func (u *User) SetQuota(ctx context.Context, quota Quota) error {
 }
 
 // SetBucketQuota configures the per-bucket limits for all buckets owned by this
-// user. Use Gateway.Admin for a policy on a single named bucket.
+// user. Use User.BucketStats and User.OverrideBucketQuota to change and
+// restore the policy of one identified bucket.
 //
 // The limits apply to each bucket the user owns, individually. Quota
 // enforcement depends on native statistics and caches, so a write right after a

@@ -2,12 +2,44 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw",
-  "count": 64,
+  "count": 71,
   "entries": [
     {
       "current": "rgw.AdminCapability",
       "kind": "type",
       "proposed": "rgw.AdminCapability",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketIdentity",
+      "kind": "type",
+      "proposed": "rgw.BucketIdentity",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketQuotaOverrideHandle",
+      "kind": "type",
+      "proposed": "rgw.BucketQuotaOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketQuotaOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*BucketQuotaOverrideHandle",
+      "proposed": "rgw.BucketQuotaOverrideHandle.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketStats",
+      "kind": "type",
+      "proposed": "rgw.BucketStats",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketUsage",
+      "kind": "type",
+      "proposed": "rgw.BucketUsage",
       "decision": "baseline"
     },
     {
@@ -344,6 +376,14 @@
       "decision": "baseline"
     },
     {
+      "current": "rgw.User.BucketStats",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (BucketStats, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.BucketStats",
+      "decision": "baseline"
+    },
+    {
       "current": "rgw.User.CreateS3Key",
       "kind": "method",
       "signature": "func(ctx context.Context) (*S3Key, error)",
@@ -389,6 +429,14 @@
       "signature": "func(ctx context.Context) (UserInfo, error)",
       "receiver": "*User",
       "proposed": "rgw.User.Info",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.OverrideBucketQuota",
+      "kind": "method",
+      "signature": "func(ctx context.Context, id BucketIdentity, q Quota) (*BucketQuotaOverrideHandle, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.OverrideBucketQuota",
       "decision": "baseline"
     },
     {

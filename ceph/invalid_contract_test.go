@@ -84,9 +84,13 @@ import (
 // MDSPurgeQueue classifies a negative rank and the absence of an active
 // daemon at the requested rank. MDSCounters refuses an unowned or inactive
 // rank and Gateway.Counters refuses a gateway without a cluster.
+// Bucket reads and overrides classify four more refusals for names,
+// instance changes, mismatched scope or owner, and conflicting quotas.
+// Subvolume retention, file quota admission and restore, and live
+// removal with outstanding changes add eight more shared refusals.
 var invalidCallSites = map[string]int{
-	"rbd": 35, "cephfs": 34, "rgw": 50,
-	"cephfs/subvolume": 32, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
+	"rbd": 35, "cephfs": 34, "rgw": 54,
+	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
 	"cephfs/session": 9, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,
 	"rbd/mirror": 31, "cephfs/mirror": 15,

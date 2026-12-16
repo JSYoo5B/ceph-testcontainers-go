@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 376,
+  "count": 383,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -775,6 +775,20 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.EffectiveConfig",
+      "kind": "type",
+      "proposed": "ceph.EffectiveConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.EffectiveConfig.Value",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "EffectiveConfig",
+      "proposed": "ceph.EffectiveConfig.Value",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.EntityAddress",
       "kind": "type",
       "proposed": "ceph.EntityAddress",
@@ -1270,6 +1284,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorContainer.LocalStatus",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (MonitorLocalStatus, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.LocalStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorContainer.Remove",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -1291,6 +1313,12 @@
       "signature": "func(ctx context.Context) (string, error)",
       "receiver": "*MonitorContainer",
       "proposed": "ceph.MonitorContainer.Version",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorLocalStatus",
+      "kind": "type",
+      "proposed": "ceph.MonitorLocalStatus",
       "decision": "baseline"
     },
     {
@@ -1563,6 +1591,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDCapacity",
+      "kind": "type",
+      "proposed": "ceph.OSDCapacity",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDCheckpoint",
       "kind": "type",
       "proposed": "ceph.OSDCheckpoint",
@@ -1605,6 +1639,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDContainer.Capacity",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (OSDCapacity, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Capacity",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDContainer.Counters",
       "kind": "method",
       "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
@@ -1618,6 +1660,14 @@
       "signature": "func(ctx context.Context) (*DetachedOSD, error)",
       "receiver": "*OSDContainer",
       "proposed": "ceph.OSDContainer.Detach",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDContainer.EffectiveConfig",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (EffectiveConfig, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.EffectiveConfig",
       "decision": "baseline"
     },
     {

@@ -108,6 +108,9 @@ type Metadata struct {
 type volumeRecord struct {
 	volbase.Volume
 	removalAttempted bool
+	retention        *retention
+	ownedSnapshots   map[string]*snapshotRecord
+	fileQuota        *fileQuotaState
 	authorizations   map[*authorizationRecord]struct{}
 }
 
@@ -486,9 +489,10 @@ func (group *Group) Remove(ctx context.Context) error {
 // Remove removes this owned directory tree and its contents without --force or
 // --retain-snapshots. Native Ceph refuses subvolumes with snapshots; use the
 // snapshot helpers to remove owned snapshots first. Trash purging is async.
-// Repeat removal after confirmed success is a no-op; external edits must not
-// race this operation. Restore this subvolume's pin overrides first. Its
-// filesystem, groups and pools remain available.
+// Repeating a confirmed ordinary removal is a no-op. Once
+// RemoveRetainingSnapshots dispatches, Remove returns ceph.ErrInvalidRequest.
+// Serialize external edits with removal. Restore this subvolume's pin and file
+// quota overrides first. Its filesystem, groups and pools remain available.
 //
 //purpose:lifetime
 func (subvolume *Subvolume) Remove(ctx context.Context) error {
@@ -502,23 +506,13 @@ func (subvolume *Subvolume) Remove(ctx context.Context) error {
 	}
 	defer done()
 	identity := subvolume.identity
+	if identity.retention != nil {
+		return servicehook.Invalid(errors.New("live removal unavailable after snapshot retention attempt"))
+	}
 	return removal{
 		name: identity.Name, removed: &identity.Removed, attempted: &identity.removalAttempted,
-		check: func() error {
-			if err := pinOverridesOf(fs).allowRemoval(identity); err != nil {
-				return err
-			}
-			for authorization := range identity.authorizations {
-				if !authorization.deauthorized {
-					return errors.New("subvolume has an owned or partial authorization; deauthorize it before removing data")
-				}
-			}
-			if identity.FilesystemID != fsID {
-				return servicehook.Invalid(errors.New("CephFS filesystem was replaced outside this fixture; refusing removal"))
-			}
-			return nil
-		},
-		list: func() ([]string, error) { return fs.Volumes().SubvolumeNames(ctx, identity.Group) },
+		check: func() error { return identity.allowRemoval(fsID) },
+		list:  func() ([]string, error) { return fs.Volumes().SubvolumeNames(ctx, identity.Group) },
 		verify: func() error {
 			info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
 			if err != nil {
@@ -532,4 +526,22 @@ func (subvolume *Subvolume) Remove(ctx context.Context) error {
 			return err
 		},
 	}.reconcile()
+}
+
+func (identity *volumeRecord) allowRemoval(fsID int64) error {
+	if identity.fileQuota != nil {
+		return servicehook.Invalid(errors.New("restore the file quota before removal"))
+	}
+	if err := pinOverridesOf(identity.Core).allowRemoval(identity); err != nil {
+		return err
+	}
+	for authorization := range identity.authorizations {
+		if !authorization.deauthorized {
+			return errors.New("subvolume has an owned or partial authorization; deauthorize it before removing data")
+		}
+	}
+	if identity.FilesystemID != fsID {
+		return servicehook.Invalid(errors.New("CephFS filesystem was replaced outside this fixture; refusing removal"))
+	}
+	return nil
 }

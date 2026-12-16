@@ -248,11 +248,10 @@ err = volume.Resize(ctx, 64<<20)
 // Wait for 65536 KiB before retrying the failed write.
 ```
 
-A file-count quota (`ceph.quota.max_files`) counts every file and directory
-below its directory, the directory included (`ceph.dir.rentries`). There is
-no API for it: set it as an xattr from an administrator's client
-(`TestCephFSKernelMountFileQuota`). With the limit at the current count a
-create anywhere below is refused with `EDQUOT`.
+A file-count quota (`ceph.quota.max_files`) counts recursive entries, including the directory itself (`ceph.dir.rentries`).
+For an owned subvolume root, use `Subvolume.OverrideFileQuota` and keep any returned handle for `Restore`, even on error.
+For a directory below that root, set the xattr from an administrator's client as in `TestCephFSKernelMountFileQuota`.
+Once the client sees the current count as the limit, a create anywhere below is refused with `EDQUOT`.
 
 ### Seeded clones
 
@@ -275,6 +274,12 @@ clone, err = snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copy"})
 copied, err = clone.Wait(ctx)
 // Authorize the new client on copied and mount copied.Path.
 ```
+
+For a file-only SUT that needs a frozen dataset, grant the reader `Access: "r"` on the completed clone and mount `copied.Path` with `ReadOnly: true`.
+Directly mounting `Snapshot.Path` as `kernelmount.Config.Root` is unsupported.
+The kernel sends the mount path to the MDS as given, while a client walking an existing mount handles the virtual `.snap` directory separately.
+[Direct mounts on Linux 6.8](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1337#issuecomment-7694091652) failed with `ENOENT` on Ceph 19.2.7 and 21.2.0 and `EACCES` on 20.2.5.
+A [read-only mount of the parent](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1337#issuecomment-7695564072) exposed both the snapshot and the live files.
 
 ### MDS takeover
 

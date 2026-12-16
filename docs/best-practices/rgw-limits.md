@@ -205,7 +205,8 @@ if err := user.Suspend(ctx, true); err != nil {
 // re-enables it.
 ```
 
-To limit one named bucket, and to reshard a bucket on demand, use `Admin`:
+Use the bucket owner’s `BucketStats` and `OverrideBucketQuota` for a temporary limit.
+Use `Admin` to reshard the bucket on demand.
 
 ```go
 cluster := startCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -218,17 +219,29 @@ if err != nil {
 	t.Fatal(err)
 }
 
-// After creating "limited" and "sibling" with the S3 client:
-for _, args := range [][]string{
-	{"quota", "set", "--quota-scope", "bucket", "--bucket", "limited", "--max-objects", "2"},
-	{"quota", "enable", "--quota-scope", "bucket", "--bucket", "limited"},
-} {
-	if _, err := gateway.Admin(ctx, args...); err != nil {
-		t.Fatal(err)
-	}
+// Create "limited" and "sibling" through S3 as user on this gateway.
+before, err := user.BucketStats(ctx, "limited")
+if err != nil {
+	t.Fatal(err)
 }
-// A third object in "limited" fails with 403 QuotaExceeded (poll: enforcement
-// is asynchronous); "sibling" accepts writes. "quota disable" restores writes.
+handle, err := user.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{
+	Enabled: true, MaxObjects: 2, MaxSizeBytes: -1,
+})
+t.Cleanup(func() {
+	cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := handle.Restore(cleanup); err != nil {
+		t.Error(err)
+	}
+})
+if err != nil {
+	t.Fatal(err)
+}
+// Allow for propagation before checking for 403 QuotaExceeded on a third
+// object in "limited". Verify that "sibling" still accepts writes.
+if err := handle.Restore(ctx); err != nil {
+	t.Fatal(err)
+}
 
 for _, args := range [][]string{
 	{"reshard", "add", "--bucket", "limited", "--num-shards", "17"},

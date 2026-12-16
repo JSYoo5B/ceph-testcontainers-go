@@ -92,7 +92,7 @@ func checkSnapshotSubvolume(ctx context.Context, fs *fsbase.Core, fsID int64, id
 	if err := validateVolumeHandle(fs, identity); err != nil {
 		return err
 	}
-	if identity.Removed {
+	if identity.Removed || identity.retention != nil {
 		return errors.New("snapshot source subvolume has been removed")
 	}
 	info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
@@ -184,6 +184,10 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 	}
 	snapshot.Path = info.Path
 	identity.path, identity.createdAt, identity.dataPool, identity.ready = info.Path, info.CreatedAt, info.DataPool, true
+	if identity.subvolume.ownedSnapshots == nil {
+		identity.subvolume.ownedSnapshots = make(map[string]*snapshotRecord)
+	}
+	identity.subvolume.ownedSnapshots[name] = identity
 	return snapshot, nil
 }
 
@@ -294,14 +298,22 @@ func checkSnapshotIdentity(ctx context.Context, fs *fsbase.Core, fsID int64, ide
 	if identity.removed {
 		return nil, errors.New("subvolume snapshot has been removed")
 	}
-	if err := checkSnapshotSubvolume(ctx, fs, fsID, identity.subvolume); err != nil {
+	if err := identity.checkSource(ctx, fsID); err != nil {
 		return nil, err
 	}
 	info, err := snapshotInfo(ctx, fs.Volumes(), identity.subvolume.Name, identity.subvolume.Group, identity.name)
 	if err != nil {
 		return nil, err
 	}
-	if info.Path != identity.path || info.CreatedAt != identity.createdAt || info.DataPool != identity.dataPool {
+	if v := identity.subvolume; v.retention != nil {
+		got, err := v.frozenIdentity(ctx, info)
+		if err != nil {
+			return nil, err
+		}
+		if got != v.retention.snapshots[identity.name] {
+			return nil, errors.New("retained snapshot replaced")
+		}
+	} else if info.Path != identity.path || info.CreatedAt != identity.createdAt || info.DataPool != identity.dataPool {
 		return nil, errors.New("CephFS snapshot was replaced outside this fixture; refusing mutation")
 	}
 	return info, nil
@@ -324,6 +336,9 @@ func (snapshot *Snapshot) Remove(ctx context.Context) error {
 	}
 	defer done()
 	identity := snapshot.identity
+	if identity.subvolume.retention != nil {
+		return identity.removeRetained(ctx, fsID)
+	}
 	return removal{
 		name: identity.name, removed: &identity.removed, attempted: &identity.removalAttempted,
 		check: func() error { return checkSnapshotSubvolume(ctx, fs, fsID, identity.subvolume) },

@@ -803,11 +803,13 @@ Commands that RGW tests commonly need:
 stats, err := gateway.Admin(ctx, "bucket", "stats", "--bucket", "reports")
 _, err = gateway.Admin(ctx, "lc", "process", "--bucket", "logs")
 _, err = gateway.Admin(ctx, "reshard", "add", "--bucket", "big", "--num-shards", "17")
-_, err = gateway.Admin(ctx, "quota", "set", "--quota-scope", "bucket", "--bucket", "big", "--max-objects", "100")
 _, err = gateway.Admin(ctx, "caps", "add", "--uid", user.ID(), "--caps", "usage=write")
 _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "--policy-name", "deny", "--policy-doc", deny)
 ```
 
+- For a temporary limit on one bucket, use `User.BucketStats` and
+  `User.OverrideBucketQuota`. A successful raw quota command alone does not
+  establish that the bucket exists.
 - To see a failure's native text, run the same `radosgw-admin` command with
   `gateway.Exec`; the container has the cluster configuration and admin keyring
   at the default paths. Do not rely on RGW tools in the control container: it

@@ -2,11 +2,33 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw",
-  "count": 69,
+  "count": 85,
   "types": {
     "rgw.AdminCapability": [
       "AdminCapability.Permission field string `json:\"perm\"`",
       "AdminCapability.Type field string `json:\"type\"`"
+    ],
+    "rgw.BucketIdentity": [
+      "BucketIdentity.ID field string",
+      "BucketIdentity.Marker field string",
+      "BucketIdentity.Name field string",
+      "BucketIdentity.Owner field string",
+      "BucketIdentity.RealmID field string",
+      "BucketIdentity.Tenant field string",
+      "BucketIdentity.ZoneID field string",
+      "BucketIdentity.ZonegroupID field string"
+    ],
+    "rgw.BucketStats": [
+      "BucketStats.Identity field BucketIdentity",
+      "BucketStats.NumShards field *uint64",
+      "BucketStats.PlacementRule field *string",
+      "BucketStats.Quota field *Quota",
+      "BucketStats.Usage field map[string]BucketUsage"
+    ],
+    "rgw.BucketUsage": [
+      "BucketUsage.NumObjects field *uint64 `json:\"num_objects\"`",
+      "BucketUsage.SizeActualBytes field *uint64 `json:\"size_actual\"`",
+      "BucketUsage.SizeBytes field *uint64 `json:\"size\"`"
     ],
     "rgw.Config": [
       "Config.Name field string",

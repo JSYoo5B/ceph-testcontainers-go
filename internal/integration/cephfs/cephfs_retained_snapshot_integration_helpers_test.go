@@ -19,7 +19,7 @@ import (
 )
 
 func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	const filesystem, groupName = "retained-recipe", "tenants"
 	options := []testcontainers.ContainerCustomizer{ceph.WithOSDStorage(ceph.OSDStorage{}.WithBlockSize(1 << 30).WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: filesystem})}
@@ -65,9 +65,14 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	if metadata(source.Name)["casekey"] != "original-value" {
 		t.Fatal("native metadata keys were not normalized to lower case")
 	}
+	// File quotas also work on releases without snapshot getpath.
+	t.Run("file-quota", func(t *testing.T) {
+		exerciseOwnedFileQuota(t, ctx, fs, client, source)
+	})
 	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, source) {
 		return
 	}
+	exerciseOwnedRetention(t, ctx, fs, client, groupName)
 	snapshot, err := source.CreateSnapshot(ctx, "checkpoint")
 	if err != nil {
 		t.Fatal(err)
