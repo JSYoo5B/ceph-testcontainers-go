@@ -21,6 +21,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -86,6 +87,9 @@ func git(root string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
+//go:embed read-docs.txt
+var readDocs string
+
 // classify sorts a changed path: ignored (no batch reads it), analysed (a
 // Go file of the package), or a reason to select every batch. Every file
 // under the package directory is classified before the documentation
@@ -95,6 +99,8 @@ func classify(pkgDir string, with []string, file fileDiff) (ignored, analysed bo
 	p := file.path
 	dir := path.Dir(p)
 	switch {
+	case slices.Contains(with, dir) && strings.HasSuffix(p, "_test.go"):
+		return true, false, ""
 	case (dir == pkgDir || slices.Contains(with, dir)) && strings.HasSuffix(p, ".go"):
 		if file.status == 'D' {
 			return false, false, p + ": deleted file"
@@ -105,6 +111,8 @@ func classify(pkgDir string, with []string, file fileDiff) (ignored, analysed bo
 		return true, false, ""
 	case strings.HasPrefix(p, pkgDir+"/") || slices.ContainsFunc(with, func(w string) bool { return strings.HasPrefix(p, w+"/") }):
 		return false, false, p + ": non-Go or nested file of the package, read at run time or embedded"
+	case slices.Contains(strings.Fields(readDocs), p):
+		return false, false, p + ": read by checks"
 	case strings.HasSuffix(p, ".md") || strings.HasPrefix(p, "docs/") || p == "LICENSE":
 		return true, false, ""
 	case p == "go.mod" || p == "go.sum":
@@ -416,6 +424,9 @@ func graphSelection(opts options, pkgDir, mergeBase string, analysed []fileDiff,
 			return []string{err.Error()}
 		}
 		for _, entry := range entries {
+			if d != pkgDir && strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") {
 				names[d] = append(names[d], entry.Name())
 			}

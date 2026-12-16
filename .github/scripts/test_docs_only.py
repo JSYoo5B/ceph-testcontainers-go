@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # (path, expected is_unread_doc). Every "read by a check" row names the check.
 TABLE = [
-    # Documentation that no check reads.
+    # Documentation read only by always-on unit tests.
     ("README.md", True), ("NOTES.md", True), ("AGENTS.md", True), ("LICENSE", True),
     ("docs/contributing/ci.md", True), ("docs/contributing/testing.md", True),
     ("docs/guides/host-network.md", True),
@@ -27,7 +27,7 @@ TABLE = [
     ("docs/contributing/api-naming.md", False),
     # Read by the messenger coverage fixture test.
     ("docs/guides/messenger-client-fixtures.md", False),
-    # No check reads the test-double inventory: the classes are source directives.
+    # No skippable check reads the test-double inventory: the classes are source directives.
     ("docs/contributing/test-double-inventory.md", True),
     ("docs/contributing/configuration-composition.md", False),
     # Read by tag_scenarios (registry) and its tests (catalogue).
@@ -329,6 +329,23 @@ class ReaderInventoryTests(unittest.TestCase):
             yield relative
         yield Path(".github/scripts/tag_scenarios.py")
 
+    def test_broad_readers_always_run(self):
+        readers = set()
+        for path in self.sources():
+            source = (ROOT / path).read_text()
+            if re.search(r'docs/[^"]*\*[^"]*\.md|"ls-files"', source):
+                readers.add(str(path))
+        self.assertEqual(readers, {
+            "ceph/image_options_test.go",
+            "internal/apiinventory/image_reference_test.go",
+            # Lists files for mutation analysis, outside Code checks.
+            "internal/tools/mutationmeasure/main.go",
+        }, "review each new broad reader before skipping any job")
+        workflow = (ROOT / ".github/workflows/code.yml").read_text()
+        unit = workflow.split("\n  unit:", 1)[1].split("\n  race:", 1)[0]
+        self.assertNotIn("docs_only", unit)
+        self.assertIn("run: make test", unit)
+
     def test_every_file_a_source_names_runs_the_checks(self):
         found = {}
         for relative in self.sources():
@@ -383,7 +400,7 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertIn(needle, block)
 
     def test_only_an_explicit_true_skips_and_failure_does_not_skip(self):
-        for name in ("unit", "race", "static", "tag-coverage"):
+        for name in ("race", "static", "tag-coverage"):
             condition = re.search(r"(?m)^    if: (.*)$", self.job(name)).group(1)
             self.assertIn("!cancelled()", condition, name)
             self.assertIn(self.GATE, condition, name)

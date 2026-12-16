@@ -1,41 +1,28 @@
 #!/usr/bin/env python3
-"""Decide whether a pull request changes only documentation that no check reads.
+"""Decide whether Code checks can skip jobs other than Unit tests.
 
-The Code checks workflow keeps triggering on every pull request, because its
-jobs are required status checks and a workflow that never starts leaves them
-pending. A small job runs this script and the heavy jobs skip themselves when
-it reports docs_only=true. A skipped job reports success.
-
-Documentation counts as unread only when it is on the allowlist below. Every
-other path, including documentation that a Go test or CI tool reads, runs the
-full checks. Any doubt or error also runs them: the answer is docs_only=true
-only when the changed files were computed and every one is on the allowlist.
+Unit tests always cover tracked text and documentation snippets on pull
+requests. Other jobs skip only on an explicit allowlisted diff. Any
+uncertainty runs the full checks.
 """
 import argparse
 import os
+from pathlib import Path
 import subprocess
 import sys
 
-# docs/ directories whose direct Markdown children are not read by any check.
+# docs/ directories whose direct Markdown children are read only by always-on unit tests.
 # Exceptions inside them are the files that a check reads.
 UNREAD_DOC_DIRS = ("docs/contributing", "docs/guides", "docs/internals")
-READ_DOC_FILES = frozenset((
-    # internal/integration messenger coverage test cross-checks this guide.
-    "docs/guides/messenger-client-fixtures.md",
-    # tag_scenarios tests compare its registered tags with the tag registry.
-    "docs/guides/bug-compatibility.md",
-    # The API catalogue receipts name api-naming.md as their review, and
-    # internal/apiinventory checks that it exists; the ceph doc comments
-    # link to configuration-composition.md.
-    "docs/contributing/api-naming.md",
-    "docs/contributing/configuration-composition.md",
-))
+# Shared with batchselect. Broad unit-test readers run even on this path.
+READ_DOC_FILES = frozenset((Path(__file__).resolve().parents[2] /
+                            "internal/tools/batchselect/read-docs.txt").read_text().splitlines())
 # Git file modes of an ordinary file and of an absent side (added or deleted).
 REGULAR_MODES = frozenset(("100644", "000000"))
 
 
 def is_unread_doc(path):
-    """True when path is documentation that no check reads."""
+    """True when path is documentation that no skippable check reads."""
     if not isinstance(path, str) or not path or path != path.strip():
         return False
     if path.startswith("/") or "\\" in path or "\x00" in path or "\n" in path:
@@ -44,7 +31,7 @@ def is_unread_doc(path):
     if any(part in ("", ".", "..") for part in parts):
         return False
     if len(parts) == 1:
-        # Top-level Markdown files and the license are read by no check.
+        # Top-level Markdown files and the license are read by no skippable check.
         return path == "LICENSE" or path.endswith(".md")
     if not path.endswith(".md"):
         return False
@@ -74,7 +61,7 @@ def decide(event, fork, base, changed, irregular=()):
     code = [path for path in changed if path in irregular or not is_unread_doc(path)]
     if code:
         return False, "%d changed file(s) need the checks, first: %s" % (len(code), code[0])
-    return True, "all %d changed file(s) are documentation that no check reads" % len(changed)
+    return True, "all %d changed file(s) are documentation that no skippable check reads" % len(changed)
 
 
 def changed_entries(base, head="HEAD"):
