@@ -47,7 +47,7 @@ The checks without Docker need:
   race detector supports, such as linux/amd64, linux/arm64, darwin/amd64 or
   darwin/arm64. Only `make race`, which `make check` runs, needs it: it sets
   `CGO_ENABLED=1`, and every other target builds with `CGO_ENABLED=0`.
-- Python 3.9 or later for `.github/scripts`.
+- Python 3.11 or later for `.github/scripts`. The desktop scripts support Python 3.9.
 - [golangci-lint](https://golangci-lint.run/) v2, at the version that the
   Code checks workflow pins (`.github/workflows/code.yml`, also named in the
   Makefile's `lint` comment).
@@ -146,7 +146,8 @@ Some changes need additional checks outside `make pre-push`:
 
   ```sh
   go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
-    -shellcheck= -pyflakes= -ignore 'property "check_run_id" is not defined'
+    -shellcheck= -pyflakes= -ignore 'property "check_run_id" is not defined' \
+    -ignore 'unexpected key "cache-mode" for "(workflow|job)" section'
   ```
 
 - A change to what a fixture does to a cluster or observes: an integration
@@ -164,6 +165,10 @@ because none of them sets `integration` together with a batch tag, and
 `make tag-compile` cannot check every CI batch's helper dependencies;
 [`plan --verify`](#verify-batch-profiles-before-pushing) compiles every
 required and optional profile, which takes several minutes.
+
+The standard and calibration lint configurations cover the default compatibility branches.
+They exclude the mutually exclusive `ceph_bug_79803` and `ceph_bug_74579` alternatives.
+`make tag-compile` compiles both alternatives separately and together and checks the test-support boundary for each.
 
 ## Build tags
 
@@ -492,8 +497,8 @@ each package starts its own clusters.
 | `test-all` | `-tags=all ./...` | `ALL_TEST_TIMEOUT` (180m) |
 | `integration`, `scenario-default` | `-tags=integration` | `INTEGRATION_TIMEOUT` (20m) |
 | `scenario` | One CI batch through the tag runner | the batch's own budget |
-| `multicluster` | `^TestMultiCluster` | `MULTICLUSTER_TIMEOUT` (60m) |
-| `hostnetwork` | `^TestHostNetwork` | `HOSTNETWORK_TIMEOUT` (40m) |
+| `multicluster` | `-tags=all -run ^TestMultiCluster` | `MULTICLUSTER_TIMEOUT` (60m) |
+| `hostnetwork` | `-tags=all -run ^TestHostNetwork` | `HOSTNETWORK_TIMEOUT` (40m) |
 | `image-compatibility`, `image-matrix` | Representative tests with chosen images | `IMAGE_COMPATIBILITY_TIMEOUT` (40m) |
 | `goceph-linux` | go-ceph consumer check | set by the harness |
 
