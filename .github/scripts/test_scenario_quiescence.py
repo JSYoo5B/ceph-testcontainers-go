@@ -13,6 +13,7 @@ import check_scenario_quiescence as checker
 import check_scenario_quiescence as original_checker
 
 
+RECORDED_PACKAGE = "github.com/jsyoo5b/ceph-testcontainers-go/internal/integration"
 FIXTURE = Path(__file__).with_name("fixtures") / "cephfs-quiescence-native.log"
 PROVENANCE = FIXTURE.with_suffix(".provenance.json")
 
@@ -26,7 +27,8 @@ def native_leaf_log(case):
     leaf = checker.required_leaf(case)
     ancestors = {checker.PARENT, leaf.rsplit("/", 1)[0], leaf}
     selected, current = [], None
-    for line in FIXTURE.read_text().splitlines():
+    # Adapt the historical package identity only in this parser control.
+    for line in FIXTURE.read_text().replace(RECORDED_PACKAGE, checker.PACKAGE).splitlines():
         run = re.fullmatch(r"=== RUN\s+(\S+)", line)
         passed = re.fullmatch(r"\s*--- PASS: (\S+) \([0-9.]+s\)", line)
         if run:
@@ -44,7 +46,7 @@ def native_leaf_log(case):
             if json.loads(line.split(marker, 1)[1])["case"] == leaf:
                 selected.append(line)
         # The fixture was recorded before the module path changed case.
-        elif line == "PASS" or re.fullmatch(r"ok\s+" + re.escape(checker.FORMER_PACKAGE) + r"\s+[0-9.]+s", line):
+        elif line == "PASS" or re.fullmatch(r"ok\s+" + re.escape(checker.PACKAGE) + r"\s+[0-9.]+s", line):
             selected.append(line)
     return "\n".join(selected) + "\n"
 
@@ -156,7 +158,7 @@ class QuiescenceCoverageTests(unittest.TestCase):
         for log in (results[-1] + "\n" + original.replace(results[-1] + "\n", ""),
                     "PASS\n" + original.replace("\nPASS\n", "\n"),
                     original.replace("\nPASS\n", "\n"), original.replace("\nPASS\n", "\nPASS\nPASS\n"),
-                    original.replace(checker.FORMER_PACKAGE, "example.com/foreign/package"),
+                    original.replace(checker.PACKAGE, "example.com/foreign/package"),
                     original + "ok\texample.com/foreign/package\t1.00s\n",
                     original + "ok\t" + checker.PACKAGE + "\t1.00s\n",
                     re.sub(r"^ok\s+.*$", "", original, flags=re.M),

@@ -27,7 +27,7 @@ class ReceiverCoverageTests(unittest.TestCase):
             root = Path(directory)
             (root / "go.mod").write_text(
                 "module github.com/JSYoo5B/ceph-testcontainers-go\n\ngo 1.25.0\n")
-            package = root / "internal/integration"
+            package = root / "internal/integration/rbd"
             package.mkdir(parents=True)
             (package / "receiver_test.go").write_text('''package integration_test
 
@@ -52,7 +52,7 @@ func TestMultiClusterRBDReceiverReadiness(t *testing.T) {
                 result = subprocess.run(
                     ["go", "test", "-mod=readonly", "-count=1", "-v", "-run",
                      "^TestMultiClusterRBDReceiverReadiness$/^" + network + "$",
-                     "./internal/integration"], cwd=root,
+                     "./internal/integration/rbd"], cwd=root,
                     env=os.environ | {"CGO_ENABLED": "0"}, capture_output=True,
                     text=True, timeout=120)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
