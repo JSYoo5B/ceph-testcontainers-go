@@ -58,28 +58,6 @@ func kernelProbe(t *testing.T, ctx context.Context, ctr testcontainers.Container
 
 var kernelPreflightClients = []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS}
 
-// kernelPreflightInventory lists the engine's containers and images.
-func kernelPreflightInventory(ctx context.Context, t *testing.T, docker *testcontainers.DockerClient) (containers, images []string) {
-	t.Helper()
-	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range list.Items {
-		containers = append(containers, c.ID+" "+string(c.State))
-	}
-	imageList, err := docker.ImageList(ctx, mobycl.ImageListOptions{All: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, image := range imageList.Items {
-		images = append(images, image.ID)
-	}
-	slices.Sort(containers)
-	slices.Sort(images)
-	return containers, images
-}
-
 func logKernelPreflight(t *testing.T, name string, report *preflight.Report) {
 	t.Helper()
 	data, err := json.Marshal(report)
@@ -137,13 +115,13 @@ func TestPreflightKernelClientsMatchRegistration(t *testing.T) {
 		before.Release, before.Machine, before.Modules, before.RBDBus, before.CephFilesystem, len(before.Mappings), image)
 
 	// Inspection starts, pulls and removes nothing.
-	beforeContainers, beforeImages := kernelPreflightInventory(ctx, t, docker)
+	beforeContainers, beforeImages := engineInventory(ctx, t, docker)
 	inspected, err := preflight.Observe(ctx, preflight.Request{Capabilities: kernelPreflightClients})
 	if err != nil {
 		t.Fatal(err)
 	}
 	logKernelPreflight(t, "inspect", inspected)
-	afterContainers, afterImages := kernelPreflightInventory(ctx, t, docker)
+	afterContainers, afterImages := engineInventory(ctx, t, docker)
 	if !slices.Equal(beforeContainers, afterContainers) || !slices.Equal(beforeImages, afterImages) {
 		t.Fatalf("inspect changed the engine: containers %v -> %v, images %v -> %v", beforeContainers, afterContainers, beforeImages, afterImages)
 	}

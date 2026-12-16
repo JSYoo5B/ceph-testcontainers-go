@@ -105,14 +105,14 @@ func TestPlanZoneRoutesRefusals(t *testing.T) {
 }
 
 func TestParseRouteGet(t *testing.T) {
-	routed, err := parseRouteGet("172.18.0.4 via 172.18.0.5 dev eth0 src 172.18.0.2 uid 0 \n    cache ")
+	routed, err := harness.ParseRouteGet("172.18.0.4 via 172.18.0.5 dev eth0 src 172.18.0.2 uid 0 \n    cache ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := checkRouteLookup(routed, zoneAddr("172.18.0.4"), zoneAddr("172.18.0.5"), zoneAddr("172.18.0.2"), "eth0"); err != nil {
 		t.Fatal(err)
 	}
-	direct, err := parseRouteGet("172.18.0.3 dev eth0 src 172.18.0.2 uid 0 \n    cache ")
+	direct, err := harness.ParseRouteGet("172.18.0.3 dev eth0 src 172.18.0.2 uid 0 \n    cache ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestParseRouteGet(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "RTNETLINK answers: Network is unreachable", "172.18.0.4 via 172.18.0.5"} {
-		if _, err := parseRouteGet(bad); err == nil {
+		if _, err := harness.ParseRouteGet(bad); err == nil {
 			t.Errorf("parsed %q", bad)
 		}
 	}
@@ -182,22 +182,22 @@ func TestZoneProbeAndRTT(t *testing.T) {
 		return s
 	}
 	shaped := summary(40.9, 40.8, 41.0, 40.95)
-	if err := checkZoneShaped(base, shaped, 40*time.Millisecond); err != nil {
+	if err := harness.CheckZoneShaped(base, shaped, 40*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkZoneShaped(base, shaped, 20*time.Millisecond); err == nil {
+	if err := harness.CheckZoneShaped(base, shaped, 20*time.Millisecond); err == nil {
 		t.Fatal("accepted a path shaped twice")
 	}
-	if err := checkZoneShaped(base, summary(0.2, 0.21, 0.2, 0.22), 40*time.Millisecond); err == nil {
+	if err := harness.CheckZoneShaped(base, summary(0.2, 0.21, 0.2, 0.22), 40*time.Millisecond); err == nil {
 		t.Fatal("accepted a path that bypassed the boundary")
 	}
-	if err := checkZoneShaped(base, zoneRTT{Requested: 4, OK: 3, Median: 40.9}, 40*time.Millisecond); err == nil {
+	if err := harness.CheckZoneShaped(base, zoneRTT{Requested: 4, OK: 3, Median: 40.9}, 40*time.Millisecond); err == nil {
 		t.Fatal("accepted a run with a failed probe")
 	}
-	if err := checkZoneControl(base, summary(0.3, 0.21, 0.19, 0.2)); err != nil {
+	if err := harness.CheckZoneControl(base, summary(0.3, 0.21, 0.19, 0.2)); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkZoneControl(base, summary(20.2, 20.21, 20.19, 20.2)); err == nil {
+	if err := harness.CheckZoneControl(base, summary(20.2, 20.21, 20.19, 20.2)); err == nil {
 		t.Fatal("accepted a delayed control")
 	}
 	for name, check := range map[string]struct {
@@ -396,10 +396,10 @@ func TestZoneTwoSubnetGatewayModeAndRecord(t *testing.T) {
 
 func TestZoneEntityAddressesAndActingZones(t *testing.T) {
 	vector := []ceph.EntityAddress{{Type: "v2", Addr: "172.18.0.4:6802", Nonce: 7}, {Type: "v1", Addr: "172.18.0.4:6803", Nonce: 7}}
-	if got, err := entityAddrPort(vector, "v2"); err != nil || got != netip.MustParseAddrPort("172.18.0.4:6802") {
+	if got, err := harness.EntityAddrPort(vector, "v2"); err != nil || got != netip.MustParseAddrPort("172.18.0.4:6802") {
 		t.Fatalf("%v %v", got, err)
 	}
-	if _, err := entityAddrPort(vector[1:], "v2"); err == nil {
+	if _, err := harness.EntityAddrPort(vector[1:], "v2"); err == nil {
 		t.Fatal("found a v2 entry in a v1-only vector")
 	}
 	zones, err := actingZones([]int{2, 0}, map[int]string{0: "a", 1: "a", 2: "b"})

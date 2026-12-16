@@ -37,15 +37,7 @@ func NewRegionalCluster(t *testing.T, run ClusterRun, opts ...testcontainers.Con
 	t.Helper()
 	image, base := IntegrationImages(t)
 	cluster, err := run(t.Context(), image, append(base, opts...)...)
-	if cluster != nil {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			defer cancel()
-			if err := cluster.Terminate(ctx); err != nil {
-				t.Errorf("terminate the regional cluster: %v", err)
-			}
-		})
-	}
+	cleanupCluster(t, cluster, 3*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +383,7 @@ func SummarizeZoneProbe(count int, out string) (ZoneRTT, error) {
 	return s, nil
 }
 
-func zoneComplete(s ZoneRTT) error {
+func ZoneComplete(s ZoneRTT) error {
 	if s.Requested == 0 || s.OK != s.Requested {
 		return fmt.Errorf("%d of %d probes completed %v", s.OK, s.Requested, s.Errors)
 	}
@@ -402,10 +394,10 @@ func zoneComplete(s ZoneRTT) error {
 // probe completed and the median moved by no more than three times the
 // baseline's p10-p90 spread, or 1 ms when the baseline is tighter.
 func CheckZoneControl(base, observed ZoneRTT) error {
-	if err := zoneComplete(base); err != nil {
+	if err := ZoneComplete(base); err != nil {
 		return fmt.Errorf("baseline: %w", err)
 	}
-	if err := zoneComplete(observed); err != nil {
+	if err := ZoneComplete(observed); err != nil {
 		return err
 	}
 	bound := max(1.0, 3*(base.P90-base.P10))
@@ -421,10 +413,10 @@ func CheckZoneControl(base, observed ZoneRTT) error {
 // when that is more. A packet shaped twice, or a path that bypasses the
 // boundary, falls outside.
 func CheckZoneShaped(base, observed ZoneRTT, added time.Duration) error {
-	if err := zoneComplete(base); err != nil {
+	if err := ZoneComplete(base); err != nil {
 		return fmt.Errorf("baseline: %w", err)
 	}
-	if err := zoneComplete(observed); err != nil {
+	if err := ZoneComplete(observed); err != nil {
 		return err
 	}
 	want := float64(added) / float64(time.Millisecond)

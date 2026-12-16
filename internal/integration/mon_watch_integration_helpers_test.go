@@ -20,30 +20,17 @@ const monWatchPool = "tc-mon-watch"
 // while the MONs elect a new quorum.
 func awaitMonitorWatchEvent(t *testing.T, w *ceph.MonitorWatch, last *uint64, gaps *int, limit time.Duration, what string, match func(ceph.MonitorWatchEvent) bool) ceph.MonitorWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if match(event) {
-				return event
-			}
-			t.Logf("%s: event %d %s monmap epoch %d election epoch %d leader %q quorum %v", what, event.Sequence, event.Kind, event.Status.MonMapEpoch, event.Status.ElectionEpoch, event.Status.Leader, monitorWatchQuorum(event))
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.MonitorWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.MonitorWatchEvent) bool {
+		t.Helper()
+		if match(event) {
+			return true
 		}
-	}
+		t.Logf("%s: event %d %s monmap epoch %d election epoch %d leader %q quorum %v", what, event.Sequence, event.Kind, event.Status.MonMapEpoch, event.Status.ElectionEpoch, event.Status.Leader, monitorWatchQuorum(event))
+
+		return false
+	})
 }
 
 // monitorWatchNames are the monmap members of event, sorted.

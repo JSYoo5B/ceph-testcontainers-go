@@ -318,27 +318,8 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 
 	// The live writer keeps one connection and one ledger for the whole run.
 	const ledger, stopFile = "/tmp/tc-oom-step.jsonl", "/tmp/tc-oom-step.stop"
-	actor := startNative(ctx, cluster, client, secondFaultCommand("oom actor", 25*time.Minute, "actor", osdOOMPool, ledger, stopFile, "1", "900"))
-	actorDone := false
-	t.Cleanup(func() {
-		if actorDone {
-			return
-		}
-		actor.cancel()
-		select {
-		case outcome := <-actor.done:
-			var unstopped *ceph.NativeCommandUnstoppedError
-			if errors.As(outcome.err, &unstopped) {
-				stopCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-				defer stop()
-				if err := unstopped.Stop(stopCtx); err != nil {
-					t.Errorf("stop the live writer: %v", err)
-				}
-			}
-		case <-time.After(time.Minute):
-			t.Error("the live writer did not stop")
-		}
-	})
+	actor := startLiveWriter(ctx, cluster, client, secondFaultCommand("oom actor", 25*time.Minute, "actor", osdOOMPool, ledger, stopFile, "1", "900"))
+	actor.cleanup(t)
 	// ackedWait polls the ledger without failing the run: a writer that makes
 	// no progress is a recorded outcome, not a reason to lose the receipt.
 	ackedWait := func(since secondFaultMark, n int, limit time.Duration) (secondFaultMark, bool) {
@@ -588,7 +569,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 	harness.ExecCommand(t, ctx, client, "touch", stopFile)
 	select {
 	case outcome := <-actor.done:
-		actorDone = true
+		actor.joined = true
 		if outcome.err != nil || outcome.result.ExitCode != 0 || !outcome.result.Complete() {
 			t.Fatalf("live writer shutdown: %v exit %d: %.1024s", outcome.err, outcome.result.ExitCode, outcome.result.Stderr)
 		}

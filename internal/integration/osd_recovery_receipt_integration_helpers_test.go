@@ -232,7 +232,7 @@ func readRecoveryObjects(t *testing.T, ctx context.Context, cluster *ceph.Contai
 
 func queryPG(t *testing.T, ctx context.Context, cluster *ceph.Container, pgid string) (pgQuery, []byte) {
 	t.Helper()
-	out, err := cluster.Ceph(ctx, "pg", pgid, "query", "--format", "json")
+	out, err := pgQueryRaw(ctx, cluster, pgid)
 	if err != nil {
 		t.Fatal("pg query:", err)
 	}
@@ -243,25 +243,26 @@ func queryPG(t *testing.T, ctx context.Context, cluster *ceph.Container, pgid st
 	return query, out
 }
 
-// waitPG polls the pool's only PG until ok accepts it.
+// waitPG polls the only PG and reports both its last state and the last query error.
 func waitPG(t *testing.T, parent context.Context, cluster *ceph.Container, what string, ok func(ceph.PGState) bool) ceph.PGState {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	var last string
+	var seen, failure string
 	for {
 		snapshot, err := harness.PoolHandle(t, ctx, cluster, "tc-paths").PGs(ctx)
 		if err == nil && len(snapshot.PGs) == 1 {
 			if ok(snapshot.PGs[0]) {
 				return snapshot.PGs[0]
 			}
-			last = fmt.Sprintf("%s up %v acting %v", snapshot.PGs[0].State, snapshot.PGs[0].Up, snapshot.PGs[0].Acting)
-		} else {
-			last = fmt.Sprintf("%v, %d PGs", err, len(snapshot.PGs))
+			pg := snapshot.PGs[0]
+			seen = fmt.Sprintf("%s up %v acting %v", pg.State, pg.Up, pg.Acting)
+		} else if ctx.Err() == nil {
+			failure = fmt.Sprintf("%v, %d PGs", err, len(snapshot.PGs))
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("PG never %s: %s", what, last)
+			t.Fatalf("PG never %s: last seen %q, last query failure %q", what, seen, failure)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -406,11 +407,12 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 		}
 		t.Logf("OSD_RECOVERY_RAW %s pg query: %.16384s", phase.path, raw)
 		// The flag holds: no object is recovered while it is set.
-		time.Sleep(5 * time.Second)
-		still, _ := queryPG(t, ctx, cluster, pgid)
-		if still.Info.Stats.StatSum.Recovered != held.Info.Stats.StatSum.Recovered {
-			t.Fatalf("%s set, but num_objects_recovered went from %d to %d", phase.flag, held.Info.Stats.StatSum.Recovered, still.Info.Stats.StatSum.Recovered)
-		}
+		verifyFlagHold(t, ctx, func() {
+			still, _ := queryPG(t, ctx, cluster, pgid)
+			if still.Info.Stats.StatSum.Recovered != held.Info.Stats.StatSum.Recovered {
+				t.Fatalf("%s set, but num_objects_recovered went from %d to %d", phase.flag, held.Info.Stats.StatSum.Recovered, still.Info.Stats.StatSum.Recovered)
+			}
+		})
 		heldFor := time.Since(heldAt)
 		if err := hold.Restore(ctx); err != nil {
 			t.Fatal(err)

@@ -5,7 +5,6 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -218,24 +217,8 @@ func testOSDFullnessLiveClient(t *testing.T) {
 	}
 
 	// The live writer keeps one connection and one ledger for the whole run.
-	actor := startNative(ctx, cluster, client, secondFaultCommand("actor", 24*time.Minute, "actor", "tc-paths", fullnessLiveLedger, fullnessLiveStop, "1", "1500"))
-	actorDone := false
-	restore("live writer", func(cleanup context.Context) error {
-		if actorDone {
-			return nil
-		}
-		actor.cancel()
-		select {
-		case outcome := <-actor.done:
-			var unstopped *ceph.NativeCommandUnstoppedError
-			if errors.As(outcome.err, &unstopped) {
-				return unstopped.Stop(cleanup)
-			}
-			return nil
-		case <-time.After(time.Minute):
-			return errors.New("the live writer did not stop")
-		}
-	})
+	actor := startLiveWriter(ctx, cluster, client, secondFaultCommand("actor", 24*time.Minute, "actor", "tc-paths", fullnessLiveLedger, fullnessLiveStop, "1", "1500"))
+	restore("live writer", actor.stopWriter)
 	minSizeAcksAfter(t, ctx, cluster, client, fullnessLiveLedger, 3, "while healthy")
 
 	prefixes := []string{"seed:20"}
@@ -308,27 +291,8 @@ func testOSDFullnessLiveClient(t *testing.T) {
 			captured = secondFaultInstanceOf(t, ctx, victim)
 			// The hold stops the work, not the reservation: the primary must
 			// show the backfill reserved and the destination at MIN.
-			deadline := time.Now().Add(3 * time.Minute)
-			for {
-				raw, err := pgQueryRaw(ctx, cluster, pgid)
-				var held pgProgress
-				if err == nil {
-					if held, err = parsePGProgress(raw); err == nil {
-						if base, err = backfillHeld(held, victim.ID); err == nil && !pgStateHas(held.State, "backfilling") {
-							err = fmt.Errorf("the backfill is not reserved: state %s", held.State)
-						}
-						if err == nil {
-							baseRaw, haveBase = raw, true
-							out.HeldState = held.State
-							break
-						}
-					}
-				}
-				if time.Now().After(deadline) {
-					fail("no reserved, held backfill to osd.%d: %v\n%.16384s", victim.ID, err, raw)
-				}
-				time.Sleep(500 * time.Millisecond)
-			}
+			base, baseRaw, out.HeldState = heldBackfill(ctx, cluster, pgid, victim.ID, 3*time.Minute, true, fail)
+			haveBase = true
 			heldQuery, err := parsePGQuery(baseRaw)
 			if err != nil {
 				fail("%v", err)
@@ -355,90 +319,20 @@ func testOSDFullnessLiveClient(t *testing.T) {
 
 		// Sample the primary's own report and the writer's ledger until the
 		// barrier has held long enough.
-		var samples []barrierSample
 		var live []fullnessLiveSample
-		var lastRaw []byte
-		start := time.Now()
-		var firstHold time.Time
-		for {
-			now := time.Now()
-			if now.Sub(start) > 4*time.Minute {
-				fail("no backfill_toofull window within 4 minutes; %d samples %v, %d errors; last pg query: %.16384s", len(samples), out.Samples, out.SampleErrors, lastRaw)
-			}
-			// The window is long enough when the last observation began a full
-			// window after the first one ended; the latency of a read is not held time.
-			if !firstHold.IsZero() && len(live) > 0 && live[len(live)-1].Start.Sub(firstHold) >= fullnessWindow {
-				break
-			}
-			sample, raw, read, err := readBarrierProgress(time.Now, func() ([]byte, error) { return pgQueryRaw(ctx, cluster, pgid) })
-			if err != nil {
-				out.SampleErrors++
-				// A failed read inside the credited window breaks it: it is
-				// kept as an inconclusive sample and the run fails.
-				if credited := recordFailedRead(samples, read, !firstHold.IsZero()); len(credited) != len(samples) {
-					out.Samples[barrierInconclusive]++
-					live = append(live, fullnessLiveSample{Start: read.Start, End: read.End, Verdict: barrierInconclusive, Err: err})
-					fail("a PG read failed after backfill_toofull was first reported, so the window is not uninterrupted: %v", err)
-				}
-				if out.SampleErrors > 10 {
-					fail("too many failed PG samples before backfill_toofull, last: %v", err)
-				}
-				time.Sleep(time.Second)
-				continue
-			}
-			lastRaw = raw
-			if !haveBase {
-				// Refused case: the baseline is the first sample that already
-				// reports backfill_toofull for the only backfill target at MIN.
-				if pgStateHas(sample.State, "backfilling") {
-					fail("a backfill ran before backfill_toofull was reported: state %s\n%.16384s", sample.State, raw)
-				}
-				if b, err := backfillHeld(sample, victim.ID); err == nil && pgStateHas(sample.State, "backfill_toofull") {
-					base, baseRaw, haveBase = b, raw, true
-					query, err := parsePGQuery(raw)
-					if err != nil {
-						fail("%v", err)
-					}
-					if tail, err := parseEversion(query.Info.LogTail); err != nil || !stoppedAt.less(tail) {
-						fail("the replica's last entry %v is not behind the log tail %s (%v): backfill is not what is needed", stoppedAt, query.Info.LogTail, err)
-					}
-					out.LogTail, out.RecoveredHeld = query.Info.LogTail, query.Info.Stats.StatSum.Recovered
-					out.OSDStatesPolicy = fullnessWaitBackfillFull(t, ctx, cluster, true, primary, victim.ID)
-					t.Logf("OSD_FULLNESS_LIVE_HELD case=%s baseline=%+v pg query: %.16384s", phase.name, base, raw)
-				} else {
-					time.Sleep(500 * time.Millisecond)
-					continue
-				}
-			}
-			verdict, why := fullnessBarrierSample(base, sample)
-			events, eventsErr := minSizeLedger(ctx, cluster, client, fullnessLiveLedger)
-			ls := fullnessLiveSampleOf(base, read.Start, time.Now(), raw, nil, events, eventsErr)
-			if verdict == barrierHolds && ls.Err != nil {
-				// The primary's report is conclusive, the ledger is not: the
-				// sample is kept, and inside the credited window it fails the run.
-				out.SampleErrors++
-				live = append(live, ls)
-				if !firstHold.IsZero() {
-					out.Samples[barrierInconclusive]++
-					fail("the writer ledger was unreadable after backfill_toofull was first reported, so the window is not uninterrupted: %v", ls.Err)
-				}
-				time.Sleep(time.Second)
-				continue
-			}
-			out.Samples[verdict]++
-			// The barrier is timed by the PG query, the live window by both bounds.
-			read.Verdict = verdict
-			samples = append(samples, read)
-			live = append(live, ls)
-			if verdict == barrierHolds && firstHold.IsZero() {
-				firstHold = ls.End
-			}
-			if verdict != barrierHolds && verdict != barrierWaiting && !(verdict == barrierRunning && phase.revoke && firstHold.IsZero()) {
-				fail("barrier sample %s: %s\n%.16384s", verdict, why, raw)
-			}
-			out.StateAtEnd = sample.State
-			time.Sleep(time.Second)
+		ready := func(sample pgProgress, raw []byte) bool {
+			return fullnessBaseline(sample, raw, victim.ID, stoppedAt, &base, &haveBase, fail, func(query pgQuery, b backfillBaseline, raw []byte) {
+				out.LogTail, out.RecoveredHeld = query.Info.LogTail, query.Info.Stats.StatSum.Recovered
+				out.OSDStatesPolicy = fullnessWaitBackfillFull(t, ctx, cluster, true, primary, victim.ID)
+				t.Logf("OSD_FULLNESS_LIVE_HELD case=%s baseline=%+v pg query: %.16384s", phase.name, b, raw)
+			})
 		}
+		samples, lastRaw := collectFullnessWindow(ctx, cluster, pgid, phase.revoke, &base, out.Samples, &out.SampleErrors, &out.StateAtEnd, ready, func(read barrierSample, raw []byte) (time.Time, error) {
+			events, err := minSizeLedger(ctx, cluster, client, fullnessLiveLedger)
+			ls := fullnessLiveSampleOf(base, read.Start, time.Now(), raw, nil, events, err)
+			live = append(live, ls)
+			return ls.End, ls.Err
+		}, time.Sleep, fail)
 		judged, err := judgeBarrier(samples, fullnessSpan, phase.revoke)
 		out.BeforeFirstHold, out.ToofullFor = judged.BeforeVerdictsByName, judged.HeldFor.Round(time.Second).String()
 		if err != nil {
@@ -507,7 +401,7 @@ func testOSDFullnessLiveClient(t *testing.T) {
 	harness.ExecCommand(t, ctx, client, "touch", fullnessLiveStop)
 	select {
 	case done := <-actor.done:
-		actorDone = true
+		actor.joined = true
 		if done.err != nil || done.result.ExitCode != 0 || !done.result.Complete() {
 			fail("live writer shutdown: %v exit %d: %.1024s", done.err, done.result.ExitCode, done.result.Stderr)
 		}

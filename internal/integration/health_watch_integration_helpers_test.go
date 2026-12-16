@@ -27,37 +27,24 @@ const healthWatchPool = "tc-health-watch"
 // can carry application data.
 func awaitHealthWatchEvent(t *testing.T, w *ceph.HealthWatch, fsid string, last *uint64, gaps *int, limit time.Duration, what string, want expect.Health) ceph.HealthWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if event.Health.FSID != fsid {
-				t.Fatalf("%s: event %d reports another FSID", what, event.Sequence)
-			}
-			result, err := want.Evaluate(event.Health)
-			if err != nil {
-				t.Fatalf("%s: event %d: %v", what, event.Sequence, err)
-			}
-			if result.Matched {
-				return event
-			}
-			t.Logf("%s: event %d %s: %v", what, event.Sequence, event.Kind, result)
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.HealthWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.HealthWatchEvent) bool {
+		t.Helper()
+		if event.Health.FSID != fsid {
+			t.Fatalf("%s: event %d reports another FSID", what, event.Sequence)
 		}
-	}
+		result, err := want.Evaluate(event.Health)
+		if err != nil {
+			t.Fatalf("%s: event %d: %v", what, event.Sequence, err)
+		}
+		if result.Matched {
+			return true
+		}
+		t.Logf("%s: event %d %s: %v", what, event.Sequence, event.Kind, result)
+
+		return false
+	})
 }
 
 func healthWatchCodes(event ceph.HealthWatchEvent) []string {
