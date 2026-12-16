@@ -505,7 +505,7 @@ func diff(base, head *snapshot) *deltaReport {
 	}
 	for _, h := range head.Packages {
 		b, ok := basePkgs[h.Package]
-		if !ok || b.counts() == h.counts() {
+		if !ok || b == h {
 			continue
 		}
 		report.Packages = append(report.Packages, packageDelta{Package: h.Package, Base: b, Head: h, Delta: subtract(h.counts(), b.counts())})

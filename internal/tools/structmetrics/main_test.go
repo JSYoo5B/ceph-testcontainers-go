@@ -647,3 +647,13 @@ func TestPackageLinesAndExportedDeclarations(t *testing.T) {
 		t.Fatalf("package row %+v", row)
 	}
 }
+
+func TestPackageOnlyChanges(t *testing.T) {
+	base := &snapshot{Packages: []packageRow{{Package: "pkg"}}}
+	for _, row := range []packageRow{{Package: "pkg", Lines: 1}, {Package: "pkg", ExportedDeclarations: 1}, {Package: "pkg", Files: 1}} {
+		head := &snapshot{Packages: []packageRow{row}}
+		if got := diff(base, head).Packages; len(got) != 1 || got[0].Head != row {
+			t.Fatalf("lost change %+v: %+v", row, got)
+		}
+	}
+}
