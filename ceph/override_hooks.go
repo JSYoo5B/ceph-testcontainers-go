@@ -248,8 +248,8 @@ func (overrideHooks) ProtectMGRModule(ctx context.Context, c *Container, name st
 		return nil
 	}
 	ownedNeed := slices.ContainsFunc(extensionsWith[serviceModules](c), func(state serviceModules) bool { return state.RequiresMGRModule(name) })
-	if name == "volumes" && (c.settings.requiresMGRModule("volumes") || ownedNeed) {
-		return errors.New("MGR volumes module is required by configured or owned CephFS filesystems")
+	if ownedNeed || (name == "volumes" && c.settings.requiresMGRModule(name)) {
+		return fmt.Errorf("MGR %s module is required by configured or owned CephFS filesystems", name)
 	}
 	data, err := c.conn().ceph(ctx, "fs", "dump", "--format", "json")
 	if err != nil {

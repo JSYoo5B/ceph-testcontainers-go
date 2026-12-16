@@ -72,10 +72,10 @@ func TestConfigNameKeepsLocalizedMGRIdentity(t *testing.T) {
 		t.Fatalf("distinct managers' entries refused as duplicates: %v", err)
 	}
 	for name, want := range map[string]string{
-		"osd-max-backfills":                   "osd_max_backfills",
-		"mgr/pg-autoscaler/sleep-interval":    "mgr/pg_autoscaler/sleep_interval",
+		"osd-max-backfills":                    "osd_max_backfills",
+		"mgr/pg-autoscaler/sleep-interval":     "mgr/pg_autoscaler/sleep_interval",
 		"mgr/dashboard/node-a/ssl-server-port": "mgr/dashboard/node-a/ssl_server_port",
-		"mgr/volumes/max_concurrent_clones":   "mgr/volumes/max_concurrent_clones",
+		"mgr/volumes/max_concurrent_clones":    "mgr/volumes/max_concurrent_clones",
 	} {
 		setting, err := normalizeConfigSetting(ConfigSetting{Section: "mgr", Name: name})
 		if err != nil || setting.Name != want {
@@ -91,7 +91,7 @@ func TestConfigNameKeepsLocalizedMGRIdentity(t *testing.T) {
 			t.Fatalf("%q accepted: %v", name, err)
 		}
 	}
-	// A stored name keeps the checks of the setters: hyphenated option
+	// Stored paths still reject malformed components: hyphenated option
 	// spelling and an invalid manager name are not native entries.
 	for _, name := range []string{"osd-max-backfills", "mgr/dashboard/node a/ssl_server_port"} {
 		if _, err := decodeConfiguration([]byte(fmt.Sprintf(`[{"section":"osd","mask":"","name":%q,"value":"3"}]`, name))); err == nil {

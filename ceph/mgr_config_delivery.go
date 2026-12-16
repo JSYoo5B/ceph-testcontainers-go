@@ -39,6 +39,10 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 	if manager == nil {
 		return errors.New("owned MGR configuration target is unavailable")
 	}
+	// A partial or terminated candidate has no MON session.
+	if manager.Container == nil || manager.terminated {
+		return nil
+	}
 	for {
 		state, err := manager.State(ctx)
 		if err != nil {

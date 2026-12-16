@@ -133,10 +133,16 @@ func decodeConfiguration(data []byte) ([]ConfigEntry, error) {
 		entry := row.ConfigEntry
 		// Native module options contain paths, and arbitrary stored string values
 		// need not satisfy the input restrictions of this fixture's setters.
-		setting, err := normalizeConfigSetting(ConfigSetting{Section: entry.Section, Mask: entry.Mask, Name: entry.Name})
-		if err != nil || setting.Mask != entry.Mask || setting.Name != entry.Name || row.StoredValue == nil {
+		name := entry.Name
+		if strings.HasPrefix(name, "mgr/") {
+			// Check the path shape without folding the stored identity.
+			name = strings.ToLower(name)
+		}
+		setting, err := normalizeConfigSetting(ConfigSetting{Section: entry.Section, Mask: entry.Mask, Name: name})
+		if err != nil || setting.Mask != entry.Mask || setting.Name != name || row.StoredValue == nil {
 			return nil, errors.New("invalid stored Ceph configuration entry")
 		}
+		setting.Name = entry.Name
 		key := configOverrideKey(setting)
 		if seen[key] {
 			return nil, errors.New("duplicate stored Ceph configuration entry")
