@@ -64,23 +64,30 @@ func TestRGWBucketEvidence(t *testing.T) {
 // successful command actually changed and whether the reply arrived.
 type bucketGateway struct {
 	*gwtest.AccountContainer
-	id     string
-	policy string
-	refuse bool
-	write  func(string) error
+	accountID string
+	id        string
+	policy    string
+	refuse    bool
+	write     func(string) error
 }
 
 func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	argv := gwtest.Argv(args)
 	if len(argv) > 0 && argv[0] == "radosgw-admin" {
 		cmd := strings.Join(gwtest.Command(argv), " ")
-		if cmd == "bucket stats" || strings.HasPrefix(cmd, "quota ") {
+		if cmd == "bucket stats" || strings.HasPrefix(cmd, "quota ") || cmd == "ratelimit get" {
 			flag := gwtest.Flag(argv)
 			if flag("--bucket") != "team/one" || flag("--tenant") != "" || flag("--uid") != "" {
 				return 0, nil, errors.New("wrong selector")
 			}
+			if cmd == "ratelimit get" {
+				return gwtest.Reply(args, 0, gwtest.Stream(false, []byte(`{"bucket_ratelimit":{"enabled":false,"max_read_ops":0,"max_write_ops":0,"max_read_bytes":0,"max_write_bytes":0}}`)))
+			}
 			if cmd == "bucket stats" {
 				data := fmt.Sprintf(`{"bucket":"one","tenant":"team","owner":"team$reader","marker":"m","id":%q,"bucket_quota":%s}`, f.id, f.policy)
+				if f.accountID != "" {
+					data = strings.Replace(data, "team$reader", f.accountID, 1)
+				}
 				return gwtest.Reply(args, 0, gwtest.Stream(false, []byte(data)))
 			}
 			if f.refuse {
@@ -224,5 +231,27 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 				t.Fatal("wrote through conflict or uncertain completion")
 			}
 		})
+	}
+}
+
+func TestAccountBucketSelectors(t *testing.T) {
+	base := gwtest.NewPlacementContainer()
+	f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "instance", accountID: "RGW12345678901234567", policy: `{"enabled":false,"max_objects":2,"max_size":-1}`}
+	owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
+	g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+	account, _ := testRootAccount(g, f.AccountContainer, f.accountID, "team")
+	user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team", Account: account})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := user.BucketStats(t.Context(), "one")
+	if err != nil || stats.Identity.Owner != f.accountID {
+		t.Fatalf("account bucket: %v", err)
+	}
+	if _, err := user.OverrideBucketQuota(t.Context(), stats.Identity, *stats.Quota); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := user.OverrideRateLimit(t.Context(), RateLimitScope{Bucket: "one"}, RateLimit{}); err != nil {
+		t.Fatal(err)
 	}
 }
