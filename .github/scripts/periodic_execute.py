@@ -20,6 +20,7 @@ import uuid
 
 import check_runtime_cleanup as cleanup
 import in_test_images
+import periodic_contracts as contracts
 import periodic_selection as selection
 import registry_pull
 import run_image_matrix as images
@@ -52,9 +53,28 @@ def characterization(log):
                 raise ValueError('duplicate characterization case cannot overwrite its first result')
             result[row['case']] = {'exit_code': row['code'],
                                   'stdout_sha256': hashlib.sha256(row['out'].encode()).hexdigest()}
+            if row['case'] == 'version':
+                result['version']['build'] = row['out'][:200]
     if set(result) != SCHEDULE_CASES:
         raise ValueError('characterization did not preserve every native control')
     return result
+
+
+def observations(plan, item, record, log, prepared):
+    rules = plan.get('contracts', {}).get(item['id'], {}).get('expectations', {})
+    if contracts.SCHEDULE in item['tests']:
+        record['characterization'] = characterization(log)
+    for parent, rule in rules.items():
+        if parent == contracts.SCHEDULE:
+            cases = record['characterization']
+            verdict = contracts.schedule_verdict(rule, cases, prepared.get('native_build'), cases['version']['build'])
+        else:
+            verdict = contracts.capability(log, parent, rule)
+        record.setdefault('observations', {})[parent] = verdict
+        if verdict in ('build_mismatch', 'unexpected_behavior'):
+            record['classification'] = 'compatibility_difference'
+        elif verdict != 'supported' and record['classification'] == 'passed':
+            record['classification'] = 'characterized'
 
 
 def stop(child):
@@ -211,6 +231,7 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
     plan = json.loads(plan_path.read_text())
     catalog = tags.load_catalog()
     selection.validate_plan(plan, catalog)
+    work_items = list(contracts.eligible(plan))
     revision = read_command(['git', 'rev-parse', 'HEAD'])
     if not trial and (revision.returncode or revision.stdout.strip() != plan['source_sha']
                       or read_command(['git', 'diff', '--quiet', 'HEAD']).returncode):
@@ -225,6 +246,9 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                'release': plan['release'], 'source': plan['images']['source'], 'images': plan['images'],
                'bug_compatibility': plan['bug_compatibility'], 'plan': plan, 'entries': [],
                'advances': False, 'complete': False, 'classification': 'not_started'}
+    if 'contracts' in plan:
+        receipt['exclusions'] = [dict(row, entry=key) for key, rule in plan['contracts'].items()
+                                 for row in rule['excluded']]
     if chunk is not None:
         # Chunks of one firing share the run attempt and can draw the same
         # cell: the chunk keeps their receipts apart.
@@ -241,6 +265,10 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
     environment['CEPH_TEST_PARALLEL'] = '1'
     try:
         print('Periodic cell ' + plan['cell'] + '; source ' + plan['source_sha'], flush=True)
+        contracts.verify_exclusions(plan)
+        if not work_items:
+            receipt.update(complete=True, classification='no_eligible_work')
+            return 0
         # Fresh hosted engines usually pass. Only insufficient admission permits
         # the existing standard hosted cleanup; shared hosts are never modified.
         def headroom(minimum):
@@ -271,7 +299,7 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
         # another selection/network of that profile in this run.
         binaries = {} if binaries is None else binaries
         bugs = ','.join(plan['bug_compatibility'])
-        for item in plan['entries']:
+        for item in work_items:
             record = {'id': item['id'], 'profile': item['profile'], 'tests': item['tests'], 'network': item['network'],
                       'native_started': False, 'classification': 'not_started', 'phases': {}}
             receipt['entries'].append(record)
@@ -306,6 +334,8 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                 args = [sys.executable, '.github/scripts/in_test_images.py', '--compile', str(compiled),
                         '--tests', ','.join(item['tests']), '--release', plan['release'],
                         '--directory', str(work / 'test-images')]
+                if 'contracts' in plan:
+                    args += ['--sample']
                 if plan['images']['layout'] == 'aggregate':
                     # One release and source for every Ceph role; helpers
                     # and services under test are still prepared.
@@ -338,11 +368,13 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                                             if record['phases']['native']['passed'] else
                                             'timeout' if record['phases']['native']['timed_out'] else
                                             report.get('classification', 'native_failure'))
-                if record['classification'] == 'passed' and (not record['phases']['native']['passed']
-                                                             or report.get('passed') is not True):
+                # Only this executor can award a characterized outcome.
+                if record['classification'] == 'characterized' or (
+                        record['classification'] == 'passed' and
+                        (not record['phases']['native']['passed'] or report.get('passed') is not True)):
                     record['classification'] = 'native_failure'
-                if 'TestDiscoveryTrashScheduleBoundary' in item['tests'] and report.get('passed'):
-                    record['characterization'] = characterization(work / 'native/native.log')
+                if record['classification'] == 'passed':
+                    observations(plan, item, record, work / 'native/native.log', prepared)
             except InterruptedError:
                 raise
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
@@ -372,11 +404,14 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
             print(item['id'] + ': ' + record['classification'], flush=True)
             if receipt['classification'] == 'cleanup_failure':
                 break
-        receipt['complete'] = (len(receipt['entries']) == len(plan['entries']) and
-                all(r['classification'] == 'passed' and r['native_started'] and r.get('cleanup', {}).get('passed')
+        receipt['complete'] = (len(receipt['entries']) == len(work_items) and
+                all(r['classification'] in ('passed', 'characterized') and r['native_started'] and r.get('cleanup', {}).get('passed')
                     for r in receipt['entries']))
         if receipt['classification'] != 'cleanup_failure':
             receipt['classification'] = 'passed' if receipt['complete'] else 'incomplete_or_failed'
+        if receipt['complete'] and (receipt.get('exclusions') or
+                                    any(r['classification'] == 'characterized' for r in receipt['entries'])):
+            receipt['classification'] = 'completed_with_differences'
     except InterruptedError:
         if receipt['classification'] != 'cleanup_failure':
             receipt['classification'] = 'interrupted'
@@ -391,7 +426,7 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
         receipt['advances'] = True
     finally:
         receipt['elapsed_seconds'] = round(time.monotonic() - started, 3)
-        receipt['unstarted_entries'] = [e['id'] for e in plan['entries'] if e['id'] not in
+        receipt['unstarted_entries'] = [e['id'] for e in work_items if e['id'] not in
                 {r['id'] for r in receipt['entries'] if r['native_started']}]
         persist(result_path, receipt)
         summary = os.environ.get('GITHUB_STEP_SUMMARY')
@@ -403,6 +438,11 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                           + (','.join(plan['bug_compatibility']) or 'none') + '`.\n\n'
                           + str(len(receipt['unstarted_entries'])) + ' planned entries never started native work. '
                           'Failed/interrupted attempts remain incomplete; later passes do not erase them.\n')
+                for row in receipt.get('exclusions', []):
+                    out.write(f"- Excluded {row['parent']} (requires {row['required']})\n")
+                for record in receipt['entries']:
+                    for parent, verdict in record.get('observations', {}).items():
+                        out.write(f"- {parent} — {verdict}\n")
     return 0 if receipt['complete'] else 1
 
 
@@ -424,7 +464,8 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
     persist(result_path, receipt)
     try:
         for plan in bundle['runs']:
-            if deadline - time.monotonic() < min(e['native_seconds'] for e in plan['entries']) + CLEANUP_RESERVE + 570:
+            work_items = list(contracts.eligible(plan))
+            if work_items and deadline - time.monotonic() < min(e['native_seconds'] for e in work_items) + CLEANUP_RESERVE + 570:
                 receipt['classification'] = 'budget_not_started'
                 break
             cell = selection.cell_name(plan)
@@ -443,6 +484,10 @@ def execute_bundle(plan_path, directory, trial=False, runner=command):
                                and all(row['complete'] for row in receipt['versions']))
         if receipt['classification'] == 'not_started':
             receipt['classification'] = 'passed' if receipt['complete'] else 'incomplete_or_failed'
+        if receipt['complete'] and any(r['classification'] != 'passed' for r in receipt['versions']):
+            receipt['classification'] = ('no_eligible_work' if all(r['classification'] == 'no_eligible_work'
+                                                                  for r in receipt['versions'])
+                                         else 'completed_with_differences')
     except InterruptedError:
         receipt['classification'] = 'interrupted'
     finally:
@@ -487,7 +532,7 @@ def main():
         run = execute_bundle if plan.get('schema') == selection.BUNDLE_SCHEMA else execute
         return run(args.plan, args.directory, args.trial)
     plan = json.loads(args.plan.read_text())
-    item = next(e for e in plan['entries'] if e['id'] == args.entry)
+    item = next(e for e in contracts.eligible(plan) if e['id'] == args.entry)
     return native(plan, item, args.directory, args.compile)
 
 

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import periodic_contracts as contracts
 import periodic_execute as executor
 import periodic_selection as sample
 import scenario_history
@@ -548,7 +549,9 @@ class SelectionTests(unittest.TestCase):
 
 
     def firing(self, mode='sample', seed='control', **kwargs):
-        return sample.chunked_plan(self.catalog, SHA, mode, NOW, seed=seed, **kwargs)
+        # Exercise the draw and sealing with fully eligible images.
+        with mock.patch.object(contracts, 'analyze', return_value=[]):
+            return sample.chunked_plan(self.catalog, SHA, mode, NOW, seed=seed, **kwargs)
 
     def test_a_firing_draws_its_chunks_in_turn_from_one_random_state(self):
         first = self.firing()
@@ -635,7 +638,7 @@ class ExecutionControls(unittest.TestCase):
                              for plan in sample.sample_plan(cls.catalog, SHA, 'sample', NOW, seed='cell-' + str(number))['runs']
                              if plan['images']['layout'] == 'aggregate')
 
-    def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False, plan=None, test_images=None):
+    def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False, plan=None, test_images=None, native_log=None):
         """Fake commands test admission/checkpoints only; they run no Ceph.
         test_images, when given, is the summary the fake preparation writes."""
         plan = self.plan if plan is None else plan
@@ -659,8 +662,11 @@ class ExecutionControls(unittest.TestCase):
             if phase == 'native':
                 path = Path(argv[argv.index('--directory') + 1])
                 item = next(e for e in plan['entries'] if e['id'] == argv[argv.index('--entry') + 1])
-                sample.write(path/'started.json', {'tests': sorted(item['tests'])})
+                selected = plan.get('contracts', {}).get(item['id'], item)['tests']
+                sample.write(path/'started.json', {'tests': sorted(selected)})
                 sample.write(path/'report.json', {'passed': True, 'classification': 'passed'})
+                if native_log is not None:
+                    (path/'native.log').write_text(native_log)
             if failure == 'interrupt_' + phase:
                 raise InterruptedError()
             return {'passed': phase != failure, 'exit_code': int(phase == failure), 'timed_out': False, 'elapsed_seconds': 1}
@@ -807,6 +813,121 @@ class ExecutionControls(unittest.TestCase):
             path.write_text('\n'.join(text.splitlines()[1:]))
             with self.assertRaises(ValueError):
                 executor.characterization(path)
+
+    def frozen(self, batch, release='19.2.7', source='upstream'):
+        item = next(e for e in sample.candidates(self.catalog).values()
+                    if e['profile']['batch'] == batch and e['network'] != 'bridge')
+        plan = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release, source=source,
+                                  profiles=item['profile']['id'])['runs'][0]
+        plan.update(mode='sample', reason='random_sample')
+        contracts.freeze(plan)
+        plan.pop('plan_sha256')
+        plan['plan_sha256'] = sample.digest(plan)
+        sample.validate_plan(plan, self.catalog)
+        return plan
+
+    @staticmethod
+    def messenger_rows(supported):
+        return [json.dumps({'parent': 'TestMessengerClientProfile' + name, 'subtest': subtest,
+                            'capability': contracts.KEY_TYPE, 'supported': supported})
+                for name, subtest in [('CRC', 'host'), ('AddressFamilies', 'ipv6'),
+                                      ('AddressFamilies', 'ipv4-mapped'), ('WithoutKeyTypes', '')]]
+
+    def test_matching_messenger_control_requires_native_evidence(self):
+        plan = self.frozen('messenger_client_cohorts', '20.2.3')
+        rule, = plan['contracts'].values()
+        self.assertEqual(rule['excluded'], [])
+        rows = self.messenger_rows(False)
+        code, result, _ = self.run_control(plan=plan, native_log='\n'.join(rows))
+        self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
+        record, = result['entries']
+        self.assertEqual(record['observations'], {
+            'TestMessengerClientProfileWithoutKeyTypes': 'unsupported_capability',
+            'TestMessengerClientProfileAddressFamilies': 'unsupported_capability',
+            'TestMessengerClientProfileCRC': 'unsupported_capability',
+        })
+        for invalid in [[], rows[:-1], rows[1:], rows[:2] + rows[3:], rows + rows[:1],
+                        rows[:-1] + self.messenger_rows(True)[-1:],
+                        rows[:2] + self.messenger_rows(True)[2:3] + rows[3:]]:
+            with self.subTest(rows=invalid):
+                self.assertNotEqual(self.run_control(plan=plan, native_log='\n'.join(invalid))[0], 0)
+        self.assertNotEqual(self.run_control('native', plan=plan, native_log='\n'.join(rows))[0], 0)
+
+    def test_other_profile_auth_cases_are_bound_to_the_selected_subtests(self):
+        profiles = self.frozen('messenger_client_profiles')
+        rule, = profiles['contracts'].values()
+        self.assertEqual({name: item['subtests'] for name, item in rule['expectations'].items()}, {
+            'TestMessengerClientProfileSecure': [''],
+            'TestMessengerClientProfileIdleTickets': [''],
+            'TestMessengerClientProfileDelayedManagers': [''],
+            'TestMessengerClientProfileUnreachableMonitor': [''],
+            'TestMessengerClientProfileModeRejection': ['monitors'],
+        })
+        cases = contracts.expectations({}, ['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
+        self.assertEqual(cases['TestRADOSMutationContracts']['subtests'], [''])
+        self.assertEqual(cases['TestMessengerClientProfileCRC']['subtests'], ['bridge'])
+
+    def test_image_conflicts_use_real_parent_reachability(self):
+        for batch, excluded in [('messenger_client_cohorts', 'TestMessengerClientProfileWithoutKeyTypes'),
+                                ('daemon_basics', 'TestAuthCiphersWithoutKeyTypeOption')]:
+            plan = self.frozen(batch)
+            rule, = plan['contracts'].values()
+            self.assertEqual({e['parent'] for e in rule['excluded']}, {excluded})
+            self.assertEqual(rule['excluded'][0]['required'], 'quay.io/ceph/ceph:v20.2.3')
+            self.assertEqual(rule['excluded'][0]['selected'], ['quay.io/ceph/ceph:v19.2.7'])
+            self.assertEqual(set(rule['tests']), set(plan['entries'][0]['tests']) - {excluded})
+            self.assertTrue(rule['tests'])
+            if batch == 'messenger_client_cohorts':
+                log = '\n'.join(self.messenger_rows(True)[:-1])
+                code, result, calls = self.run_control(plan=plan, native_log=log)
+                self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
+                self.assertEqual(result['entries'][0]['tests'], rule['tests'])
+                self.assertIn(','.join(rule['tests']), self.arguments[0])
+                self.assertIn('--sample', self.arguments[0])
+                self.assertEqual(calls.count('native'), 1)
+                self.assertFalse(sample.counter_projection([result])['counters'])
+                self.assertNotEqual(self.run_control('native', plan=plan)[0], 0)
+                self.assertNotEqual(self.run_control(plan=plan, cleanup_pass=False, native_log=log)[0], 0)
+                rule['excluded'][0]['required'] = 'other'
+                with self.assertRaises(ValueError):
+                    contracts.verify_exclusions(plan)
+
+    def test_no_eligible_work_has_no_native_credit_and_no_pulls(self):
+        plan = self.frozen('cephfs_authorization_isolation', '19.2.3', 'pruned')
+        code, result, calls = self.run_control(plan=plan)
+        self.assertEqual((code, calls, result['classification']), (0, [], 'no_eligible_work'))
+        self.assertFalse(result['advances'])
+        self.assertEqual(result['exclusions'][0]['parent'], 'TestCephFSAuthorizationIsolation')
+        matched = self.frozen('cephfs_authorization_isolation', '19.2.2', 'pruned')
+        self.assertEqual(len(list(contracts.eligible(matched))), 1)
+        plan['mode'] = 'targeted'
+        with self.assertRaises(ValueError):
+            contracts.validate(plan)
+
+    def test_only_structured_capability_evidence_after_native_pass_counts(self):
+        plan = self.frozen('daemon_basics')
+        parent = 'TestAuthCiphersAndTicketLifetimes'
+        row = json.dumps({'parent': parent, 'capability': contracts.KEY_TYPE, 'supported': False})
+        code, result, _ = self.run_control(plan=plan, native_log=row)
+        record, = result['entries']
+        self.assertEqual((code, record['classification']), (0, 'characterized'))
+        self.assertEqual(record['observations'], {parent: 'unsupported_capability'})
+        for log in ('unsupported', row + '\n' + row, row.replace('false', '0')):
+            self.assertNotEqual(self.run_control(plan=plan, native_log=log)[0], 0)
+        self.assertNotEqual(self.run_control('native', plan=plan, native_log=row)[0], 0)
+
+    def test_schedule_match_is_bound_to_build_and_all_controls(self):
+        for version, (build, empty) in contracts.SCHEDULE_BUILDS.items():
+            rule = contracts.expectations({'release': version}, [contracts.SCHEDULE])[contracts.SCHEDULE]
+            identity = 'ceph version ' + version + ' (' + build + ') squid (stable)'
+            cases = {name: {'exit_code': empty if 'empty-invalid' in name else
+                            22 if 'present-invalid' in name else 0} for name in executor.SCHEDULE_CASES}
+            self.assertEqual(contracts.schedule_verdict(rule, cases, identity, identity),
+                             'known_defect' if empty == 0 else 'matched_refusal')
+            self.assertEqual(contracts.schedule_verdict(rule, cases, identity, 'other'), 'build_mismatch')
+            for name in cases:
+                wrong = cases | {name: {'exit_code': 13}}
+                self.assertEqual(contracts.schedule_verdict(rule, wrong, identity, identity), 'unexpected_behavior')
 
     def test_cpu_baseline_requires_actual_loader_evidence(self):
         for text, want in [('x86-64-v3 (supported, searched)', True), ('x86-64-v2 (supported, searched)', False)]:
@@ -1027,8 +1148,9 @@ class CounterTests(unittest.TestCase):
             def firing():
                 sample.write(path, projection)
                 sample.write(path.with_name('groups.json'), index)
-                return sample.chunked_plan(self.catalog, SHA, 'sample', NOW, seed='groups',
-                                           counters_path=path, counters_status='read')
+                with mock.patch.object(contracts, 'analyze', return_value=[]):
+                    return sample.chunked_plan(self.catalog, SHA, 'sample', NOW, seed='groups',
+                                               counters_path=path, counters_status='read')
             with mock.patch.object(sample, 'pack_groups', side_effect=AssertionError('repacked saved groups')):
                 for bundle in firing()['chunks']:
                     selection = bundle['selection']

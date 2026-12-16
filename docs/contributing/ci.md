@@ -1080,12 +1080,16 @@ that cell and recorded under `ineligible` rather than run on a guessed image.
 sources, each named by its release tag or marked `artifact_unavailable`;
 the inventory refuses any other reference. A cell never falls back to the other source: a missing
 image, a refused pull or an unavailable optional contract stays that cell's
-outcome. The same holds for every Ceph image a selected test names itself:
-the cell refuses it rather than add a release or source, and records the
-entry as `contract_inapplicable`. Images that hold no Ceph, such as the netem
-helper or the Vault service, are prepared for the entry; a failed pull of one
-is the entry's `image_preparation_failure`, and neither outcome is a native
-start.
+outcome. Before freezing a random sample, the planner walks the images reachable
+from each selected parent with the same build tags and platform as the job.
+Each entry keeps its original draw and a `contracts` record with the eligible
+parents and exclusions. An explicit Ceph image already prepared for that cell
+can run. A parent requiring another image records `image_conflict`, the
+required and selected references and the declaration site. Eligible siblings
+still run. The executor checks exclusions against the source again and checks
+survivors against the compiled selection. Harness fallbacks use the prepared
+roles. Independent helpers still have to pull successfully. Targeted requests
+retain their strict preparation checks.
 
 **Precomputed groups.** After a sample, History saves groups of profile
 and network keys in [periodic/groups.json](https://github.com/JSYoo5B/ceph-testcontainers-go/blob/scenario-history/periodic/groups.json)
@@ -1246,6 +1250,27 @@ preparation failure or cancellation before execution. Native failures, timeouts,
 incomplete work, unavailable artifacts and ineligible environments remain
 separate outcomes. The first failure remains recorded; there is no automatic
 retry until green. Dirty cleanup stops the remaining cells too.
+
+A random cell with no eligible parents reports `no_eligible_work` without
+pulling images or claiming a start. Eligible work that finishes with exclusions
+or native characterizations reports `completed_with_differences`. Both can
+complete a job. Read the exclusions and each entry's `observations` in the
+receipt for the remaining gaps. Partial profiles receive no whole-profile
+counter or timing credit.
+
+The plan names the operations to observe before execution. For AES256K, the
+cipher and Messenger profile tests check key type support directly. Profiles
+that cannot use AES256K verify the refusal and exercise AES before recording
+the result. This also applies to the RADOS mutation profile. The plan requires
+evidence for each selected case, including both address families and the
+selected CRC network. Only a successful parent with complete, consistent
+evidence can report `unsupported_capability`. For the
+two directed schedule builds, the executor checks the client and control
+builds and every case exit code. Empty-policy malformed removals must return
+0 on the observed 19.2.2 build (`known_defect`) and 22 on the observed
+19.2.3 build (`matched_refusal`). Other builds outside those two selections
+remain observations. A changed build in a bound cell, unexpected outcome,
+missing evidence or failed control fails the sample.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
 `scenario-history` branch, keyed by run, attempt, chunk, release and image

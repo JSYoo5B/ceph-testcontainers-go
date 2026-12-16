@@ -269,6 +269,19 @@ class PreparationTests(unittest.TestCase):
         self.assertNotIn("classification", summary)
         self.assertEqual(self.sleeps, [])
 
+    def test_sample_reuses_only_exact_prepared_ceph_references(self):
+        current = "quay.io/ceph/ceph:v19.2.3"
+        self.use("prefix", "quay.io/ceph/ceph:v")
+        self.use("image", current)
+        self.use("image", "hashicorp/vault:1.21.4")
+        planned, skipped = prepare.plan_images(self.engine.analysis, "19.2.3", True, True, (current,))
+        self.assertEqual([x["reference"] for x in planned], ["hashicorp/vault:1.21.4"])
+        self.assertEqual([x["reference"] for x in skipped], [current, current])
+        with self.assertRaisesRegex(ValueError, "differs from prepared"):
+            prepare.plan_images(self.engine.analysis, "19.2.3", True, True, ("quay.io/ceph/ceph:v19.2.2",))
+        with self.assertRaisesRegex(ValueError, "discovery contract"):
+            prepare.plan_images(self.engine.analysis, "19.2.3", True, True)
+
     def test_discovery_prepares_helper_images_beside_the_aggregate(self):
         # The recorded rgw_fixtures and cephfs_mirror_path_fault analyses on
         # supported and historical aggregate cells: Vault and the netem
