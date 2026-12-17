@@ -286,6 +286,8 @@ func checkRoleOverride(t *testing.T, ctx context.Context, p s3Probe, key *rgw.S3
 	defer cancel()
 	cmd := exec.CommandContext(ctx, p.path, "-hold", "-operation", "get", "-endpoint", p.endpoint, "-region", p.region, "-bucket", bucket, "-object", "allowed", "-role-arn", initial.ARN)
 	cmd.Env = []string{"AWS_ACCESS_KEY_ID=" + access, "AWS_SECRET_ACCESS_KEY=" + secret}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +302,7 @@ func checkRoleOverride(t *testing.T, ctx context.Context, p s3Probe, key *rgw.S3
 	defer func() {
 		_ = in.Close()
 		if err := cmd.Wait(); err != nil {
-			t.Error("held session failed", err)
+			t.Errorf("held session failed: %v (context: %v) %s", err, ctx.Err(), strings.TrimSpace(stderr.String()))
 		}
 	}()
 	decoder := json.NewDecoder(out)
@@ -319,8 +321,11 @@ func checkRoleOverride(t *testing.T, ctx context.Context, p s3Probe, key *rgw.S3
 		}
 		for {
 			var held s3ProbeResult
-			if _, err := io.WriteString(in, "get\n"); err != nil || decoder.Decode(&held) != nil {
-				t.Fatal("held session GET failed")
+			if _, err := io.WriteString(in, "get\n"); err != nil {
+				t.Fatalf("request held session GET: %v", err)
+			}
+			if err := decoder.Decode(&held); err != nil {
+				t.Fatalf("decode held session GET: %v", err)
 			}
 			first := p.runAs(t, ctx, key, initial.ARN, "get", bucket, "allowed", "")
 			second := p.runAs(t, ctx, key, initial.ARN, "get", bucket, "excluded", "")

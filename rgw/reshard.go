@@ -10,8 +10,13 @@ import (
 )
 
 // BucketReshardState brackets a queue and status sample with bucket stats.
-// InstanceChanged reports a different identity, which cannot distinguish
-// resharding from deletion and recreation. Stable requires matching identity
+// InstanceChanged means the two identities differ. That alone cannot prove
+// a reshard. On Ceph 20.2.5, a queued reshard from 11 to 17 shards changed
+// NumShards but preserved ID and marker across processing. Recreating the
+// same name changed ID. These before and after observations do not establish
+// what happens mid-transition or on other releases.
+//
+// Stable requires matching identity
 // and layout and a full set of status rows. If neither flag is true the
 // evidence is inconclusive. Only stable samples carry shard states, in
 // native order. Idle shards can coexist with a queued request.
