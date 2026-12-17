@@ -894,6 +894,8 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
     save(record)
     options = "name=%s,secret=%s,mds_namespace=%s,fsid=%s,ms_mode=prefer-crc,noshare,mount_timeout=%d,osd_request_timeout=%d" % (
         spec["user"], secret, spec["filesystem"], spec["fsid"], max(1, int(seconds)), max(1, int(seconds)))
+    if spec.get("recover_session") in ("no", "clean"):
+        options += ",recover_session=" + spec["recover_session"]
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -971,7 +973,7 @@ def cmd_annotate(rid, values, lock_seconds):
     record = load(rid)
     if record is None or record.get("phase") != "confirmed":
         refuse("invalid", "no confirmed record")
-    record.setdefault("native", {}).update({k: v for k, v in values.items() if k in ("session_id",)})
+    record.setdefault("native", {}).update({k: v for k, v in values.items() if k in ("session_id", "session_address")})
     save(record)
     emit(status="ok")
 

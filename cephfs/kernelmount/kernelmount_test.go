@@ -16,6 +16,7 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("valid config: %+v, %v", config, err)
 	}
 	for name, mutate := range map[string]func(*Config){
+		"unbounded flags":  func(c *Config) { c.RecoverSession = "clean,ro" },
 		"no filesystem":    func(c *Config) { c.Filesystem = nil },
 		"no client":        func(c *Config) { c.Client = nil },
 		"relative root":    func(c *Config) { c.Root = "volumes" },
@@ -50,5 +51,18 @@ func TestMountFailure(t *testing.T) {
 func TestRunNeedsOneConfig(t *testing.T) {
 	if _, err := Run(t.Context(), "img"); err == nil {
 		t.Fatal("Run without WithConfig succeeded")
+	}
+}
+
+func TestRecoveryEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		policy, options string
+		want            bool
+	}{
+		{"", "rw", true}, {"no", "ro", true}, {"no", "", false}, {"clean", "rw", false}, {"clean", "rw,recover_session=clean", true}, {"no", "rw,recover_session=clean", false}, {"clean", "rw,recover_session=no,recover_session=clean", false},
+	} {
+		if policyMatches(tc.policy, tc.options) != tc.want {
+			t.Errorf("unexpected evidence %+v", tc)
+		}
 	}
 }

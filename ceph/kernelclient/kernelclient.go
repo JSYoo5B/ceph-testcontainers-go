@@ -115,6 +115,8 @@ type Request struct {
 	Filesystem string `json:"filesystem"`
 	Root       string `json:"root"`
 	Hostname   string `json:"hostname"`
+	// RecoverSession is the requested CephFS reconnect policy, empty for the kernel default.
+	RecoverSession string `json:"recover_session,omitempty"`
 	// HelperNetwork is a map or mount from the network namespace of the
 	// fixture's helper instead of the engine daemon's.
 	HelperNetwork bool `json:"helper_network"`
@@ -169,6 +171,8 @@ type CephFSMount struct {
 	Hostname string `json:"hostname"`
 	// SessionID is the MDS session ID, when the fixture located it.
 	SessionID uint64 `json:"session_id"`
+	// SessionAddress includes the nonce of the original session.
+	SessionAddress string `json:"session_address,omitempty"`
 }
 
 // RBDMount is the filesystem mount of a kernel RBD mapping that rbd/krbd

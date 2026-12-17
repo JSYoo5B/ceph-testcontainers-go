@@ -307,7 +307,7 @@ standby.
 `session.List`, by `Mount.SessionID`) fences that client alone: the address
 carries its nonce, so another mount of the same engine, which Ceph sees at
 the same IP, keeps its session and I/O (`TestCephFSKernelMountEviction`).
-The MDS removes the fenced session. The fixture mounts with the kernel's
+The MDS removes the fenced session. By default the fixture omits the option and uses the kernel's
 default `recover_session=no`, so the fenced client does not recover: reads,
 writes and lookups through it fail (with `EACCES` on Linux 6.8) until it is
 unmounted, and it cannot overwrite what other clients write. Recovery is a
@@ -320,6 +320,18 @@ helper and a second `Terminate` returns nil without the mount's outcome, so
 a retry does not show that the stale side is gone. `Restore` removes only the
 entry it added; an entry that Ceph added itself, such as on an MDS eviction,
 stays.
+
+Set `Config.RecoverSession` to `"no"` to request that behavior explicitly,
+or `"clean"` to let the kernel reconnect after eviction. Linux 6.8 omits
+`no` from mountinfo for both default and explicit requests. A successful
+clean mount must report `recover_session=clean` in `Mount.Options`.
+A kernel refusal or missing confirmation is an error. Clean recovery
+can retain the mount ID and numeric client ID while changing the endpoint
+nonce. Compare `CurrentSession(ctx)` with `Mount.SessionAddress`.
+`Observe` retains the original session fields. A peer can take the old
+lock and reads can fail even on a new descriptor for the same inode while
+the old one remains open. The application decides when to close, reopen,
+verify flushed bytes and reacquire locks. The fixture never retries writes.
 
 ## Limits
 
