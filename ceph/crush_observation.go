@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -51,6 +52,10 @@ type CRUSHPool struct {
 
 // CRUSHHierarchy reads the cluster's CRUSH buckets, leaves and pool rules.
 // It refuses an FSID or epoch change and checks owned OSD registrations.
+// Unlinked devices and parentless buckets remain visible without an inferred
+// parent. Unreferenced deviceN placeholders for gaps in the OSDMap are
+// omitted. A dangling child reference, cycle or other unknown OSD fails the read.
+// A take step targeting a non-root bucket leaves Placement nil.
 // The topology lock excludes fixture mutations. External changes can occur
 // immediately after the last read. Compare ObjectPlacement and client reads
 // separately when checking data movement.
@@ -108,6 +113,9 @@ func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, c
 			return zero, invalid
 		}
 		if i == 0 {
+			if err := result.decodeTree(data, dump); err != nil {
+				return zero, err
+			}
 			first = dump
 			continue
 		}
@@ -136,16 +144,22 @@ func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, c
 				return zero, invalid
 			}
 			pool := CRUSHPool{ID: *p.ID, Name: *p.Name, RuleID: rule.id, RuleName: rule.name}
-			if placement, err := rule.placement(); err == nil {
+			if placement, err := rule.placement(); err == nil && result.hasRoot(rule.steps[0].itemName) {
 				pool.Placement = &placement
 			}
 			result.Pools = append(result.Pools, pool)
 		}
 	}
-	if err := result.decodeTree(data, first); err != nil {
-		return zero, err
-	}
 	return result, nil
+}
+
+func (h CRUSHHierarchy) hasRoot(name string) bool {
+	for _, b := range h.Buckets {
+		if b.Type == "root" && b.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
@@ -171,11 +185,18 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 		return invalid
 	}
 	known, child := map[int]bool{}, map[int]bool{}
+	seenDevices := map[int]bool{}
 	for _, d := range tree.Devices {
-		if d.ID == nil || *d.ID < 0 || known[*d.ID] || d.Name == "" {
+		if d.ID == nil || *d.ID < 0 || seenDevices[*d.ID] || d.Name == "" {
 			return invalid
 		}
+		seenDevices[*d.ID] = true
 		osd, ok := dump.osds[*d.ID]
+		if !ok && d.Name == "device"+strconv.Itoa(*d.ID) && d.Class == "" {
+			// A purged slot is not a registered device. Leave it out of
+			// known so an edge referencing the hole still fails below.
+			continue
+		}
 		if !ok {
 			return invalid
 		}
@@ -202,16 +223,6 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 	}
 	for id := range child {
 		if !known[id] {
-			return invalid
-		}
-	}
-	for _, d := range h.Devices {
-		if !child[d.ID] {
-			return invalid
-		}
-	}
-	for _, b := range h.Buckets {
-		if !child[b.ID] && b.Type != "root" {
 			return invalid
 		}
 	}
