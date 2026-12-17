@@ -7,7 +7,7 @@ OK_LINE = re.compile(r"ok[ \t]+(\S+)[ \t]+[0-9]+(?:\.[0-9]+)?s[ \t]*")
 
 
 class Log:
-    def __init__(self, lines):
+    def __init__(self, lines, *, recursive_packages=None):
         self.runs, self.results = [], []
         self.passes, self.failures, self.skips = [], [], []
         self.run_positions, self.pass_positions = {}, {}
@@ -31,6 +31,15 @@ class Log:
             elif line == "PASS":
                 self.package_passes.append(index)
             elif re.match(r"^ok(?:\s|$)", line):
+                # A recursive -run also reports packages without a matching test.
+                # Remove only a complete foreign empty block. Keep all failures
+                # and never let its PASS complete another package.
+                if recursive_packages is not None and line.endswith(" [no tests to run]"):
+                    empty = OK_LINE.fullmatch(line.removesuffix(" [no tests to run]"))
+                    if (empty and empty[1] not in recursive_packages
+                            and self.package_passes and self.package_passes[-1] == index - 1):
+                        self.package_passes.pop()
+                        continue
                 match = OK_LINE.fullmatch(line)
                 self.packages.append((index, match[1] if match else None))
 

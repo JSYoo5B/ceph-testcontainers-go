@@ -181,6 +181,7 @@ def source_manifest(root):
     # label as proof of unmodified source. Generated output is never included.
     paths = {root / "Makefile", root / "go.mod", root / "go.sum",
              root / ".github/scripts/run_image_matrix.py",
+             root / ".github/scripts/go_test_log.py",
              root / ".github/scripts/registry_pull.py"}
     for directory in ("ceph", "cephfs", "rgw", "rbd", "internal"):
         paths.update((root / directory).rglob("*.go"))
@@ -200,8 +201,9 @@ def source_manifest(root):
 
 
 def completed_tests(path, module):
+    packages = [module + "/" + name for name in EXPECTED_PACKAGES]
     with path.open(encoding="utf-8", errors="replace") as log:
-        parsed = go_test_log.Log(log)
+        parsed = go_test_log.Log(log, recursive_packages=packages)
     runs = [name for name in parsed.runs if "/" not in name]
     results, duplicates = {}, []
     for status, name in parsed.results:
@@ -212,7 +214,7 @@ def completed_tests(path, module):
     failures, skips = parsed.failures, parsed.skips
     package_passes = [name.removeprefix(module + "/") for _, name in parsed.packages
                       if name and name.startswith(module + "/")]
-    package_failure = not parsed.completed_packages([module + "/" + name for name in EXPECTED_PACKAGES])
+    package_failure = not parsed.completed_packages(packages)
     expected = set(EXPECTED_TESTS)
     missing = sorted(expected.difference(results))
     unexpected = sorted((set(results) | set(runs)).difference(expected))

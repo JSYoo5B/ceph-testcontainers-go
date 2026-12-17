@@ -92,6 +92,7 @@ class MatrixTests(unittest.TestCase):
         self.write("go.mod", "module " + MODULE + "\n\ngo 1.25.0\n")
         self.write("go.sum", "example\n")
         self.write(".github/scripts/run_image_matrix.py", SCRIPT.read_text())
+        self.write(".github/scripts/go_test_log.py", SCRIPT.with_name("go_test_log.py").read_text())
         self.write(".github/scripts/registry_pull.py", SCRIPT.with_name("registry_pull.py").read_text())
         self.write("ceph/ceph.go", 'package ceph\n')
         self.write("internal/integration/lifecycle.go", "package integration\n")
@@ -605,6 +606,29 @@ class MatrixTests(unittest.TestCase):
                 key = "skipped" if status == "SKIP" else "failed"
                 self.assertEqual(self.summary()["tests"][key], ["TestClusterLifecycle/client"])
 
+    def test_recursive_selection_includes_packages_without_matching_tests(self):
+        def empty(package):
+            return ("testing: warning: no tests to run\nPASS\nok  \t" + MODULE + "/internal/integration/"
+                    + package + "\t0.33s [no tests to run]\n")
+
+        def block(package, indexes):
+            return "".join("=== RUN   " + runner.EXPECTED_TESTS[i] + "\n--- PASS: " + runner.EXPECTED_TESTS[i]
+                           + " (1.23s)\n" for i in indexes) + "PASS\nok\t" + MODULE + "/" + package + "\t2.34s\n"
+
+        root, fs, rbd, rgw = runner.EXPECTED_PACKAGES
+        good = (block(root, [0, 4]) + block(fs, [2, 7]) + empty("experiments/cephfs_fscrypt")
+                + empty("harness") + block(rbd, [1, 5, 6]) + block(rgw, [3, 8]))
+        path = self.write("recursive.log", good)
+        result = runner.completed_tests(path, MODULE)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["package_passes"], list(runner.EXPECTED_PACKAGES))
+        for invalid in (good.replace("2.34s", "(cached)", 1),
+                        good.replace("2.34s", "2.34s [no tests to run]", 1),
+                        good.replace("PASS\nok\t" + MODULE + "/" + root + "\t2.34s\n", "", 1),
+                        good + block(root, []), good + "FAIL\t" + MODULE + "/internal/integration/harness\n"):
+            path.write_text(invalid)
+            self.assertFalse(runner.completed_tests(path, MODULE)["passed"])
+
     def test_completion_parser_rejects_cached_missing_start_duplicate_and_foreign_scope(self):
         good = passing_log()
         variants = {
@@ -626,6 +650,7 @@ class MatrixTests(unittest.TestCase):
     def test_source_manifest_binds_go_shell_and_target_and_changes_with_input(self):
         manifest = runner.source_manifest(self.root)
         paths = {entry["path"] for entry in manifest["files"]}
+        self.assertIn(".github/scripts/go_test_log.py", paths)
         self.assertTrue({"Makefile", "go.mod", "go.sum", "ceph/ceph.go", "ceph/internal/scripts/essential.sh"}.issubset(paths))
         self.write("ceph/internal/scripts/essential.sh", "#!/bin/sh\nprintf changed\n")
         self.assertNotEqual(manifest["sha256"], runner.source_manifest(self.root)["sha256"])
