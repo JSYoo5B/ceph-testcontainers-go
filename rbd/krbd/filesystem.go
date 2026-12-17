@@ -55,6 +55,8 @@ func (XFS) filesystem() {}
 // Btrfs selects a whole-device, single-member Btrfs top-level tree.
 // Fields have the same meaning as on Ext4. Use mkfs.btrfs in FormatImage
 // and allow space for metadata (512 MiB with btrfs-progs 6.2).
+// For a clean snapshot set only Source. The engine must support temporary
+// FSIDs. Run neither formats clones nor changes their on-disk UUIDs.
 type Btrfs struct {
 	SizeMiB     int
 	FormatImage string
@@ -363,7 +365,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.checkRegistration(ctx, f.kind); err != nil {
+	if err := c.checkRegistration(ctx, f.kind, f.Source != nil); err != nil {
 		return err
 	}
 	if f.Source == nil {
@@ -583,8 +585,8 @@ func (c *Container) verifyClone(ctx context.Context) error {
 // checkRegistration refuses an engine kernel without the selected filesystem type
 // before anything is created: a mount of an unregistered type would ask the
 // kernel for a module.
-func (c *Container) checkRegistration(ctx context.Context, kind string) error {
-	result, err := supervised.Command(ctx, c.Container, kind+" probe", 30*time.Second, 64<<10, 8<<10, "cat", "/proc/filesystems")
+func (c *Container) checkRegistration(ctx context.Context, kind string, clone bool) error {
+	result, err := supervised.Command(ctx, c.Container, kind+" probe", 30*time.Second, 64<<10, 8<<10, krbdconfig.RegistrationProbe(kind, clone)...)
 	if err != nil {
 		return kernelowner.Classify(ctx, operation, err)
 	}
@@ -594,6 +596,9 @@ func (c *Container) checkRegistration(ctx context.Context, kind string) error {
 	}
 	if registered {
 		return nil
+	}
+	if kind == "btrfs" && clone {
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Err: errors.New("Btrfs or temporary FSID support unavailable; nothing was created")}
 	}
 	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Err: fmt.Errorf("the engine kernel has no %s filesystem type registered; nothing was created and no module was requested", kind)}
 }

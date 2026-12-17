@@ -37,3 +37,13 @@ func FormatterProbe(kind string) string {
 	}
 	return "command -v mkfs." + kind + " || exit 42"
 }
+
+// RegistrationProbe also checks that the kernel advertises temporary
+// FSIDs for duplicate single-device Btrfs clones. The feature file can
+// contain zero. Only the per-mount member check proves actual isolation.
+func RegistrationProbe(kind string, clone bool) []string {
+	if kind == "btrfs" && clone {
+		return []string{"sh", "-c", "if test -r /sys/fs/btrfs/features/temp_fsid; then cat /proc/filesystems; fi"}
+	}
+	return []string{"cat", "/proc/filesystems"}
+}

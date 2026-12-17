@@ -66,7 +66,7 @@ func TestExt4Registered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			helper := &probeHelper{probe: supervised.Result{ExitCode: tc.exit, Stdout: []byte(tc.stdout)}}
 			c := &Container{Container: helper}
-			if err := c.checkRegistration(t.Context(), "ext4"); !errors.Is(err, tc.want) {
+			if err := c.checkRegistration(t.Context(), "ext4", false); !errors.Is(err, tc.want) {
 				t.Fatalf("ext4 probe returned %v, want %v", err, tc.want)
 			}
 		})

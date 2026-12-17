@@ -1041,6 +1041,12 @@ func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testc
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkOrphanMount(t, ctx, cluster, m)
+}
+
+func checkOrphanMount(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container) {
+	t.Helper()
+	helperImage := harness.StaticFacts(cluster).Images.Client
 	sut := startSUT(t, ctx, m, fsUser)
 	written := fsMust(t, ctx, sut, writePayloadScript("orphan", "/data/payload"))
 	if err := m.Container.Terminate(ctx); err != nil {

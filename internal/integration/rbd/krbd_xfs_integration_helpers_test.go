@@ -21,7 +21,7 @@ import (
 
 // The prototype populates the seed offline. No writer has the device open
 // when we snapshot it, and no journal replay is needed to obtain the file.
-func checkXFSClones(t *testing.T, tools string, opts ...testcontainers.ContainerCustomizer) {
+func checkTreeClones(t *testing.T, tools, kind string, reverse bool, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	cluster, admin, client := fsCluster(t, ctx, opts...)
@@ -38,7 +38,17 @@ func checkXFSClones(t *testing.T, tools string, opts ...testcontainers.Container
 	raw := requireKRBD(t, ctx, cluster, config("seed", nil))
 	writer := startContainer(t, ctx, tools, raw.WithDevice("/dev/xvdb"))
 	baseline := fsMust(t, ctx, writer, writePayloadScript("seed", "/tmp/seed"))
-	fsMust(t, ctx, writer, `set -e
+	if kind == "btrfs" {
+		fsMust(t, ctx, writer, `set -e
+mkdir /tmp/tree
+mv /tmp/seed /tmp/tree/payload
+chmod 750 /tmp/tree
+chmod 640 /tmp/tree/payload
+chown -R 1000:1000 /tmp/tree
+mkfs.btrfs -q -K -r /tmp/tree /dev/xvdb </dev/null
+sync`)
+	} else {
+		fsMust(t, ctx, writer, `set -e
 cat >/tmp/proto <<'PROTO'
 ignored
 0 0
@@ -49,6 +59,7 @@ PROTO
 mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m
 dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync
 sync`)
+	}
 	id := fsMust(t, ctx, writer, "blkid -s UUID -o value /dev/xvdb")
 	if err := writer.Terminate(ctx); err != nil {
 		t.Fatal(err)
@@ -65,10 +76,26 @@ sync`)
 	}
 	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: rbdID(t, ctx, admin, seed), SnapshotID: snap}
 	digest := namespaceDigest(t, ctx, admin, seed+"@base")
-	clone := krbd.XFS{Source: &src}
+	from := func(source *krbd.SnapshotSource) krbd.Filesystem {
+		if kind == "btrfs" {
+			return krbd.Btrfs{Source: source}
+		}
+		return krbd.XFS{Source: source}
+	}
+	clone := from(&src)
 	checkFilesystemPreflight(t, ctx, cluster, clone, "")
-	a := requireKRBD(t, ctx, cluster, config("a", clone))
-	b := requireKRBD(t, ctx, cluster, config("b", clone))
+	first, second := "a", "b"
+	if reverse {
+		first, second = second, first
+	}
+	a := requireKRBD(t, ctx, cluster, config(first, clone))
+	b := requireKRBD(t, ctx, cluster, config(second, clone))
+	if reverse {
+		a, b = b, a
+	}
+	if kind == "btrfs" && (a.Mount.RuntimeFSID == b.Mount.RuntimeFSID || a.Mount.Device == b.Mount.Device) {
+		t.Fatal("shared Btrfs runtime identity")
+	}
 	if a.Device.Device == b.Device.Device || a.Prepared.ID == b.Prepared.ID || a.Mount.MountPoint == b.Mount.MountPoint {
 		t.Fatal("clones share device, image or mount")
 	}
@@ -84,11 +111,22 @@ sync`)
 		if !ok || info["id"] != m.Prepared.ID || m.Device.ImageID != m.Prepared.ID || parent["id"] != src.ImageID || parent["pool_namespace"] != "trees" || parent["snapshot"] != "base" || m.Prepared.Parent == nil || *m.Prepared.Parent != src {
 			t.Fatalf("child %+v parent %v", m.Prepared, parent)
 		}
-		if err != nil || mount.UUID != id || mount.Type != "xfs" || mount.Device != fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor) || !slices.Contains(strings.Split(mount.Options, ","), "nouuid") {
+		if err != nil {
+			t.Fatal(err)
+		}
+		member := mount.Device
+		if kind == "btrfs" {
+			member = mount.MemberDevice
+			t.Logf("Btrfs clone %s %+v", m.Prepared.ID, mount)
+			if mount.RuntimeFSID == "" || !slices.Contains(strings.Split(mount.Options, ","), "subvolid=5") {
+				t.Fatal(mount)
+			}
+		}
+		if mount.UUID != id || mount.Type != kind || member != fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor) || (kind == "xfs") != slices.Contains(strings.Split(mount.Options, ","), "nouuid") {
 			t.Fatalf("clone mount %+v: %v", mount, err)
 		}
 		sut := startSUT(t, ctx, m, fsUser)
-		if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mount.Device, Root: "/", Type: "xfs", Source: m.Device.Path}) {
+		if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mount.Device, Root: "/", Type: kind, Source: m.Device.Path}) {
 			t.Fatal(got)
 		}
 		if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data /data/payload"); got != "1000:1000 750\n1000:1000 640" {
@@ -121,7 +159,7 @@ sync`)
 	}
 	stale := src
 	stale.SnapshotID++
-	for name, f := range map[string]krbd.Filesystem{"stale": krbd.XFS{Source: &stale}, "wrong-type": krbd.Ext4{Source: &src}} {
+	for name, f := range map[string]krbd.Filesystem{"stale": from(&stale), "wrong-type": krbd.Ext4{Source: &src}} {
 		partial, err := runKRBD(t, ctx, cluster, config(name, f))
 		if !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Fatalf("%s: %v", name, err)
@@ -140,7 +178,13 @@ sync`)
 		if err := []testcontainers.Container{sa, sb}[i].Terminate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := harness.TerminateKRBD(t, ctx, m); err != nil {
+		if kind == "btrfs" && i == 0 {
+			checkOrphanMount(t, ctx, cluster, m)
+			if rbdID(t, ctx, admin, "trees/"+m.Prepared.Name) != m.Prepared.ID {
+				t.Fatal("orphan image replaced")
+			}
+			harness.ExecOutput(t, ctx, admin, "rbd", "rm", fsPool+"/trees/"+m.Prepared.Name)
+		} else if err := harness.TerminateKRBD(t, ctx, m); err != nil {
 			t.Fatal(err)
 		}
 		requireKernelReleased(t, ctx, cluster, m)
