@@ -47,7 +47,7 @@ func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomi
 	checkAccounts := func(stage string) {
 		t.Helper()
 		for _, g := range []*rgw.Gateway{plain, gateway} {
-			name := g.GatewayName + "-" + stage
+			name := g.DaemonName + "-" + stage
 			createCtx, stop := context.WithTimeout(ctx, 40*time.Second)
 			a, err := account.Create(createCtx, g, account.Config{Name: name})
 			stop()

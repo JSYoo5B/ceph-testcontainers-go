@@ -42,11 +42,14 @@ const leaseWatchDefaultInterval = 5 * time.Second
 // two reads, and a read equal to the previous one produces no event even
 // though time passed.
 type LeaseWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *Status
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            *Status
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Status *Status
+	Err    error
 }
 
 // LeaseWatch is a running watch of one leased snapshot schedule. One
@@ -201,6 +204,9 @@ func startLeaseWatch(ctx context.Context, settings watch.Settings, name string, 
 				s.Retention = maps.Clone(s.Retention)
 				s.Raw = bytes.Clone(s.Raw)
 				e.Status = &s
+			}
+			if err == nil {
+				e.Payload = e.Status
 			}
 			return e
 		},

@@ -38,11 +38,14 @@ const cloneWatchDefaultInterval = 3 * time.Second
 // consumer may keep or change. Two statuses separated by a gap, or simply by
 // the polling interval, do not establish the transitions in between.
 type CloneWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *CloneStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            *CloneStatus
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Status *CloneStatus
+	Err    error
 }
 
 // CloneWatch is a running watch of one owned clone request. One goroutine
@@ -170,6 +173,9 @@ func startCloneWatch(ctx context.Context, settings watch.Settings, name string, 
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			if err == nil {
 				e.Status = copyCloneStatus(s)
+			}
+			if err == nil {
+				e.Payload = e.Status
 			}
 			return e
 		},

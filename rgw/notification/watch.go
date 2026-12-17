@@ -20,12 +20,16 @@ const watchOperation = "watch RGW notification queue"
 // on a gap, when Err describes the failed read. Each successful event
 // owns its copies. Delivery policy changes alone do not trigger events.
 type QueueWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *QueueSnapshot
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Topic             *Metadata
-	Stats             *Stats
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Topic *Metadata
+	// Deprecated: As of v1.4.0, use Payload.Stats.
+	Stats *Stats
+	Err   error
 }
 
 // QueueWatch polls one persistent topic until stopped or its identity is lost.
@@ -70,8 +74,17 @@ func (w *QueueWatch) Stop() error {
 // Samples can miss transitions. Verify delivery at the receiver even
 // when the queue drains. Call Stop before cleaning up the gateway.
 //
+// Deprecated: As of v1.4.0, use WatchTopicQueue.
+//
 //purpose:observation
 func WatchQueue(ctx context.Context, g *rgw.Gateway, topic Topic, cfg ceph.WatchConfig) (*QueueWatch, error) {
+	return WatchTopicQueue(ctx, g, cfg, topic)
+}
+
+// WatchTopicQueue observes the same target as WatchQueue with the watch configuration immediately after the parent.
+//
+//purpose:observation
+func WatchTopicQueue(ctx context.Context, g *rgw.Gateway, cfg ceph.WatchConfig, topic Topic) (*QueueWatch, error) {
 	return watchQueue(ctx, gwbase.Of(g), topic, cfg)
 }
 
@@ -103,6 +116,9 @@ func watchQueue(ctx context.Context, g *gwbase.Core, topic Topic, cfg ceph.Watch
 			if err == nil {
 				e.Stats = &s.Stats
 				e.Topic = &s.Topic
+			}
+			if err == nil {
+				e.Payload = &s
 			}
 			return e
 		},

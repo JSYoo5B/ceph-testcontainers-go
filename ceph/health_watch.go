@@ -37,11 +37,14 @@ const healthWatchDefaultInterval = 5 * time.Second
 // in between: a check can appear and clear unseen. On a WatchGap, Health is
 // zero and Err is the failure.
 type HealthWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *HealthSnapshot
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	Health            HealthSnapshot
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Health HealthSnapshot
+	Err    error
 }
 
 // HealthWatch is a running watch of the cluster's health checks. One
@@ -149,6 +152,9 @@ func startHealthWatch(ctx context.Context, settings watch.Settings, read healthR
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Health = cloneHealthSnapshot(s)
+			}
+			if err == nil {
+				e.Payload = &e.Health
 			}
 			return e
 		},

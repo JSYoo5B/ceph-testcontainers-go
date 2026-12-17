@@ -38,7 +38,17 @@ context deadline applies to each operation. This covers, for example,
 bootstrap, `AddOSD`, `OSDContainer.Remove`, `WaitForClean`, `WaitForPGClean`,
 `WaitForQuorum`, `Pool.WaitForPGCount`, `DeepScrubPG`, `RepairPG`,
 `cephfs.Filesystem.WaitReady`, `subvolume.Clone.Wait` and the typed RGW
-user, account and placement helpers. Native escape hatches whose duration you
+user, account and placement helpers. The same limit applies to these calls:
+
+- RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
+  `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
+  `rbd.ImageClients`, including pool setup for mirroring.
+- Fault injection through `fault.InjectObjectDataError` uses the cluster limit.
+- Dashboard setup and restoration use it in `dashboard.Start`,
+  `Dashboard.Restore`, `Dashboard.Endpoint`, `Dashboard.HostEndpoint`,
+  `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.
+
+Native escape hatches whose duration you
 choose, such as `Container.Ceph`, `rgw.Gateway.Admin` and
 `multisite.Fixture.ZoneAdmin`, are bounded by your context alone.
 
@@ -47,6 +57,9 @@ shorten:
 
 | Operation | Bound |
 | --- | --- |
+| RBD mirror daemon readiness | 1 minute |
+| CephFS mirror daemon readiness | 2 minutes |
+| Both mirror Daemon.Counters calls including lock wait | 30 seconds |
 | `rbdmirror.Container.WaitReplayReady`, `WaitReceiverReady` | 4 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
 | `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |

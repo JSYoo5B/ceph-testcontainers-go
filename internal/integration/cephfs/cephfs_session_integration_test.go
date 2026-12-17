@@ -210,7 +210,7 @@ func (p cephFSPausedHolderPhase) run(t *testing.T, workdir, path string, contend
 	}
 	t.Logf("CEPHFS_SESSION holder %+v", *holder)
 	watched := startSessionWatchLog(t, ctx, p.fs, time.Second, holder.ID)
-	if base := watched.snapshot()[0]; len(base.Sessions) != 1 || base.Sessions[0].Address != holder.Address {
+	if base := watched.snapshot()[0]; len(*base.Payload) != 1 || (*base.Payload)[0].Address != holder.Address {
 		t.Fatalf("session watch baseline = %+v, want only the holder %+v", base, *holder)
 	}
 

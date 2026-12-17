@@ -37,11 +37,14 @@ const poolPGWatchDefaultInterval = 5 * time.Second
 // interval, do not establish the transitions in between. On a WatchGap,
 // Snapshot is zero and Err is the failure.
 type PoolPGWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *PoolPGSnapshot
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	Snapshot          PoolPGSnapshot
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Snapshot PoolPGSnapshot
+	Err      error
 }
 
 // PoolPGWatch is a running watch of one pool's reported PGs. One goroutine
@@ -157,6 +160,9 @@ func startPoolPGWatch(ctx context.Context, settings watch.Settings, name string,
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Snapshot = clonePoolPGSnapshot(s)
+			}
+			if err == nil {
+				e.Payload = &e.Snapshot
 			}
 			return e
 		},

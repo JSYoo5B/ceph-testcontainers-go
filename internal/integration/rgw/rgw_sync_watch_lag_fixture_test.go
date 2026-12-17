@@ -18,7 +18,7 @@ func TestSyncWatchDataLagRequiresTheOnlySourceBehind(t *testing.T) {
 	event := func(ready bool, err error, sources ...multisite.DataSyncStatus) multisite.SyncWatchEvent {
 		var e multisite.SyncWatchEvent
 		e.Ready, e.Err = ready, err
-		e.Status = multisite.SyncStatus{Zone: "destination", ZoneID: "destination-id", DataSources: sources}
+		e.Payload = &multisite.SyncStatus{Zone: "destination", ZoneID: "destination-id", DataSources: sources}
 		return e
 	}
 	if matched, evaluation, err := syncWatchDataLag(event(false, nil, stream("source", 2))); err != nil || !matched || evaluation.Stream.BehindShards != 2 {

@@ -111,7 +111,7 @@ func testCephFSMDSReadOnlyFault(t *testing.T) {
 	}
 	var daemon *cephfs.MDS
 	for _, member := range m.FS.MDSs() {
-		if member.ID == m.MDS.Name {
+		if member.DaemonName == m.MDS.Name {
 			daemon = member
 		}
 	}

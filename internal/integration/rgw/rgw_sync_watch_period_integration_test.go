@@ -92,7 +92,7 @@ func TestMultiClusterRGWSyncWatchSamePeriodCommit(t *testing.T) {
 		t.Fatalf("zone baseline %+v", baseline)
 	}
 	bucketBaseline := waitBucketEvent(t, bucketWatch, "baseline", time.Second, func(e multisite.BucketSyncWatchEvent) bool { return true })
-	if bucketBaseline.Kind != ceph.WatchBaseline || !bucketBaseline.Status.CaughtUp {
+	if bucketBaseline.Kind != ceph.WatchBaseline || !bucketBaseline.Payload.CaughtUp {
 		t.Fatalf("bucket baseline %+v", bucketBaseline)
 	}
 	other, err := link.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "unrelated", Status: multisite.SyncAllowed})

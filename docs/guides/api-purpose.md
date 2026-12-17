@@ -114,3 +114,18 @@ is deprecated and later removed under the
 unless one of the rules in "Judging borderline APIs" applies; the reason then
 goes in that API's doc comment. A released API is never removed without that
 deprecation.
+
+## Handle identity and watches
+
+Treat exported identity fields as read-only. Keep the returned handle for
+the lifetime of the resource. Treat the DaemonName field as read-only for named daemons. OSD IDs remain
+numeric. Use the existing accessors for handles with private identity. Editing a filesystem or MDS descriptor can fail its identity
+check. A gateway checks the registered pointer after a name lookup. Manager
+operations can select by the edited name. Placement descriptors, fault leases
+and CephFS mirror descriptors keep their private selectors. Obtain a new
+handle from the fixture to select another resource.
+
+New watch functions take the configuration immediately after the receiver or
+parent. Use Payload for the observed value. A gap has a nil Payload and
+an error. Retain the last observation separately if a comparison must span
+a gap. WatchClients and WatchTopicQueue use this argument order.

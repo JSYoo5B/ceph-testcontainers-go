@@ -187,7 +187,7 @@ func testCephFSMDSOSDPath(t *testing.T, osdCount int) {
 	mdsIP := harness.AddressIP(t, v2.Addr)
 	var mdsContainer *cephfs.MDS
 	for _, member := range m.FS.MDSs() {
-		if member.ID == m.MDS.Name {
+		if member.DaemonName == m.MDS.Name {
 			mdsContainer = member
 		}
 	}

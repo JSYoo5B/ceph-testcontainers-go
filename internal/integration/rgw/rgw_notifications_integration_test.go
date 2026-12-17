@@ -354,7 +354,7 @@ func restartNotificationGateway(t *testing.T, ctx context.Context, g *rgw.Gatewa
 
 func startQueueWatch(t *testing.T, ctx context.Context, gateway *rgw.Gateway, selected notification.Topic, arn string, entries uint64) *notification.QueueWatch {
 	t.Helper()
-	watch, err := notification.WatchQueue(ctx, gateway, selected, ceph.WatchConfig{})
+	watch, err := notification.WatchTopicQueue(ctx, gateway, ceph.WatchConfig{}, selected)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func startQueueWatch(t *testing.T, ctx context.Context, gateway *rgw.Gateway, se
 			t.Errorf("queue watch: %v", err)
 		}
 	})
-	if e := <-watch.Events(); e.Kind != ceph.WatchBaseline || e.Topic.ARN != arn || e.Stats.Entries != entries {
+	if e := <-watch.Events(); e.Kind != ceph.WatchBaseline || e.Payload.Topic.ARN != arn || e.Payload.Stats.Entries != entries {
 		t.Fatalf("unexpected queue baseline: %+v", e)
 	}
 	return watch
@@ -385,8 +385,8 @@ func waitQueueEntries(t *testing.T, ctx context.Context, w *notification.QueueWa
 				t.Logf("queue gap: %v", e.Err)
 				continue
 			}
-			t.Logf("RGW_NOTIFY watch %d %s %+v", e.Sequence, e.Kind, *e.Stats)
-			if e.Stats.Entries == want {
+			t.Logf("RGW_NOTIFY watch %d %s %+v", e.Sequence, e.Kind, e.Payload.Stats)
+			if e.Payload.Stats.Entries == want {
 				return
 			}
 		}

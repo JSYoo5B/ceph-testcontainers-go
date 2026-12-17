@@ -243,17 +243,17 @@ func watchOwnedBucketPolicyImport(t *testing.T, ctx context.Context, group *mult
 				ended = true
 				break
 			}
-			t.Logf("policy import watch event %d %s period=%t policy=%t buckets=%t imported=%t err=%s", e.Sequence, e.Kind, e.Status.PeriodImported, e.Status.PolicyImported, e.Status.BucketsImported, e.Status.Imported, harness.RGWSyncDiagnosticError(e.Err))
+			t.Logf("policy import watch event %d %s period=%t policy=%t buckets=%t imported=%t err=%s", e.Sequence, e.Kind, e.Payload.PeriodImported, e.Payload.PolicyImported, e.Payload.BucketsImported, e.Payload.Imported, harness.RGWSyncDiagnosticError(e.Err))
 			if e.Sequence == 1 {
 				first = e
 				if onBaseline != nil {
 					onBaseline(e)
 				}
 			}
-			if e.Status.PeriodID != first.Status.PeriodID || e.Status.RealmEpoch != first.Status.RealmEpoch || e.Status.Bucket != first.Status.Bucket || e.Status.ZoneID != first.Status.ZoneID {
-				t.Fatalf("the policy import watch changed identity: %+v %+v", first.Status, e.Status)
+			if e.Payload.PeriodID != first.Payload.PeriodID || e.Payload.RealmEpoch != first.Payload.RealmEpoch || e.Payload.Bucket != first.Payload.Bucket || e.Payload.ZoneID != first.Payload.ZoneID {
+				t.Fatalf("the policy import watch changed identity: %+v %+v", *first.Payload, *e.Payload)
 			}
-			if !e.Status.Imported {
+			if !e.Payload.Imported {
 				partial = true
 			}
 			last = e
@@ -261,10 +261,10 @@ func watchOwnedBucketPolicyImport(t *testing.T, ctx context.Context, group *mult
 			t.Fatal("the policy import watch did not end within 4m")
 		}
 	}
-	if err := w.Stop(); err != nil || !last.Status.Imported || last.Err != nil {
+	if err := w.Stop(); err != nil || !last.Payload.Imported || last.Err != nil {
 		t.Fatalf("the policy import watch ended with %v after %+v", err, last)
 	}
-	t.Logf("bucket policy import watched before future writes: elapsed=%s events=%d partial=%t group=%s period=%s zone=%s/%s bucket=%s/%s:%s", time.Since(started).Round(time.Millisecond), last.Sequence, partial, last.Status.GroupID, last.Status.PeriodID, last.Status.Zone, last.Status.ZoneID, last.Status.Bucket.Tenant, last.Status.Bucket.Name, last.Status.Bucket.ID)
+	t.Logf("bucket policy import watched before future writes: elapsed=%s events=%d partial=%t group=%s period=%s zone=%s/%s bucket=%s/%s:%s", time.Since(started).Round(time.Millisecond), last.Sequence, partial, last.Payload.GroupID, last.Payload.PeriodID, last.Payload.Zone, last.Payload.ZoneID, last.Payload.Bucket.Tenant, last.Payload.Bucket.Name, last.Payload.Bucket.ID)
 }
 
 func reconcileOwnedBucketCheckpoint(t *testing.T, ctx context.Context, link *multisite.Fixture, group *multisite.SyncGroup, pipe string) {
@@ -343,7 +343,7 @@ func watchOwnedBucketPolicyImportOfAnUnimportedBucket(t *testing.T, ctx context.
 		t.Fatal(err)
 	}
 	watchOwnedBucketPolicyImport(t, ctx, group, func(baseline multisite.BucketPolicyWatchEvent) {
-		if baseline.Err != nil || !baseline.Status.PeriodImported || baseline.Status.BucketsImported || baseline.Status.Imported {
+		if baseline.Err != nil || !baseline.Payload.PeriodImported || baseline.Payload.BucketsImported || baseline.Payload.Imported {
 			t.Fatalf("the destination with a stopped gateway reported the new bucket imported: %+v", baseline)
 		}
 		// Past one read's 30-second QueryTimeout, which bounded the first

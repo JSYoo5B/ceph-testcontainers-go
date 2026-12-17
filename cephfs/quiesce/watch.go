@@ -39,11 +39,14 @@ const setWatchDefaultInterval = time.Second
 // or simply by the polling interval, do not establish the transitions in
 // between.
 type SetWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *State
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	State             *State
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	State *State
+	Err   error
 }
 
 // SetWatch is a running watch of one owned quiesce set. One goroutine reads
@@ -177,6 +180,9 @@ func startSetWatch(ctx context.Context, settings watch.Settings, id string, conf
 				copied := *s
 				copied.Members = slices.Clone(s.Members)
 				e.State = &copied
+			}
+			if err == nil {
+				e.Payload = e.State
 			}
 			return e
 		},

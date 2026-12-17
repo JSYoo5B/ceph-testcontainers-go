@@ -8,4 +8,6 @@
 // replaces that selection, and an explicitly empty selection starts the
 // cluster without provisioning an RBD pool. InitPool prepares an existing
 // pool on a cluster created by ceph.Run or another service package's Run.
+//
+// ceph.WithStartupTimeout caps cluster operations including InitPool, CreateNamespace and ImageClients.
 package rbd

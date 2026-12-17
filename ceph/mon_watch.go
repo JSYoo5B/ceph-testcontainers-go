@@ -33,10 +33,13 @@ const monitorWatchDefaultInterval = time.Second
 // keep or change. Two events separated by a gap, or simply by the polling
 // interval, do not establish the transitions in between.
 type MonitorWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *QuorumStatus
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	Status            QuorumStatus
+	// Deprecated: As of v1.4.0, use Payload.
+	Status QuorumStatus
 	// MonMapEpoch is Status.MonMapEpoch.
 	//
 	// Deprecated: As of v1.1.0, use Status.MonMapEpoch.
@@ -187,6 +190,9 @@ func startMonitorWatch(ctx context.Context, settings watch.Settings, original or
 				e.Status = cloneQuorumStatus(s.status)
 				e.MonMapEpoch, e.ElectionEpoch, e.Leader = s.monMapEpoch, s.electionEpoch, s.leader
 				e.Members, e.Quorum = cloneDaemonAddresses(s.monmap), slices.Clone(s.quorum)
+			}
+			if err == nil {
+				e.Payload = &e.Status
 			}
 			return e
 		},
