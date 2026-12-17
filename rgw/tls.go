@@ -94,9 +94,10 @@ func rgwTLSOptions(port int, config *TLSConfig) []testcontainers.ContainerCustom
 // readiness check of every start of the gateway container, including the
 // restarts of placement, multisite and the caller, reads it then.
 type tlsListener struct {
-	mu      sync.Mutex
-	config  *TLSConfig
-	pending *tlsInstallation
+	mu       sync.Mutex
+	config   *TLSConfig
+	pending  *tlsInstallation
+	override *tlsOverride // guarded by the cluster lock
 }
 
 type tlsInstallation struct {
@@ -173,6 +174,7 @@ printf '%s\n' "$result" > "$3" || exit 1
 exit "$result"
 `
 
+// ReplaceTLS is one-way fixture construction. It retains no prior material for undo.
 // ReplaceTLS replaces the certificate chain and private key that this
 // gateway's native HTTPS listener serves, for a test of how the SUT meets a
 // renewed certificate or a changed CA. Beast loads them only when the gateway
@@ -203,13 +205,22 @@ exit "$result"
 //
 //purpose:condition
 func (g *Gateway) ReplaceTLS(ctx context.Context, config TLSConfig) error {
-	cluster := g.base().Cluster()
-	if cluster == nil {
-		return errNilCluster
-	}
 	next, err := normalizeRGWTLSConfig(&config)
 	if err != nil {
 		return err
+	}
+	return g.withTLS(ctx, func(ctx context.Context, c *ceph.Container, owned *Gateway) error {
+		return replaceTLS(ctx, c, owned.Container, owned.tls, next)
+	})
+}
+
+func (g *Gateway) withTLS(ctx context.Context, fn func(context.Context, *ceph.Container, *Gateway) error) error {
+	if g == nil {
+		return errNilCluster
+	}
+	cluster := g.base().Cluster()
+	if cluster == nil {
+		return errNilCluster
 	}
 	if err := gwbase.LockCluster(ctx, cluster); err != nil {
 		return err
@@ -227,7 +238,75 @@ func (g *Gateway) ReplaceTLS(ctx context.Context, config TLSConfig) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(cluster))
 	defer cancel()
-	return replaceTLS(ctx, cluster, owned.Container, owned.tls, next)
+	return fn(ctx, cluster, owned)
+}
+
+// TLSOverrideHandle retains the prior listener material until Restore.
+// Copies share the same restoration state.
+type TLSOverrideHandle struct{ state *tlsOverride }
+type tlsOverride struct {
+	gateway     Gateway
+	prior, next *TLSConfig
+	restored    bool
+}
+
+// OverrideTLS replaces the listener as ReplaceTLS does and retains its
+// previous certificate and key for Restore. Keep a non-nil handle even on
+// error. Serialize external replacements and restart operations. Only the
+// fixture's expected material is tracked, not external file edits.
+//
+//purpose:condition
+func (g *Gateway) OverrideTLS(ctx context.Context, config TLSConfig) (*TLSOverrideHandle, error) {
+	next, err := normalizeRGWTLSConfig(&config)
+	if err != nil {
+		return nil, err
+	}
+	var h *TLSOverrideHandle
+	err = g.withTLS(ctx, func(ctx context.Context, c *ceph.Container, owned *Gateway) error {
+		l := owned.tls
+		if l.override != nil {
+			return servicehook.Invalid(errors.New("restore the existing TLS override first"))
+		}
+		if err := l.reconcile(ctx); err != nil {
+			return err
+		}
+		l.override = &tlsOverride{gateway: *owned, prior: l.material(), next: next}
+		h = &TLSOverrideHandle{state: l.override}
+		return replaceTLS(ctx, c, owned.Container, l, next)
+	})
+	return h, err
+}
+
+// Restore reinstalls the prior material and restarts the gateway. Refresh
+// mapped endpoints as after ReplaceTLS. Retry an uncertain restart before
+// using the gateway again.
+//
+//purpose:condition,lifetime
+func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
+	if h == nil || h.state == nil {
+		return servicehook.Invalid(errors.New("TLS override is unavailable"))
+	}
+	s := h.state
+	return s.gateway.withTLS(ctx, func(ctx context.Context, c *ceph.Container, owned *Gateway) error {
+		if s.restored {
+			return nil
+		}
+		l := owned.tls
+		if err := l.reconcile(ctx); err != nil {
+			return err
+		}
+		current := l.material()
+		if l.override != s || (current != s.prior && current != s.next) {
+			return servicehook.Invalid(errors.New("TLS material changed outside this override"))
+		}
+		if err := replaceTLS(ctx, c, owned.Container, l, s.prior); err != nil {
+			return err
+		}
+		s.restored = true
+		s.prior, s.next, l.override = nil, nil, nil
+		return nil
+	})
+
 }
 
 // replaceTLS installs next in the running gateway container ctr, whose

@@ -203,6 +203,8 @@ var osdRegistryCallers = map[string]stateCaller{
 	"ownedLocked":                      {"holds", nil},
 	"daemonKeyrings":                   {"holds", []string{"get"}},
 	"validateOSDPlacement":             {"holds", []string{"placements"}},
+	"setPlacement":                     {"holds", nil},
+	"setReplication":                   {"holds", nil},
 	"nativePoolDomains":                {"holds", []string{"get"}},
 	"ownsNativeTarget":                 {"holds", []string{"each"}},
 	"monitorConfigTargets":             {"holds", []string{"each"}},

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw",
-  "count": 77,
+  "count": 80,
   "entries": [
     {
       "current": "rgw.AdminCapability",
@@ -120,6 +120,14 @@
       "signature": "func() string",
       "receiver": "Gateway",
       "proposed": "rgw.Gateway.GoString",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.Gateway.OverrideTLS",
+      "kind": "method",
+      "signature": "func(ctx context.Context, config TLSConfig) (*TLSOverrideHandle, error)",
+      "receiver": "*Gateway",
+      "proposed": "rgw.Gateway.OverrideTLS",
       "decision": "baseline"
     },
     {
@@ -383,6 +391,20 @@
       "signature": "func() string",
       "receiver": "TLSConfig",
       "proposed": "rgw.TLSConfig.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.TLSOverrideHandle",
+      "kind": "type",
+      "proposed": "rgw.TLSOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.TLSOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*TLSOverrideHandle",
+      "proposed": "rgw.TLSOverrideHandle.Restore",
       "decision": "baseline"
     },
     {

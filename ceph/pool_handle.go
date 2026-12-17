@@ -413,6 +413,9 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 	return placementBracket{session.fsid, before, after, beforeEpoch, afterEpoch}, nil
 }
 
+// SetPGCount applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
+//
 // SetPGCount requests a new PG count for this pool with autoscaling off or
 // warn. It records both native pg_num and pgp_num targets; the active manager
 // then splits or merges PGs in steps, and merges wait for clean PGs. Success
@@ -430,7 +433,12 @@ func (p *Pool) SetPGCount(ctx context.Context, pgNum int) error {
 		return err
 	}
 	defer admitted.release()
-	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
+	return admitted.setPGCount(pgNum)
+}
+
+// setPGCount uses the admitted pool state. The caller holds Container.mu.
+func (admitted admittedPool) setPGCount(pgNum int) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.AutoscaleMode == "on" {
 		return fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name)
 	}
@@ -497,6 +505,9 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 	})
 }
 
+// SetPlacement applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
+//
 // SetPlacement moves a replicated pool to a simple osd/host/rack/zone CRUSH rule.
 // The size and min_size are unchanged and the new placement needs enough owned
 // eligible domains in the native CRUSH map. It reuses the pool's CreatePool
@@ -522,7 +533,12 @@ func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error 
 		return err
 	}
 	defer admitted.release()
-	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
+	return admitted.setPlacement(desired, nil)
+}
+
+// setPlacement uses the admitted pool state. The caller holds Container.mu.
+func (admitted admittedPool) setPlacement(desired PoolConfig, selected *string) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
 		return errors.New("placement changes require a replicated pool")
 	}
@@ -551,12 +567,18 @@ func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error 
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 		return err
 	}
+	if selected != nil {
+		*selected = rule
+	}
 	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", rule); err != nil {
 		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, rule, err)
 	}
 	return nil
 }
 
+// SetQuota applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
+//
 // SetQuota replaces both limits, including zero values that remove a limit.
 // Commands are sequential and may partially succeed; inspect Status after an
 // error. Existing data is never removed. External pool edits must not race
@@ -573,7 +595,12 @@ func (p *Pool) SetQuota(ctx context.Context, quota PoolQuota) error {
 		return err
 	}
 	defer admitted.release()
-	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
+	return admitted.setQuota(quota)
+}
+
+// setQuota uses the admitted pool state. The caller holds Container.mu.
+func (admitted admittedPool) setQuota(quota PoolQuota) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	for _, setting := range []struct {
 		name             string
 		current, desired uint64
@@ -594,6 +621,9 @@ func (p *Pool) SetQuota(ctx context.Context, quota PoolQuota) error {
 	return nil
 }
 
+// SetReplication applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
+//
 // SetReplication changes a replicated pool's size/min_size without changing
 // data, PG count or placement. It requires enough owned placement domains in
 // the native CRUSH rule. EC shard counts cannot be changed by this method.
@@ -614,7 +644,12 @@ func (p *Pool) SetReplication(ctx context.Context, replicas, minSize int) error 
 		return err
 	}
 	defer admitted.release()
-	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, p.Name
+	return admitted.setReplication(replicas, minSize)
+}
+
+// setReplication uses the admitted pool state. The caller holds Container.mu.
+func (admitted admittedPool) setReplication(replicas, minSize int) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
 		return errors.New("replication policy requires a replicated pool")
 	}

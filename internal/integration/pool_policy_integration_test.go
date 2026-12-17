@@ -76,6 +76,23 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=20,check=Tr
 				}
 			}
 			t.Logf("native policy pool ID=%d; unrelated pool ID=%d", initial.ID, other.ID)
+			policy := harness.PoolHandle(t, ctx, cluster, "tc-policy")
+			quota, err := policy.OverrideQuota(ctx, ceph.PoolQuota{MaxObjects: 10000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current, err := policy.Status(ctx); err != nil || current.Quota.MaxObjects != 10000 {
+				t.Fatalf("quota override: %+v %v", current, err)
+			}
+			if other, err := policy.OverrideQuota(ctx, ceph.PoolQuota{}); other != nil || err == nil {
+				t.Fatal("accepted overlapping quota")
+			}
+			if err := quota.Restore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if current, err := policy.Status(ctx); err != nil || current.Quota != initial.Quota {
+				t.Fatalf("quota restore: %+v %v", current, err)
+			}
 			for _, size := range []struct{ size, min int }{{3, 2}, {2, 1}} {
 				if err := harness.PoolHandle(t, ctx, cluster, "tc-policy").SetReplication(ctx, size.size, size.min); err != nil {
 					t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ import (
 func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}, opts...)...)
+	cluster, control := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}, opts...)...)
 	authority := harness.NewRGWTestAuthority(t)
 	original := authority.Issue(t)
 	gateway, err := rgw.Start(ctx, cluster, rgw.Config{Name: "tls-replace", TLS: original, SkipUserCreation: true})
@@ -127,6 +128,20 @@ func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomi
 
 	// A renewed leaf of the same CA: the SUT's trust stays valid.
 	renewed := authority.Issue(t)
+	change, err := gateway.OverrideTLS(ctx, *renewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rgwServedLeaf(t, secureEndpoint(), authority.Roots), rgwLeaf(t, renewed)) {
+		t.Fatal("TLS override did not install the renewed leaf")
+	}
+	if err := change.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	endpoint = secureEndpoint()
+	if !bytes.Equal(rgwServedLeaf(t, endpoint, authority.Roots), rgwLeaf(t, original)) {
+		t.Fatal("TLS restore did not recover the original leaf")
+	}
 	endpoint = replace(renewed, authority.Roots, authority.Roots)
 	if bytes.Equal(rgwLeaf(t, renewed), rgwLeaf(t, original)) {
 		t.Fatal("the renewed certificate is the original one")
@@ -169,6 +184,10 @@ func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomi
 	if !bytes.Equal(rgwServedLeaf(t, endpoint, successor.Roots), rgwLeaf(t, moved)) {
 		t.Fatal("Stop retry served the wrong certificate")
 	}
+	// A stopped RGW can keep watches until the OSD expires them. A
+	// metadata notification waits for every watcher, including dead ones.
+	// Check every control object before issuing the first account write.
+	waitTLSControlWatches(t, ctx, cluster, control)
 	checkAccounts("after")
 	var unknown x509.UnknownAuthorityError
 	if _, err := rgwDialTLS(t, endpoint, authority.Roots); !errors.As(err, &unknown) {
@@ -191,6 +210,38 @@ func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomi
 		t.Fatal("the restarted gateway serves other bytes")
 	}
 	t.Log("same-CA renewal and CA change through ReplaceTLS: fresh handshakes present each new leaf at the endpoint read again, earlier connections closed, exact bytes kept, previous CA refused, later restart ready with the replaced certificate")
+}
+
+func waitTLSControlWatches(t *testing.T, ctx context.Context, cluster *ceph.Container, control testcontainers.Container) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	const pool = "default.rgw.control"
+	observer := harness.ObserveCluster(cluster)
+	checked := 0
+	for _, obj := range strings.Fields(harness.ExecOutput(t, ctx, control, "rados", "-p", pool, "ls")) {
+		if !strings.HasPrefix(obj, "notify.") {
+			continue
+		}
+		checked++
+		for {
+			watchers, err := observer.ObjectWatchers(ctx, pool, "", obj)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(watchers) == 2 {
+				break
+			} // The plain sibling and the restarted HTTPS gateway.
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s has %d watchers, want two live gateways: %v", obj, len(watchers), ctx.Err())
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no RGW control notification objects")
+	}
 }
 
 // lostTLSReply loses the acknowledgement only after the real mutation
