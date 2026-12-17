@@ -125,7 +125,11 @@ func Collect(ctx context.Context, cluster *ceph.Container, config Config) (*Repo
 	if err != nil {
 		message := inventoryFailure("cluster", err)
 		report.FinishedAt = time.Now().UTC()
-		return report, errors.Join(errors.New(message), ctx.Err())
+		redacted := errors.New(message)
+		if errors.Is(err, ceph.ErrInvalidRequest) {
+			redacted = invalid(redacted)
+		}
+		return report, errors.Join(redacted, ctx.Err())
 	}
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
@@ -157,7 +161,7 @@ func normalizeDiagnosticsConfig(config Config) (Config, error) {
 // was closed.
 func takeSnapshot(ctx context.Context, cluster *ceph.Container, additional []Target, values []string, limit int) (evidence.Snapshot[Target], error) {
 	if cluster == nil {
-		return evidence.Snapshot[Target]{Secrets: slices.Clone(values)}, errors.New("the Ceph cluster is nil")
+		return evidence.Snapshot[Target]{Secrets: slices.Clone(values)}, invalid(errors.New("the Ceph cluster is nil"))
 	}
 	inv, err := evidencehook.Inventory(ctx, cluster)
 	return evidence.SnapshotOf(inv, err, additional, values, limit)

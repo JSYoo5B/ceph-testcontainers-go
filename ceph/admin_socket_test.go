@@ -62,7 +62,7 @@ func TestAdminSocketRefusesBeforeRunningCommands(t *testing.T) {
 				test.edit(c)
 			}
 			_, err := adminSocketOf(t, c, test.daemon, test.args...)
-			if err == nil || !strings.Contains(err.Error(), test.want) || len(control.Calls) != 0 {
+			if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), test.want) || len(control.Calls) != 0 {
 				t.Fatalf("err=%v calls=%v", err, control.Calls)
 			}
 		})
@@ -177,5 +177,18 @@ func TestRunVolumeRemovesOnlyItsOwnVolume(t *testing.T) {
 	v.removed = false
 	if err := v.remove(t.Context()); err != nil || !v.removed {
 		t.Fatalf("missing volume not treated as removed: %v", err)
+	}
+}
+
+func TestOwnedDaemonNamesRefusedBeforeCommands(t *testing.T) {
+	c, control := adminSocketCluster()
+	if _, err := c.AddMonitor(t.Context(), "a"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if _, err := c.AddManager(t.Context(), "a"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if len(control.Calls) != 0 {
+		t.Fatal(control.Calls)
 	}
 }

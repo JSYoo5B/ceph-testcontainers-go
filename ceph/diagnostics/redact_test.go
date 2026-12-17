@@ -1,6 +1,7 @@
 package diagnostics
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -24,7 +25,16 @@ func TestRedactUsesTheClusterSecrets(t *testing.T) {
 	if string(data) != "admin AQBsecretadminkey== app opaque-value \x00\xff" {
 		t.Fatal("Redact changed its input")
 	}
-	if _, err := Redact(t.Context(), (*ceph.Container)(nil), data); err == nil {
+	if _, err := Redact(t.Context(), (*ceph.Container)(nil), data); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal("a nil cluster was accepted")
+	}
+}
+
+func TestNilClusterCollection(t *testing.T) {
+	if _, err := Collect(t.Context(), nil, Config{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("collect: %v", err)
+	}
+	if _, err := CollectCrashMetadata(t.Context(), nil, CrashMetadataConfig{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("crash metadata: %v", err)
 	}
 }

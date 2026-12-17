@@ -223,6 +223,15 @@ Nothing installs a missing tool or falls back to another mechanism.
 
 ## Errors outside the categories
 
+Counter reads report `ceph.ErrCounterMissing` for a group without current
+rows, `ceph.ErrCounterChanged` when the source or row set changes, and
+`ceph.ErrCounterMalformed` for inconsistent data or schema.
+`ceph.ErrCounterUnsupported` means the requested group has no distribution.
+On Ceph 19.2.7, 20.2.5 and 21.2.0, the MON's `mon` group appeared in
+`perf dump` without rows in `perf histogram dump`, while the OSD's `osd`
+group appeared in both. This group-level absence does not match
+`ceph.ErrUnsupported`.
+
 Some errors keep their own contracts and match no category:
 
 - `context.Canceled` and `context.DeadlineExceeded`: a call that `ctx` ended

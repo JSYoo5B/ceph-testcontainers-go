@@ -406,7 +406,7 @@ func cephFSObserveGuard(message string) error {
 }
 
 // cephFSRefusal refuses a request that the fixture can never serve: a nil
-// or terminated mirror, or a terminated cluster. It matches
+// or terminated mirror, a terminated cluster or a foreign member. It matches
 // ceph.ErrInvalidRequest, and it is a permanent guard, so a wait or a watch
 // ends on it at once.
 func cephFSRefusal(message string) error {

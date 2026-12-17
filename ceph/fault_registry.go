@@ -59,7 +59,9 @@ const (
 	faultClock
 	// faultThrottle entries are undone under c.mu: restoring a CPU limit
 	// reads the target's cgroup from inside it, which a frozen container
-	// cannot answer.
+	// cannot answer. I/O and memory helpers run outside the target, but
+	// check its running generation before restoring the cgroup. Resume the
+	// target first so those checks do not refuse a paused container.
 	faultThrottle
 )
 
@@ -342,7 +344,7 @@ func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, contai
 		return err
 	}
 	if found {
-		return fmt.Errorf("restore the %s of osd.%d before detaching it", name, id)
+		return invalidRequest("restore the %s of osd.%d before detaching it", name, id)
 	}
 	return nil
 }

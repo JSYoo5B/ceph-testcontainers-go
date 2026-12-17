@@ -68,7 +68,7 @@ func (h *cgroupHelper) check(ctx context.Context) error {
 		return err
 	}
 	if generation != h.generation {
-		return fmt.Errorf("the %s limited target was restarted or replaced", h.name)
+		return nshelper.InvalidRequest("the %s limited target was restarted or replaced", h.name)
 	}
 	return nil
 }
@@ -81,7 +81,7 @@ func (h *cgroupHelper) sameRun(result mobycl.ContainerInspectResult) error {
 		return fmt.Errorf("%s target inspection has no state", h.name)
 	}
 	if state.Restarting || state.StartedAt != h.generation.StartedAt || result.Container.RestartCount != h.generation.RestartCount {
-		return fmt.Errorf("the %s limited target was restarted", h.name)
+		return nshelper.InvalidRequest("the %s limited target was restarted", h.name)
 	}
 	return nil
 }

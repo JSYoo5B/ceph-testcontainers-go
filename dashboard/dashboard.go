@@ -774,7 +774,7 @@ func presentsCertificate(ctx context.Context, target, want string) error {
 // error. The module's own records, such as its access database and
 // session-token signing key, stay. Restore is idempotent.
 //
-//purpose:lifetime
+//purpose:construction,handoff,lifetime
 func (d *Dashboard) Restore(ctx context.Context) error {
 	if d == nil || d.state == nil {
 		return errors.New("dashboard is unavailable")

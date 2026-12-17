@@ -252,7 +252,7 @@ func TestOSDRemovalProtectsLastNativeOwnedRegistration(t *testing.T) {
 				state.UUID = osdLifecycleForeignUUID
 				control.native[4] = state
 			}
-			if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err == nil || !strings.Contains(err.Error(), "last OSD") {
+			if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "last OSD") {
 				t.Fatalf("last actual owned registration was removable: %v", err)
 			}
 			if cluster.fleet.osdHandles.get(3).removing || len(control.actions) != 0 || daemon.stops != 0 || daemon.terminations != 0 {
@@ -299,7 +299,7 @@ func TestOSDRemovalDeadlineRetainsPartialOwnershipAndOriginalFailure(t *testing.
 				t.Fatalf("SetIn during partial %s removal: err=%v, dumps=%d, actions=%v, OSD=%+v", phase, err, control.dumps, control.actions, control.native[3])
 			}
 			survivor := osdHandle(t, t.Context(), cluster, 4)
-			if err := survivor.Remove(t.Context()); err == nil || !strings.Contains(err.Error(), "last OSD") {
+			if err := survivor.Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "last OSD") {
 				t.Fatalf("removing the survivor during %s: %v", phase, err)
 			}
 			if survivor.removing || !control.native[4].In || len(control.actions) != beforeActions {
@@ -348,7 +348,7 @@ func TestOSDAdditionRefusesPendingPurgeBeforeReusingNativeID(t *testing.T) {
 			owned.purgeIssued = true
 			owned.purged = phase == "completed purge"
 			osd, err := cluster.AddOSD(t.Context())
-			if err == nil || osd != nil || control.dumps != 0 || len(control.actions) != 0 || cluster.fleet.osdHandles.get(3) != owned {
+			if !errors.Is(err, ErrInvalidRequest) || osd != nil || control.dumps != 0 || len(control.actions) != 0 || cluster.fleet.osdHandles.get(3) != owned {
 				t.Fatal("new registration reused an ID before pending container cleanup")
 			}
 		})

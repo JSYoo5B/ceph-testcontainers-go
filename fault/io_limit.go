@@ -61,7 +61,8 @@ type IOLimitLease struct {
 // It resolves the store's engine-side backing device, including a named
 // volume or overlay upper directory, and maps a partition to its parent
 // disk as the kernel I/O controller requires. Memory-backed stores and
-// unresolved devices are refused. The engine must provide cgroup v2 io.max
+// unresolved devices are refused. A MemStore OSD returns ceph.ErrInvalidRequest.
+// The engine must provide cgroup v2 io.max
 // and allow a root privileged helper with host PID and cgroup namespaces.
 // The helper uses the OSD's image, which must provide Python 3 and sleep;
 // it has no network or Docker socket and never changes ancestor cgroups.
@@ -207,7 +208,8 @@ func (lease *IOLimitLease) Restore(ctx context.Context) error {
 }
 
 // Status reads io.max, the device's io.stat and cgroup io.pressure from the
-// admitted running generation. It is available while the lease owns its
+// admitted running generation. A restart returns ceph.ErrInvalidRequest.
+// Status is available while the lease owns its
 // helper; after successful Restore the helper is gone and Status refuses.
 // Counters are cumulative, and I/O pressure alone does not attribute a stall
 // to this limit. Compare a bounded workload with a restored control.

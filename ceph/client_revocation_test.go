@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -62,7 +63,7 @@ func TestRevokeClientRestoresTheSameIdentity(t *testing.T) {
 		"RevokeClient":       func() error { _, err := client.Revoke(t.Context()); return err }(),
 		"CreateClient":       func() error { _, err := c.CreateClient(t.Context(), "app", ClientCaps{Mon: "allow r"}); return err }(),
 	} {
-		if err == nil || !strings.Contains(err.Error(), "revoked temporarily") {
+		if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "revoked temporarily") {
 			t.Fatalf("%s while revoked returned %v", name, err)
 		}
 	}
@@ -342,7 +343,7 @@ func TestClientRevocationIsSharedByEveryDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&copied).Capabilities(t.Context()); err == nil || !strings.Contains(err.Error(), "revoked temporarily") {
+	if _, err := (&copied).Capabilities(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "revoked temporarily") {
 		t.Fatalf("a copied descriptor returned %v while revoked", err)
 	}
 	if err := (&copied).Delete(t.Context()); err != nil {

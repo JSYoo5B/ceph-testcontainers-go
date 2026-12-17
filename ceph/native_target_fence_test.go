@@ -115,7 +115,7 @@ func TestOSDRemovalRefusalDoesNotFenceAnInstance(t *testing.T) {
 	}
 	c, _, _ = newOSDLifecycleFixture()
 	c.fleet.osdHandles.forget(4)
-	if err := osdHandle(t, t.Context(), c, 3).Remove(t.Context()); err == nil || len(c.native.calls.fenced) != 0 {
+	if err := osdHandle(t, t.Context(), c, 3).Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || len(c.native.calls.fenced) != 0 {
 		t.Fatalf("last OSD refusal changed admission: %v", err)
 	}
 }

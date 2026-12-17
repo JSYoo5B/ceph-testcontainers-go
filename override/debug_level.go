@@ -416,7 +416,7 @@ func openDebugLevel(ctx context.Context, registry overridehook.DebugWindows, tar
 // startup timeout. A handle of a call that was not applied returns nil without
 // taking a lock.
 //
-//purpose:condition,lifetime
+//purpose:condition,evidence,lifetime
 func (h *DebugLevelHandle) Restore(ctx context.Context) error {
 	if h == nil || h.state == nil {
 		return errors.New("debug level override is unavailable")

@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -509,7 +510,7 @@ func TestCopiedClientDescriptorsGoStale(t *testing.T) {
 		if err := identityErr(&copied); err == nil || !strings.Contains(err.Error(), "stale") {
 			t.Fatalf("WithIdentity with a copy of the replaced descriptor returned %v", err)
 		}
-		if _, err := (&copied).Capabilities(t.Context()); err == nil {
+		if _, err := (&copied).Capabilities(t.Context()); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatal("ClientCapabilities accepted a copy of the replaced descriptor")
 		}
 	})

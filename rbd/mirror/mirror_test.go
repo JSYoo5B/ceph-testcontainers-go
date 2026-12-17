@@ -375,3 +375,13 @@ func TestSetupPoolInfoReadsAreStrict(t *testing.T) {
 		t.Fatalf("peer: %+v, %v", peer, err)
 	}
 }
+
+func TestClosedMirrorRefusesPeerChanges(t *testing.T) {
+	m := &Container{closed: true}
+	if err := m.Rebootstrap(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if _, err := (&Daemon{owner: m}).InterruptPeerLink(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+}

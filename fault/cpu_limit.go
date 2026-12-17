@@ -345,8 +345,8 @@ func (lease *CPULimitLease) Restore(ctx context.Context) error {
 // Status reads the kernel's cpu.max and cpu.stat of the target's cgroup, for
 // a test that needs to tell a throttled collaborator from a slow one. It
 // refuses a container that is not the running, unpaused generation that
-// ApplyCPULimit limited, also after Restore. A nil lease is refused with an
-// error matching ceph.ErrInvalidRequest.
+// ApplyCPULimit limited, also after Restore. Both generation loss and a nil
+// lease return an error matching ceph.ErrInvalidRequest.
 //
 //purpose:observation
 func (lease *CPULimitLease) Status(ctx context.Context) (CPULimitStatus, error) {
@@ -363,11 +363,14 @@ func (lease *CPULimitLease) Status(ctx context.Context) (CPULimitStatus, error) 
 	}
 	defer func() { _ = docker.Close() }()
 	now, err := lease.observe(ctx, docker)
+	if errors.Is(err, errCPUGenerationChanged) {
+		return CPULimitStatus{}, nshelper.InvalidRequest("%s", err)
+	}
 	if err != nil {
 		return CPULimitStatus{}, err
 	}
 	if now.missing || !now.running() || now.generation != lease.generation {
-		return CPULimitStatus{}, errors.New("the CPU limited container is no longer the running generation that was limited")
+		return CPULimitStatus{}, nshelper.InvalidRequest("the CPU limited container is no longer the running generation that was limited")
 	}
 	return now.status, nil
 }
@@ -430,6 +433,8 @@ func (lease *CPULimitLease) inspect(ctx context.Context, docker cpuLimitClient) 
 	}, nil
 }
 
+var errCPUGenerationChanged = errors.New("the container changed while its cgroup was read")
+
 // observe inspects the target and, while it runs, reads its cgroup between
 // that inspection and a second one, so the reading belongs to the inspected
 // generation.
@@ -450,7 +455,7 @@ func (lease *CPULimitLease) observe(ctx context.Context, docker cpuLimitClient) 
 		return cpuObservation{}, err
 	}
 	if after.missing || !after.running() || after.generation != now.generation {
-		return cpuObservation{}, errors.New("the container changed while its cgroup was read")
+		return cpuObservation{}, errCPUGenerationChanged
 	}
 	return now, nil
 }

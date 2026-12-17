@@ -120,10 +120,10 @@ func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonO
 		return nil, errClusterTerminated
 	}
 	if (name == "a" && !c.monitorTopology().firstMonitorTerminated()) || c.members.roster.monitor(name) != nil {
-		return nil, fmt.Errorf("monitor %s is already owned", name)
+		return nil, invalidRequest("monitor %s is already owned", name)
 	}
 	if name == "a" {
-		return nil, errors.New("primary monitor name a cannot be reused")
+		return nil, invalidRequest("primary monitor name a cannot be reused")
 	}
 	if err := c.checkClockArming(daemon); err != nil {
 		return nil, err
@@ -187,7 +187,7 @@ func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, 
 		return nil, nil, fmt.Errorf("inspect monitor membership: %w", err)
 	}
 	if status.hasMonitor(name) {
-		return nil, nil, fmt.Errorf("monitor %s is already registered", name)
+		return nil, nil, invalidRequest("monitor %s is already registered", name)
 	}
 	return c.monitorReplacementMaterial(ctx)
 }
@@ -315,7 +315,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	member := status.hasMonitor(name)
 	if member {
 		if _, safe := status.quorumWithout(name); !safe {
-			return errors.New("removing this monitor would lose quorum; add a replacement first")
+			return invalidRequest("removing this monitor would lose quorum; add a replacement first")
 		}
 	}
 	if t.fenceNative != nil && mon.Container != nil {

@@ -25,7 +25,7 @@ import (
 //purpose:condition
 func (d *Daemon) InterruptPeerLink(ctx context.Context) (*fault.NetworkInterruption, error) {
 	if d == nil || d.owner == nil {
-		return nil, servicehook.Invalid(errors.New("RBD mirror daemon is not owned by a fixture"))
+		return nil, unownedDaemon()
 	}
 	m := d.owner
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
@@ -33,17 +33,21 @@ func (d *Daemon) InterruptPeerLink(ctx context.Context) (*fault.NetworkInterrupt
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.config.Source == nil {
-		return nil, errors.New("peer interruption requires a live bridge RBD mirror")
+		return nil, bridgeRequired()
 	}
 	facts, err := ceph.FactsOf(m.pair.config.Source)
 	if err != nil {
 		return nil, err
 	}
 	if facts.UsesHostNetwork {
-		return nil, errors.New("peer interruption requires a live bridge RBD mirror")
+		return nil, bridgeRequired()
 	}
 	if !m.roster.has(d) || d.Container == nil {
 		return nil, servicehook.Invalid(fmt.Errorf("RBD mirror daemon %s is not owned", d.DaemonName))
 	}
 	return multicluster.InterruptOwnedPeerLink(ctx, &m.owned, d, facts.NetworkName)
+}
+
+func bridgeRequired() error {
+	return servicehook.Invalid(errors.New("peer interruption requires a live bridge RBD mirror"))
 }

@@ -92,7 +92,9 @@ that report again, as it does for an image that the filesystem mode keeps.
 The kernel hands a device ID, its `/dev/rbdN` name and block numbers to the
 next mapping once the device is unmapped, even when the same identity maps
 the same image again. When the mapping went behind the fixture's back,
-`Observe` reports it `absent` or `replaced`, and `Terminate` reports it
+`Observe` reports it `absent` or `replaced`. Both errors match
+`krbd.ErrMappingLost` and `ceph.ErrInvalidRequest`. A fixture without a
+confirmed mapping matches only the latter. `Terminate` reports it
 released and leaves a mapping that now has its device ID alone: only the
 whole identity, the kernel client ID included, names the fixture's mapping.
 

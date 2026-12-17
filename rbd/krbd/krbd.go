@@ -409,9 +409,12 @@ func lastLine(b []byte) string {
 
 func seconds(d time.Duration) string { return fmt.Sprintf("%.0f", d.Seconds()) }
 
-// Observe reads the mapping again from the engine kernel. It fails with
-// ceph.ErrInvalidRequest when the mapping is gone or its device now maps
-// another image or client.
+// ErrMappingLost means a confirmed mapping disappeared or its device was
+// reused by another mapping. It also matches ceph.ErrInvalidRequest.
+var ErrMappingLost = fmt.Errorf("confirmed kernel RBD mapping lost: %w", ceph.ErrInvalidRequest)
+
+// Observe reads the mapping again from the engine kernel. It returns an
+// error matching ErrMappingLost when the mapping is absent or replaced.
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, error) {
@@ -433,6 +436,9 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, erro
 	}
 	if err := reply.Decode(&observed); err != nil {
 		return nil, err
+	}
+	if observed.State == "absent" || observed.State == "replaced" {
+		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: fmt.Errorf("the mapping of device %s is %s: %w", c.Device.Device, observed.State, ErrMappingLost)}
 	}
 	if observed.State != "present" || observed.Current == nil {
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping",

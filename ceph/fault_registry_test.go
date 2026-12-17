@@ -372,3 +372,14 @@ func TestTerminateConcurrentWithDelayRestore(t *testing.T) {
 		}
 	}
 }
+
+func TestMemStoreLimitRefusesComposition(t *testing.T) {
+	c, _ := adminSocketCluster()
+	osd := c.fleet.osdHandles.get(0)
+	osd.owner = c
+	c.settings.osdObjectStore = OSDMemStore
+	_, err := (faultHooks{}).OSDIOStore(c, osd)
+	if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrEnvironmentUnavailable) || !strings.Contains(err.Error(), "MemStore") {
+		t.Fatalf("MemStore: %v", err)
+	}
+}

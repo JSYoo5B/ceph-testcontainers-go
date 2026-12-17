@@ -61,8 +61,8 @@ func TestRBDPoolPreflightRejectsUnsafeMetadata(t *testing.T) {
 			case "invalid map":
 				control.mapOverride = `{"pools":null}`
 			}
-			if err := initPool(t.Context(), rbdTestCluster(control), "images"); err == nil {
-				t.Fatal("unsafe metadata pool accepted")
+			if err := initPool(t.Context(), rbdTestCluster(control), "images"); err == nil || errors.Is(err, ceph.ErrInvalidRequest) != (scenario != "invalid map") {
+				t.Fatalf("metadata admission: %v", err)
 			}
 			if !slices.Equal(control.calls, []string{"ceph osd dump --format json"}) {
 				t.Fatalf("unsafe metadata executed mutations: %v", control.calls)
@@ -223,11 +223,11 @@ func TestRBDNamespaceRejectsUninitializedAndMalformedListing(t *testing.T) {
 				control.listOverride = `[{"name":"blue"},{"name":"blue"}]`
 			}
 			cluster := rbdTestCluster(control)
-			if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil {
-				t.Fatal("invalid namespace precondition accepted")
+			if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil || scenario == "no application" && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("namespace precondition: %v", err)
 			}
-			if ns, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil || ns != nil {
-				t.Fatal("invalid namespace precondition mutated Ceph")
+			if ns, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil || ns != nil || scenario == "no application" && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("namespace creation: %v", err)
 			}
 		})
 	}

@@ -220,7 +220,7 @@ func setMGRModuleLocked(ctx context.Context, c *ceph.Container, name string, ena
 // If transport failure or that bound loses completion evidence, Restore keeps
 // ownership and returns an error; terminate the disposable cluster in that case.
 //
-//purpose:condition,lifetime
+//purpose:construction,condition,lifetime
 func (h *MGRModuleHandle) Restore(ctx context.Context) error {
 	if h == nil {
 		return errors.New("MGR module override is unavailable")

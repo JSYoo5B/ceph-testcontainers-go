@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -34,6 +35,9 @@ type MDSPurgeQueue struct {
 // read. A rank without an active daemon at admission is an invalid request.
 // Losing the active assignment during collection is a change to the sample.
 // A change and return between those reads may go undetected.
+// A rank handoff during sampling matches ceph.ErrCounterChanged. Unlike
+// MDSCounters, this read accepts an active MDS outside fixture ownership
+// and uses the caller deadline without adding a 30-second timeout.
 // The journal estimate, both executing gauges and the completed task
 // counter must be present. Nil optional fields indicate absent or null
 // counters. Zero executing tasks can occur even after a burst of work.
@@ -62,10 +66,10 @@ func (fs *Filesystem) MDSPurgeQueue(ctx context.Context, rank int) (*MDSPurgeQue
 	}
 	after, ok := activeMDSAtRank(current, rank)
 	if !ok {
-		return nil, fmt.Errorf("MDS rank %d changed during purge queue read from %+v to no active daemon", rank, before)
+		return nil, fmt.Errorf("%w: MDS rank %d changed during purge queue read from %+v to no active daemon", ceph.ErrCounterChanged, rank, before)
 	}
 	if status.FilesystemID != current.FilesystemID || before != after {
-		return nil, fmt.Errorf("MDS rank %d changed during purge queue read from %+v to %+v", rank, before, after)
+		return nil, fmt.Errorf("%w: MDS rank %d changed during purge queue read from %+v to %+v", ceph.ErrCounterChanged, rank, before, after)
 	}
 	sample := &MDSPurgeQueue{FilesystemID: status.FilesystemID, Daemon: before}
 	if err := sample.decode(data); err != nil {

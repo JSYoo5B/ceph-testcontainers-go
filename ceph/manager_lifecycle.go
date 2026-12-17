@@ -97,7 +97,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 	image, daemonImage := launch.image, launch.image
 	mgr := t.roster.manager(name)
 	if mgr != nil && (!mgr.authPending || mgr.Container != nil) {
-		return nil, fmt.Errorf("manager %s is already owned", name)
+		return nil, invalidRequest("manager %s is already owned", name)
 	}
 	if mgr != nil && mgr.image != image {
 		return mgr, invalid(fmt.Errorf("manager %s retry must keep its original image", name))
@@ -128,7 +128,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 		return mgr, err
 	}
 	if _, registered := managerMapGID(status, name); registered {
-		return mgr, fmt.Errorf("manager %s is already registered", name)
+		return mgr, invalidRequest("manager %s is already registered", name)
 	}
 	if launch.release != "" {
 		if daemonImage, err = t.probeManagerRelease(ctx, launch); err != nil {
