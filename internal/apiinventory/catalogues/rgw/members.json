@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw",
-  "count": 92,
+  "count": 93,
   "types": {
     "rgw.AdminCapability": [
       "AdminCapability.Permission field string `json:\"perm\"`",
@@ -55,6 +55,7 @@
       "Gateway embed gatewayHandle",
       "Gateway embed testcontainers.Container",
       "Gateway.AccessKey field string",
+      "Gateway.DaemonName field string",
       "Gateway.GatewayName field string",
       "Gateway.Region field string",
       "Gateway.SecretKey field string"
