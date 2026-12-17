@@ -1,6 +1,7 @@
 """Require one complete CephFS original-process fixture in its own Go log."""
 
 import argparse
+import go_test_log
 from collections import Counter
 import datetime
 import hashlib
@@ -17,12 +18,6 @@ CASES = {"process-quiescence-" + network + "-" + kind: (network, kind)
 SELECTORS = {case: "^" + PARENT + "$/^" + network + "$/^" + kind + "$"
              for case, (network, kind) in CASES.items()}
 PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/cephfs"
-# Logs produced while the scenario was in the single integration package.
-UNSPLIT_PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration"
-# Logs produced before the module path took the GitHub owner's casing.
-FORMER_PACKAGE = "github.com/jsyoo5b/ceph-testcontainers-go/internal/integration"
-PACKAGES = (PACKAGE, UNSPLIT_PACKAGE, FORMER_PACKAGE)
-PACKAGE_PATTERN = "(?:" + "|".join(map(re.escape, PACKAGES)) + ")"
 STAGES = ("exited", "later-run", "container-removed")
 DIRECTORY = "/daemon-a"
 ORIGINAL_SNAPSHOT = "before-original-process-removal"
@@ -92,13 +87,6 @@ def refusal_proof(proof, leaf, kind):
     return proof
 
 
-def binary_completed(lines, package_passes, packages):
-    """A test binary run directly ends with one PASS line and prints no ok
-    line; its runner proves the exit status and the package binding."""
-    last = max((index for index, line in enumerate(lines) if line.strip()), default=-1)
-    return len(package_passes) == 1 and not packages and package_passes[0] == last
-
-
 def validate(log, case, execution="go-test"):
     """Validate exact own-leaf completion and its retained three-stage history.
 
@@ -121,27 +109,15 @@ def validate(log, case, execution="go-test"):
     for stage in STAGES:
         expected_events.extend(("bytes", stage, role) for role in ("source", "destination"))
         expected_events.extend((("absence", stage), ("evidence", stage)))
-    runs, passes, failures, skipped, package_passes, packages = [], [], [], [], [], []
-    run_positions, pass_positions, events, event_positions = {}, {}, [], []
+    parsed = go_test_log.Log(log.splitlines())
+    runs, passes, failures, skipped = parsed.runs, parsed.passes, parsed.failures, parsed.skips
+    run_positions, pass_positions = parsed.run_positions, parsed.pass_positions
+    package_passes = parsed.package_passes
+    events, event_positions = [], []
     bytes_proofs, absence_proofs, evidence_proofs, refusals, errors = [], [], [], [], []
     filesystems = {}
     lines = log.splitlines()
     for index, line in enumerate(lines):
-        run = re.fullmatch(r"=== RUN\s+(\S+)", line)
-        if run:
-            runs.append(run[1])
-            run_positions[run[1]] = index
-        result = re.fullmatch(r"\s*--- (PASS|FAIL|SKIP): (\S+) \([0-9.]+s\)", line)
-        if result:
-            {"PASS": passes, "FAIL": failures, "SKIP": skipped}[result[1]].append(result[2])
-            if result[1] == "PASS":
-                pass_positions[result[2]] = index
-        if re.match(r"^FAIL(?:\s|$)|^panic:", line):
-            failures.append("package failure")
-        if line == "PASS":
-            package_passes.append(index)
-        if re.match(r"^ok(?:\s|$)", line):
-            packages.append((index, line))
         for marker, rows, fields in (
                 (BYTES_MARKER, bytes_proofs,
                  {"case", "role", "stage", "filesystem", "directory", "snapshot", "bytes", "sha256"}),
@@ -208,12 +184,7 @@ def validate(log, case, execution="go-test"):
         errors.append("quiescence log contains a failed test or package failure")
     if skipped:
         errors.append("quiescence log contains a skipped test")
-    if execution == "test-binary":
-        package_success = binary_completed(lines, package_passes, packages)
-    else:
-        package_success = (len(package_passes) == len(packages) == 1
-                           and package_passes[0] < packages[0][0]
-                           and re.fullmatch(r"ok\s+" + PACKAGE_PATTERN + r"\s+[0-9.]+s", packages[0][1]) is not None)
+    package_success = parsed.completed(PACKAGE, execution)
     if not package_success:
         errors.append("quiescence log lacks exactly one completed successful Go package")
     if tuple(runs) == expected_tests and tuple(passes) == expected_passes:

@@ -1,6 +1,7 @@
 """Require one complete CephFS process-recovery fixture in its own Go log."""
 
 import argparse
+import go_test_log
 import hashlib
 import json
 import math
@@ -102,26 +103,15 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
     network, kind = CASES[case]
     tests = [PARENT, PARENT + "/" + network, leaf]
     expected_passes = tests if pass_order == "preorder" else list(reversed(tests))
-    runs, passes, failures, skipped, events, positions, errors = [], [], [], [], [], [], []
-    run_positions, pass_positions, package_passes, packages = {}, {}, [], []
+    parsed = go_test_log.Log(log.splitlines())
+    runs, passes, failures, skipped = parsed.runs, parsed.passes, parsed.failures, parsed.skips
+    run_positions, pass_positions = parsed.run_positions, parsed.pass_positions
+    package_passes = parsed.package_passes
+    events, positions, errors = [], [], []
     proofs = {marker: [] for marker in PROOF_MARKERS}
     filesystems, binding, observation_identity = {}, None, None
     lines = log.splitlines()
     for index, line in enumerate(lines):
-        run = re.fullmatch(r"=== RUN\s+(\S+)", line)
-        if run:
-            runs.append(run[1]); run_positions[run[1]] = index
-        result = re.fullmatch(r"\s*--- (PASS|FAIL|SKIP): (\S+) \([0-9.]+s\)", line)
-        if result:
-            {"PASS": passes, "FAIL": failures, "SKIP": skipped}[result[1]].append(result[2])
-            if result[1] == "PASS":
-                pass_positions[result[2]] = index
-        if re.match(r"^FAIL(?:\s|$)|^panic:", line):
-            failures.append("package failure")
-        if line == "PASS":
-            package_passes.append(index)
-        if re.match(r"^ok(?:\s|$)", line):
-            packages.append((index, line))
         present = [marker for marker in PROOF_MARKERS if marker in line]
         if not present:
             continue
@@ -241,13 +231,7 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
         errors.append("recovery RUN/PASS inventory/order differs from the selected leaf")
     if failures or skipped:
         errors.append("recovery log contains a failed/skipped test or package failure")
-    if execution == "test-binary":
-        package_success = original.binary_completed(lines, package_passes, packages)
-    else:
-        package_success = (len(package_passes) == len(packages) == 1
-                           and package_passes[0] < packages[0][0]
-                           and re.fullmatch(r"ok\s+" + original.PACKAGE_PATTERN + r"\s+[0-9.]+s",
-                                            packages[0][1]) is not None)
+    package_success = parsed.completed(original.PACKAGE, execution)
     if not package_success:
         errors.append("recovery lacks exactly one completed successful Go package")
     if runs == tests and passes == expected_passes:
@@ -292,7 +276,7 @@ def validate_json(raw, case):
                              parse_constant=original.invalid_constant)
             require(isinstance(row, dict) and {"Time", "Action", "Package"} <= set(row)
                     and set(row) <= {"Time", "Action", "Package", "Test", "Elapsed", "Output", "OutputType"}
-                    and row["Package"] in original.PACKAGES
+                    and row["Package"] == original.PACKAGE
                     and isinstance(row["Time"], str) and original.valid_started_at(row["Time"]),
                     "JSON event identity/shape differs")
             action = row["Action"]
@@ -308,13 +292,13 @@ def validate_json(raw, case):
                     require(test == leaf, "JSON native proof belongs to another test")
                     proof_positions.append(index)
                 for body in text.splitlines():
-                    run = re.fullmatch(r"=== RUN\s+(\S+)", body)
-                    passed = re.fullmatch(r"\s*--- PASS: (\S+) \([0-9.]+s\)", body)
+                    run = go_test_log.RUN_LINE.fullmatch(body)
+                    passed = go_test_log.RESULT_LINE.fullmatch(body)
                     if run:
                         require(test == run[1], "JSON RUN Output test attribution differs")
                         output_runs.setdefault(test, []).append(index)
-                    if passed:
-                        require(test == passed[1], "JSON PASS Output test attribution differs")
+                    if passed and passed[1] == "PASS":
+                        require(test == passed[2], "JSON PASS Output test attribution differs")
                         output_passes.setdefault(test, []).append(index)
                     if body == "PASS":
                         require(test is None, "JSON package PASS Output has a test identity")

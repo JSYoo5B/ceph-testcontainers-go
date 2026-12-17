@@ -15,12 +15,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      batches: ${{ steps.plan.outputs.batches }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        run: echo "batches=$(python3 .github/scripts/tag_scenarios.py kernel-clients)" >> "$GITHUB_OUTPUT"
   batches:
+    needs: plan
     name: Kernel clients / ${{ matrix.batch }}
     strategy:
       fail-fast: false
       matrix:
-        batch: [cephfs_kernel_mount, kernel_client_diagnostics, kernel_client_recovery, krbd_filesystem, krbd_fixture]
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
     uses: ./.github/workflows/tagged-runtime.yml
     with:
       category: optional

@@ -13,6 +13,7 @@ import check_scenario_recovery as checker
 import check_scenario_quiescence as original_checker
 
 
+RECORDED_PACKAGE = "github.com/jsyoo5b/ceph-testcontainers-go/internal/integration"
 FIXTURE = Path(__file__).with_name("fixtures") / "cephfs-recovery-native.log"
 PROVENANCE = FIXTURE.with_suffix(".provenance.json")
 JSON_FIXTURE = FIXTURE.with_name("cephfs-recovery-native-json.log")
@@ -28,7 +29,8 @@ def native_leaf_log(case):
     leaf = checker.required_leaf(case)
     ancestors = {checker.PARENT, leaf.rsplit("/", 1)[0], leaf}
     selected = []
-    for line in FIXTURE.read_text().splitlines():
+    # Adapt the historical package identity only in this parser control.
+    for line in FIXTURE.read_text().replace(RECORDED_PACKAGE, original_checker.PACKAGE).splitlines():
         run = re.fullmatch(r"=== RUN\s+(\S+)", line)
         passed = re.fullmatch(r"\s*--- PASS: (\S+) \([0-9.]+s\)", line)
         marker = next((marker for marker in checker.MARKERS if marker in line), None)
@@ -37,7 +39,7 @@ def native_leaf_log(case):
         elif marker and json.loads(line.split(marker, 1)[1])["case"] == leaf:
             selected.append(line)
         # The fixture was recorded before the module path changed case.
-        elif line == "PASS" or re.fullmatch(r"ok\s+" + re.escape(original_checker.FORMER_PACKAGE) + r"\s+[0-9.]+s", line):
+        elif line == "PASS" or re.fullmatch(r"ok\s+" + re.escape(original_checker.PACKAGE) + r"\s+[0-9.]+s", line):
             selected.append(line)
     return "\n".join(selected) + "\n"
 
@@ -140,7 +142,7 @@ class RecoveryCoverageTests(unittest.TestCase):
         for log in (self.log.replace("--- PASS:", "--- SKIP:", 1),
                     self.log.replace("--- PASS:", "--- FAIL:", 1),
                     self.log.replace("\nPASS\n", "\n"), self.log.replace("\nPASS\n", "\nPASS\nPASS\n"),
-                    self.log.replace(original_checker.FORMER_PACKAGE, "example.com/foreign/package"),
+                    self.log.replace(original_checker.PACKAGE, "example.com/foreign/package"),
                     self.log + "ok\t" + original_checker.PACKAGE + "\t1.00s\n",
                     self.log + "FAIL\n", self.log + "panic: test timed out\n"):
             self.assert_rejected(log)
@@ -258,7 +260,7 @@ class RecoveryCoverageTests(unittest.TestCase):
 class RecoveryJSONCoverageTests(unittest.TestCase):
     def setUp(self):
         self.case = "process-recovery-bridge-peer"
-        self.raw = JSON_FIXTURE.read_text()
+        self.raw = JSON_FIXTURE.read_text().replace(RECORDED_PACKAGE, original_checker.PACKAGE)
         self.rows = [json.loads(line) for line in self.raw.splitlines()]
 
     def assert_rejected(self, rows):
@@ -351,8 +353,13 @@ class RecoveryJSONCoverageTests(unittest.TestCase):
                 self.assertFalse(checker.validate_json(raw, self.case)["passed"])
 
     def test_cli_json_requires_explicit_format_and_complete_structured_history(self):
+        self.assertFalse(checker.validate_json(JSON_FIXTURE.read_text(), self.case)["passed"])
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        adapted = Path(temporary.name) / "current.json"
+        adapted.write_text(self.raw)
         for options, code in (([], 1), (["--format", "go-json"], 0)):
-            result = subprocess.run([sys.executable, checker.__file__, str(JSON_FIXTURE), "--case", self.case, *options],
+            result = subprocess.run([sys.executable, checker.__file__, str(adapted), "--case", self.case, *options],
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, code, result.stderr)
             self.assertEqual(json.loads(result.stdout)["passed"], code == 0)

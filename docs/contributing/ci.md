@@ -235,32 +235,19 @@ runtime batch. A Markdown file anywhere else, for example under a package's
 
 Code checks always starts, because its checks are required status checks of
 the maintained branch rules. Its `Detect documentation-only changes` job runs
-`.github/scripts/docs_only.py`. When that reports `docs_only=true`, Unit
-tests, Race detector, `Vet, compile and CI tooling` and Compiled tag coverage
-and helpers are skipped as whole jobs (a skipped job reports success), and the
-Vulnerability check matrix jobs run with every step skipped so that each keeps
-its expanded check name. The skip is by policy, not a pass of those checks.
+`.github/scripts/docs_only.py`.
+Unit tests run even for documentation-only pull requests.
+`TestDocumentedSnippetsDoNotWrapGroupedOptionsTwice` reads the root README and `docs/*/*.md`, and `TestRepositoryKeepsNoCephImageDigest` reads all tracked text via `git ls-files`.
+On this path Race detector, Vet, compile and CI tooling, and Compiled tag coverage and helpers skip their jobs.
+The Vulnerability check matrix skips its steps to retain the required check names.
 
-A pull request to `develop` is documentation-only when every changed file is on this
-allowlist:
-- `README.md`, any other top-level `*.md` file and `LICENSE`;
-- Markdown files directly inside `docs/contributing/`, `docs/guides/` and
-  `docs/internals/`, except the files a check reads:
-  `docs/contributing/api-naming.md` and
-  `docs/contributing/configuration-composition.md` (the review note that the
-  API catalogue receipts name, and the design note that `ceph` doc comments
-  link to),
-  `docs/guides/messenger-client-fixtures.md` and
-  `docs/guides/bug-compatibility.md`.
+The classifier allows ordinary top-level Markdown files and `LICENSE`, and direct Markdown children of `docs/contributing`, `docs/guides` and `docs/internals`.
+Record exceptions in `internal/tools/batchselect/read-docs.txt`, shared by the classifier and declaration selection.
+They cover the Messenger coverage fixture, the bug compatibility catalogue and the API naming and configuration notes.
+A listed path selects every batch in declaration selection.
 
-Every other path runs the full Code checks, including a package's
-`README.md` (Go tests read it), any non-Markdown or nested file
-under `docs/`, and a changed path whose old or new Git mode is not an ordinary
-file. `test_docs_only.py` fails when a Go source or `tag_scenarios.py` names a
-documentation path that is on the allowlist. Add a newly read file to
-`READ_DOC_FILES` in `docs_only.py`.
-
-The detection fails open. Release candidates, maintained branch pushes, the weekly schedule, manual runs,
+The weekly schedule runs only the vulnerability scan.
+The detection fails open. Release candidates, maintained branch pushes, manual runs,
 pull requests from forks, and any failure to determine the change set (no
 base, failed fetch or diff, empty list, script error) run every check. The
 dependent jobs use `!cancelled()`, so a failed detection job runs them. The
@@ -277,6 +264,8 @@ lists renames as a deletion and an addition.
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
+| Required Short | `required-short-<PR number>` | A new run cancels the previous run for that PR. |
+| Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
 | Native regressions | none | Runs are independent. |
 | ARM64 | workflow name, then the PR number or the run ID | A new commit on a PR cancels that PR's previous run. Scheduled and manual runs are never cancelled. |
@@ -330,6 +319,7 @@ never hides the test step's status.
 for linux/amd64 with no tags, `all` and `all,goceph,native_regression`, and
 for linux/arm64 and darwin/arm64 with no tags. The nested go-ceph probe module
 needs cgo, so it gets a module scan only.
+The AWS SDK probe also receives an informational module-only scan.
 
 `.github/scripts/check_vulns.py` decides the result, because govulncheck's
 JSON mode exits 0 on findings. Per vulnerability it takes the most precise
@@ -450,13 +440,15 @@ By default it is only reported:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --category short \
-  --select-declarations origin/develop --apply-declarations \
+  --select-declarations origin/develop \
   --summary /dev/stdout --output artifacts/tag-plan.json
 ```
 
 Without `--apply-declarations`, the plan gains a `declaration_selection`
 object (`selected` and `excluded` reasons per profile, `fallback`,
-`changed_declarations`) and keeps the full matrix. With it, the matrix keeps
+`changed_declarations`) and keeps the full matrix.
+To apply the selection, add `--apply-declarations` to the command above.
+The matrix then keeps
 only the selected profiles and `selected_scope` is `declarations`.
 `--summary FILE` appends the decisions as a Markdown table.
 
@@ -1728,7 +1720,7 @@ For a known-defect verdict, use [Experiments](#experiment-case-tiers).
 
 ```sh
 # Read membership from the source, then check which batches the manual workflow accepts.
-python3 .github/scripts/tag_scenarios.py plan --optional
+python3 .github/scripts/tag_scenarios.py vocabulary
 sed -n '/^      batch:/,/^      rgw_image:/p' .github/workflows/native-regressions.yml
 # Inspect a particular case and dispatch it.
 python3 .github/scripts/tag_scenarios.py plan --optional --batch rgw_empty_sse_header
@@ -1763,6 +1755,8 @@ Check the run's commit against the PR head.
 
 ### Kernel client qualification
 
+Declare batches needing module preparation in `KERNEL_CLIENT_BATCHES` in `tag_scenarios.py`.
+Its `kernel-clients` command supplies the dispatch matrix and the planner sets `kernel_clients` on each optional profile.
 Dispatch **Kernel client qualification** on the PR branch to test a change to preparation on the current release.
 Check the run's commit against the PR head because `/ci run` uses workflow definitions from the default branch.
 The runtime template runs `.github/actions/kernel-client-modules` from the workflow commit on disposable hosted runners.
@@ -1945,35 +1939,12 @@ image-preparation allowance bounds what their pull may take before it, and
 this post-image check is what refuses a job whose images, for example after
 a republished tag grew, left less than the runtime allowance.
 
-The qualifications in `.github/runner-storage.json` cover these Tentacle 20.2.4 AMD64
-profiles. Each has an 8GiB image-preparation allowance and 100,000 free inodes,
-additional to the per-filesystem MON share and its runtime allowance.
-
-| Profile | Maximum simultaneously live logical OSD backing | Runtime allowance |
-| --- | --- | --- |
-| `rados_fixtures_watchers` | Two 1GiB OSDs | 4GiB |
-| `cephfs_fixtures_data` | Two parallel fixtures with up to three 1GiB OSDs each | 8GiB |
-| `cephfs_fixtures_admin` | One sequential fixture with up to two 1GiB OSDs | 8GiB |
-| `rbd_fixtures_mirror` | Two clusters with two 1GiB OSDs each | 8GiB |
-| RBD `default` | Two parallel fixtures: lifecycle with up to three 1GiB OSDs and namespaces with two 1GiB OSDs | 8GiB |
-
-The data profile retains the three OSDs required by its erasure-coded pool
-assertions; its host-network topology still adds and removes an OSD. Qualified startup paths retain 1GiB stores and skip calibration. The RBD
-default profile pins its startup and topology helpers, including the default
-OSD size and count; its lifecycle assertions still add a third OSD.
-Logical capacity is a conservative source bound, not reserved physical space
-or a measured runtime peak. Control stores, client data and logs are additional;
-the qualification evidence records sampled filesystem consumption separately.
-
-The catalog selects exactly one entry for the compiled profile. Its workload
-sources, listed startup/data helpers, dependency manifests, tags, selected
-tests, release, declared roles and platform must match. Changes to a relevant helper expire that workload's
-qualification. Unrelated profiles cannot inherit its allowance, and an ambiguous
-or missing entry retains conservative cleanup. The data and RBD default qualifications
-also require `CEPH_TEST_PARALLEL` to be at most two; higher or invalid values
-retain conservative preparation instead of inheriting their two-fixture bounds.
-Other profiles and releases remain unqualified. Image and native comparison
-evidence belongs in the implementation pull request.
+Storage cleanup skipping is disabled for all supported releases.
+`.github/runner-storage.json` registers no budget.
+Until a new hosted qualification is recorded, `auto` reclaims space and both pressure modes refuse before allocation.
+Measure the exact profile on the default release before registering a budget.
+The catalogue test rejects unsupported releases, missing default coverage and source hashes that no longer match the profile, its listed helpers, go.mod and go.sum.
+At runtime the compiled profile, tests, tags, image roles, platform and release must match a single budget.
 
 Only verified local classic-overlay2 or socket-linked containerd-overlayfs
 layouts may skip. Existing local volume mounts and nested mounts are inspected.

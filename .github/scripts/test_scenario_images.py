@@ -342,9 +342,7 @@ class ScenarioImageTests(unittest.TestCase):
         self.assertNotIn("        if: ", checkouts[0])
         self.assertEqual(scalar(checkouts[1], "if"), "matrix.category == 'optional' && matrix.batch == 'block_io'")
         self.assertEqual(scalar(checkouts[2], "if"),
-                         "matrix.category == 'optional' && contains(fromJSON('[\"cephfs_kernel_mount\","
-                         "\"kernel_client_diagnostics\",\"kernel_client_recovery\",\"krbd_filesystem\","
-                         "\"krbd_fixture\"]'), matrix.batch)")
+                         "matrix.category == 'optional' && matrix.kernel_clients")
         prep = next(step for step in job_steps if "uses: " + PREP in step)
         baseline = next(step for step in job_steps if "uses: " + CLEANUP in step and "phase: snapshot" in step)
         native = next(step for step in job_steps if "uses: actions/upload-artifact" in step)
@@ -363,7 +361,7 @@ class ScenarioImageTests(unittest.TestCase):
             self.assertNotIn("--layout '${{ matrix.layout }}'", workflow)
             self.assertNotIn("quay.io/", workflow)
             self.assertNotIn("image-compatibility:", workflow)
-        self.assertRegex(self.makefile, r"(?m)^image-compatibility:$")
+        self.assertRegex(self.makefile, r"(?m)^image-compatibility:\n\t[^\n]* -tags=all ")
         self.assertRegex(self.makefile, r"(?m)^image-matrix:$")
         self.assertIn("$GITHUB_ACTION_PATH/../../scripts/run_image_matrix.py", self.composite_script())
         self.assertEqual(self.jobs["runtime"].count("uses: " + PREP), 1)

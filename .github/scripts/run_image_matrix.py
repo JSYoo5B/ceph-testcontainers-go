@@ -17,6 +17,7 @@ fails on a registry transport error is retried a bounded number of times
 """
 
 import argparse
+import go_test_log
 import datetime
 import hashlib
 import json
@@ -95,8 +96,6 @@ EXPECTED_PACKAGES = (
     "internal/integration/rbd",
     "internal/integration/rgw",
 )
-RUN = re.compile(r"^=== RUN[ \t]+(Test[A-Za-z0-9_]+)(?:[ \t]*)$")
-RESULT = re.compile(r"^[ \t]*--- (PASS|FAIL|SKIP): (Test[^ \t]+) \([0-9]+(?:\.[0-9]+)?s\)[ \t]*$")
 
 
 def parse_arguments(argv=None):
@@ -182,6 +181,7 @@ def source_manifest(root):
     # label as proof of unmodified source. Generated output is never included.
     paths = {root / "Makefile", root / "go.mod", root / "go.sum",
              root / ".github/scripts/run_image_matrix.py",
+             root / ".github/scripts/go_test_log.py",
              root / ".github/scripts/registry_pull.py"}
     for directory in ("ceph", "cephfs", "rgw", "rbd", "internal"):
         paths.update((root / directory).rglob("*.go"))
@@ -201,44 +201,27 @@ def source_manifest(root):
 
 
 def completed_tests(path, module):
-    runs = []
-    results = {}
-    duplicates = []
-    failures = []
-    skips = []
-    package_passes = []
-    package_failure = False
-    package = re.compile(r"^ok[ \t]+(" + "|".join(re.escape(module + "/" + name) for name in EXPECTED_PACKAGES)
-                         + r")[ \t]+[0-9]+(?:\.[0-9]+)?s[ \t]*$")
+    packages = [module + "/" + name for name in EXPECTED_PACKAGES]
     with path.open(encoding="utf-8", errors="replace") as log:
-        for raw in log:
-            line = raw.rstrip("\r\n")
-            started = RUN.fullmatch(line)
-            if started:
-                runs.append(started.group(1))
-            result = RESULT.fullmatch(line)
-            if result:
-                status, name = result.groups()
-                if status == "FAIL":
-                    failures.append(name)
-                if status == "SKIP":
-                    skips.append(name)
-                if "/" not in name:
-                    if name in results:
-                        duplicates.append(name)
-                    results[name] = status
-            passed_package = package.fullmatch(line)
-            if passed_package:
-                package_passes.append(passed_package.group(1)[len(module) + 1:])
-            if re.fullmatch(r"FAIL(?:[ \t]+.*)?", line):
-                package_failure = True
+        parsed = go_test_log.Log(log, recursive_packages=packages)
+    runs = [name for name in parsed.runs if "/" not in name]
+    results, duplicates = {}, []
+    for status, name in parsed.results:
+        if "/" not in name:
+            if name in results:
+                duplicates.append(name)
+            results[name] = status
+    failures, skips = parsed.failures, parsed.skips
+    package_passes = [name.removeprefix(module + "/") for _, name in parsed.packages
+                      if name and name.startswith(module + "/")]
+    package_failure = not parsed.completed_packages(packages)
     expected = set(EXPECTED_TESTS)
     missing = sorted(expected.difference(results))
     unexpected = sorted((set(results) | set(runs)).difference(expected))
     passed = (not missing and not unexpected and not duplicates and not failures and not skips
               and set(runs) == expected and len(runs) == len(expected)
               and all(status == "PASS" for status in results.values())
-              and sorted(package_passes) == sorted(EXPECTED_PACKAGES) and not package_failure)
+              and not package_failure)
     return {"expected": list(EXPECTED_TESTS), "started": runs, "results": results,
             "missing": missing, "unexpected": unexpected, "duplicates": duplicates,
             "failed": failures, "skipped": skips, "package_passes": package_passes,

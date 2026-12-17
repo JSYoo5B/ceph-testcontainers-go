@@ -75,7 +75,10 @@
 // scope.caveat line, and one unmeasured_package line per package without
 // production files (with the side for delta). Measure adds one
 // "# package: <dir> files=N lines=N exported_declarations=N owners=N
-// exported_methods=N private_methods=N fields=N" line per package; delta adds the summary line. Table columns:
+// exported_methods=N private_methods=N fields=N" line per package.
+// Delta adds a summary and one "# changed_package: <dir>" line per changed
+// package with base_ and head_ values for files, lines and exported_declarations.
+// Table columns:
 //
 //   - measure: owner, exported_methods, private_methods, fields,
 //     declarations, locations.
@@ -98,12 +101,13 @@
 //   - A renamed or relocated type is one removed row plus one introduced row;
 //     the tool does not guess that they are the same type.
 //   - An owner with equal counts is omitted even if it moved to another file
-//     or line, so a pure file split yields no row.
+//     or line, so a pure file split can change package totals alone.
 //   - A listed package without production Go files on one side is listed
 //     under unmeasured_packages and the summary says so; it is not treated as
 //     zero owners. A package missing on both sides is an error, so a mistyped
 //     name cannot read as no change.
-//   - With no changed owner the summary is "no measured structural changes".
+//   - With no changed owner the summary is "package totals changed" if any
+//     package total differs, otherwise "no measured structural changes".
 //
 // # What it does not measure
 //
