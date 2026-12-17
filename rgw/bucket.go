@@ -134,6 +134,10 @@ func (b bucketReader) check(want BucketIdentity) (BucketStats, error) {
 	if s.Identity != want {
 		return BucketStats{}, servicehook.Invalid(errors.New("RGW bucket instance or scope changed"))
 	}
+	return b.verifyScope(s)
+}
+
+func (b bucketReader) verifyScope(s BucketStats) (BucketStats, error) {
 	if _, err := b.g.RequireScope(b.ctx, b.scope, "RGW bucket scope changed"); err != nil {
 		return BucketStats{}, rgwUserUsageReadError(b.ctx, err)
 	}

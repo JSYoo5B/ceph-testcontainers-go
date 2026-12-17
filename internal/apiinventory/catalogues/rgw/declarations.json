@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw",
-  "count": 72,
+  "count": 77,
   "entries": [
     {
       "current": "rgw.AdminCapability",
@@ -28,6 +28,12 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*BucketQuotaOverrideHandle",
       "proposed": "rgw.BucketQuotaOverrideHandle.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketReshardState",
+      "kind": "type",
+      "proposed": "rgw.BucketReshardState",
       "decision": "baseline"
     },
     {
@@ -234,6 +240,14 @@
       "decision": "baseline"
     },
     {
+      "current": "rgw.Role.OverridePolicy",
+      "kind": "method",
+      "signature": "func(ctx context.Context, policy RolePolicy) (*RolePolicyOverrideHandle, error)",
+      "receiver": "*Role",
+      "proposed": "rgw.Role.OverridePolicy",
+      "decision": "baseline"
+    },
+    {
       "current": "rgw.Role.Remove",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -259,6 +273,20 @@
       "current": "rgw.RolePolicy",
       "kind": "type",
       "proposed": "rgw.RolePolicy",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.RolePolicyOverrideHandle",
+      "kind": "type",
+      "proposed": "rgw.RolePolicyOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.RolePolicyOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*RolePolicyOverrideHandle",
+      "proposed": "rgw.RolePolicyOverrideHandle.Restore",
       "decision": "baseline"
     },
     {
@@ -373,6 +401,14 @@
       "current": "rgw.User",
       "kind": "type",
       "proposed": "rgw.User",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.BucketReshard",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (BucketReshardState, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.BucketReshard",
       "decision": "baseline"
     },
     {

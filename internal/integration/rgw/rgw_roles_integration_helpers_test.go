@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -17,15 +18,20 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // rgwRoles creates an owned role through a real gateway with STS enabled and
 // hands its ARN to a fresh AWS SDK process, which plays the SUT.
-func rgwRoles(t *testing.T) {
+func rgwRoles(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
+	if host {
+		opts = append(opts, ceph.WithHostNetwork())
+	}
+	cluster, _ := harness.NewServiceCluster(t, opts...)
 	// The minimum server-side STS setup: a session-token key and STS
 	// authentication of S3 requests, read by gateways at start.
 	for _, setting := range []ceph.ConfigSetting{
@@ -117,8 +123,9 @@ func rgwRoles(t *testing.T) {
 	rgwRequireRoleAbsent(t, ctx, gateway, "tc-cancel-dispatched")
 	removeRGWKeyFaultShim(t, ctx, gateway)
 
+	control := strings.Replace(read, "/allowed", "/control", 1)
 	role, err := gateway.CreateRole(ctx, rgw.RoleConfig{Name: "tc-reader", Path: "/fixture/", TrustPolicy: trust,
-		Policies: []rgw.RolePolicy{{Name: "read-allowed", Document: read}}})
+		Policies: []rgw.RolePolicy{{Name: "read-allowed", Document: read}, {Name: "read-control", Document: control}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +141,7 @@ func rgwRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	native := rgwRoleDocument(t, ctx, gateway, "tc-reader")
-	if native.ARN != arn || native.ID == "" || native.Path != "/fixture/" || native.Trust != trust || len(native.Policies) != 1 ||
-		native.Policies[0].Name != "read-allowed" || native.Policies[0].Value != read {
+	if native.ARN != arn || native.ID == "" || native.Path != "/fixture/" || native.Trust != trust || len(native.Policies) != 2 {
 		t.Fatal("the native role differs from the fixture's request or its handed-off ARN")
 	}
 	t.Log("owned role created with its trust and permission policy, and read back natively")
@@ -159,6 +165,8 @@ func rgwRoles(t *testing.T) {
 	}
 	t.Log("the SUT's AssumeRole: untrusted principal refused; temporary credentials read the allowed object and are refused elsewhere")
 
+	checkRoleOverride(t, ctx, probe, assumerKey, gateway, role, native, bucket, read, control, sha256Hex(payload))
+
 	// A policy the test puts natively is the caller's: Remove refuses the
 	// role and changes nothing until the test removes it again.
 	if _, err := rgwAdminStep(ctx, gateway, "role-policy", "put", "--role-name", "tc-reader", "--policy-name", "caller-policy", "--policy-doc", read); err != nil {
@@ -167,7 +175,7 @@ func rgwRoles(t *testing.T) {
 	if err := role.Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("Remove of a role with a caller's policy: %v", err)
 	}
-	if edited := rgwRoleDocument(t, ctx, gateway, "tc-reader"); edited.ID != native.ID || len(edited.Policies) != 2 {
+	if edited := rgwRoleDocument(t, ctx, gateway, "tc-reader"); edited.ID != native.ID || len(edited.Policies) != 3 {
 		t.Fatal("the refused Remove changed the role")
 	}
 	if _, err := rgwAdminStep(ctx, gateway, "role-policy", "delete", "--role-name", "tc-reader", "--policy-name", "caller-policy"); err != nil {
@@ -266,4 +274,87 @@ func rgwRequireRoleAbsent(t *testing.T, ctx context.Context, gateway *rgw.Gatewa
 	if !errors.As(err, &failure) || failure.ExitCode != 2 {
 		t.Fatalf("role %s is not absent: %v", name, err)
 	}
+}
+
+// Keep a single assumed session behind a stdin barrier across both writes.
+func checkRoleOverride(t *testing.T, ctx context.Context, p s3Probe, key *rgw.S3Key, gateway *rgw.Gateway, role *rgw.Role, initial rgwRole, bucket, read, control, digest string) {
+	access, secret, err := key.Credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.path, "-hold", "-operation", "get", "-endpoint", p.endpoint, "-region", p.region, "-bucket", bucket, "-object", "allowed", "-role-arn", initial.ARN)
+	cmd.Env = []string{"AWS_ACCESS_KEY_ID=" + access, "AWS_SECRET_ACCESS_KEY=" + secret}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("held session failed: %v (context: %v) %s", err, ctx.Err(), strings.TrimSpace(stderr.String()))
+		}
+	}()
+	decoder := json.NewDecoder(out)
+	check := func(doc, allowed, excluded string) {
+		start := time.Now()
+		current := rgwRoleDocument(t, ctx, gateway, role.Name())
+		policies := map[string]string{}
+		for _, policy := range current.Policies {
+			policies[policy.Name] = policy.Value
+		}
+		if current.ID != initial.ID || current.ARN != initial.ARN || current.Trust != initial.Trust || len(current.Policies) != 2 || policies["read-allowed"] != doc || policies["read-control"] != control {
+			t.Fatal("role identity, trust or permissions differ")
+		}
+		matches := func(r s3ProbeResult, want string) bool {
+			return r.Role == "assumed" && r.Outcome == want && (want == "refused" || r.SHA256 == digest)
+		}
+		for {
+			var held s3ProbeResult
+			if _, err := io.WriteString(in, "get\n"); err != nil {
+				t.Fatalf("request held session GET: %v", err)
+			}
+			if err := decoder.Decode(&held); err != nil {
+				t.Fatalf("decode held session GET: %v", err)
+			}
+			first := p.runAs(t, ctx, key, initial.ARN, "get", bucket, "allowed", "")
+			second := p.runAs(t, ctx, key, initial.ARN, "get", bucket, "excluded", "")
+			if matches(held, allowed) && matches(first, allowed) && matches(second, excluded) {
+				t.Logf("held GET %s, fresh GETs %s/%s after %s", held.Outcome, first.Outcome, second.Outcome, time.Since(start))
+				return
+			}
+			if time.Since(start) > 15*time.Second {
+				t.Fatal("session permissions did not converge")
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	check(read, "accepted", "refused")
+	changed := strings.Replace(read, "/allowed", "/excluded", 1)
+	h, err := role.OverridePolicy(ctx, rgw.RolePolicy{Name: "read-allowed", Document: changed})
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+		defer stop()
+		if err := h.Restore(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(changed, "refused", "accepted")
+	if err := h.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(read, "accepted", "refused")
 }

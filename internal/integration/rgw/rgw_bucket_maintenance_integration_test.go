@@ -182,11 +182,31 @@ func TestRGWBucketMaintenance(t *testing.T) {
 				t.Fatalf("fixture cannot prove shard increase from %d to %d", prior.Shards, shards)
 			}
 			admin("reshard", "add", "--bucket", limited, "--num-shards", strconv.Itoa(shards))
+			observe := func(name string, queued bool, count int) rgw.BucketReshardState {
+				t.Helper()
+				r, err := user.BucketReshard(ctx, name)
+				if err != nil || !r.Stable || !r.QueueComplete || r.Queued != queued || len(r.ShardStates) != count {
+					t.Fatalf("reshard observation %s stable=%t complete=%t queued=%t rows=%d: %v", name, r.Stable, r.QueueComplete, r.Queued, len(r.ShardStates), err)
+				}
+				return r
+			}
+			pending := observe(limited, true, int(prior.Shards))
+			if pending.Before.Identity != sample.Identity {
+				t.Fatal("queued instance changed")
+			}
+			observe(outside, false, int(otherPrior.Shards))
 			queue := admin("reshard", "list")
 			if !bytes.Contains(queue, []byte(limited)) {
 				t.Fatalf("owned bucket missing native queue: %s", queue)
 			}
 			admin("reshard", "process")
+			completed := observe(limited, false, shards)
+			for _, row := range completed.ShardStates {
+				if row != "not-resharding" {
+					t.Fatal("non-idle shard after processing")
+				}
+			}
+			client.Request(t, ctx, http.MethodPut, "/"+limited+"/post-reshard", payload, http.StatusOK)
 			state = readBucket(limited)
 			if state.Shards != shards || state.Quota.Enabled || state.Quota.MaxObjects != 1 {
 				t.Fatalf("reshard did not preserve quota: %+v", state)
@@ -212,7 +232,7 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			for _, site := range []struct {
 				bucket string
 				keys   []string
-			}{{limited, []string{"kept", "after-disable"}}, {outside, []string{"unaffected-a", "unaffected-b"}}} {
+			}{{limited, []string{"kept", "after-disable", "post-reshard"}}, {outside, []string{"unaffected-a", "unaffected-b"}}} {
 				keys := client.ListKeys(t, ctx, "/"+site.bucket)
 				if len(keys) != len(site.keys) {
 					t.Fatalf("reshard listing lost or added entries: %v", keys)
@@ -230,6 +250,10 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			recreated, err := user.BucketStats(ctx, limited)
 			if err != nil || recreated.Identity.ID == sample.Identity.ID {
 				t.Fatal("missing new bucket instance", err)
+			}
+			replacement, err := user.BucketReshard(ctx, limited)
+			if err != nil || !replacement.Stable || replacement.Before.Identity != recreated.Identity || replacement.Before.Identity.ID == completed.After.Identity.ID {
+				t.Fatal("reshard read did not follow the recreated instance", err)
 			}
 			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
 				t.Fatal("accepted stale identity")
@@ -249,7 +273,7 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			if err := user.Remove(ctx); err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("native individual quota denied excess object and preserved sibling bucket; Restore reinstated the original policy and writes succeeded; queued reshard %d→%d completed with all shard statuses idle, four payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
+			t.Logf("native individual quota denied excess object and preserved sibling bucket; Restore reinstated the original policy and writes succeeded; queued reshard %d→%d completed with all shard statuses idle, five payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
 		})
 	}
 }

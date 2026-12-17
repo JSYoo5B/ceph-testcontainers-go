@@ -75,6 +75,7 @@ type roleState struct {
 	// confirmed is set once native state showed the created role.
 	confirmed, removed bool
 	policies           []*rolePolicy
+	override           *rolePolicyChange
 	// unstopped is a command of the role that may still run in the gateway
 	// container.
 	unstopped *ceph.NativeCommandUnstoppedError
@@ -351,6 +352,7 @@ func (r *Role) ARN() (string, error) {
 // read back: what is gone stays removed, what is still present stays tracked,
 // and Remove can be called again.
 //
+// Remove refuses an outstanding policy override until Restore settles it.
 // Removing a role does not revoke temporary credentials already issued for
 // it in RGW's caches at once; poll with new requests.
 //
@@ -365,6 +367,9 @@ func (r *Role) Remove(ctx context.Context) error {
 		return err
 	}
 	defer servicehook.Unlock(cluster)
+	if s.override != nil {
+		return servicehook.Invalid(errors.New("restore the RGW role policy before removal"))
+	}
 	if s.removed {
 		return nil
 	}
