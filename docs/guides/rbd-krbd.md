@@ -481,7 +481,7 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
   take them as the mount's identity. Shrinking is not covered.
 - **Btrfs.** `TestKRBDBtrfs` grows the image from 512 MiB to 1 GiB.
-  The manager compares `btrfs device usage -b /data` before and after
+  The manager compares the flushed `dev_item.total_bytes` from `btrfs inspect-internal dump-super` before and after
   `btrfs filesystem resize max /data`. At the intermediate checkpoint
   the larger block device still has the old member size. The file-only
   consumer retains an open descriptor and checks the original bytes,

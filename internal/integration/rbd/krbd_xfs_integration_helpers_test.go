@@ -228,12 +228,14 @@ func xfsGeometry(t *testing.T, ctx context.Context, manager testcontainers.Conta
 
 // Read the member geometry known to the mounted filesystem. The block
 // device may already be larger at the intermediate checkpoint.
-func btrfsGeometry(t *testing.T, ctx context.Context, manager testcontainers.Container) int64 {
+func btrfsGeometry(t *testing.T, ctx context.Context, manager testcontainers.Container, device string) int64 {
 	t.Helper()
-	report := fsMust(t, ctx, manager, "btrfs device usage -b /data")
+	// Device usage includes slack beyond the current filesystem. Read
+	// dev_item.total_bytes from the flushed superblock instead.
+	report := fsMust(t, ctx, manager, "sync -f /data && btrfs inspect-internal dump-super "+device)
 	var bytes int64
 	for line := range strings.SplitSeq(report, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Device size:"); ok {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "dev_item.total_bytes"); ok {
 			if n, err := fmt.Sscan(v, &bytes); err != nil || n != 1 || bytes <= 0 {
 				t.Fatal(report)
 			}
@@ -254,7 +256,10 @@ func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int,
 	const spec = fsPool + "/grow"
 	geometry, resize, kind := xfsGeometry, "xfs_growfs -d /data", "xfs"
 	if _, ok := f.(krbd.Btrfs); ok {
-		geometry, resize, kind = btrfsGeometry, "btrfs filesystem resize max /data", "btrfs"
+		geometry = func(t *testing.T, ctx context.Context, manager testcontainers.Container) int64 {
+			return btrfsGeometry(t, ctx, manager, device.Path)
+		}
+		resize, kind = "btrfs filesystem resize max /data", "btrfs"
 	}
 	manager := startContainer(t, ctx, tools, volume.WithMount("/data"), testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 		h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: device.Path, PathInContainer: device.Path, CgroupPermissions: "rw"})
@@ -289,8 +294,10 @@ func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int,
 	harness.ExecOutput(t, ctx, admin, "rbd", "resize", spec, "--size", fmt.Sprint(2*sizeMiB))
 	waitMappingSize(t, ctx, volume, newSize)
 	waitDeviceCapacity(t, ctx, manager, device.Path, newSize)
-	if imageSize(t, ctx, admin, spec) != newSize || geometry(t, ctx, manager) != before || capacityOf(t, ctx, observer).Blocks != small.Blocks {
-		t.Fatal("device-only growth checkpoint failed")
+	intermediate, member, space := imageSize(t, ctx, admin, spec), geometry(t, ctx, manager), capacityOf(t, ctx, observer)
+	t.Logf("device-only image=%d member=%d capacity=%+v", intermediate, member, space)
+	if intermediate != newSize || member != before || space.Blocks != small.Blocks {
+		t.Fatalf("device-only growth checkpoint failed: expected image=%d member=%d capacity=%+v", newSize, before, small)
 	}
 	fsMust(t, ctx, manager, resize)
 	after, large := geometry(t, ctx, manager), capacityOf(t, ctx, observer)
