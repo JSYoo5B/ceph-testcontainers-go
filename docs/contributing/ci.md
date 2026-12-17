@@ -1940,7 +1940,7 @@ this post-image check is what refuses a job whose images, for example after
 a republished tag grew, left less than the runtime allowance.
 
 Storage cleanup skipping is disabled for all supported releases.
-The expired measurements have been removed from `.github/runner-storage.json`.
+`.github/runner-storage.json` registers no budget.
 Until a new hosted qualification is recorded, `auto` reclaims space and both pressure modes refuse before allocation.
 Measure the exact profile on the default release before registering a budget.
 The catalogue test rejects unsupported releases, missing default coverage and source hashes that no longer match the profile, its listed helpers, go.mod and go.sum.
