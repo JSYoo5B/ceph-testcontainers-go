@@ -101,8 +101,9 @@ The host-client case in `capture_restart_integration_test.go` checks these bound
 - Nothing the new generation sends or accepts before the next `Start`
   returns is captured. When the handshake after the restart matters, keep it
   from happening earlier: let the target's entrypoint wait at a gate that every
-  start re-arms (the recipe uses a FIFO in a tmpfs) and open it after `Start`
-  returns, or hold the client until then. A target whose entrypoint the caller
+  start re-arms and open it after `Start` returns, or hold the client until then.
+  The integration test creates its gate FIFOs in a tmpfs that starts empty on every restart.
+  A target whose entrypoint the caller
   does not own, such as a daemon of `ceph.Run`, can only be gated at the
   client. Without a gate the handshake may be in no segment.
 - Keep every segment's order, `Report` and error, also those of a segment that

@@ -830,9 +830,14 @@ settings: each has its own values and its own effect to prove, and the
 composition below already keeps everything a primitive would.
 
 For a blackhole fault, set `debug_ms` to `10/10` first so the first dropped message is visible, then enable `ms_blackhole_client`.
-For a copy fault, first copy an object smaller than the default chunk, then lower `osd_copyfrom_max_chunk` below the object size and repeat the copy.
+Restore the blackhole setting before the debug level.
+
+For a copy fault, raise `osd_op_history_size` to 1000 as a journaled step before the baseline copy.
+Cluster traffic can otherwise push the `copy-get` entries out of the default 20-operation history.
+Copy an object smaller than the default chunk, then lower `osd_copyfrom_max_chunk` below the object size and repeat the copy.
 Verify the smaller chunks and the copied bytes before enabling `osd_debug_inject_copyfrom_error`.
-Restore the injector before the chunk size, just as you restore the blackhole setting before the debug level.
+Restore the injector first, then the chunk size.
+Repeat the copy and verify the bytes and original chunk size before restoring `osd_op_history_size` to its prior value.
 
 Use `osd.AdminSocket(ctx, "config", "get", option)` for each non-debug read and `osd.AdminSocket(ctx, "config", "set", option, value)` for the write.
 Stop before writing if either the container generation or the prior value is unavailable.
