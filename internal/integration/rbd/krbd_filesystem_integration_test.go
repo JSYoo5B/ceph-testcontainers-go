@@ -19,10 +19,10 @@ import (
 )
 
 // The tests of this batch map through the engine kernel's RBD client and
-// mount ext4 or XFS in the engine daemon's mount namespace. They load no module:
+// mount ext4, XFS or Btrfs in the engine daemon's mount namespace. They load no module:
 // an engine without the rbd driver is reported and skipped, and one without
-// ext4 fails. Missing XFS fails on hosted runners and skips locally. Formatters use
-// debian:bookworm-slim with e2fsprogs or a test build with xfsprogs.
+// ext4 fails. Missing XFS or Btrfs fails on hosted runners and skips locally. Formatters use
+// debian:bookworm-slim with e2fsprogs or a test build with xfsprogs or btrfs-progs.
 
 func TestKRBDFilesystem(t *testing.T) { testKRBDFilesystem(t) }
 
@@ -81,6 +81,9 @@ func TestKRBDBtrfs(t *testing.T) {
 	defer cancel()
 	probe := startContainer(t, ctx, fsConsumerImage)
 	if !slices.Contains(strings.Fields(fsMust(t, ctx, probe, "cat /proc/filesystems")), "btrfs") {
+		if os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" {
+			t.Fatal("the hosted runner must register Btrfs before the krbd filesystem batch")
+		}
 		t.Skip("the engine does not register Btrfs")
 	}
 	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends btrfs-progs && rm -rf /var/lib/apt/lists/*\n"})

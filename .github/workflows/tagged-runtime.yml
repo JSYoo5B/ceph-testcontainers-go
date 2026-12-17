@@ -367,7 +367,7 @@ jobs:
         uses: ./kernel-client-workflow-source/.github/actions/kernel-client-modules
         with:
           prepare_kernel: 'true'
-          require_xfs: ${{ matrix.batch == 'krbd_filesystem' }}
+          require_krbd_filesystems: ${{ matrix.batch == 'krbd_filesystem' }}
       - name: Resolve native published Ceph roles
         id: role_images
         if: matrix.requires_ceph
