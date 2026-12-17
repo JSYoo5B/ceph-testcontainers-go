@@ -250,13 +250,7 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 	if err := harness.TerminateCephFS(t, ctx, subject); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Minute)
-	for sessionOpen(t, ctx, fs, subjectSession.ID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("MDS session %d of the unmounted client is still listed", subjectSession.ID)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	waitForSessionGone(t, ctx, fs, subjectSession.ID)
 	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
 		t.Fatalf("the bystander's session %d closed with the subject's", bystanderSession.ID)
 	}
@@ -817,14 +811,26 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 	if err := harness.TerminateCephFS(t, ctx, subject); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Minute)
-	for sessionOpen(t, ctx, fs, after.ID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("MDS session %d of the unmounted subject is still listed", after.ID)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	waitForSessionGone(t, ctx, fs, after.ID)
 	if _, _, err := bystander.Observe(ctx); err != nil {
 		t.Fatalf("the bystander's mount after the subject's removal: %v", err)
+	}
+}
+
+func waitForSessionGone(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, id uint64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		if ctx.Err() != nil {
+			t.Fatalf("MDS session %d still listed after unmount: %v", id, ctx.Err())
+		}
+		if !sessionOpen(t, ctx, fs, id) && ctx.Err() == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
 	}
 }

@@ -268,13 +268,7 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	if err := subject.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Minute)
-	for krbdWatched(t, ctx, cluster, "subject", subject.Device.ClientID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the kernel client %s still watches the subject after the unmap", subject.Device.ClientID)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	waitForUnwatch(t, ctx, cluster, subject.Device.ClientID)
 
 	observed, err := bystander.Observe(ctx)
 	if err != nil || *observed != bystander.Device {
@@ -674,14 +668,26 @@ func testKRBDHelperNetwork(t *testing.T) {
 	if err := subject.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Minute)
-	for krbdWatched(t, ctx, cluster, "subject", subject.Device.ClientID) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the kernel client %s still watches the subject after the unmap", subject.Device.ClientID)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	waitForUnwatch(t, ctx, cluster, subject.Device.ClientID)
 	if observed, err := bystander.Observe(ctx); err != nil || *observed != bystander.Device {
 		t.Fatalf("the bystander changed with the subject's removal: %+v, %v", observed, err)
+	}
+}
+
+func waitForUnwatch(t *testing.T, ctx context.Context, cluster *ceph.Container, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		if ctx.Err() != nil {
+			t.Fatalf("kernel client %s still watches the subject after unmap: %v", id, ctx.Err())
+		}
+		if !krbdWatched(t, ctx, cluster, "subject", id) && ctx.Err() == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
 	}
 }

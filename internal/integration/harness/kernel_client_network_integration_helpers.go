@@ -109,7 +109,7 @@ func KernelLogMark(t *testing.T, ctx context.Context, ctr testcontainers.Contain
 	lines := strings.Split(ExecOutput(t, ctx, ctr, "sh", "-c", "dmesg | tail -n 1"), "\n")
 	stamp, _, ok := kernelLogLine(lines[len(lines)-1])
 	if !ok {
-		return 0
+		t.Fatal("cannot establish a timestamp for the latest kernel log line")
 	}
 	return stamp
 }
