@@ -10,8 +10,8 @@ import (
 
 const (
 	observerOSDDumpKey = "osd dump --format json"
-	observerOSDDump    = `{"flags":"noout,pause","osds":[]}`
-	observerOSDDump2   = `{"flags":"","osds":[]}`
+	observerOSDDump    = `{"epoch":1,"flags":"noout,pause","osds":[]}`
+	observerOSDDump2   = `{"epoch":1,"flags":"","osds":[]}`
 )
 
 // lockedQueries are the observations that take the topology lock first. Each

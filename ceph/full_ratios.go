@@ -18,7 +18,8 @@ type FullRatios struct {
 // for these thresholds: unrelated OSDMap changes can advance it too. The values
 // describe map policy, not whether any OSD has reported the corresponding state.
 type FullRatioSnapshot struct {
-	FSID   string
+	FSID string
+	// Native OSDMap epochs are unsigned 32-bit values.
 	Epoch  uint32
 	Ratios FullRatios
 }
@@ -78,14 +79,8 @@ func (session fullRatiosSession) CheckIdentity(ctx context.Context, fsid string)
 }
 
 func decodeFullRatios(data []byte, fsid string) (FullRatioSnapshot, error) {
-	var native struct {
-		FSID         *string  `json:"fsid"`
-		Epoch        *uint32  `json:"epoch"`
-		NearFull     *float64 `json:"nearfull_ratio"`
-		BackfillFull *float64 `json:"backfillfull_ratio"`
-		Full         *float64 `json:"full_ratio"`
-	}
-	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
+	native, decodeErr := decodeOSDMap(data)
+	if decodeErr != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
 		return FullRatioSnapshot{}, errors.New("incomplete native full ratios")
 	}
 	ratios := FullRatios{NearFull: *native.NearFull, BackfillFull: *native.BackfillFull, Full: *native.Full}

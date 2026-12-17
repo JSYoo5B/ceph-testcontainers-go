@@ -372,7 +372,11 @@ func (overrideHooks) IndividualNoOut(ctx context.Context, c *Container, id int) 
 }
 
 func decodeIndividualNoOut(data []byte, fsid string, id int, reg *osdRegistration) (string, bool, error) {
-	dump, err := decodeOSDPolicyDump(data)
+	report, err := decodeOSDMap(data)
+	if err != nil {
+		return "", false, err
+	}
+	dump, err := report.policy()
 	if err != nil {
 		return "", false, err
 	}
@@ -380,19 +384,11 @@ func decodeIndividualNoOut(data []byte, fsid string, id int, reg *osdRegistratio
 	if err != nil {
 		return "", false, err
 	}
-	var report struct {
-		FSID string `json:"fsid"`
-		OSDs []struct {
-			OSD   int      `json:"osd"`
-			UUID  string   `json:"uuid"`
-			State []string `json:"state"`
-		} `json:"osds"`
-	}
-	if err := decodeNativeReport(data, &report); err != nil || report.FSID != fsid {
+	if report.FSID == nil || *report.FSID != fsid {
 		return "", false, errors.New("invalid individual OSD map identity")
 	}
 	for _, row := range report.OSDs {
-		if row.OSD == id && row.UUID == state.UUID && slices.Contains(row.State, "exists") {
+		if row.ID != nil && *row.ID == id && row.UUID != nil && *row.UUID == state.UUID && slices.Contains(row.State, "exists") {
 			return state.UUID, slices.Contains(row.State, "noout"), nil
 		}
 	}

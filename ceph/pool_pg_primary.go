@@ -667,29 +667,9 @@ func (c *Container) readPGPrimaryMap(ctx context.Context, fsid string) (pgPrimar
 }
 
 func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
-	var native struct {
-		FSID    *string `json:"fsid"`
-		Require *string `json:"require_min_compat_client"`
-		Pools   *[]struct {
-			ID    *int64  `json:"pool"`
-			Name  *string `json:"pool_name"`
-			Type  *uint8  `json:"type"`
-			PGNum *uint32 `json:"pg_num"`
-		} `json:"pools"`
-		OSDs *[]struct {
-			ID   *int    `json:"osd"`
-			UUID *string `json:"uuid"`
-			Up   *int    `json:"up"`
-		} `json:"osds"`
-		Entries *[]struct {
-			PGID *string `json:"pgid"`
-			OSD  *int    `json:"primary_osd"`
-		} `json:"pg_upmap_primaries"`
-		// primary_temp alternates PG IDs and OSD IDs in one array.
-		PrimaryTemp *[]any `json:"primary_temp"`
-	}
+	native, decodeErr := decodeOSDMap(data)
 	failure := errors.New("incomplete or invalid native OSDMap for a PG primary override")
-	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
+	if decodeErr != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
 		native.Pools == nil || native.OSDs == nil || native.Entries == nil || native.PrimaryTemp == nil {
 		return pgPrimaryMap{}, "", failure
 	}
@@ -707,7 +687,7 @@ func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
 		}
 		result.pools[*pool.Name] = pgPrimaryPool{id: *pool.ID, name: *pool.Name, pgNum: int(*pool.PGNum), replicated: kind == "replicated"}
 	}
-	for _, osd := range *native.OSDs {
+	for _, osd := range native.OSDs {
 		if osd.ID == nil || *osd.ID < 0 || osd.UUID == nil || osd.Up == nil {
 			return pgPrimaryMap{}, "", failure
 		}
@@ -759,6 +739,9 @@ func (c *Container) pgServingPrimary(ctx context.Context, pg PGID) (int, string,
 	if err != nil {
 		return 0, "", err
 	}
+	return decodeServingPrimary(data, pg)
+}
+func decodeServingPrimary(data []byte, pg PGID) (int, string, error) {
 	var native struct {
 		State *string `json:"state"`
 		Info  *struct {

@@ -60,7 +60,7 @@ func (f *osdFlagFixture) Exec(ctx context.Context, argv []string, _ ...tcexec.Pr
 	output, code := "", 0
 	switch {
 	case slices.Equal(args, []string{"osd", "dump", "--format", "json"}):
-		raw, _ := json.Marshal(map[string]any{"flags": strings.Join(f.flags, ","), "osds": []any{}})
+		raw, _ := json.Marshal(map[string]any{"epoch": 1, "flags": strings.Join(f.flags, ","), "osds": []any{}})
 		output = string(raw)
 		if f.raw != "" {
 			output = f.raw

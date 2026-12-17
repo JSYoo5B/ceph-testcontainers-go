@@ -10,8 +10,9 @@ import (
 // These reads are not an atomic placement snapshot. PGReady is the native MGR
 // flag: false can accompany reports, and true can still accompany unknown PGs.
 type PoolPGSnapshot struct {
-	FSID                                string
-	PoolBefore, PoolAfter               PoolState
+	FSID                  string
+	PoolBefore, PoolAfter PoolState
+	// Native OSDMap epochs are unsigned 32-bit values.
 	OSDMapEpochBefore, OSDMapEpochAfter uint32
 	PGReady                             bool
 	PGs                                 []PGState
@@ -54,34 +55,13 @@ var (
 // map of another cluster is errPoolPGForeignMap and a valid map without the
 // name is errPoolPGAbsent; every other failure is a malformed report.
 func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, error) {
-	var native struct {
-		FSID  *string `json:"fsid"`
-		Epoch *uint32 `json:"epoch"`
-		Pools *[]struct {
-			ID                 *int64  `json:"pool"`
-			Name               *string `json:"pool_name"`
-			Type               *uint8  `json:"type"`
-			Size               *uint8  `json:"size"`
-			MinSize            *uint8  `json:"min_size"`
-			PGNum              *uint32 `json:"pg_num"`
-			PGNumTarget        *uint32 `json:"pg_num_target"`
-			PGNumPending       *uint32 `json:"pg_num_pending"`
-			PGPlacementNum     *uint32 `json:"pg_placement_num"`
-			PGPlacementTarget  *uint32 `json:"pg_placement_num_target"`
-			CRUSHRule          *uint8  `json:"crush_rule"`
-			AutoscaleMode      *string `json:"pg_autoscale_mode"`
-			ErasureCodeProfile *string `json:"erasure_code_profile"`
-			Flags              *string `json:"flags_names"`
-			MaxBytes           *uint64 `json:"quota_max_bytes"`
-			MaxObjects         *uint64 `json:"quota_max_objects"`
-		} `json:"pools"`
-	}
+	native, decodeErr := decodeOSDMap(data)
 	failure := func() (PoolState, uint32, error) {
 		return PoolState{}, 0, errors.New("incomplete or invalid native pool PG identity")
 	}
 	// The existing decoder bounds size/depth, rejects duplicate and aliased
 	// known keys (including Unicode folds), and permits unrelated future fields.
-	if err := decodeNativeReport(data, &native); err != nil || native.FSID == nil || native.Epoch == nil || native.Pools == nil {
+	if decodeErr != nil || native.FSID == nil || native.Epoch == nil || native.Pools == nil {
 		return failure()
 	}
 	foreign := *native.FSID != fsid
@@ -107,7 +87,7 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 			return failure()
 		}
 		result = PoolState{ID: *pool.ID, Name: *pool.Name, Type: kind, Size: int(*pool.Size), MinSize: int(*pool.MinSize), PGNum: int(*pool.PGNum),
-			CRUSHRule: int(*pool.CRUSHRule), AutoscaleMode: *pool.AutoscaleMode, ErasureCodeProfile: *pool.ErasureCodeProfile,
+			CRUSHRuleID: int(*pool.CRUSHRule), CRUSHRule: int(*pool.CRUSHRule), AutoscaleMode: *pool.AutoscaleMode, ErasureCodeProfile: *pool.ErasureCodeProfile,
 			Flags: *pool.Flags, Quota: PoolQuota{MaxBytes: *pool.MaxBytes, MaxObjects: *pool.MaxObjects}}
 		// Progress fields are optional; an omitted value remains zero.
 		for _, field := range []struct {
@@ -130,9 +110,14 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 }
 
 func decodePoolPGReports(data []byte, poolID int64) (bool, []PGState, error) {
+	return readPGReports(data, poolID, nil)
+}
+
+func readPGReports(data []byte, poolID int64, stamps map[PGID]string) (bool, []PGState, error) {
 	var native struct {
 		Ready *bool `json:"pg_ready"`
 		PGs   *[]struct {
+			Stamp            string   `json:"last_deep_scrub_stamp"`
 			PGID             *string  `json:"pgid"`
 			State            *string  `json:"state"`
 			Up               *[]int32 `json:"up"`
@@ -176,6 +161,9 @@ func decodePoolPGReports(data []byte, poolID int64) (bool, []PGState, error) {
 			return failure()
 		}
 		seen[*pg.PGID] = true
+		if stamps != nil {
+			stamps[PGID(*pg.PGID)] = pg.Stamp
+		}
 		up, acting := make([]int, len(*pg.Up)), make([]int, len(*pg.Acting))
 		for i, id := range *pg.Up {
 			up[i] = int(id)
