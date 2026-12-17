@@ -182,6 +182,8 @@ Keep these released exceptions in v1. Do not copy them into new APIs.
 - In `cephfs/expect`, `MDSMismatch` carries typed `Want` and `Observed`
   fields and numeric `WantValue` and `ObservedValue` fields.
   `MDSMismatchMaxMDS` uses the reason `max_mds`.
+- In `rbd/expect`, `MirrorImageMismatch` and `ImageClientsMismatch` omit
+  the target field.
 - In `rgw/expect`, `UserUsage` evaluates `rgw.UserUsage`.
   `UserUsageMismatch` and `MultisiteDataSyncMismatch` omit the target field.
   Refer to service constants directly in new expectations. The package
