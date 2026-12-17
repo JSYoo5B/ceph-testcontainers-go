@@ -46,8 +46,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SUPPORTED_RELEASES = (
     ("20.2.5", "tentacle",
      "quay.io/ceph/ceph:v20.2.5"),
-    ("21.2.0", "umbrella",
-     "quay.io/ceph/ceph:v21.2.0"),
+    ("21.2.1", "umbrella",
+     "quay.io/ceph/ceph:v21.2.1"),
     ("19.2.7", "squid",
      "quay.io/ceph/ceph:v19.2.7"),
 )

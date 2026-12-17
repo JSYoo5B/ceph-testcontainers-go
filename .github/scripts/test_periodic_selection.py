@@ -256,7 +256,7 @@ class SelectionTests(unittest.TestCase):
     def test_historical_cells_do_not_expand_ordinary_supported_releases(self):
         supported = tuple(sample.images.RELEASES)
         inventory = sample.patch_inventory()
-        self.assertEqual(len(inventory), 15)
+        self.assertEqual(len(inventory), 16)
         self.assertNotIn('19.2.2', supported)
         # An earlier patch of a supported line stays a discovery cell of both
         # sources once a later patch replaces it as the supported row.
@@ -269,6 +269,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan['scope'], 'flaky_discovery_sample_not_support')
         supported_cells, historical = sample.cell_pools()
         self.assertEqual({release for release, _ in supported_cells}, set(supported))
+        for source in ('pruned', 'upstream'):
+            self.assertIn(('21.2.0', source), historical)
+            self.assertIn(('21.2.1', source), supported_cells)
+        self.assertEqual(inventory['21.2.1']['cpu_baseline'], {'amd64': 'x86-64-v3'})
         self.assertIn(('20.2.4', 'pruned'), historical)
         self.assertIn(('20.2.4', 'upstream'), historical)
         self.assertNotIn(('20.2.5', 'pruned'), historical)

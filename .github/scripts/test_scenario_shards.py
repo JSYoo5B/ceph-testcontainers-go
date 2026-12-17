@@ -347,12 +347,13 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(current, engine.required_cells(self.plan, [runner.RELEASE]))
 
     def test_umbrella_runs_every_release_bound_category_in_both_scopes(self):
-        self.assertEqual(runner.CODENAMES["21.2.0"], "umbrella")
+        self.assertEqual(runner.CODENAMES, {"20.2.5": "tentacle", "21.2.1": "umbrella", "19.2.7": "squid"})
+        self.assertEqual(runner.RELEASES["21.2.1"], "quay.io/ceph/ceph:v21.2.1")
         self.assertEqual(runner.RELEASE, "20.2.5")
         categories = set(engine.RUNTIME_CATEGORIES) - {"environment"}
         for scope in ("all", "others"):
             entries = [entry for entry in engine.release_matrix(scope, "Periodic")
-                       if entry["release"] == "21.2.0"]
+                       if entry["release"] == "21.2.1"]
             self.assertEqual({entry["category"] for entry in entries}, categories)
             self.assertEqual(len(entries), len(categories))
             self.assertTrue(all(entry["codename"] == "umbrella" for entry in entries))
@@ -408,7 +409,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             + environment))
         self.assertTrue(moved["missing"] and moved["extra"])
         # An unlisted patch or release is refused, never mapped to a row.
-        for release in ("20.2.4", "21.2.1", ""):
+        for release in ("20.2.4", "21.2.0", "21.2.2", ""):
             with self.subTest(release=release), self.assertRaises(ValueError):
                 engine.runtime_cells(self.plan, [(release, "short")])
         with self.assertRaises(ValueError):
