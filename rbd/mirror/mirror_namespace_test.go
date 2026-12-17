@@ -506,3 +506,26 @@ func TestRBDMirrorNamespaceNamesFollowTheRBDResourceRule(t *testing.T) {
 func testMirrorUUID(name string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String()
 }
+
+func TestMirrorPoolAdmission(t *testing.T) {
+	list := func() ([]string, error) { return []string{"present"}, nil }
+	err := validateMirrorPool("erasure", "images", "", func() ([]string, error) {
+		t.Fatal("queried namespaces on an erasure-coded metadata pool")
+		return nil, nil
+	})
+	if !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("metadata pool: %v", err)
+	}
+	if err := validateMirrorPool("replicated", "images", "missing", list); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("missing namespace: %v", err)
+	}
+	for _, ns := range []string{"", "present"} {
+		if err := validateMirrorPool("replicated", "images", ns, list); err != nil {
+			t.Fatalf("namespace %q: %v", ns, err)
+		}
+	}
+	readErr := errors.New("namespace read failed")
+	if err := validateMirrorPool("replicated", "images", "missing", func() ([]string, error) { return nil, readErr }); err != readErr {
+		t.Fatalf("namespace read: %v", err)
+	}
+}

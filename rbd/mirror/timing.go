@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
@@ -50,7 +51,7 @@ func (p TimingProfile) command(args ...string) []string {
 	return args
 }
 
-func (p TimingProfile) verify(parent context.Context, daemon testcontainers.Container) error {
+func (p TimingProfile) verify(parent context.Context, daemon testcontainers.Container, name string) error {
 	if !p.JournalPolling {
 		return nil
 	}
@@ -75,7 +76,10 @@ func (p TimingProfile) verify(parent context.Context, daemon testcontainers.Cont
 		return errors.New("cannot establish native rbd-mirror release for timing qualification")
 	}
 	if observed := match[1]; observed != "20.2.4" && observed != "20.2.5" {
-		return fmt.Errorf("journal polling timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", observed)
+		return &ceph.OperationError{
+			Kind: ceph.ErrUnsupported, Target: "rbd-mirror." + name, Version: observed,
+			Err: fmt.Errorf("journal polling timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", observed),
+		}
 	}
 	data, err := multicluster.Exec(ctx, daemon, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "config", "get", "rbd_mirror_journal_poll_age")
 	if err != nil {

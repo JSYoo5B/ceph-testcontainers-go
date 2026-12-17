@@ -285,6 +285,9 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // initial daemons, each with its own destination Cephx user
 // client.rbd-mirror.tc-<uuid> (mon 'profile rbd-mirror' osd 'profile rbd').
 //
+// A non-replicated metadata pool or a missing named namespace returns
+// ceph.ErrInvalidRequest before setup changes either cluster.
+//
 // On Ceph 19 (Squid) a different SourceNamespace and DestinationNamespace
 // cannot be mapped, because its rbd has no --remote-namespace: Run fails before
 // any change with ceph.ErrUnsupported, and the *ceph.OperationError names the
@@ -454,7 +457,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		}
 		return daemon, servicehook.StartupContext(ctx, "rbd-mirror."+name, started, fmt.Errorf("run destination RBD mirror daemon: %w", err))
 	}
-	if err := m.pair.config.Timing.verify(ctx, ctr); err != nil {
+	if err := m.pair.config.Timing.verify(ctx, ctr, name); err != nil {
 		if daemon != nil {
 			daemon.receiverStartupConfirmed = false
 		}
