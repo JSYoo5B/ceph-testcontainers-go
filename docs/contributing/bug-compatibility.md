@@ -14,14 +14,14 @@ which a unit test keeps in agreement with
 | Identity | Exact tag, bug ID, authoritative tracker link and affected operation. Unassigned-ID, namespace and retirement decisions must be explicit. |
 | Defect evidence | Observed symptom, trigger and supporting evidence; distinguish confirmed observations from hypotheses. |
 | Image boundaries | Confirmed affected/fixed versions with the image references that were run, the native build each reported (`ceph --version`) and the platform; list unverified boundaries separately. A release string alone is insufficient: the boundary is what the symptom and its prerequisites showed on the image that ran. |
-| Behavior | Ordinary versus tag-enabled operation, preserved final success criteria, and why the alternate path may fail on fixed/unaffected images. |
+| Behavior | Ordinary and selected behavior, why selection is needed, and either the shared success criteria or the exact failure and effects the affected test must observe. |
 | Selection | When to enable or omit it, including custom/partially patched images, valid build/test invocations and independently selected combinations. |
 | Conflicts and scope | Incompatible tags and their diagnostics, plus limitations when one binary must operate on differently patched targets. |
 | Verification | No-tag/tag/composition checks and evidence that the intended path was selected; compilation and native results reported separately. |
 | Execution provenance | Active compatibility selection, source/build, the image references that ran, attempt and cleanup outcome. |
 | Maintenance | Current support, unresolved limitations and any reviewed deprecation/retirement decision. |
 
-Add entries only with their implementation and scoped validation. Do not list
+Add entries only with their fixture or test changes and scoped validation. Do not list
 an invented upstream ID or an unverified workaround as supported. A successful
 build with an unused custom tag is not selection evidence. Planner tests use
 synthetic `ceph_bug_synthetic_*` tags only in their own fixtures; those are not
@@ -48,12 +48,53 @@ A feature probe may establish availability without distinguishing buggy and
 fixed behavior. Safe behavioral probes may supply evidence, but universal
 automatic detection is not a prerequisite for explicit selection.
 
+## Choosing what a tag selects
+
+First name the operation, its contract and the observed defect that prevents the ordinary implementation from meeting that contract on an affected build.
+A tag can select fixture code, test expectations or both.
+
+- If no implementation can meet the contract, leave the operation unsupported on that build and select [paired tests](#paired-tests-for-an-unsupported-operation).
+  The tag can guard test files alone.
+- If a workaround restores the contract but breaks previously working builds, use mutually exclusive build constraints for the two implementations.
+  Require identical success criteria.
+  If one implementation safely serves all builds without detection, share it.
+- Consider detection independently.
+  Select explicitly when a probe would change state, cost too much or misclassify the defect, even if the workaround passes on a fixed build.
+
+For example, CLI bootstrap uses a different signer for realm pull and period commit when the gateway rejects an unsigned header.
+The secondary gateway forwarding a bucket create has a separate payload signing defect.
+[Forwarding controls on 19.2.7](https://github.com/JSYoo5B/ceph-testcontainers-go/pull/1422#issuecomment-7781710408) passed with the workaround.
+Probing would create a bucket, HTTP 403 has other causes, and changing the daemon signer affects other outbound requests.
+Keep the choices independent.
+Both forwarding paths must return HTTP 200 and meet the data and cleanup checks.
+A 403 still fails.
+
+## Paired tests for an unsupported operation
+
+Suppose a build cannot rename an object without a metadata error and no workaround exists.
+Keep the same test parent and batch in both builds.
+Use complementary constraints on the expectation helpers.
+In both cases create a source with known bytes, verify the destination is absent, request the rename once, and inspect both names independently.
+Register cleanup of both names before the trigger and verify cleanup even on a mismatch.
+
+| Selection | Required evidence | CI report |
+| --- | --- | --- |
+| Affected, tag enabled | The rename returns EIO, the daemon logs the specific metadata defect for that request ID, the source retains its bytes and the destination remains absent. | Report a confirmed known failure with the evidence. The test passes its characterization, but the operation is unsupported. |
+| Unaffected, tag omitted | The rename succeeds, the source disappears and the destination contains the original bytes and metadata. | Report successful operation and verified postconditions. |
+
+Fail the test and report a difference for unexpected success on the affected build, an unrelated error, missing evidence or any wrong postcondition.
+A skip or a test that accepts either outcome loses the distinction.
+Keep independent assertions in both builds.
+Include the verdict in test output and provide a reporting rule when CI must classify it separately.
+Periodic records the selection, but only configured expectations produce separate observations.
+A passing Go test alone cannot distinguish the two verdicts.
+
 ## Selection contract for future implementations
 
 - Use `ceph_bug_<id>` as the naming template, with a documented bug identifier.
   The template is not a supported tag or a command to copy.
-- With no tag for a behavior, compile its ordinary implementation. A selected
-  tag compiles only that bug's compatibility implementation. Use separately
+- With no tag for a behavior, compile its ordinary code and expectations.
+  A selected tag compiles the corresponding fixture or test variant. Use separately
   constrained source files with the same callable contract where appropriate.
 - Keep independent bugs independently selectable and composable. One bug with
   the same compatibility behavior across releases keeps one identity; list
@@ -76,21 +117,21 @@ A successful tagged run alone does not prove that its workaround was necessary.
 
 ## Preserve the operation and its evidence
 
-Both paths must preserve the requested operation and final success criteria.
+When a workaround restores the contract, both paths must preserve the requested operation and final success criteria.
 An alternate sequence or result interpretation must not suppress failures,
 fabricate evidence, weaken byte/identity/cleanup assertions, or declare an
 unavailable feature supported. Changing the requested semantics needs an
 explicit design decision. Retain uncertain outcomes; do not replay a mutation
 to obtain a passing observation.
 
-Tests must exercise the same contract in ordinary and compatibility builds.
+Exercise the same operation in both builds and apply the selected verdict.
 Splitting files must not make the affected tests disappear under one selection.
 Integration-suite selectors such as `all` and opt-in `native_regression` select
 test coverage; they must not implicitly enable every bug workaround.
 
 ## Scope and unresolved design
 
-Build selection applies to the package implementation in the test binary,
+Build selection applies to the fixture and tests throughout the binary,
 not one container, cluster or call. A binary cannot select two mutually
 exclusive implementations of the same behavior for different targets. A
 multicluster scenario that needs both simultaneously remains a design problem;
@@ -170,9 +211,9 @@ made supported again.
 
 1. Classify each release or capability branch as the
    [policy](#classify-the-difference-first) does. A release-syntax,
-   representation or detected-capability branch is ordinary code; only a branch
-   that needs a different path for an image with a behavioral defect, where that
-   path fails on a fixed image, becomes a registered `ceph_bug_<id>` tag.
+   representation or detected-capability branch is ordinary code.
+   Before registering a `ceph_bug_<id>` tag for a behavioral defect, document the defect and [why it needs selection](#choosing-what-a-tag-selects).
+   Failure on a fixed image is not required.
 2. Register a concrete tag in the catalogue with its authoritative bug link,
    ordinary/alternate contract, confirmed image boundaries and selection advice.
    Do not invent an upstream issue number or register this naming template.
