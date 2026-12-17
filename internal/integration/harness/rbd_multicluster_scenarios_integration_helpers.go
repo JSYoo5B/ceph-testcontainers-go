@@ -3,12 +3,8 @@
 package harness
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -82,61 +78,10 @@ func RBDScenarioPeer(t *testing.T, ctx context.Context, link *rbdmirror.Containe
 
 func RBDScenarioRunLink(t *testing.T, ctx context.Context, source, destination *ceph.Container, pool, sourceSite, destinationSite string) *rbdmirror.Container {
 	t.Helper()
-	image := StaticFacts(source).Images.RBDAux
-	link, err := rbdmirror.Run(ctx, NativeMirrorImage(t, "rbd-aux", image), rbdmirror.WithConfig(rbdmirror.Config{
-		Source: source, Destination: destination, Pool: pool,
-		SourceSite: sourceSite, DestinationSite: destinationSite,
-	}))
-	if link != nil {
-		t.Cleanup(func() {
-			ReleaseAfterDiagnostics(t, 2*time.Minute, func(ctx context.Context) {
-				if link.Container != nil {
-					MultiClusterLogContainer(t, ctx, link.Container)
-				}
-			}, func(ctx context.Context) {
-				if err := link.Terminate(ctx); err != nil {
-					t.Errorf("terminate RBD scenario link: %v", err)
-				}
-			})
-		})
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return link
+	return runRBDLink(t, ctx, source, destination, pool, sourceSite, destinationSite, rbdmirror.ModeSnapshot)
 }
 
 func RBDScenarioWaitBytes(t *testing.T, parent context.Context, client testcontainers.Container, image string, expected []byte) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
-	defer cancel()
-	var last string
-	for {
-		attempt, stop := context.WithTimeout(ctx, 20*time.Second)
-		_, _, _ = RBDMultiClusterExec(attempt, client, "rm", "-f", "/tmp/rbd-scenario-result")
-		code, out, err := RBDMultiClusterExec(attempt, client, "rbd", "export", image, "/tmp/rbd-scenario-result", "--no-progress")
-		if err == nil && code == 0 {
-			reader, readErr := client.CopyFileFromContainer(attempt, "/tmp/rbd-scenario-result")
-			if readErr == nil {
-				actual, readErr := io.ReadAll(reader)
-				_ = reader.Close()
-				if readErr == nil && bytes.Equal(actual, expected) {
-					t.Logf("RBD %s complete bytes verified: sha256=%x", image, sha256.Sum256(expected))
-					stop()
-					return
-				}
-				last = fmt.Sprintf("read error=%v bytes=%d sha256=%x", readErr, len(actual), sha256.Sum256(actual))
-			} else {
-				last = readErr.Error()
-			}
-		} else {
-			last = fmt.Sprintf("export exit=%d error=%v output=%s", code, err, out)
-		}
-		stop()
-		select {
-		case <-ctx.Done():
-			t.Fatalf("wait for RBD %s data: %v; %s", image, ctx.Err(), last)
-		case <-time.After(2 * time.Second):
-		}
-	}
+	waitReplica(t, parent, client, replicaSpec{image: image}, expected)
 }

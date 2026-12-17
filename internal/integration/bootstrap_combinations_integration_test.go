@@ -19,8 +19,9 @@ import (
 )
 
 // Option combinations that Run admits but no other test starts. Each case
-// boots its cluster, checks the option took effect, and writes and reads an
-// object through a client.
+// boots its cluster and round-trips an object through a client. The two
+// host storage cases exercise startup and I/O only. Cases with a check
+// also verify a specific option effect.
 func TestBootstrapOptionCombinations(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "ceph.conf")
 	if err := os.WriteFile(configFile, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"), 0o600); err != nil {

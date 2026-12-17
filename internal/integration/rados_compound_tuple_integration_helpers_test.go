@@ -288,108 +288,42 @@ func tupleDistinct(a, b tupleValue) error {
 	return nil
 }
 
-// tupleLedger derives tuple A, tuple B and the outcome of the one compound
-// write from the ledger. Outcomes: "pre_submission" (no intent, nothing else),
-// "known_success" (the original completion or callback returned 0) and
-// "unknown" (everything else that was submitted: no completion, a failed
-// completion, an API error). The outcome is never promoted by a readback.
 func tupleLedger(events []tupleEvent) (a, b tupleValue, outcome string, err error) {
-	var seeds, intents, returns []tupleEvent
-	var completions, callbacks []tupleEvent
-	for _, e := range events {
-		switch e.Event {
-		case "seed":
-			seeds = append(seeds, e)
-		case "intent":
-			intents = append(intents, e)
-		case "api_return":
-			returns = append(returns, e)
-		case "completed":
-			completions = append(completions, e)
-		case "callback":
-			callbacks = append(callbacks, e)
+	want := []string{"seed"}
+	if len(events) > 1 {
+		want = append(want, "intent", "api_return", "completed", "callback", "channel", "stop")
+	}
+	if len(events) != len(want) {
+		return a, b, "", errors.New("missing or repeated ledger records")
+	}
+	for i, e := range events {
+		if e.Event != want[i] || e.Object != tupleObject || e.Error != "" || e.Ret != 0 || e.Stopped || (i > 0 && e.NS < events[i-1].NS) {
+			return a, b, "", fmt.Errorf("invalid %s record: %+v", want[i], e)
 		}
 	}
 	compound := []string{"write_full", "set_xattr", "omap_set"}
-	if len(seeds) != 1 || seeds[0].Ret != 0 || seeds[0].Object != tupleObject || !slices.Equal(seeds[0].Actions, compound) {
-		return a, b, "", errors.New("the ledger needs exactly one successful seed of tuple A by one compound operation")
+	if !slices.Equal(events[0].Actions, compound) {
+		return a, b, "", errors.New("invalid compound seed")
 	}
-	if a, err = tupleOfEvent(seeds[0]); err != nil {
+	if a, err = tupleOfEvent(events[0]); err != nil {
 		return a, b, "", err
 	}
-	switch {
-	case len(intents) == 0:
-		if len(returns)+len(completions)+len(callbacks) != 0 {
-			return a, b, "", errors.New("submission records without a submission intent")
-		}
-		return a, tupleValue{}, "pre_submission", nil
-	case len(intents) > 1 || len(returns) > 1 || len(completions) > 1 || len(callbacks) > 1:
-		return a, b, "", errors.New("the compound write was submitted or recorded more than once (replay)")
+	if len(events) == 1 {
+		return a, b, "pre_submission", nil
 	}
-	in := intents[0]
-	if in.Object != tupleObject || !slices.Equal(in.Actions, compound) || in.NS <= seeds[0].NS {
-		return a, b, "", fmt.Errorf("invalid submission intent %+v", in)
+	if !slices.Equal(events[1].Actions, compound) {
+		return a, b, "", errors.New("invalid compound write")
 	}
-	if b, err = tupleOfEvent(in); err != nil {
+	if b, err = tupleOfEvent(events[1]); err != nil {
 		return a, b, "", err
 	}
 	if err = tupleDistinct(a, b); err != nil {
 		return a, b, "", err
 	}
-	if len(returns) == 1 && (returns[0].Object != tupleObject || returns[0].NS < in.NS) {
-		return a, b, "", fmt.Errorf("api return does not follow its intent %+v", returns[0])
+	if len(events[5].Pending) != 0 || !slices.Equal(events[5].Callbacks, []string{tupleObject}) {
+		return a, b, "", errors.New("missing callback or pending write")
 	}
-	if (len(completions) > 0 || len(callbacks) > 0) && (len(returns) == 0 || returns[0].Error != "") {
-		return a, b, "", errors.New("a completion was recorded for a submission that did not return cleanly")
-	}
-	var rets []int
-	for _, e := range append(slices.Clone(completions), callbacks...) {
-		if e.Object != tupleObject {
-			return a, b, "", fmt.Errorf("completion of another object %+v", e)
-		}
-		rets = append(rets, e.Ret)
-	}
-	switch {
-	case len(rets) == 0:
-		return a, b, "unknown", nil
-	case slices.Min(rets) != slices.Max(rets):
-		return a, b, "", errors.New("the completion and the callback disagree about the return code")
-	case rets[0] == 0:
-		return a, b, "known_success", nil
-	}
-	return a, b, "unknown", nil
-}
-
-// tupleChannel names the state of the actor's callback channel apart from the
-// outcome: "complete" when it ended with its completion recorded and its
-// callback delivered, "incomplete" when it ended with the request outstanding
-// or the callback missing, and "missing" when it reported nothing.
-func tupleChannel(events []tupleEvent) string {
-	for _, e := range events {
-		if e.Event == "channel" {
-			if len(e.Pending) == 0 && len(e.Callbacks) == 1 {
-				return "complete"
-			}
-			return "incomplete"
-		}
-	}
-	return "missing"
-}
-
-// tupleStopped reports whether the actor's stop was recorded: it wrote its
-// stop record and the native process was joined with a complete, successful
-// result. The client's termination does not show that a server-side pending
-// write has settled, so this is recorded apart from any outcome.
-func tupleStopped(events []tupleEvent, exitCode int, complete bool) bool {
-	if !complete || exitCode != 0 {
-		return false
-	}
-	for _, e := range events {
-		if e.Event == "stop" {
-			return true
-		}
-	}
-	return false
+	return a, b, "known_success", nil
 }
 
 // tupleObservation is the strict shape of the read phase. Every field is a
@@ -480,10 +414,7 @@ func tupleObserve(data []byte, id tupleIdentity) (tupleValue, error) {
 	return value, nil
 }
 
-// tupleJudge is the oracle. A pre-submission control requires A; a known
-// successful original completion requires B; an unknown result permits exactly
-// A or B as whole tuples. Component-wise mixtures are no extra outcome.
-func tupleJudge(events []tupleEvent, observation []byte, id tupleIdentity, stopped bool) tupleResult {
+func tupleJudge(events []tupleEvent, observation []byte, id tupleIdentity) tupleResult {
 	a, b, outcome, err := tupleLedger(events)
 	if err != nil {
 		return tupleRefuse(outcome, "invalid ledger: %v", err)
@@ -498,16 +429,6 @@ func tupleJudge(events []tupleEvent, observation []byte, id tupleIdentity, stopp
 			return tupleResult{Status: "accepted", Outcome: outcome, Matched: "A"}
 		}
 	case "known_success":
-		if observed.equal(b) {
-			return tupleResult{Status: "accepted", Outcome: outcome, Matched: "B"}
-		}
-	case "unknown":
-		if !stopped {
-			return tupleInconclusive(outcome, "the actor's stop and join were not recorded, so a pending write may not have settled")
-		}
-		if observed.equal(a) {
-			return tupleResult{Status: "accepted", Outcome: outcome, Matched: "A"}
-		}
 		if observed.equal(b) {
 			return tupleResult{Status: "accepted", Outcome: outcome, Matched: "B"}
 		}

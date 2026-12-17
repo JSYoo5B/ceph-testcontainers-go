@@ -26,33 +26,20 @@ const poolWatchPool = "tc-pg-watch"
 // Gaps are counted, not fatal: a read can fail while an OSD stops.
 func awaitPoolPGWatchEvent(t *testing.T, w *ceph.PoolPGWatch, poolID int64, last *uint64, gaps *int, limit time.Duration, what string, match func(ceph.PoolPGWatchEvent) bool) ceph.PoolPGWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if event.Snapshot.PoolBefore.ID != poolID || event.Snapshot.PoolAfter.ID != poolID {
-				t.Fatalf("%s: event %d reports pool %d/%d, want %d", what, event.Sequence, event.Snapshot.PoolBefore.ID, event.Snapshot.PoolAfter.ID, poolID)
-			}
-			if match(event) {
-				return event
-			}
-			t.Logf("%s: event %d %s epochs %d..%d: %s", what, event.Sequence, event.Kind, event.Snapshot.OSDMapEpochBefore, event.Snapshot.OSDMapEpochAfter, poolPGWatchStates(event))
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.PoolPGWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.PoolPGWatchEvent) bool {
+		t.Helper()
+		if event.Snapshot.PoolBefore.ID != poolID || event.Snapshot.PoolAfter.ID != poolID {
+			t.Fatalf("%s: event %d reports pool %d/%d, want %d", what, event.Sequence, event.Snapshot.PoolBefore.ID, event.Snapshot.PoolAfter.ID, poolID)
 		}
-	}
+		if match(event) {
+			return true
+		}
+		t.Logf("%s: event %d %s epochs %d..%d: %s", what, event.Sequence, event.Kind, event.Snapshot.OSDMapEpochBefore, event.Snapshot.OSDMapEpochAfter, poolPGWatchStates(event))
+
+		return false
+	})
 }
 
 func poolPGWatchStates(event ceph.PoolPGWatchEvent) string {

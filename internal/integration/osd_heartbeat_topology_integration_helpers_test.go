@@ -17,28 +17,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
-func readOSDMap(t *testing.T, ctx context.Context, cluster *ceph.Container) osdMap {
-	t.Helper()
-	out, err := cluster.Ceph(ctx, "osd", "dump", "--format", "json")
-	if err != nil {
-		t.Fatal("osd dump:", err)
-	}
-	dump, err := parseOSDMap(out)
-	if err != nil {
-		t.Fatalf("osd dump: %v: %.512s", err, out)
-	}
-	return dump
-}
-
-func monConfigValue(t *testing.T, ctx context.Context, cluster *ceph.Container, who, name string) string {
-	t.Helper()
-	out, err := cluster.Ceph(ctx, "config", "get", who, name)
-	if err != nil {
-		t.Fatalf("config get %s %s: %v", who, name, err)
-	}
-	return strings.TrimSpace(string(out))
-}
-
 // osdHeartbeatReceipt is what TestOSDHeartbeatFailure logs.
 type osdHeartbeatReceipt struct {
 	Target        int         `json:"target"`
@@ -87,9 +65,9 @@ func testOSDHeartbeatFailure(t *testing.T) {
 	}
 	target := osds[2]
 	receipt := osdHeartbeatReceipt{Target: target.ID, Peers: []int{osds[0].ID, osds[1].ID},
-		Grace:        monConfigValue(t, ctx, cluster, "osd", "osd_heartbeat_grace"),
-		MinReporters: monConfigValue(t, ctx, cluster, "mon", "mon_osd_min_down_reporters"),
-		SubtreeLevel: monConfigValue(t, ctx, cluster, "mon", "mon_osd_reporter_subtree_level")}
+		Grace:        monConfigGet(t, ctx, cluster, "osd", "osd_heartbeat_grace"),
+		MinReporters: monConfigGet(t, ctx, cluster, "mon", "mon_osd_min_down_reporters"),
+		SubtreeLevel: monConfigGet(t, ctx, cluster, "mon", "mon_osd_reporter_subtree_level")}
 	before := readOSDMap(t, ctx, cluster)
 	for _, osd := range osds {
 		state, ok := before.osd(osd.ID)

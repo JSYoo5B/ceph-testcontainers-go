@@ -4,12 +4,10 @@ package harness
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -74,7 +72,7 @@ func RBDScopeIO(t *testing.T, ctx context.Context, client testcontainers.Contain
 	if err := client.CopyToContainer(ctx, data, path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, output, err := RBDMultiClusterExec(ctx, client, "python3", "-c", rbdScopeIOScript, mode, fsid, pool, namespace, name, fmt.Sprint(offset), path)
+	code, output, err := RBDMultiClusterExec(ctx, client, "python3", "-c", RBDJournalIOScript, mode, fsid, pool, namespace, name, fmt.Sprint(offset), path)
 	if err != nil || code != 0 {
 		t.Fatalf("native namespace I/O failed mode=%s namespace=%q image=%s: exit=%d error=%v output=%s", mode, namespace, name, code, err, output)
 	}
@@ -82,60 +80,5 @@ func RBDScopeIO(t *testing.T, ctx context.Context, client testcontainers.Contain
 
 func RBDScopeWaitBytes(t *testing.T, parent context.Context, client testcontainers.Container, fsid, pool, namespace, name string, expected []byte) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
-	defer cancel()
-	const path = "/tmp/rbd-scope-expected"
-	if err := client.CopyToContainer(ctx, expected, path, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var last string
-	for {
-		attempt, stop := context.WithTimeout(ctx, 35*time.Second)
-		code, output, err := RBDMultiClusterExec(attempt, client, "python3", "-c", rbdScopeIOScript, "read", fsid, pool, namespace, name, "0", path)
-		stop()
-		if err == nil && code == 0 {
-			t.Logf("fresh native namespace replica %q/%s: %d bytes sha256=%x evidence=%s", namespace, name, len(expected), sha256.Sum256(expected), output)
-			return
-		}
-		last = fmt.Sprintf("exit=%d error=%v output=%s", code, err, output)
-		select {
-		case <-ctx.Done():
-			statusCtx, stop := context.WithTimeout(parent, 10*time.Second)
-			_, status, _ := RBDMultiClusterExec(statusCtx, client, "rbd", "mirror", "image", "status", RBDScopeImage(pool, namespace, name), "--format", "json")
-			stop()
-			t.Fatalf("native namespace replica never reached expected bytes: %v; %s; status=%s", ctx.Err(), last, status)
-		case <-time.After(2 * time.Second):
-		}
-	}
+	waitReplica(t, parent, client, replicaSpec{image: RBDScopeImage(pool, namespace, name), fsid: fsid, pool: pool, namespace: namespace, name: name}, expected)
 }
-
-const rbdScopeIOScript = `import hashlib, json, os, rados, rbd, sys, threading
-deadline = threading.Timer(30, lambda: os._exit(124))
-deadline.daemon = True
-deadline.start()
-mode, fsid, pool, namespace, name, offset, path = sys.argv[1:]
-with open(path, "rb") as fixture:
-    expected = fixture.read()
-try:
-    with rados.Rados(conffile="/etc/ceph/ceph.conf", conf={
-        "keyring": "/etc/ceph/ceph.client.admin.keyring",
-        "rados_mon_op_timeout": "15", "rados_osd_op_timeout": "15", "rbd_cache": "false",
-    }) as cluster:
-        assert cluster.get_fsid() == fsid, "native client reached another cluster"
-        with cluster.open_ioctx(pool) as ioctx:
-            ioctx.set_namespace(namespace)
-            with rbd.Image(ioctx, name, read_only=(mode == "read")) as image:
-                if mode == "write":
-                    assert image.write(expected, int(offset)) == len(expected), "short native write"
-                    image.flush()
-                    actual = image.read(int(offset), len(expected))
-                elif mode == "read":
-                    assert image.size() == len(expected), "replica size mismatch"
-                    actual = image.read(0, len(expected))
-                else:
-                    raise ValueError("unexpected fixture mode")
-                assert actual == expected, "native image bytes differ: sha256=" + hashlib.sha256(actual).hexdigest()
-                print(json.dumps({"fsid": cluster.get_fsid(), "namespace": namespace, "bytes": len(actual), "sha256": hashlib.sha256(actual).hexdigest(), "mode": mode}))
-finally:
-    deadline.cancel()
-`

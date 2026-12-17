@@ -63,16 +63,15 @@ func TestOSDCheckpointRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Reopen(ctx); err == nil {
-		t.Fatal("Reopen admitted an open checkpoint")
+	{
+		_, err := d.Reopen(ctx)
+		requireRefusal(t, err, "close the OSD checkpoint before Reopen")
 	}
 	tool, err := d.OpenOfflineTool(ctx, harness.EssentialImage(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore(ctx); err == nil {
-		t.Fatal("Restore raced an attached offline tool")
-	}
+	requireRefusal(t, p.Restore(ctx), "close the offline tool before checkpoint operations")
 	command := ceph.NativeCommand{Argv: []string{"python3", "-c", `import hashlib
 p='/store/block'
 with open(p,'r+b',buffering=0) as f:
@@ -125,11 +124,10 @@ with open('/store/block','rb') as f: print(hashlib.sha256(f.read(4096)).hexdiges
 		t.Fatal(err)
 	}
 	osdVolumeData(t, ctx, cluster, pool.Name, "restored")
-	if err := p.Restore(ctx); err == nil {
-		t.Fatal("consumed checkpoint admitted a successor store mutation")
-	}
-	if _, err := d.Checkpoint(ctx, 1<<30); err == nil {
-		t.Fatal("consumed detached generation admitted a checkpoint")
+	requireRefusal(t, p.Restore(ctx), "checkpoint is closed, incomplete or stale")
+	{
+		_, err := d.Checkpoint(ctx, 1<<30)
+		requireRefusal(t, err, "detached OSD generation is stale")
 	}
 	// Leaving another checkpoint open exercises fixture-owned teardown rather
 	// than relying only on the explicit Close path above.

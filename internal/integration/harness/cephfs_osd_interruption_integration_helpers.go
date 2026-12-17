@@ -22,7 +22,7 @@ type ObjecterOp struct {
 	OSDOps   []string `json:"osd_ops"`
 }
 
-// pool returns the pool ID of the op's object locator.
+// Pool returns the pool ID of the op's object locator.
 func (op ObjecterOp) Pool() (int64, bool) {
 	rest, found := strings.CutPrefix(op.Locator, "@")
 	if !found {

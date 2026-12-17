@@ -72,8 +72,9 @@ func testPoolObjectPlacement(t *testing.T, host bool) {
 	if err != nil || replacement.PoolID == before.PoolID {
 		t.Fatalf("replacement %+v: %v", replacement, err)
 	}
-	if _, err := stale.ObjectPlacement(ctx, "held", "scope"); err == nil {
-		t.Fatal("old handle accepted a replacement pool")
+	{
+		_, err := stale.ObjectPlacement(ctx, "held", "scope")
+		requireRefusal(t, err, "was replaced by another pool")
 	}
 }
 

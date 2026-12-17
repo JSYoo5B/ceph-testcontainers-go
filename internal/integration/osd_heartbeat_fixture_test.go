@@ -67,7 +67,7 @@ func TestParseOSDMap(t *testing.T) {
 	if _, ok := dump.osd(1); ok {
 		t.Error("found osd.1")
 	}
-	for _, malformed := range []string{`{}`, `{"epoch":1}`, `{"osds":[]}`, `[]`} {
+	for _, malformed := range []string{`{"epoch":1,"osds":[{"osd":0,"up":1}]}`, `{"epoch":1,"osds":[{"osd":0,"up_from":2}]}`, `{}`, `{"epoch":1}`, `{"osds":[]}`, `[]`} {
 		if _, err := parseOSDMap([]byte(malformed)); err == nil {
 			t.Errorf("%s parsed", malformed)
 		}

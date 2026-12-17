@@ -217,16 +217,16 @@ func (b *zoneBoundary) installRoutes(ctx context.Context, routes []zoneRoute) er
 	return nil
 }
 
-func (b *zoneBoundary) routeLookup(ctx context.Context, endpoint string, dest netip.Addr) (zoneRouteLookup, error) {
+func (b *zoneBoundary) routeLookup(ctx context.Context, endpoint string, dest netip.Addr) (harness.ZoneLookup, error) {
 	agent := b.agents[endpoint]
 	if agent == nil {
-		return zoneRouteLookup{}, fmt.Errorf("%s has no agent", endpoint)
+		return harness.ZoneLookup{}, fmt.Errorf("%s has no agent", endpoint)
 	}
 	out, err := zoneExecOK(ctx, agent.ctr, "ip", "route", "get", dest.String())
 	if err != nil {
-		return zoneRouteLookup{}, err
+		return harness.ZoneLookup{}, err
 	}
-	return parseRouteGet(out)
+	return harness.ParseRouteGet(out)
 }
 
 // probe measures count TCP connection setups from endpoint to target.

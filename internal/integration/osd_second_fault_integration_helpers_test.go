@@ -482,7 +482,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 		t.Fatal(err)
 	}
 	recoveryRun(t, ctx, cluster, client, "write", "seed:20")
-	clean := secondFaultWaitPG(t, ctx, cluster, "clean on three OSDs", func(pg ceph.PGState) bool {
+	clean := waitPG(t, ctx, cluster, "clean on three OSDs", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, 2147483647)
 	})
 	pgid, primary := clean.PGID.String(), clean.ActingPrimary
@@ -611,27 +611,8 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	restore("osd in", func(cleanup context.Context) error { return a.SetIn(cleanup, true) })
 
 	// The live writer keeps one connection and one ledger for the whole run.
-	actor := startNative(ctx, cluster, client, secondFaultCommand("actor", 20*time.Minute, "actor", "tc-paths", ledger, stopFile, "2", "600"))
-	actorDone := false
-	t.Cleanup(func() {
-		if actorDone {
-			return
-		}
-		actor.cancel()
-		select {
-		case outcome := <-actor.done:
-			var unstopped *ceph.NativeCommandUnstoppedError
-			if errors.As(outcome.err, &unstopped) {
-				stopCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-				defer stop()
-				if err := unstopped.Stop(stopCtx); err != nil {
-					t.Errorf("stop the live writer: %v", err)
-				}
-			}
-		case <-time.After(time.Minute):
-			t.Error("the live writer did not stop")
-		}
-	})
+	actor := startLiveWriter(ctx, cluster, client, secondFaultCommand("actor", 20*time.Minute, "actor", "tc-paths", ledger, stopFile, "2", "600"))
+	actor.cleanup(t)
 	acksAfterFault := func(phase string) (secondFaultMark, secondFaultMark) {
 		return secondFaultAfterConfirmation(
 			func() { secondFaultReceipt(t, ctx, cluster, phase, stopped) },
@@ -649,7 +630,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 
 	// First fault: one acting replica stops and keeps its store.
 	stopOSD(a)
-	secondFaultWaitPG(t, ctx, cluster, "active on the two remaining replicas", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "active on the two remaining replicas", func(pg ceph.PGState) bool {
 		return strings.HasPrefix(pg.State, "active") && strings.Contains(pg.State, "degraded") && !slices.Contains(pg.Acting, a.ID) && secondFaultTwoSurvivors(pg, clean, a.ID, erasure)
 	})
 	firstConfirmed, afterFirst := acksAfterFault("first-fault")
@@ -662,38 +643,16 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	if err := a.SetIn(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	secondFaultWaitPG(t, ctx, cluster, "held backfill to the spare", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "held backfill to the spare", func(pg ceph.PGState) bool {
 		return slices.Contains(pg.Up, d.ID) && !slices.Contains(pg.Acting, d.ID) && strings.Contains(pg.State, "backfill")
 	})
-	var base backfillBaseline
-	var heldRaw []byte
-	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(500 * time.Millisecond) {
-		heldRaw, err = pgQueryRaw(ctx, cluster, pgid)
-		if err == nil {
-			var held pgProgress
-			if held, err = parsePGProgress(heldRaw); err == nil {
-				if base, err = backfillHeld(held, d.ID); err == nil {
-					break
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("backfill to osd.%d was never seen held: %v\n%.16384s", d.ID, err, heldRaw)
-		}
-	}
+	base, heldRaw, _ := heldBackfill(ctx, cluster, pgid, d.ID, 2*time.Minute, false, t.Fatalf)
 	if erasure && !ecReconstructionTarget(base, clean, a.ID, d.ID) {
 		t.Fatalf("EC replacement shifted shard positions: %+v original %+v", base, clean)
 	}
 	reconstructionBase = &base
 	t.Logf("OSD_SECOND_FAULT_HELD baseline=%+v pg query: %.16384s", base, heldRaw)
-	time.Sleep(5 * time.Second)
-	if again, err := pgQueryRaw(ctx, cluster, pgid); err != nil {
-		t.Fatal(err)
-	} else if later, err := parsePGProgress(again); err != nil {
-		t.Fatal(err)
-	} else if verdict, why := backfillProgress(base, later); verdict != progressWait {
-		t.Fatalf("nobackfill is set, but the progress gate says %s: %s", verdict, why)
-	}
+	verifyBackfillHold(t, ctx, cluster, pgid, base)
 	secondFaultReceipt(t, ctx, cluster, "held-backfill", stopped)
 
 	// Release the hold and wait for a native sample in the same interval that
@@ -742,7 +701,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	// ledger read, then check the destination's instance and request its stop.
 	// These are separate observations and a separate Stop request.
 	stopOSD(d)
-	secondFaultWaitPG(t, ctx, cluster, "active on the two surviving replicas without the spare", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "active on the two surviving replicas without the spare", func(pg ceph.PGState) bool {
 		return strings.HasPrefix(pg.State, "active") && strings.Contains(pg.State, "degraded") && !slices.Contains(pg.Up, d.ID) && !slices.Contains(pg.Acting, d.ID) && !slices.Contains(pg.Acting, a.ID) && secondFaultTwoSurvivors(pg, clean, a.ID, erasure)
 	})
 	// The pre-stop watermark joined the progress sample. Acknowledgments seen
@@ -767,7 +726,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 		}
 		stopped[osd.ID] = false
 	}
-	secondFaultWaitPG(t, ctx, cluster, "required redundancy restored", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "required redundancy restored", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, 2147483647) &&
 			pg.Stats.ObjectsDegraded == 0 && pg.Stats.ObjectsMisplaced == 0 && pg.Stats.ObjectsUnfound == 0 && pg.Stats.ObjectCopies == 3*pg.Stats.Objects
 	})
@@ -777,7 +736,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	harness.ExecCommand(t, ctx, client, "touch", stopFile)
 	select {
 	case outcome := <-actor.done:
-		actorDone = true
+		actor.joined = true
 		if outcome.err != nil || outcome.result.ExitCode != 0 || !outcome.result.Complete() {
 			t.Fatalf("live writer shutdown: %v exit %d: %.1024s", outcome.err, outcome.result.ExitCode, outcome.result.Stderr)
 		}
@@ -822,31 +781,5 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	t.Logf("OSD_SECOND_FAULT_RECEIPT %s", receipt)
 	if erasure {
 		t.Logf("EC_RECONSTRUCTION_RECEIPT %s", receipt)
-	}
-}
-
-// secondFaultWaitPG is waitPG that keeps the last PG it saw for its failure
-// message, so a late query error does not hide the state that never matched.
-func secondFaultWaitPG(t *testing.T, parent context.Context, cluster *ceph.Container, what string, ok func(ceph.PGState) bool) ceph.PGState {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
-	defer cancel()
-	var seen, failure string
-	for {
-		snapshot, err := harness.PoolHandle(t, ctx, cluster, "tc-paths").PGs(ctx)
-		if err == nil && len(snapshot.PGs) == 1 {
-			if ok(snapshot.PGs[0]) {
-				return snapshot.PGs[0]
-			}
-			pg := snapshot.PGs[0]
-			seen = fmt.Sprintf("%s up %v acting %v", pg.State, pg.Up, pg.Acting)
-		} else if ctx.Err() == nil {
-			failure = fmt.Sprintf("%v, %d PGs", err, len(snapshot.PGs))
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("PG never %s: last seen %q, last query failure %q", what, seen, failure)
-		case <-time.After(500 * time.Millisecond):
-		}
 	}
 }

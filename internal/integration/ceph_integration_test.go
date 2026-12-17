@@ -181,12 +181,7 @@ func TestBootstrapFailureCleanup(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if err := cluster.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := cluster.Terminate(ctx); err != nil {
-		t.Fatalf("repeated cleanup: %v", err)
-	}
+	checkPartialCleanup(t, ctx, cluster, false)
 }
 
 // An image that cannot be pulled fails Run with the engine's error before a
@@ -205,11 +200,6 @@ func TestRunMissingImage(t *testing.T) {
 	if cluster == nil {
 		t.Fatal("Run returned no partial cluster to clean up")
 	}
-	if err := cluster.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := cluster.Terminate(ctx); err != nil {
-		t.Fatalf("repeated cleanup: %v", err)
-	}
+	checkPartialCleanup(t, ctx, cluster, true)
 	t.Logf("Run with %s failed without a MON container: %v", missing, err)
 }

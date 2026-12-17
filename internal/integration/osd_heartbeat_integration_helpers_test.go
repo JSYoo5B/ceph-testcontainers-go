@@ -22,14 +22,22 @@ type osdMapState struct {
 
 // osdMap is the epoch and OSDs of one "osd dump".
 type osdMap struct {
+	FSID  string
 	Epoch int           `json:"epoch"`
 	OSDs  []osdMapState `json:"osds"`
 }
 
 func parseOSDMap(data []byte) (osdMap, error) {
 	var dump struct {
-		Epoch *int           `json:"epoch"`
-		OSDs  *[]osdMapState `json:"osds"`
+		Epoch *int   `json:"epoch"`
+		FSID  string `json:"fsid"`
+		OSDs  *[]struct {
+			OSD    *int   `json:"osd"`
+			UUID   string `json:"uuid"`
+			Up     *int   `json:"up"`
+			UpFrom *int   `json:"up_from"`
+			DownAt int    `json:"down_at"`
+		} `json:"osds"`
 	}
 	if err := json.Unmarshal(data, &dump); err != nil {
 		return osdMap{}, err
@@ -37,7 +45,14 @@ func parseOSDMap(data []byte) (osdMap, error) {
 	if dump.Epoch == nil || dump.OSDs == nil {
 		return osdMap{}, fmt.Errorf("osd dump has no epoch or osds")
 	}
-	return osdMap{Epoch: *dump.Epoch, OSDs: *dump.OSDs}, nil
+	result := osdMap{FSID: dump.FSID, Epoch: *dump.Epoch}
+	for _, entry := range *dump.OSDs {
+		if entry.OSD == nil || entry.Up == nil || entry.UpFrom == nil || (*entry.Up != 0 && *entry.Up != 1) {
+			return osdMap{}, fmt.Errorf("missing or invalid OSD identity or up state")
+		}
+		result.OSDs = append(result.OSDs, osdMapState{OSD: *entry.OSD, Up: *entry.Up, UpFrom: *entry.UpFrom, DownAt: entry.DownAt, UUID: entry.UUID})
+	}
+	return result, nil
 }
 
 func (m osdMap) osd(id int) (osdMapState, bool) {

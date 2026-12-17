@@ -20,30 +20,17 @@ import (
 // a closed watch or after limit. Gaps are counted, not fatal.
 func awaitManagerWatchEvent(t *testing.T, w *ceph.ManagerWatch, last *uint64, gaps *int, limit time.Duration, what string, match func(ceph.ManagerWatchEvent) bool) ceph.ManagerWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if match(event) {
-				return event
-			}
-			t.Logf("%s: event %d %s epoch %d: %+v services %v", what, event.Sequence, event.Kind, event.Status.Epoch, event.Status, event.Services)
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.ManagerWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.ManagerWatchEvent) bool {
+		t.Helper()
+		if match(event) {
+			return true
 		}
-	}
+		t.Logf("%s: event %d %s epoch %d: %+v services %v", what, event.Sequence, event.Kind, event.Status.Epoch, event.Status, event.Services)
+
+		return false
+	})
 }
 
 // managerWatchSettled accepts a map whose available active manager

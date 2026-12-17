@@ -5,7 +5,9 @@
 package cephfs_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -24,15 +27,22 @@ type terminalPublicationContainer struct {
 	reads int
 }
 
+// SessionExec reads the raw Docker stream before decoding the publication.
+func publicationFrame(stream stdcopy.StdType, body string) io.Reader {
+	header := [8]byte{byte(stream)}
+	binary.BigEndian.PutUint32(header[4:], uint32(len(body)))
+	return io.MultiReader(bytes.NewReader(header[:]), strings.NewReader(body))
+}
+
 func (c *terminalPublicationContainer) Exec(_ context.Context, _ []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	c.reads++
 	if c.reads == 1 {
 		// cat has observed ENOENT; the producer publishes atomically and exits
 		// before the observer can inspect Done.
 		close(c.run.Done)
-		return 1, strings.NewReader("missing"), nil
+		return 1, publicationFrame(stdcopy.Stderr, "missing"), nil
 	}
-	return 0, strings.NewReader(c.body), nil
+	return 0, publicationFrame(stdcopy.Stdout, c.body), nil
 }
 
 func TestCephFSTerminalPublicationRace(t *testing.T) {
@@ -95,15 +105,24 @@ func TestCephFSTerminalPublicationRejectsInvalid(t *testing.T) {
 		return
 	}
 	for _, consumer := range []string{"receipt", "progress", "reclaim"} {
-		for _, fault := range []string{"malformed", "foreign", "failed"} {
-			t.Run(consumer+"/"+fault, func(t *testing.T) {
+		foreign := "belongs to another run or phase"
+		if consumer == "progress" {
+			foreign = "does not belong to the actor"
+		}
+		for _, tc := range []struct{ fault, want string }{
+			{"malformed", "unexpected EOF"},
+			{"foreign", foreign},
+			{"failed", "actor failed:"},
+		} {
+			t.Run(consumer+"/"+tc.fault, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
 				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCephFSTerminalPublicationRejectsInvalid$")
-				cmd.Env = append(os.Environ(), "CTG_TERMINAL_PUBLICATION_CASE="+consumer+"/"+fault)
+				cmd.Env = append(os.Environ(), "CTG_TERMINAL_PUBLICATION_CASE="+consumer+"/"+tc.fault)
 				output, err := cmd.CombinedOutput()
-				if err == nil || !strings.Contains(string(output), "--- FAIL: TestCephFSTerminalPublicationRejectsInvalid") {
-					t.Fatalf("invalid terminal publication did not fail its consumer: %v: %s", err, output)
+				if err == nil || !bytes.Contains(output, []byte("--- FAIL: TestCephFSTerminalPublicationRejectsInvalid")) ||
+					!bytes.Contains(output, []byte(tc.want)) {
+					t.Fatalf("expected consumer failure containing %q, got %v: %s", tc.want, err, output)
 				}
 			})
 		}
@@ -111,11 +130,11 @@ func TestCephFSTerminalPublicationRejectsInvalid(t *testing.T) {
 }
 
 func TestCephFSTerminalPublicationMissing(t *testing.T) {
-	ctr := &cephFSCommandRecorder{code: 1, reader: strings.NewReader("missing")}
+	ctr := &cephFSCommandRecorder{code: 1, reader: publicationFrame(stdcopy.Stderr, "missing")}
 	run := &cephFSActorRun{client: ctr, Done: make(chan struct{})}
 	close(run.Done)
-	_, present, terminal, err := run.readPublished(context.Background(), "/owned/receipt-3")
-	if err == nil || !strings.Contains(err.Error(), "actor ended without") || present || !terminal || len(ctr.received) != 1 {
-		t.Fatalf("terminal absence was not established by a final read: present=%t terminal=%t err=%v reads=%d", present, terminal, err, len(ctr.received))
+	out, present, terminal, err := run.readPublished(context.Background(), "/owned/receipt-3")
+	if err == nil || !strings.Contains(err.Error(), "actor ended without") || out != "missing" || present || !terminal || len(ctr.received) != 1 {
+		t.Fatalf("terminal absence was not established by a final read: out=%q present=%t terminal=%t err=%v reads=%d", out, present, terminal, err, len(ctr.received))
 	}
 }

@@ -294,10 +294,10 @@ func ParseResetSessions(data []byte) (ResetSessions, error) {
 	return out, nil
 }
 
-// status classifies a client's row. Only open and stale sessions count as
+// Status classifies a client's row. Only open and stale sessions count as
 // present. The transitional states "closing" and "killing" are neither
 // present nor absent evidence.
-func (s ResetSessions) Status(id uint64) resetPresence {
+func (s ResetSessions) Status(id uint64) ResetPresence {
 	state, ok := s[id]
 	switch {
 	case !ok:
@@ -308,10 +308,10 @@ func (s ResetSessions) Status(id uint64) resetPresence {
 	return ResetTransitional
 }
 
-type resetPresence int
+type ResetPresence int
 
 const (
-	resetPresenceUnknown resetPresence = iota
+	ResetPresenceUnknown ResetPresence = iota
 	ResetAbsent
 	ResetPresent
 	ResetTransitional

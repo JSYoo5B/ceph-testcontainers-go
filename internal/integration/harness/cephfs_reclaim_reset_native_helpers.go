@@ -15,8 +15,9 @@ import (
 // drives the pinned libcephfs C entry points through a test-owned Python
 // ctypes actor, because the Python binding has no start_reclaim or
 // finish_reclaim, and hands every verdict to the Docker-free judge in
-// cephfs_reclaim_reset_helpers_test.go. It is test tooling only: nothing here
-// is a public helper, a product mount dependency or a stability claim.
+// cephfs_reclaim_reset_helpers.go. Service tests use this internal recipe.
+// See cephfs_reclaim_reset_fixture_test.go and
+// cephfs_reclaim_reset_native_fixture_test.go for the fixture controls.
 //
 // What it exercises is the RESET path. State-preserving reclaim appears only
 // as the refusal it gets: the pinned server rejects every reclaim flag except

@@ -32,8 +32,8 @@ const (
 	JeInconclusive jeVerdict = "inconclusive"
 )
 
-// jeProbeResult is the parsed outcome for one role image.
-type jeProbeResult struct {
+// JeProbeResult is the parsed outcome for one role image.
+type JeProbeResult struct {
 	Verdict     jeVerdict
 	Reason      string
 	Tools       map[string]string // tool -> "absent" or "present:<path>"
@@ -55,9 +55,9 @@ var (
 // JeParseProbe decodes the probe output. exitCode and stopped come from the
 // supervised run. Anything that is missing, repeated, unrecognized or out of
 // order is inconclusive; it is never read as "the tool is absent".
-func JeParseProbe(stdout string, exitCode int, stopped bool) jeProbeResult {
-	res := jeProbeResult{Verdict: JeInconclusive, Tools: map[string]string{}}
-	fail := func(format string, args ...any) jeProbeResult {
+func JeParseProbe(stdout string, exitCode int, stopped bool) JeProbeResult {
+	res := JeProbeResult{Verdict: JeInconclusive, Tools: map[string]string{}}
+	fail := func(format string, args ...any) JeProbeResult {
 		res.Verdict, res.Reason = JeInconclusive, fmt.Sprintf(format, args...)
 		return res
 	}
