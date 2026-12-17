@@ -649,6 +649,15 @@ func (p *Pool) SetReplication(ctx context.Context, replicas, minSize int) error 
 
 // setReplication uses the admitted pool state. The caller holds Container.mu.
 func (admitted admittedPool) setReplication(replicas, minSize int) error {
+	if err := admitted.checkReplicationDomains(replicas); err != nil {
+		return err
+	}
+	return admitted.writeReplication(replicas, minSize)
+}
+
+// checkReplicationDomains counts eligible domains under the current rule.
+// The caller holds Container.mu.
+func (admitted admittedPool) checkReplicationDomains(replicas int) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
 		return errors.New("replication policy requires a replicated pool")
@@ -664,6 +673,12 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 	if domains < replicas {
 		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", name, replicas, placement.FailureDomain, domains)
 	}
+	return nil
+}
+
+// writeReplication applies a policy checked under the same topology lock.
+func (admitted admittedPool) writeReplication(replicas, minSize int) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	// Lower min_size before lowering size; raise size before raising min_size.
 	settings := []struct {
 		name             string

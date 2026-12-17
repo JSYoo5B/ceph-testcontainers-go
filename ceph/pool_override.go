@@ -89,7 +89,8 @@ func (p *Pool) OverrideQuota(ctx context.Context, q PoolQuota) (*PoolPolicyOverr
 }
 
 // OverrideReplication applies SetReplication and records size and min_size
-// for Restore. Keep the handle on error and serialize replication edits.
+// for Restore. The current rule must have enough eligible owned domains
+// for both sizes. Keep the handle on error and serialize replication edits.
 //
 //purpose:condition
 func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*PoolPolicyOverrideHandle, error) {
@@ -105,7 +106,10 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 	if old.Type != "replicated" || old.Size < 1 || old.Size > 10 || old.MinSize < 1 || old.MinSize > old.Size {
 		return nil, invalidRequest("expected a replicated pool with a restorable size")
 	}
-	return p.overridePolicyLocked(a, "replication", func(a admittedPool) error { return a.setReplication(size, minSize) }, func(a admittedPool) error {
+	if err := a.checkReplicationDomains(max(size, old.Size)); err != nil {
+		return nil, err
+	}
+	return p.overridePolicyLocked(a, "replication", func(a admittedPool) error { return a.writeReplication(size, minSize) }, func(a admittedPool) error {
 		if !policyValue(a.state.Size, old.Size, size) || !policyValue(a.state.MinSize, old.MinSize, minSize) {
 			return invalidRequest("pool replication changed outside this override")
 		}

@@ -205,6 +205,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"validateOSDPlacement":             {"holds", []string{"placements"}},
 	"setPlacement":                     {"holds", nil},
 	"setReplication":                   {"holds", nil},
+	"checkReplicationDomains":          {"holds", nil},
 	"nativePoolDomains":                {"holds", []string{"get"}},
 	"ownsNativeTarget":                 {"holds", []string{"each"}},
 	"monitorConfigTargets":             {"holds", []string{"each"}},

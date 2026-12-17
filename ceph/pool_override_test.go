@@ -69,3 +69,16 @@ func TestPoolOverrideOriginalRule(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPoolOverrideRejectsUnrestorableReplication(t *testing.T) {
+	ctr := policyFixture("4", "2", "1")
+	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
+	h, err := p.OverrideReplication(t.Context(), 3, 2)
+	if h != nil || err == nil || !strings.Contains(err.Error(), "needs 4 owned") || len(policyMutations(ctr)) != 0 {
+		t.Fatalf("unrestorable baseline: handle=%v err=%v writes=%v", h, err, policyMutations(ctr))
+	}
+	// The one-way setter may still repair an undersized pool.
+	if err := p.SetReplication(t.Context(), 3, 2); err != nil {
+		t.Fatal(err)
+	}
+}
