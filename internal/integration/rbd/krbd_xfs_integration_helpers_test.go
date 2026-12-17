@@ -354,6 +354,9 @@ func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int,
 			t.Fatal(err)
 		}
 	}
+	if kind == "btrfs" {
+		waitGrowthCopies(t, ctx, volume)
+	}
 	if err := harness.TerminateKRBD(t, ctx, volume); err != nil {
 		t.Fatal(err)
 	}
@@ -375,5 +378,38 @@ print(trees[0].name)`, fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor))
 	}
 	if err := probe.Terminate(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A host service starting during growth can inherit the engine mount
+// for its entire idle interval (five minutes observed). Keep the cluster
+// alive while waiting for that copy to disappear. Never ignore a holder
+// or replay a release with an uncertain outcome.
+func waitGrowthCopies(t *testing.T, ctx context.Context, volume *krbd.Container) {
+	t.Helper()
+	wait, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		current, holders, err := volume.ObserveMount(wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.MountID != volume.Mount.MountID || current.RuntimeFSID != volume.Mount.RuntimeFSID {
+			t.Fatalf("growth mount changed before release: %+v", current)
+		}
+		if len(holders) == 0 {
+			return
+		}
+		if len(harness.WithoutInheritedCopies(holders, current.MountPoint)) != 0 {
+			t.Fatalf("unexpected holders after growth: %+v", holders)
+		}
+		if attempt == 0 {
+			t.Logf("waiting for inherited copies after growth: %+v", holders)
+		}
+		select {
+		case <-wait.Done():
+			t.Fatalf("growth mount still held: %+v: %v", holders, wait.Err())
+		case <-time.After(2 * time.Second):
+		}
 	}
 }
