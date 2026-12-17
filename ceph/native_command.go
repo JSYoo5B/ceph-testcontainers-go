@@ -475,8 +475,13 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 // invokeNative owns admission through settlement. Role commands have no
 // fenceable instance, and an unowned role has no termination registry.
 func (c *Container) invokeNative(ctx context.Context, target testcontainers.Container, instance, label string, claim func() bool, run func(context.Context) (supervised.Report, error)) (supervised.Report, error) {
-	runCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	// An unowned role has no termination registry. Keep the caller's
+	// context lifetime across commands in a single observation.
+	runCtx, cancel := ctx, context.CancelCauseFunc(func(error) {})
+	if c != nil {
+		runCtx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+	}
 	inv := newNativeInvocation(c, target, instance, label, cancel)
 	if c != nil {
 		switch c.native.calls.admit(inv, claim) {

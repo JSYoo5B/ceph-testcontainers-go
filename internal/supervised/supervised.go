@@ -1,6 +1,6 @@
 // Package supervised runs a command inside a container under a Python
-// supervisor that a canceled caller
-// can stop without leaving the command behind. The container needs python3.
+// supervisor that a canceled caller can stop without leaving the command
+// behind. The container needs python3.
 // Run and its cushion and input variants use an immediate deadline for zero,
 // bound both streams and report signals as negative exit codes. RunRoleCommand
 // uses zero for no process or stdout limit, keeps all stderr and reports 128+signal.
