@@ -394,3 +394,53 @@ func TestXFSRecoveryIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestBtrfsRecoveryRefusals(t *testing.T) {
+	for _, phase := range []string{"confirmed", "intent"} {
+		for _, change := range []string{"wrong root", "missing runtime identity", "missing member", "multiple members", "seed", "wrong filesystem", "missing descriptor"} {
+			t.Run(phase+"/"+change, func(t *testing.T) {
+				e := newEngine(t)
+				table := filesystemFixture(t, e, phase)
+				line := "90 28 0:53 / " + fsPoint + " rw - btrfs /dev/rbd1 rw,subvolid=5,subvol=/\n"
+				if change == "wrong root" {
+					line = strings.Replace(line, " / ", " /nested ", 1)
+				}
+				write(t, table, line)
+				record := loadRecord(t, e)
+				fs := record["fs"].(map[string]any)
+				fs["fstype"] = "btrfs"
+				if phase == "confirmed" {
+					n := fs["native"].(map[string]any)
+					n["fstype"], n["dev"], n["member_device"], n["runtime_fsid"] = "btrfs", "0:53", "252:16", fsUUID
+					if change == "missing runtime identity" {
+						delete(n, "runtime_fsid")
+					}
+					if change == "missing member" {
+						delete(n, "member_device")
+					}
+				}
+				raw, _ := json.Marshal(record)
+				write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(raw))
+				block := make([]byte, 65536+1024)
+				sb := block[65536:]
+				copy(sb[64:], "_BHRfS_M")
+				sb[50], sb[136], sb[267] = 1, 1, 1
+				copy(sb[32:48], ext4Image(4096, fsUUID)[1024+0x68:])
+				copy(sb[283:299], sb[32:48])
+				switch change {
+				case "multiple members":
+					sb[136] = 2
+				case "seed":
+					sb[60] = 1
+				case "wrong filesystem":
+					sb[64] = 0
+				}
+				e.blockDevice(t, "1", block)
+				got := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]
+				if got["outcome"] != "ambiguous" && got["outcome"] != "inaccessible" {
+					t.Fatal(got)
+				}
+			})
+		}
+	}
+}

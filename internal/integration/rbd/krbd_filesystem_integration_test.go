@@ -74,3 +74,27 @@ func TestKRBDXFS(t *testing.T) {
 		})
 	}
 }
+
+// TestKRBDBtrfs exercises only engines that already register Btrfs.
+func TestKRBDBtrfs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	probe := startContainer(t, ctx, fsConsumerImage)
+	if !slices.Contains(strings.Fields(fsMust(t, ctx, probe, "cat /proc/filesystems")), "btrfs") {
+		t.Skip("the engine does not register Btrfs")
+	}
+	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends btrfs-progs && rm -rf /var/lib/apt/lists/*\n"})
+	version := startContainer(t, ctx, tools)
+	t.Logf("KRBD_Btrfs %s", fsMust(t, ctx, version, "uname -r && mkfs.btrfs -V && btrfs version"))
+	fresh := krbd.Btrfs{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
+	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+		t.Run(mode.Name, func(t *testing.T) {
+			var opts []testcontainers.ContainerCustomizer
+			if mode.Host {
+				opts = append(opts, ceph.WithHostNetwork())
+			}
+			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "btrfs", fresh, opts...) })
+			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
+		})
+	}
+}

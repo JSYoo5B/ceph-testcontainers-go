@@ -102,7 +102,7 @@ type Config struct {
 	// host-network cluster is refused with ceph.ErrInvalidRequest: there the
 	// helper has no endpoint of its own.
 	HelperNetwork bool
-	// Filesystem selects the filesystem mode with an Ext4 or XFS value. Nil selects a raw mapping.
+	// Filesystem selects the filesystem mode with an Ext4, XFS or Btrfs value. Nil selects a raw mapping.
 	// In filesystem mode, Run creates Image itself,
 	// maps it and mounts its selected filesystem for WithMount, instead of
 	// mapping an existing image. It excludes Snapshot and ReadOnly.

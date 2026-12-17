@@ -27,7 +27,7 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// Filesystem selects how Run prepares a mounted filesystem. Use Ext4 or XFS,
+// Filesystem selects how Run prepares a mounted filesystem. Use Ext4, XFS or Btrfs,
 // by value or non-nil pointer. WithConfig copies the configuration and snapshot source.
 // A nil interface selects raw mapping. Other implementations are refused.
 type Filesystem interface{ filesystem() }
@@ -51,6 +51,23 @@ type XFS struct {
 }
 
 func (XFS) filesystem() {}
+
+// Btrfs selects a whole-device, single-member Btrfs top-level tree.
+// Fields have the same meaning as on Ext4. Use mkfs.btrfs in FormatImage
+// and allow space for metadata (512 MiB with btrfs-progs 6.2).
+type Btrfs struct {
+	SizeMiB     int
+	FormatImage string
+	UID, GID    int
+	Mode        fs.FileMode
+	Source      *SnapshotSource
+}
+
+func (Btrfs) filesystem() {}
+
+func btrfsCommand(id string, _ int) string {
+	return "mkfs.btrfs -q -K -U " + id + " " + formatDevice + " </dev/null 2>&1"
+}
 
 // Ext4 configures the filesystem mode of Run: a fresh ext4
 // filesystem on a new image (SizeMiB and FormatImage), or the ext4
@@ -150,6 +167,13 @@ type filesystemPlan struct {
 
 func filesystemOf(value any) (filesystemPlan, error) {
 	switch f := value.(type) {
+	case *Btrfs:
+		if f != nil {
+			return filesystemOf(*f)
+		}
+	case Btrfs:
+		f.Source = copySource(f.Source)
+		return filesystemPlan{value: f, kind: "btrfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: btrfsCommand}, nil
 	case *XFS:
 		if f != nil {
 			return filesystemOf(*f)
@@ -225,6 +249,8 @@ func (f filesystemPlan) validate() error {
 	}
 	if f.Source == nil {
 		switch {
+		case f.kind == "btrfs" && f.SizeMiB < 128:
+			return errors.New("Btrfs requires at least 128 MiB")
 		case f.SizeMiB <= 0:
 			return errors.New("SizeMiB must be positive for a fresh filesystem")
 		case f.FormatImage == "":

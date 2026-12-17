@@ -470,3 +470,23 @@ func TestFormatterStartError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBtrfsPlan(t *testing.T) {
+	src := SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}
+	option := WithConfig(Config{Filesystem: &Btrfs{Source: &src}})
+	src.Image = "changed"
+	plan, err := filesystemOf(option.config.Filesystem)
+	if err != nil || plan.kind != "btrfs" || plan.Source.Image != "seed" || plan.validate() != nil {
+		t.Fatalf("clone %+v: %v", plan, err)
+	}
+	fresh := Btrfs{SizeMiB: 512, FormatImage: "formatter"}
+	plan, err = filesystemOf(fresh)
+	if err != nil || plan.validate() != nil || plan.formatCommand("id", plan.SizeMiB) != "mkfs.btrfs -q -K -U id /dev/xvdb </dev/null 2>&1" {
+		t.Fatalf("formatter %+v: %v", plan, err)
+	}
+	for _, fs := range []Filesystem{(*Btrfs)(nil), Btrfs{}, Btrfs{Source: &src, Mode: 0755}, Btrfs{Source: &src, FormatImage: "formatter"}, Btrfs{Source: &src, SizeMiB: 512}} {
+		if validateFilesystem(Config{Filesystem: fs}) == nil {
+			t.Fatalf("accepted %+v", fs)
+		}
+	}
+}

@@ -330,6 +330,15 @@ func run(ctx context.Context, ctr testcontainers.Container, script string) strin
 // Build krbd-xfs with xfsprogs as shown in the kernel RBD guide.
 // The file consumer uses the same mount handoff for ext4 and XFS.
 func ExampleXFS() {
+	exampleFilesystem(krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750})
+}
+
+// Build krbd-btrfs with btrfs-progs as shown in the kernel RBD guide.
+func ExampleBtrfs() {
+	exampleFilesystem(krbd.Btrfs{SizeMiB: 512, FormatImage: "krbd-btrfs", UID: 1000, GID: 1000, Mode: 0o750})
+}
+
+func exampleFilesystem(filesystem krbd.Filesystem) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
@@ -365,7 +374,7 @@ func ExampleXFS() {
 	}
 	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: client, Pool: "krbd", Image: "work",
-		Filesystem: krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750},
+		Filesystem: filesystem,
 	}))
 	if err != nil {
 		panic(err)

@@ -644,9 +644,15 @@ def mount_state(native, engine):
     copies = [e["point"] for e in entries if same_superblock(e, native) and not same_mount(e, native)]
     if copies:
         held.insert(0, holder(engine, space, copies))
+    if native.get("fstype") == "btrfs" and here and not mine:
+        raise Unreadable("Btrfs mount identity changed")
     if mine and mine[-1]["point"] != point:
         return "displaced", mine[-1], held
     if mine and here[-1] is mine[-1]:
+        if native.get("fstype") == "btrfs":
+            bind_btrfs(here[-1], engine, native["member_device"], native["uuid"])
+            if here[-1]["runtime_fsid"] != native["runtime_fsid"]:
+                raise Unreadable("Btrfs runtime identity changed")
         return "present", here[-1], held
     if mine:
         return "covered", mine[-1], held
@@ -1079,7 +1085,55 @@ def cmd_blank(rid, holder, lock_seconds):
     emit(status="ok", native=current)
 
 
-FS_UUID = {"ext4": ext4_uuid, "xfs": xfs_uuid}
+def btrfs_uuid(path):
+    # Primary superblock and its embedded dev_item. Exclude seeding,
+    # multi-device, UUID rewrite and alternate metadata UUID layouts.
+    data = read_superblock(path, 65536)
+    if (len(data) < 299 or data[64:72] != b"_BHRfS_M"
+            or int.from_bytes(data[48:56], "little") != 65536
+            or int.from_bytes(data[56:64], "little") & ((1 << 32) | (1 << 35) | (1 << 36))
+            or int.from_bytes(data[136:144], "little") != 1
+            or int.from_bytes(data[188:196], "little") & (1 << 10)
+            or not any(data[32:48]) or not any(data[267:283]) or data[283:299] != data[32:48]):
+        return ""
+    return format_uuid(data[32:48])
+
+
+def bind_btrfs(entry, engine, member, expected):
+    """Bind the actual mount descriptor to its only sysfs member.
+    The anonymous mountinfo device is shared by binds of the top tree."""
+    if entry["root"] != "/" or "subvolid=5" not in entry["options"].split(","):
+        raise Unreadable("unexpected Btrfs root")
+    try:
+        fd = os.open("%s/%d/root%s" % (PROC, engine, entry["point"]), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with open("/proc/self/fdinfo/%d" % fd) as info:
+                if not re.search(r"^mnt_id:\s+" + re.escape(entry["mount_id"]) + r"$", info.read(), re.M):
+                    raise Unreadable("Btrfs mount changed")
+            buf = bytearray(1024)
+            fcntl.ioctl(fd, 0x8400941f, buf)  # BTRFS_IOC_FS_INFO
+        finally:
+            os.close(fd)
+        runtime = format_uuid(buf[16:32])
+        base = SYS + "/fs/btrfs/" + runtime
+        devices = os.listdir(base + "/devices")
+        if int.from_bytes(buf[8:16], "little") != 1 or len(devices) != 1:
+            raise Unreadable("expected one Btrfs device")
+        with open(base + "/devices/" + devices[0] + "/dev") as dev:
+            if dev.read().strip() != member:
+                raise Unreadable("wrong Btrfs member")
+        if runtime != expected:
+            with open(base + "/temp_fsid") as temp:
+                if temp.read().strip() != "1":
+                    raise Unreadable("unexpected Btrfs runtime FSID")
+        if btrfs_uuid(DEV + "/" + os.path.basename(entry["source"])) != expected:
+            raise Unreadable("Btrfs disk identity changed")
+        entry.update(member_device=member, runtime_fsid=runtime)
+    except OSError as e:
+        raise Unreadable("cannot verify Btrfs member: %s" % e) from e
+
+
+FS_UUID = {"btrfs": btrfs_uuid, "ext4": ext4_uuid, "xfs": xfs_uuid}
 
 
 def check_fs_record(record):
@@ -1102,7 +1156,8 @@ def check_fs_record(record):
     if fs.get("phase") == "confirmed":
         if (not str(native.get("mount_id", "")).isdigit() or native.get("root") != "/" or native.get("fstype") != kind
                 or native.get("uuid") != fs["uuid"] or native.get("source") != mapping["path"]
-                or native.get("dev") != "%s:%s" % (mapping["major"], mapping["minor"])):
+                or native.get("member_device" if kind == "btrfs" else "dev") != "%s:%s" % (mapping["major"], mapping["minor"])
+                or (kind == "btrfs" and (not ID.fullmatch(str(native.get("runtime_fsid"))) or not native.get("dev")))):
             raise Unreadable("inconsistent filesystem mount identity")
     elif native:
         raise Unreadable("unconfirmed filesystem already has a mount identity")
@@ -1110,12 +1165,14 @@ def check_fs_record(record):
         raise Unreadable("invalid filesystem mount point")
 
 
-def own_fs_mount(entries, point, mapping, kind):
+def own_fs_mount(entries, point, mapping, kind, engine=None, expected=None):
     """present with the record's own filesystem mount of its device at point,
     ambiguous with another mount there, or absent."""
     here = [e for e in entries if e["point"] == point]
     if (len(here) == 1 and here[0]["fstype"] == kind and here[0]["root"] == "/" and here[0]["source"] == mapping.get("path")
-            and here[0]["dev"] == "%s:%s" % (mapping.get("major"), mapping.get("minor"))):
+            and (kind == "btrfs" or here[0]["dev"] == "%s:%s" % (mapping.get("major"), mapping.get("minor")))):
+        if kind == "btrfs":
+            bind_btrfs(here[0], engine, "%s:%s" % (mapping["major"], mapping["minor"]), expected)
         return "present", here[0]
     return ("ambiguous", here[-1]) if here else ("absent", None)
 
@@ -1127,14 +1184,16 @@ def fs_candidate(record, engine):
     moved away, or copied before it was unmounted."""
     fs, mapping = record["fs"], record.get("native") or {}
     entries = engine_mounts(engine)
-    state, entry = own_fs_mount(entries, fs["point"], mapping, fs["fstype"])
+    state, entry = own_fs_mount(entries, fs["point"], mapping, fs["fstype"], engine, fs["uuid"])
     if state != "absent":
         return state, entry
     dev = "%s:%s" % (mapping.get("major"), mapping.get("minor"))
-    found = [e for e in entries if e["dev"] == dev]
+    def matches(e):
+        return e["dev"] == dev or (fs["fstype"] == "btrfs" and e["source"] == mapping["path"])
+    found = [e for e in entries if matches(e)]
     if not found:
         for _, _, table in namespaces(ns(engine, "mnt")):
-            found += [e for e in table if e["dev"] == dev]
+            found += [e for e in table if matches(e)]
     return ("elsewhere", found[-1]) if found else ("absent", None)
 
 
@@ -1204,6 +1263,8 @@ def cmd_fsmount(rid, spec, lock_seconds):
     record["fs"] = {"phase": "intent", "point": point, "uuid": uuid, "fstype": kind}
     save(record)
     options = b"nouuid" if kind == "xfs" and spec.get("clone") else None
+    if kind == "btrfs":
+        options = b"subvolid=5"
     flags = MS_RDONLY if current.get("read_only") else 0
     r, w = os.pipe()
     pid = os.fork()
@@ -1224,7 +1285,7 @@ def cmd_fsmount(rid, spec, lock_seconds):
     os.close(w)
     how, code = wait_child(pid, r, bound(record))
     try:
-        state, entry = own_fs_mount(engine_mounts(engine), point, current, kind)
+        state, entry = own_fs_mount(engine_mounts(engine), point, current, kind, engine, uuid)
     except Unreadable as e:
         emit(status="uncertain", how=how, errno=code,
              message="the outcome of the mount is not established (%s); the record is kept for recovery" % e)
