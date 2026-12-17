@@ -438,7 +438,7 @@ func TestRGWRateLimitOverrideRefusalsChangeNothing(t *testing.T) {
 		})
 	}
 	var nilHandle *RateLimitOverrideHandle
-	if nilHandle.Restore(t.Context()) == nil || (&RateLimitOverrideHandle{}).Restore(t.Context()) == nil {
+	if nilHandle.Restore(t.Context()) != nil || (&RateLimitOverrideHandle{}).Restore(t.Context()) == nil {
 		t.Fatal("an unavailable handle restored")
 	}
 }

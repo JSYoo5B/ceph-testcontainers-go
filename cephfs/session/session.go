@@ -153,6 +153,9 @@ func overrideTimeouts(ctx context.Context, fs *fsbase.Core, requested Limits) (*
 // idempotent across handle copies. A value that is neither the applied nor the
 // captured one is an outside edit and is refused rather than overwritten.
 //
+// An outside edit releases the slot. All handle copies retain the
+// ceph.ErrInvalidRequest refusal.
+//
 //purpose:condition,lifetime
 func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 	if change == nil || change.filesystem == nil || change.state == nil {
@@ -171,7 +174,7 @@ func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 			}
 			if !ownedSessionValue(current.Timeout, state.previous.Timeout, state.applied.Timeout) ||
 				!ownedSessionValue(current.Autoclose, state.previous.Autoclose, state.applied.Autoclose) {
-				return fmt.Errorf("CephFS session timeouts changed outside this override: %+v", current)
+				return state.Displace(fmt.Errorf("CephFS session timeouts changed outside this override: %+v", current))
 			}
 			return writeLimits(ctx, fs.Volumes(), fsID, current, state.previous)
 		},

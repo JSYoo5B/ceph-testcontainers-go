@@ -216,6 +216,9 @@ func (change *RequiredFeaturesOverrideHandle) Steps() []RequirementStep {
 // without a precondition, so an outside remove and re-add of an owned feature
 // between two reads cannot be told apart from no edit.
 //
+// An outside edit releases the slot. All handle copies retain the
+// ceph.ErrInvalidRequest refusal.
+//
 //purpose:condition,lifetime
 func (change *RequiredFeaturesOverrideHandle) Restore(ctx context.Context) error {
 	if change == nil || change.filesystem == nil || change.state == nil {
@@ -243,7 +246,7 @@ func removeOwnedFeatures(ctx context.Context, v fsbase.VolumeCommands, fsID int6
 	}
 	for _, owned := range state.owned {
 		if _, ok := current[owned.feature.Bit]; !ok && owned.confirmed && !owned.removalSent {
-			return servicehook.Invalid(fmt.Errorf("CephFS required client feature %s was removed outside this override", owned.feature.Name))
+			return state.Displace(fmt.Errorf("CephFS required client feature %s was removed outside this override", owned.feature.Name))
 		}
 	}
 	for i := len(state.owned) - 1; i >= 0; i-- {

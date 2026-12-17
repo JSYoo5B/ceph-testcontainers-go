@@ -78,6 +78,7 @@ type Status struct {
 // Native identity has one-second timestamp resolution. A same-repeat, same-start
 // external replacement within that second is indistinguishable to Watch and
 // Restore. External schedule writers must leave the leased path alone until
+// Restore on a nil lease is a no-op.
 // Restore completes, including between calls.
 type Lease struct {
 	// Path, Repeat, Start and Retention are copies of the request that Add
@@ -258,6 +259,9 @@ func begin(ctx context.Context, fs *fsbase.Core) (context.Context, int64, func()
 // native ID is not the one the lease was added on, with an
 // fsbase.IdentityChanged error.
 func (l *Lease) begin(ctx context.Context) (context.Context, func(), error) {
+	if l == nil || l.filesystem == nil {
+		return ctx, func() {}, fsbase.OverrideUnavailable("snapshot schedule lease")
+	}
 	ctx, fsID, done, err := begin(ctx, l.filesystem)
 	if err != nil {
 		return ctx, func() {}, err

@@ -217,6 +217,7 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 	return handle, applyErr
 }
 
+// Restore on a nil handle is a no-op.
 // Restore returns the scope to the policy it had before the override, after
 // confirming the same user and, for a bucket scope, the same bucket instance
 // and owner. For a user that stored no policy it stores the native default, as
@@ -236,7 +237,10 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 //
 //purpose:condition,lifetime
 func (change *RateLimitOverrideHandle) Restore(ctx context.Context) error {
-	if change == nil || change.state == nil {
+	if change == nil {
+		return nil
+	}
+	if change.state == nil {
 		return errors.New("RGW rate-limit override is unavailable")
 	}
 	if change.state.refused != nil {

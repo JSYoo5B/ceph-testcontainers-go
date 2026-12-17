@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -267,5 +269,29 @@ func TestOverrideTimeoutsKeepsOneOverridePerFilesystem(t *testing.T) {
 	testhelper.TestSetClosed(fs.Cluster(), true)
 	if err := change.Restore(t.Context()); err != nil {
 		t.Fatalf("a confirmed restore did not stay complete: %v", err)
+	}
+}
+
+func TestTimeoutsDisplacementReleasesSlot(t *testing.T) {
+	fs, ctr := sessionFilesystem(t)
+	requested := Limits{Timeout: 30 * time.Second, Autoclose: 30 * time.Second}
+	h, err := overrideTimeouts(t.Context(), fs.Core, requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyOfHandle := *h
+	ctr.timeout = 45
+	if err := h.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	next, err := overrideTimeouts(t.Context(), fs.Core, requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copyOfHandle.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if err := next.Restore(t.Context()); err != nil || ctr.timeout != 45 {
+		t.Fatal(err, ctr.timeout)
 	}
 }

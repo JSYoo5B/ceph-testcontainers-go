@@ -177,7 +177,7 @@ func quiesceNativeSeconds(duration time.Duration) float64 {
 //purpose:observation
 func (q *Set) Status(ctx context.Context) (*State, error) {
 	if q == nil || q.filesystem == nil || q.state == nil {
-		return nil, errors.New("quiesce handle is unavailable")
+		return nil, fsbase.OverrideUnavailable("quiesce handle")
 	}
 	return q.status(ctx, volbase.Begin)
 }
@@ -227,7 +227,7 @@ func (e ownershipError) Error() string { return string(e) }
 //purpose:condition,lifetime
 func (q *Set) Release(ctx context.Context) error {
 	if q == nil || q.filesystem == nil || q.state == nil {
-		return errors.New("quiesce handle is unavailable")
+		return fsbase.OverrideUnavailable("quiesce handle")
 	}
 	fs := q.filesystem
 	ctx, done, err := q.admit(ctx, volbase.Begin)

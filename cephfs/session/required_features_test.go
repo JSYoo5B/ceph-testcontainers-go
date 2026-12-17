@@ -231,7 +231,7 @@ func TestOverrideRequiredFeaturesRefusesInvalidOrUnsupportedRequestsBeforeChange
 }
 
 // An owned feature that was removed outside the handle is refused without a
-// command, and the handle stays usable; a filesystem recreated under the same
+// command, and the slot is released; a filesystem recreated under the same
 // name is left alone.
 func TestRequiredFeaturesRestoreRefusesOutsideEditsAndARecreatedFilesystem(t *testing.T) {
 	fs, ctr := featuresFilesystem(t)
@@ -246,10 +246,12 @@ func TestRequiredFeaturesRestoreRefusesOutsideEditsAndARecreatedFilesystem(t *te
 	if got := ctr.featureMutations(); len(got) != 2 || ctr.required[15] != "alternate_name" {
 		t.Fatalf("a refused restore changed %q, required %v", got, ctr.required)
 	}
-	// The outside edit is undone; the same handle restores.
-	ctr.required[14] = "metric_collect"
-	if err := change.Restore(t.Context()); err != nil || len(ctr.required) != 2 {
-		t.Fatalf("Restore after the edit was undone: %v, required %v", err, ctr.required)
+	old := *change
+	if _, err := overrideRequiredFeatures(t.Context(), fs.Core, []string{"metric_collect"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
 	}
 
 	fs, ctr = featuresFilesystem(t)

@@ -255,10 +255,10 @@ func TestSetWithoutAStartIsUnavailable(t *testing.T) {
 		if q.ID() != "" {
 			t.Errorf("%s: ID = %q", name, q.ID())
 		}
-		if _, err := q.Status(t.Context()); err == nil || err.Error() != "quiesce handle is unavailable" {
+		if _, err := q.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: Status error = %v", name, err)
 		}
-		if err := q.Release(t.Context()); err == nil || err.Error() != "quiesce handle is unavailable" {
+		if err := q.Release(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: Release error = %v", name, err)
 		}
 	}
