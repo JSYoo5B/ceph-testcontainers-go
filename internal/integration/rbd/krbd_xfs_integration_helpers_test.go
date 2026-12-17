@@ -88,8 +88,23 @@ sync`)
 	if reverse {
 		first, second = second, first
 	}
-	a := requireKRBD(t, ctx, cluster, config(first, clone))
-	b := requireKRBD(t, ctx, cluster, config(second, clone))
+	var recovered *krbd.Container
+	start := func(name string) *krbd.Container {
+		t.Helper()
+		m, err := runKRBDWithCleanup(t, ctx, cluster, config(name, clone), func(cleanup context.Context, m *krbd.Container) error {
+			// The lost helper cannot run Terminate. Only skip its fallback
+			// after independent kernel and image inventories confirm release.
+			if recovered == m {
+				return nil
+			}
+			return harness.TerminateKRBD(t, cleanup, m)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	a, b := start(first), start(second)
 	if reverse {
 		a, b = b, a
 	}
@@ -204,6 +219,10 @@ sync`)
 			t.Fatal(err)
 		}
 		requireKernelReleased(t, ctx, cluster, m)
+		if kind == "btrfs" && i == 0 {
+			requireNamespaceImages(t, ctx, admin, fsPool, "trees", map[string]string{"seed": src.ImageID, b.Prepared.Name: b.Prepared.ID})
+			recovered = m
+		}
 	}
 	requireNamespaceImages(t, ctx, admin, fsPool, "trees", map[string]string{"seed": src.ImageID})
 	if sid, protected := rbdSnapID(t, ctx, admin, seed, "base"); !protected || sid != snap || namespaceDigest(t, ctx, admin, seed+"@base") != digest || namespaceDigest(t, ctx, admin, seed) != digest {
