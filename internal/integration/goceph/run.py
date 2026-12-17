@@ -127,7 +127,7 @@ def main(argv=None):
     output.mkdir(parents=True, exist_ok=False)
     session = uuid.uuid4().hex
     summary = {"started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-               "source_image": None, "session_id": session,
+               "source_image": None, "source_images": None, "session_id": session,
                "client_image_reference": args.client_image, "runner_image_reference": args.runner_image,
                "expected_go_ceph": go_ceph, "expected_native_build_tag": "tentacle",
                "image_builds": 0, "commands": [], "passed": False}
@@ -195,12 +195,14 @@ def main(argv=None):
         logpath = output / "integration.log"
         summary.setdefault("execution", execution_evidence(
             logpath.read_text() if logpath.exists() else "", args.test_run))
-        clients = re.findall(r"GOCEPH_CLIENT id=([a-f0-9]{64}) source_image=(\S+)$",
+        clients = re.findall(r"GOCEPH_CLIENT id=([a-f0-9]{64}) essential=(\S+) client=(\S+) cephfs=(\S+)$",
                              logpath.read_text() if logpath.exists() else "", re.M)
-        ids = {identifier for identifier, _ in clients}
-        sources = {source for _, source in clients}
+        ids = {client[0] for client in clients}
+        sources = {client[1:] for client in clients}
         if len(sources) == 1:
-            summary["source_image"] = sources.pop()
+            essential, client, cephfs = sources.pop()
+            summary["source_image"] = essential
+            summary["source_images"] = {"essential": essential, "client": client, "cephfs": cephfs}
         elif summary["passed"]:
             summary["passed"] = False
             summary["error"] = "missing or inconsistent go-ceph client evidence"
