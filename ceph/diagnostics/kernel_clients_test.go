@@ -663,3 +663,21 @@ func TestKernelRBDMountWithoutCurrentRead(t *testing.T) {
 		}
 	}
 }
+
+func TestBtrfsMountEvidence(t *testing.T) {
+	mount := kernelclient.RBDMount{MountID: "881", MountPoint: kernelowner.MountDir + "/" + mapRecord, Device: "0:73", Type: "btrfs", Source: recordedDevice.Path, UUID: otherRecord, MemberDevice: "251:0", RuntimeFSID: mountRecord}
+	if !validRBDMount(mount, &recordedDevice, mapRecord) {
+		t.Fatal("rejected temporary FSID")
+	}
+	for _, change := range []func(*kernelclient.RBDMount){
+		func(m *kernelclient.RBDMount) { m.MemberDevice = "251:1" },
+		func(m *kernelclient.RBDMount) { m.RuntimeFSID = "" },
+		func(m *kernelclient.RBDMount) { m.UUID = "" },
+	} {
+		changed := mount
+		change(&changed)
+		if validRBDMount(changed, &recordedDevice, mapRecord) {
+			t.Fatalf("accepted %+v", changed)
+		}
+	}
+}

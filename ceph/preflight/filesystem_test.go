@@ -59,6 +59,8 @@ func TestFilesystemChecks(t *testing.T) {
 		failure            error
 	}{
 		"btrfs":                {value: btrfs, registration: "btrfs", fs: StateObserved, tool: StateObserved, verdict: StateObserved},
+		"btrfs clone":          {value: krbd.Btrfs{Source: clone.Source}, registration: "btrfs", fs: StateObserved, verdict: StateObserved},
+		"no temporary FSIDs":   {value: krbd.Btrfs{Source: clone.Source}, fs: StateUnavailable, verdict: StateUnavailable},
 		"btrfs missing tool":   {value: btrfs, registration: "btrfs", fs: StateObserved, toolExit: krbdconfig.FormatterMissing, tool: StateUnavailable, verdict: StateUnavailable},
 		"xfs":                  {value: xfs, registration: "xfs", fs: StateObserved, tool: StateObserved, verdict: StateObserved},
 		"xfs missing":          {value: xfs, registration: "ext4", fs: StateUnavailable, tool: StateObserved, verdict: StateUnavailable},
@@ -83,7 +85,11 @@ func TestFilesystemChecks(t *testing.T) {
 				if slices.Equal(argv, kernelclient.ProbeCommand(kernelclient.RBD)) {
 					return supervised.Report{Stdout: []byte(kernelOutput(kernelclient.RBD, nil))}, nil
 				}
-				if !slices.Equal(argv, []string{"cat", "/proc/filesystems"}) || tc.fs == "" {
+				expected := []string{"cat", "/proc/filesystems"}
+				if b, ok := tc.value.(krbd.Btrfs); ok && b.Source != nil {
+					expected = []string{"sh", "-c", "if test -r /sys/fs/btrfs/features/temp_fsid; then cat /proc/filesystems; fi"}
+				}
+				if !slices.Equal(argv, expected) || tc.fs == "" {
 					t.Fatalf("unexpected command: %v", argv)
 				}
 				return supervised.Report{Stdout: []byte(tc.registration), ExitCode: tc.readExit}, nil
