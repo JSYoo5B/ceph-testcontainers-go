@@ -46,28 +46,24 @@ func monitorQuorumRunPythonScript(t *testing.T, python, script string, stdoutLim
 	return result
 }
 
-const monitorQuorumHeartbeatDescendant = `import sys,time
-with open(sys.argv[1],'ab',buffering=0) as f:
- while True:
-  f.write(b'x'); time.sleep(0.01)
+// Publish a complete PID atomically before the parent can emit JSON.
+// Intrinsic expiry limits even a broken supervisor's orphan lifetime.
+const monitorQuorumOwnedDescendant = `import os,sys,time
+with open(sys.argv[1]+'.tmp','w') as f: f.write(str(os.getpid()))
+os.replace(sys.argv[1]+'.tmp',sys.argv[1])
+time.sleep(6)
 `
 
-func monitorQuorumAssertDescendantStopped(t *testing.T, heartbeatPath string) {
+func monitorQuorumAssertDescendantStopped(t *testing.T, python, path string) {
 	t.Helper()
-	before, err := os.ReadFile(heartbeatPath)
-	if err != nil || len(before) == 0 {
-		t.Fatalf("owned descendant never demonstrated activity: bytes=%d err=%v", len(before), err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	after, err := os.ReadFile(heartbeatPath)
-	if err != nil || len(after) != len(before) {
-		t.Fatalf("owned descendant remained active after return: before=%d after=%d err=%v", len(before), len(after), err)
+	if err := monitorQuorumVerifyReaped(t, python, path, true); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestMonitorQuorumPythonKeepsNativeStdoutSeparate(t *testing.T) {
 	python := installedPython(t)
-	heartbeatPath := filepath.Join(t.TempDir(), "stdout-descendant")
+	descendantPath := filepath.Join(t.TempDir(), "stdout-descendant")
 	const child = `import fcntl,os,subprocess,sys,time
 subprocess.Popen([sys.executable,'-c',sys.argv[3],sys.argv[2]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 while not os.path.exists(sys.argv[2]) or os.path.getsize(sys.argv[2])==0: time.sleep(0.01)
@@ -75,18 +71,18 @@ fcntl.fcntl(2,fcntl.F_SETFL,fcntl.fcntl(2,fcntl.F_GETFL)|os.O_NONBLOCK)
 sys.stdout.write(sys.argv[1]); sys.stdout.flush()
 os.write(2,b'native warning on separate stderr\n')
 `
-	result := monitorQuorumRunPython(t, python, 4096, 1024, "2", child, monitorConfigQuorum, heartbeatPath, monitorQuorumHeartbeatDescendant)
+	result := monitorQuorumRunPython(t, python, 4096, 1024, "2", child, monitorConfigQuorum, descendantPath, monitorQuorumOwnedDescendant)
 	stdout, stdoutErr := base64.StdEncoding.DecodeString(result.Stdout)
 	stderr, stderrErr := base64.StdEncoding.DecodeString(result.Stderr)
 	if stdoutErr != nil || stderrErr != nil || string(stdout) != monitorConfigQuorum || string(stderr) != "native warning on separate stderr\n" || result.ExitCode != 0 || result.TimedOut || result.StdoutTruncated || result.StderrTruncated {
 		t.Fatalf("native JSON and independently nonblocking stderr were mixed or lost: %+v; %v, %v", result, stdoutErr, stderrErr)
 	}
-	monitorQuorumAssertDescendantStopped(t, heartbeatPath)
+	monitorQuorumAssertDescendantStopped(t, python, descendantPath)
 }
 
 func TestMonitorQuorumPythonDrainsBeyondSeparateOutputCaps(t *testing.T) {
 	python := installedPython(t)
-	heartbeatPath := filepath.Join(t.TempDir(), "capped-output-descendant")
+	descendantPath := filepath.Join(t.TempDir(), "capped-output-descendant")
 	const child = `import fcntl,os,select,subprocess,sys,time
 subprocess.Popen([sys.executable,'-c',sys.argv[2],sys.argv[1]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 while not os.path.exists(sys.argv[1]) or os.path.getsize(sys.argv[1])==0: time.sleep(0.01)
@@ -99,41 +95,41 @@ while pending:
  except BlockingIOError:
   select.select([],[2],[],0.1)
 `
-	result := monitorQuorumRunPython(t, python, 512, 64, "3", child, heartbeatPath, monitorQuorumHeartbeatDescendant)
+	result := monitorQuorumRunPython(t, python, 512, 64, "3", child, descendantPath, monitorQuorumOwnedDescendant)
 	stdout, stdoutErr := base64.StdEncoding.DecodeString(result.Stdout)
 	stderr, stderrErr := base64.StdEncoding.DecodeString(result.Stderr)
 	if stdoutErr != nil || stderrErr != nil || string(stdout) != strings.Repeat("O", 512) || string(stderr) != strings.Repeat("E", 64) || result.ExitCode != 0 || result.TimedOut || !result.StdoutTruncated || !result.StderrTruncated {
 		t.Fatalf("caps stopped pipe drain or did not retain separate truncation: %+v; %v, %v", result, stdoutErr, stderrErr)
 	}
-	monitorQuorumAssertDescendantStopped(t, heartbeatPath)
+	monitorQuorumAssertDescendantStopped(t, python, descendantPath)
 }
 
 // monitorQuorumHangOverallBound is the explicit bound on one hang fixture
-// run. It sits below the fixture child's intrinsic expiry (2s), so a run that
+// run. It sits below the fixture child's intrinsic expiry (6s), so a run that
 // reaches it has stopped depending on the supervisor to settle the group.
-const monitorQuorumHangOverallBound = 1500 * time.Millisecond
+const monitorQuorumHangOverallBound = 4 * time.Second
 
 // monitorQuorumHangCaller is the caller deadline of the hang fixture. It
 // shortens the supervisor's child duration to a fraction of itself.
-const monitorQuorumHangCaller = 900 * time.Millisecond
+const monitorQuorumHangCaller = 2 * time.Second
 
 // monitorQuorumHangObservation records the phases of one hang fixture run so
 // a failure shows which phase used the wall-clock allowance.
 type monitorQuorumHangObservation struct {
-	StartupDelay           time.Duration // injected before the interpreter is launched
-	Effective              string        // child duration the caller side handed to the supervisor
-	ExecEntered            time.Duration // since the start of the run
-	SupervisorUp           time.Duration // interpreter launched
-	SupervisorEnd          time.Duration // supervisor exited and its report was complete
-	Started                time.Time
-	Settled                time.Duration // end of the PID probe and heartbeat observations; zero until observed
-	Returned               time.Duration // queryMonitorQuorum returned
-	CallerErr              error         // caller context state at return
-	Report                 monitorQuorumTestEnvelope
-	ReportErr              error
-	Status                 QuorumStatus
-	Err                    error
-	PIDPath, HeartbeatPath string
+	StartupDelay            time.Duration // injected before the interpreter is launched
+	Effective               string        // child duration the caller side handed to the supervisor
+	ExecEntered             time.Duration // since the start of the run
+	SupervisorUp            time.Duration // interpreter launched
+	SupervisorEnd           time.Duration // supervisor exited and its report was complete
+	Started                 time.Time
+	Settled                 time.Duration // end of the PID observations; zero until observed
+	Returned                time.Duration // queryMonitorQuorum returned
+	CallerErr               error         // caller context state at return
+	Report                  monitorQuorumTestEnvelope
+	ReportErr               error
+	Status                  QuorumStatus
+	Err                     error
+	PIDPath, DescendantPath string
 }
 
 func (o monitorQuorumHangObservation) String() string {
@@ -150,16 +146,17 @@ func runMonitorQuorumHang(t *testing.T, startupDelay time.Duration, descendant s
 	t.Helper()
 	python := installedPython(t)
 	obs := monitorQuorumHangObservation{
-		StartupDelay:  startupDelay,
-		PIDPath:       filepath.Join(t.TempDir(), "child-pid"),
-		HeartbeatPath: filepath.Join(t.TempDir(), "descendant-heartbeat"),
+		StartupDelay:   startupDelay,
+		PIDPath:        filepath.Join(t.TempDir(), "child-pid"),
+		DescendantPath: filepath.Join(t.TempDir(), "descendant-pid"),
 	}
 	// Intrinsic expiry bounds failed fixtures without signaling a recorded PID
 	// after the supervisor may already have released its ownership by reaping.
 	const child = `import os,subprocess,sys,time
-deadline=time.monotonic()+2
+deadline=time.monotonic()+6
 with open(sys.argv[1],'w') as f: f.write(str(os.getpid()))
 subprocess.Popen([sys.executable,'-c',sys.argv[4],sys.argv[2]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+while not os.path.exists(sys.argv[2]): time.sleep(0.01)
 sys.stdout.write(sys.argv[3]); sys.stdout.flush()
 os.close(1); os.close(2)
 while time.monotonic()<deadline: time.sleep(0.01)
@@ -177,7 +174,7 @@ while time.monotonic()<deadline: time.sleep(0.01)
 		// child with this local native-process fixture and moving its marker
 		// below a test directory. No Docker is involved.
 		argv := append([]string{}, args[1:6]...)
-		argv = append(argv, python, "-c", child, obs.PIDPath, obs.HeartbeatPath, monitorConfigQuorum, descendant)
+		argv = append(argv, python, "-c", child, obs.PIDPath, obs.DescendantPath, monitorConfigQuorum, descendant)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		time.Sleep(startupDelay)
@@ -233,46 +230,50 @@ func monitorQuorumVerifyOverallBound(obs monitorQuorumHangObservation) error {
 // observations and records when they finished. Each error is independent.
 func monitorQuorumObserveSettlement(t *testing.T, python string, obs *monitorQuorumHangObservation) error {
 	t.Helper()
-	err := errors.Join(monitorQuorumVerifyDirectChildReaped(t, python, obs.PIDPath), monitorQuorumVerifyDescendantSettled(obs.HeartbeatPath))
+	err := errors.Join(monitorQuorumVerifyReaped(t, python, obs.PIDPath, false), monitorQuorumVerifyReaped(t, python, obs.DescendantPath, true))
 	obs.Settled = time.Since(obs.Started)
 	return err
 }
 
-// monitorQuorumVerifyDirectChildReaped checks the recorded child PID
-// independently of the returned error. kill(pid, 0) must fail after p.wait():
-// killing without reaping is insufficient.
-func monitorQuorumVerifyDirectChildReaped(t *testing.T, python, pidPath string) error {
+// The supervisor must reap the direct child itself. Only the orphaned
+// descendant gets a bounded grace period for the system reaper.
+var errQuorumProcessAlive = errors.New("recorded process still exists")
+
+func monitorQuorumVerifyReaped(t *testing.T, python, path string, descendant bool) error {
 	t.Helper()
-	pid, err := os.ReadFile(pidPath)
+	pid, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("child did not publish its owned identity: %w", err)
+		return fmt.Errorf("process did not publish initial activity: %w", err)
 	}
-	probe, err := exec.CommandContext(t.Context(), python, "-c", "import os,sys\ntry:\n os.kill(int(sys.argv[1]),0); print('alive')\nexcept ProcessLookupError: print('reaped')", string(pid)).Output()
-	if err != nil || strings.TrimSpace(string(probe)) != "reaped" {
-		return fmt.Errorf("supervisor returned before reaping its direct child: %q, %v", probe, err)
+	grace := "0"
+	if descendant {
+		grace = "0.5"
 	}
-	return nil
-}
-
-func monitorQuorumVerifyDescendantSettled(heartbeatPath string) error {
-	before, err := os.ReadFile(heartbeatPath)
-	if err != nil || len(before) == 0 {
-		return fmt.Errorf("descendant did not demonstrate activity before timeout: bytes=%d err=%v", len(before), err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	after, err := os.ReadFile(heartbeatPath)
-	if err != nil || len(after) != len(before) {
-		return fmt.Errorf("owned descendant remained active after return: before=%d after=%d err=%v", len(before), len(after), err)
-	}
-	return nil
-}
-
-const monitorQuorumOwnedDescendant = `import sys,time
-deadline=time.monotonic()+2
-with open(sys.argv[1],'ab',buffering=0) as f:
- while time.monotonic()<deadline:
-  f.write(b'x'); time.sleep(0.01)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	const probe = `import os,sys,time
+pid=int(sys.argv[1])
+assert pid>0
+end=time.monotonic()+float(sys.argv[2])
+while True:
+ try: os.kill(pid,0)
+ except ProcessLookupError: print("reaped"); break
+ if time.monotonic()>=end: print("alive"); break
+ time.sleep(0.01)
 `
+	out, err := exec.CommandContext(ctx, python, "-c", probe, string(pid), grace).Output()
+	if err != nil {
+		return fmt.Errorf("probe %s: %w", filepath.Base(path), err)
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "reaped":
+		return nil
+	case "alive":
+		return fmt.Errorf("%s: %w", filepath.Base(path), errQuorumProcessAlive)
+	default:
+		return fmt.Errorf("unexpected PID probe result: %q", out)
+	}
+}
 
 func TestMonitorQuorumPythonFullJSONThenHangKillsAndReapsOwnedGroup(t *testing.T) {
 	python := installedPython(t)
@@ -296,7 +297,7 @@ func TestMonitorQuorumPythonFullJSONThenHangKillsAndReapsOwnedGroup(t *testing.T
 // construction, while the semantic contract and the explicit bound still hold.
 func TestMonitorQuorumHangControlStartupDelayBreaksOnlyWallClockMargin(t *testing.T) {
 	python := installedPython(t)
-	obs := runMonitorQuorumHang(t, 300*time.Millisecond, monitorQuorumOwnedDescendant)
+	obs := runMonitorQuorumHang(t, 700*time.Millisecond, monitorQuorumOwnedDescendant)
 	t.Logf("phases: %s", obs)
 	if obs.Returned < monitorQuorumHangCaller {
 		t.Fatalf("injected delay did not cross the former strict margin: %s", obs)
@@ -323,7 +324,9 @@ func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
 	if monitorQuorumVerifyNoFalseSuccess(notTimedOut) == nil {
 		t.Error("accepted a report that does not show the supervisor timeout")
 	}
-	good.Settled = time.Since(good.Started)
+	if err := monitorQuorumObserveSettlement(t, python, &good); err != nil {
+		t.Fatal(err)
+	}
 	slow := good
 	slow.Returned = monitorQuorumHangOverallBound
 	if monitorQuorumVerifyOverallBound(slow) == nil {
@@ -340,30 +343,21 @@ func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
 	if err := os.WriteFile(alivePath, []byte(strconv.Itoa(sleeper.Process.Pid)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if monitorQuorumVerifyDirectChildReaped(t, python, alivePath) == nil {
+	if !errors.Is(monitorQuorumVerifyReaped(t, python, alivePath, false), errQuorumProcessAlive) {
 		t.Error("accepted a live direct child as reaped")
 	}
 	_ = sleeper.Process.Kill()
 
 	// A descendant that left the owned process group survives the group kill.
-	escaped := runMonitorQuorumHang(t, 0, "import os\nos.setsid()\n"+monitorQuorumOwnedDescendant)
-	if monitorQuorumVerifyDescendantSettled(escaped.HeartbeatPath) == nil {
-		t.Error("accepted an active descendant outside the killed group as settled")
+	escaped := runMonitorQuorumHang(t, 0, "import os\nos.setsid()\n"+monitorQuorumOwnedDescendant+"open(sys.argv[1]+'.expired','w').close()\n")
+	if err := monitorQuorumVerifyReaped(t, python, escaped.DescendantPath, true); !errors.Is(err, errQuorumProcessAlive) {
+		t.Fatalf("expected a live escaped descendant, got %v: %s", err, escaped)
 	}
-
-	// Delayed observation: the escaped descendant is active at first, then the
-	// observations are delayed past its intrinsic expiry. Every individual
-	// verifier accepts the stale evidence; only the bound on the end of the
-	// observations rejects it.
-	const expired = "open(sys.argv[1]+'.expired','w').close()\n"
-	late := runMonitorQuorumHang(t, 0, "import os\nos.setsid()\n"+monitorQuorumOwnedDescendant+expired)
-	if before, err := os.ReadFile(late.HeartbeatPath); err != nil || len(before) == 0 {
-		t.Fatalf("escaped descendant was not active before the delay: %d, %v", len(before), err)
-	}
-	// Wait for the last heartbeat rather than guessing when Python started.
-	deadline := time.Now().Add(5 * time.Second)
+	// The same PID must look settled after natural expiry. Only the
+	// overall bound rejects this otherwise valid but stale observation.
+	deadline := time.Now().Add(8 * time.Second)
 	for {
-		_, err := os.Stat(late.HeartbeatPath + ".expired")
+		_, err := os.Stat(escaped.DescendantPath + ".expired")
 		if err == nil {
 			break
 		}
@@ -372,11 +366,11 @@ func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if settleErr := monitorQuorumObserveSettlement(t, python, &late); settleErr != nil {
-		t.Fatalf("delayed observation was expected to look settled through natural expiry: %v", settleErr)
+	if err := monitorQuorumObserveSettlement(t, python, &escaped); err != nil {
+		t.Fatal(err)
 	}
-	if late.Returned >= monitorQuorumHangOverallBound || monitorQuorumVerifyOverallBound(late) == nil {
-		t.Errorf("accepted settlement evidence collected after the intrinsic expiry: %s", late)
+	if escaped.Returned >= monitorQuorumHangOverallBound || monitorQuorumVerifyOverallBound(escaped) == nil {
+		t.Errorf("accepted settlement evidence collected after intrinsic expiry: %s", escaped)
 	}
 	unobserved := good
 	unobserved.Settled = 0
@@ -387,7 +381,7 @@ func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
 
 func TestMonitorQuorumPythonSignalsOwnedGroupBeforeReapingSuccessfulChild(t *testing.T) {
 	python := installedPython(t)
-	heartbeatPath := filepath.Join(t.TempDir(), "successful-child-descendant")
+	descendantPath := filepath.Join(t.TempDir(), "successful-child-descendant")
 	// Instrument the actual supervisor's syscalls. The observed child must still
 	// be waitable without reaping when its group is signaled, including exit 0.
 	const observe = `import os,signal,subprocess
@@ -404,25 +398,16 @@ def observed_wait(self,*args,**kwargs):
 os.killpg=observed_killpg; subprocess.Popen.wait=observed_wait
 `
 	const child = `import os,subprocess,sys,time
-descendant="import sys,time\nwith open(sys.argv[1],'ab',buffering=0) as f:\n while True:\n  f.write(b'x'); time.sleep(0.01)"
-subprocess.Popen([sys.executable,'-c',descendant,sys.argv[1]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+subprocess.Popen([sys.executable,'-c',sys.argv[3],sys.argv[1]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 while not os.path.exists(sys.argv[1]) or os.path.getsize(sys.argv[1])==0: time.sleep(0.01)
 sys.stdout.write(sys.argv[2]); sys.stdout.flush()
 `
-	result := monitorQuorumRunPythonScript(t, python, observe+supervised.Script, 4096, 1024, "2", child, heartbeatPath, monitorConfigQuorum)
+	result := monitorQuorumRunPythonScript(t, python, observe+supervised.Script, 4096, 1024, "2", child, descendantPath, monitorConfigQuorum, monitorQuorumOwnedDescendant)
 	stdout, err := base64.StdEncoding.DecodeString(result.Stdout)
 	if err != nil || string(stdout) != monitorConfigQuorum || result.ExitCode != 0 || result.TimedOut || result.StdoutTruncated || result.StderrTruncated {
 		t.Fatalf("safe cleanup changed the completed native observation: %+v, %v", result, err)
 	}
-	before, err := os.ReadFile(heartbeatPath)
-	if err != nil || len(before) == 0 {
-		t.Fatalf("normal-exit descendant never demonstrated activity: bytes=%d err=%v", len(before), err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	after, err := os.ReadFile(heartbeatPath)
-	if err != nil || len(after) != len(before) {
-		t.Fatalf("normal-completion group cleanup retained a descendant: before=%d after=%d err=%v", len(before), len(after), err)
-	}
+	monitorQuorumAssertDescendantStopped(t, python, descendantPath)
 }
 
 // supervisorTestEnvironment returns the environment that supervised.Command

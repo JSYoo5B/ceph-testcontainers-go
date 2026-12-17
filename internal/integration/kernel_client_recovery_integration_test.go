@@ -26,6 +26,7 @@ import (
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	"github.com/testcontainers/testcontainers-go/wait"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -665,7 +666,8 @@ func requireConflictRefused(t *testing.T, ctx context.Context, cluster *ceph.Con
 // mount to stay too, since it is released only before the device.
 func requireRetainedWhileHeld(t *testing.T, ctx context.Context, img string, point ownerLossCheckpoint) {
 	t.Helper()
-	holder, err := testcontainers.Run(ctx, ownerLossConsumer, testcontainers.WithEntrypoint("sh", "-c", "exec 3</dev/xvdb; sleep infinity"),
+	holder, err := testcontainers.Run(ctx, ownerLossConsumer, testcontainers.WithEntrypoint("sh", "-ec", "exec 3</dev/xvdb; echo device-open; sleep infinity"),
+		testcontainers.WithWaitStrategy(wait.ForLog("device-open").WithStartupTimeout(time.Minute)),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 			h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: point.Device.Path, PathInContainer: "/dev/xvdb", CgroupPermissions: "r"})
 		}))
@@ -673,7 +675,6 @@ func requireRetainedWhileHeld(t *testing.T, ctx context.Context, img string, poi
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Second)
 	inventory, err := kernelclient.Recover(ctx, img)
 	var unresolved *kernelclient.UnresolvedError
 	if !errors.As(err, &unresolved) {

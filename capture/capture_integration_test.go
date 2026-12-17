@@ -257,7 +257,7 @@ func TestCaptureTargetTraffic(t *testing.T) {
 		if body := fetch(t, ctx, client, targetURL+":7001/"); !strings.Contains(body, "capture-payload-7000") {
 			t.Fatalf("unexpected body %q", body)
 		}
-		time.Sleep(time.Second)
+		waitForPayload(t, ctx, docker, target.GetContainerID())
 		report, err := session.Stop(ctx)
 		data, _ := json.MarshalIndent(report, "", "  ")
 		t.Logf("report: %s", data)
@@ -385,7 +385,7 @@ func TestCaptureTargetTraffic(t *testing.T) {
 			t.Fatal(err)
 		}
 		fetch(t, workload, client, targetURL+":7000/")
-		time.Sleep(time.Second)
+		waitForPayload(t, ctx, docker, target.GetContainerID())
 		cancelWorkload()
 		// Stop gets the workload's canceled context, as a deferred cleanup
 		// after a failed workload would.
@@ -451,7 +451,7 @@ func TestCaptureTargetTraffic(t *testing.T) {
 				t.Fatal(err)
 			}
 			fetch(t, ctx, client, lostURL+":7000/")
-			time.Sleep(time.Second)
+			waitForPayload(t, ctx, docker, id)
 			loss.end(t, id)
 			// tcpdump ends on its own once the interface is gone; when it
 			// does not within the wait, Stop ends it.
@@ -483,5 +483,29 @@ func TestCaptureTargetTraffic(t *testing.T) {
 	if !after.State.Running || after.State.StartedAt != before.State.StartedAt || len(after.HostConfig.CapAdd) != 0 ||
 		after.NetworkSettings.SandboxID != before.NetworkSettings.SandboxID {
 		t.Fatal("the capture changed the caller-owned target")
+	}
+}
+
+// tcpdump flushes each packet (-U). Wait for the response bytes in the
+// live file before canceling, stopping or removing the target. A copy can
+// race an append; Stop still validates the complete delivered file.
+func waitForPayload(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, target string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	joined := helpers(t, ctx, docker, target)
+	if len(joined) != 1 {
+		t.Fatalf("expected one capture helper, got %d", len(joined))
+	}
+	for {
+		data, err := helperCaptureSnapshot(ctx, docker, joined[0].ID)
+		if err == nil && bytes.Contains(data, []byte("capture-payload-7000")) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for captured response: %v (last copy %d bytes, %v)", ctx.Err(), len(data), err)
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
 }

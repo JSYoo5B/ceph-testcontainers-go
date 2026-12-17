@@ -21,18 +21,20 @@ import (
 // process log if it never appears.
 func WaitClientFile(t *testing.T, ctx context.Context, client testcontainers.Container, path, log string) string {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		code, out, err := SessionExec(ctx, client, "cat", path)
-		if err == nil && code == 0 {
-			return strings.TrimSpace(out)
+	seen, err := Observe(ctx, 2*time.Minute, 15*time.Second, time.Second, func(probe context.Context) (string, bool, error) {
+		code, out, err := SessionExec(probe, client, "cat", path)
+		return strings.TrimSpace(out), code == 0, err
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("waiting for %s: %v", path, ctx.Err())
 		}
-		if time.Now().After(deadline) {
-			_, output, _ := SessionExec(ctx, client, "cat", log)
-			t.Fatalf("%s did not appear; client log: %s", path, output)
-		}
-		time.Sleep(time.Second)
+		logCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, output, logErr := SessionExec(logCtx, client, "cat", log)
+		t.Fatalf("waiting for %s: %v; client log: %s (%v)", path, err, output, logErr)
 	}
+	return seen.Value
 }
 
 func SessionExec(ctx context.Context, ctr testcontainers.Container, args ...string) (int, string, error) {

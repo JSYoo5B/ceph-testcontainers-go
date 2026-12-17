@@ -163,8 +163,7 @@ func (e *logicalEnv) write(t *testing.T, ctx context.Context, prefix string, cou
 // the OSD runs or not.
 func (e *logicalEnv) observe(t *testing.T, ctx context.Context, ledger []attachMutation) (*logicalPhase, map[string]any) {
 	t.Helper()
-	// Let the OSD report its state, or exit, before it is judged.
-	time.Sleep(10 * time.Second)
+	state := settledOSD(t, ctx, e.osd, 10*time.Second)
 	block := attachedKeeperDir + "/ceph-" + strconv.Itoa(e.osd.ID) + "/block"
 	raw := attachedDockerExec(t, ctx, e.docker, e.keeper, "python3", "-I", "-c", scratchBlockBackingScript, block, attachedKeeperDir)
 	backing, err := parseBlockBacking(raw)
@@ -183,10 +182,7 @@ func (e *logicalEnv) observe(t *testing.T, ctx context.Context, ledger []attachM
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := e.osd.State(ctx)
-	if err != nil || state == nil {
-		t.Fatal("OSD state", err)
-	}
+
 	phase := &logicalPhase{Ledger: ledger, Checks: checks, Running: state.Running, Log: logicalLogTail(ctx, e.docker, e.osd.GetContainerID(), ""),
 		FSAvail: vfs.Avail, BlockSize: *backing.Block.Size, BlockAllocated: *backing.Block.Allocated}
 	df, _ := e.cluster.Ceph(ctx, "osd", "df", "--format", "json")

@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -344,10 +346,12 @@ print(hashlib.sha256(data).hexdigest())`, attachedKeeperDir+"/seed", strconv.Ito
 		attachedKeeperDir, "filler", strconv.FormatUint(*fill.File.Ino, 10), strconv.FormatUint(*fill.File.Dev, 10), "seed")
 	receipt["release"] = json.RawMessage(strings.TrimSpace(string(in.Release)))
 
-	// Let the OSD react to the released space before it is judged.
-	time.Sleep(20 * time.Second)
+	stateAtEval := settledOSD(t, ctx, osd, 20*time.Second)
 	in.KeeperAtEval = attachedState(t, ctx, docker.Client, keeper)
-	in.DaemonAtEval = attachedState(t, ctx, docker.Client, osd.GetContainerID())
+	in.DaemonAtEval, err = json.Marshal(map[string]any{"State": stateAtEval})
+	if err != nil {
+		t.Fatal(err)
+	}
 	receipt["daemon_at_eval"] = json.RawMessage(in.DaemonAtEval)
 	receipt["osd_log"] = attachedLogTail(ctx, docker.Client, osd.GetContainerID())
 	if in.PolicyAtEval, err = cluster.Ceph(ctx, "osd", "dump", "--format", "json"); err != nil {
@@ -442,4 +446,33 @@ func attachedWaitUp(t *testing.T, parent context.Context, cluster *ceph.Containe
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// settledOSD stops on exit or after a full quiet window of running
+// samples from the same daemon generation. Keep the final sample for judgment.
+func settledOSD(t *testing.T, ctx context.Context, osd testcontainers.Container, quiet time.Duration) *container.State {
+	t.Helper()
+	var since time.Time
+	var generation string
+	seen, err := harness.Observe(ctx, quiet+time.Minute, 10*time.Second, time.Second, func(probe context.Context) (*container.State, bool, error) {
+		state, err := osd.State(probe)
+		if err != nil {
+			return nil, false, err
+		}
+		if state == nil {
+			return nil, false, fmt.Errorf("missing OSD state")
+		}
+		if !state.Running {
+			return state, true, nil
+		}
+		if since.IsZero() || generation != state.StartedAt {
+			since, generation = time.Now(), state.StartedAt
+		}
+		return state, time.Since(since) >= quiet, nil
+	})
+	if err != nil {
+		t.Fatalf("observing OSD exit or %s quiet window: %v", quiet, err)
+	}
+	t.Logf("OSD running=%t after %d probes over %v (quiet window %v)", seen.Value.Running, seen.Attempts, seen.Elapsed, quiet)
+	return seen.Value
 }
