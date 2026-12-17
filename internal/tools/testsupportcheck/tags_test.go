@@ -15,7 +15,7 @@ func TestCompileTags(t *testing.T) {
 	}
 	target := strings.Split(strings.Split(string(data), "\ntag-compile:\n")[1], "\n\n")[0]
 	tags := []string{""}
-	for _, m := range regexp.MustCompile("-tags=(\\S+)").FindAllStringSubmatch(target, -1) {
+	for _, m := range regexp.MustCompile(`-tags=(\S+)`).FindAllStringSubmatch(target, -1) {
 		tags = append(tags, m[1])
 	}
 	if !slices.Equal(defaultTagSets, tags) {
