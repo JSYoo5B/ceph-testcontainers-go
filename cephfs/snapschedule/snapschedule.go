@@ -78,8 +78,8 @@ type Status struct {
 // Native identity has one-second timestamp resolution. A same-repeat, same-start
 // external replacement within that second is indistinguishable to Watch and
 // Restore. External schedule writers must leave the leased path alone until
-// Restore on a nil lease is a no-op.
 // Restore completes, including between calls.
+// Restore on a nil lease is a no-op.
 type Lease struct {
 	// Path, Repeat, Start and Retention are copies of the request that Add
 	// accepted, Start in UTC. The lease's operations and Restore use the
