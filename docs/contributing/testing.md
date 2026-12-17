@@ -454,7 +454,8 @@ batch with `tag_scenarios.py run` or `optional` instead.
 ### Image compatibility checks
 
 `make image-compatibility` runs nine representative lifecycle, service and
-multicluster tests (the `-run` list in the Makefile) with the selected images.
+multicluster tests with the selected images.
+It compiles the normal suite with `-tags=all` and selects the nine tests with the Makefile’s `-run` expression.
 `make image-matrix` selects one published combination and runs the same tests:
 
 ```sh

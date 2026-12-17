@@ -102,7 +102,7 @@ scenario-goceph-linux:
 # Module-level representative compatibility for supplied all or role images.
 # Image checker quick/full is independent; this target never builds images.
 image-compatibility:
-	CGO_ENABLED=0 go test -mod=readonly -p 1 -tags=integration,topology,multicluster -count=1 -v -timeout=$(IMAGE_COMPATIBILITY_TIMEOUT) -run '^Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))$$' ./internal/integration/...
+	CGO_ENABLED=0 go test -mod=readonly -p 1 -tags=all -count=1 -v -timeout=$(IMAGE_COMPATIBILITY_TIMEOUT) -run '^Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))$$' ./internal/integration/...
 
 # Select the published image tags of one combination, then run the same Go tests.
 image-matrix:

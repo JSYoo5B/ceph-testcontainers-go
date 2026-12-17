@@ -361,7 +361,7 @@ class ScenarioImageTests(unittest.TestCase):
             self.assertNotIn("--layout '${{ matrix.layout }}'", workflow)
             self.assertNotIn("quay.io/", workflow)
             self.assertNotIn("image-compatibility:", workflow)
-        self.assertRegex(self.makefile, r"(?m)^image-compatibility:$")
+        self.assertRegex(self.makefile, r"(?m)^image-compatibility:\n\t[^\n]* -tags=all ")
         self.assertRegex(self.makefile, r"(?m)^image-matrix:$")
         self.assertIn("$GITHUB_ACTION_PATH/../../scripts/run_image_matrix.py", self.composite_script())
         self.assertEqual(self.jobs["runtime"].count("uses: " + PREP), 1)
