@@ -211,36 +211,10 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	t.Logf("CEPHFS_KERNEL_TAKEOVER_RECEIPT %s", receipt)
 }
 
-// testCephFSKernelMountEviction fences one kernel client and recovers by a
-// new mount. The stale mount's SUT process writes and fsyncs a baseline
-// through a descriptor it keeps. override.AddBlocklist then adds an owned
-// blocklist entry for the exact address and nonce of the stale client's MDS
-// session; the MDS removes that session, while a bystander mount of the same
-// identity from the same engine address keeps its session and I/O. The
-// stale descriptor's read, write and fsync and a fresh lookup through the
-// stale mount are recorded and its write must fail. The fixture mounts with
-// the kernel's default recover_session=no, so the stale client stays
-// fenced; recovery is a new mount, whose SUT reads the baseline and writes
-// a marker that the stale process then fails to overwrite. The stale actor,
-// SUT and mount are released before the owned entry is removed; entries
-// that Ceph itself added are reported and left.
-func testCephFSKernelMountEviction(t *testing.T) {
-	for _, policy := range []string{"", "clean"} {
-		for _, mode := range harness.NetworkModes(t, "bridge", "host") {
-			name := policy
-			if name == "" {
-				name = "default"
-			}
-			t.Run(mode.Name+"-"+name, func(t *testing.T) {
-				var opts []testcontainers.ContainerCustomizer
-				if mode.Host {
-					opts = append(opts, ceph.WithHostNetwork())
-				}
-				compareEviction(t, policy, opts...)
-			})
-		}
-	}
-}
+// compareEviction fences one endpoint and checks lock loss, retained
+// descriptor I/O and independent baseline bytes. The default needs a
+// replacement mount. Clean recovery must also serve a new file through
+// the original mount before the test releases the old descriptor.
 func compareEviction(t *testing.T, policy string, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
@@ -253,7 +227,7 @@ func compareEviction(t *testing.T, policy string, opts ...testcontainers.Contain
 	staleConfig.Timeout = 45 * time.Second
 	stale := startKernelMount(t, ctx, cluster, staleConfig)
 	if slices.Contains(strings.Split(stale.Mount.Options, ","), "recover_session=clean") != (policy == "clean") {
-		t.Fatalf("the fixture mounted with recover_session=clean: %s", stale.Mount.Options)
+		t.Fatalf("unexpected recovery policy in mount options: %s", stale.Mount.Options)
 	}
 	staleSession := checkKernelMountIdentity(t, ctx, admin, fs, stale, volume.Path, grants[0].AuthID)
 	bystanderSession := checkKernelMountIdentity(t, ctx, admin, fs, bystander, volume.Path, grants[0].AuthID)
@@ -383,13 +357,15 @@ func compareEviction(t *testing.T, policy string, opts ...testcontainers.Contain
 		if consumerDigest(t, ctx, other, "reconnected") != digest {
 			t.Fatal("fresh write not visible")
 		}
+		var lastErr error
 		current, _, err := boundedPoll(ctx, realPollClock, 2*time.Minute, time.Second, func(probe context.Context) (cephfssession.Session, bool, error) {
 			s, e := stale.CurrentSession(probe)
+			lastErr = e
 			return s, e == nil && s.Address != staleSession.Address, nil
 		})
 		observed, _, observeErr := stale.Observe(ctx)
 		if err != nil || observeErr != nil || observed.MountID != stale.Mount.MountID || observed.SessionAddress != staleSession.Address || !fencedErrno(staleRead.Errno) {
-			t.Fatalf("reconnect %+v %+v %v %v read=%+v", current, observed, err, observeErr, staleRead)
+			t.Fatalf("reconnect last error=%v %+v %+v %v %v read=%+v", lastErr, current, observed, err, observeErr, staleRead)
 		}
 		t.Logf("reconnected session=%d endpoint=%s", current.ID, current.Address)
 		if err := actor.stop(ctx); err != nil {
