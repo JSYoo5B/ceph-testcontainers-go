@@ -279,8 +279,14 @@ func testCephFSKernelMountRefusals(t *testing.T) {
 	fs.FilesystemName = "edited"
 	fixture, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
 	fs.FilesystemName = original
-	if fixture != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
-		t.Fatalf("edited descriptor started helper or returned wrong error: %v, %v", fixture, err)
+	if fixture != nil {
+		cleanup, stop := context.WithTimeout(context.Background(), 3*time.Minute)
+		terminateErr := harness.TerminateCephFS(t, cleanup, fixture)
+		stop()
+		t.Fatalf("edited descriptor started a helper: run error %v, cleanup error %v", err, terminateErr)
+	}
+	if !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("edited descriptor: got %v, want ceph.ErrInvalidRequest", err)
 	}
 	probe := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path})
 	outsider, err := cluster.CreateClient(ctx, "kmount-outsider", ceph.ClientCaps{Mon: "allow r"})

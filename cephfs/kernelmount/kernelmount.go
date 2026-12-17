@@ -120,6 +120,12 @@ type Container struct {
 // helper and must keep it privileged, root and in the host PID namespace,
 // which Run sets.
 //
+// Before starting the helper, Run checks the original filesystem handle
+// and its native identity. A copied or edited descriptor, a removed or
+// replaced filesystem, or a closed cluster yields ceph.ErrInvalidRequest.
+// Run releases the cluster setup gate after this check so that an MDS can
+// start while the mount waits. Session discovery takes the gate separately.
+//
 // Before it mounts, Run checks the kernel client prerequisites in the helper
 // with the probe of ceph/preflight, so an engine without the ceph filesystem
 // type is refused with ceph.ErrEnvironmentUnavailable before a mount could
@@ -162,10 +168,8 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return nil, err
 	}
-	// Keep the setup gate through the mount, but release it before session.List
-	// takes the same gate. The native mount has its own timeout.
-	release := sync.OnceFunc(done)
-	defer release()
+	// The mount may depend on ScaleMDS or a session override restoration.
+	done()
 	cluster := core.Cluster()
 	if config.HelperNetwork {
 		facts, err := ceph.FactsOf(cluster)
@@ -230,7 +234,6 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	c.mu.Lock()
 	c.Mount, c.confirmed = mounted.Native, true
 	c.mu.Unlock()
-	release()
 	if err := c.locateSession(ctx); err != nil {
 		return c, err
 	}

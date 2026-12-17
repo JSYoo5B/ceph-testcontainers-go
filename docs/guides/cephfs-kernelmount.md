@@ -47,6 +47,12 @@ testcontainers.CleanupContainer(t, sut)
 
 ## What Run does
 
+- Before starting the helper, it checks the original filesystem handle and
+  native identity. Pass the original pointer. A copied or edited descriptor,
+  a removed or replaced filesystem, or a closed cluster results in
+  `ceph.ErrInvalidRequest`. The cluster setup gate is released after this
+  check, so `ScaleMDS` and session changes can proceed while the mount waits.
+  Session discovery takes the gate again after the mount.
 - It refuses with `kernelclient.ErrUnresolved` while the engine has
   unresolved mappings or mounts of an owner that is gone; see
   [Kernel client ownership](ceph-kernelclient.md).
