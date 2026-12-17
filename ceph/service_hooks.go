@@ -3,7 +3,6 @@ package ceph
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
@@ -195,38 +194,10 @@ func (serviceHooks) ResolvePool(c *Container, config PoolConfig) PoolConfig {
 // command in a container that no cluster owns: nothing tracks it, so only the
 // error's Stop retries an unconfirmed stop.
 func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, target testcontainers.Container, label string, limit, stdoutLimit int, argv ...string) (supervised.Report, error) {
-	// Only the owner's Terminate cancels a call, so an untracked call runs
-	// under ctx itself.
-	runCtx, cancel := ctx, context.CancelCauseFunc(func(error) {})
-	if c != nil {
-		runCtx, cancel = context.WithCancelCause(ctx)
-		defer cancel(nil)
-	}
-	inv := newNativeInvocation(c, target, "", label, cancel)
-	// An owned role command has no target instance, which no fence can name, so the
-	// fence check of admit never refuses it.
-	if c != nil && c.native.calls.admit(inv, nil) == nativeRefusedClosed {
-		return supervised.Report{}, fmt.Errorf("%s: %w", label, errClusterTerminated)
-	}
-	report, err := supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
-	unstopped, _ := supervised.Unconfirmed(err)
-	if c != nil {
-		c.finishInvocation(inv, unstopped, unstopped != "")
-	} else {
-		inv.marker = unstopped
-		close(inv.done)
-	}
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(runCtx), errNativeTerminated) {
-		err = fmt.Errorf("%s: %w: %w", label, errNativeTerminated, err)
-	}
-	err = safeNativeError(err)
-	if supervised.MissingPython(err) {
-		return supervised.Report{}, &OperationError{Kind: ErrImageCapability, Op: label, Capability: "python3", Err: err}
-	}
-	if unstopped != "" {
-		return supervised.Report{}, &NativeCommandUnstoppedError{invocation: inv, err: err}
-	}
-	return report, err
+	return c.invokeNative(ctx, target, "", label, nil, func(runCtx context.Context) (supervised.Report, error) {
+		return supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
+	})
+
 }
 
 // ScriptFile returns an embedded bootstrap script as a container file.

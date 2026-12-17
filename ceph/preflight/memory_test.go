@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 func TestMemoryLimitProbeClassificationAndCleanup(t *testing.T) {
-	observed, _ := json.Marshal(memorylimit.Snapshot{Identity: memorylimit.Identity{PID: 1, Start: "1", Path: "/docker/owned", Inode: 2}, Swap: "max", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "max"}})
+	observed, _ := json.Marshal(memorylimit.Snapshot{Identity: cgrouplimit.Identity{PID: 1, Start: "1", Path: "/docker/owned", Inode: 2}, Swap: "max", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "max"}})
 	for _, tc := range []struct {
 		name      string
 		data      []byte

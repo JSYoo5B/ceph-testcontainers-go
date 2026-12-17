@@ -12,12 +12,13 @@
 package kernelowner
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -95,12 +96,17 @@ func HelperOptions(record string) []testcontainers.ContainerCustomizer {
 	}
 }
 
+// Seconds encodes the whole seconds stored in the owner record. The
+// kernel options have a one-second minimum. Keep ties-to-even rounding.
+func Seconds(d time.Duration) string      { return strconv.FormatInt(recordSeconds(d), 10) }
+func recordSeconds(d time.Duration) int64 { return max(1, int64(math.RoundToEven(d.Seconds()))) }
+
 // ReleaseBound is how long owner.py lets one unmap or unmount of a resource
 // made with timeout run before it kills it: the kernel client gives up on an
 // unreachable cluster after timeout, once for each request the release waits
 // for. It matches bound() in owner.py.
 func ReleaseBound(timeout time.Duration) time.Duration {
-	return 6*timeout.Truncate(time.Second) + 30*time.Second
+	return 6*time.Duration(recordSeconds(timeout))*time.Second + 30*time.Second
 }
 
 // Run runs one command of owner.py in helper. limit bounds the command; the
@@ -111,11 +117,10 @@ func Run(ctx context.Context, helper testcontainers.Container, label string, lim
 	if err != nil {
 		return Reply{}, err
 	}
-	if result.ExitCode != 0 {
-		return Reply{}, fmt.Errorf("%s exited %d: %s", label, result.ExitCode, tail(result.Stderr))
+	raw, err := result.HelperLine(label)
+	if err != nil {
+		return Reply{}, err
 	}
-	lines := bytes.Split(bytes.TrimSpace(result.Stdout), []byte("\n"))
-	raw := lines[len(lines)-1]
 	var reply Reply
 	if err := json.Unmarshal(raw, &reply); err != nil || reply.Status == "" {
 		return Reply{}, errors.Join(fmt.Errorf("%s returned invalid output", label), err)
@@ -172,11 +177,4 @@ func Classify(ctx context.Context, op string, err error) error {
 		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: op, Capability: "python3", Err: err}
 	}
 	return fmt.Errorf("%s: %w", op, err)
-}
-
-func tail(b []byte) string {
-	if len(b) > 400 {
-		b = b[len(b)-400:]
-	}
-	return string(bytes.TrimSpace(b))
 }

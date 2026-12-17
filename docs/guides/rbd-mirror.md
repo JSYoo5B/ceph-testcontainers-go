@@ -95,7 +95,12 @@ rbdmirror.WithConfig(rbdmirror.Config{
 })
 ```
 
-This sets `rbd_mirror_journal_poll_age` to one second as an argument of the
+An unqualified daemon release returns an error matching `ceph.ErrUnsupported`.
+The `*ceph.OperationError` identifies the daemon in `Target` and the observed
+release in `Version`. An unreadable version does not establish that the release
+is unsupported.
+
+The profile sets `rbd_mirror_journal_poll_age` to one second as an argument of the
 mirror's owned daemons before replay instances start. Default fixtures keep
 native timing. Snapshot replay is notification-driven and outside the
 profile. A journal player captures its wait interval; a

@@ -8,6 +8,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
@@ -50,7 +51,7 @@ func newMemoryTestEngine() *memoryTestEngine {
 	return &memoryTestEngine{state: container.State{Running: true, Pid: 12, StartedAt: "start"}}
 }
 func memoryTestSnapshot() memorylimit.Snapshot {
-	return memorylimit.Snapshot{Identity: memorylimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
+	return memorylimit.Snapshot{Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
 }
 func (e *memoryTestEngine) backend() memoryLimitEngine {
 	return memoryLimitEngine{
