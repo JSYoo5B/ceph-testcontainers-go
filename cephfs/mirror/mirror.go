@@ -188,6 +188,8 @@ type cephFSPeerIdentity struct {
 	FilesystemName string `json:"fs_name"`
 }
 
+// TODO(v2): Make the one-second scan interval opt-in. Existing Run calls would still compile but could take longer to discover directories.
+
 // Run configures one-way directory snapshot mirroring between two
 // existing filesystems and starts each initial cephfs-mirror in a separate
 // container. NoInitialDaemons retains setup without launching a daemon. img is
