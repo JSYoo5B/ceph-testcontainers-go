@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
@@ -438,71 +439,75 @@ func TestManagerWatchReadsBracketTheDumpWithTheFSID(t *testing.T) {
 }
 
 func TestManagerWatchHoldsNoLockAndReadsWhileTheConsumerHoldsOne(t *testing.T) {
-	cluster, ctr := newMgrWatchCluster()
-	observer, _ := Observe(cluster)
-	w, err := observer.WatchManagers(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: time.Second, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireUnlocked := func(phase string) {
-		t.Helper()
-		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			if !cluster.mu.TryLock() {
-				t.Fatalf("the watch kept the topology lock %s", phase)
+	synctest.Test(t, func(t *testing.T) {
+		cluster, ctr := newMgrWatchCluster()
+		observer, _ := Observe(cluster)
+		w, err := observer.WatchManagers(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: time.Second, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireUnlocked := func(phase string) {
+			t.Helper()
+			for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if !cluster.mu.TryLock() {
+					t.Fatalf("the watch kept the topology lock %s", phase)
+				}
+				cluster.mu.Unlock()
+				if !cluster.bootstrap.mu.TryLock() {
+					t.Fatalf("the watch kept the bootstrap record lock %s", phase)
+				}
+				cluster.bootstrap.mu.Unlock()
 			}
-			cluster.mu.Unlock()
-			if !cluster.bootstrap.mu.TryLock() {
-				t.Fatalf("the watch kept the bootstrap record lock %s", phase)
+		}
+		requireUnlocked("between reads")
+		ctr.set(mgrWatchDumpKey, mgrWatchDump(2, "b", 5000, false, `{}`))
+		for deadline := time.Now().Add(5 * time.Second); len(ctr.commands()) < 6; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("no second read")
 			}
-			cluster.bootstrap.mu.Unlock()
 		}
-	}
-	requireUnlocked("between reads")
-	ctr.set(mgrWatchDumpKey, mgrWatchDump(2, "b", 5000, false, `{}`))
-	for deadline := time.Now().Add(5 * time.Second); len(ctr.commands()) < 6; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no second read")
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireUnlocked("during delivery")
+		if services, err := observer.ManagerServices(t.Context()); err != nil || len(services) != 0 {
+			t.Fatalf("consumer query during the watch = %v, %v", services, err)
 		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	requireUnlocked("during delivery")
-	if services, err := observer.ManagerServices(t.Context()); err != nil || len(services) != 0 {
-		t.Fatalf("consumer query during the watch = %v, %v", services, err)
-	}
-	if baseline := daemonWatchNext(t, w); baseline.Kind != WatchBaseline || baseline.Status.ActiveName != "a" {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || changed.Status.ActiveName != "b" || changed.Status.Available || len(changed.Status.Standbys) != 0 {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// Like ManagerStatus, the watch takes no topology lock.
-	cluster.mu.Lock()
-	ctr.set(mgrWatchDumpKey, mgrWatchDump(3, "b", 5000, true, `{"prometheus":"http://172.20.0.6:9283/"}`))
-	changed := daemonWatchNext(t, w)
-	cluster.mu.Unlock()
-	if changed.Kind != WatchChanged || !changed.Status.Available || changed.Services["prometheus"] == "" {
-		t.Fatalf("change while the consumer holds the topology lock = %+v", changed)
-	}
-	// A failed command is a gap, then the watch resumes.
-	ctr.mu.Lock()
-	ctr.err = errors.New("exec failed")
-	ctr.mu.Unlock()
-	if gap := daemonWatchNext(t, w); gap.Kind != WatchGap || gap.Err == nil {
-		t.Fatalf("gap = %+v", gap)
-	}
-	ctr.mu.Lock()
-	ctr.err = nil
-	ctr.mu.Unlock()
-	for event := daemonWatchNext(t, w); event.Kind != WatchResumed; event = daemonWatchNext(t, w) {
-		if event.Kind != WatchGap {
-			t.Fatalf("event after the failure = %+v", event)
+		if baseline := daemonWatchNext(t, w); baseline.Kind != WatchBaseline || baseline.Status.ActiveName != "a" {
+			t.Fatalf("baseline = %+v", baseline)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	daemonWatchDrain(t, w)
+		if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || changed.Status.ActiveName != "b" || changed.Status.Available || len(changed.Status.Standbys) != 0 {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// Like ManagerStatus, the watch takes no topology lock.
+		cluster.mu.Lock()
+		ctr.set(mgrWatchDumpKey, mgrWatchDump(3, "b", 5000, true, `{"prometheus":"http://172.20.0.6:9283/"}`))
+		changed := daemonWatchNext(t, w)
+		cluster.mu.Unlock()
+		if changed.Kind != WatchChanged || !changed.Status.Available || changed.Services["prometheus"] == "" {
+			t.Fatalf("change while the consumer holds the topology lock = %+v", changed)
+		}
+		// A failed command is a gap, then the watch resumes.
+		ctr.mu.Lock()
+		ctr.err = errors.New("exec failed")
+		ctr.mu.Unlock()
+		if gap := daemonWatchNext(t, w); gap.Kind != WatchGap || gap.Err == nil {
+			t.Fatalf("gap = %+v", gap)
+		}
+		ctr.mu.Lock()
+		ctr.err = nil
+		ctr.mu.Unlock()
+		for event := daemonWatchNext(t, w); event.Kind != WatchResumed; event = daemonWatchNext(t, w) {
+			if event.Kind != WatchGap {
+				t.Fatalf("event after the failure = %+v", event)
+			}
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		daemonWatchDrain(t, w)
+	})
 }
 
 func TestManagerWatchEndsWhenTheClusterTerminates(t *testing.T) {

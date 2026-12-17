@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
@@ -559,60 +560,64 @@ func TestDecodeMonitorQuorumReport(t *testing.T) {
 }
 
 func TestMonitorWatchHoldsNoLockAndReadsWhileTheConsumerHoldsOne(t *testing.T) {
-	cluster, ctr := newMonWatchCluster()
-	observer, _ := Observe(cluster)
-	w, err := observer.WatchMonitors(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: time.Second, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireUnlocked := func(phase string) {
-		t.Helper()
-		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			if !cluster.mu.TryLock() {
-				t.Fatalf("the watch kept the topology lock %s", phase)
-			}
-			cluster.mu.Unlock()
-			if !cluster.bootstrap.mu.TryLock() {
-				t.Fatalf("the watch kept the bootstrap record lock %s", phase)
-			}
-			cluster.bootstrap.mu.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		cluster, ctr := newMonWatchCluster()
+		observer, _ := Observe(cluster)
+		w, err := observer.WatchMonitors(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: time.Second, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	requireUnlocked("between reads")
-	// The unread baseline fills the buffer, so the change waits in delivery
-	// while the consumer queries the fixture under the topology lock.
-	ctr.setQuorum(monWatchQuorumJSON(daemonWatchFSID, 1, "a", "a", "b"))
-	before := ctr.quorumReads()
-	for deadline := time.Now().Add(5 * time.Second); ctr.quorumReads() < before+1; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no second read")
+		t.Cleanup(func() { _ = w.Stop() })
+		requireUnlocked := func(phase string) {
+			t.Helper()
+			for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if !cluster.mu.TryLock() {
+					t.Fatalf("the watch kept the topology lock %s", phase)
+				}
+				cluster.mu.Unlock()
+				if !cluster.bootstrap.mu.TryLock() {
+					t.Fatalf("the watch kept the bootstrap record lock %s", phase)
+				}
+				cluster.bootstrap.mu.Unlock()
+			}
 		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	requireUnlocked("during delivery")
-	if services, err := observer.ManagerServices(t.Context()); err != nil || len(services) != 0 {
-		t.Fatalf("consumer query during the watch = %v, %v", services, err)
-	}
-	if baseline := daemonWatchNext(t, w); baseline.Kind != WatchBaseline || len(baseline.Quorum) != 3 || baseline.MonMapEpoch != 1 {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || !slices.Equal(changed.Quorum, []string{"a", "b"}) || len(changed.Members) != 3 {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// Like QuorumStatus, the watch takes no topology lock: a consumer that
-	// holds it, as a long MON operation does, does not stop the observation.
-	cluster.mu.Lock()
-	ctr.setQuorum(monWatchQuorumJSON(daemonWatchFSID, 2, "a", "a", "b", "c"))
-	changed := daemonWatchNext(t, w)
-	cluster.mu.Unlock()
-	if changed.Kind != WatchChanged || len(changed.Quorum) != 3 || changed.MonMapEpoch != 2 {
-		t.Fatalf("change while the consumer holds the topology lock = %+v", changed)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	daemonWatchDrain(t, w)
+		requireUnlocked("between reads")
+		// The unread baseline fills the buffer, so the change waits in delivery
+		// while the consumer queries the fixture under the topology lock.
+		ctr.setQuorum(monWatchQuorumJSON(daemonWatchFSID, 1, "a", "a", "b"))
+		before := ctr.quorumReads()
+		for deadline := time.Now().Add(5 * time.Second); ctr.quorumReads() < before+1; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("no second read")
+			}
+		}
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireUnlocked("during delivery")
+		if services, err := observer.ManagerServices(t.Context()); err != nil || len(services) != 0 {
+			t.Fatalf("consumer query during the watch = %v, %v", services, err)
+		}
+		if baseline := daemonWatchNext(t, w); baseline.Kind != WatchBaseline || len(baseline.Quorum) != 3 || baseline.MonMapEpoch != 1 {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || !slices.Equal(changed.Quorum, []string{"a", "b"}) || len(changed.Members) != 3 {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// Like QuorumStatus, the watch takes no topology lock: a consumer that
+		// holds it, as a long MON operation does, does not stop the observation.
+		cluster.mu.Lock()
+		ctr.setQuorum(monWatchQuorumJSON(daemonWatchFSID, 2, "a", "a", "b", "c"))
+		changed := daemonWatchNext(t, w)
+		cluster.mu.Unlock()
+		if changed.Kind != WatchChanged || len(changed.Quorum) != 3 || changed.MonMapEpoch != 2 {
+			t.Fatalf("change while the consumer holds the topology lock = %+v", changed)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		daemonWatchDrain(t, w)
+	})
 }
 
 func TestMonitorWatchEndsWhenTheClusterTerminates(t *testing.T) {

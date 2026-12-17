@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -494,77 +495,81 @@ func TestDirectoryWatchEndsWhenAClusterTerminates(t *testing.T) {
 }
 
 func TestDirectoryWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	f := newDirectoryWatchFixture()
-	w, err := f.mirror.WatchDirectory(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1}, "/owned")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireUnlocked := func(phase string) {
-		t.Helper()
-		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			if !f.mirror.mu.TryLock() {
-				t.Fatalf("the watch kept the mirror lock %s", phase)
-			}
-			f.mirror.mu.Unlock()
-			for _, cluster := range []*ceph.Container{f.mirror.pair.source, f.mirror.pair.destination} {
-				if !testhelper.TestState(cluster).Mutex.TryLock() {
-					t.Fatalf("the watch kept a cluster topology lock %s", phase)
+	synctest.Test(t, func(t *testing.T) {
+		f := newDirectoryWatchFixture()
+		w, err := f.mirror.WatchDirectory(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1}, "/owned")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireUnlocked := func(phase string) {
+			t.Helper()
+			for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if !f.mirror.mu.TryLock() {
+					t.Fatalf("the watch kept the mirror lock %s", phase)
 				}
-				servicehook.Unlock(cluster)
+				f.mirror.mu.Unlock()
+				for _, cluster := range []*ceph.Container{f.mirror.pair.source, f.mirror.pair.destination} {
+					if !testhelper.TestState(cluster).Mutex.TryLock() {
+						t.Fatalf("the watch kept a cluster topology lock %s", phase)
+					}
+					servicehook.Unlock(cluster)
+				}
 			}
 		}
-	}
-	requireUnlocked("between reads")
-	// The unread baseline fills the buffer, so the change waits in delivery:
-	// the consumer can still take the locks and query the fixture.
-	f.change(func(f *directoryWatchFixture) { f.a.replay = directoryReplay("idle", 121, 2) })
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		requireUnlocked("between reads")
+		// The unread baseline fills the buffer, so the change waits in delivery:
+		// the consumer can still take the locks and query the fixture.
+		f.change(func(f *directoryWatchFixture) { f.a.replay = directoryReplay("idle", 121, 2) })
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			f.mirror.mu.Lock()
+			calls := len(f.a.calls)
+			f.mirror.mu.Unlock()
+			if calls >= 4 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no second read")
+			}
+		}
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireUnlocked("during delivery")
+		if status, err := f.mirror.DirectoryStatus(t.Context(), "/owned"); err != nil || status.LastSyncedSnapshot.ID != 121 {
+			t.Fatalf("consumer query during the watch = %+v, %v", status, err)
+		}
+		if baseline := nextDirectoryEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.LastSyncedSnapshot.ID != 120 {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextDirectoryEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.LastSyncedSnapshot.ID != 121 {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// A consumer that holds the mirror lock longer than QueryTimeout gets a
+		// gap rather than a blocked watch, and the watch resumes after it.
 		f.mirror.mu.Lock()
-		calls := len(f.a.calls)
+		gap := nextDirectoryEvent(t, w)
 		f.mirror.mu.Unlock()
-		if calls >= 4 {
-			break
+		if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no second read")
+		for event := nextDirectoryEvent(t, w); event.Kind != ceph.WatchResumed; event = nextDirectoryEvent(t, w) {
+			if event.Kind != ceph.WatchGap {
+				t.Fatalf("event after the lock was released = %+v", event)
+			}
 		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	requireUnlocked("during delivery")
-	if status, err := f.mirror.DirectoryStatus(t.Context(), "/owned"); err != nil || status.LastSyncedSnapshot.ID != 121 {
-		t.Fatalf("consumer query during the watch = %+v, %v", status, err)
-	}
-	if baseline := nextDirectoryEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.LastSyncedSnapshot.ID != 120 {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextDirectoryEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.LastSyncedSnapshot.ID != 121 {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// A consumer that holds the mirror lock longer than QueryTimeout gets a
-	// gap rather than a blocked watch, and the watch resumes after it.
-	f.mirror.mu.Lock()
-	gap := nextDirectoryEvent(t, w)
-	f.mirror.mu.Unlock()
-	if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextDirectoryEvent(t, w); event.Kind != ceph.WatchResumed; event = nextDirectoryEvent(t, w) {
-		if event.Kind != ceph.WatchGap {
-			t.Fatalf("event after the lock was released = %+v", event)
+		// The same holds for a cluster operation that keeps the topology lock.
+		servicehook.Lock(f.mirror.pair.source)
+		gap = nextDirectoryEvent(t, w)
+		servicehook.Unlock(f.mirror.pair.source)
+		if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
 		}
-	}
-	// The same holds for a cluster operation that keeps the topology lock.
-	servicehook.Lock(f.mirror.pair.source)
-	gap = nextDirectoryEvent(t, w)
-	servicehook.Unlock(f.mirror.pair.source)
-	if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	requireDirectoryWatchClosed(t, w)
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		requireDirectoryWatchClosed(t, w)
+	})
 }
 
 func TestDirectoryWatchRefusalsStartNothing(t *testing.T) {

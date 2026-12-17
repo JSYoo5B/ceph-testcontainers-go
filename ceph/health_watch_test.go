@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
@@ -353,46 +354,50 @@ func newHealthWatchCluster() (*Container, *observerControl) {
 }
 
 func TestHealthWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	cluster, ctr := newHealthWatchCluster()
-	observer, _ := Observe(cluster)
-	w, err := observer.WatchHealth(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireNoFixtureLock(t, cluster, "between reads")
-	// The unread baseline fills the buffer, so the change waits in delivery:
-	// the consumer can still take the topology lock and query the fixture.
-	ctr.set(healthWatchKey, healthDetailsFixtureWarning)
-	awaitCommands(t, ctr, 6)
-	time.Sleep(20 * time.Millisecond)
-	requireNoFixtureLock(t, cluster, "during delivery")
-	if health, err := observer.HealthDetails(t.Context()); err != nil || health.Status != "HEALTH_WARN" {
-		t.Fatalf("consumer query during the watch = %+v, %v", health, err)
-	}
-	if baseline := nextOf(t, w); baseline.Kind != WatchBaseline || baseline.Health.Status != "HEALTH_OK" || len(baseline.Health.Checks) != 0 {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Health.Checks["FUTURE_CODE"].Count != 9007199254740993 {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// A consumer that holds the lock longer than QueryTimeout gets a gap
-	// rather than a blocked watch, and the watch resumes after it.
-	cluster.mu.Lock()
-	gap := nextOf(t, w)
-	cluster.mu.Unlock()
-	if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextOf(t, w); event.Kind != WatchResumed; event = nextOf(t, w) {
-		if event.Kind != WatchGap {
-			t.Fatalf("event after the lock was released = %+v", event)
+	synctest.Test(t, func(t *testing.T) {
+		cluster, ctr := newHealthWatchCluster()
+		observer, _ := Observe(cluster)
+		w, err := observer.WatchHealth(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	closedOf(t, w)
+		t.Cleanup(func() { _ = w.Stop() })
+		requireNoFixtureLock(t, cluster, "between reads")
+		// The unread baseline fills the buffer, so the change waits in delivery:
+		// the consumer can still take the topology lock and query the fixture.
+		ctr.set(healthWatchKey, healthDetailsFixtureWarning)
+		awaitCommands(t, ctr, 6)
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireNoFixtureLock(t, cluster, "during delivery")
+		if health, err := observer.HealthDetails(t.Context()); err != nil || health.Status != "HEALTH_WARN" {
+			t.Fatalf("consumer query during the watch = %+v, %v", health, err)
+		}
+		if baseline := nextOf(t, w); baseline.Kind != WatchBaseline || baseline.Health.Status != "HEALTH_OK" || len(baseline.Health.Checks) != 0 {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Health.Checks["FUTURE_CODE"].Count != 9007199254740993 {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// A consumer that holds the lock longer than QueryTimeout gets a gap
+		// rather than a blocked watch, and the watch resumes after it.
+		cluster.mu.Lock()
+		gap := nextOf(t, w)
+		cluster.mu.Unlock()
+		if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
+		}
+		for event := nextOf(t, w); event.Kind != WatchResumed; event = nextOf(t, w) {
+			if event.Kind != WatchGap {
+				t.Fatalf("event after the lock was released = %+v", event)
+			}
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		closedOf(t, w)
+	})
 }
 
 func TestHealthWatchEndsOnAForeignNativeFSID(t *testing.T) {

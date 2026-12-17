@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -434,23 +435,39 @@ func (r *deadlineRecorder) Exec(ctx context.Context, args []string, opts ...tcex
 // TestQueueStartsItsAdminBudgetAfterTheLock holds the topology mutex while
 // Queue waits for it: its first command still has the whole admin budget.
 func TestQueueStartsItsAdminBudgetAfterTheLock(t *testing.T) {
-	g, f := newFixture(persistentReplies("", entry("c")))
-	recorder := &deadlineRecorder{topicContainer: f}
-	g.Replace(recorder)
-	mutex := testhelper.TestState(g.Cluster).Mutex
-	mutex.Lock()
-	done := make(chan error, 1)
-	go func() {
-		_, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{})
-		done <- err
-	}()
-	const held = 2 * time.Second
-	time.Sleep(held)
-	mutex.Unlock()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if budget := servicehook.StartupTimeout(g.Cluster); !recorder.seen || recorder.first < budget-held/2 {
-		t.Fatalf("the first command had %v of its %v admin budget after a %v lock wait", recorder.first, budget, held)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		g, f := newFixture(persistentReplies("", entry("c")))
+		recorder := &deadlineRecorder{topicContainer: f}
+		g.Replace(recorder)
+		mutex := testhelper.TestState(g.Cluster).Mutex
+		mutex.Lock()
+		done := make(chan error, 1)
+		go func() {
+			_, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{})
+			done <- err
+		}()
+		const held = 2 * time.Second
+		// Admission retries the busy mutex on a timer. Let it park
+		// before charging the lock wait to the bubble clock.
+		synctest.Wait()
+		select {
+		case err := <-done:
+			mutex.Unlock()
+			t.Fatalf("operation finished while topology was locked: %v", err)
+		default:
+		}
+		<-time.After(held)
+		mutex.Unlock()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("Queue did not return after unlock")
+		}
+		if budget := servicehook.StartupTimeout(g.Cluster); !recorder.seen || recorder.first < budget-held/2 {
+			t.Fatalf("the first command had %v of its %v admin budget after a %v lock wait", recorder.first, budget, held)
+		}
+	})
 }

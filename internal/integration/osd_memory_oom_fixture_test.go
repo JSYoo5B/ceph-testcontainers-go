@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -705,36 +706,40 @@ func oomTree(t *testing.T, events, procs string) (string, *os.File) {
 }
 
 func TestOSDOOMRecorderKeepsLastReadableCountersAndEffectiveCeiling(t *testing.T) {
-	dir, handle := oomTree(t, "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n", "7\n")
-	ctx, cancel := context.WithCancel(t.Context())
-	identity, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := recordOSDOOM(ctx, oomMembershipTarget{group: dir, identity: identity, pid: 7}, handle, 2<<30, time.Millisecond, time.Now)
-	time.Sleep(20 * time.Millisecond)
-	if err := os.WriteFile(filepath.Join(dir, "memory.events.local"), []byte("low 0\nhigh 0\nmax 9\noom 1\noom_kill 1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	obs := <-out
-	if obs.EffectiveAt.IsZero() || obs.OtherProc || len(obs.Reads) < 2 {
-		t.Fatalf("observation: %+v", obs)
-	}
-	if last := obs.Reads[len(obs.Reads)-1].Events; last != (memoryEvents{Max: 9, OOM: 1, OOMKill: 1}) {
-		t.Fatalf("last reading: %+v", last)
-	}
-	end := obs.Reads[len(obs.Reads)-1].At.Add(time.Hour)
-	if f := obs.final(end); f == nil || f.Source != osdOOMFinalLastSample {
-		t.Fatalf("a read before the end is only the last in-window sample: %+v", f)
-	}
-	if f := obs.final(obs.Reads[0].At); f == nil || f.Source != osdOOMFinalPostStop {
-		t.Fatalf("a read after the end is a post-stop reading: %+v", f)
-	}
-	if (osdOOMObservation{}).final(end) != nil {
-		t.Fatal("no reads must not decode to zero counters")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		dir, handle := oomTree(t, "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n", "7\n")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		identity, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := recordOSDOOM(ctx, oomMembershipTarget{group: dir, identity: identity, pid: 7}, handle, 2<<30, time.Millisecond, time.Now)
+		synctest.Wait()
+		if err := os.WriteFile(filepath.Join(dir, "memory.events.local"), []byte("low 0\nhigh 0\nmax 9\noom 1\noom_kill 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		<-time.After(time.Millisecond)
+		synctest.Wait()
+		cancel()
+		obs := <-out
+		if obs.EffectiveAt.IsZero() || obs.OtherProc || len(obs.Reads) < 2 {
+			t.Fatalf("observation: %+v", obs)
+		}
+		if last := obs.Reads[len(obs.Reads)-1].Events; last != (memoryEvents{Max: 9, OOM: 1, OOMKill: 1}) {
+			t.Fatalf("last reading: %+v", last)
+		}
+		end := obs.Reads[len(obs.Reads)-1].At.Add(time.Hour)
+		if f := obs.final(end); f == nil || f.Source != osdOOMFinalLastSample {
+			t.Fatalf("a read before the end is only the last in-window sample: %+v", f)
+		}
+		if f := obs.final(obs.Reads[0].At); f == nil || f.Source != osdOOMFinalPostStop {
+			t.Fatalf("a read after the end is a post-stop reading: %+v", f)
+		}
+		if (osdOOMObservation{}).final(end) != nil {
+			t.Fatal("no reads must not decode to zero counters")
+		}
+	})
 }
 
 func TestOSDOOMRecorderNeverInventsEvidence(t *testing.T) {

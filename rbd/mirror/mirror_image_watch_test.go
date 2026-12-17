@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -425,55 +426,59 @@ func TestRBDImageWatchConfigAndUnstartedRefusals(t *testing.T) {
 }
 
 func TestRBDImageWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	link, _, destination, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
-	w, err := link.WatchImage(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1}, "volume")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireRBDWatchUnlocked(t, link, "between reads")
-	var calls int
-	changeMirror(link, func() {
-		destination.imageStatus = rbdWatchImageStatus("123", "tc-owned", "up+syncing", "x")
-		calls = len(destination.imageCalls)
-	})
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	synctest.Test(t, func(t *testing.T) {
+		link, _, destination, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
+		w, err := link.WatchImage(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1}, "volume")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireRBDWatchUnlocked(t, link, "between reads")
+		var calls int
+		changeMirror(link, func() {
+			destination.imageStatus = rbdWatchImageStatus("123", "tc-owned", "up+syncing", "x")
+			calls = len(destination.imageCalls)
+		})
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			link.mu.Lock()
+			read := len(destination.imageCalls) >= calls+3
+			link.mu.Unlock()
+			if read {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no second read")
+			}
+		}
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireRBDWatchUnlocked(t, link, "during delivery")
+		if status, err := link.ImageStatus(t.Context(), "volume"); err != nil || status.State != "up+syncing" {
+			t.Fatalf("consumer query during the watch = %+v, %v", status, err)
+		}
+		if baseline := nextImageEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.State != "up+replaying" {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextImageEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.State != "up+syncing" {
+			t.Fatalf("changed = %+v", changed)
+		}
 		link.mu.Lock()
-		read := len(destination.imageCalls) >= calls+3
+		gap := nextImageEvent(t, w)
 		link.mu.Unlock()
-		if read {
-			break
+		if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no second read")
+		for event := nextImageEvent(t, w); event.Kind != ceph.WatchResumed; event = nextImageEvent(t, w) {
+			if event.Kind != ceph.WatchGap {
+				t.Fatalf("event after the gate was released = %+v", event)
+			}
 		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	requireRBDWatchUnlocked(t, link, "during delivery")
-	if status, err := link.ImageStatus(t.Context(), "volume"); err != nil || status.State != "up+syncing" {
-		t.Fatalf("consumer query during the watch = %+v, %v", status, err)
-	}
-	if baseline := nextImageEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.State != "up+replaying" {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextImageEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.State != "up+syncing" {
-		t.Fatalf("changed = %+v", changed)
-	}
-	link.mu.Lock()
-	gap := nextImageEvent(t, w)
-	link.mu.Unlock()
-	if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextImageEvent(t, w); event.Kind != ceph.WatchResumed; event = nextImageEvent(t, w) {
-		if event.Kind != ceph.WatchGap {
-			t.Fatalf("event after the gate was released = %+v", event)
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	drainImageWatch(t, w)
+		drainImageWatch(t, w)
+	})
 }
 
 // The bound namespace runs the same lifecycle with the cohort pinned at the
