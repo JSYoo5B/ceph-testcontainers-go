@@ -5,7 +5,6 @@
 package capture_test
 
 import (
-	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,11 +27,7 @@ import (
 // killedCaptureHelperImage is the published reference helper of packet-capture
 // contract 1, which the test uses without CEPH_TEST_CAPTURE_IMAGE, as the
 // capture package's ordinary scenario does.
-const (
-	killedCaptureHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1"
-	// killedCaptureFile is the helper's capture file as contract 1 fixes it.
-	killedCaptureFile = "/tmp/ceph-testcontainers-capture.pcap"
-)
+const killedCaptureHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1"
 
 func killedCaptureImage(t *testing.T) string {
 	t.Helper()
@@ -83,25 +78,6 @@ func killedCaptureHelpers(t *testing.T, ctx context.Context, docker *testcontain
 	return joined
 }
 
-// killedCaptureSnapshot reads the helper's capture file from a running
-// helper: its size and bytes at the moment of the copy.
-func killedCaptureSnapshot(ctx context.Context, docker *testcontainers.DockerClient, helper string) ([]byte, error) {
-	result, err := docker.CopyFromContainer(ctx, helper, mobycl.CopyFromContainerOptions{SourcePath: killedCaptureFile})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = result.Content.Close() }()
-	archive := tar.NewReader(result.Content)
-	header, err := archive.Next()
-	if err != nil {
-		return nil, err
-	}
-	if header.Typeflag != tar.TypeReg || header.Size > 64<<20 {
-		return nil, errors.New("the capture file is not a regular file of a readable size")
-	}
-	return io.ReadAll(io.LimitReader(archive, header.Size))
-}
-
 // killedCaptureFrozenSnapshot freezes the helper for the copy: the engine's
 // copy of a file that tcpdump keeps appending to can fail on its changing
 // size. The helper is unfrozen again before it returns; the client and the
@@ -118,7 +94,7 @@ func killedCaptureFrozenSnapshot(ctx context.Context, docker *testcontainers.Doc
 			err = errors.Join(err, unpauseErr)
 		}
 	}()
-	return killedCaptureSnapshot(ctx, docker, helper)
+	return helperCaptureSnapshot(ctx, docker, helper)
 }
 
 // killedCaptureRequests is the number of requests the client loop has
@@ -225,7 +201,7 @@ func TestCaptureKilledHelperObservation(t *testing.T) {
 	// Wait until the running capture has written records, then snapshot.
 	var snapshot []byte
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		stat, err := docker.ContainerStatPath(ctx, helperID, mobycl.ContainerStatPathOptions{Path: killedCaptureFile})
+		stat, err := docker.ContainerStatPath(ctx, helperID, mobycl.ContainerStatPathOptions{Path: helperCaptureFile})
 		if err == nil && stat.Stat.Size >= 32<<10 {
 			if snapshot, err = killedCaptureFrozenSnapshot(ctx, docker, helperID); err != nil {
 				t.Fatalf("snapshot the running capture: %v", err)
