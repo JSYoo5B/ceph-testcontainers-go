@@ -141,9 +141,9 @@ type Container struct {
 // there. Errors and the fixture never carry the key. A refused mount
 // is classified: a missing Root is ceph.ErrInvalidRequest, an authentication
 // the kernel client does not support (such as an aes256k key on a kernel
-// without it) ceph.ErrEnvironmentUnavailable, any other refusal
-// ceph.ErrNativeFailure. Run then locates the mount's MDS session by its host
-// name and records its ID.
+// without it) or a rejected recovery option ceph.ErrEnvironmentUnavailable,
+// any other refusal ceph.ErrNativeFailure. Run checks the effective policy
+// and records the original MDS session ID and address by host name.
 //
 // When the outcome of the mount is not established, Run keeps the record
 // instead of mounting again. The caller must Terminate a non-nil result, also
@@ -360,7 +360,8 @@ func (c *Container) locateSession(ctx context.Context) error {
 // Observe reads the mount again from the engine daemon's mount namespace,
 // with every other mount of its superblock, such as a consumer's bind of
 // it. It fails with ceph.ErrInvalidRequest when the mount is gone, was moved
-// from its point or is under another mount there.
+// from its point or is under another mount there. Its session fields
+// describe the original connection. Use CurrentSession after eviction.
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []kernelclient.Holder, error) {

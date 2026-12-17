@@ -55,6 +55,15 @@ func TestRunNeedsOneConfig(t *testing.T) {
 }
 
 func TestRecoveryEvidence(t *testing.T) {
+	refused := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"errno":22,"key_type":1}`)}
+	cfg := Config{Filesystem: &cephfs.Filesystem{FilesystemName: "fs"}, Root: "/"}
+	if !errors.Is(mountFailure(refused, cfg), ceph.ErrNativeFailure) {
+		t.Fatal("unexpected default classification")
+	}
+	cfg.RecoverSession = "clean"
+	if !errors.Is(mountFailure(refused, cfg), ceph.ErrEnvironmentUnavailable) {
+		t.Fatal("unsupported option accepted")
+	}
 	for _, tc := range []struct {
 		policy, options string
 		want            bool
