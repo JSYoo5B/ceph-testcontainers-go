@@ -34,11 +34,11 @@ type RateLimit struct {
 // RateLimitScope selects the native rate-limit scope that
 // User.OverrideRateLimit changes. The zero value selects the user itself: the
 // policy throttles every request that the user's credentials sign. Bucket
-// names one existing bucket that the user natively owns, in the user's
-// tenant, and the policy throttles every request to that bucket, whoever
-// signs it; the user's other buckets are not affected. Bucket is at most 255
-// ASCII letters, digits, dots, underscores and hyphens and starts with a
-// letter or a digit.
+// names an existing bucket in the user's tenant. Its native owner must be
+// the user's account for an account user, or the user otherwise. The policy
+// throttles every request to that bucket, whoever signs it. Other buckets
+// are unaffected. Bucket is at most 255 ASCII letters, digits, dots,
+// underscores and hyphens and starts with a letter or a digit.
 //
 // The user scope needs Ceph 20 or later. A Ceph 19 gateway stores and reports
 // a user's policy but never applies it to a request that the user's S3 keys
@@ -97,8 +97,10 @@ type rateLimitTarget struct {
 // of this owned user and returns the handle that restores the prior policy.
 // It binds the scope's native identity first: the user's created key, type and
 // account association, and for a bucket scope the bucket's instance ID, marker,
-// tenant and native owner, which must be this user. It reads the prior policy
-// of that scope, changes it with radosgw-admin ratelimit set and enable or
+// tenant and native owner. As in BucketStats, the expected owner is the
+// account for an account user and the user otherwise. A reported zonegroup
+// must match the gateway's zonegroup. OverrideRateLimit reads the prior
+// policy, changes it with radosgw-admin ratelimit set and enable or
 // disable, and reads it back. Policy fields that RateLimit does not name are
 // kept as they are. A second override of the same scope is refused while the
 // first is not restored, even for the same policy.
@@ -128,13 +130,19 @@ type rateLimitTarget struct {
 //   - Invalid limit or bucket name: not applied handle; ceph.ErrInvalidRequest.
 //   - User scope on a Ceph 19 cluster: not applied handle; ceph.ErrUnsupported,
 //     a *ceph.OperationError that names the release.
-//   - Bucket not owned by this user: not applied handle; ceph.ErrInvalidRequest.
+//   - Bucket owner, tenant or reported zonegroup mismatch: not applied
+//     handle; ceph.ErrInvalidRequest.
+//   - Bucket statistics command failed, including a missing bucket: not
+//     applied handle. As in BucketStats, the error redacts native output
+//     and preserves error classifications, including fs.ErrNotExist for
+//     ENOENT, and any *ceph.NativeCommandUnstoppedError.
 //   - The user is no longer the identity it created or is missing (also when
-//     a Ceph 21 ratelimit get reports ENOENT), the bucket is missing, the
-//     scope is already overridden, the context ended, or a read failed: not
+//     a Ceph 21 ratelimit get reports ENOENT), the scope is already
+//     overridden, the context ended, or another read failed: not
 //     applied handle; the original error.
 //   - A failure from the first native change on (command, readback, canceled
-//     context): real handle (uncertain); the original error.
+//     context): real handle (uncertain) and the error from the failed step.
+//     The same redaction rules apply to bucket statistics readback.
 //
 //purpose:condition
 func (u *User) OverrideRateLimit(ctx context.Context, scope RateLimitScope, limit RateLimit) (*RateLimitOverrideHandle, error) {

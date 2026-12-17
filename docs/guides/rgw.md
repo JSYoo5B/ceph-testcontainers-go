@@ -44,9 +44,12 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    `Role.ARN()` as well: the SUT calls AssumeRole on the same endpoint.
 4. **Throttle the SUT** when the scenario tests its reaction to 503
    SlowDown: `User.OverrideRateLimit` applies a `rgw.RateLimit` to the user
-   (`rgw.RateLimitScope{}`) or to one bucket it owns (`RateLimitScope{Bucket:
-   ...}`, such as a bucket the SUT created), and the returned handle's
-   `Restore` puts the prior policy back.
+   (`rgw.RateLimitScope{}`) or to one bucket in the user's tenant
+   (`rgw.RateLimitScope{Bucket: name}`).
+   An account user can target a bucket owned by the account, including one
+   created by another user in that account. Other users can target only
+   their own buckets.
+   The returned handle's `Restore` puts the prior policy back.
    To pin both overrides to a previously observed instance, pass
    `stats.Identity` from `BucketStats` to `OverrideBucketRateLimit` and
    `OverrideBucketQuota`. The name form binds at the time of the call.
