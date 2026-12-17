@@ -36,7 +36,7 @@ Clock offsets copy a file out of the clock helper, such as
 | An OSD runs a client's write after the client gave up | `override.SetConfig` with `osd_debug_inject_dispatch_delay_*` | The call ends with ETIMEDOUT; the OSD runs the write later, or discards it if the client disconnected | Yes | `ConfigHandle.Restore` |
 | One client session is fenced | `override.AddBlocklist` | The OSDs reject that session | Yes | `BlocklistHandle.Restore` |
 | Failed OSDs stay up or in across the cluster | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Global map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
-| One stopped OSD stays in | `override.SetIndividualOSDFlag` (`noout`) | Suppresses automatic out marking for that OSD | Yes | `OSDFlagHandle.Restore` |
+| One stopped OSD stays in | `override.SetIndividualOSDNoOut` (`noout`) | Suppresses automatic out marking for that OSD | Yes | `OSDFlagHandle.Restore` |
 | The cluster reports nearfull, backfillfull or full | `override.SetFullRatios` | `OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL` | Yes | `FullRatiosHandle.Restore` |
 | One OSD or MON filesystem runs out of bytes | `WithFilesystemLimit`, then the daemon's `ExhaustFilesystem` | Native ENOSPC; daemon failure and recovery need separate observations | Yes | `FilesystemExhaustion.Release`, then explicit daemon recovery |
 | A chosen OSD serves one PG, so a fault hits the serving target | `Pool.OverridePGPrimary`, then `OSDContainer.Stop` or `fault.Pause` of that OSD | The PG's acting primary is the chosen OSD; once that OSD is down, a survivor serves the PG | Yes | `PGPrimaryOverrideHandle.Restore` |
@@ -202,7 +202,7 @@ its settings back. Restore before stopping, restarting or pausing the target.
 `fault.ApplyMemoryLimit` sets `memory.high` (`MemoryLimit.HighBytes`) for
 reclaim/throttling, `memory.max` (`MaxBytes`) for a hard ceiling, or both.
 Zero leaves a control unchanged; selected values must be positive,
-page-aligned and below the current baseline. The target must be a running
+multiples of 4096 bytes and below the current baseline. The target must be a running
 container owned by the cluster. Limits cover every process in that container.
 
 The helper uses the target image's Python 3 and sleep, runs privileged as
@@ -926,7 +926,7 @@ if err != nil {
 
 `noout` suppresses only automatic out marking. `OSDContainer.SetIn(ctx, false)`
 still marks the OSD out. To protect one owned OSD, call
-`override.SetIndividualOSDFlag(ctx, cluster, osd.ID, ceph.OSDFlagNoOut)`
+`override.SetIndividualOSDNoOut(ctx, cluster, osd.ID)`
 and restore the returned handle after the test. Avoid changing that bit
 with `cluster.Ceph` while the handle is active. For other per-OSD flags,
 CRUSH-node flags and device-class flags, use `cluster.Ceph` and undo the

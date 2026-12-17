@@ -550,7 +550,7 @@ result:
 | `rgw.Gateway.CreateRole` | Role whose creation or permission policies failed or are unknown | Use `Role.Remove` when native readback matches the owned role. For mismatching identity or policy state that cannot be reconciled, discard the cluster. |
 | `CreateClient` | Attempted identity | Inspect auth state or discard the cluster; do not retry with broader caps |
 | `ClientConfig.ReplaceKey` | Descriptor for the attempted key, possibly still unusable | Preserve it and the original descriptor; settle the identity before use/retry (see [ClientConfig.ReplaceKey](ceph-operations.md#clientconfigreplacekey)) |
-| `override.SetConfig`, `override.SetMessengerPolicy`, `ClientConfig.Revoke`, `override.SetOSDFlag`, `override.SetIndividualOSDFlag`, `override.SetMGRModule`, `override.SetFullRatios`, `override.AddBlocklist`, `session.OverrideTimeouts`, `session.OverrideRefusal`, `session.OverrideRequiredFeatures`, `cephfs.Filesystem.OverrideMaxFileSize`, `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin`, `rgw.User.OverrideRateLimit`, `Pool.OverridePGPrimary` | Override handle | `Restore`, or discard the cluster |
+| `override.SetConfig`, `override.SetMessengerPolicy`, `ClientConfig.Revoke`, `override.SetOSDFlag`, `override.SetIndividualOSDNoOut`, `override.SetMGRModule`, `override.SetFullRatios`, `override.AddBlocklist`, `session.OverrideTimeouts`, `session.OverrideRefusal`, `session.OverrideRequiredFeatures`, `cephfs.Filesystem.OverrideMaxFileSize`, `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin`, `rgw.User.OverrideRateLimit`, `Pool.OverridePGPrimary` | Override handle | `Restore`, or discard the cluster |
 | `fault.Pause` | Pause handle | `Resume` |
 | `quiesce.Start` | Quiesce set handle (the set may exist and hold I/O paused) | `Release`, or let its `Expiration` pass before terminating the cluster |
 | `RunNativeCommand`, `AdminSocket`, `rgw.Gateway.Admin`, `multisite.Fixture.ZoneAdmin`, `rbdmirror.Container.SourceRBD` and `DestinationRBD`, the `rbd` backup functions | `*ceph.NativeCommandUnstoppedError` (found with `errors.As`) | `Stop`, after resuming a paused container |
@@ -562,6 +562,13 @@ result:
 
 ## Override handles
 
+A condition refused before application normally returns a nil handle.
+Keep a handle returned with an error for cleanup. Two exceptions matter.
+Package `override` and RGW user rate-limit and bucket-quota overrides return
+a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+returns the earlier owner's handle. Leave cleanup to that owner.
+A non-nil handle alone cannot establish whether a write ran.
+
 The override calls below change fixture state and return a handle that can put it
 back. Some wrap several native settings:
 
@@ -570,7 +577,7 @@ back. Some wrap several native settings:
 | `override.SetConfig` | One central configuration entry (section, optional mask, name) |
 | `override.SetMessengerPolicy` | The selected MON/MGR/OSD client-facing mode entries; established connections keep their modes |
 | `ClientConfig.Revoke` | Removes one owned client identity; `Restore` puts back its exact key and capabilities |
-| `override.SetIndividualOSDFlag` | Explicit `noout` on one owned OSD. Restoration checks the original FSID, ID and UUID. |
+| `override.SetIndividualOSDNoOut` | Explicit `noout` on one owned OSD. Restoration checks the original FSID, ID and UUID. |
 | `override.SetOSDFlag` | One global OSD map flag; a refused call still returns a handle whose `Restore` does nothing |
 | `override.SetMGRModule` | Whether one MGR module is enabled; a refused call still returns a handle whose `Restore` does nothing |
 | `override.SetFullRatios` | The nearfull, backfillfull and full ratios; a refused call still returns a handle whose `Restore` does nothing |
@@ -581,6 +588,9 @@ back. Some wrap several native settings:
 | `cephfs.Filesystem.OverrideMaxFileSize` | A filesystem's `max_file_size` |
 | `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin` | One pin policy field of a subvolume or group |
 | `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. |
+| `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. |
+| `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. |
+| `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. |
 | `Pool.OverridePGPrimary` | The pg-upmap-primary entry of one PG of a replicated pool, and `require_min_compat_client` when the caller lets it raise the level; a refused call returns no handle |
 
 They share these rules:
@@ -634,6 +644,9 @@ Handle-specific details:
 - `override.FullRatiosHandle.Restore` accepts only the last tuple it applied, or
   either side of one uncertain command. The native CLI changes one ratio per
   command, so apply and restore are not atomic.
+- An outside edit to session limits, required features or the maximum file
+  size releases the override slot. Every copy keeps the same
+  `ceph.ErrInvalidRequest` refusal, even after a new override starts.
 - `session.TimeoutsOverrideHandle.Restore` refuses a filesystem that was recreated
   under the same name.
 - `session.RequiredFeaturesOverrideHandle` owns each bit it added, not the

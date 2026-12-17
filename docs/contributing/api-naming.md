@@ -142,6 +142,15 @@ discussed.
     returned type keeps the noun of the native observation, and the type takes
     another noun (`subvolume.Info` returns `*subvolume.Metadata`).
 
+## Condition handles
+
+A condition refused before application normally returns a nil handle.
+Keep a handle returned with an error for cleanup. Two exceptions matter.
+Package `override` and RGW user rate-limit and bucket-quota overrides return
+a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+returns the earlier owner's handle. Leave cleanup to that owner.
+A non-nil handle alone cannot establish whether a write ran.
+
 ## Expectation booleans
 
 For new optional requirements, false leaves the condition unchecked. Use a
