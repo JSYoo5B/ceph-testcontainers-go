@@ -91,6 +91,9 @@ type CPULimitLease struct {
 // restore explicitly before removing a caller-owned container, and before
 // stopping, restarting or pausing the target.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func ApplyCPULimit(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, limit CPULimit) (*CPULimitLease, error) {
 	return applyCPULimitInCluster(ctx, c, ctr, limit, cpuLimitEngine{connect: connectCPULimitDocker, read: readCPUFiles})
@@ -147,7 +150,7 @@ func applyCPULimitInCluster(ctx context.Context, c *ceph.Container, ctr testcont
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.CPULimit, ctr.GetContainerID())
 		if err != nil {
 			lease, _ = previous.(*CPULimitLease)
-			return err
+			return overlapError(previous, err)
 		}
 		lease, err = applyCPULimit(ctx, engine, ctr, limit)
 		held := faulthook.Held{}

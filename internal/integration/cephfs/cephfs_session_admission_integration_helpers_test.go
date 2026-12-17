@@ -707,17 +707,11 @@ func testCephFSSessionAdmission(t *testing.T) {
 		t.Fatalf("the blocklist entry of the evicted client went away with the requirement")
 	}
 
-	// An outside removal of the owned feature is refused without a change,
-	// and the same handle restores once the feature is required again.
+	// Outside removal permanently displaces this handle.
 	edited, err := cephfssession.OverrideRequiredFeatures(ctx, fs, feature)
+	var detached bool
 	if edited != nil {
-		t.Cleanup(func() {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if err := edited.Restore(cleanupCtx); err != nil {
-				t.Errorf("restore edited required client features: %v", err)
-			}
-		})
+		restoreWhileOwned(t, "edited required client features", edited.Restore, &detached)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -726,11 +720,25 @@ func testCephFSSessionAdmission(t *testing.T) {
 	if err := edited.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("Restore after an outside removal: %v", err)
 	}
+	detached = true
 	if now := requiredOf(t, ctx, cluster, fs.FilesystemName, rank.GID); !maps.Equal(now, before) {
 		t.Fatalf("a refused Restore changed required_client_features to %v", now)
 	}
-	harness.MustCeph(t, ctx, cluster, "fs", "required_client_features", fs.FilesystemName, "add", feature)
-	if err := edited.Restore(ctx); err != nil {
+	replacement, err := cephfssession.OverrideRequiredFeatures(ctx, fs, feature)
+	if replacement != nil {
+		restoreInCleanup(t, "replacement required client features", replacement.Restore)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	displaced := *edited
+	if err := displaced.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("displaced feature handle regained ownership: %v", err)
+	}
+	if now := requiredOf(t, ctx, cluster, fs.FilesystemName, rank.GID); !maps.Equal(now, want) {
+		t.Fatalf("replacement required_client_features %v, want %v", now, want)
+	}
+	if err := replacement.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := removePreexisting(ctx); err != nil {

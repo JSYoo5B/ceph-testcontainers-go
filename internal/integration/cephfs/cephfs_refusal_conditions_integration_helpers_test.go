@@ -171,6 +171,18 @@ func cephFSSessionIDs(t *testing.T, ctx context.Context, fs *cephfs.Filesystem) 
 	return ids
 }
 
+// Keep cleanup armed for partial applies and early test failures. Once
+// Restore confirms displacement, the old handle no longer owns cleanup.
+func restoreWhileOwned(t *testing.T, name string, restore func(context.Context) error, detached *bool) {
+	t.Helper()
+	restoreInCleanup(t, name, func(ctx context.Context) error {
+		if *detached {
+			return nil
+		}
+		return restore(ctx)
+	})
+}
+
 func restoreInCleanup(t *testing.T, name string, restore func(context.Context) error) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -209,8 +221,9 @@ func testCephFSMaxFileSize(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		t.Fatalf("limit below the native minimum: handle=%v error=%v", change, err)
 	}
 	change, err := fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize)
+	var detached bool
 	if change != nil {
-		restoreInCleanup(t, "max_file_size", change.Restore)
+		restoreWhileOwned(t, "max_file_size", change.Restore, &detached)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -231,14 +244,28 @@ func testCephFSMaxFileSize(t *testing.T, ctx context.Context, cluster *ceph.Cont
 
 	// An outside edit is refused instead of overwritten.
 	harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "max_file_size", strconv.Itoa(2*cephfs.MinMaxFileSize))
-	if err := change.Restore(ctx); err == nil || !strings.Contains(err.Error(), "outside this override") {
+	if err := change.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("restore over an outside edit: %v", err)
 	}
+	detached = true
 	if edited := readCephFSFilesystemSettings(t, ctx, cluster, fs.FilesystemName); edited.MaxFileSize != 2*cephfs.MinMaxFileSize {
 		t.Fatalf("refused restore changed the outside edit: %+v", edited)
 	}
-	harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "max_file_size", strconv.Itoa(cephfs.MinMaxFileSize))
-
+	harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "max_file_size", strconv.FormatInt(original.MaxFileSize, 10))
+	displaced := *change
+	change, err = fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize)
+	if change != nil {
+		restoreInCleanup(t, "max_file_size", change.Restore)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := displaced.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("displaced size handle regained ownership: %v", err)
+	}
+	if current := readCephFSFilesystemSettings(t, ctx, cluster, fs.FilesystemName); current != limited {
+		t.Fatalf("replacement settings = %+v, want %+v", current, limited)
+	}
 	if err := change.Restore(ctx); err != nil {
 		t.Fatal("restore max_file_size:", err)
 	}

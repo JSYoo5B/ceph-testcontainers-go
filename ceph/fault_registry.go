@@ -23,6 +23,7 @@ const (
 	faultOSDFlag
 	faultMGRModule
 	faultBlockIO
+	faultPoolPolicy
 	faultPGPrimary
 	faultMinCompatClient
 	faultCPULimit
@@ -121,6 +122,7 @@ var faultKinds = map[faultKind]faultKindSpec{
 	faultMGRModule: {phase: faultTracked, refuse: func(bool) error {
 		return errors.New("restore the existing MGR module override first")
 	}},
+	faultPoolPolicy: {phase: faultTracked, refuse: func(bool) error { return invalidRequest("restore the existing pool policy override first") }},
 	faultPGPrimary: {phase: faultTracked, refuse: func(bool) error {
 		return invalidRequest("restore the existing PG primary override of this PG first")
 	}},

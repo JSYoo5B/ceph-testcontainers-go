@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 384,
+  "count": 390,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -2327,11 +2327,43 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Pool.OverridePGCount",
+      "kind": "method",
+      "signature": "func(ctx context.Context, count int) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverridePGCount",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Pool.OverridePGPrimary",
       "kind": "method",
       "signature": "func(ctx context.Context, primary PGPrimary) (*PGPrimaryOverrideHandle, error)",
       "receiver": "*Pool",
       "proposed": "ceph.Pool.OverridePGPrimary",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverridePlacement",
+      "kind": "method",
+      "signature": "func(ctx context.Context, placement PoolPlacement) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverridePlacement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverrideQuota",
+      "kind": "method",
+      "signature": "func(ctx context.Context, q PoolQuota) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverrideQuota",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverrideReplication",
+      "kind": "method",
+      "signature": "func(ctx context.Context, size, minSize int) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverrideReplication",
       "decision": "baseline"
     },
     {
@@ -2458,6 +2490,20 @@
       "current": "ceph.PoolPlacement",
       "kind": "type",
       "proposed": "ceph.PoolPlacement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.PoolPolicyOverrideHandle",
+      "kind": "type",
+      "proposed": "ceph.PoolPolicyOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.PoolPolicyOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*PoolPolicyOverrideHandle",
+      "proposed": "ceph.PoolPolicyOverrideHandle.Restore",
       "decision": "baseline"
     },
     {

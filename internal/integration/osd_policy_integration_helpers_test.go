@@ -115,7 +115,7 @@ func checkIndividualNoOut(t *testing.T, ctx context.Context, c *ceph.Container, 
 	// An explicit bit set by another writer must survive a no-op lease.
 	name := "osd." + strconv.Itoa(selected.ID)
 	harness.CephCommand(t, ctx, c, "osd", "add-noout", name)
-	existing := hold(override.SetIndividualOSDFlag(ctx, c, selected.ID, ceph.OSDFlagNoOut))
+	existing := hold(override.SetIndividualOSDNoOut(ctx, c, selected.ID))
 	if err := existing.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func checkIndividualNoOut(t *testing.T, ctx context.Context, c *ceph.Container, 
 	harness.CephCommand(t, ctx, c, "osd", "rm-noout", name)
 	global := hold(override.SetOSDFlag(ctx, c, ceph.OSDFlagNoOut, true))
 	requireBit(true, false)
-	local := hold(override.SetIndividualOSDFlag(ctx, c, selected.ID, ceph.OSDFlagNoOut))
+	local := hold(override.SetIndividualOSDNoOut(ctx, c, selected.ID))
 	requireBit(true, true)
 	if err := global.Restore(ctx); err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func checkIndividualNoOut(t *testing.T, ctx context.Context, c *ceph.Container, 
 	if err := local.Restore(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled restore", err)
 	}
-	if other, err := override.SetIndividualOSDFlag(ctx, c, selected.ID, ceph.OSDFlagNoOut); err == nil || other.Restore(ctx) != nil {
+	if other, err := override.SetIndividualOSDNoOut(ctx, c, selected.ID); err == nil || other.Restore(ctx) != nil {
 		t.Fatal("overlapping individual noout")
 	}
 	states, err := harness.ObserveCluster(c).OSDStates(ctx)

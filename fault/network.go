@@ -61,6 +61,9 @@ type NetworkInterruption struct {
 // reporter is not enough (mon_osd_min_down_reporters is 2) and the OSD stays
 // up.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func InterruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, plane ceph.NetworkPlane) (link *NetworkInterruption, err error) {
 	if err := requireCluster(c, "network interruption"); err != nil {
@@ -93,7 +96,7 @@ func InterruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers
 		token, previous, reserveErr := faulthook.Reserve(ctx, c, faulthook.NetworkInterruption, name+"/"+ctr.GetContainerID())
 		if reserveErr != nil {
 			link, _ = previous.(*NetworkInterruption)
-			return reserveErr
+			return overlapError(previous, reserveErr)
 		}
 		var applyErr error
 		link, applyErr = InterruptLink(ctx, ctr, name)

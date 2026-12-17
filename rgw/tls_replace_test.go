@@ -327,3 +327,39 @@ func TestRGWTLSUnfinishedInstallerKeepsReadinessUnconfirmed(t *testing.T) {
 		t.Fatal("completed installer did not reconcile material")
 	}
 }
+
+func TestTLSOverrideRestoresAfterMaterialReplacement(t *testing.T) {
+	first, second, other := testRGWTLSMaterial(t), testRGWTLSMaterial(t), testRGWTLSMaterial(t)
+	for name, replacement := range map[string]*TLSConfig{"prior": first, "applied": second} {
+		t.Run(name, func(t *testing.T) {
+			ctr := &rgwTLSGatewayContainer{state: container.State{Running: true}}
+			g := tlsReplacementGateway(t, ctr, first)
+			h, err := g.OverrideTLS(t.Context(), *second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.ReplaceTLS(t.Context(), *other); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Restore(t.Context()); err == nil || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(other)) {
+				t.Fatal("overwrote unrelated material")
+			}
+			if err := g.ReplaceTLS(t.Context(), *replacement); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(first)) {
+				t.Fatal("original TLS material was not restored")
+			}
+			next, err := g.OverrideTLS(t.Context(), *second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := next.Restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -112,8 +112,7 @@ func TestCephFSMaxFileSizeRefusesValuesBelowTheNativeMinimum(t *testing.T) {
 	}
 }
 
-// An outside edit is refused instead of overwritten; once the owned value is
-// back, Restore proceeds.
+// An outside edit is refused instead of overwritten; the slot is released.
 func TestCephFSMaxFileSizeRestoreRefusesAnOutsideEdit(t *testing.T) {
 	fs, ctr := maxFileSizeFixture(t)
 	change, err := fs.OverrideMaxFileSize(t.Context(), MinMaxFileSize)
@@ -127,9 +126,16 @@ func TestCephFSMaxFileSizeRestoreRefusesAnOutsideEdit(t *testing.T) {
 	if ctr.size != 1<<30 || len(ctr.mutations()) != 1 {
 		t.Fatalf("refused restore changed the outside edit: size=%d mutations=%q", ctr.size, ctr.mutations())
 	}
-	ctr.size = MinMaxFileSize
-	if err := change.Restore(t.Context()); err != nil || ctr.size != 1<<40 {
-		t.Fatalf("restore after the owned value returned: size=%d error=%v", ctr.size, err)
+	old := *change
+	next, err := fs.OverrideMaxFileSize(t.Context(), MinMaxFileSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if err := next.Restore(t.Context()); err != nil || ctr.size != 1<<30 {
+		t.Fatal(err, ctr.size)
 	}
 }
 

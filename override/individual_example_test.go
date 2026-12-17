@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
-func ExampleSetIndividualOSDFlag() {
+func ExampleSetIndividualOSDNoOut() {
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5")
 	if cluster != nil {
@@ -20,7 +20,7 @@ func ExampleSetIndividualOSDFlag() {
 	if err != nil {
 		panic(err)
 	}
-	change, err := override.SetIndividualOSDFlag(ctx, cluster, osds[0].ID, ceph.OSDFlagNoOut)
+	change, err := override.SetIndividualOSDNoOut(ctx, cluster, osds[0].ID)
 	defer func() {
 		if err := change.Restore(context.Background()); err != nil {
 			panic(err)

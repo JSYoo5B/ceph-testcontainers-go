@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 )
 
@@ -29,11 +28,10 @@ type ConfigHandle struct {
 }
 
 type configState struct {
-	command  mutation.Fence
+	lifecycle
 	previous *ceph.ConfigEntry
 	applied  string
 	known    bool
-	restored bool
 	// cleared records that a restoration of an originally absent MGR module
 	// option stored the empty value that precedes its removal, so a retry
 	// recognizes that value as this override's own.
@@ -43,11 +41,6 @@ type configState struct {
 	mgrDelivery *ConfigHandle
 	// mgrProbe must settle before retry can change the delivery marker.
 	mgrProbe *ceph.NativeCommandUnstoppedError
-	// token is the override's entry in the owner's registry of held overrides.
-	token overridehook.Token
-	// refused is why the call was not applied. A handle with it owns nothing
-	// and has no token.
-	refused error
 }
 
 // String names the override's section and option without its values.
@@ -60,7 +53,7 @@ func (change ConfigHandle) GoString() string { return change.String() }
 
 // notAppliedConfig returns the handle of a call that changed nothing.
 func notAppliedConfig(setting ceph.ConfigSetting, cause error) (*ConfigHandle, error) {
-	return &ConfigHandle{setting: setting, state: &configState{refused: cause}}, cause
+	return &ConfigHandle{setting: setting, state: &configState{lifecycle: lifecycle{refused: cause}}}, cause
 }
 
 // SetConfig writes one central database entry and records the value read back
@@ -140,64 +133,45 @@ func setConfig(ctx context.Context, c *ceph.Container, setting ceph.ConfigSettin
 	if err := overridehook.CheckConfigAllowed(c, setting); err != nil {
 		return notAppliedConfig(setting, err)
 	}
-	var (
-		handle   *ConfigHandle
-		applyErr error
-	)
-	if err := overridehook.WithTopology(ctx, c, func() error {
-		handle, applyErr = setConfigLocked(ctx, c, setting)
-		return nil
-	}); err != nil {
-		return notAppliedConfig(setting, err)
-	}
-	return handle, applyErr
+	return applyOverride(ctx, c, func(err error) (*ConfigHandle, error) { return notAppliedConfig(setting, err) },
+		func() (*ConfigHandle, error) { return setConfigLocked(ctx, c, setting) })
 }
 
 // setConfigLocked runs the apply with the cluster mutex held.
 func setConfigLocked(ctx context.Context, c *ceph.Container, setting ceph.ConfigSetting) (*ConfigHandle, error) {
-	if err := overridehook.Ready(c); err != nil {
-		return notAppliedConfig(setting, err)
-	}
-	// A restored override has left the registry, so a held one is active.
-	token, err := overridehook.Reserve(ctx, c, overridehook.Config, overridehook.ConfigKey(setting))
-	if err != nil {
-		return notAppliedConfig(setting, err)
-	}
-	ctx, cancel := operationDeadline(ctx, c)
-	defer cancel()
-	entries, err := overridehook.ConfigEntries(ctx, c)
-	if err != nil {
-		_, _ = overridehook.Settle(c, token, nil)
-		return notAppliedConfig(setting, err)
-	}
-	change := &ConfigHandle{owner: c, setting: setting, state: &configState{previous: findConfigEntry(entries, setting), token: token}}
-	_, _ = overridehook.Settle(c, token, change)
-	if change.state.previous != nil && change.state.previous.Value == setting.Value {
-		change.state.applied, change.state.known = setting.Value, true
-		return change, nil
-	}
-	setErr := change.state.command.Record(overridehook.ConfigSet(ctx, c, setting, setting.Value))
-	// A lost reply or cancellation cannot prove config set did not persist.
-	// Record readback using a bounded fresh context, preserving the original
-	// error. External writes must not race this native mutation/readback pair.
-	readCtx, readCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer readCancel()
-	if err := change.state.command.Wait(readCtx); err != nil {
-		return change, errors.Join(setErr, err)
-	}
-	entries, readErr := overridehook.ConfigEntries(readCtx, c)
-	if readErr == nil {
-		if current := findConfigEntry(entries, setting); current != nil {
-			change.state.applied, change.state.known = current.Value, true
-		}
-	}
-	if setErr != nil || readErr != nil {
-		return change, errors.Join(setErr, readErr)
-	}
-	if !change.state.known {
-		return change, errors.New("configuration set returned success without a stored entry")
-	}
-	return change, nil
+	return applyLocked(ctx, c, overridehook.Config, overridehook.ConfigKey(setting),
+		func(err error) (*ConfigHandle, error) { return notAppliedConfig(setting, err) }, func(ctx context.Context, token overridehook.Token) (*ConfigHandle, func() error, error) {
+			entries, err := overridehook.ConfigEntries(ctx, c)
+			if err != nil {
+				return nil, nil, err
+			}
+			change := &ConfigHandle{owner: c, setting: setting, state: &configState{previous: findConfigEntry(entries, setting), lifecycle: lifecycle{token: token}}}
+			return change, func() error {
+				if change.state.previous != nil && change.state.previous.Value == setting.Value {
+					change.state.applied, change.state.known = setting.Value, true
+					return nil
+				}
+				setErr := change.state.command.Record(overridehook.ConfigSet(ctx, c, setting, setting.Value))
+				// A lost reply or cancellation cannot prove config set did not persist.
+				// Record readback using a bounded fresh context, preserving the original
+				// error. External writes must not race this native mutation/readback pair.
+				return change.state.readback(ctx, 5*time.Second, setErr, func(readCtx context.Context) error {
+					entries, readErr := overridehook.ConfigEntries(readCtx, c)
+					if readErr == nil {
+						if current := findConfigEntry(entries, setting); current != nil {
+							change.state.applied, change.state.known = current.Value, true
+						}
+					}
+					if setErr != nil || readErr != nil {
+						return readErr
+					}
+					if !change.state.known {
+						return errors.New("configuration set returned success without a stored entry")
+					}
+					return nil
+				})
+			}, nil
+		})
 }
 
 // Restore returns the exact entry to its prior value, or removes it if it was
@@ -229,96 +203,75 @@ func setConfigLocked(ctx context.Context, c *ceph.Container, setting ceph.Config
 //
 //purpose:construction,condition,lifetime
 func (change *ConfigHandle) Restore(ctx context.Context) error {
-	if change == nil || change.state == nil {
+	if change == nil {
 		return errors.New("configuration override is unavailable")
 	}
-	if change.state.refused != nil {
-		return nil
+	var l *lifecycle
+	if change.state != nil {
+		l = &change.state.lifecycle
 	}
-	if change.owner == nil {
-		return errors.New("configuration override is unavailable")
-	}
-	c := change.owner
-	return overridehook.WithTopology(ctx, c, func() error { return change.restoreLocked(ctx, c) })
+	return l.restore(ctx, change.owner, overridehook.Config, "configuration", change.restoreLocked)
 }
 
 func (change *ConfigHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	if change.state.restored {
-		return nil
-	}
-	if err := overridehook.Ready(c); err != nil {
-		return err
-	}
-	if !overridehook.Tracks(c, change.state.token) {
-		return errors.New("configuration override is not tracked by this cluster")
-	}
-	ctx, cancel := operationDeadline(ctx, c)
-	defer cancel()
-	if err := change.state.command.Wait(ctx); err != nil {
-		return err
-	}
-	if err := change.restoreMGRDelivery(ctx, c); err != nil {
-		return err
-	}
+	return change.state.lifecycle.restoreLocked(ctx, c, "configuration", overridehook.Config, func(ctx context.Context) error {
+		if err := change.restoreMGRDelivery(ctx, c); err != nil {
+			return err
+		}
 
-	entries, err := overridehook.ConfigEntries(ctx, c)
-	if err != nil {
-		return err
-	}
-	current := findConfigEntry(entries, change.setting)
-	if sameConfigValue(current, change.state.previous) {
-		change.finish(c)
-		return nil
-	}
-	// An earlier restoration that stored the empty module value and lost its
-	// removal left that value behind.
-	ownEmpty := change.state.cleared && current != nil && current.Value == ""
-	if !ownEmpty {
-		expected := change.state.applied
-		if !change.state.known {
-			expected = change.setting.Value
-			if current != nil && current.Value != expected {
-				return errors.New("configuration apply readback was unavailable and the current value differs from the requested text; inspect native state or terminate the cluster")
+		entries, err := overridehook.ConfigEntries(ctx, c)
+		if err != nil {
+			return err
+		}
+		current := findConfigEntry(entries, change.setting)
+		if sameConfigValue(current, change.state.previous) {
+			return nil
+		}
+		// An earlier restoration that stored the empty module value and lost its
+		// removal left that value behind.
+		ownEmpty := change.state.cleared && current != nil && current.Value == ""
+		if !ownEmpty {
+			expected := change.state.applied
+			if !change.state.known {
+				expected = change.setting.Value
+				if current != nil && current.Value != expected {
+					return errors.New("configuration apply readback was unavailable and the current value differs from the requested text; inspect native state or terminate the cluster")
+				}
+			}
+			if current == nil || current.Value != expected {
+				return overridehook.Invalid(errors.New("configuration entry changed outside this override; refusing restoration"))
 			}
 		}
-		if current == nil || current.Value != expected {
-			return overridehook.Invalid(errors.New("configuration entry changed outside this override; refusing restoration"))
-		}
-	}
-	var restoreErr error
-	if change.state.previous == nil {
-		if mgrModuleOption(change.setting.Name) && current.Value != "" {
-			change.state.cleared = true
-			if err := change.state.command.Record(overridehook.ConfigSetEmpty(ctx, c, change.setting)); err != nil {
-				return err
+		var restoreErr error
+		if change.state.previous == nil {
+			if mgrModuleOption(change.setting.Name) && current.Value != "" {
+				change.state.cleared = true
+				if err := change.state.command.Record(overridehook.ConfigSetEmpty(ctx, c, change.setting)); err != nil {
+					return err
+				}
 			}
-		}
-		if mgrModuleOption(change.setting.Name) {
-			if err := change.waitMGRDelivery(ctx, c); err != nil {
-				return err
+			if mgrModuleOption(change.setting.Name) {
+				if err := change.waitMGRDelivery(ctx, c); err != nil {
+					return err
+				}
 			}
+			restoreErr = change.state.command.Record(overridehook.ConfigRemove(ctx, c, change.setting))
+		} else {
+			restoreErr = change.state.command.Record(overridehook.ConfigSet(ctx, c, change.setting, change.state.previous.Value))
 		}
-		restoreErr = change.state.command.Record(overridehook.ConfigRemove(ctx, c, change.setting))
-	} else {
-		restoreErr = change.state.command.Record(overridehook.ConfigSet(ctx, c, change.setting, change.state.previous.Value))
-	}
-	if restoreErr != nil {
-		return restoreErr
-	}
-	entries, err = overridehook.ConfigEntries(ctx, c)
-	if err != nil {
-		return err
-	}
-	if !sameConfigValue(findConfigEntry(entries, change.setting), change.state.previous) {
-		return errors.New("configuration restoration readback differs from previous entry")
-	}
-	change.finish(c)
-	return nil
-}
+		if restoreErr != nil {
+			return restoreErr
+		}
+		entries, err = overridehook.ConfigEntries(ctx, c)
+		if err != nil {
+			return err
+		}
+		if !sameConfigValue(findConfigEntry(entries, change.setting), change.state.previous) {
+			return errors.New("configuration restoration readback differs from previous entry")
+		}
 
-func (change *ConfigHandle) finish(c *ceph.Container) {
-	change.state.restored = true
-	overridehook.Release(c, change.state.token)
+		return nil
+	})
 }
 
 // mgrModuleOption reports whether name is an MGR module option, which the MGR

@@ -49,9 +49,9 @@ import (
 // cephfs/quiesce and cephfs/snapschedule have four more each for their
 // watches: the unstarted handle, the refused config, Stop of an unstarted
 // watch and the ownership loss that ends one.
-// cephfs/session has nine more: the refused admission of a filesystem that
+// cephfs/session has eight more: the refused admission of a filesystem that
 // is no longer the cluster's active owned one, and the input, held-override,
-// unavailable-handle, untracked, replaced-filesystem and outside-edit
+// unavailable-handle, untracked and replaced-filesystem
 // refusals of its required client features override, and five more for its
 // session watch: the nil filesystem, the refused config, a zero client ID,
 // Stop of an unstarted watch and the ownership loss that ends one. Session
@@ -66,8 +66,8 @@ import (
 // The CephFS admissions classify their refusals in fsbase: Admit classifies a
 // nil core, a refused handle and an identity refusal, and the shared override
 // restore its unavailable-handle, already-active, untracked and
-// replaced-filesystem refusals, so the session overrides keep only their own
-// input and outside-edit refusals there. cephfs classifies the unavailable
+// replaced-filesystem and outside-edit refusals, so the session overrides keep only their own
+// input refusals there. RGW classifies overlapping, missing and displaced TLS overrides. cephfs classifies the unavailable
 // MDS handle and the owner and identity refusals of the status read that
 // MDSStatus, its watch and the read-only fault share, and a subvolume pin
 // handle classifies its unavailable restore. The RGW typed operations admit
@@ -91,9 +91,9 @@ import (
 // Subvolume retention, file quota admission and restore, and live
 // removal with outstanding changes add eight more shared refusals.
 var invalidCallSites = map[string]int{
-	"rbd": 35, "cephfs": 34, "rgw": 59,
-	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
-	"cephfs/session": 9, "cephfs/snapschedule": 14,
+	"rbd": 35, "cephfs": 34, "rgw": 62,
+	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 10,
+	"cephfs/session": 8, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,
 	"rbd/mirror": 31, "cephfs/mirror": 15,
 }

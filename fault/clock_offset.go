@@ -129,6 +129,9 @@ const clockLogStampLag = 10 * time.Millisecond
 // before daemons stop. The offset survives a restart of the MON: the owned
 // file keeps it, and Restore rewrites it.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func ApplyClockOffset(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, spec ClockOffset) (*ClockOffsetLease, error) {
 	return applyClockOffsetInCluster(ctx, c, ctr, spec.Offset, defaultClockEngine())
@@ -166,7 +169,7 @@ func applyClockOffsetInCluster(ctx context.Context, c *ceph.Container, ctr testc
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.ClockOffset, id)
 		if err != nil {
 			lease, _ = previous.(*ClockOffsetLease)
-			return err
+			return overlapError(previous, err)
 		}
 		lease, err = applyClockOffset(ctx, engine, ctr, daemon, offset, text)
 		held := faulthook.Held{}

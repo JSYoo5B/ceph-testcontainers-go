@@ -323,6 +323,9 @@ func (b *Container) AttachOSD(ctx context.Context, cluster *ceph.Container) (*ce
 	return b.osd, err
 }
 
+// Apply replaces any active profile on this backend. Restore by either
+// caller clears the current fault, including a later replacement.
+//
 // Apply installs one bounded main-device fault. A successful return confirms
 // the requested table is active; it does not prove a client observed it. An
 // error may leave an owned inactive table, suspension or pending kernel step.
