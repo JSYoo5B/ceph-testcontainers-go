@@ -103,7 +103,7 @@ func TestClientFailurePreservesDescriptorAndRedactsOutput(t *testing.T) {
 		if err == nil || client == nil || client.Name() != "client.reader" || strings.Contains(err.Error(), "PRIVATE-KEY") {
 			t.Fatalf("creation failure lost identity or leaked output: err=%v", err)
 		}
-		if _, err := client.ConnectionConfig(); err == nil {
+		if _, err := client.ConnectionConfig(); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatal("partial identity returned usable credentials")
 		}
 		for _, call := range ctr.calls {

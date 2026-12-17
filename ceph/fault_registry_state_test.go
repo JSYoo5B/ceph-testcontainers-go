@@ -23,7 +23,7 @@ var faultRegistryMethods = map[string][]string{
 	"held":              {"append"},
 	"undo":              {"r.held", "mu.Unlock", "entry.undo(ctx)", "mu.Lock", "entry.undo(ctx)", "append", "fmt.Errorf", "make"},
 	// The two checks that need only the registry; the caller holds Container.mu.
-	"refuseInstanceFaults": {"r.openInstanceFault", "fmt.Errorf"},
+	"refuseInstanceFaults": {"r.openInstanceFault", "invalidRequest"},
 	"poolDeleteOverride":   {"configOverrideKey"},
 }
 

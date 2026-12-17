@@ -540,7 +540,14 @@ func TestCPUStatusAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.restarts++
+	lease.engine.read = func(ctx context.Context, ctr testcontainers.Container) ([]byte, error) {
+		d.restarts++
+		return d.read(ctx, ctr)
+	}
+	if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("restart during status: %v", err)
+	}
+	lease.engine.read = d.read
 	if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("status after restart: %v", err)
 	}

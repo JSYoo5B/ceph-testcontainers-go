@@ -232,7 +232,8 @@ func (lease *MemoryLimitLease) Restore(ctx context.Context) error {
 }
 
 // Status reads native memory counters from the admitted running generation,
-// or Docker's retained outcome after it stops. It refuses restarted targets.
+// or Docker's retained outcome after it stops. It refuses restarted targets
+// with ceph.ErrInvalidRequest.
 // LastKernel is historical and never substitutes for an unavailable live
 // reading. After Restore only the retained reading and Docker outcome remain.
 //
