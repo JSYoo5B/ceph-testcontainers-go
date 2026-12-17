@@ -623,6 +623,21 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 	}
 
 	if b, ok := fresh.(krbd.Btrfs); ok {
+		missing := b
+		missing.FormatImage = fsConsumerImage
+		checkFilesystemPreflight(t, ctx, cluster, missing, preflight.StateUnavailable)
+		partial, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "missing", missing))
+		if !errors.Is(err, ceph.ErrImageCapability) {
+			t.Fatalf("missing mkfs.btrfs: %v", err)
+		}
+		if partial != nil {
+			if err := partial.Terminate(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, exists := rbdInfo(t, ctx, admin, "missing", ""); exists {
+			t.Fatal("image created before formatter admission")
+		}
 		stalls := buildScriptFormatter(t, ctx, "mkfs.btrfs", "exec sleep 600")
 		b.FormatImage = stalls
 		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, b)

@@ -118,6 +118,7 @@ sync`)
 		if kind == "btrfs" {
 			member = mount.MemberDevice
 			t.Logf("Btrfs clone %s %+v", m.Prepared.ID, mount)
+			verifyBtrfsMember(t, ctx, cluster, m)
 			if mount.RuntimeFSID == "" || !slices.Contains(strings.Split(mount.Options, ","), "subvolid=5") {
 				t.Fatal(mount)
 			}
@@ -177,6 +178,15 @@ sync`)
 		}
 		if err := []testcontainers.Container{sa, sb}[i].Terminate(ctx); err != nil {
 			t.Fatal(err)
+		}
+		if kind == "btrfs" && i == 1 {
+			if err := remountKRBD(t, ctx, m); err != nil {
+				t.Fatal(err)
+			}
+			last := verify(m, db)
+			if err := last.Terminate(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if kind == "btrfs" && i == 0 {
 			checkOrphanMount(t, ctx, cluster, m)
@@ -316,4 +326,22 @@ func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int,
 		t.Fatal(err)
 	}
 	requireReleased(t, ctx, cluster, admin, volume)
+}
+
+// Find the runtime tree by its backing member, independently of the
+// mount descriptor used by the owner. A duplicate association is unsafe.
+func verifyBtrfsMember(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container) {
+	t.Helper()
+	probe := startContainer(t, ctx, harness.StaticFacts(cluster).Images.Client)
+	got := harness.ExecOutput(t, ctx, probe, "python3", "-c", `from pathlib import Path
+import sys
+trees = [p.parent.parent for p in Path("/sys/fs/btrfs").glob("*/devices/*") if (p / "dev").read_text().strip() == sys.argv[1]]
+assert len(trees) == 1 and len(list((trees[0] / "devices").iterdir())) == 1, trees
+print(trees[0].name)`, fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor))
+	if strings.TrimSpace(got) != m.Mount.RuntimeFSID {
+		t.Fatalf("sysfs %s, mounted %+v", got, m.Mount)
+	}
+	if err := probe.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
