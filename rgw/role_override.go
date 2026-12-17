@@ -105,9 +105,10 @@ func (c *rolePolicyChange) put(ctx context.Context, g *gwbase.Core, restore bool
 }
 
 // Restore stops an unsettled command and reads the role again. It writes
-// only over the exact replacement on the original role. An intact baseline
-// releases the reservation without writing. Retry with a fresh context on
-// failure. Cancellation and gateway removal do not restore a policy.
+// only over the exact replacement on the original role. An intact baseline or
+// confirmed absence of the role releases the reservation without writing.
+// Retry with a fresh context on failure.
+// Cancellation and gateway removal do not restore a policy.
 //
 //purpose:condition,lifetime
 func (h *RolePolicyOverrideHandle) Restore(ctx context.Context) error {
@@ -139,7 +140,7 @@ func (h *RolePolicyOverrideHandle) Restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if c.verify(native, false) == nil {
+	if native == nil || c.verify(native, false) == nil {
 		s.override = nil
 		return nil
 	}

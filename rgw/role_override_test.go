@@ -99,3 +99,33 @@ func TestRoleOverrideRefusesDrift(t *testing.T) {
 		})
 	}
 }
+
+func TestRoleOverrideRestoreAfterRoleDisappears(t *testing.T) {
+	ctx := t.Context()
+	g, ctr := newRoleTestGateway()
+	role, err := g.CreateRole(ctx, testRoleConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, err := role.OverridePolicy(ctx, RolePolicy{"read", testList})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(ctr.roles, role.Name())
+	before := ctr.mutations()
+	ctr.faults["role get"] = keyFault{code: 5}
+	if change.Restore(ctx) == nil || !errors.Is(role.Remove(ctx), ceph.ErrInvalidRequest) {
+		t.Fatal("failed read released the reservation")
+	}
+	for range 2 {
+		if err := change.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := role.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ctr.mutations() != before {
+		t.Fatal("cleanup wrote to an absent role")
+	}
+}
