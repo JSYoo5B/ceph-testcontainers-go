@@ -158,7 +158,7 @@ func scan(config []byte) (file, error) {
 		case l.trimmed == "":
 			continue
 		case strings.HasPrefix(l.trimmed, "["):
-			name, err := sectionName(l.trimmed)
+			name, err := clusterutil.SectionName(l.trimmed)
 			if err != nil {
 				return file{}, err
 			}
@@ -188,17 +188,6 @@ func scan(config []byte) (file, error) {
 		f.entries = append(f.entries, entry{index: index, global: global, key: key, rawKey: strings.TrimSpace(rawKey), value: strings.TrimSpace(value)})
 	}
 	return f, nil
-}
-
-func sectionName(header string) (string, error) {
-	if !strings.HasSuffix(header, "]") || strings.Count(header, "[") != 1 || strings.Count(header, "]") != 1 {
-		return "", errors.New("ambiguous configuration section")
-	}
-	name := strings.TrimSpace(header[1 : len(header)-1])
-	if name == "" {
-		return "", errors.New("ambiguous configuration section")
-	}
-	return name, nil
 }
 
 // monitorHost is the index of the one global mon_host line.
@@ -366,8 +355,8 @@ func withoutGlobal(config []byte, key string) (file, error) {
 }
 
 // WithSectionValues returns config with lines added at the start of
-// section, or with a new section at the end when config has none. The keys
-// must not already be set in that section.
+// section, or with a new section at the end when config has none. Callers supply new keys.
+// Existing assignments are neither checked nor removed.
 func WithSectionValues(config []byte, section string, lines []string) []byte {
 	if len(lines) == 0 {
 		return bytes.Clone(config)
@@ -378,7 +367,7 @@ func WithSectionValues(config []byte, section string, lines []string) []byte {
 	inserted := false
 	for _, line := range bytes.SplitAfter(config, []byte("\n")) {
 		out.Write(line)
-		if !inserted && strings.TrimSpace(string(line)) == header {
+		if name, err := clusterutil.SectionName(strings.TrimSpace(string(line))); !inserted && err == nil && name == section {
 			if !bytes.HasSuffix(line, []byte("\n")) {
 				out.WriteByte('\n')
 			}

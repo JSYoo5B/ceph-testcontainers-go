@@ -388,3 +388,16 @@ func TestPointRemovalDoesNotKeepLock(t *testing.T) {
 		t.Fatal("the point-removal child is gone: the lock was not shown free while it runs")
 	}
 }
+
+func TestReleaseBoundUsesRecordedSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		ms      int
+		seconds string
+		bound   time.Duration
+	}{{400, "1", 36}, {1500, "2", 42}, {2500, "2", 42}} {
+		d := time.Duration(tc.ms) * time.Millisecond
+		if Seconds(d) != tc.seconds || ReleaseBound(d) != tc.bound*time.Second {
+			t.Fatalf("%v: record %s bound %v", d, Seconds(d), ReleaseBound(d))
+		}
+	}
+}

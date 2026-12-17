@@ -7,10 +7,6 @@ import sys
 KEYS = ('memory.high', 'memory.max')
 
 
-class Refusal(Exception):
-    pass
-
-
 def value(raw):
     text = raw.strip()
     if text != 'max' and (not text.isascii() or not text.isdigit() or str(int(text)) != text):
@@ -22,27 +18,8 @@ def restore_allowed(current, baseline, applied):
     return all(current[k] in (baseline[k], applied[k]) for k in applied)
 
 
-def identity(pid, container):
-    raw = pathlib.Path(f'/proc/{pid}/stat').read_text()
-    start = raw[raw.rindex(')') + 2:].split()[19]
-    membership = pathlib.Path(f'/proc/{pid}/cgroup').read_text().strip()
-    if not membership.startswith('0::/') or '\n' in membership:
-        raise Refusal('the target has no unified cgroup')
-    path = membership[3:]
-    if pathlib.PurePosixPath(path).name not in (container, 'docker-' + container + '.scope'):
-        raise Refusal('the target is not in its own Docker cgroup')
-    return dict(pid=pid, start=start, path=path)
-
-
 def operate(request):
-    ident = identity(request['pid'], request['container'])
-    directory = '/sys/fs/cgroup' + ident['path']
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        ident['inode'] = os.fstat(fd).st_ino
-        if request.get('identity') and ident != request['identity']:
-            raise ValueError('the target cgroup generation changed')
-
+    with guarded(request) as (ident, directory, fd):
         def read(name):
             with os.fdopen(os.open(name, os.O_RDONLY, dir_fd=fd)) as source:
                 data = source.read(65537)
@@ -96,8 +73,6 @@ def operate(request):
         if not {'high', 'max', 'oom', 'oom_kill'} <= events.keys():
             raise ValueError('incomplete memory.events.local')
         return dict(identity=ident, limits=current, swap=swap, current=int(value(read('memory.current'))), events=events, pressure=read('memory.pressure'))
-    finally:
-        os.close(fd)
 
 
 def main():

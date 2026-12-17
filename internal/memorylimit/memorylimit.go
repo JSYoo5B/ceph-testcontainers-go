@@ -6,102 +6,55 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
-	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/containerd/errdefs"
-	"github.com/moby/moby/api/types/container"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 //go:embed control.py
-var controlScript string
+var controller string
 
-// Identity pins the process and cgroup that an operation admitted.
-type Identity struct {
-	PID   int    `json:"pid"`
-	Start string `json:"start"`
-	Path  string `json:"path"`
-	Inode uint64 `json:"inode"`
-}
+var controlScript = cgrouplimit.Guard + controller
 
 // Snapshot is one native reading of the selected cgroup.
 type Snapshot struct {
-	Identity    Identity          `json:"identity"`
-	Limits      map[string]string `json:"limits"`
-	Swap        string            `json:"swap"`
-	Current     uint64            `json:"current"`
-	Events      map[string]uint64 `json:"events"`
-	Pressure    string            `json:"pressure"`
-	Unavailable string            `json:"unavailable"`
-	Error       string            `json:"error"`
+	Identity    cgrouplimit.Identity `json:"identity"`
+	Limits      map[string]string    `json:"limits"`
+	Swap        string               `json:"swap"`
+	Current     uint64               `json:"current"`
+	Events      map[string]uint64    `json:"events"`
+	Pressure    string               `json:"pressure"`
+	Unavailable string               `json:"unavailable"`
+	Error       string               `json:"error"`
 }
 
 // Request changes only selected memory controls of a frozen generation.
 type Request struct {
-	PID       int               `json:"pid"`
-	Container string            `json:"container"`
-	Identity  *Identity         `json:"identity,omitempty"`
-	Baseline  map[string]string `json:"baseline,omitempty"`
-	Applied   map[string]string `json:"applied,omitempty"`
-	Change    map[string]string `json:"change,omitempty"`
-	Swap      string            `json:"swap,omitempty"`
-	Restore   bool              `json:"restore,omitempty"`
+	PID       int                   `json:"pid"`
+	Container string                `json:"container"`
+	Identity  *cgrouplimit.Identity `json:"identity,omitempty"`
+	Baseline  map[string]string     `json:"baseline,omitempty"`
+	Applied   map[string]string     `json:"applied,omitempty"`
+	Change    map[string]string     `json:"change,omitempty"`
+	Swap      string                `json:"swap,omitempty"`
+	Restore   bool                  `json:"restore,omitempty"`
 }
 
 // HelperOptions are the same for preflight and an operation. The helper
 // remains outside the target cgroup and has no network or Docker socket.
 func HelperOptions() []testcontainers.ContainerCustomizer {
-	return []testcontainers.ContainerCustomizer{
-		ceph.WithIdleEntrypoint(),
-		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "0" }),
-		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
-			h.Privileged = true
-			h.PidMode = "host"
-			h.CgroupnsMode = "host"
-			h.NetworkMode = "none"
-		}),
-		testcontainers.WithLabels(map[string]string{"org.testcontainers.ceph.role": "memory-limit-helper"}),
-	}
+	return cgrouplimit.HelperOptions("memory-limit-helper")
 }
 
-// Start separates image provisioning from a positively denied helper
-// configuration, so a registry refusal never proves an engine refusal.
+// Start provisions the controller outside the target cgroup.
 func Start(ctx context.Context, image string) (testcontainers.Container, error) {
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_, inspectErr := docker.ImageInspect(ctx, image)
-	_ = docker.Close()
-	if inspectErr != nil {
-		if !errdefs.IsNotFound(inspectErr) {
-			return nil, inspectErr
-		}
-		provider, err := testcontainers.NewDockerProvider()
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = provider.Close() }()
-		if err := provider.PullImage(ctx, image); err != nil {
-			return nil, fmt.Errorf("provide memory helper image: %w", err)
-		}
-	}
-	helper, err := testcontainers.Run(ctx, image, HelperOptions()...)
-	if errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) {
-		err = errors.Join(nshelper.Category("the engine refused the memory helper configuration", ceph.ErrEnvironmentUnavailable), err)
-	}
-	return helper, err
+	return cgrouplimit.Start(ctx, image, "memory-limit-helper", "memory")
 }
 
 // Command builds the shared helper command, also used by preflight probes.
 func Command(request Request) ([]string, error) {
-	data, err := json.Marshal(request)
-	return []string{"python3", "-I", "-c", controlScript, string(data)}, err
+	return cgrouplimit.Command(controlScript, request)
 }
 
 // ProbeCommand verifies both controls on a disposable helper. It never
@@ -135,13 +88,9 @@ func Parse(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return snapshot, err
 	}
-	if snapshot.Unavailable != "" {
-		return snapshot, nshelper.Category(snapshot.Unavailable, ceph.ErrEnvironmentUnavailable)
+	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Error); err != nil {
+		return snapshot, err
 	}
-	if snapshot.Error != "" {
-		return snapshot, errors.New(snapshot.Error)
-	}
-
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return snapshot, err
@@ -179,12 +128,5 @@ func Run(ctx context.Context, helper testcontainers.Container, request Request) 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	result, err := supervised.Command(ctx, helper, "memory controller", 15*time.Second, 64<<10, 4<<10, argv...)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if result.ExitCode != 0 {
-		return Snapshot{}, fmt.Errorf("memory helper exited %d: %.1024s", result.ExitCode, result.Stderr)
-	}
-	return Parse(result.Stdout)
+	return cgrouplimit.Run(ctx, helper, "memory", argv, Parse)
 }

@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 func TestIOLimitProbeClassificationAndCleanup(t *testing.T) {
-	observed, _ := json.Marshal(iolimit.Snapshot{Identity: iolimit.Identity{PID: 1, Inode: 2}, Device: "8:0", Limits: map[string]string{"rbps": "max", "wbps": "max", "riops": "max", "wiops": "max"}})
+	observed, _ := json.Marshal(iolimit.Snapshot{Identity: cgrouplimit.Identity{PID: 1, Inode: 2}, Device: "8:0", Limits: map[string]string{"rbps": "max", "wbps": "max", "riops": "max", "wiops": "max"}})
 	for _, tc := range []struct {
 		name      string
 		data      []byte

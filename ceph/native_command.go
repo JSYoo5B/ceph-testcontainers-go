@@ -459,23 +459,41 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 	case err != nil || state == nil || !state.Running || state.Paused:
 		return NativeCommandResult{}, safeNativeError(classify(ErrInvalidRequest, errors.Join(fmt.Errorf("%s needs a running, unpaused container", label), err)))
 	}
-	runCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	inv := newNativeInvocation(c, target, target.GetContainerID(), label, cancel)
 	var claim func() bool
 	if command.Input != nil {
 		claim = func() bool { return command.Input.claimed.CompareAndSwap(false, true) }
 	}
-	switch c.native.calls.admit(inv, claim) {
-	case nativeRefusedClosed:
-		return NativeCommandResult{}, fmt.Errorf("%s: %w", label, errClusterTerminated)
-	case nativeRefusedFenced:
-		return NativeCommandResult{}, invalidRequest("%s target is fenced for its removal or replacement", label)
-	case nativeRefusedClaim:
-		return NativeCommandResult{}, invalidRequest("%s input serves another command", label)
+	report, err := c.invokeNative(ctx, target, target.GetContainerID(), label, claim, func(runCtx context.Context) (supervised.Report, error) {
+		return runSupervisedNativeCommand(runCtx, target, label, command)
+	})
+	if err != nil {
+		return NativeCommandResult{}, err
 	}
+	return nativeCommandResult(label, report)
+}
 
-	report, err := runSupervisedNativeCommand(runCtx, target, label, command)
+// invokeNative owns admission through settlement. Role commands have no
+// fenceable instance, and an unowned role has no termination registry.
+func (c *Container) invokeNative(ctx context.Context, target testcontainers.Container, instance, label string, claim func() bool, run func(context.Context) (supervised.Report, error)) (supervised.Report, error) {
+	// An unowned role has no termination registry. Keep the caller's
+	// context lifetime across commands in a single observation.
+	runCtx, cancel := ctx, context.CancelCauseFunc(func(error) {})
+	if c != nil {
+		runCtx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+	}
+	inv := newNativeInvocation(c, target, instance, label, cancel)
+	if c != nil {
+		switch c.native.calls.admit(inv, claim) {
+		case nativeRefusedClosed:
+			return supervised.Report{}, fmt.Errorf("%s: %w", label, errClusterTerminated)
+		case nativeRefusedFenced:
+			return supervised.Report{}, invalidRequest("%s target is fenced for its removal or replacement", label)
+		case nativeRefusedClaim:
+			return supervised.Report{}, invalidRequest("%s input serves another command", label)
+		}
+	}
+	report, err := run(runCtx)
 	unstopped, _ := supervised.Unconfirmed(err)
 	var notStopped *supervised.NotStoppedError
 	if unstopped != "" && !errors.As(err, &notStopped) {
@@ -488,26 +506,31 @@ func (c *Container) RunNativeCommand(ctx context.Context, target testcontainers.
 			unstopped = ""
 		}
 	}
-	c.finishInvocation(inv, unstopped, unstopped != "")
+	if c != nil {
+		c.finishInvocation(inv, unstopped, unstopped != "")
+	} else {
+		inv.marker = unstopped
+		close(inv.done)
+	}
 	if cause := context.Cause(runCtx); err != nil && ctx.Err() == nil &&
 		(errors.Is(cause, errNativeTerminated) || errors.Is(cause, errNativeTargetRemoved)) {
 		err = fmt.Errorf("%s: %w: %w", label, cause, err)
 	}
 	err = safeNativeError(err)
 	if unstopped != "" {
-		return NativeCommandResult{}, &NativeCommandUnstoppedError{invocation: inv, err: err}
+		return supervised.Report{}, &NativeCommandUnstoppedError{invocation: inv, err: err}
 	}
 	if launchErr := nativeLaunchError(label, "the container", err); launchErr != nil {
-		return NativeCommandResult{}, launchErr
+		return supervised.Report{}, launchErr
 	}
 	switch {
 	case err != nil && ctx.Err() == nil && !errors.Is(err, errNativeTerminated) && !errors.Is(err, errNativeTargetRemoved):
 		// The command may have run: its outcome is unknown.
-		return NativeCommandResult{}, classifyNativeBackend(err, true)
+		return supervised.Report{}, classifyNativeBackend(err, true)
 	case err != nil:
-		return NativeCommandResult{}, err
+		return supervised.Report{}, err
 	}
-	return nativeCommandResult(label, report)
+	return report, nil
 }
 
 // runSupervisedNativeCommand runs a validated command in target under the
