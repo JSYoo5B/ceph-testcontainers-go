@@ -115,13 +115,27 @@ shares (baseline, gaps, overflow and `Stop`) is in
   need it.
 - Plain calls only change Ceph's policy; tracked calls return receipts whose
   `Released` or `Drained` proves the daemons' side. Neither proves remote
-  unlock, checkpoint completion or unchanged destination metadata. A tracked
-  removal interrupted by stopping the original daemons needs the process
-  observer (`Config.OriginalProcessClientFactory`) to be acknowledged; the
-  procedure is in the package documentation.
+  unlock, checkpoint completion or unchanged destination metadata.
+  If a test may interrupt a tracked removal, prepare the process observer before starting the fixture as described below.
 - `WaitSnapshotSynced` waits for one exact snapshot and times out if a newer
   one is synced first. Native mirroring is not guaranteed to reproduce
   `user.*` extended attributes.
+
+## Resume after an interrupted removal
+
+If the original daemons stop before a tracked peer or directory removal finishes, the pending removal blocks further fixture changes.
+
+1. Before `Run`, set `Config.OriginalProcessClientFactory` to return a fresh raw `*client.Client` from `github.com/moby/moby/client` for the trusted Docker engine running the daemons.
+   Honor the supplied context. The fixture owns and closes each client.
+2. Before beginning the removal, check that every daemon's `ProcessObserverBindingStatus().State` is `"bound"`.
+   A binding failure can leave `Run` successful but prevent acknowledgement later.
+3. If the removal is interrupted, call `Daemon.Remove` on every owned daemon and check each error.
+   Stopping or restarting a daemon leaves its container in place.
+4. Use the removal receipt's `ProcessQuiescence` to inspect the evidence without changing the fixture.
+   Call `AcknowledgeProcessQuiescence` on the receipt and check for a nil error and `Acknowledged` set to true.
+   This checks the original containers' absence and watcher retirement again.
+5. Use `RebootstrapPeer` for a removed peer or `AddDirectory` for a removed path, then start replacement daemons with `AddDaemon`.
+   Acknowledgement neither repeats the removal nor sets `Drained` or `Released`.
 
 ## Related guides
 

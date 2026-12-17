@@ -120,11 +120,20 @@ and v1 unless NetworkConfig.WithMessengerMode removes it.
 const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack)))
+if cluster != nil {
+	testcontainers.CleanupContainer(t, cluster)
+}
+if err != nil {
+	t.Fatal(err)
+}
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)
 }
 addresses, err := observer.DaemonAddresses(ctx)
+if err != nil {
+	t.Fatal(err)
+}
 // addresses.Monitors[0].Addrs:
 //   v2 [fd62:93fe:2c9e::2]:3300, v1 [fd62:93fe:2c9e::2]:6789,
 //   v2 172.19.0.2:3300, v1 172.19.0.2:6789

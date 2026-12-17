@@ -87,9 +87,10 @@ if report.End != capture.EndStopped || report.File.Status != capture.FileValid {
 
 A session never follows a restart, so evidence around a deliberate restart of
 the captured peer is a sequence of sessions that the caller composes, one per
-target generation. `TestCaptureAcrossTargetRestart`
-(`capture_restart_integration_test.go`) is the runnable recipe, with a client
-in the engine host's network namespace.
+target generation.
+Give each `Start` a distinct output path and send recognizable traffic in each generation.
+Check each segment's retrieval, file validity and completeness, then look for that generation's traffic in the file.
+The host-client case in `capture_restart_integration_test.go` checks these boundaries with the client in the engine host's network namespace.
 
 - Keep the first session running through the restart. It ends with its
   generation, usually as `EndFailed` once tcpdump reports that the interface

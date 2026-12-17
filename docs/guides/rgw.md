@@ -204,21 +204,20 @@ recovery need the default two OSDs or more.
 
 ## Stable endpoint across gateways
 
-The package has no load balancer. A test that needs the SUT to keep one URL
-while the gateway behind it stops or changes composes one from what the
-package already hands off: start two gateways in the same zone with the same
-`TLSConfig`, read each one's `S3SecureEndpoint`, and run a test-owned TCP
-forwarder that listens on one fixed address and connects every new client
-connection to the gateway the test currently selects. The forwarder copies
-bytes only, so TLS runs end to end and the SUT verifies the gateway's own
-certificate. The test switches the selection, stops the first gateway with
-`Stop`, and asserts with new requests of the SUT.
+To keep the SUT on one HTTPS URL while switching gateways, run a TCP forwarder in the test.
 
-Use the stable endpoint integration test (`internal/integration/rgw/rgw_stable_endpoint_integration_helpers_test.go`)
-as the working example. It checks both gateway starts and secure endpoint
-lookups before creating the forwarder. It confirms a write through A,
-selects B, checks that stopping A succeeds, then reads the object through
-the unchanged URL and checks the connections to B.
+1. Start gateways A and B in the same zone with the same `TLSConfig`.
+   Use a certificate valid for the forwarder's address and configure the SUT to trust its issuer.
+   Check both starts and both `S3SecureEndpoint` calls before taking the host and port from each URL.
+2. Listen on one fixed address. For each accepted connection, read the selected backend once, dial it, count the successful connection for that backend and copy bytes in both directions.
+   TLS terminates at the gateway. Close the listener and wait for the forwarding goroutines during cleanup.
+3. Select A, create a bucket and write known bytes through the forwarder.
+   Check that only A received connections and record its count.
+4. Select B, check that A's `Stop` succeeds and confirm with `State` that A is no longer running.
+   Open a fresh connection to the unchanged URL and read the object.
+   Compare its bytes with the original and verify that B received connections while A's count stayed fixed.
+
+The stable endpoint integration test in `rgw_stable_endpoint_integration_helpers_test.go` checks this sequence with a fresh SDK process for the read.
 
 The forwarder chooses a backend when a
 connection opens and never checks health, retries or replays a request, or
