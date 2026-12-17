@@ -190,7 +190,7 @@ func TestSetOSDFlagRestoreRefusesStaleAndForgedHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := &OSDFlagHandle{owner: c, flag: first.flag, state: &osdFlagState{applied: true, token: first.state.token}}
+	stale := &OSDFlagHandle{owner: c, flag: first.flag, state: &osdFlagState{applied: true, lifecycle: lifecycle{token: first.state.token}}}
 	if err := first.Restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}

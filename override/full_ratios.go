@@ -6,7 +6,6 @@ import (
 	"math"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 )
 
@@ -26,22 +25,16 @@ type FullRatiosHandle struct {
 }
 
 type fullRatiosState struct {
-	command            mutation.Fence
+	lifecycle
 	previous, expected ceph.FullRatios
 	pending            *ceph.FullRatios
 	fsid               string
 	epoch              uint32
-	restored           bool
-	// token is the override's entry in the owner's registry of held overrides.
-	token overridehook.Token
-	// refused is why the call was not applied. A handle with it owns nothing
-	// and has no token.
-	refused error
 }
 
 // notAppliedFullRatios returns the handle of a call that changed nothing.
 func notAppliedFullRatios(cause error) (*FullRatiosHandle, error) {
-	return &FullRatiosHandle{state: &fullRatiosState{refused: cause}}, cause
+	return &FullRatiosHandle{state: &fullRatiosState{lifecycle: lifecycle{refused: cause}}}, cause
 }
 
 // SetFullRatios applies finite thresholds satisfying
@@ -103,48 +96,33 @@ func SetFullRatios(ctx context.Context, c *ceph.Container, requested ceph.FullRa
 	if err != nil {
 		return notAppliedFullRatios(err)
 	}
-	var (
-		handle   *FullRatiosHandle
-		applyErr error
-	)
-	if err := overridehook.WithTopology(ctx, c, func() error {
-		handle, applyErr = setFullRatiosLocked(ctx, c, requested)
-		return nil
-	}); err != nil {
-		return notAppliedFullRatios(err)
-	}
-	return handle, applyErr
+	return applyOverride(ctx, c, func(err error) (*FullRatiosHandle, error) { return notAppliedFullRatios(err) },
+		func() (*FullRatiosHandle, error) { return setFullRatiosLocked(ctx, c, requested) })
 }
 
 // setFullRatiosLocked runs the apply with the cluster mutex held.
 func setFullRatiosLocked(ctx context.Context, c *ceph.Container, requested ceph.FullRatios) (*FullRatiosHandle, error) {
-	// A restored override has left the registry, so a held one is active.
-	token, err := overridehook.Reserve(ctx, c, overridehook.FullRatios, "")
-	if err != nil {
-		return notAppliedFullRatios(err)
-	}
-	ctx, cancel := operationDeadline(ctx, c)
-	defer cancel()
-	session, err := overridehook.OpenFullRatios(ctx, c)
-	if err != nil {
-		_, _ = overridehook.Settle(c, token, nil)
-		return notAppliedFullRatios(err)
-	}
-	snapshot, err := session.Read(ctx)
-	if err != nil {
-		_, _ = overridehook.Settle(c, token, nil)
-		return notAppliedFullRatios(err)
-	}
-	if !orderedFullRatios(snapshot.Ratios) {
-		_, _ = overridehook.Settle(c, token, nil)
-		return notAppliedFullRatios(errors.New("original native full ratios must have positive ascending thresholds"))
-	}
-	change := &FullRatiosHandle{owner: c, state: &fullRatiosState{
-		previous: snapshot.Ratios, expected: snapshot.Ratios, fsid: snapshot.FSID, epoch: snapshot.Epoch, token: token,
-	}}
-	// Tracked before the first native step: an uncertain step still needs Restore.
-	_, _ = overridehook.Settle(c, token, change)
-	return change, change.transition(ctx, session, requested)
+	return applyLocked(ctx, c, overridehook.FullRatios, "",
+		func(err error) (*FullRatiosHandle, error) { return notAppliedFullRatios(err) }, func(ctx context.Context, token overridehook.Token) (*FullRatiosHandle, func() error, error) {
+			session, err := overridehook.OpenFullRatios(ctx, c)
+			if err != nil {
+				return nil, nil, err
+			}
+			snapshot, err := session.Read(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !orderedFullRatios(snapshot.Ratios) {
+				return nil, nil, errors.New("original native full ratios must have positive ascending thresholds")
+			}
+			change := &FullRatiosHandle{owner: c, state: &fullRatiosState{
+				previous: snapshot.Ratios, expected: snapshot.Ratios, fsid: snapshot.FSID, epoch: snapshot.Epoch, lifecycle: lifecycle{token: token},
+			}}
+			// Tracked before the first native step: an uncertain step still needs Restore.
+			return change, func() error {
+				return change.transition(ctx, session, requested)
+			}, nil
+		})
 }
 
 // Restore returns all three thresholds to their captured values. It is
@@ -166,44 +144,28 @@ func (change *FullRatiosHandle) Restore(ctx context.Context) error {
 	if change == nil {
 		return errors.New("full ratios override is unavailable")
 	}
-	if change.state != nil && change.state.refused != nil {
-		return nil
+	var l *lifecycle
+	if change.state != nil {
+		l = &change.state.lifecycle
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if change.owner == nil || change.state == nil {
-		return errors.New("full ratios override is unavailable")
-	}
-	c := change.owner
-	return overridehook.WithTopology(ctx, c, func() error { return change.restoreLocked(ctx, c) })
+	return l.restore(ctx, change.owner, overridehook.FullRatios, "full ratios", change.restoreLocked)
 }
 
 func (change *FullRatiosHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	if change.state.restored {
+	return change.state.lifecycle.restoreLocked(ctx, c, "full ratios", overridehook.FullRatios, func(ctx context.Context) error {
+		session, err := overridehook.OpenFullRatios(ctx, c)
+		if err != nil {
+			return err
+		}
+		if err := session.CheckIdentity(ctx, change.state.fsid); err != nil {
+			return err
+		}
+		if err := change.transition(ctx, session, change.state.previous); err != nil {
+			return err
+		}
+
 		return nil
-	}
-	ctx, cancel := operationDeadline(ctx, c)
-	defer cancel()
-	if err := change.state.command.Wait(ctx); err != nil {
-		return err
-	}
-	if !overridehook.Tracks(c, change.state.token) {
-		return errors.New("full ratios override is not tracked by this cluster")
-	}
-	session, err := overridehook.OpenFullRatios(ctx, c)
-	if err != nil {
-		return err
-	}
-	if err := session.CheckIdentity(ctx, change.state.fsid); err != nil {
-		return err
-	}
-	if err := change.transition(ctx, session, change.state.previous); err != nil {
-		return err
-	}
-	change.state.restored = true
-	overridehook.Release(c, change.state.token)
-	return nil
+	})
 }
 
 func normalizeFullRatios(ratios ceph.FullRatios) (ceph.FullRatios, error) {

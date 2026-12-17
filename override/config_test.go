@@ -283,7 +283,7 @@ func TestSetConfigRestoreRefusesStaleTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := &ConfigHandle{owner: c, setting: first.setting, state: &configState{previous: first.state.previous, applied: "2", known: true, token: first.state.token}}
+	stale := &ConfigHandle{owner: c, setting: first.setting, state: &configState{previous: first.state.previous, applied: "2", known: true, lifecycle: lifecycle{token: first.state.token}}}
 	if err := first.Restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}
