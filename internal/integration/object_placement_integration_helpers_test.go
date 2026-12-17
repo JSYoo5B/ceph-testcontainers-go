@@ -61,6 +61,7 @@ func testPoolObjectPlacement(t *testing.T, host bool) {
 		}
 		harness.ExecCommand(t, ctx, client, "timeout", "60", "python3", "-c", placementClient, config.Name, phase)
 	}
+	checkCRUSHChange(t, ctx, cluster, client, pool)
 	if err := pool.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -134,4 +135,81 @@ func checkNativeObjectMap(t *testing.T, ctx context.Context, cluster *ceph.Conta
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// The disposable cluster keeps three replicas. A weight change can reorder
+// them without moving a particular PG, so verify placement and bytes separately.
+func checkCRUSHChange(t *testing.T, ctx context.Context, c *ceph.Container, client testcontainers.Container, pool *ceph.Pool) {
+	t.Helper()
+	observer := harness.ObserveCluster(c)
+	read := func() ceph.CRUSHHierarchy {
+		t.Helper()
+		h, err := observer.CRUSHHierarchy(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range h.Pools {
+			if p.Name == pool.Name && p.Placement != nil && p.Placement.CRUSHRoot == "default" && p.Placement.FailureDomain == "osd" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing pool rule: %+v", h.Pools)
+		}
+		return h
+	}
+	weights := func(h ceph.CRUSHHierarchy) map[int]float64 {
+		t.Helper()
+		raw, err := c.Ceph(ctx, "osd", "crush", "dump", "--format", "json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var native struct {
+			Buckets []struct {
+				ID    int
+				Items []struct{ ID, Weight int }
+			}
+		}
+		if err := json.Unmarshal(raw, &native); err != nil {
+			t.Fatal(err)
+		}
+		result := map[int]float64{}
+		for _, b := range h.Buckets {
+			if b.Class != "" || b.Type != "host" {
+				continue
+			}
+			for _, item := range b.Children {
+				for _, n := range native.Buckets {
+					if n.ID == b.ID {
+						for _, edge := range n.Items {
+							if edge.ID == item.ID && float64(edge.Weight)/65536 == item.Weight {
+								result[item.ID] = item.Weight
+							}
+						}
+					}
+				}
+			}
+		}
+		if len(result) != 3 {
+			t.Fatalf("incomplete native branch comparison: %v", result)
+		}
+		return result
+	}
+	before := read()
+	original := weights(before)
+	if _, err := c.Ceph(ctx, "osd", "crush", "reweight", "osd.1", "0.002"); err != nil {
+		t.Fatal(err)
+	}
+	if err := observer.WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := read()
+	current := weights(after)
+	if before.FSID != after.FSID || before.Epoch >= after.Epoch || original[0] != current[0] || original[1] == current[1] || !slices.Equal(before.Devices, after.Devices) {
+		t.Fatalf("unexpected CRUSH change: %v -> %v", original, current)
+	}
+	checkNativeObjectMap(t, ctx, c, pool, "held", "scope", 3)
+	harness.ExecCommand(t, ctx, client, "timeout", "60", "python3", "-c", placementClient, pool.Name, "verify")
+	t.Logf("CRUSH epoch %d -> %d, weights %v -> %v", before.Epoch, after.Epoch, original, current)
 }

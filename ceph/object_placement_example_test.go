@@ -31,3 +31,26 @@ func ExamplePool_ObjectPlacement() {
 		fmt.Printf("PG %s has acting primary osd.%d at epoch %d\n", mapping.PGID, mapping.ActingPrimary, mapping.OSDMapEpoch)
 	}
 }
+
+func ExampleObserver_CRUSHHierarchy() {
+	const image = "quay.io/ceph/ceph:v20.2.5"
+	ctx := context.Background()
+	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
+	if cluster != nil {
+		defer func() { _ = cluster.Terminate(context.Background()) }()
+	}
+	if err != nil {
+		panic(err)
+	}
+	observer, err := ceph.Observe(cluster)
+	if err != nil {
+		panic(err)
+	}
+	hierarchy, err := observer.CRUSHHierarchy(ctx)
+	if err != nil {
+		panic(err)
+	}
+	for _, bucket := range hierarchy.Buckets {
+		fmt.Println(bucket.Name, bucket.Type, bucket.Weight)
+	}
+}
