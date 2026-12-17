@@ -437,7 +437,7 @@ python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
   --release 20.2.5 --prepare-only --output-dir artifacts/role-preparation
 ```
 
-Use `--release 21.2.0` for Umbrella or `--release 19.2.7` for Squid, and `--roles essential` (or another list) to
+Use `--release 21.2.1` for Umbrella or `--release 19.2.7` for Squid, and `--roles essential` (or another list) to
 prepare only some roles. The script pulls only missing images, never builds,
 and refuses an existing `--output-dir`. An engine that already has a role
 tag keeps that image: `docker pull` the tag first to run what the registry

@@ -66,11 +66,11 @@ cluster, err := ceph.Run(ctx, image)
 | Release | Status | Tested image |
 | --- | --- | --- |
 | Tentacle 20.2.x | Repository test default; every feature on 20.2.5. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.5-all` aggregate and the `official-20.2.5-<role>` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.0, with the [known issues](known-release-issues.md) of that release; repository tests default to Tentacle | Published official role images, the `official-21.2.0-<role>` tags; official amd64 requires x86-64-v3 |
+| Umbrella 21.2.x | Periodic CI on 21.2.1, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.1-<role>` tags; official amd64 requires x86-64-v3 |
 | Squid 19.2.x | Supported on 19.2.7, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.7-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.7` |
 
 Support is established on the patch each row names: the repository's
-continuous integration runs its test suites on 20.2.5, 21.2.0 and 19.2.7 (see
+continuous integration runs its test suites on 20.2.5, 21.2.1 and 19.2.7 (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:

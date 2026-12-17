@@ -1277,7 +1277,7 @@ while waiting for coverage. A sample is never proof that current main passed
 every release, source or profile.
 
 Historical patches are catalogued for discovery, not support: Squid
-19.2.0–19.2.7, Tentacle 20.2.0–20.2.5 and Umbrella 21.2.0. A draw does not
+19.2.0–19.2.7, Tentacle 20.2.0–20.2.5 and Umbrella 21.2.0–21.2.1. A draw does not
 add them to `SUPPORTED_RELEASES` or change support policy. Add a newly
 published patch to the inventory to make it eligible; use `targeted` for an
 immediate check. Each cell keeps one release for every role/client.
@@ -1346,7 +1346,7 @@ runner allocation and queue timing remain unknown in these receipts.
 
 `SUPPORTED_RELEASES` in `.github/scripts/run_image_matrix.py` lists each
 supported release with its codename and official image tag (Tentacle
-20.2.5, Umbrella 21.2.0 and Squid 19.2.7). The manual-full periodic and candidate `Releases` jobs generate the callers:
+20.2.5, Umbrella 21.2.1 and Squid 19.2.7). The manual-full periodic and candidate `Releases` jobs generate the callers:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic'
@@ -1662,7 +1662,7 @@ that runner.
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --architecture-cohort --goarch arm64 --output plan.json
-gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.0]
+gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.1]
 ```
 
 The workflow calls the template with `category: architecture` and
