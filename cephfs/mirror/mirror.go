@@ -54,7 +54,8 @@ type Config struct {
 	Source, Destination                     *ceph.Container
 	SourceFilesystem, DestinationFilesystem string
 	DestinationSite                         string
-	Directories                             []string
+	// Directories requires at least one directory even with NoInitialDaemons.
+	Directories []string
 	// DaemonCount defaults to one. Multiple daemons let the native MGR module
 	// distribute directories and reassign them after an instance disappears.
 	DaemonCount int
@@ -113,10 +114,12 @@ func (daemon *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Term
 type Container struct {
 	testcontainers.Container
 	// SourceFilesystem and DestinationFilesystem name the mirrored
-	// filesystems on the source and destination clusters.
+	// filesystems on the source and destination clusters. Edits to these copies
+	// do not change or disable the link.
 	SourceFilesystem, DestinationFilesystem string
 	// SourceClientEntity and DestinationClientEntity are the Cephx entities
 	// that the fixture created on each side for the daemons and the peer.
+	// Edits to these copies do not affect operations.
 	SourceClientEntity, DestinationClientEntity string
 	// Directories is a copy of what RegisteredDirectories returns, which
 	// the directory methods replace after each change.
@@ -197,7 +200,7 @@ type cephFSPeerIdentity struct {
 // role requirements, including cephfs-mirror and the ceph CLI used to query its
 // local admin socket, and is refused when it is known to be another role of a
 // cluster. The source cluster's CephFS image is the usual choice: it is the
-// Images.CephFS field of the ClusterFacts that [ceph.FactsOf] returns for the
+// Images.CephFS field of the ClusterFacts that ceph.FactsOf returns for the
 // source's *ceph.Container, once its error is checked. The Config comes
 // from exactly one WithConfig among opts; the other customizers apply to the
 // daemons. The setup commands run with the Ceph CLI in each cluster's control
@@ -559,7 +562,9 @@ func (mirror *Container) RegisteredDirectories() []string {
 
 // Daemons returns the owned daemon inventory sorted by DaemonName, including
 // stopped and partially started processes. The returned slice is a copy.
-// Native assignment convergence is asynchronous.
+// Native assignment convergence is asynchronous. This local snapshot waits
+// for the fixture lock without a context, including during daemon startup.
+// The slice-only result cannot report cancellation.
 //
 //purpose:observation
 func (mirror *Container) Daemons() []*Daemon {
@@ -1136,19 +1141,8 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		}, pending, 500*time.Millisecond)
 }
 
-// describes reports whether the exported descriptors still name pair: the
-// filesystem names and both client entities. A caller may edit them; an
-// edited descriptor is refused, never used as a native selector.
-func (mirror *Container) describes(pair cephFSMirrorPair) bool {
-	return mirror.SourceFilesystem == pair.sourceFilesystem && mirror.DestinationFilesystem == pair.destinationFilesystem &&
-		mirror.SourceClientEntity == pair.sourceClient && mirror.DestinationClientEntity == pair.destinationClient
-}
-
-// originalDirectoryFilesystemNames requires the names captured at construction
-// before any public descriptor can be used as a native selector.
 func (mirror *Container) originalDirectoryFilesystemNames() bool {
-	return mirror.pair.sourceFilesystem != "" && mirror.pair.destinationFilesystem != "" &&
-		mirror.SourceFilesystem == mirror.pair.sourceFilesystem && mirror.DestinationFilesystem == mirror.pair.destinationFilesystem
+	return mirror.pair.sourceFilesystem != "" && mirror.pair.destinationFilesystem != ""
 }
 
 func (mirror *Container) confirmDirectoryFilesystems(ctx context.Context) error {
@@ -1375,6 +1369,7 @@ func (mirror *Container) peerRecords(ctx context.Context) (map[string]cephFSPeer
 	return readPeerList(ctx, mirror.pair, "list CephFS mirror peers")
 }
 
+// RemovePeer requires the peer UUID so a stale request cannot remove a replacement.
 // RemovePeer unregisters only the peer this mirror bootstrapped. It preserves
 // destination data, snapshots and credentials. Daemon changes are asynchronous;
 // policy acknowledgement does not prove native replayer teardown. For a retained

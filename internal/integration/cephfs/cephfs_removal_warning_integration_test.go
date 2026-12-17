@@ -299,10 +299,10 @@ finally:
 	}
 	for _, daemon := range bDaemons {
 		if _, err := daemon.State(ctx); !errdefs.IsNotFound(err) {
-			t.Fatalf("removed target mds.%s container still exists: %v", daemon.ID, err)
+			t.Fatalf("removed target mds.%s container still exists: %v", daemon.DaemonName, err)
 		}
-		if _, err := cluster.Ceph(ctx, "auth", "get", "mds."+daemon.ID); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("target mds.%s auth key remains or lookup uncertain: %v", daemon.ID, err)
+		if _, err := cluster.Ceph(ctx, "auth", "get", "mds."+daemon.DaemonName); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("target mds.%s auth key remains or lookup uncertain: %v", daemon.DaemonName, err)
 		}
 	}
 	if condition == "unrelated" && !slices.Contains(names, attached) {

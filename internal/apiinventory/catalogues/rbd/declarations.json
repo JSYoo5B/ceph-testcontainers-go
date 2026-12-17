@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd",
-  "count": 37,
+  "count": 38,
   "entries": [
     {
       "current": "rbd.Container",
@@ -245,6 +245,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, client testcontainers.Container, config ImmutableObjectCache) (*ImmutableObjectCacheLease, error)",
       "proposed": "rbd.StartImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.WatchClients",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, pool, namespace, image string) (*ImageClientsWatch, error)",
+      "proposed": "rbd.WatchClients",
       "decision": "baseline"
     },
     {

@@ -14,7 +14,7 @@ import (
 // minute total timeout, 20 seconds per container, 16 MiB of archive and 4096
 // archive entries per container, 64 KiB per metadata file and 64 records per
 // container. AdditionalContainers are caller-owned containers, such as
-// mirror daemons, whose [ceph.CrashDir] is read too; collection never adopts them.
+// mirror daemons, whose ceph.CrashDir is read too; collection never adopts them.
 // RedactValues removes additional opaque secrets from the collected fields.
 //
 // The limits are 5 minutes total, 1 minute per container, 256 MiB of archive,
@@ -134,7 +134,7 @@ func normalizeCrashMetadataConfig(config CrashMetadataConfig) (CrashMetadataConf
 	return CrashMetadataConfig(normalized), nil
 }
 
-// CollectCrashMetadata reads the Ceph crash metadata files in [ceph.CrashDir]
+// CollectCrashMetadata reads the Ceph crash metadata files in ceph.CrashDir
 // of the MON, MGR, OSD, MDS and RGW containers and the client toolkit of
 // cluster, and of config.AdditionalContainers, through Docker's archive API. It works on
 // stopped containers and on a partially bootstrapped or terminated cluster,
@@ -148,7 +148,7 @@ func normalizeCrashMetadataConfig(config CrashMetadataConfig) (CrashMetadataConf
 // sharing it.
 //
 // Ceph writes a report directory (a meta JSON file, a log file and a done
-// marker) into [ceph.CrashDir] when a daemon dies on a fatal signal or a failed
+// marker) into ceph.CrashDir when a daemon dies on a fatal signal or a failed
 // assertion; only meta files, also in posted/, are read, other entries are
 // counted in IgnoredEntries, and rejected files are listed in Omitted with
 // their reason. A record keeps the known crash fields (crash_id, timestamp,

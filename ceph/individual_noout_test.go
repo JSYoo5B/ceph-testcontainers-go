@@ -8,7 +8,7 @@ import (
 func TestIndividualNoOutUsesExplicitOwnedState(t *testing.T) {
 	const uuid = "eb5e121e-afe6-4b42-8baa-c55dfc083439"
 	const fsid = "ff21315a-943a-4cca-a413-51a3cbcbb2c3"
-	const sample = `{"fsid":"` + fsid + `","flags":"noout","osds":[{"osd":3,"up":0,"in":1,"weight":1,"uuid":"` + uuid + `","state":["exists","noin","noout-other"]}]}`
+	const sample = `{"epoch":1,"fsid":"` + fsid + `","flags":"noout","osds":[{"osd":3,"up":0,"in":1,"weight":1,"uuid":"` + uuid + `","state":["exists","noin","noout-other"]}]}`
 	reg := &osdRegistration{nativeUUID: uuid}
 	for _, want := range []bool{false, true} {
 		data := sample

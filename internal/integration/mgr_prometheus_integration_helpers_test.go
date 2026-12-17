@@ -404,7 +404,7 @@ func testManagerPrometheusScraper(t *testing.T) {
 	if !managerWatchSettled(baseline) {
 		advertised = awaitManagerWatchEvent(t, w, &last, &gaps, 3*time.Minute, "service of an active manager with a standby", managerWatchSettled)
 	}
-	active, standby := advertised.Status.ActiveName, advertised.Status.Standbys[0].Name
+	active, standby := advertised.Payload.ActiveName, advertised.Payload.Standbys[0].Name
 	if host := mustURLHost(t, advertised.Services["prometheus"]); host != addresses[active] {
 		t.Fatalf("mgr.%s advertises %s, want its own listener %s", active, host, addresses[active])
 	}
@@ -443,7 +443,7 @@ func testManagerPrometheusScraper(t *testing.T) {
 	failed := time.Now()
 	harness.MustCeph(t, ctx, cluster, "mgr", "fail", active)
 	moved := awaitManagerWatchEvent(t, w, &last, &gaps, 3*time.Minute, "service of the promoted manager", func(e ceph.ManagerWatchEvent) bool {
-		return e.Status.Available && e.Status.ActiveName == standby && e.Services["prometheus"] != "" && mustURLHost(t, e.Services["prometheus"]) != addresses[active]
+		return e.Payload.Available && e.Payload.ActiveName == standby && e.Services["prometheus"] != "" && mustURLHost(t, e.Services["prometheus"]) != addresses[active]
 	})
 	if host := mustURLHost(t, moved.Services["prometheus"]); host != addresses[standby] {
 		t.Fatalf("promoted mgr.%s advertises %s, want its own listener %s", standby, host, addresses[standby])

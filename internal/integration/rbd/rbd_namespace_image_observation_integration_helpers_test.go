@@ -363,13 +363,13 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 	}
 	t.Cleanup(func() { _ = rw.Stop() })
 	receivers := &rbdMirrorWatchStream[rbdmirror.ReceiverWatchEvent]{name: "bound receiver", events: rw.Events(), stop: rw.Stop, meta: func(e rbdmirror.ReceiverWatchEvent) (uint64, ceph.WatchEventKind) {
-		r := e.Status
+		r := *e.Payload
 		if e.Kind != ceph.WatchGap && (r.Pool != pool || r.SourceFSID != sourceStatus.FSID || r.DestinationFSID != destinationStatus.FSID || r.SourceNamespace != mappings[1][0] || r.DestinationNamespace != mappings[1][1] || r.PeerID != identity.PeerUUID || len(r.ExpectedDaemons) != 1 || r.ExpectedDaemons[0] != receiver.DaemonName || r.Daemons[receiver.DaemonName].ContainerID != receiver.GetContainerID()) {
 			t.Fatalf("bound receiver lost its mapping, peer or cohort: %+v", r)
 		}
 		return e.Sequence, e.Kind
 	}}
-	receiverBaseline := receivers.await(t, time.Second, "baseline", func(e rbdmirror.ReceiverWatchEvent) bool { return e.Kind == ceph.WatchBaseline && e.Status.Ready })
+	receiverBaseline := receivers.await(t, time.Second, "baseline", func(e rbdmirror.ReceiverWatchEvent) bool { return e.Kind == ceph.WatchBaseline && e.Payload.Ready })
 	// Both mappings have an image called volume. check independently pinned
 	// their distinct local and global IDs using each site's native CLI.
 	watches := make([]*rbdMirrorWatchStream[rbdmirror.ImageWatchEvent], 2)
@@ -383,14 +383,14 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 		t.Cleanup(func() { _ = w.Stop() })
 		watches[i] = &rbdMirrorWatchStream[rbdmirror.ImageWatchEvent]{name: mappings[i][0], events: w.Events(), stop: w.Stop, meta: func(e rbdmirror.ImageWatchEvent) (uint64, ceph.WatchEventKind) {
 			if e.Kind != ceph.WatchGap {
-				if err := checkScopedWatchImage(initial[i], e.Status); err != nil {
+				if err := checkScopedWatchImage(initial[i], *e.Payload); err != nil {
 					t.Fatalf("watch for %v: %v", mappings[i], err)
 				}
 			}
 			return e.Sequence, e.Kind
 		}}
 		watches[i].await(t, time.Second, "baseline", func(e rbdmirror.ImageWatchEvent) bool {
-			return e.Kind == ceph.WatchBaseline && e.Status.ReplayReady && e.Status.SourcePrimary
+			return e.Kind == ceph.WatchBaseline && e.Payload.ReplayReady && e.Payload.SourcePrimary
 		})
 	}
 	// An unchanged stopped state emits nothing. Finish Stop before the
@@ -411,7 +411,7 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 		stream.await(t, 4*time.Minute, "same receiver stopped", func(e rbdmirror.ImageWatchEvent) bool { return scopedImageObservedStop(e, stoppedAt) })
 	}
 	receivers.await(t, 4*time.Minute, "same receiver stopped", func(e rbdmirror.ReceiverWatchEvent) bool {
-		return !e.Started.Before(stoppedAt) && !e.Status.Ready && !e.Status.Daemons[receiver.DaemonName].Running
+		return !e.Started.Before(stoppedAt) && !e.Payload.Ready && !e.Payload.Daemons[receiver.DaemonName].Running
 	})
 	write("same-cid-restart")
 	if err := receiver.Start(ctx); err != nil {
@@ -439,12 +439,12 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 	verify("selected-watch-checkpoint")
 	for i, stream := range watches {
 		stream.await(t, 4*time.Minute, "new receiving instance", func(e rbdmirror.ImageWatchEvent) bool {
-			return e.Status.ReplayReady && e.Status.InstanceID == restarted[i].InstanceID
+			return e.Payload.ReplayReady && e.Payload.InstanceID == restarted[i].InstanceID
 		})
 		stream.finish(t)
 	}
 	receivers.await(t, 4*time.Minute, "new receiving instance", func(e rbdmirror.ReceiverWatchEvent) bool {
-		return e.Status.Ready && e.Status.Daemons[receiver.DaemonName].InstanceID == restarted[1].InstanceID
+		return e.Payload.Ready && e.Payload.Daemons[receiver.DaemonName].InstanceID == restarted[1].InstanceID
 	})
 	receivers.finish(t)
 	if err := receiver.Remove(ctx); err != nil {

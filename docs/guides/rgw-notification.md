@@ -40,7 +40,7 @@ A recreation with identical metadata between polls can go undetected.
 topic := notification.Topic{Name: "orders"}
 waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 defer cancel()
-w, err := notification.WatchQueue(waitCtx, gateway, topic, ceph.WatchConfig{})
+w, err := notification.WatchTopicQueue(waitCtx, gateway, ceph.WatchConfig{}, topic)
 if err != nil {
 	t.Fatal(err)
 }
@@ -55,7 +55,7 @@ for event := range w.Events() {
 		t.Log(event.Err)
 		continue
 	}
-	if event.Stats.Entries > 0 {
+	if event.Payload.Stats.Entries > 0 {
 		break
 	}
 }

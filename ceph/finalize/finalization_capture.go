@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	packet "github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 )
 
@@ -103,7 +104,13 @@ func (f *Finalization) settleCaptures(run *finalizationRun, captures []finalizat
 			if allowanceErr != nil {
 				return allowanceErr
 			}
-			r, err := capture.session.Settle(ctx)
+			var r any
+			var err error
+			if session, ok := capture.session.(*packet.Session); ok {
+				r, err = session.SettleReport(ctx)
+			} else {
+				r, err = capture.session.Settle(ctx)
+			}
 			mu.Lock()
 			// A typed nil is no report either: it would be archived as null.
 			reported = !evidence.IsNil(r)

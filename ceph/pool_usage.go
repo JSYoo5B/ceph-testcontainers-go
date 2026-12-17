@@ -27,29 +27,16 @@ type PoolUsageSnapshot struct {
 }
 
 func poolUsageID(data []byte, name string) (int64, error) {
-	var native []struct {
-		ID   *int64 `json:"pool_id"`
-		Name string `json:"pool_name"`
+	states, err := decodePoolStates(data)
+	if err != nil {
+		return 0, err
 	}
-	if err := decodeNativeReport(data, &native); err != nil || native == nil {
-		return 0, errors.New("decode native pool usage identities")
-	}
-	seenIDs, seenNames := map[int64]bool{}, map[string]bool{}
-	var id int64
-	found := false
-	for _, pool := range native {
-		if pool.ID == nil || *pool.ID < 0 || pool.Name == "" || seenIDs[*pool.ID] || seenNames[pool.Name] {
-			return 0, errors.New("incomplete or ambiguous native pool usage identities")
-		}
-		seenIDs[*pool.ID], seenNames[pool.Name] = true, true
-		if pool.Name == name {
-			id, found = *pool.ID, true
+	for _, state := range states {
+		if state.Name == name {
+			return state.ID, nil
 		}
 	}
-	if !found {
-		return 0, fmt.Errorf("pool %q does not exist", name)
-	}
-	return id, nil
+	return 0, fmt.Errorf("pool %q does not exist", name)
 }
 
 func decodePoolUsage(data []byte, fsid, name string, id int64) (PoolUsageSnapshot, error) {

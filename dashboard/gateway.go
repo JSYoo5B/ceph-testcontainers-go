@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/moby/moby/api/types/container"
 )
@@ -155,7 +156,7 @@ func checkGateway(ctx context.Context, c *ceph.Container, gateway *rgw.Gateway) 
 		return err
 	}
 	if !slices.ContainsFunc(gateways, func(owned *rgw.Gateway) bool {
-		return owned.GatewayName == gateway.GatewayName && owned.GetContainerID() == gateway.GetContainerID()
+		return owned.GatewayName == gateway.GatewayName && owned.GetContainerID() == gateway.GetContainerID() //nolint:staticcheck // Preserve the released selector check.
 	}) {
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Err: errors.New("the gateway is not an owned gateway of the dashboard's cluster")}
 	}
@@ -180,7 +181,7 @@ func rgwDaemons(ctx context.Context, c *ceph.Container) ([]string, error) {
 			Daemons map[string]json.RawMessage `json:"daemons"`
 		} `json:"services"`
 	}
-	if err := json.Unmarshal(data, &dump); err != nil || dump.Services == nil {
+	if err := strictjson.Decode(data, &dump, strictjson.Options{RejectNull: true}); err != nil || dump.Services == nil {
 		return nil, errors.New("decode service map")
 	}
 	var gids []string
@@ -269,7 +270,7 @@ func (l *GatewayLink) check(ctx context.Context) error {
 		ServiceMapID string `json:"service_map_id"`
 		Port         int    `json:"port"`
 	}
-	if err := json.Unmarshal([]byte(daemon.Body), &listed); err != nil {
+	if err := strictjson.Decode([]byte(daemon.Body), &listed, strictjson.Options{RejectNull: true}); err != nil {
 		return fmt.Errorf("decode dashboard %s", rgwDaemonPath)
 	}
 	gids, err := rgwDaemons(ctx, l.dashboard.cluster)
@@ -292,7 +293,7 @@ func (l *GatewayLink) check(ctx context.Context) error {
 		return fmt.Errorf("dashboard reports RGW daemons %+v, the service map has %v and the gateway listens on port %d", listed, gids, port)
 	}
 	var ids []string
-	if err := json.Unmarshal([]byte(users.Body), &ids); err != nil {
+	if err := strictjson.Decode([]byte(users.Body), &ids, strictjson.Options{RejectNull: true}); err != nil {
 		return fmt.Errorf("decode dashboard %s", rgwUserPath)
 	}
 	if !slices.Contains(ids, l.user.ID()) {
@@ -361,7 +362,7 @@ func backendError(result probeResult) error {
 	var answer struct {
 		Detail string `json:"detail"`
 	}
-	_ = json.Unmarshal([]byte(result.Body), &answer)
+	_ = strictjson.Decode([]byte(result.Body), &answer, strictjson.Options{RejectNull: true})
 	detail := answer.Detail
 	if len(detail) > 300 {
 		detail = detail[:300]

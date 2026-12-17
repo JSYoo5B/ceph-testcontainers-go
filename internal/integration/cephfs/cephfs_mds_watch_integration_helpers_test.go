@@ -38,7 +38,7 @@ func awaitMDSWatchEvent(t *testing.T, w *cephfs.MDSWatch, last *uint64, gaps *in
 				return event
 			}
 			t.Logf("%s: event %d %s FSMap epoch %d MDSMap epoch %d: max_mds=%d active=%+v standby=%+v replay=%+v",
-				what, event.Sequence, event.Kind, event.Epoch, event.MDSMapEpoch, event.Status.MaxMDS, event.Status.Active, event.Status.Standby, event.Status.StandbyReplay)
+				what, event.Sequence, event.Kind, event.Epoch, event.MDSMapEpoch, event.Payload.MaxMDS, event.Payload.Active, event.Payload.Standby, event.Payload.StandbyReplay)
 		case <-timeout:
 			t.Fatalf("%s: no matching event within %v", what, limit)
 		}
@@ -47,7 +47,7 @@ func awaitMDSWatchEvent(t *testing.T, w *cephfs.MDSWatch, last *uint64, gaps *in
 
 // mdsWatchRankHolder returns the active rank 0 of an event.
 func mdsWatchRankHolder(event cephfs.MDSWatchEvent) (cephfs.MDSDaemonStatus, bool) {
-	for _, active := range event.Status.Active {
+	for _, active := range event.Payload.Active {
 		if active.Rank == 0 && active.State == "up:active" {
 			return active, true
 		}
@@ -102,8 +102,8 @@ func testCephFSMDSWatch(t *testing.T) {
 	initial, err := expect.MDSs{
 		MaxMDS: 1, Ranks: []expect.MDSRank{{Rank: 0, Name: m.MDS.Name, GID: m.MDS.GID}}, Owned: true, Exact: true,
 		Standby: &expect.MDSStandbys{Count: 1, Daemons: []expect.MDSDaemon{{Name: m.standby.Name, GID: m.standby.GID}}},
-	}.Evaluate(baseline.Status)
-	if err != nil || !initial.Matched || baseline.Status.FilesystemName != m.FS.FilesystemName {
+	}.Evaluate(*baseline.Payload)
+	if err != nil || !initial.Matched || baseline.Payload.FilesystemName != m.FS.FilesystemName {
 		t.Fatalf("baseline %d %s = %v, %v, want mds.%s active and mds.%s standby", baseline.Sequence, baseline.Kind, initial, err, m.MDS.Name, m.standby.Name)
 	}
 	t.Logf("baseline: FSMap epoch %d MDSMap epoch %d, rank 0 mds.%s/%d, standby mds.%s/%d, read %v",
@@ -111,7 +111,7 @@ func testCephFSMDSWatch(t *testing.T) {
 
 	var daemon *cephfs.MDS
 	for _, member := range m.FS.MDSs() {
-		if member.ID == old.Name {
+		if member.DaemonName == old.Name {
 			daemon = member
 		}
 	}
@@ -129,14 +129,14 @@ func testCephFSMDSWatch(t *testing.T) {
 		return ok && holder.Name != old.Name
 	})
 	holder, _ := mdsWatchRankHolder(took)
-	if holder.Name != m.standby.Name || holder.GID != m.standby.GID || !holder.Owned || took.Epoch <= baseline.Epoch || took.Status.FilesystemID != baseline.Status.FilesystemID {
+	if holder.Name != m.standby.Name || holder.GID != m.standby.GID || !holder.Owned || took.Epoch <= baseline.Epoch || took.Payload.FilesystemID != baseline.Payload.FilesystemID {
 		t.Fatalf("takeover event = %+v, want rank 0 on standby mds.%s/%d", took, m.standby.Name, m.standby.GID)
 	}
 	t.Logf("takeover: event %d %s FSMap epoch %d, observed %v after the kill returned", took.Sequence, took.Kind, took.Epoch, took.Finished.Sub(killed))
 
 	// Compare only to the new daemon's own counters after takeover.
 	replacement, _, err := comparePurgeQueue(ctx, m, holder, false)
-	if err != nil || replacement.FilesystemID != took.Status.FilesystemID {
+	if err != nil || replacement.FilesystemID != took.Payload.FilesystemID {
 		t.Fatalf("purge queue after takeover: %+v, %v", replacement, err)
 	}
 
@@ -148,7 +148,7 @@ func testCephFSMDSWatch(t *testing.T) {
 	}
 	restarted := time.Now()
 	restored := awaitMDSWatchEvent(t, w, &last, &gaps, 3*time.Minute, "restored standby", func(e cephfs.MDSWatchEvent) bool {
-		for _, standby := range e.Status.Standby {
+		for _, standby := range e.Payload.Standby {
 			if standby.Name == old.Name {
 				return true
 			}
@@ -158,13 +158,13 @@ func testCephFSMDSWatch(t *testing.T) {
 	back, err := expect.MDSs{
 		Ranks: []expect.MDSRank{{Rank: 0, Name: holder.Name, GID: holder.GID}}, Owned: true,
 		Standby: &expect.MDSStandbys{Count: 1, Daemons: []expect.MDSDaemon{{Name: old.Name, NotGID: old.GID}}},
-	}.Evaluate(restored.Status)
+	}.Evaluate(*restored.Payload)
 	if err != nil || !back.Matched || restored.Epoch <= took.Epoch || daemon.GetContainerID() != cid {
 		t.Fatalf("restored event %d %s epoch %d = %v, %v, want rank 0 still on mds.%s/%d and mds.%s back as a standby under a new GID in container %s",
 			restored.Sequence, restored.Kind, restored.Epoch, back, err, holder.Name, holder.GID, old.Name, cid)
 	}
 	t.Logf("restored: event %d %s FSMap epoch %d, mds.%s/%d standby %v after the start returned",
-		restored.Sequence, restored.Kind, restored.Epoch, old.Name, restored.Status.Standby[0].GID, restored.Finished.Sub(restarted))
+		restored.Sequence, restored.Kind, restored.Epoch, old.Name, restored.Payload.Standby[0].GID, restored.Finished.Sub(restarted))
 	if err := m.FS.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -181,5 +181,5 @@ func testCephFSMDSWatch(t *testing.T) {
 	}
 	elapsed := time.Since(watchStarted)
 	t.Logf("CEPHFS_MDS_WATCH %s: baseline -> mds.%s SIGKILLed -> mds.%s/%d active on rank 0 -> fresh session read and wrote -> mds.%s restarted -> standby again under GID %d -> WaitReady -> third session verified; %d events, %d gaps, watch ran %v at a %v interval (about %d reads)",
-		m.Version, old.Name, holder.Name, holder.GID, old.Name, restored.Status.Standby[0].GID, last, gaps, elapsed.Round(time.Second), interval, int(elapsed/interval)+1)
+		m.Version, old.Name, holder.Name, holder.GID, old.Name, restored.Payload.Standby[0].GID, last, gaps, elapsed.Round(time.Second), interval, int(elapsed/interval)+1)
 }

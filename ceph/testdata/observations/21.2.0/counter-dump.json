@@ -1,0 +1,309 @@
+{
+  "osd": [
+    {
+      "labels": {},
+      "counters": {
+        "op_wip": 0,
+        "op": 134,
+        "op_in_bytes": 1692,
+        "op_out_bytes": 3157,
+        "op_latency": {
+          "avgcount": 134,
+          "sum": 0.724501528,
+          "avgtime": 0.005406727
+        },
+        "op_process_latency": {
+          "avgcount": 134,
+          "sum": 0.674611466,
+          "avgtime": 0.005034413
+        },
+        "op_prepare_latency": {
+          "avgcount": 139,
+          "sum": 0.011120299,
+          "avgtime": 8.0002e-05
+        },
+        "op_r": 59,
+        "op_r_out_bytes": 3157,
+        "op_r_latency": {
+          "avgcount": 59,
+          "sum": 0.003857713,
+          "avgtime": 6.5384e-05
+        },
+        "op_r_process_latency": {
+          "avgcount": 59,
+          "sum": 0.002505182,
+          "avgtime": 4.246e-05
+        },
+        "op_r_prepare_latency": {
+          "avgcount": 59,
+          "sum": 0.002974103,
+          "avgtime": 5.0408e-05
+        },
+        "op_w": 6,
+        "op_w_in_bytes": 0,
+        "op_w_latency": {
+          "avgcount": 6,
+          "sum": 0.129391545,
+          "avgtime": 0.021565257
+        },
+        "op_w_process_latency": {
+          "avgcount": 6,
+          "sum": 0.082424211,
+          "avgtime": 0.013737368
+        },
+        "op_w_prepare_latency": {
+          "avgcount": 7,
+          "sum": 0.000769057,
+          "avgtime": 0.000109865
+        },
+        "op_rw": 69,
+        "op_rw_in_bytes": 1692,
+        "op_rw_out_bytes": 0,
+        "op_rw_latency": {
+          "avgcount": 69,
+          "sum": 0.59125227,
+          "avgtime": 0.008568873
+        },
+        "op_rw_process_latency": {
+          "avgcount": 69,
+          "sum": 0.589682073,
+          "avgtime": 0.008546117
+        },
+        "op_rw_prepare_latency": {
+          "avgcount": 73,
+          "sum": 0.007377139,
+          "avgtime": 0.000101056
+        },
+        "op_delayed_unreadable": 0,
+        "op_delayed_degraded": 0,
+        "op_before_queue_op_lat": {
+          "avgcount": 513,
+          "sum": 0.003674259,
+          "avgtime": 7.162e-06
+        },
+        "op_before_dequeue_op_lat": {
+          "avgcount": 517,
+          "sum": 0.071390845,
+          "avgtime": 0.000138086
+        },
+        "replica_read": 0,
+        "replica_read_redirect_missing": 0,
+        "replica_read_redirect_conflict": 0,
+        "replica_read_served": 0,
+        "subop": 251,
+        "subop_in_bytes": 706903,
+        "subop_latency": {
+          "avgcount": 251,
+          "sum": 1.966564148,
+          "avgtime": 0.007834916
+        },
+        "subop_w": 251,
+        "subop_w_in_bytes": 706903,
+        "subop_w_latency": {
+          "avgcount": 251,
+          "sum": 1.966564148,
+          "avgtime": 0.007834916
+        },
+        "subop_pull": 0,
+        "subop_pull_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "subop_push": 0,
+        "subop_push_in_bytes": 0,
+        "subop_push_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "pull": 0,
+        "push": 0,
+        "push_out_bytes": 0,
+        "recovery_ops": 0,
+        "recovery_bytes": 0,
+        "l_osd_recovery_push_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_push_reply_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_pull_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_backfill_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_backfill_remove_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_scan_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "l_osd_recovery_context_queue_latency": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "loadavg": 93,
+        "cached_crc": 0,
+        "cached_crc_adjusted": 0,
+        "missed_crc": 0,
+        "numpg": 31,
+        "numpg_primary": 15,
+        "numpg_replica": 16,
+        "numpg_stray": 0,
+        "numpg_removing": 0,
+        "heartbeat_to_peers": 2,
+        "map_messages": 50,
+        "map_message_epochs": 85,
+        "map_message_epoch_dups": 49,
+        "full_map_received": 1,
+        "inc_map_received": 84,
+        "messages_delayed_for_map": 0,
+        "osd_map_cache_hit": 474,
+        "osd_map_cache_miss": 1,
+        "osd_map_cache_miss_low": 0,
+        "osd_map_cache_miss_low_avg": {
+          "sum": 0,
+          "avgcount": 0
+        },
+        "osd_map_bl_cache_hit": 18,
+        "osd_map_bl_cache_miss": 23,
+        "stat_bytes": 1073741824,
+        "stat_bytes_used": 28446720,
+        "stat_bytes_avail": 1045295104,
+        "copyfrom": 0,
+        "tier_promote": 0,
+        "tier_flush": 0,
+        "tier_flush_fail": 0,
+        "tier_try_flush": 0,
+        "tier_try_flush_fail": 0,
+        "tier_evict": 0,
+        "tier_whiteout": 0,
+        "tier_dirty": 30,
+        "tier_clean": 0,
+        "tier_delay": 0,
+        "tier_proxy_read": 0,
+        "tier_proxy_write": 0,
+        "agent_wake": 0,
+        "agent_skip": 0,
+        "agent_flush": 0,
+        "agent_evict": 0,
+        "object_ctx_cache_hit": 108,
+        "object_ctx_cache_total": 159,
+        "op_cache_hit": 0,
+        "osd_tier_flush_lat": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "osd_tier_promote_lat": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "osd_tier_r_lat": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "osd_pg_info": 470,
+        "osd_pg_fastinfo": 325,
+        "osd_pg_biginfo": 93,
+        "watch_timeouts": 0,
+        "scrub_omapgetheader_cnt": 0,
+        "scrub_omapgetheader_bytes": 0,
+        "scrub_omapget_cnt": 0,
+        "scrub_omapget_bytes": 0,
+        "scrub_replicated_getattr_cnt": 0,
+        "scrub_replicated_stats_cnt": 0,
+        "scrub_replicated_read_cnt": 0,
+        "scrub_replicated_read_bytes": 0,
+        "scrub_ec_getattr_cnt": 0,
+        "scrub_ec_stats_cnt": 0,
+        "scrub_ec_read_cnt": 0,
+        "scrub_ec_read_bytes": 0,
+        "num_scrubs_started_replicated": 0,
+        "num_scrubs_past_reservation_replicated": 0,
+        "successful_scrubs_replicated": 0,
+        "successful_scrubs_replicated_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "failed_scrubs_replicated": 0,
+        "failed_scrubs_replicated_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "scrub_replicated_io_intersects": 0,
+        "scrub_replicated_io_blocked": 0,
+        "scrub_replicated_scrub_reservations_completed": 0,
+        "scrub_replicated_successful_reservations_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "scrub_replicated_reservation_process_aborted": 0,
+        "scrub_replicated_reservation_process_failure": 0,
+        "scrub_replicated_reservation_process_skipped": 0,
+        "scrub_replicated_failed_reservations_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "scrub_replicated_replicas_in_reservation": 0,
+        "num_scrubs_started_ec": 0,
+        "num_scrubs_past_reservation_ec": 0,
+        "successful_scrubs_ec": 0,
+        "successful_scrubs_ec_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "failed_scrubs_ec": 0,
+        "failed_scrubs_ec_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "scrub_ec_io_intersects": 0,
+        "scrub_ec_io_blocked": 0,
+        "scrub_ec_reservations_completed": 0,
+        "scrub_ec_successful_reservations_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "scrub_ec_reservation_process_aborted": 0,
+        "scrub_ec_reservation_process_failure": 0,
+        "scrub_ec_reservation_process_skipped": 0,
+        "scrub_ec_failed_reservations_elapsed": {
+          "avgcount": 0,
+          "sum": 0.0,
+          "avgtime": 0.0
+        },
+        "scrub_ec_replicas_in_reservation": 0
+      }
+    }
+  ]
+}

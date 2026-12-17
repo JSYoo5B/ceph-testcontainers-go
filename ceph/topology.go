@@ -24,6 +24,9 @@ type daemonMaps struct {
 
 // MonitorContainer is an owned quorum member. Stop/Start preserves its store;
 // MonitorContainer.Remove explicitly removes membership and deletes the container.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type MonitorContainer struct {
 	testcontainers.Container
 	DaemonName string

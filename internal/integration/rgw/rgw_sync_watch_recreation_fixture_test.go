@@ -17,7 +17,7 @@ func TestBucketRecreationEventKeepsTheBaselineIdentity(t *testing.T) {
 	replacement := multisite.SyncBucketIdentity{Name: syncWatchBucket, ID: "replacement"}
 	baseline := multisite.BucketSyncStatus{SourceBucket: original, DestinationBucket: original, CaughtUp: true}
 	event := func(kind ceph.WatchEventKind, source, destination multisite.SyncBucketIdentity, err error) multisite.BucketSyncWatchEvent {
-		e := multisite.BucketSyncWatchEvent{Status: multisite.BucketSyncStatus{SourceBucket: source, DestinationBucket: destination}, Err: err}
+		e := multisite.BucketSyncWatchEvent{Payload: &multisite.BucketSyncStatus{SourceBucket: source, DestinationBucket: destination}, Err: err}
 		e.Sequence, e.Kind = 7, kind
 		return e
 	}

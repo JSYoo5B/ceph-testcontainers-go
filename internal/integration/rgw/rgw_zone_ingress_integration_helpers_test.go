@@ -137,9 +137,9 @@ func testRGWZoneIngress(t *testing.T) {
 		}
 		addr, err := netip.ParseAddrPort(u.Host)
 		if err != nil || addr.Addr() != member.PublicAddress {
-			t.Fatalf("gateway %s endpoint %s is not its member address %v: %v", gw.GatewayName, endpoint, member.PublicAddress, err)
+			t.Fatalf("gateway %s endpoint %s is not its member address %v: %v", gw.DaemonName, endpoint, member.PublicAddress, err)
 		}
-		all = append(all, ingressGateway{Name: gw.GatewayName, Zone: zone, Container: gw.GetContainerID(), Endpoint: endpoint, Addr: addr})
+		all = append(all, ingressGateway{Name: gw.DaemonName, Zone: zone, Container: gw.GetContainerID(), Endpoint: endpoint, Addr: addr})
 	}
 	if all[0].Zone != "a" || all[1].Zone != "b" {
 		t.Fatalf("gateways are in zones %s and %s, want a and b", all[0].Zone, all[1].Zone)

@@ -63,8 +63,8 @@ func ExampleContainer_WatchDirectory() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if !event.Status.Ready {
-			fmt.Printf("directory %s lost its owner %s (instance %s); problems: %v\n", event.Status.Directory, baseline.Status.DaemonName, baseline.Status.InstanceID, event.Status.DaemonProblems)
+		if !event.Payload.Ready {
+			fmt.Printf("directory %s lost its owner %s (instance %s); problems: %v\n", event.Payload.Directory, baseline.Payload.DaemonName, baseline.Payload.InstanceID, event.Payload.DaemonProblems)
 			return
 		}
 	}

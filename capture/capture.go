@@ -259,6 +259,7 @@ type FileReport struct {
 // sanitize; keep capture files only where the caller deliberately selects
 // them.
 type Report struct {
+	SchemaVersion int `json:"schema_version"`
 	// ContainerID, Network, Interface and MACAddress identify the captured
 	// endpoint; SandboxID, TargetStartedAt and Namespace the network
 	// namespace generation that the helper joined.
@@ -414,7 +415,7 @@ func startSession(ctx context.Context, b backend, target testcontainers.Containe
 		return nil, nshelper.InvalidRequest("create the capture output: %w", err)
 	}
 	s := &Session{backend: b, request: req, target: state}
-	s.report = Report{
+	s.report = Report{SchemaVersion: 1,
 		ContainerID: id, Network: req.Network, Interface: req.Interface, MACAddress: state.MAC,
 		SandboxID: state.SandboxID, TargetStartedAt: state.StartedAt, HelperImage: req.HelperImage,
 		Filter: req.Filter, SnapLen: req.SnapLen, MaxPackets: req.MaxPackets, MaxBytes: req.maxBytes(),
@@ -978,8 +979,18 @@ func (s *Session) SettlementAllowance() time.Duration {
 // it waits for a Stop that is already running, and a Stop that already
 // finished is not repeated.
 //
+// Deprecated: As of v1.3.0, use SettleReport. The legacy finalize.CaptureSettler
+// interface requires this method. Session will stop satisfying it when the
+// method is removed.
+//
 //purpose:evidence,lifetime
-func (s *Session) Settle(ctx context.Context) (any, error) {
+func (s *Session) Settle(ctx context.Context) (any, error) { return s.SettleReport(ctx) }
+
+// SettleReport stops the capture and returns its report with only the output
+// base name. Repeated calls return the first result, including any error.
+//
+//purpose:evidence,lifetime
+func (s *Session) SettleReport(ctx context.Context) (Report, error) {
 	report, err := s.Stop(ctx)
 	if report.Output != "" {
 		report.Output = filepath.Base(report.Output)

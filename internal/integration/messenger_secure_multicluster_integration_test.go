@@ -267,7 +267,7 @@ func checkMixedMessengerPeers(t *testing.T, ctx context.Context, cluster *ceph.C
 	daemons := []string{"mon.a", fmt.Sprintf("osd.%d", clusteraccess.OSDs(t, cluster)[0].ID)}
 	if filesystem != nil {
 		for _, mds := range filesystem.MDSs() {
-			daemons = append(daemons, "mds."+mds.ID)
+			daemons = append(daemons, "mds."+mds.DaemonName)
 		}
 	}
 	mode := "default"

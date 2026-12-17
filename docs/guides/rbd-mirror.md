@@ -43,7 +43,7 @@ import rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
    [`rbd/expect`](rbd-expect.md) evaluates one captured observation
    against a stated cohort or replay. `BindNamespace` observes extra namespace
    pairs.
-   `Daemon.Remove`, `AddDaemon`, `Daemon.InterruptPeerLink` and `Rebootstrap`
+   `Daemon.Remove`, `AddDaemon`, `Daemon.InterruptPeerLink` and `RebootstrapPeer`
    change the receiving side for HA and recovery scenarios.
 6. **Clean up**: register the clusters' cleanup first and the mirror's after,
    so the mirror is terminated first; terminate a non-nil `*Container` even after

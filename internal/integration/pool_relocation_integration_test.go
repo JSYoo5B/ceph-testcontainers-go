@@ -162,7 +162,7 @@ func TestPoolPGRelocation(t *testing.T) {
 					t.Fatal("move pool to slow class", err)
 				}
 				moved, err := harness.PoolHandle(t, ctx, cluster, poolName).Status(ctx)
-				if err != nil || moved.ID != original.ID || moved.CRUSHRule == original.CRUSHRule || moved.Size != 1 {
+				if err != nil || moved.ID != original.ID || moved.CRUSHRuleID == original.CRUSHRuleID || moved.Size != 1 {
 					t.Fatalf("pool rule was not replaced in place: %+v %v", moved, err)
 				}
 				// The slow OSD becomes primary while the objects remain on the
@@ -188,7 +188,7 @@ func TestPoolPGRelocation(t *testing.T) {
 					t.Fatal("return pool to fast class", err)
 				}
 				returned, err := harness.PoolHandle(t, ctx, cluster, poolName).Status(ctx)
-				if err != nil || returned.ID != original.ID || returned.CRUSHRule != original.CRUSHRule {
+				if err != nil || returned.ID != original.ID || returned.CRUSHRuleID != original.CRUSHRuleID {
 					t.Fatalf("original CreatePool rule was not reused: %+v %v", returned, err)
 				}
 				if err := harness.PoolHandle(t, ctx, cluster, poolName).SetPlacement(ctx, ceph.PoolPlacement{DeviceClass: "fast"}); err != nil {
@@ -212,10 +212,10 @@ func TestPoolPGRelocation(t *testing.T) {
 					state, err := pool.Status(ctx)
 					if err != nil || state.ID != original.ID || state.Size != original.Size || state.MinSize != original.MinSize || state.Quota != original.Quota ||
 						state.PGNum != count || state.PGPlacementNum != count || state.PGNumTarget != count || state.PGPlacementNumTarget != count ||
-						(state.CRUSHRule == original.CRUSHRule) != (osd == fast.ID) {
+						(state.CRUSHRuleID == original.CRUSHRuleID) != (osd == fast.ID) {
 						t.Fatalf("%s: unexpected pool policy %+v (original %+v): %v", phase, state, original, err)
 					}
-					t.Logf("%s pool=%d rule=%d PGs=%d", phase, state.ID, state.CRUSHRule, state.PGNum)
+					t.Logf("%s pool=%d rule=%d PGs=%d", phase, state.ID, state.CRUSHRuleID, state.PGNum)
 					probe(t, phase)
 				}
 				check("baseline", original.PGNum, fast.ID)

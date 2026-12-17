@@ -48,12 +48,15 @@ var errSyncPeriodChanged = errors.New("the committed period changed; start a new
 // separated by a gap, or by the polling interval, do not establish the
 // transitions in between.
 type SyncWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *SyncStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            SyncStatus
-	Ready             bool
-	Err               error
+	// Deprecated: As of v1.3.0, use Payload.
+	Status SyncStatus
+	Ready  bool
+	Err    error
 }
 
 // SyncWatch is a running watch of one zone's sync state. One goroutine reads
@@ -167,6 +170,9 @@ func (f *Fixture) WatchSync(ctx context.Context, cfg ceph.WatchConfig, zoneName 
 			s.DataSources = slices.Clone(s.DataSources)
 			e := SyncWatchEvent{Status: s, Err: err, Ready: err == nil && syncStatusReady(s, sources)}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})
@@ -236,11 +242,14 @@ func syncWatchSource(status SyncStatus, name string) (DataSyncStatus, bool) {
 // separated by a gap, or by the polling interval, do not establish the
 // transitions in between.
 type BucketSyncWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *BucketSyncStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            BucketSyncStatus
-	Err               error
+	// Deprecated: As of v1.3.0, use Payload.
+	Status BucketSyncStatus
+	Err    error
 }
 
 // BucketSyncWatch is a running watch of one bucket checkpoint. It behaves as
@@ -329,6 +338,9 @@ func (g *SyncGroup) WatchBucketSync(ctx context.Context, cfg ceph.WatchConfig, p
 		Event: func(m watch.Meta, s BucketSyncStatus, err error) BucketSyncWatchEvent {
 			e := BucketSyncWatchEvent{Status: s, Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})
@@ -412,11 +424,14 @@ func (p *bucketSyncWatchPins) read(ctx context.Context, f *Fixture, pipeID, sour
 // separated by a gap, or by the polling interval, do not establish the stages
 // in between.
 type BucketPolicyWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *BucketSyncPolicyStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            BucketSyncPolicyStatus
-	Err               error
+	// Deprecated: As of v1.3.0, use Payload.
+	Status BucketSyncPolicyStatus
+	Err    error
 }
 
 // BucketPolicyWatch is a running watch of one bucket policy import. It
@@ -525,6 +540,9 @@ func (g *SyncGroup) WatchBucketPolicy(ctx context.Context, cfg ceph.WatchConfig,
 			s.Buckets = slices.Clone(s.Buckets)
 			e := BucketPolicyWatchEvent{Status: s, Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})

@@ -535,7 +535,7 @@ func runCephFSRetainedClient(t *testing.T, failover cephFSFailover, opts ...test
 	}
 	var daemon *cephfs.MDS
 	for _, member := range fs.MDSs() {
-		if member.ID == old.Name {
+		if member.DaemonName == old.Name {
 			daemon = member
 		}
 	}
@@ -1106,7 +1106,7 @@ func runCephFSLateReconnect(t *testing.T) {
 	old, takeover := before.Active[0], before.Standby[0]
 	var daemon *cephfs.MDS
 	for _, member := range fs.MDSs() {
-		if member.ID == old.Name {
+		if member.DaemonName == old.Name {
 			daemon = member
 		}
 	}
@@ -2049,7 +2049,7 @@ func (m *cephFSSingleMDS) killMDS(t *testing.T, ctx context.Context) (*cephfs.MD
 	t.Helper()
 	var daemon *cephfs.MDS
 	for _, member := range m.FS.MDSs() {
-		if member.ID == m.MDS.Name {
+		if member.DaemonName == m.MDS.Name {
 			daemon = member
 		}
 	}

@@ -16,8 +16,8 @@ import (
 // original container back in both.
 func SwapGatewayContainer(cluster *ceph.Container, gateway *rgw.Gateway, seam testcontainers.Container) func() {
 	service := "rgw"
-	if gateway.GatewayName != "default" {
-		service += ":" + gateway.GatewayName
+	if gateway.DaemonName != "default" {
+		service += ":" + gateway.DaemonName
 	}
 	original := gateway.Container
 	record := func(ctr testcontainers.Container) {

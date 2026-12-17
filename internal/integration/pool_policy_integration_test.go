@@ -99,11 +99,11 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=20,check=Tr
 					t.Fatal(err)
 				}
 				state, err := harness.PoolHandle(t, ctx, cluster, "tc-policy").Status(ctx)
-				if err != nil || state.ID != initial.ID || state.Size != size || state.MinSize != minSize || state.PGNum != initial.PGNum || state.CRUSHRule != initial.CRUSHRule || state.Quota != initial.Quota {
+				if err != nil || state.ID != initial.ID || state.Size != size || state.MinSize != minSize || state.PGNum != initial.PGNum || state.CRUSHRuleID != initial.CRUSHRuleID || state.Quota != initial.Quota {
 					t.Fatalf("policy mutation changed identity/layout: %+v %v", state, err)
 				}
 
-				t.Logf("pool %d size=%d min_size=%d rule=%d", state.ID, state.Size, state.MinSize, state.CRUSHRule)
+				t.Logf("pool %d size=%d min_size=%d rule=%d", state.ID, state.Size, state.MinSize, state.CRUSHRuleID)
 				probe("verify")
 			}
 			for _, size := range []struct{ size, min int }{{3, 2}, {2, 1}} {

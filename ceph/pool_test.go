@@ -233,5 +233,5 @@ func poolFixtureCluster(ctr testcontainers.Container, count int) *Container {
 // createdPoolOutput answers the native read that CreatePool makes last, for
 // fixtures that do not model the created pool.
 func createdPoolOutput() map[string]string {
-	return map[string]string{"osd pool ls detail --format json": `[{"pool_id":9,"pool_name":"fixture","type":1,"size":3,"min_size":2,"pg_num":8,"crush_rule":3}]`}
+	return map[string]string{"osd pool ls detail --format json": `[{"pool_id":9,"pool_name":"fixture","type":1,"size":3,"min_size":2,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`}
 }

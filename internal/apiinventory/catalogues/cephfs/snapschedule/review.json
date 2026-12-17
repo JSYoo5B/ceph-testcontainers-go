@@ -2,9 +2,9 @@
   "schema": "ceph-api-naming-review/v2",
   "package": "cephfs/snapschedule",
   "declarations_sha256": "a898fc1669f04346780484eca7fe2cc42d821cdd5988c65951fba0403549658e",
-  "members_sha256": "0efffdc923de489a2fe27eebfcc29af84a22b1b4b39b082707c86dd4e36326ea",
+  "members_sha256": "dc9d1e114e148c2daf99647cb6f1aa5a4af141bfe96d9d69a2b286e21e9ac32b",
   "declarations": 12,
-  "members": 25,
+  "members": 26,
   "review": "api-naming.md",
   "page": "cephfs/snapschedule/README.md"
 }

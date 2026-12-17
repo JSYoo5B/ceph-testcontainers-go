@@ -81,7 +81,7 @@ func (ctr *cephFSDataPoolsFixture) Exec(ctx context.Context, args []string, _ ..
 			kind  int
 			flags string
 		}{{ctr.metadataID, "metadata", 1, ""}, {ctr.defaultID, "data", 1, ""}, {ctr.targetID, "extra", ctr.poolType, ctr.flags}} {
-			pools = append(pools, map[string]any{"pool_id": p.id, "pool_name": p.name, "type": p.kind, "flags_names": p.flags, "size": 2, "min_size": 1, "pg_num": 8})
+			pools = append(pools, map[string]any{"pool_id": p.id, "pool_name": p.name, "type": p.kind, "flags_names": p.flags, "size": 2, "min_size": 1, "pg_num": 8, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "quota_max_bytes": 0, "quota_max_objects": 0})
 		}
 		output = marshal(pools)
 	case "osd pool application get extra --format json":

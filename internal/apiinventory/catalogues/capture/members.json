@@ -2,8 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "capture",
-  "count": 56,
+  "count": 60,
   "types": {
+    "capture.ArchiveFile": [
+      "ArchiveFile.Reader field io.ReadCloser",
+      "ArchiveFile.SHA256 field string",
+      "ArchiveFile.Size field int64"
+    ],
     "capture.FileReport": [
       "FileReport.ByteOrder field string `json:\"byte_order,omitempty\"`",
       "FileReport.BytesRead field int64 `json:\"bytes_read\"`",
@@ -42,6 +47,7 @@
       "Report.RetrievedBytes field int64 `json:\"retrieved_bytes\"`",
       "Report.RetrievedSHA256 field string `json:\"retrieved_sha256,omitempty\"`",
       "Report.SandboxID field string `json:\"sandbox_id\"`",
+      "Report.SchemaVersion field int `json:\"schema_version\"`",
       "Report.SnapLen field int `json:\"snaplen\"`",
       "Report.StartedAt field time.Time `json:\"started_at\"`",
       "Report.Statistics field Statistics `json:\"statistics\"`",

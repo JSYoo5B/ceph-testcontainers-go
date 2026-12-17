@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 390,
+  "count": 400,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -52,6 +52,36 @@
       "current": "ceph.BlocklistEntry",
       "kind": "type",
       "proposed": "ceph.BlocklistEntry",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHBucket",
+      "kind": "type",
+      "proposed": "ceph.CRUSHBucket",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHChild",
+      "kind": "type",
+      "proposed": "ceph.CRUSHChild",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHDevice",
+      "kind": "type",
+      "proposed": "ceph.CRUSHDevice",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHHierarchy",
+      "kind": "type",
+      "proposed": "ceph.CRUSHHierarchy",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHPool",
+      "kind": "type",
+      "proposed": "ceph.CRUSHPool",
       "decision": "baseline"
     },
     {
@@ -884,6 +914,30 @@
       "current": "ceph.ErrWatchOverflow",
       "kind": "var",
       "proposed": "ceph.ErrWatchOverflow",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionAllocationRefused",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionAllocationRefused",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionByteCeiling",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionByteCeiling",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionUnknown",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionUnknown",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionUnreached",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionUnreached",
       "decision": "baseline"
     },
     {
@@ -2013,6 +2067,14 @@
       "signature": "func(ctx context.Context) ([]BlocklistEntry, error)",
       "receiver": "*Observer",
       "proposed": "ceph.Observer.BlocklistEntries",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Observer.CRUSHHierarchy",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (CRUSHHierarchy, error)",
+      "receiver": "*Observer",
+      "proposed": "ceph.Observer.CRUSHHierarchy",
       "decision": "baseline"
     },
     {

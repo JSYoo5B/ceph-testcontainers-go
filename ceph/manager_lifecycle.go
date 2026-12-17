@@ -14,6 +14,9 @@ import (
 )
 
 // ManagerContainer is an owned active or standby manager.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type ManagerContainer struct {
 	testcontainers.Container
 	DaemonName  string

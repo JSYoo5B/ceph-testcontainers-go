@@ -70,9 +70,6 @@ type osdDeviceClaim struct {
 	creation *atomic.Bool
 }
 
-// claim admits the device of osd under lease before the OSD's container is
-// created. creation must be the one-shot of the recipe that will start the OSD,
-// and must not be spent yet.
 // osdClaimConflict is what a held claim shares with a lease and a device.
 type osdClaimConflict uint8
 
@@ -99,6 +96,9 @@ func (c *osdDeviceClaim) conflict(lease string, device osdBlockDevice) osdClaimC
 	return osdClaimFree
 }
 
+// claim admits the device of osd under lease before the OSD's container is
+// created. creation must be the one-shot of the recipe that will start the OSD,
+// and must not be spent yet.
 func (s *osdDeviceClaims) claim(osd int, lease string, device osdBlockDevice, creation *atomic.Bool) error {
 	switch {
 	case osd < 0:

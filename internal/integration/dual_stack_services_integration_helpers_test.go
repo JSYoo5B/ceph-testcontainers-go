@@ -508,7 +508,7 @@ func mdsContainer(t *testing.T, cluster *ceph.Container, name string) testcontai
 	t.Helper()
 	for _, fs := range cephfs.Filesystems(cluster) {
 		for _, mds := range fs.MDSs() {
-			if mds.ID == name {
+			if mds.DaemonName == name {
 				return mds.Container
 			}
 		}

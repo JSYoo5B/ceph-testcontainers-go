@@ -44,6 +44,9 @@ func Start(ctx context.Context, c *ceph.Container, config Config, opts ...testco
 // Filesystems returns the cluster's owned filesystem descriptors sorted by
 // filesystem name, including a descriptor whose setup partially failed. The
 // cluster owns their MDS containers.
+// This local snapshot waits for concurrent topology edits to finish.
+// Its slice-only signature cannot report cancellation or distinguish it
+// from an empty inventory.
 //
 //purpose:observation
 func Filesystems(c *ceph.Container) []*Filesystem {

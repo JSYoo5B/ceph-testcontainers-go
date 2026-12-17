@@ -2,8 +2,14 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "capture",
-  "count": 36,
+  "count": 39,
   "entries": [
+    {
+      "current": "capture.ArchiveFile",
+      "kind": "type",
+      "proposed": "capture.ArchiveFile",
+      "decision": "baseline"
+    },
     {
       "current": "capture.DefaultReadyTimeout",
       "kind": "const",
@@ -163,11 +169,27 @@
       "decision": "baseline"
     },
     {
+      "current": "capture.Session.OpenCaptureFile",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (ArchiveFile, error)",
+      "receiver": "*Session",
+      "proposed": "capture.Session.OpenCaptureFile",
+      "decision": "baseline"
+    },
+    {
       "current": "capture.Session.Settle",
       "kind": "method",
       "signature": "func(ctx context.Context) (any, error)",
       "receiver": "*Session",
       "proposed": "capture.Session.Settle",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture.Session.SettleReport",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (Report, error)",
+      "receiver": "*Session",
+      "proposed": "capture.Session.SettleReport",
       "decision": "baseline"
     },
     {

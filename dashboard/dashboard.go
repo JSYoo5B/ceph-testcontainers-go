@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -907,7 +906,7 @@ func (s *state) checkAccount(ctx context.Context) error {
 		Username string `json:"username"`
 		Name     string `json:"name"`
 	}
-	if err := json.Unmarshal(data, &account); err != nil {
+	if err := strictjson.Decode(data, &account, strictjson.Options{RejectNull: true}); err != nil {
 		return errors.New("decode dashboard account")
 	}
 	if account.Username != s.username || s.accountMarker == "" || account.Name != s.accountMarker {
@@ -992,6 +991,8 @@ func multiclusterValue(ctx context.Context, c *ceph.Container) (string, bool, er
 }
 
 // managerOption reads the unmasked mgr entry that the module commands write.
+// Decode locally to distinguish an absent option from an explicitly empty
+// value and to reject ambiguous unmasked entries before restoring a setting.
 func managerOption(ctx context.Context, c *ceph.Container, name string) (string, bool, error) {
 	data, err := c.Ceph(ctx, "config", "dump", "--format", "json")
 	if err != nil {

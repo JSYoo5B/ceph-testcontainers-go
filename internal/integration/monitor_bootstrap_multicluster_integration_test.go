@@ -164,7 +164,7 @@ func TestMultiClusterMonitorBootstrapRefresh(t *testing.T) {
 			for i, cluster := range []*ceph.Container{source, destination} {
 				var mdss []monReplacementExecDaemon
 				for _, mds := range []*cephfs.Filesystem{sourceFS, destinationFS}[i].MDSs() {
-					mdss = append(mdss, monReplacementExecDaemon{Daemon: "mds." + mds.ID, Container: mds.Container, Socket: "/var/run/ceph/ceph-mds." + mds.ID + ".asok"})
+					mdss = append(mdss, monReplacementExecDaemon{Daemon: "mds." + mds.DaemonName, Container: mds.Container, Socket: "/var/run/ceph/ceph-mds." + mds.DaemonName + ".asok"})
 				}
 				recorder := newMonReplacementRecorder([]string{"source", "destination"}[i], withSockets(t, cluster), monReplacementDefaultBounds, stopped...).withDaemons(mdss...)
 				t.Cleanup(func() { finishMonReplacement(t, recorder) })
@@ -199,7 +199,7 @@ func TestMultiClusterMonitorBootstrapRefresh(t *testing.T) {
 			if localOnlyHosts != originalRBDHosts || localOnlyKey != originalRBDKey {
 				t.Fatal("local RBD refresh implicitly changed remote peer bootstrap")
 			}
-			if err := rbdMirror.Rebootstrap(ctx); err != nil {
+			if _, err := rbdMirror.RebootstrapPeer(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if harness.RBDScenarioPeer(t, ctx, rbdMirror, pool) != originalRBDPeer {

@@ -48,7 +48,7 @@ func (h DebugLevelHandle) GoString() string { return h.String() }
 //purpose:observation
 func (h *DebugLevelHandle) Receipt() DebugLevelReceipt {
 	if h == nil || h.state == nil {
-		return DebugLevelReceipt{Transitions: []DebugLevelTransition{}}
+		return DebugLevelReceipt{SchemaVersion: 1, Transitions: []DebugLevelTransition{}}
 	}
 	s := h.state
 	s.mu.Lock()
@@ -234,7 +234,7 @@ type debugLevelState struct {
 // was opened. Nothing was applied, so no registry slot is held.
 func debugNotApplied(setting DebugLevelSetting, cause error) (*DebugLevelHandle, error) {
 	s := &debugLevelState{setting: setting, now: time.Now,
-		receipt: DebugLevelReceipt{Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
+		receipt: DebugLevelReceipt{SchemaVersion: 1, Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
 	return s.refuse(cause)
 }
 
@@ -325,7 +325,7 @@ type setRefusal interface {
 func openDebugLevel(ctx context.Context, registry overridehook.DebugWindows, target overridehook.DebugTarget, setting DebugLevelSetting, owned string, bound time.Duration, now func() time.Time) (*DebugLevelHandle, error) {
 	s := &debugLevelState{registry: registry, key: setting.Daemon + "/" + setting.Name, target: target, setting: setting,
 		owned: owned, bound: bound, now: now, lock: make(chan struct{}, 1),
-		receipt: DebugLevelReceipt{Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
+		receipt: DebugLevelReceipt{SchemaVersion: 1, Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
 	if err := registry.Reserve(s.key, s); err != nil {
 		return s.refuse(err)
 	}

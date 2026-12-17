@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 421,
+  "count": 450,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -16,6 +16,39 @@
       "BlocklistEntry.Address field string",
       "BlocklistEntry.Range field bool",
       "BlocklistEntry.Until field time.Time"
+    ],
+    "ceph.CRUSHBucket": [
+      "CRUSHBucket.Children field []CRUSHChild",
+      "CRUSHBucket.Class field string",
+      "CRUSHBucket.ID field int",
+      "CRUSHBucket.Name field string",
+      "CRUSHBucket.Type field string",
+      "CRUSHBucket.Weight field float64"
+    ],
+    "ceph.CRUSHChild": [
+      "CRUSHChild.ID field int",
+      "CRUSHChild.Weight field float64"
+    ],
+    "ceph.CRUSHDevice": [
+      "CRUSHDevice.Class field string",
+      "CRUSHDevice.ID field int",
+      "CRUSHDevice.Name field string",
+      "CRUSHDevice.Reweight field float64",
+      "CRUSHDevice.UUID field string"
+    ],
+    "ceph.CRUSHHierarchy": [
+      "CRUSHHierarchy.Buckets field []CRUSHBucket",
+      "CRUSHHierarchy.Devices field []CRUSHDevice",
+      "CRUSHHierarchy.Epoch field uint32",
+      "CRUSHHierarchy.FSID field string",
+      "CRUSHHierarchy.Pools field []CRUSHPool"
+    ],
+    "ceph.CRUSHPool": [
+      "CRUSHPool.ID field int64",
+      "CRUSHPool.Name field string",
+      "CRUSHPool.Placement field *PoolPlacement",
+      "CRUSHPool.RuleID field int",
+      "CRUSHPool.RuleName field string"
     ],
     "ceph.ClientCaps": [
       "ClientCaps.MDS field string",
@@ -196,6 +229,7 @@
       "HealthWatchEvent.Finished field time.Time",
       "HealthWatchEvent.Health field HealthSnapshot",
       "HealthWatchEvent.Kind field WatchEventKind",
+      "HealthWatchEvent.Payload field *HealthSnapshot",
       "HealthWatchEvent.Sequence field uint64",
       "HealthWatchEvent.Started field time.Time"
     ],
@@ -254,6 +288,7 @@
       "ManagerWatchEvent.Err field error",
       "ManagerWatchEvent.Finished field time.Time",
       "ManagerWatchEvent.Kind field WatchEventKind",
+      "ManagerWatchEvent.Payload field *ManagerStatus",
       "ManagerWatchEvent.Sequence field uint64",
       "ManagerWatchEvent.Services field map[string]string",
       "ManagerWatchEvent.Started field time.Time",
@@ -292,6 +327,7 @@
       "MonitorWatchEvent.Leader field string",
       "MonitorWatchEvent.Members field []DaemonAddress",
       "MonitorWatchEvent.MonMapEpoch field uint64",
+      "MonitorWatchEvent.Payload field *QuorumStatus",
       "MonitorWatchEvent.Quorum field []string",
       "MonitorWatchEvent.Sequence field uint64",
       "MonitorWatchEvent.Started field time.Time",
@@ -368,6 +404,7 @@
       "OSDWatchEvent.Err field error",
       "OSDWatchEvent.Finished field time.Time",
       "OSDWatchEvent.Kind field WatchEventKind",
+      "OSDWatchEvent.Payload field *[]OSDState",
       "OSDWatchEvent.Sequence field uint64",
       "OSDWatchEvent.Started field time.Time",
       "OSDWatchEvent.States field []OSDState"
@@ -457,6 +494,7 @@
       "PoolPGWatchEvent.Err field error",
       "PoolPGWatchEvent.Finished field time.Time",
       "PoolPGWatchEvent.Kind field WatchEventKind",
+      "PoolPGWatchEvent.Payload field *PoolPGSnapshot",
       "PoolPGWatchEvent.Sequence field uint64",
       "PoolPGWatchEvent.Snapshot field PoolPGSnapshot",
       "PoolPGWatchEvent.Started field time.Time"
@@ -473,6 +511,7 @@
     "ceph.PoolState": [
       "PoolState.AutoscaleMode field string",
       "PoolState.CRUSHRule field int",
+      "PoolState.CRUSHRuleID field int",
       "PoolState.ErasureCodeProfile field string",
       "PoolState.Flags field string",
       "PoolState.ID field int64",

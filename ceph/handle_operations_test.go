@@ -286,7 +286,7 @@ func (ctr *listingContainer) Exec(ctx context.Context, args []string, opts ...tc
 }
 
 func idListing(id string) string {
-	return `[{"pool_id":` + id + `,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3}]`
+	return `[{"pool_id":` + id + `,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`
 }
 
 // A CreatePool that returns without an error has read the native ID of its

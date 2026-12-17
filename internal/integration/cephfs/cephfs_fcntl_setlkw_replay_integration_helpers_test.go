@@ -38,7 +38,7 @@ func testCephFSFcntlSetlkwReplay(t *testing.T) {
 	old, successor := before.Active[0], before.Standby[0]
 	var daemon *cephfs.MDS
 	for _, member := range m.FS.MDSs() {
-		if member.ID == old.Name {
+		if member.DaemonName == old.Name {
 			daemon = member
 		}
 	}

@@ -30,28 +30,28 @@ func awaitPoolPGWatchEvent(t *testing.T, w *ceph.PoolPGWatch, poolID int64, last
 		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
 	}, func(event ceph.PoolPGWatchEvent) bool {
 		t.Helper()
-		if event.Snapshot.PoolBefore.ID != poolID || event.Snapshot.PoolAfter.ID != poolID {
-			t.Fatalf("%s: event %d reports pool %d/%d, want %d", what, event.Sequence, event.Snapshot.PoolBefore.ID, event.Snapshot.PoolAfter.ID, poolID)
+		if event.Payload.PoolBefore.ID != poolID || event.Payload.PoolAfter.ID != poolID {
+			t.Fatalf("%s: event %d reports pool %d/%d, want %d", what, event.Sequence, event.Payload.PoolBefore.ID, event.Payload.PoolAfter.ID, poolID)
 		}
 		if match(event) {
 			return true
 		}
-		t.Logf("%s: event %d %s epochs %d..%d: %s", what, event.Sequence, event.Kind, event.Snapshot.OSDMapEpochBefore, event.Snapshot.OSDMapEpochAfter, poolPGWatchStates(event))
+		t.Logf("%s: event %d %s epochs %d..%d: %s", what, event.Sequence, event.Kind, event.Payload.OSDMapEpochBefore, event.Payload.OSDMapEpochAfter, poolPGWatchStates(event))
 
 		return false
 	})
 }
 
 func poolPGWatchStates(event ceph.PoolPGWatchEvent) string {
-	states := make([]string, len(event.Snapshot.PGs))
-	for i, pg := range event.Snapshot.PGs {
+	states := make([]string, len(event.Payload.PGs))
+	for i, pg := range event.Payload.PGs {
 		states[i] = string(pg.PGID) + "=" + pg.State
 	}
 	return strings.Join(states, " ")
 }
 
 func poolPGWatchRow(event ceph.PoolPGWatchEvent, id ceph.PGID) (ceph.PGState, bool) {
-	for _, pg := range event.Snapshot.PGs {
+	for _, pg := range event.Payload.PGs {
 		if pg.PGID == id {
 			return pg, true
 		}
@@ -61,7 +61,7 @@ func poolPGWatchRow(event ceph.PoolPGWatchEvent, id ceph.PGID) (ceph.PGState, bo
 
 func poolPGWatchAllClean(t *testing.T, event ceph.PoolPGWatchEvent, count int) bool {
 	t.Helper()
-	result, err := expect.PGs{Count: count, State: "active+clean"}.Evaluate(event.Snapshot)
+	result, err := expect.PGs{Count: count, State: "active+clean"}.Evaluate(*event.Payload)
 	if err != nil {
 		t.Fatalf("event %d: %v", event.Sequence, err)
 	}
@@ -139,8 +139,8 @@ func testPoolPGWatch(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	if first.Kind != ceph.WatchBaseline || first.Sequence != 1 || !poolPGWatchAllClean(t, first, pgCount) {
 		t.Fatalf("baseline = %+v", first)
 	}
-	poolID := first.Snapshot.PoolBefore.ID
-	t.Logf("baseline: pool %d, epochs %d..%d, read %v", poolID, first.Snapshot.OSDMapEpochBefore, first.Snapshot.OSDMapEpochAfter, first.Finished.Sub(first.Started))
+	poolID := first.Payload.PoolBefore.ID
+	t.Logf("baseline: pool %d, epochs %d..%d, read %v", poolID, first.Payload.OSDMapEpochBefore, first.Payload.OSDMapEpochAfter, first.Finished.Sub(first.Started))
 
 	const object = "while-degraded"
 	mappedPG := func() ceph.PGID {
@@ -181,7 +181,7 @@ func testPoolPGWatch(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 		tokens := strings.Split(pg.State, "+")
 		return ok && slices.Contains(tokens, "active") && (slices.Contains(tokens, "degraded") || slices.Contains(tokens, "undersized")) && !slices.Contains(pg.Acting, target.ID)
 	})
-	if degraded.Snapshot.FSID != first.Snapshot.FSID || degraded.Snapshot.OSDMapEpochAfter <= first.Snapshot.OSDMapEpochAfter {
+	if degraded.Payload.FSID != first.Payload.FSID || degraded.Payload.OSDMapEpochAfter <= first.Payload.OSDMapEpochAfter {
 		t.Fatalf("degraded event = %+v", degraded)
 	}
 	t.Logf("degraded: event %d %s, observed %v after the stop returned: %s", degraded.Sequence, degraded.Kind, degraded.Finished.Sub(stopped), poolPGWatchStates(degraded))

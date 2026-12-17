@@ -54,7 +54,7 @@ func TestPoolOverrideOriginalRule(t *testing.T) {
 	ctr := relocationFixture()
 	const detail = "osd pool ls detail --format json"
 	const dump = "osd crush rule dump --format json"
-	rule := poolPlacementRuleName("fixture", PoolConfig{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
+	rule := poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
 	ctr.Output[dump] = strings.TrimSuffix(relocationRules, "]") + `,{"rule_id":4,"rule_name":"` + rule + `","steps":[{"op":"take","item_name":"default~ssd"},{"op":"choose_firstn","type":"osd","num":0},{"op":"emit"}]}]`
 	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
 	h, err := p.OverridePlacement(t.Context(), PoolPlacement{DeviceClass: "ssd"})

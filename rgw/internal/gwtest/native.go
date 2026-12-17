@@ -143,10 +143,10 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 		result = map[string]any{"services": map[string]any{"rgw": map[string]any{"daemons": map[string]any{"summary": "", "10": map[string]any{"metadata": map[string]any{"hostname": "test-gateway", "pid": "1", "frontend_config#0": "beast port=7480", "zonegroup_id": "group-id", "zonegroup_name": "active-group", "zone_id": "zone-id", "zone_name": "active-zone", "realm_id": f.Group["realm_id"], "realm_name": ""}}}}}}
 	case args[0] == "ceph" && slices.Equal(Command(args), []string{"osd", "pool", "ls", "detail"}):
 		result = []map[string]any{
-			{"pool_id": f.PoolID, "pool_name": "index", "type": f.PoolType, "size": 2, "min_size": 1, "pg_num": 1},
-			{"pool_id": 2, "pool_name": "extra", "type": 1, "size": 2, "min_size": 1, "pg_num": 1},
-			{"pool_id": 3, "pool_name": "data", "type": 1, "size": 2, "min_size": 1, "pg_num": 1},
-			{"pool_id": 4, "pool_name": "ec-data", "type": 3, "size": 3, "min_size": 3, "pg_num": 1},
+			{"pool_id": f.PoolID, "pool_name": "index", "type": f.PoolType, "size": 2, "min_size": 1, "pg_num": 1, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0},
+			{"pool_id": 2, "pool_name": "extra", "type": 1, "size": 2, "min_size": 1, "pg_num": 1, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0},
+			{"pool_id": 3, "pool_name": "data", "type": 1, "size": 2, "min_size": 1, "pg_num": 1, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0},
+			{"pool_id": 4, "pool_name": "ec-data", "type": 3, "size": 3, "min_size": 3, "pg_num": 1, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0},
 		}
 	case args[0] == "radosgw-admin":
 		return f.adminReply(original, args)

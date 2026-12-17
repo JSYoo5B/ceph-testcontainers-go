@@ -108,7 +108,7 @@ func integrationNativePoolPGs(t *testing.T, ctx context.Context, cluster *ceph.C
 			}
 			result = ceph.PoolState{ID: *p.ID, Name: p.Name, Type: kind, Size: *p.Size, MinSize: *p.MinSize,
 				PGNum: *p.PGNum, PGNumTarget: p.PGNumTarget, PGNumPending: p.PGNumPending, PGPlacementNum: p.PGPlacementNum,
-				PGPlacementNumTarget: p.PGPlacementTarget, CRUSHRule: *p.CRUSHRule, AutoscaleMode: *p.AutoscaleMode, ErasureCodeProfile: *p.ErasureCodeProfile,
+				PGPlacementNumTarget: p.PGPlacementTarget, CRUSHRuleID: *p.CRUSHRule, CRUSHRule: *p.CRUSHRule, AutoscaleMode: *p.AutoscaleMode, ErasureCodeProfile: *p.ErasureCodeProfile, //nolint:staticcheck // Check both released and current rule fields.
 				Flags: *p.Flags, Quota: ceph.PoolQuota{MaxBytes: *p.QuotaBytes, MaxObjects: *p.QuotaObjects}}
 		}
 		if result.Name != name {

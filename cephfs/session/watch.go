@@ -78,16 +78,19 @@ type Change struct {
 // the previous daemon's list. The baseline has only Sessions. Each event has
 // its own slices, which the consumer may keep or change.
 type WatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *[]Session
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
 	MaxMDS            int
 	Before, After     []RankHolder
-	Sessions          []Session
-	Added, Removed    []Session
-	Changed           []Change
-	Rebaselined       []int
-	Err               error
+	// Deprecated: As of v1.3.0, use Payload.
+	Sessions       []Session
+	Added, Removed []Session
+	Changed        []Change
+	Rebaselined    []int
+	Err            error
 }
 
 // Watcher is a running watch of the client sessions of one filesystem. One
@@ -406,6 +409,9 @@ func startWatch(ctx context.Context, settings watch.Settings, name string, read 
 				e.MaxMDS = s.maxMDS
 				e.Sessions, e.Added, e.Removed = append([]Session{}, s.sessions...), slices.Clone(s.added), slices.Clone(s.removed)
 				e.Changed, e.Rebaselined = slices.Clone(s.changed), slices.Clone(s.rebaselined)
+			}
+			if err == nil {
+				e.Payload = &e.Sessions
 			}
 			return e
 		},

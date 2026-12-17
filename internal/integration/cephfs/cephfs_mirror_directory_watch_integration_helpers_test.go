@@ -114,10 +114,10 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 		}
 	})
 	baseline := <-w.Events()
-	if baseline.Kind != ceph.WatchBaseline || baseline.Err != nil || !baseline.Status.Ready || baseline.Status.LastSyncedSnapshot == nil || *baseline.Status.LastSyncedSnapshot != seeded {
+	if baseline.Kind != ceph.WatchBaseline || baseline.Err != nil || !baseline.Payload.Ready || baseline.Payload.LastSyncedSnapshot == nil || *baseline.Payload.LastSyncedSnapshot != seeded {
 		t.Fatalf("CephFS directory watch baseline: %+v", baseline)
 	}
-	harness.CephFSAssertObservedIdentity(t, baseline.Status, expected, "/federation")
+	harness.CephFSAssertObservedIdentity(t, *baseline.Payload, expected, "/federation")
 
 	// A new checkpoint: the watch reports exactly its source ID and name, and
 	// only then are the destination bytes checked.
@@ -172,7 +172,7 @@ func cephFSAwaitDirectoryWatch(t *testing.T, ctx context.Context, w *cephfsmirro
 				t.Logf("CephFS directory watch gap %d: %v", event.Sequence, event.Err)
 				continue
 			}
-			s := event.Status
+			s := *event.Payload
 			t.Logf("CephFS directory watch %s %d: mapping=%s instance=%s daemon=%s state=%s ready=%t last=%v problems=%v", event.Kind, event.Sequence, s.MappingState, s.InstanceID, s.DaemonName, s.State, s.Ready, s.LastSyncedSnapshot, s.DaemonProblems)
 			harness.CephFSAssertObservedIdentity(t, s, expected, "/federation")
 			if done(s) {
