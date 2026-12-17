@@ -47,6 +47,9 @@ func TestClientCapsRejectForeignRemovedOrReplacedIdentities(t *testing.T) {
 		t.Fatal("foreign identity edited")
 	}
 	before := len(ctr.calls)
+	if err := client.UpdateCaps(t.Context(), ClientCaps{}); !errors.Is(err, ErrInvalidRequest) || len(ctr.calls) != before {
+		t.Fatalf("empty capabilities: %v", err)
+	}
 	if err := client.UpdateCaps(t.Context(), ClientCaps{OSD: "allow *\n"}); !errors.Is(err, ErrInvalidRequest) || len(ctr.calls) != before {
 		t.Fatal("invalid caps reached native command")
 	}

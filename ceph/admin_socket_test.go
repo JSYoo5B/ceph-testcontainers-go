@@ -179,3 +179,16 @@ func TestRunVolumeRemovesOnlyItsOwnVolume(t *testing.T) {
 		t.Fatalf("missing volume not treated as removed: %v", err)
 	}
 }
+
+func TestOwnedDaemonNamesRefusedBeforeCommands(t *testing.T) {
+	c, control := adminSocketCluster()
+	if _, err := c.AddMonitor(t.Context(), "a"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if _, err := c.AddManager(t.Context(), "a"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if len(control.Calls) != 0 {
+		t.Fatal(control.Calls)
+	}
+}

@@ -299,8 +299,8 @@ func TestDetachRefusesBeforeStoppingTheOSD(t *testing.T) {
 			if err == nil || detached != nil {
 				t.Fatal("detach admitted", scenario)
 			}
-			if scenario == "without volume storage" && !errors.Is(err, ErrInvalidRequest) {
-				t.Fatal("unsupported storage is not an invalid request:", err)
+			if (scenario == "without volume storage" || scenario == "network delay" || scenario == "container pause") && !errors.Is(err, ErrInvalidRequest) {
+				t.Fatalf("%s: expected an invalid request, got %v", scenario, err)
 			}
 			if f.daemon.stops != 0 || f.daemon.terminations != 0 || f.cluster.native.calls.fenced["osd-lifecycle-3"] || f.cluster.fleet.osdHandles.get(3) == nil || f.cluster.fleet.osdHandles.get(3).detaching {
 				t.Fatalf("refusal stopped, fenced or released osd.3: %v", err)
@@ -329,7 +329,7 @@ func TestPartialDetachStaysOwnedAndResumes(t *testing.T) {
 		if osd == nil || !osd.detaching || osd.detachRemoved || f.cluster.fleet.osdHandles.detachedOf(3) != nil || !f.cluster.native.calls.fenced["osd-lifecycle-3"] {
 			t.Fatalf("partial detach state %+v", osd)
 		}
-		if err := osdHandle(t, t.Context(), f.cluster, 3).Remove(t.Context()); err == nil || !strings.Contains(err.Error(), "being detached") || len(f.control.actions) != 0 {
+		if err := osdHandle(t, t.Context(), f.cluster, 3).Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "being detached") || len(f.control.actions) != 0 {
 			t.Fatal("RemoveOSD purged a detaching OSD:", err)
 		}
 		f.daemon.terminateErr = nil

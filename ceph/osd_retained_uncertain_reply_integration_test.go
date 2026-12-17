@@ -131,7 +131,7 @@ func TestRetainedOSDUncertainReopenReply(t *testing.T) {
 	if fault.calls != 1 {
 		t.Fatal("uncertain creation was replayed")
 	}
-	if err := candidate.Remove(ctx); err == nil || !strings.Contains(err.Error(), "last OSD") {
+	if err := candidate.Remove(ctx); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "last OSD") {
 		t.Fatal("last uncertain OSD was purged", err)
 	}
 	// Observe native registration and data through healthy control/client paths.

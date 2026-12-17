@@ -223,11 +223,11 @@ func TestRBDNamespaceRejectsUninitializedAndMalformedListing(t *testing.T) {
 				control.listOverride = `[{"name":"blue"},{"name":"blue"}]`
 			}
 			cluster := rbdTestCluster(control)
-			if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil {
-				t.Fatal("invalid namespace precondition accepted")
+			if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil || scenario == "no application" && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("namespace precondition: %v", err)
 			}
-			if ns, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil || ns != nil {
-				t.Fatal("invalid namespace precondition mutated Ceph")
+			if ns, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil || ns != nil || scenario == "no application" && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("namespace creation: %v", err)
 			}
 		})
 	}

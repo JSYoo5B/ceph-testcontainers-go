@@ -27,7 +27,7 @@ type TimingProfile struct {
 	// gateway, including added zones: terminating the fixture ends the
 	// condition. It sets no persistent configuration entry and changes no
 	// gateway outside the fixture. A native version outside the qualified
-	// releases returns a qualification error after startup; retain the partial
+	// releases returns ceph.ErrUnsupported after startup. Retain the partial
 	// Fixture for termination even on that error.
 	IncrementalSync bool
 	// SyncLeasePeriod replaces the 30 seconds of rgw_sync_lease_period that
