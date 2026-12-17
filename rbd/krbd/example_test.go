@@ -204,11 +204,12 @@ func ExampleRun_clone() {
 	var filesystem krbd.Filesystem = krbd.Ext4{Source: source}
 	formatter, size := "debian:bookworm-slim", "64"
 	populate := "mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null"
-	if kind == "btrfs" {
+	switch kind {
+	case "btrfs":
 		filesystem = krbd.Btrfs{Source: source}
 		formatter, size = "krbd-btrfs", "512"
 		populate = "mkfs.btrfs -K -r /seed /dev/xvdb </dev/null"
-	} else if kind == "xfs" {
+	case "xfs":
 		filesystem = krbd.XFS{Source: source}
 		formatter, size = "krbd-xfs", "512"
 		populate = `printf '%s\n' ignored '0 0' 'd--755 0 0' 'data ---644 0 0 /seed/data' '$' >/tmp/proto && mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m && dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync`
