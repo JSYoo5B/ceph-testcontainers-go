@@ -126,7 +126,7 @@ func TestReplaceClientKeyRefusesBeforeAnyChange(t *testing.T) {
 			foreign.owner = &Container{}
 			return &foreign
 		},
-		"revoked client": func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
+		"removed client": func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
 			client.removed = true
 			return client
 		},
@@ -381,7 +381,7 @@ func TestClientOperationsSettleEarlierChanges(t *testing.T) {
 			future.releaseAll()
 			if test.op == "remove" && test.applies {
 				if err == nil || !client.removed {
-					t.Fatalf("a replacement after a removal that applied returned %v (revoked %t)", err, client.removed)
+					t.Fatalf("a replacement after a removal that applied returned %v (removed %t)", err, client.removed)
 				}
 				if _, ok := future.clients["client.app"]; ok {
 					t.Fatal("the identity came back")

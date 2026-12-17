@@ -47,7 +47,7 @@ type unitHooks interface {
 	UnitOSDCount(c *ceph.Container) int
 	UnitServices(c *ceph.Container) map[string]testcontainers.Container
 	UnitRecordService(c *ceph.Container, name string, ctr testcontainers.Container)
-	UnitClientState(client *ceph.ClientConfig) (owner *ceph.Container, created, ready, revoked bool)
+	UnitClientState(client *ceph.ClientConfig) (owner *ceph.Container, created, ready, removed bool)
 	UnitApply(opts ...ceph.Option) ([]servicehook.Bootstrap, error)
 	UnitPrepare(osds int, noInitialOSDs bool, pools []ceph.PoolConfig, opts ...ceph.Option) ([]ceph.PoolConfig, []servicehook.Bootstrap, error)
 	UnitFaults(c *ceph.Container, kind string) map[string]any
@@ -232,7 +232,7 @@ func TestSetCephFSImage(c *ceph.Container, image string) { get().UnitSetCephFSIm
 // TestClientState returns a client identity's owner and lifecycle flags.
 //
 //testdouble:unit-seam-client
-func TestClientState(client *ceph.ClientConfig) (owner *ceph.Container, created, ready, revoked bool) {
+func TestClientState(client *ceph.ClientConfig) (owner *ceph.Container, created, ready, removed bool) {
 	return get().UnitClientState(client)
 }
 

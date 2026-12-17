@@ -288,7 +288,7 @@ func authorizationClientCaps(ctx context.Context, v fsbase.VolumeCommands, ident
 		}
 		result = maps.Clone(entry.Caps)
 	}
-	if result == nil && !servicehook.ClientRevoked(client) && !(identity.deauthAttempted && len(identity.remainingCaps) == 0) {
+	if result == nil && !servicehook.ClientRemoved(client) && !(identity.deauthAttempted && len(identity.remainingCaps) == 0) {
 		return nil, errors.New("subvolume principal disappeared outside this fixture")
 	}
 	return result, nil

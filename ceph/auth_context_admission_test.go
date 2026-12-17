@@ -217,7 +217,7 @@ func TestClientNativeContextErrorsRemainCausalAndSecretSafe(t *testing.T) {
 				}
 				for _, call := range control.calls {
 					if len(call) >= 2 && call[0] == "auth" && (call[1] == "del" || call[1] == "caps") {
-						t.Fatal("partial creation revoked or changed an identity")
+						t.Fatal("partial creation removed or changed an identity")
 					}
 				}
 				if stage != "key generation" && !clientAdmissionCleanupSeen(control.authFixtureContainer) {
@@ -328,7 +328,7 @@ func TestClientConfirmedNativePublicationSurvivesCancellation(t *testing.T) {
 				t.Fatalf("confirmed native completion was discarded after cancellation: %v", err)
 			}
 			if stage == "auth del" && !client.removed || stage != "auth del" && client.removed {
-				t.Fatal("revocation state disagrees with confirmed native deletion")
+				t.Fatal("removal state disagrees with confirmed native deletion")
 			}
 			if (stage == "auth add" || stage == "auth get") && !clientAdmissionCleanupSeen(control.authFixtureContainer) {
 				t.Fatal("cancellation abandoned cleanup of the generated temporary keyring")
@@ -342,7 +342,7 @@ func TestClientConfirmedNativePublicationSurvivesCancellation(t *testing.T) {
 			} else {
 				before := len(control.calls)
 				if err := client.Delete(t.Context()); err != nil || !client.removed {
-					t.Fatalf("fresh context could not revoke the retained confirmed identity: %v", err)
+					t.Fatalf("fresh context could not remove the retained confirmed identity: %v", err)
 				}
 				if stage == "auth del" && len(control.calls) != before {
 					t.Fatal("already confirmed deletion was not a fresh-context no-op")

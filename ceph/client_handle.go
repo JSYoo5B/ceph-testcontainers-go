@@ -20,7 +20,7 @@ func (client *ClientConfig) cluster(op string) (*Container, error) {
 }
 
 // WithIdentity attaches a container with only this client's keyring. It
-// rejects a descriptor whose creation is incomplete, that is revoked or that
+// rejects a descriptor whose creation is incomplete, that was removed or that
 // ReplaceKey made stale. Caller owns the attached container and must terminate
 // it before the cluster. The options customize the container's ceph.conf.
 // WithZoneConfig requires Container.WithZone after this option. Omitting it

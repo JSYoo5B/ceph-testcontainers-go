@@ -30,7 +30,7 @@ func TestClientCapsReplaceWithoutChangingKeyOrKeepingOmittedServices(t *testing.
 	}
 }
 
-func TestClientCapsRejectForeignRevokedOrReplacedIdentities(t *testing.T) {
+func TestClientCapsRejectForeignRemovedOrReplacedIdentities(t *testing.T) {
 	ctr := &authFixtureContainer{}
 	cluster := authFixtureCluster(ctr)
 	client, err := cluster.CreateClient(t.Context(), "reader", ClientCaps{Mon: "allow r"})
@@ -58,7 +58,7 @@ func TestClientCapsRejectForeignRevokedOrReplacedIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := client.Capabilities(t.Context()); err == nil {
-		t.Fatal("revoked identity accepted")
+		t.Fatal("removed identity accepted")
 	}
 }
 

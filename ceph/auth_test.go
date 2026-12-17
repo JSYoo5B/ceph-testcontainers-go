@@ -116,7 +116,7 @@ func TestClientFailurePreservesDescriptorAndRedactsOutput(t *testing.T) {
 
 // Remove and the deprecated Delete share one contract; the test runs it
 // through both.
-func TestDeleteClientOnlyRevokesOwnedUnchangedIdentity(t *testing.T) {
+func TestDeleteClientOnlyRemovesOwnedUnchangedIdentity(t *testing.T) {
 	for name, remove := range map[string]func(*ClientConfig, context.Context) error{
 		"Remove": (*ClientConfig).Remove,
 		"Delete": (*ClientConfig).Delete,
@@ -137,7 +137,7 @@ func testClientRemoval(t *testing.T, remove func(*ClientConfig, context.Context)
 	// identity for a cluster that did not create it is refused.
 	foreign := &ClientConfig{owner: other, name: client.name}
 	if err := remove(foreign, t.Context()); err == nil {
-		t.Fatal("another cluster revoked an unowned client")
+		t.Fatal("another cluster removed an unowned client")
 	}
 	var request testcontainers.GenericContainerRequest
 	if err := foreign.WithIdentity()(&request); err == nil {
@@ -145,7 +145,7 @@ func testClientRemoval(t *testing.T, remove func(*ClientConfig, context.Context)
 	}
 	ctr.key = "REPLACEMENT-KEY"
 	if err := remove(client, t.Context()); err == nil || ctr.deleted {
-		t.Fatal("revocation deleted an externally replaced key")
+		t.Fatal("Remove deleted an externally replaced key")
 	}
 	ctr.key = "PRIVATE-KEY"
 	if err := remove(client, t.Context()); err != nil {
@@ -153,10 +153,10 @@ func testClientRemoval(t *testing.T, remove func(*ClientConfig, context.Context)
 	}
 	before := len(ctr.calls)
 	if err := remove(client, t.Context()); err != nil || len(ctr.calls) != before {
-		t.Fatal("repeat revocation was not a no-op")
+		t.Fatal("repeat removal was not a no-op")
 	}
 	if err := client.WithIdentity()(&request); err == nil {
-		t.Fatal("revoked identity was attached to a new client")
+		t.Fatal("removed identity was attached to a new client")
 	}
 }
 
