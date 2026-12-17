@@ -295,8 +295,8 @@ func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
 		if err := l.reconcile(ctx); err != nil {
 			return err
 		}
-		current := l.material()
-		if l.override != s || (current != s.prior && current != s.next) {
+		current := rgwTLSFileContent(l.material())
+		if l.override != s || (!bytes.Equal(current, rgwTLSFileContent(s.prior)) && !bytes.Equal(current, rgwTLSFileContent(s.next))) {
 			return servicehook.Invalid(errors.New("TLS material changed outside this override"))
 		}
 		if err := replaceTLS(ctx, c, owned.Container, l, s.prior); err != nil {

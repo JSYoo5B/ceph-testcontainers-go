@@ -135,6 +135,10 @@ func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomi
 	if !bytes.Equal(rgwServedLeaf(t, secureEndpoint(), authority.Roots), rgwLeaf(t, renewed)) {
 		t.Fatal("TLS override did not install the renewed leaf")
 	}
+	// Reinstalling identical bytes creates a new config but preserves ownership.
+	if err := gateway.ReplaceTLS(ctx, *renewed); err != nil {
+		t.Fatal(err)
+	}
 	if err := change.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
