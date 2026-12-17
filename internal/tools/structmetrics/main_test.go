@@ -657,3 +657,17 @@ func TestPackageOnlyChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageTotalsInDeltaTSV(t *testing.T) {
+	base := &snapshot{Packages: []packageRow{{Package: "pkg", Files: 1, Lines: 100, ExportedDeclarations: 3}}}
+	head := &snapshot{Packages: []packageRow{{Package: "pkg", Files: 2, Lines: 250, ExportedDeclarations: 9}}}
+	var out bytes.Buffer
+	if err := writeDeltaTSV(&out, diff(base, head)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# summary: package totals changed", "# changed_package: pkg base_files=1 head_files=2 base_lines=100 head_lines=250 base_exported_declarations=3 head_exported_declarations=9"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %s", want, out.String())
+		}
+	}
+}

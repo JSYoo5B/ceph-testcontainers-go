@@ -513,6 +513,8 @@ func diff(base, head *snapshot) *deltaReport {
 	report.Summary = "no measured structural changes"
 	if len(report.Owners) > 0 {
 		report.Summary = fmt.Sprintf("%d owners changed", len(report.Owners))
+	} else if len(report.Packages) > 0 {
+		report.Summary = "package totals changed"
 	}
 	if len(report.Unmeasured) > 0 {
 		report.Summary += "; some listed packages are unmeasured on one side"
@@ -595,6 +597,10 @@ func writeDeltaTSV(out io.Writer, r *deltaReport) error {
 	fmt.Fprintf(&w, "# summary: %s\n", r.Summary)
 	for _, u := range r.Unmeasured {
 		fmt.Fprintf(&w, "# unmeasured_package: %s %s\n", u.Package, u.Side)
+	}
+	for _, p := range r.Packages {
+		fmt.Fprintf(&w, "# changed_package: %s base_files=%d head_files=%d base_lines=%d head_lines=%d base_exported_declarations=%d head_exported_declarations=%d\n",
+			p.Package, p.Base.Files, p.Head.Files, p.Base.Lines, p.Head.Lines, p.Base.ExportedDeclarations, p.Head.ExportedDeclarations)
 	}
 	fmt.Fprintln(&w, "status\towner\tbase_exported\tbase_private\tbase_fields\tbase_declarations\tbase_locations\t"+
 		"head_exported\thead_private\thead_fields\thead_declarations\thead_locations\t"+
