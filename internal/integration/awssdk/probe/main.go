@@ -3,7 +3,7 @@
 // integration test builds this module and runs the binary with the
 // credentials it hands off.
 //
-// Each run is one fresh client process: it reads the endpoint, region and
+// By default each run is one fresh client process: it reads the endpoint, region and
 // object from flags and the key pair from AWS_ACCESS_KEY_ID and
 // AWS_SECRET_ACCESS_KEY, so no key appears on a command line. It performs one
 // operation (create-bucket, put or get) and prints one JSON line: whether RGW
@@ -23,9 +23,11 @@
 // credentials and the assumed-role ARN; when it did, it performs the
 // operation with the temporary credentials and their session token, which it
 // never prints.
+// With -hold, each input line triggers another GET with the same session.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -85,6 +87,7 @@ func main() {
 	flag.StringVar(&data, "data", "", "object content that put writes")
 	flag.StringVar(&roleARN, "role-arn", "", "role to assume with STS before the operation")
 	flag.StringVar(&caFile, "ca-file", "", "PEM certificates that alone verify an https endpoint")
+	hold := flag.Bool("hold", false, "read one line per GET using the initial session")
 	flag.Parse()
 	access, secret := os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY")
 	if endpoint == "" || region == "" || bucket == "" || (object == "" && operation != "create-bucket") || access == "" || secret == "" || (operation != "get" && operation != "put" && operation != "create-bucket") {
@@ -151,7 +154,19 @@ func main() {
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 	})
+	if *hold {
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			request(ctx, client, out, "get", bucket, object, data)
+		}
+		return
+	}
+	request(ctx, client, out, operation, bucket, object, data)
+}
+
+func request(ctx context.Context, client *s3.Client, out result, operation, bucket, object, data string) {
 	out.Outcome = "accepted"
+	var err error
 	var content []byte
 	switch operation {
 	case "create-bucket":
@@ -173,7 +188,7 @@ func main() {
 	case err == nil:
 		sum := sha256.Sum256(content)
 		out.SHA256 = hex.EncodeToString(sum[:])
-	case errors.As(err, &apiErr) && refusedCodes[apiErr.ErrorCode()]:
+	case errors.As(err, &apiErr) && refusedCodes[apiErr.ErrorCode()] && (out.Role != "assumed" || apiErr.ErrorCode() == "AccessDenied"):
 		out.Outcome = "refused"
 	case untrusted(err):
 		out.Outcome = "untrusted"
