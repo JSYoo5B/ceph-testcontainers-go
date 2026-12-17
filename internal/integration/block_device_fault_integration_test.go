@@ -390,11 +390,7 @@ func TestBlockDeviceFault(t *testing.T) {
 		t.Fatalf("error table refused: %+v", errTable)
 	}
 	failed := b.timed(t, ctx, "fault", 3, "15")
-	time.Sleep(10 * time.Second)
-	state, err := osd.State(ctx)
-	if err != nil || state == nil {
-		t.Fatal("OSD state", err)
-	}
+	state := settledOSD(t, ctx, osd, 10*time.Second)
 	phase := blockErrorPhase{Writes: failed, Running: state.Running, Log: logicalLogTail(ctx, docker.Client, osd.GetContainerID(), since, blockIOErrorMarkers...)}
 	errVerdict := judgeBlockError(phase)
 	receipt["error"] = map[string]any{"verdict": errVerdict, "table": errTable.Table, "running": state.Running, "exit_code": state.ExitCode,
