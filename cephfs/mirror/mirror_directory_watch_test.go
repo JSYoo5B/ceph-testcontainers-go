@@ -636,3 +636,15 @@ func TestDirectoryWatchStopIsSafeConcurrentlyAndOnZeroValue(t *testing.T) {
 		t.Fatal("an unstarted watch is not refused")
 	}
 }
+
+func TestDirectoryWatchComparesProblemMembership(t *testing.T) {
+	a := DirectoryStatus{DaemonProblems: map[string]string{"a": "timeout"}}
+	b := DirectoryStatus{DaemonProblems: map[string]string{"a": "read failed"}}
+	if !directoryStatusEqual(a, b) {
+		t.Fatal("diagnostic text changed the watch")
+	}
+	b.DaemonProblems = map[string]string{"b": "timeout"}
+	if directoryStatusEqual(a, b) {
+		t.Fatal("different unavailable member did not change the watch")
+	}
+}

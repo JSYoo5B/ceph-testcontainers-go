@@ -42,11 +42,14 @@ const receiverWatchOperation = "watch RBD receivers"
 // gap, or simply by the polling interval, do not establish the elections in
 // between.
 type ReceiverWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *ReceiverStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            ReceiverStatus
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Status ReceiverStatus
+	Err    error
 }
 
 // ReceiverWatch is a running watch of an owned receiver cohort. One goroutine
@@ -197,6 +200,9 @@ func startReceiverWatch(ctx context.Context, settings watch.Settings, open func(
 		Event: func(m watch.Meta, s ReceiverStatus, err error) ReceiverWatchEvent {
 			e := ReceiverWatchEvent{Status: cloneReceiverStatus(s), Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})

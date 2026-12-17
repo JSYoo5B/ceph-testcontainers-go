@@ -40,7 +40,9 @@ type DirectoryStatus struct {
 	// SnapsRenamed holds the same count as SnapshotsRenamed.
 	//
 	// Deprecated: As of v1.1.0, use SnapshotsRenamed.
-	SnapsRenamed   uint64
+	SnapsRenamed uint64
+	// DaemonProblems maps unavailable members to diagnostic text. The text
+	// may change between samples. Directory watches compare only member names.
 	DaemonProblems map[string]string
 	Ready          bool
 }

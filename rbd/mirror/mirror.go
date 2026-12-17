@@ -205,6 +205,7 @@ type PoolReplayerStatus struct {
 	Instances        []string `json:"instances"`
 }
 
+// Status does not verify peer identity or cohort readiness. Use ReceiverStatus for those checks.
 // Status queries native rbd-mirror election state through this daemon's admin
 // socket. It fails when the process is stopped or its socket is unavailable.
 //
@@ -232,6 +233,7 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 	return multicluster.TerminateOnce(ctx, &d.mu, &d.terminated, d.Container, opts...)
 }
 
+// Run creates the link. Use ReceiverStatus to verify the receiving cohort.
 // Run enables the selected scope on both pool/namespaces, imports a receiving
 // peer into the destination, and starts the configured initial daemons connected
 // to both clusters. NoInitialDaemons retains setup without launching a daemon.
@@ -242,7 +244,7 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // common utilities, and is refused when it is known to be another role of a
 // cluster (for example its essential image). Use the destination's RBDAux image
 // for the mirror daemons. Setup clients use their own cluster's Client image.
-// [ceph.FactsOf]
+// ceph.FactsOf
 // returns the snapshot containing each cluster's ImageSet. Pass the Config
 // through exactly one WithConfig among opts. Enable each intended source
 // image through EnableImage or the RBD CLI in image scope. Pool scope
@@ -376,6 +378,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 // Daemons returns a membership snapshot of this fixture's current daemons,
 // including stopped containers. It does not discover daemons owned by another
 // fixture, even if they replay the same pool.
+// This local snapshot waits for concurrent topology edits to finish.
+// Its slice-only signature cannot report cancellation or distinguish it
+// from an empty inventory.
 //
 //purpose:observation
 func (m *Container) Daemons() []*Daemon {
@@ -545,6 +550,9 @@ func validateRBDMirrorDaemonName(name string) error {
 	return nil
 }
 
+// Rebootstrap refreshes monitor endpoints through a fresh generation because
+// a change of connection attributes invalidates the session evidence held by
+// existing namespace views.
 // Rebootstrap creates or refreshes this link's destination receiving peer using
 // the existing setup clients. It is useful after an explicit peer removal, and
 // fills credentials and upgrades a matching tx-only peer to rx-tx when creating
@@ -560,8 +568,25 @@ func validateRBDMirrorDaemonName(name string) error {
 // installs the new peer generation; waits already running never adopt it, and
 // Namespace views must be bound again.
 //
+// Deprecated: As of v1.4.0, use RebootstrapPeer.
+//
 //purpose:condition
-func (m *Container) Rebootstrap(ctx context.Context) (returnErr error) {
+func (m *Container) Rebootstrap(ctx context.Context) error { return m.rebootstrap(ctx, nil) }
+
+// RebootstrapPeer refreshes the destination receiving peer and returns its
+// confirmed UUID. A successful refresh invalidates existing namespace views.
+// Bind them again and check ReceiverStatus before relying on replay.
+//
+//purpose:condition
+func (m *Container) RebootstrapPeer(ctx context.Context) (string, error) {
+	var id string
+	if err := m.rebootstrap(ctx, &id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (m *Container) rebootstrap(ctx context.Context, id *string) (returnErr error) {
 	if m == nil {
 		return unavailableFixture()
 	}
@@ -597,6 +622,9 @@ func (m *Container) Rebootstrap(ctx context.Context) (returnErr error) {
 			if returnErr == nil && receiverCandidate != nil && ctxErr == nil {
 				receiverCandidate.generation = m.receiver.generation
 				m.receiver.peer = receiverCandidate
+				if id != nil {
+					*id = receiverCandidate.uuid
+				}
 			}
 		}()
 	}

@@ -274,7 +274,8 @@ func (r *PeerRemoval) statusWithAdmission(ctx context.Context, admitted *bool) (
 	return result, observed
 }
 
-// WaitDrained releases the fixture lock between observations. Deadline/cancel
+// WaitDrained waits for policy removal and unregister of the original peer on each daemon.
+// It releases the fixture lock between observations. Deadline/cancel
 // returns the last report with Drained=false and preserves the last query cause.
 //
 //purpose:observation

@@ -289,7 +289,7 @@ func TestCephFSPeerRemovalProductionRefusesInvalidPreflightWithoutMutation(t *te
 			case "name":
 				s.fsOverride = `{"id":1,"mdsmap":{"fs_name":"substituted","metadata_pool":7},"mirror_info":{"peers":{}}}`
 			case "source-client":
-				m.SourceClientEntity = ""
+				m.pair.sourceClient = ""
 			case "peer-pending":
 				m.peer.pendingImport = &cephFSPeerIdentity{}
 			case "equal-clusters":
@@ -436,7 +436,7 @@ func TestCephFSPeerRemovalProductionOriginalIdentityAndSchemaArePermanent(t *tes
 			case "generation-superseded":
 				m.ops.peerGeneration++
 			case "fixture-field":
-				m.DestinationFilesystem = "other"
+				m.pair.destinationFilesystem = "other"
 			case "cluster":
 				r.scope.readClusters = func(context.Context) ([2]string, error) {
 					return [2]string{peerRemovalDestinationFSID, peerRemovalSourceFSID}, nil

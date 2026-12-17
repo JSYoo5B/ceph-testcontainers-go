@@ -7,4 +7,6 @@
 // is the initial daemon. The pool and namespaces are prepared with the rbd
 // package. CephFS snapshot mirroring is a separate
 // fixture in the cephfs/mirror package; the two services share no public interface.
+//
+// ceph.WithStartupTimeout caps cluster operations including RBD pool preparation.
 package mirror

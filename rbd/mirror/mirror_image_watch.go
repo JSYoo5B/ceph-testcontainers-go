@@ -39,11 +39,14 @@ const imageWatchOperation = "watch RBD mirror image"
 // successful observation. Two statuses separated by a gap, or simply by the
 // polling interval, do not establish the transitions in between.
 type ImageWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *ImageStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            ImageStatus
-	Err               error
+	// Deprecated: As of v1.4.0, use Payload.
+	Status ImageStatus
+	Err    error
 }
 
 // ImageWatch is a running watch of one mirrored image pair. One goroutine
@@ -196,6 +199,9 @@ func startImageWatch(ctx context.Context, settings watch.Settings, open func(con
 		Event: func(m watch.Meta, s ImageStatus, err error) ImageWatchEvent {
 			e := ImageWatchEvent{Status: s, Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})

@@ -369,11 +369,11 @@ func TestCephFSDirectoryAdditionOriginalOwnerAndGenerationGuards(t *testing.T) {
 			case "source-handle":
 				m.pair.source = m.pair.destination
 			case "source-name":
-				m.SourceFilesystem = "new"
+				m.pair.sourceFilesystem = "new"
 			case "source-client":
-				m.SourceClientEntity = "client.new"
+				m.pair.sourceClient = "client.new"
 			case "dest-name":
-				m.DestinationFilesystem = "new"
+				m.pair.destinationFilesystem = "new"
 			case "source-id":
 				m.pair.sourceFilesystemID++
 			case "dest-id":
@@ -385,7 +385,7 @@ func TestCephFSDirectoryAdditionOriginalOwnerAndGenerationGuards(t *testing.T) {
 			case "dest-pool":
 				m.pair.destinationMetadataPoolID++
 			case "dest-client":
-				m.DestinationClientEntity = "client.new"
+				m.pair.destinationClient = "client.new"
 			case "dest-site":
 				m.pair.destinationSite = "new"
 			case "peer":

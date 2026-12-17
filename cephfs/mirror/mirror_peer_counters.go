@@ -14,7 +14,8 @@ import (
 const peerCounterGroup = "cephfs_mirror_peers"
 
 // Counters reads one native counter group and its schema from this owned
-// daemon's admin socket. It preserves separate labeled rows. Use PeerCounters
+// daemon's admin socket. The gate and socket read share a 30-second budget
+// bounded by ctx. It preserves separate labeled rows. Use PeerCounters
 // to verify the binding to a particular peer UUID.
 //
 //purpose:observation

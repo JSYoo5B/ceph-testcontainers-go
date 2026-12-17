@@ -11,21 +11,21 @@ import (
 )
 
 // Counters reads a native counter group on this owned receiver, including
-// labeled rows for other images. The fixture gate waits for ctx, then the
-// socket read has at most 30 seconds. Removed or substituted handles fail.
+// labeled rows for other images. The gate and socket read share a
+// 30-second budget bounded by ctx. Removed or substituted handles fail.
 //
 //purpose:observation
 func (d *Daemon) Counters(ctx context.Context, group string) (ceph.CounterSnapshot, error) {
 	if d == nil || d.owner == nil {
 		return ceph.CounterSnapshot{}, rbdReceiverGuard("RBD receiver is unavailable")
 	}
+	ctx, cancel := rbdGateContext(ctx)
+	defer cancel()
 	m := d.owner
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return ceph.CounterSnapshot{}, err
 	}
 	defer m.mu.Unlock()
-	ctx, cancel := rbdGateContext(ctx)
-	defer cancel()
 	return m.receiverCountersLocked(ctx, d.receiverDaemonName, d, group)
 }
 
