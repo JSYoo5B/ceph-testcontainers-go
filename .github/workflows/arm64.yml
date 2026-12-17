@@ -46,7 +46,7 @@ on:
       release:
         description: Ceph release of the arm64 role images
         type: choice
-        options: ['20.2.5', '21.2.0', '19.2.7']
+        options: ['20.2.5', '21.2.1', '19.2.7']
         default: '20.2.5'
 
 permissions:

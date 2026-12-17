@@ -31,7 +31,7 @@ on:
       release:
         description: Ceph release of the role images (representative and storage only)
         type: choice
-        options: ['20.2.5', '21.2.0', '19.2.7']
+        options: ['20.2.5', '21.2.1', '19.2.7']
         default: '20.2.5'
       ref:
         description: Source ref for sampled, representative and storage runs; full uses the dispatched commit; empty uses the dispatched commit

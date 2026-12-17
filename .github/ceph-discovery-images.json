@@ -184,6 +184,22 @@
         }
       }
     },
+    "21.2.1": {
+      "codename": "umbrella",
+      "cpu_baseline": {
+        "amd64": "x86-64-v3"
+      },
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.1-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v21.2.1"
+        }
+      }
+    },
     "21.2.0": {
       "codename": "umbrella",
       "cpu_baseline": {
