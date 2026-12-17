@@ -38,7 +38,7 @@ type MonitorWatchEvent struct {
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status QuorumStatus
 	// MonMapEpoch is Status.MonMapEpoch.
 	//

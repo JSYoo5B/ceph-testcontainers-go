@@ -25,9 +25,9 @@ type QueueWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Topic *Metadata
-	// Deprecated: As of v1.4.0, use Payload.Stats.
+	// Deprecated: As of v1.3.0, use Payload.Stats.
 	Stats *Stats
 	Err   error
 }
@@ -74,7 +74,7 @@ func (w *QueueWatch) Stop() error {
 // Samples can miss transitions. Verify delivery at the receiver even
 // when the queue drains. Call Stop before cleaning up the gateway.
 //
-// Deprecated: As of v1.4.0, use WatchTopicQueue.
+// Deprecated: As of v1.3.0, use WatchTopicQueue.
 //
 //purpose:observation
 func WatchQueue(ctx context.Context, g *rgw.Gateway, topic Topic, cfg ceph.WatchConfig) (*QueueWatch, error) {

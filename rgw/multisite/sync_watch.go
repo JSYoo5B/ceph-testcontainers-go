@@ -53,7 +53,7 @@ type SyncWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status SyncStatus
 	Ready  bool
 	Err    error
@@ -247,7 +247,7 @@ type BucketSyncWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status BucketSyncStatus
 	Err    error
 }
@@ -429,7 +429,7 @@ type BucketPolicyWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status BucketSyncPolicyStatus
 	Err    error
 }

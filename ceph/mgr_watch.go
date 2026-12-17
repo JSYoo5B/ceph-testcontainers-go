@@ -50,7 +50,7 @@ type ManagerWatchEvent struct {
 	//
 	// Deprecated: As of v1.1.0, use Status.Epoch, which holds the same value.
 	Epoch uint64
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status   ManagerStatus
 	Services map[string]string
 	Err      error

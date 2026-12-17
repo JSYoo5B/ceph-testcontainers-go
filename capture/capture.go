@@ -979,7 +979,9 @@ func (s *Session) SettlementAllowance() time.Duration {
 // it waits for a Stop that is already running, and a Stop that already
 // finished is not repeated.
 //
-// Deprecated: As of v1.4.0, use SettleReport.
+// Deprecated: As of v1.3.0, use SettleReport. The legacy finalize.CaptureSettler
+// interface requires this method. Session will stop satisfying it when the
+// method is removed.
 //
 //purpose:evidence,lifetime
 func (s *Session) Settle(ctx context.Context) (any, error) { return s.SettleReport(ctx) }

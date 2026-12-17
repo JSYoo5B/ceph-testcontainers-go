@@ -23,7 +23,9 @@ import (
 // t.TempDir registered after finalize.TerminateOnCleanup is removed first, so create
 // it before registering the finalization or use t.ArtifactDir.
 //
-// Deprecated: As of v1.4.0, use OpenCaptureFile.
+// Deprecated: As of v1.3.0, use OpenCaptureFile. The legacy finalize.CaptureFileSource
+// interface requires this method. Session will stop satisfying it when the
+// method is removed.
 //
 //purpose:evidence
 func (s *Session) CaptureFile(ctx context.Context) (io.ReadCloser, int64, string, error) {

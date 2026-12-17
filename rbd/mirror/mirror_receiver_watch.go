@@ -47,7 +47,7 @@ type ReceiverWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status ReceiverStatus
 	Err    error
 }

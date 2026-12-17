@@ -85,7 +85,7 @@ type WatchEvent struct {
 	Started, Finished time.Time
 	MaxMDS            int
 	Before, After     []RankHolder
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Sessions       []Session
 	Added, Removed []Session
 	Changed        []Change

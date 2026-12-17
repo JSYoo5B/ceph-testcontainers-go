@@ -42,7 +42,7 @@ type Gateway struct {
 	gatewayHandle
 	// DaemonName is a copy of the configured gateway name. Edits do not redirect operations.
 	DaemonName string
-	// Deprecated: As of v1.4.0, use DaemonName. Remove still checks GatewayName and the registered pointer.
+	// Deprecated: As of v1.3.0, use DaemonName. Remove still checks GatewayName and the registered pointer.
 	GatewayName string
 	AccessKey   string
 	SecretKey   string

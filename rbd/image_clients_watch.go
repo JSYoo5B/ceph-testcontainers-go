@@ -28,7 +28,7 @@ type ImageClientsWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	Status *ImageClientStatus
 	Err    error
 }
@@ -74,7 +74,7 @@ func (w *ImageClientsWatch) Stop() error {
 // or fall between polls. An owner address can match several watches and
 // does not establish write access. The watch never locks or fences clients.
 //
-// Deprecated: As of v1.4.0, use WatchClients.
+// Deprecated: As of v1.3.0, use WatchClients.
 //
 //purpose:observation
 func WatchImageClients(ctx context.Context, c *ceph.Container, pool, namespace, image string, cfg ceph.WatchConfig) (*ImageClientsWatch, error) {

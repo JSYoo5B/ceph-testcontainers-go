@@ -37,7 +37,7 @@ type OSDWatchEvent struct {
 
 	// Epoch widens the native unsigned 32-bit epoch to uint64.
 	Epoch uint64
-	// Deprecated: As of v1.4.0, use Payload.
+	// Deprecated: As of v1.3.0, use Payload.
 	States []OSDState
 	Err    error
 }
