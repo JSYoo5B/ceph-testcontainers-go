@@ -829,11 +829,18 @@ in a fixed order and with each step's effective value journaled, composes
 settings: each has its own values and its own effect to prove, and the
 composition below already keeps everything a primitive would.
 
-The runtime fault composition example (`internal/integration/osd_runtime_fault_composition_integration_test.go`)
-shows the complete apply and restore paths. For a blackhole fault, it enables
-debug logging first so the first dropped message is visible, then sets the
-option on the OSD. It stops before issuing the set if reading the container
-generation or the effective prior value fails.
+For a blackhole fault, set `debug_ms` to `10/10` first so the first dropped message is visible, then enable `ms_blackhole_client`.
+Restore the blackhole setting before the debug level.
+
+For a copy fault, raise `osd_op_history_size` to 1000 as a journaled step before the baseline copy.
+Cluster traffic can otherwise push the `copy-get` entries out of the default 20-operation history.
+Copy an object smaller than the default chunk, then lower `osd_copyfrom_max_chunk` below the object size and repeat the copy.
+Verify the smaller chunks and the copied bytes before enabling `osd_debug_inject_copyfrom_error`.
+Restore the injector first, then the chunk size.
+Repeat the copy and verify the bytes and original chunk size before restoring `osd_op_history_size` to its prior value.
+
+Use `osd.AdminSocket(ctx, "config", "get", option)` for each non-debug read and `osd.AdminSocket(ctx, "config", "set", option, value)` for the write.
+Stop before writing if either the container generation or the prior value is unavailable.
 
 Each step of such a composition:
 
@@ -856,10 +863,10 @@ after: with `ms_blackhole_client` on an OSD a client write times out (110) and
 the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 `osd_copyfrom_max_chunk` shows as `copy-get max <chunk>` operations in
 `dump_historic_ops` and a byte-identical copy; `osd_debug_inject_copyfrom_error`
-fails `rados cp`. `TestOSDRuntimeFaultComposition` in
-`internal/integration/osd_runtime_fault_composition_integration_test.go` runs
-both recipes, including a restarted OSD that the composition refuses to
-restore. An MDS has no `AdminSocket` method: run `ceph --admin-daemon
+fails `rados cp`.
+The integration test in `osd_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
+
+An MDS has no `AdminSocket` method: run `ceph --admin-daemon
 /var/run/ceph/ceph-mds.<name>.asok` in the MDS container through
 `Container.RunNativeCommand`, and pin its incarnation with the `id` (GID) of
 its admin socket `status`, which changes when it respawns.

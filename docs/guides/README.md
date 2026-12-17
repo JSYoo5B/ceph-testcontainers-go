@@ -16,6 +16,7 @@ See [API purpose tags](api-purpose.md) for how to read the purpose of a public o
 - [Configure the cluster](ceph-configuration.md) and [combine services](ceph-configuration.md#service-packages).
 - Choose [a container on the bridge](host-network.md#bridge-mode-clients-in-containers) or [a native client in the test process](host-network.md#connecting-from-the-test-process).
 - [Expose the Dashboard](dashboard.md) or [run native commands](native-commands.md).
+- [Choose fixtures for a Messenger client](messenger-client-fixtures.md).
 
 ## Prepare storage and gateways
 

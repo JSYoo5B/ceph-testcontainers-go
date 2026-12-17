@@ -87,9 +87,10 @@ if report.End != capture.EndStopped || report.File.Status != capture.FileValid {
 
 A session never follows a restart, so evidence around a deliberate restart of
 the captured peer is a sequence of sessions that the caller composes, one per
-target generation. `TestCaptureAcrossTargetRestart`
-(`capture_restart_integration_test.go`) is the runnable recipe, with a client
-in the engine host's network namespace.
+target generation.
+Give each `Start` a distinct output path and send recognizable traffic in each generation.
+Check each segment's retrieval, file validity and completeness, then look for that generation's traffic in the file.
+The host-client case in `capture_restart_integration_test.go` checks these boundaries with the client in the engine host's network namespace.
 
 - Keep the first session running through the restart. It ends with its
   generation, usually as `EndFailed` once tcpdump reports that the interface
@@ -100,8 +101,9 @@ in the engine host's network namespace.
 - Nothing the new generation sends or accepts before the next `Start`
   returns is captured. When the handshake after the restart matters, keep it
   from happening earlier: let the target's entrypoint wait at a gate that every
-  start re-arms (the recipe uses a FIFO in a tmpfs) and open it after `Start`
-  returns, or hold the client until then. A target whose entrypoint the caller
+  start re-arms and open it after `Start` returns, or hold the client until then.
+  The integration test creates its gate FIFOs in a tmpfs that starts empty on every restart.
+  A target whose entrypoint the caller
   does not own, such as a daemon of `ceph.Run`, can only be gated at the
   client. Without a gate the handshake may be in no segment.
 - Keep every segment's order, `Report` and error, also those of a segment that
