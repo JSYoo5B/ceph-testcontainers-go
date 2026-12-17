@@ -527,7 +527,7 @@ batches on Squid 19.2.7 role images. The run is added beside the usual checks.
   GitHub-hosted runner and requires the RBD bus and the ceph filesystem type
   before the native batch; a runner that cannot register them fails that
   step instead of reaching a skip. Only `krbd_filesystem` also loads and
-  requires `xfs`. `desktop_kernel_clients` is not prepared.
+  requires `xfs` and `btrfs`. `desktop_kernel_clients` is not prepared.
 - **Format.** The command must start its line and appear once per comment;
   quoted or fenced lines are ignored. Editing a comment does not run it.
 - **Authorization.** Only authors with association `OWNER`, `MEMBER` or
@@ -1761,8 +1761,8 @@ Dispatch **Kernel client qualification** on the PR branch to test a change to pr
 Check the run's commit against the PR head because `/ci run` uses workflow definitions from the default branch.
 The runtime template runs `.github/actions/kernel-client-modules` from the workflow commit on disposable hosted runners.
 It loads `rbd` and `ceph` and fails if the RBD bus or Ceph filesystem type is missing.
-For `krbd_filesystem` alone, it also runs `sudo -n modprobe xfs` and requires the exact `xfs` entry in `/proc/filesystems`.
-If XFS is missing when the test probes the engine, the hosted test fails.
+For `krbd_filesystem` alone, it also runs `sudo -n modprobe xfs` and `sudo -n modprobe btrfs` and requires both exact entries in `/proc/filesystems`.
+If XFS or Btrfs is missing when the test probes the engine, the hosted test fails.
 Locally the tests skip affected mappings and mounts without loading modules.
 On Docker Desktop, [load the operator's modules](../guides/desktop-modules.md#the-kernel-rbd-and-cephfs-clients) first.
 
@@ -1774,10 +1774,11 @@ It exercises tenant isolation, read-only access, byte and file quotas, seeded cl
 `kernel_client_recovery` requires Ryuk and checks [recovery after owner loss](testing.md#kernel-client-owner-loss).
 It verifies release in the engine kernel and fresh I/O on surviving resources.
 
-`krbd_filesystem` checks [filesystem mode](../guides/rbd-krbd.md#filesystem-mode) with fresh ext4 and XFS volumes and two concurrent clones of a snapshot for each filesystem.
+`krbd_filesystem` checks [filesystem mode](../guides/rbd-krbd.md#filesystem-mode) with fresh ext4, XFS and Btrfs volumes and two concurrent clones of a snapshot for each filesystem.
 The ext4 cases use `debian:bookworm-slim` for formatting and seed writes, independent debugfs reads and failures after each preparation step.
 The XFS cases build a tool image from the same base with xfsprogs and check cancellation, held mounts and the clone-only `nouuid` policy across remounts.
-Both check native image, parent, mapping and mount identities, refusals without creation or formatting, unmount before unmap on owner loss and [online growth](../guides/rbd-krbd.md#live-growth).
+The Btrfs cases use btrfs-progs to check single-member, top-level mounts and concurrent clones with temporary FSIDs.
+All three check native image, parent, mapping and mount identities, refusals without creation or formatting, unmount before unmap on owner loss and [online growth](../guides/rbd-krbd.md#live-growth).
 
 `krbd_fixture` checks raw mappings, [live growth](../guides/rbd-krbd.md#live-growth) of the image, mapping and device independently and [writer handover](../guides/rbd-krbd.md#handing-writes-over-to-a-replacement) by fencing the original writer's exact session.
 

@@ -50,7 +50,7 @@ func ExampleRun() {
 	}
 
 	mounted, err := kernelmount.Run(ctx, facts.Images.Client, kernelmount.WithConfig(kernelmount.Config{
-		Filesystem: fs, Client: grant.Client, Root: volume.Path,
+		Filesystem: fs, Client: grant.Client, Root: volume.Path, RecoverSession: "clean",
 	}))
 	var sut testcontainers.Container
 	if mounted != nil {

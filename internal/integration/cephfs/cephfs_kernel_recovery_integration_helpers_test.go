@@ -211,31 +211,23 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	t.Logf("CEPHFS_KERNEL_TAKEOVER_RECEIPT %s", receipt)
 }
 
-// testCephFSKernelMountEviction fences one kernel client and recovers by a
-// new mount. The stale mount's SUT process writes and fsyncs a baseline
-// through a descriptor it keeps. override.AddBlocklist then adds an owned
-// blocklist entry for the exact address and nonce of the stale client's MDS
-// session; the MDS removes that session, while a bystander mount of the same
-// identity from the same engine address keeps its session and I/O. The
-// stale descriptor's read, write and fsync and a fresh lookup through the
-// stale mount are recorded and its write must fail. The fixture mounts with
-// the kernel's default recover_session=no, so the stale client stays
-// fenced; recovery is a new mount, whose SUT reads the baseline and writes
-// a marker that the stale process then fails to overwrite. The stale actor,
-// SUT and mount are released before the owned entry is removed; entries
-// that Ceph itself added are reported and left.
-func testCephFSKernelMountEviction(t *testing.T) {
+// compareEviction fences one endpoint and checks lock loss, retained
+// descriptor I/O and independent baseline bytes. The default needs a
+// replacement mount. Clean recovery must also serve a new file through
+// the original mount before the test releases the old descriptor.
+func compareEviction(t *testing.T, policy string, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
-	cluster, admin, fs := kernelFilesystemCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES}, cephfs.Config{Name: "kmount"})
+	cluster, admin, fs := kernelFilesystemCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES}, cephfs.Config{Name: "kmount"}, opts...)
 	volume, grants := kernelTenant(t, ctx, fs, "evict", subvolume.AuthorizationConfig{ClientID: "evict-writer", Access: "rw"})
 	config := kernelmount.Config{Filesystem: fs, Client: grants[0].Client, Root: volume.Path}
 	bystander := startKernelMount(t, ctx, cluster, config)
 	staleConfig := config
+	staleConfig.RecoverSession = policy
 	staleConfig.Timeout = 45 * time.Second
 	stale := startKernelMount(t, ctx, cluster, staleConfig)
-	if slices.Contains(strings.Split(stale.Mount.Options, ","), "recover_session=clean") {
-		t.Fatalf("the fixture mounted with recover_session=clean: %s", stale.Mount.Options)
+	if slices.Contains(strings.Split(stale.Mount.Options, ","), "recover_session=clean") != (policy == "clean") {
+		t.Fatalf("unexpected recovery policy in mount options: %s", stale.Mount.Options)
 	}
 	staleSession := checkKernelMountIdentity(t, ctx, admin, fs, stale, volume.Path, grants[0].AuthID)
 	bystanderSession := checkKernelMountIdentity(t, ctx, admin, fs, bystander, volume.Path, grants[0].AuthID)
@@ -252,6 +244,15 @@ func testCephFSKernelMountEviction(t *testing.T) {
 	}
 	other := startMountConsumer(t, ctx, bystander)
 
+	peerSUT := startKernelActorSUT(t, ctx, bystander)
+	peer := startKernelActor(t, ctx, peerSUT, "peer", "/data/baseline")
+	region := map[string]any{"start": 0, "len": 4096}
+	if r := actor.do(t, ctx, time.Minute, "lock", region); r.Errno != 0 {
+		t.Fatalf("lock: %+v", r)
+	}
+	if r := peer.do(t, ctx, time.Minute, "lock", region); !fcntlConflictResult(r.Errno) {
+		t.Fatalf("missing contention: %+v", r)
+	}
 	observer := harness.ObserveCluster(cluster)
 	entriesBefore, err := observer.BlocklistEntries(ctx)
 	if err != nil {
@@ -311,7 +312,16 @@ func testCephFSKernelMountEviction(t *testing.T) {
 		t.Fatalf("the blocklist lacks the owned entry %s: %+v, %v", fence.Address(), entries, err)
 	}
 	// The MDS removes the session of the fenced address.
-	removedAfter := waitSessionClosed(t, ctx, fs, staleSession.ID, 2*time.Minute)
+	started := time.Now()
+	_, _, err = boundedPoll(ctx, realPollClock, 2*time.Minute, time.Second, func(probe context.Context) (bool, bool, error) {
+		sessions, err := cephfssession.List(probe, fs)
+		gone := !slices.ContainsFunc(sessions, func(s cephfssession.Session) bool { return s.Address == staleSession.Address })
+		return gone, gone, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removedAfter := time.Since(started)
 	t.Logf("CEPHFS_KERNEL_EVICTED session=%d address=%s entry=%s after=%s", staleSession.ID, staleSession.Address, fence.Address(), removedAfter.Round(time.Second))
 	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
 		t.Fatalf("the bystander's session %d went with the fenced one", bystanderSession.ID)
@@ -322,16 +332,60 @@ func testCephFSKernelMountEviction(t *testing.T) {
 
 	// The stale descriptor and the stale mount.
 	staleRead := actor.do(t, ctx, 2*time.Minute, "pread", map[string]any{"offset": 0, "size": 8193})
-	staleWrite := actor.do(t, ctx, 2*time.Minute, "pwrite", map[string]any{"offset": 0, "hex": patternHex("ctg-evict-stale", 4096)})
-	staleLookup := actor.do(t, ctx, 2*time.Minute, "stat", map[string]any{"path": "/data/marker-lookup"})
-	kernel := strings.TrimSpace(harness.ExecOutput(t, ctx, staleSUT, "uname", "-r"))
-	t.Logf("CEPHFS_KERNEL_STALE kernel=%s recover_session=no read=%d/%q write=%d/%q lookup=%d/%q", kernel, staleRead.Errno, staleRead.Error, staleWrite.Errno, staleWrite.Error, staleLookup.Errno, staleLookup.Error)
-	// With recover_session=no the kernel client keeps the fenced state, and
-	// its operations fail with EACCES (Linux 6.8, as qualified) or EIO.
-	if !fencedErrno(staleWrite.Errno) || !fencedErrno(staleLookup.Errno) {
-		t.Fatalf("the fenced client's write %+v or lookup %+v did not fail with EACCES or EIO", staleWrite, staleLookup)
+	if r := peer.do(t, ctx, time.Minute, "lock", region); r.Errno != 0 {
+		t.Fatalf("peer after eviction: %+v", r)
 	}
+	if err := peer.stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := peerSUT.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("kernel=%s options=%s original=%s read=%+v", harness.ExecOutput(t, ctx, staleSUT, "uname", "-r"), stale.Mount.Options, stale.Mount.SessionAddress, staleRead)
+	if got := consumerDigest(t, ctx, other, "baseline"); got != patternDigest("ctg-evict-baseline", 8192) {
+		t.Fatalf("peer baseline %s", got)
+	}
+	if policy == "clean" {
+		// New path I/O drives session establishment. A failed read on the
+		// stale descriptor alone need not open an MDS session.
+		code, out, e := harness.SessionExec(ctx, staleSUT, "sha256sum", "/data/baseline")
+		if e != nil || (code == 0 && !strings.HasPrefix(out, patternDigest("ctg-evict-baseline", 8192))) || (code != 0 && !strings.Contains(out, "Input/output error") && !strings.Contains(out, "I/O error")) {
+			t.Fatalf("fresh read %d %s %v", code, out, e)
+		}
+		t.Logf("fresh open with old descriptor: %d %s", code, out)
+		digest, _ := writeMountPayload(t, ctx, staleSUT, "reconnected", "ctg-clean")
+		if consumerDigest(t, ctx, other, "reconnected") != digest {
+			t.Fatal("fresh write not visible")
+		}
+		var lastErr error
+		current, _, err := boundedPoll(ctx, realPollClock, 2*time.Minute, time.Second, func(probe context.Context) (cephfssession.Session, bool, error) {
+			s, e := stale.CurrentSession(probe)
+			lastErr = e
+			return s, e == nil && s.Address != staleSession.Address, nil
+		})
+		observed, _, observeErr := stale.Observe(ctx)
+		if err != nil || observeErr != nil || observed.MountID != stale.Mount.MountID || observed.SessionAddress != staleSession.Address || !fencedErrno(staleRead.Errno) {
+			t.Fatalf("reconnect last error=%v %+v %+v %v %v read=%+v", lastErr, current, observed, err, observeErr, staleRead)
+		}
+		t.Logf("reconnected session=%d endpoint=%s", current.ID, current.Address)
+		if err := actor.stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if consumerDigest(t, ctx, staleSUT, "baseline") != patternDigest("ctg-evict-baseline", 8192) {
+			t.Fatal("lost baseline")
+		}
+	} else {
+		staleWrite := actor.do(t, ctx, 2*time.Minute, "pwrite", map[string]any{"offset": 0, "hex": patternHex("ctg-evict-stale", 4096)})
+		staleLookup := actor.do(t, ctx, 2*time.Minute, "stat", map[string]any{"path": "/data/marker-lookup"})
+		kernel := strings.TrimSpace(harness.ExecOutput(t, ctx, staleSUT, "uname", "-r"))
+		t.Logf("CEPHFS_KERNEL_STALE kernel=%s recover_session=no read=%d/%q write=%d/%q lookup=%d/%q", kernel, staleRead.Errno, staleRead.Error, staleWrite.Errno, staleWrite.Error, staleLookup.Errno, staleLookup.Error)
+		// With recover_session=no the kernel client keeps the fenced state, and
+		// its operations fail with EACCES (Linux 6.8, as qualified) or EIO.
+		if !fencedErrno(staleWrite.Errno) || !fencedErrno(staleLookup.Errno) {
+			t.Fatalf("the fenced client's write %+v or lookup %+v did not fail with EACCES or EIO", staleWrite, staleLookup)
+		}
 
+	}
 	// Deliberate recovery: a new mount, a new client instance.
 	replacement := startKernelMount(t, ctx, cluster, config)
 	replacementSession := checkKernelMountIdentity(t, ctx, admin, fs, replacement, volume.Path, grants[0].AuthID)
@@ -343,9 +397,11 @@ func testCephFSKernelMountEviction(t *testing.T) {
 		t.Fatalf("the replacement reads the baseline as %s", got)
 	}
 	marker, _ := writeMountPayload(t, ctx, healthy, "marker", "ctg-evict-marker")
-	staleOverwrite := actor.do(t, ctx, 2*time.Minute, "overwrite", map[string]any{"path": "/data/marker", "hex": patternHex("ctg-evict-corrupt", 4096)})
-	if !fencedErrno(staleOverwrite.Errno) {
-		t.Fatalf("the fenced client overwrote the marker: %+v", staleOverwrite)
+	if policy == "" {
+		staleOverwrite := actor.do(t, ctx, 2*time.Minute, "overwrite", map[string]any{"path": "/data/marker", "hex": patternHex("ctg-evict-corrupt", 4096)})
+		if !fencedErrno(staleOverwrite.Errno) {
+			t.Fatalf("the fenced client overwrote the marker: %+v", staleOverwrite)
+		}
 	}
 	state := cephFSAdmin(t, ctx, cluster, fs.FilesystemName, "read", "", "", "", baselinePath, markerPath)
 	if state.Files[baselinePath].SHA256 != patternDigest("ctg-evict-baseline", 8192) || state.Files[markerPath].SHA256 != marker {

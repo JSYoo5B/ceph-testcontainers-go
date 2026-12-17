@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/kernelmount",
-  "count": 9,
+  "count": 10,
   "entries": [
     {
       "current": "cephfs/kernelmount.Config",
@@ -14,6 +14,14 @@
       "current": "cephfs/kernelmount.Container",
       "kind": "type",
       "proposed": "cephfs/kernelmount.Container",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/kernelmount.Container.CurrentSession",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (session.Session, error)",
+      "receiver": "*Container",
+      "proposed": "cephfs/kernelmount.Container.CurrentSession",
       "decision": "baseline"
     },
     {

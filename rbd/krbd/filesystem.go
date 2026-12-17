@@ -27,7 +27,7 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// Filesystem selects how Run prepares a mounted filesystem. Use Ext4 or XFS,
+// Filesystem selects how Run prepares a mounted filesystem. Use Ext4, XFS or Btrfs,
 // by value or non-nil pointer. WithConfig copies the configuration and snapshot source.
 // A nil interface selects raw mapping. Other implementations are refused.
 type Filesystem interface{ filesystem() }
@@ -51,6 +51,25 @@ type XFS struct {
 }
 
 func (XFS) filesystem() {}
+
+// Btrfs selects a whole-device, single-member Btrfs top-level tree.
+// Fields have the same meaning as on Ext4. Use mkfs.btrfs in FormatImage
+// and allow space for metadata (512 MiB with btrfs-progs 6.2).
+// For a clean snapshot set only Source. The engine must support temporary
+// FSIDs. Run neither formats clones nor changes their on-disk UUIDs.
+type Btrfs struct {
+	SizeMiB     int
+	FormatImage string
+	UID, GID    int
+	Mode        fs.FileMode
+	Source      *SnapshotSource
+}
+
+func (Btrfs) filesystem() {}
+
+func btrfsCommand(id string, _ int) string {
+	return "mkfs.btrfs -q -K -U " + id + " " + formatDevice + " </dev/null 2>&1"
+}
 
 // Ext4 configures the filesystem mode of Run: a fresh ext4
 // filesystem on a new image (SizeMiB and FormatImage), or the ext4
@@ -150,6 +169,13 @@ type filesystemPlan struct {
 
 func filesystemOf(value any) (filesystemPlan, error) {
 	switch f := value.(type) {
+	case *Btrfs:
+		if f != nil {
+			return filesystemOf(*f)
+		}
+	case Btrfs:
+		f.Source = copySource(f.Source)
+		return filesystemPlan{value: f, kind: "btrfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: btrfsCommand}, nil
 	case *XFS:
 		if f != nil {
 			return filesystemOf(*f)
@@ -225,6 +251,8 @@ func (f filesystemPlan) validate() error {
 	}
 	if f.Source == nil {
 		switch {
+		case f.kind == "btrfs" && f.SizeMiB < 128:
+			return errors.New("Btrfs requires at least 128 MiB")
 		case f.SizeMiB <= 0:
 			return errors.New("SizeMiB must be positive for a fresh filesystem")
 		case f.FormatImage == "":
@@ -337,7 +365,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.checkRegistration(ctx, f.kind); err != nil {
+	if err := c.checkRegistration(ctx, f.kind, f.Source != nil); err != nil {
 		return err
 	}
 	if f.Source == nil {
@@ -557,8 +585,8 @@ func (c *Container) verifyClone(ctx context.Context) error {
 // checkRegistration refuses an engine kernel without the selected filesystem type
 // before anything is created: a mount of an unregistered type would ask the
 // kernel for a module.
-func (c *Container) checkRegistration(ctx context.Context, kind string) error {
-	result, err := supervised.Command(ctx, c.Container, kind+" probe", 30*time.Second, 64<<10, 8<<10, "cat", "/proc/filesystems")
+func (c *Container) checkRegistration(ctx context.Context, kind string, clone bool) error {
+	result, err := supervised.Command(ctx, c.Container, kind+" probe", 30*time.Second, 64<<10, 8<<10, krbdconfig.RegistrationProbe(kind, clone)...)
 	if err != nil {
 		return kernelowner.Classify(ctx, operation, err)
 	}
@@ -568,6 +596,9 @@ func (c *Container) checkRegistration(ctx context.Context, kind string) error {
 	}
 	if registered {
 		return nil
+	}
+	if kind == "btrfs" && clone {
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Err: errors.New("Btrfs or temporary FSID support unavailable; nothing was created")}
 	}
 	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Err: fmt.Errorf("the engine kernel has no %s filesystem type registered; nothing was created and no module was requested", kind)}
 }

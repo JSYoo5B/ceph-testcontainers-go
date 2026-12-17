@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -392,5 +393,93 @@ func TestXFSRecoveryIdentity(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func btrfsImage() []byte {
+	block := make([]byte, 65536+1024)
+	sb := block[65536:]
+	copy(sb[64:], "_BHRfS_M")
+	binary.LittleEndian.PutUint64(sb[48:], 65536)
+	sb[136], sb[267] = 1, 1
+	copy(sb[32:48], ext4Image(4096, fsUUID)[1024+0x68:])
+	copy(sb[283:299], sb[32:48])
+	return block
+}
+
+// Exercise the disk reader independently of the mount descriptor, which
+// the fake engine cannot supply.
+func TestBtrfsSuperblock(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int
+		mask   byte
+	}{
+		{"valid", 0, 0}, {"wrong filesystem", 64, 1}, {"wrong address", 50, 1},
+		{"multiple members", 136, 3}, {"seed", 60, 1}, {"changing FSID", 60, 8},
+		{"changing FSID v2", 60, 16}, {"metadata UUID", 189, 4},
+		{"missing member UUID", 267, 1}, {"different member FSID", 283, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			block := btrfsImage()
+			sb := block[65536:]
+			sb[tc.offset] ^= tc.mask
+			path := filepath.Join(t.TempDir(), "device")
+			write(t, path, string(block))
+			out, err := exec.Command(python, "-I", "-c", `import runpy, sys
+print(runpy.run_path("owner.py")["btrfs_uuid"](sys.argv[1]))`, path).CombinedOutput()
+			want := ""
+			if tc.name == "valid" {
+				want = fsUUID
+			}
+			if err != nil || string(out) != want+"\n" {
+				t.Fatalf("btrfs_uuid returned %q (%v), want %q", out, err, want)
+			}
+		})
+	}
+}
+
+func TestBtrfsRecoveryRefusals(t *testing.T) {
+	for _, tc := range []struct{ phase, change, outcome, detail string }{
+		{"intent", "wrong root", "ambiguous", "a different mount sits"},
+		{"confirmed", "wrong root", "inaccessible", "Btrfs mount identity changed"},
+		{"confirmed", "missing runtime identity", "inaccessible", "inconsistent filesystem mount identity"},
+		{"confirmed", "missing member", "inaccessible", "inconsistent filesystem mount identity"},
+		{"intent", "missing descriptor", "inaccessible", "cannot verify Btrfs member"},
+		{"confirmed", "missing descriptor", "inaccessible", "cannot verify Btrfs member"},
+	} {
+		t.Run(tc.phase+"/"+tc.change, func(t *testing.T) {
+			e := newEngine(t)
+			table := filesystemFixture(t, e, tc.phase)
+			e.blockDevice(t, "1", btrfsImage())
+			line := "90 28 0:53 / " + fsPoint + " rw - btrfs /dev/rbd1 rw,subvolid=5,subvol=/\n"
+			if tc.change == "wrong root" {
+				line = strings.Replace(line, " / ", " /nested ", 1)
+			}
+			write(t, table, line)
+			record := loadRecord(t, e)
+			fs := record["fs"].(map[string]any)
+			fs["fstype"] = "btrfs"
+			if tc.phase == "confirmed" {
+				n := fs["native"].(map[string]any)
+				n["fstype"], n["dev"], n["member_device"], n["runtime_fsid"] = "btrfs", "0:53", "252:16", fsUUID
+				switch tc.change {
+				case "missing runtime identity":
+					delete(n, "runtime_fsid")
+				case "missing member":
+					delete(n, "member_device")
+				}
+			}
+			raw, _ := json.Marshal(record)
+			write(t, filepath.Join(e.root, "state/records", filesystemRecord+".json"), string(raw))
+			got := verdicts(t, e.run(t, "recover", "5"))[filesystemRecord]
+			if got["outcome"] != tc.outcome || !strings.Contains(jsonText(got["detail"]), tc.detail) || got["action"] != "none" {
+				t.Fatal(got)
+			}
+		})
 	}
 }

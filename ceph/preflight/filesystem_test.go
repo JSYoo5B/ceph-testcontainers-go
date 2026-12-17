@@ -46,6 +46,7 @@ func TestFilesystemInspectLevel(t *testing.T) {
 }
 
 func TestFilesystemChecks(t *testing.T) {
+	btrfs := krbd.Btrfs{SizeMiB: 512, FormatImage: "formatter"}
 	xfs := krbd.XFS{SizeMiB: 512, FormatImage: "formatter"}
 	fresh := krbd.Ext4{SizeMiB: 64, FormatImage: "formatter"}
 	clone := krbd.Ext4{Source: &krbd.SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}}
@@ -57,6 +58,10 @@ func TestFilesystemChecks(t *testing.T) {
 		fs, tool, verdict  State
 		failure            error
 	}{
+		"btrfs":                {value: btrfs, registration: "btrfs", fs: StateObserved, tool: StateObserved, verdict: StateObserved},
+		"btrfs clone":          {value: krbd.Btrfs{Source: clone.Source}, registration: "btrfs", fs: StateObserved, verdict: StateObserved},
+		"no temporary FSIDs":   {value: krbd.Btrfs{Source: clone.Source}, fs: StateUnavailable, verdict: StateUnavailable},
+		"btrfs missing tool":   {value: btrfs, registration: "btrfs", fs: StateObserved, toolExit: krbdconfig.FormatterMissing, tool: StateUnavailable, verdict: StateUnavailable},
 		"xfs":                  {value: xfs, registration: "xfs", fs: StateObserved, tool: StateObserved, verdict: StateObserved},
 		"xfs missing":          {value: xfs, registration: "ext4", fs: StateUnavailable, tool: StateObserved, verdict: StateUnavailable},
 		"xfs failed read":      {value: xfs, registration: "xfs", readExit: 1, fs: StateUnknown, tool: StateObserved, verdict: StateUnknown, failure: ceph.ErrNativeFailure},
@@ -80,7 +85,11 @@ func TestFilesystemChecks(t *testing.T) {
 				if slices.Equal(argv, kernelclient.ProbeCommand(kernelclient.RBD)) {
 					return supervised.Report{Stdout: []byte(kernelOutput(kernelclient.RBD, nil))}, nil
 				}
-				if !slices.Equal(argv, []string{"cat", "/proc/filesystems"}) || tc.fs == "" {
+				expected := []string{"cat", "/proc/filesystems"}
+				if b, ok := tc.value.(krbd.Btrfs); ok && b.Source != nil {
+					expected = []string{"sh", "-c", "if test -r /sys/fs/btrfs/features/temp_fsid; then cat /proc/filesystems; fi"}
+				}
+				if !slices.Equal(argv, expected) || tc.fs == "" {
 					t.Fatalf("unexpected command: %v", argv)
 				}
 				return supervised.Report{Stdout: []byte(tc.registration), ExitCode: tc.readExit}, nil
@@ -89,6 +98,9 @@ func TestFilesystemChecks(t *testing.T) {
 			if tc.tool != "" {
 				formatter := &testContainer{id: "formatter", exec: func(_ context.Context, argv []string) (supervised.Report, error) {
 					tool := "mkfs.ext4"
+					if _, ok := tc.value.(krbd.Btrfs); ok {
+						tool = "mkfs.btrfs"
+					}
 					if _, ok := tc.value.(krbd.XFS); ok {
 						tool = "mkfs.xfs && command -v dd && dd if=/dev/null of=/dev/null bs=1M conv=sparse"
 					}

@@ -27,9 +27,16 @@ func allowRBDMount(m kernelclient.RBDMount) *KernelRBDMount {
 }
 
 func validRBDMount(m kernelclient.RBDMount, mapping *kernelclient.RBDMapping, recordID string) bool {
+	device := m.Device
+	if m.Type == "btrfs" {
+		if !naming.ValidUUID(m.RuntimeFSID, naming.CanonicalUUID) || !naming.ValidUUID(m.UUID, naming.CanonicalUUID) || m.Device == "" {
+			return false
+		}
+		device = m.MemberDevice
+	}
 	id, err := strconv.ParseUint(m.MountID, 10, 64)
 	return m.MountPoint == kernelowner.MountDir+"/"+recordID && err == nil && id > 0 && mapping != nil && mapping.Major > 0 && mapping.Minor >= 0 &&
-		m.Device == fmt.Sprintf("%d:%d", mapping.Major, mapping.Minor) && m.Source == mapping.Path && mapping.Device != "" && mapping.Path == "/dev/rbd"+mapping.Device &&
+		device == fmt.Sprintf("%d:%d", mapping.Major, mapping.Minor) && m.Source == mapping.Path && mapping.Device != "" && mapping.Path == "/dev/rbd"+mapping.Device &&
 		m.Type != "" && !strings.ContainsAny(m.Type, "/ \t\n") && (m.UUID == "" || naming.ValidUUID(m.UUID, naming.CanonicalUUID))
 }
 
@@ -84,7 +91,7 @@ func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *mountRecordData,
 	current := observed.Current
 	switch observed.State {
 	case KernelClientPresent, KernelClientCovered, KernelClientDisplaced:
-		if current == nil || current.MountID != m.MountID || current.Device != m.Device || current.Type != m.Type || current.Source != m.Source ||
+		if current == nil || current.MountID != m.MountID || current.Device != m.Device || current.MemberDevice != m.MemberDevice || current.RuntimeFSID != m.RuntimeFSID || current.Type != m.Type || current.Source != m.Source ||
 			current.UUID != "" && current.UUID != m.UUID || current.MountPoint == "" || (current.MountPoint != m.MountPoint) != (observed.State == KernelClientDisplaced) {
 			return false, errors.New("inconsistent current RBD filesystem mount")
 		}

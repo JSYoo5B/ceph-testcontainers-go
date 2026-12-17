@@ -190,21 +190,26 @@ func removeSnapshot(admin testcontainers.Container) bool {
 	return true
 }
 
-// A prepared ext4 or XFS snapshot seeds two independent filesystem fixtures: each
+// A prepared ext4, Btrfs or XFS snapshot seeds two independent filesystem fixtures: each
 // clones the snapshot into its own image and mounts the clone without
 // formatting it, so a SUT's write to one leaves the other and the snapshot
 // unchanged. The caller seeds the source through a raw mapping and a tool
-// container (both formatters populate the filesystem offline),
+// container (the formatters populate the filesystem offline),
 // snapshots and protects it, and keeps it until the clones are gone. This
 // example is compiled, not run.
 func ExampleRun_clone() {
-	// Set useXFS to true with the krbd-xfs image from the kernel RBD guide.
-	const useXFS = false
+	// Choose ext4, xfs or btrfs with the images in the kernel RBD guide.
+	const kind = "btrfs"
 	source := &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}
 	var filesystem krbd.Filesystem = krbd.Ext4{Source: source}
 	formatter, size := "debian:bookworm-slim", "64"
 	populate := "mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null"
-	if useXFS {
+	switch kind {
+	case "btrfs":
+		filesystem = krbd.Btrfs{Source: source}
+		formatter, size = "krbd-btrfs", "512"
+		populate = "mkfs.btrfs -K -r /seed /dev/xvdb </dev/null"
+	case "xfs":
 		filesystem = krbd.XFS{Source: source}
 		formatter, size = "krbd-xfs", "512"
 		populate = `printf '%s\n' ignored '0 0' 'd--755 0 0' 'data ---644 0 0 /seed/data' '$' >/tmp/proto && mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m && dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync`
@@ -330,6 +335,15 @@ func run(ctx context.Context, ctr testcontainers.Container, script string) strin
 // Build krbd-xfs with xfsprogs as shown in the kernel RBD guide.
 // The file consumer uses the same mount handoff for ext4 and XFS.
 func ExampleXFS() {
+	exampleFilesystem(krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750})
+}
+
+// Build krbd-btrfs with btrfs-progs as shown in the kernel RBD guide.
+func ExampleBtrfs() {
+	exampleFilesystem(krbd.Btrfs{SizeMiB: 512, FormatImage: "krbd-btrfs", UID: 1000, GID: 1000, Mode: 0o750})
+}
+
+func exampleFilesystem(filesystem krbd.Filesystem) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
@@ -365,7 +379,7 @@ func ExampleXFS() {
 	}
 	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: client, Pool: "krbd", Image: "work",
-		Filesystem: krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750},
+		Filesystem: filesystem,
 	}))
 	if err != nil {
 		panic(err)

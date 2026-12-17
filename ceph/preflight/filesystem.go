@@ -12,7 +12,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-type filesystemChecks struct{ kind, formatter string }
+type filesystemChecks struct {
+	kind, formatter string
+	clone           bool
+}
 
 func filesystemRequirements(request Request) (filesystemChecks, error) {
 	if request.Filesystem == nil {
@@ -21,11 +24,11 @@ func filesystemRequirements(request Request) (filesystemChecks, error) {
 	if !slices.Contains(request.Capabilities, CapabilityKernelRBD) {
 		return filesystemChecks{}, failure(ceph.ErrInvalidRequest, "Filesystem requires %s", CapabilityKernelRBD)
 	}
-	kind, formatter, _, err := krbdconfig.Requirements(request.Filesystem)
+	kind, formatter, clone, err := krbdconfig.Requirements(request.Filesystem)
 	if err != nil {
 		return filesystemChecks{}, failure(ceph.ErrInvalidRequest, "invalid Filesystem: %w", err)
 	}
-	return filesystemChecks{kind, formatter}, nil
+	return filesystemChecks{kind, formatter, clone}, nil
 }
 
 func (fs filesystemChecks) plan(report *Report) {
@@ -39,12 +42,16 @@ func (fs filesystemChecks) plan(report *Report) {
 
 func (fs filesystemChecks) registration(ctx context.Context, helper probeContainer, report *Report) error {
 	const key = CheckKeyKernelRBDFilesystem
-	result, err := helper.Run(ctx, "filesystem registration", "cat", "/proc/filesystems")
+	result, err := helper.Run(ctx, "filesystem registration", krbdconfig.RegistrationProbe(fs.kind, fs.clone)...)
 	registered, readErr := krbdconfig.Registered(fs.kind, result.ExitCode, result.Stdout)
 	if err != nil || ctx.Err() != nil || readErr != nil || commandFailed(result) {
 		return probeFailed(ctx, errors.Join(err, readErr, errors.New("incomplete filesystem probe")), report, key, kernelImageGuidance)
 	}
 	if !registered {
+		if fs.kind == "btrfs" && fs.clone {
+			report.set(key, StateUnavailable, KindEnvironment, SourceHelperProbe, "Btrfs or temporary FSID support unavailable", "use a kernel with Btrfs temporary FSIDs")
+			return nil
+		}
 		report.set(key, StateUnavailable, KindEnvironment, SourceHelperProbe, "the engine kernel has no "+fs.kind+" filesystem type registered", fmt.Sprintf(kernelModuleGuidance, fs.kind+" filesystem type"))
 	} else {
 		report.set(key, StateObserved, "", SourceHelperProbe, "", "")

@@ -3,7 +3,7 @@
 Import `github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd` to map an existing
 RBD image of a fixture cluster with the engine kernel's RBD client and hand
 the block device to the system under test in a separately started container,
-or to prepare a mounted ext4 or XFS filesystem on a new image and hand its tree to a
+or to prepare a mounted ext4, Btrfs or XFS filesystem on a new image and hand its tree to a
 file-based system under test (see [Filesystem mode](#filesystem-mode)).
 The [rbd package](rbd.md) itself never maps through the kernel. See
 [API purpose and purpose tags](api-purpose.md).
@@ -177,7 +177,7 @@ the same address. A longer cut is not verified.
 
 ## Filesystem mode
 
-Pass a `krbd.Ext4` or `krbd.XFS` value in the `krbd.Filesystem` interface. A nil interface
+Pass a `krbd.Ext4`, `krbd.Btrfs` or `krbd.XFS` value in the `krbd.Filesystem` interface. A nil interface
 selects raw mapping. `WithConfig` copies the value and its snapshot source,
 including when given a non-nil pointer. Run rejects typed nil pointers and
 unknown implementations before setup. Use the same value for
@@ -199,7 +199,7 @@ filesystem.
 | Field | Fresh filesystem | Clone of a snapshot |
 | --- | --- | --- |
 | `SizeMiB` | size of the new image | must be zero |
-| `FormatImage` | image of the formatter, with `sh`, `sleep` and the matching `mkfs.ext4` or `mkfs.xfs` | must be empty |
+| `FormatImage` | image of the formatter, with `sh`, `sleep` and the matching `mkfs.ext4`, `mkfs.btrfs` or `mkfs.xfs` | must be empty |
 | `UID`, `GID`, `Mode` | owner and permissions of the root directory (mode zero is `0755`) | must be zero |
 | `Source` | nil | the existing snapshot, with optional `ImageID` and `SnapshotID` pins |
 
@@ -218,6 +218,34 @@ sut, err := testcontainers.Run(ctx, sutImage, volume.WithMount("/data"),
 	testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "1000:1000" }))
 testcontainers.CleanupContainer(t, sut)
 ```
+
+### Btrfs volumes
+
+Use a Linux engine with Btrfs already registered. Build the formatter for
+`ExampleBtrfs` and `ExampleRun_clone` with the following command.
+
+```sh
+docker build -t krbd-btrfs - <<'EOF'
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends btrfs-progs
+EOF
+```
+
+Allow 512 MiB for a fresh volume with btrfs-progs 6.2. Run rejects sizes
+below 128 MiB. Only a single whole-device member and the top-level tree
+(`subvolid=5`, root `/`) are supported. No seeding devices, metadata UUID
+conversion, RAID or subvolume selection. `Mount.Device` is the anonymous
+mountinfo device. `Mount.MemberDevice` is the mapping, checked through
+the sole sysfs member of the runtime FSID read from the mount descriptor.
+
+For two writable trees, snapshot a clean, unmounted seed. Set only
+`Source` and keep the source protected and unchanged. The kernel must
+advertise temporary FSIDs. The global feature file can contain zero.
+Each child keeps its disk UUID. The kernel can assign another
+`RuntimeFSID` while a sibling is mounted. Run checks the actual member
+and temporary identity on each mount, including remount. Neither the
+member UUID nor the disk UUID alone identifies a clone. Inspect and
+Recover retain uncertain mounts and mounts with live consumers.
 
 ### XFS volumes
 
@@ -244,7 +272,7 @@ checks mount compatibility.
 For two writable trees, prepare a consistent XFS seed offline or unmount it
 cleanly before taking the snapshot. Give each fixture a different destination
 image name and the same `krbd.XFS{Source: source}`. Set only `Source`.
-Set `useXFS` in `ExampleRun_clone` to try both children with the same formatter image for the seed.
+Set `kind` to `"xfs"` in `ExampleRun_clone` to try both children with the same formatter image for the seed.
 Each verified XFS clone mounts with `nouuid`, including after `Remount`.
 This bypasses the kernel's duplicate UUID check without rewriting the UUID.
 Run and Remount check the actual mount options. Fresh XFS volumes use normal
@@ -280,14 +308,15 @@ after owner loss.
 4. For a fresh filesystem, it starts a container of `FormatImage` whose main
    process holds the owned device open, checks under the engine lock that the
    device it holds is the record's mapping and that its first and last MiB
-   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard` or
-   `mkfs.xfs -K -m uuid=<uuid>` without forcing either formatter.
+   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard`,
+   `mkfs.btrfs -K -U <uuid>` or
+   `mkfs.xfs -K -m uuid=<uuid>` without forcing a formatter.
    The open device cannot be unmapped, nor its device numbers reused, until
    the container is removed. That container gets the owned device and
    nothing else: no privilege, network, credential or other device. A
    formatter that could not be removed stays a fixture resource, and
    Terminate removes it before it releases the device. The Ceph role images have
-   no formatter requirement. Supply an image with e2fsprogs or xfsprogs.
+   no formatter requirement. Supply an image with e2fsprogs, btrfs-progs or xfsprogs.
 5. It mounts the device with the selected type in the engine daemon's mount
    namespace at `/run/ctg-kernel-clients/mounts/<RecordID>`, after it read
    the selected superblock from the device; for a fresh filesystem the UUID must
@@ -302,13 +331,13 @@ reattach the SUT's data; it is refused while a consumer holds the mount.
 
 ### Clone of a snapshot
 
-`Ext4.Source` or `XFS.Source` gives each test its own writable copy of a prepared
+`Ext4.Source`, `Btrfs.Source` or `XFS.Source` gives each test its own writable copy of a prepared
 filesystem: Run clones the snapshot into the new image and mounts the clone's
 filesystem without formatting it. Two fixtures from one snapshot are
 independent: a write to one changes neither the other nor the snapshot.
 
 - **The caller prepares the source.** It is an existing snapshot of the same
-  cluster whose content is a whole-device ext4 or XFS filesystem, written for
+  cluster whose content is a whole-device ext4, Btrfs or XFS filesystem, written for
   example through a raw mapping of this package and a tool container
   (`mke2fs -d` populates a filesystem without mounting it). Make it
   consistent before the snapshot: stop or quiesce the writer, or unmount the
@@ -451,6 +480,14 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   ext4 may change its superblock options as it grows (such as
   `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
   take them as the mount's identity. Shrinking is not covered.
+- **Btrfs.** `TestKRBDBtrfs` grows the image from 512 MiB to 1 GiB.
+  The manager compares the flushed `dev_item.total_bytes` from `btrfs inspect-internal dump-super` before and after
+  `btrfs filesystem resize max /data`. At the intermediate checkpoint
+  the larger block device still has the old member size. The file-only
+  consumer retains an open descriptor and checks the original bytes,
+  increased usable capacity and new flushed data. Metadata allocation
+  makes usable space smaller than the raw device. Only the manager
+  receives the device and `SYS_ADMIN`.
 - **XFS.** Give the management container the verified mount through
   `volume.WithMount("/data")` and `CAP_SYS_ADMIN`. The tested xfsprogs
   6.1.0 setup also gives that container read and write access to the
@@ -506,11 +543,11 @@ filesystem read-write through two mappings of one image.
 
 ## Limits
 
-- One filesystem, ext4 or XFS, on the whole device. No partitions and no other
+- One filesystem, ext4, Btrfs or XFS, on the whole device. No partitions and no other
   filesystem; the fixture neither resizes nor grows it (see
   [Live growth](#live-growth)).
 - The engine kernel mounts what the formatter makes: an older
-  kernel may refuse the default features of a newer e2fsprogs or xfsprogs.
+  kernel may refuse the default features of a newer e2fsprogs, btrfs-progs or xfsprogs.
 - The mapping belongs to the engine kernel, not to a container. A test
   process that dies leaves it mapped until `kernelclient.Recover`.
 - Docker Desktop and Linux engines whose kernel registers the RBD driver.

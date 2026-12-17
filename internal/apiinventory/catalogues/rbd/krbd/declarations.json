@@ -2,8 +2,14 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/krbd",
-  "count": 18,
+  "count": 19,
   "entries": [
+    {
+      "current": "rbd/krbd.Btrfs",
+      "kind": "type",
+      "proposed": "rbd/krbd.Btrfs",
+      "decision": "baseline"
+    },
     {
       "current": "rbd/krbd.Config",
       "kind": "type",

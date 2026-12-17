@@ -269,7 +269,7 @@ func exportDigest(t *testing.T, ctx context.Context, admin testcontainers.Contai
 
 // engineKernel is the engine kernel's own view, read from the host PID
 // namespace without the owner records: the client ID of each RBD device and
-// the ext4 and XFS mounts of every mount namespace by device.
+// the ext4, Btrfs and XFS mounts of every mount namespace by device.
 type engineKernel struct {
 	Devices map[string]string
 	Mounts  map[string][]string
@@ -317,7 +317,7 @@ for pid in pids:
     for line in lines:
         fields, fs = line.split(b" - ", 1)
         kind, source, _ = fs.split(None, 2)
-        if kind in (b"ext4", b"xfs") and source.startswith(b"/dev/rbd"):
+        if kind in (b"ext4", b"xfs", b"btrfs") and source.startswith(b"/dev/rbd"):
             parts = fields.split()
             mounts.setdefault(parts[2].decode(), set()).add(os.fsdecode(parts[4]))
 
@@ -622,6 +622,26 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 		return releaseKRBDMount(t, ctx, cluster, m, m.Terminate(ctx))
 	}
 
+	if b, ok := fresh.(krbd.Btrfs); ok {
+		missing := b
+		missing.FormatImage = fsConsumerImage
+		checkFilesystemPreflight(t, ctx, cluster, missing, preflight.StateUnavailable)
+		partial, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "missing", missing))
+		if !errors.Is(err, ceph.ErrImageCapability) {
+			t.Fatalf("missing mkfs.btrfs: %v", err)
+		}
+		if partial != nil {
+			if err := partial.Terminate(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, exists := rbdInfo(t, ctx, admin, "missing", ""); exists {
+			t.Fatal("image created before formatter admission")
+		}
+		stalls := buildScriptFormatter(t, ctx, "mkfs.btrfs", "exec sleep 600")
+		b.FormatImage = stalls
+		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, b)
+	}
 	if xfs, ok := fresh.(krbd.XFS); ok {
 		stalls := buildScriptFormatter(t, ctx, "mkfs.xfs", "exec sleep 600")
 		xfs.FormatImage = stalls
@@ -643,7 +663,14 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 	if *mounted != fixture.Mount || len(harness.WithoutInheritedCopies(holders, fixture.Mount.MountPoint)) != 0 {
 		t.Fatalf("observed %+v with holders %+v, Run confirmed %+v", *mounted, holders, fixture.Mount)
 	}
-	if mounted.Type != kind || mounted.Device != fmt.Sprintf("%d:%d", d.Major, d.Minor) || mounted.Source != d.Path {
+	member := mounted.Device
+	if kind == "btrfs" {
+		member = mounted.MemberDevice
+		if mounted.RuntimeFSID == "" || !slices.Contains(strings.Split(mounted.Options, ","), "subvolid=5") {
+			t.Fatal(mounted)
+		}
+	}
+	if mounted.Type != kind || member != fmt.Sprintf("%d:%d", d.Major, d.Minor) || mounted.Source != d.Path {
 		t.Fatalf("the mount %+v is not the selected filesystem on the mapping %+v", *mounted, d)
 	}
 	if got := blkidOf(t, ctx, d.Path); !strings.Contains(got, `UUID="`+mounted.UUID+`"`) || !strings.Contains(got, `TYPE="`+kind+`"`) {
@@ -705,7 +732,7 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 		t.Fatal(err)
 	}
 	after := fixture.Mount
-	if after.UUID != before.UUID || after.Device != before.Device || after.Type != kind || after.MountPoint != before.MountPoint {
+	if after.UUID != before.UUID || (kind != "btrfs" && after.Device != before.Device) || after.MemberDevice != before.MemberDevice || after.Type != kind || after.MountPoint != before.MountPoint {
 		t.Fatalf("the remount %+v is not the filesystem %+v", after, before)
 	}
 	t.Logf("KRBD_FS_REMOUNT before=%+v after=%+v", before, after)
@@ -1029,6 +1056,12 @@ func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testc
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkOrphanMount(t, ctx, cluster, m)
+}
+
+func checkOrphanMount(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container) {
+	t.Helper()
+	helperImage := harness.StaticFacts(cluster).Images.Client
 	sut := startSUT(t, ctx, m, fsUser)
 	written := fsMust(t, ctx, sut, writePayloadScript("orphan", "/data/payload"))
 	if err := m.Container.Terminate(ctx); err != nil {

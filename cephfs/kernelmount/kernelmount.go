@@ -48,6 +48,9 @@ func WithConfig(config Config) Option { return Option{config: config} }
 
 // Config selects the filesystem directory to mount and how.
 type Config struct {
+	// RecoverSession selects "no" or "clean" after eviction. Empty omits
+	// the option. Applications must handle lost descriptors and locks.
+	RecoverSession string
 	// Filesystem is an existing filesystem of a running fixture cluster. It
 	// is neither created nor removed here.
 	Filesystem *cephfs.Filesystem
@@ -115,7 +118,7 @@ type Container struct {
 // Run mounts the configured directory with the kernel CephFS client of the
 // engine that testcontainers selects and returns the fixture that owns the
 // mount. img is the helper image that mounts, which needs python3, such as
-// the cluster's client image ([ceph.FactsOf]). Pass the Config through
+// the cluster's client image (ceph.FactsOf). Pass the Config through
 // exactly one WithConfig among opts; the other customizers apply to the
 // helper and must keep it privileged, root and in the host PID namespace,
 // which Run sets.
@@ -138,9 +141,9 @@ type Container struct {
 // there. Errors and the fixture never carry the key. A refused mount
 // is classified: a missing Root is ceph.ErrInvalidRequest, an authentication
 // the kernel client does not support (such as an aes256k key on a kernel
-// without it) ceph.ErrEnvironmentUnavailable, any other refusal
-// ceph.ErrNativeFailure. Run then locates the mount's MDS session by its host
-// name and records its ID.
+// without it) or a rejected recovery option ceph.ErrEnvironmentUnavailable,
+// any other refusal ceph.ErrNativeFailure. Run checks the effective policy
+// and records the original MDS session ID and address by host name.
 //
 // When the outcome of the mount is not established, Run keeps the record
 // instead of mounting again. The caller must Terminate a non-nil result, also
@@ -205,7 +208,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
 		Filesystem: core.Name(), Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
-		HelperNetwork: config.HelperNetwork}
+		RecoverSession: config.RecoverSession, HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return c, err
@@ -234,6 +237,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	c.mu.Lock()
 	c.Mount, c.confirmed = mounted.Native, true
 	c.mu.Unlock()
+	if !policyMatches(config.RecoverSession, c.Mount.Options) {
+		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "recover_session", Err: errors.New("mount options do not confirm the requested recovery policy")}
+	}
 	if err := c.locateSession(ctx); err != nil {
 		return c, err
 	}
@@ -257,6 +263,8 @@ func validate(img string, config Config) (Config, error) {
 		config.Root = "/"
 	}
 	switch {
+	case config.RecoverSession != "" && config.RecoverSession != "no" && config.RecoverSession != "clean":
+		return config, invalid("invalid RecoverSession %q", config.RecoverSession)
 	case img == "":
 		return config, invalid("the helper image is required")
 	case config.Filesystem == nil:
@@ -295,6 +303,8 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 	refused := fmt.Errorf("the kernel refused the mount of %s:%s with errno %d (%s); nothing is mounted",
 		fsbase.Of(config.Filesystem).Name(), config.Root, failed.Errno, strings.TrimPrefix(reply.Message, "the kernel refused the mount: "))
 	switch {
+	case config.RecoverSession != "" && failed.KeyType == keyTypeAES && (failed.Errno == errnoEINVAL || failed.Errno == errnoEOPNOTSUPP):
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "recover_session", Err: refused}
 	case failed.Errno == errnoENOENT:
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}
 	case failed.KeyType != keyTypeAES && slices.Contains([]int{errnoEINVAL, errnoEACCES, errnoEKEYREJECTED, errnoEOPNOTSUPP, errnoENOTSUPP}, failed.Errno):
@@ -322,7 +332,7 @@ func (c *Container) locateSession(ctx context.Context) error {
 			}
 		}
 		if len(found) == 1 {
-			encoded, _ := json.Marshal(map[string]uint64{"session_id": found[0].ID})
+			encoded, _ := json.Marshal(map[string]any{"session_id": found[0].ID, "session_address": found[0].Address})
 			reply, err := kernelowner.Run(ctx, c.Container, "annotate kernel CephFS mount", lockWait, "annotate", c.RecordID, string(encoded), seconds(lockWait))
 			if err != nil {
 				return kernelowner.Classify(ctx, operation, err)
@@ -332,6 +342,7 @@ func (c *Container) locateSession(ctx context.Context) error {
 			}
 			c.mu.Lock()
 			c.Mount.SessionID = found[0].ID
+			c.Mount.SessionAddress = found[0].Address
 			c.mu.Unlock()
 			return nil
 		}
@@ -349,7 +360,8 @@ func (c *Container) locateSession(ctx context.Context) error {
 // Observe reads the mount again from the engine daemon's mount namespace,
 // with every other mount of its superblock, such as a consumer's bind of
 // it. It fails with ceph.ErrInvalidRequest when the mount is gone, was moved
-// from its point or is under another mount there.
+// from its point or is under another mount there. Its session fields
+// describe the original connection. Use CurrentSession after eviction.
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []kernelclient.Holder, error) {
@@ -379,6 +391,7 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []k
 	}
 	current := *observed.Current
 	current.Hostname, current.SessionID = c.Mount.Hostname, c.Mount.SessionID
+	current.SessionAddress = c.Mount.SessionAddress
 	return &current, observed.Holders, nil
 }
 
@@ -471,4 +484,47 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 	mounted := c.Mount
 	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindCephFSMount, Outcome: result.Outcome, Detail: result.Detail,
 		CephFS: &mounted, Holders: result.Holders}, nil
+}
+
+func policyMatches(request, options string) bool {
+	fields := strings.Split(options, ",")
+	if !slices.Contains(fields, "rw") && !slices.Contains(fields, "ro") {
+		return false
+	}
+	effective, seen := "no", false
+	for _, field := range fields {
+		if value, ok := strings.CutPrefix(field, "recover_session="); ok {
+			if seen {
+				return false
+			}
+			effective, seen = value, true
+		}
+	}
+	return effective == "no" && (request == "" || request == "no") || effective == "clean" && request == "clean"
+}
+
+// CurrentSession reads the single open MDS session reporting this mount's
+// hostname. Compare Address (including nonce) with Mount.SessionAddress.
+// Observe and the owner record keep the original session identity.
+//
+//purpose:observation,native
+func (c *Container) CurrentSession(ctx context.Context) (session.Session, error) {
+	mounted, _, err := c.Observe(ctx)
+	if err != nil {
+		return session.Session{}, err
+	}
+	sessions, err := session.List(ctx, c.fs)
+	if err != nil {
+		return session.Session{}, err
+	}
+	var found []session.Session
+	for _, s := range sessions {
+		if s.Hostname == mounted.Hostname && s.State == "open" && s.Address != "" {
+			found = append(found, s)
+		}
+	}
+	if len(found) != 1 {
+		return session.Session{}, fmt.Errorf("found %d open sessions for this mount, want one", len(found))
+	}
+	return found[0], nil
 }

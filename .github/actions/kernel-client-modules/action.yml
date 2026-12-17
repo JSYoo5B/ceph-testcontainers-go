@@ -1,11 +1,11 @@
 name: Prepare the kernel clients
-description: Prepare kernel clients and any requested XFS support on a disposable GitHub-hosted runner
+description: Prepare kernel clients and requested XFS and Btrfs support on a disposable GitHub-hosted runner
 inputs:
   prepare_kernel:
     description: Allow loading rbd and ceph on this disposable runner
     default: 'false'
-  require_xfs:
-    description: Require XFS for the krbd filesystem batch
+  require_krbd_filesystems:
+    description: Require XFS and Btrfs for the krbd filesystem batch
     default: 'false'
 runs:
   using: composite
@@ -20,15 +20,18 @@ runs:
         uname -r
         sudo -n modprobe rbd
         sudo -n modprobe ceph
-    - name: Load XFS for krbd filesystem tests
-      if: inputs.prepare_kernel == 'true' && inputs.require_xfs == 'true'
+    - name: Load XFS and Btrfs for krbd filesystem tests
+      if: inputs.prepare_kernel == 'true' && inputs.require_krbd_filesystems == 'true'
       shell: bash
-      run: sudo -n modprobe xfs
-    - name: Require the XFS filesystem type
-      if: inputs.require_xfs == 'true'
+      run: |
+        sudo -n modprobe xfs
+        sudo -n modprobe btrfs
+    - name: Require the XFS and Btrfs filesystem types
+      if: inputs.require_krbd_filesystems == 'true'
       shell: bash
       run: |
         awk '$NF == "xfs" { found = 1 } END { exit !found }' /proc/filesystems
+        awk '$NF == "btrfs" { found = 1 } END { exit !found }' /proc/filesystems
     # The registration that the fixtures read before they map or mount.
     - name: Require the RBD bus and the ceph filesystem type
       shell: bash

@@ -115,6 +115,8 @@ type Request struct {
 	Filesystem string `json:"filesystem"`
 	Root       string `json:"root"`
 	Hostname   string `json:"hostname"`
+	// RecoverSession is the requested CephFS reconnect policy, empty for the kernel default.
+	RecoverSession string `json:"recover_session,omitempty"`
 	// HelperNetwork is a map or mount from the network namespace of the
 	// fixture's helper instead of the engine daemon's.
 	HelperNetwork bool `json:"helper_network"`
@@ -169,6 +171,8 @@ type CephFSMount struct {
 	Hostname string `json:"hostname"`
 	// SessionID is the MDS session ID, when the fixture located it.
 	SessionID uint64 `json:"session_id"`
+	// SessionAddress includes the nonce of the original session.
+	SessionAddress string `json:"session_address,omitempty"`
 }
 
 // RBDMount is the filesystem mount of a kernel RBD mapping that rbd/krbd
@@ -179,8 +183,11 @@ type RBDMount struct {
 	MountPoint string `json:"point"`
 	// MountID is the mount's ID in that namespace; IDs are reused.
 	MountID string `json:"mount_id"`
-	// Device is the major:minor of the filesystem's block device, which is
-	// the mapping's.
+	// MemberDevice identifies the sole Btrfs backing mapping.
+	MemberDevice string `json:"member_device,omitempty"`
+	// RuntimeFSID can change across Btrfs remounts with duplicate UUIDs.
+	RuntimeFSID string `json:"runtime_fsid,omitempty"`
+	// Device is the mountinfo major:minor, anonymous for Btrfs.
 	Device string `json:"dev"`
 	Type   string `json:"fstype"`
 	// Source is the mapping's device path, such as /dev/rbd0.
