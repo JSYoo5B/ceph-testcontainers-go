@@ -149,7 +149,7 @@ type Container struct {
 // Run maps the configured image through the kernel RBD client of the engine
 // that testcontainers selects and returns the fixture that owns the mapping.
 // img is the helper image that maps, which needs python3 and the rbd CLI,
-// such as the cluster's client image ([ceph.FactsOf]). Pass the Config through
+// such as the cluster's client image (ceph.FactsOf). Pass the Config through
 // exactly one WithConfig among opts; the other customizers apply to the
 // helper and must keep it privileged, root, in the host PID namespace and
 // with the engine's /dev, which Run sets.
