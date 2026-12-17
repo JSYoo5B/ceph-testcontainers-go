@@ -9,6 +9,11 @@
 // data are prepared with the cephfs package. RBD mirroring is a separate fixture in the
 // rbd/mirror package; the two services share no public interface.
 //
+// Every owned daemon scans directories at a one-second interval to shorten
+// discovery delays. This fixed setting also applies to daemons added later.
+//
+// IsObservationGuard identifies permanent observation errors in both mirror packages.
+//
 // # Tracked changes
 //
 // AddDirectory, RemoveDirectory and RemovePeer only change Ceph's policy,

@@ -384,7 +384,7 @@ type cephFSObservationError struct {
 	permanent bool
 }
 
-var errCephFSObservationGuard = errors.New("permanent CephFS observation guard")
+var errCephFSObservationGuard = multicluster.ErrMirrorGuard
 
 // Only problems from non-selected owned members can become a successful
 // per-directory wait. Identity/schema/deadline and selected peer errors never
@@ -535,3 +535,11 @@ func (mirror *Container) checkCephFSOriginalFilesystemIdentities(ctx context.Con
 	}
 	return nil
 }
+
+// IsObservationGuard reports whether err contains a permanent RBD or CephFS
+// mirror observation failure, including one joined with a query failure.
+// Stop polling on a guard. A query failure alone is retryable while the
+// context permits. Check cancellation and unrelated errors separately.
+//
+//purpose:observation
+func IsObservationGuard(err error) bool { return errors.Is(err, multicluster.ErrMirrorGuard) }

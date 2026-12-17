@@ -462,6 +462,9 @@ type rbdImageObservationError struct {
 
 func (e *rbdImageObservationError) Error() string { return e.message }
 func (e *rbdImageObservationError) Unwrap() error { return e.cause }
+func (e *rbdImageObservationError) Is(target error) bool {
+	return e.permanent && target == multicluster.ErrMirrorGuard
+}
 
 func rbdImageGuardError(message string) error {
 	return &rbdImageObservationError{message: message, permanent: true}
