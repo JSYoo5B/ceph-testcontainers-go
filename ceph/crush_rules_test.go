@@ -24,7 +24,7 @@ func TestCRUSHRuleDumpIsDecodedStrictly(t *testing.T) {
 			if _, err := (poolCatalog{c.conn()}).rulePlacement(t.Context(), 0); err == nil {
 				t.Fatal("the policy reader accepted the dump")
 			}
-			if _, _, err := (poolCatalog{c.conn()}).placementRule(t.Context(), "p", PoolConfig{CRUSHRoot: "default", FailureDomain: "osd"}); err == nil {
+			if _, _, err := (poolCatalog{c.conn()}).placementRule(t.Context(), "p", PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd"}); err == nil {
 				t.Fatal("the relocation reader accepted the dump")
 			}
 		})
@@ -32,7 +32,7 @@ func TestCRUSHRuleDumpIsDecodedStrictly(t *testing.T) {
 }
 
 func TestCRUSHRuleDumpRunsOncePerRelocationLookup(t *testing.T) {
-	desired := PoolConfig{CRUSHRoot: "default", FailureDomain: "osd"}
+	desired := PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd"}
 	hashed := poolPlacementRuleName("p", desired)
 	control := &poolFixtureContainer{Output: map[string]string{"osd crush rule dump --format json": `[` +
 		`{"rule_id":0,"rule_name":"replicated_rule"},` +

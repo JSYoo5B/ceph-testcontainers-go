@@ -523,10 +523,10 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 //
 //purpose:construction,condition
 func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error {
-	var desired PoolConfig
+	var desired PoolPlacement
 	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetPlacement", state: true,
 		check: func(c *Container) (err error) {
-			desired, err = normalizePoolPlacement(p.Name, placement, clusterCRUSHRoot(c.settings))
+			desired, err = normalizePoolPlacement(placement, clusterCRUSHRoot(c.settings))
 			return err
 		}})
 	if err != nil {
@@ -537,12 +537,12 @@ func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error 
 }
 
 // setPlacement uses the admitted pool state. The caller holds Container.mu.
-func (admitted admittedPool) setPlacement(desired PoolConfig, selected *string) error {
+func (admitted admittedPool) setPlacement(desired PoolPlacement, selected *string) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
 		return errors.New("placement changes require a replicated pool")
 	}
-	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRule); err == nil && samePoolPlacement(current, desired) {
+	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRule); err == nil && current == desired {
 		return nil
 	}
 	domains, err := c.nativePoolDomains(ctx, desired)

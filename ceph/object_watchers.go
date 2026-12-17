@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ObjectWatcher is one client watching a RADOS object. Address is the
@@ -28,8 +29,8 @@ func validateRADOSArgument(kind, value string, optional bool) error {
 		}
 		return invalid(fmt.Errorf("RADOS %s name is empty", kind))
 	}
-	if strings.HasPrefix(value, "-") || len(value) > 1024 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-		return invalid(fmt.Errorf("RADOS %s name must not start with a dash or contain control characters", kind))
+	if !utf8.ValidString(value) || strings.HasPrefix(value, "-") || len(value) > 1024 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return invalid(fmt.Errorf("RADOS %s name must be valid UTF-8 up to 1024 bytes without a leading dash or control characters", kind))
 	}
 	return nil
 }

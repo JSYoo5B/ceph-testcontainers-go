@@ -60,7 +60,8 @@ type ErasureCodeConfig struct {
 }
 
 // Pool identifies the pool, CRUSH rule and optional EC profile created for a
-// fixture. PoolConfig contains the resolved defaults. Cluster termination
+// fixture. PoolConfig records the creation request with defaults, not live state.
+// CRUSHRule names the creation rule. Use Status for the current rule ID. Cluster termination
 // disposes of its data together with the rest of the cluster.
 //
 // The operations on a pool are methods of its handle. The handle identifies
@@ -185,7 +186,7 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 			commands = append(commands, []string{"osd", "pool", "set", pool.Name, "allow_ec_overwrites", "true"})
 		}
 	} else {
-		rule := replicatedCRUSHRuleCommand(config, pool.CRUSHRule)
+		rule := replicatedCRUSHRuleCommand(config.placement(), pool.CRUSHRule)
 		commands = append(commands,
 			rule,
 			[]string{"osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off"},
@@ -220,7 +221,7 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 	return pool, nil
 }
 
-func replicatedCRUSHRuleCommand(config PoolConfig, rule string) []string {
+func replicatedCRUSHRuleCommand(config PoolPlacement, rule string) []string {
 	args := []string{"osd", "crush", "rule", "create-replicated", rule, config.CRUSHRoot, config.FailureDomain}
 	if config.DeviceClass != "" {
 		args = append(args, config.DeviceClass)
@@ -262,21 +263,11 @@ func normalizePoolConfig(config PoolConfig) (PoolConfig, error) {
 	if config.Application != "" && (len(config.Application) > 128 || !poolResourceName.MatchString(config.Application)) {
 		return config, invalid(errors.New("pool application must use letters, digits, underscores, dots or dashes"))
 	}
-	if config.FailureDomain == "" {
-		config.FailureDomain = "osd"
+	placement, err := normalizePoolPlacement(config.placement(), cephDefaultRoot)
+	if err != nil {
+		return config, err
 	}
-	if config.FailureDomain != "osd" && config.FailureDomain != "host" && config.FailureDomain != "rack" && config.FailureDomain != "zone" {
-		return config, invalid(errors.New("pool failure domain must be osd, host, rack or zone"))
-	}
-	if config.CRUSHRoot == "" {
-		config.CRUSHRoot = cephDefaultRoot
-	}
-	if len(config.CRUSHRoot) > 128 || !poolResourceName.MatchString(config.CRUSHRoot) {
-		return config, invalid(errors.New("pool CRUSH root must use letters, digits, underscores, dots or dashes"))
-	}
-	if config.DeviceClass != "" && (len(config.DeviceClass) > 128 || !poolResourceName.MatchString(config.DeviceClass)) {
-		return config, invalid(errors.New("pool device class must use letters, digits, underscores, dots or dashes"))
-	}
+	config.FailureDomain, config.CRUSHRoot, config.DeviceClass = placement.FailureDomain, placement.CRUSHRoot, placement.DeviceClass
 	if config.PGNum == 0 {
 		config.PGNum = 8
 	}

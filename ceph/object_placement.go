@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
-	"unicode/utf8"
 )
 
 // ObjectPlacement is one native OSDMap answer for an object in a pool.
@@ -13,18 +11,22 @@ import (
 // mapping, empty if omitted. Up and Acting retain native order and missing
 // EC slots (2147483647). Each primary is an explicit OSD ID or -1 if absent.
 type ObjectPlacement struct {
-	FSID                     string
-	PoolID                   int64
-	PoolName                 string
-	Object, Namespace        string
+	FSID              string
+	PoolID            int64
+	PoolName          string
+	Object, Namespace string
+	// Native OSDMap epochs are unsigned 32-bit values.
 	OSDMapEpoch              uint32
 	PGID, RawPGID            PGID
 	Up, Acting               []int
 	UpPrimary, ActingPrimary int
 }
 
-// ObjectPlacement asks Ceph where object maps at the returned epoch. Pass
-// "" for the default namespace. Names must be valid UTF-8 without NUL or
+// TODO(v2): Put namespace before object. Existing calls with two strings
+// would compile and silently map a different object.
+
+// ObjectPlacement takes object before namespace. It asks Ceph where object maps at the returned epoch. Pass
+// "" for the default namespace. Use UTF-8 names up to 1024 bytes without controls or
 // a leading dash. The native reply echoes namespace/object as one string,
 // so the original arguments are retained separately.
 //
@@ -44,13 +46,11 @@ func (p *Pool) ObjectPlacement(ctx context.Context, object, namespace string) (O
 	if err := validateExistingPoolName(p.Name); err != nil {
 		return ObjectPlacement{}, err
 	}
-	if object == "" {
-		return ObjectPlacement{}, invalidRequest("osd map requires an object name")
+	if err := validateRADOSArgument("object", object, false); err != nil {
+		return ObjectPlacement{}, err
 	}
-	for _, arg := range []string{object, namespace} {
-		if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) || strings.HasPrefix(arg, "-") {
-			return ObjectPlacement{}, invalidRequest("invalid object name or namespace for osd map")
-		}
+	if err := validateRADOSArgument("namespace", namespace, true); err != nil {
+		return ObjectPlacement{}, err
 	}
 	var result ObjectPlacement
 	bracket, err := p.observePlacement(ctx, c, "object placement", func(session observationSession, pool PoolState) error {

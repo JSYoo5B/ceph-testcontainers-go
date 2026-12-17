@@ -41,11 +41,14 @@ type PoolState struct {
 	PGNumPending         int
 	PGPlacementNum       int
 	PGPlacementNumTarget int
-	CRUSHRule            int
-	AutoscaleMode        string
-	ErasureCodeProfile   string
-	Flags                string
-	Quota                PoolQuota
+	// CRUSHRuleID is the numeric native rule identifier.
+	CRUSHRuleID int
+	// Deprecated: As of v1.4.0, use CRUSHRuleID.
+	CRUSHRule          int
+	AutoscaleMode      string
+	ErasureCodeProfile string
+	Flags              string
+	Quota              PoolQuota
 }
 
 var existingPoolNamePattern = naming.ExistingPool
@@ -184,7 +187,7 @@ func decodePoolStates(data []byte) ([]PoolState, error) {
 		MaxBytes           uint64 `json:"quota_max_bytes"`
 		MaxObjects         uint64 `json:"quota_max_objects"`
 	}
-	if err := json.Unmarshal(data, &native); err != nil || native == nil {
+	if err := decodeNativeReport(data, &native); err != nil || native == nil {
 		return nil, errors.New("decode native pool policies")
 	}
 	states := make([]PoolState, 0, len(native))
@@ -199,7 +202,7 @@ func decodePoolStates(data []byte) ([]PoolState, error) {
 			return nil, errors.New("incomplete native pool policy")
 		}
 		seenIDs[*pool.ID], seenNames[pool.Name] = true, true
-		states = append(states, PoolState{ID: *pool.ID, Name: pool.Name, Type: kind, Size: pool.Size, MinSize: pool.MinSize, PGNum: pool.PGNum, PGNumTarget: pool.PGNumTarget, PGNumPending: pool.PGNumPending, PGPlacementNum: pool.PGPlacementNum, PGPlacementNumTarget: pool.PGPlacementTarget, CRUSHRule: pool.CRUSHRule, AutoscaleMode: pool.AutoscaleMode, ErasureCodeProfile: pool.ErasureCodeProfile, Flags: pool.Flags, Quota: PoolQuota{MaxBytes: pool.MaxBytes, MaxObjects: pool.MaxObjects}})
+		states = append(states, PoolState{ID: *pool.ID, Name: pool.Name, Type: kind, Size: pool.Size, MinSize: pool.MinSize, PGNum: pool.PGNum, PGNumTarget: pool.PGNumTarget, PGNumPending: pool.PGNumPending, PGPlacementNum: pool.PGPlacementNum, PGPlacementNumTarget: pool.PGPlacementTarget, CRUSHRuleID: pool.CRUSHRule, CRUSHRule: pool.CRUSHRule, AutoscaleMode: pool.AutoscaleMode, ErasureCodeProfile: pool.ErasureCodeProfile, Flags: pool.Flags, Quota: PoolQuota{MaxBytes: pool.MaxBytes, MaxObjects: pool.MaxObjects}})
 	}
 	return states, nil
 }
@@ -228,14 +231,14 @@ func (pc poolCatalog) checkID(ctx context.Context, expected PoolState) error {
 	return nil
 }
 
-func (pc poolCatalog) rulePlacement(ctx context.Context, id int) (PoolConfig, error) {
+func (pc poolCatalog) rulePlacement(ctx context.Context, id int) (PoolPlacement, error) {
 	rules, err := pc.crushRules(ctx)
 	if err != nil {
-		return PoolConfig{}, err
+		return PoolPlacement{}, err
 	}
 	rule, ok := crushRuleByID(rules, id)
 	if !ok {
-		return PoolConfig{}, fmt.Errorf("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", id)
+		return PoolPlacement{}, fmt.Errorf("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", id)
 	}
 	return rule.placement()
 }
@@ -243,7 +246,7 @@ func (pc poolCatalog) rulePlacement(ctx context.Context, id int) (PoolConfig, er
 // Count native buckets rather than creation-time placement descriptions. A
 // completed external move, class or weight edit is reflected in this snapshot.
 // The caller holds c.mu, which guards the OSD registry it reads.
-func (c *Container) nativePoolDomains(ctx context.Context, placement PoolConfig) (int, error) {
+func (c *Container) nativePoolDomains(ctx context.Context, placement PoolPlacement) (int, error) {
 	data, err := c.conn().ceph(ctx, "osd", "crush", "dump", "--format", "json")
 	if err != nil {
 		return 0, err
