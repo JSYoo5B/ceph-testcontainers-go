@@ -344,7 +344,7 @@ func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, contai
 		return err
 	}
 	if found {
-		return fmt.Errorf("restore the %s of osd.%d before detaching it", name, id)
+		return invalidRequest("restore the %s of osd.%d before detaching it", name, id)
 	}
 	return nil
 }

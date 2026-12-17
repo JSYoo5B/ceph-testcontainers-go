@@ -533,3 +533,15 @@ func TestCPULimitUsesOriginalContainerForStatusAndRestore(t *testing.T) {
 		t.Fatalf("inspect=%v update=%v", d.inspectIDs, d.updateIDs)
 	}
 }
+
+func TestCPUStatusAfterRestart(t *testing.T) {
+	d := newFakeCPUDocker(cpuSettings{})
+	lease, err := limitWith(t.Context(), cpuCluster(), d, 25e7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.restarts++
+	if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("status after restart: %v", err)
+	}
+}

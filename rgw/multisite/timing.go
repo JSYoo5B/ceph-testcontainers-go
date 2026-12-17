@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -137,7 +139,7 @@ func (p TimingProfile) verifyGateway(ctx context.Context, gateway *rgw.Gateway) 
 			return errors.New("could not identify the RGW timing binary version")
 		}
 		if words[2] != "20.2.4" && words[2] != "20.2.5" {
-			return fmt.Errorf("incremental RGW timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", words[2])
+			return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "rgw." + gateway.GatewayName, Version: words[2], Err: fmt.Errorf("incremental RGW timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", words[2])}
 		}
 	}
 	data, err := servicehook.Command(ctx, gateway.Container, "cat", "/proc/1/cmdline")

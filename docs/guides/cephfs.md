@@ -278,7 +278,9 @@ active MDS ranks, opt in with
 fixture keeps Ceph's default timing. The profile is qualified for MDS releases
 19.2.5, 19.2.7, 20.2.4 and 20.2.5 with an effective five-second
 `mds_tick_interval`; it checks each target's native version and value before
-changing anything. It applies a
+changing anything. An unqualified release returns an error matching
+`ceph.ErrUnsupported`. Inspect `Target` and `Version` on the
+`*ceph.OperationError` for the MDS and its observed release. It applies a
 one-second interval to the current healthy owned active MDSs and verifies their
 effective readback. Other filesystems and future scaled or replaced daemons are
 outside its scope.

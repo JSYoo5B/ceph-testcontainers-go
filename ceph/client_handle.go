@@ -3,7 +3,6 @@ package ceph
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -47,7 +46,7 @@ func (client *ClientConfig) WithIdentity(opts ...ClientContainerOptions) testcon
 			return errClusterTerminated
 		}
 		if !client.ready || client.removed || len(client.keyring) == 0 {
-			return errors.New("cephx client must be an active identity")
+			return invalidRequest("cephx client must be an active identity")
 		}
 		if err := c.authLedger().checkCurrentClient(client); err != nil {
 			return err
@@ -108,7 +107,7 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("at least one service capability is required; use ClientConfig.Remove to remove the identity")
+		return invalidRequest("at least one service capability is required; use ClientConfig.Remove to remove the identity")
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return err
@@ -303,7 +302,7 @@ func (client *ClientConfig) remove(ctx context.Context, op string) error {
 		return errClusterTerminated
 	}
 	if !client.created {
-		return errors.New("cephx client was not created successfully by this cluster")
+		return invalidRequest("cephx client was not created successfully by this cluster")
 	}
 	if client.removed {
 		return nil

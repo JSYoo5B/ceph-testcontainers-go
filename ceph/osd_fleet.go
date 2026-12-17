@@ -220,7 +220,7 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image string, buckets map[string]bool) (osdLaunch, error) {
 	for _, osd := range f.osdHandles.each() {
 		if osd.purged || osd.purgeIssued {
-			return osdLaunch{}, fmt.Errorf("finish removing osd.%d before adding another OSD", osd.ID)
+			return osdLaunch{}, invalidRequest("finish removing osd.%d before adding another OSD", osd.ID)
 		}
 	}
 	if err := f.validateOSDPlacement(config); err != nil {
@@ -367,10 +367,10 @@ func (c *Container) removeOSD(ctx context.Context, handle *OSDContainer) error {
 	}
 	osd := handle
 	if osd.releasing {
-		return fmt.Errorf("osd.%d is being released; retry OSDContainer.Release", id)
+		return invalidRequest("osd.%d is being released; retry OSDContainer.Release", id)
 	}
 	if osd.detaching {
-		return fmt.Errorf("osd.%d is being detached; retry OSDContainer.Detach", id)
+		return invalidRequest("osd.%d is being detached; retry OSDContainer.Detach", id)
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
@@ -453,7 +453,7 @@ func (f osdFleet) checkOSDRemovable(ctx context.Context, osd *OSDContainer) erro
 			return nil
 		}
 	}
-	return errors.New("cannot remove the last OSD; terminate the cluster instead")
+	return invalidRequest("cannot remove the last OSD; terminate the cluster instead")
 }
 
 // drainAndPurgeOSD takes osd out of the data placement, waits for the drain,

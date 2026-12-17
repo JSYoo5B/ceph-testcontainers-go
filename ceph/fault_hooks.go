@@ -156,7 +156,7 @@ func (faultHooks) OSDIOStore(c *Container, osd *OSDContainer) (string, error) {
 		return "", invalidRequest("an I/O limit needs an owned, attached OSD")
 	}
 	if c.settings.objectStore() != OSDBlueStore {
-		return "", classify(ErrEnvironmentUnavailable, errors.New("a MemStore OSD has no block I/O to limit"))
+		return "", invalidRequest("a MemStore OSD has no block I/O to limit")
 	}
 	return fmt.Sprintf("/var/lib/ceph/osd/ceph-%d/block", osd.ID), nil
 }

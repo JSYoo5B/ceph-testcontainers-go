@@ -367,7 +367,7 @@ func (lease *CPULimitLease) Status(ctx context.Context) (CPULimitStatus, error) 
 		return CPULimitStatus{}, err
 	}
 	if now.missing || !now.running() || now.generation != lease.generation {
-		return CPULimitStatus{}, errors.New("the CPU limited container is no longer the running generation that was limited")
+		return CPULimitStatus{}, nshelper.InvalidRequest("the CPU limited container is no longer the running generation that was limited")
 	}
 	return now.status, nil
 }

@@ -93,7 +93,7 @@ func (client ClientConfig) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f
 //purpose:handoff
 func (client *ClientConfig) ConnectionConfig() (ConnectionConfig, error) {
 	if client == nil || !client.ready || len(client.config) == 0 || len(client.keyring) == 0 {
-		return ConnectionConfig{}, errors.New("cephx client credentials are unavailable")
+		return ConnectionConfig{}, invalidRequest("cephx client credentials are unavailable")
 	}
 	return ConnectionConfig{Conf: bytes.Clone(client.config), Keyring: bytes.Clone(client.keyring)}, nil
 }
@@ -113,7 +113,7 @@ type ConnectionConfig struct {
 func clientEntity(name string) (string, error) {
 	id := strings.TrimPrefix(name, "client.")
 	if !naming.ClientID.MatchString(id) {
-		return "", errors.New("client name must be an ID or client.ID using letters, digits, dots, underscores or hyphens")
+		return "", invalidRequest("client name must be an ID or client.ID using letters, digits, dots, underscores or hyphens")
 	}
 	return "client." + id, nil
 }
@@ -124,7 +124,7 @@ func clientCapArgs(caps ClientCaps) ([]string, error) {
 		{"mon", caps.Mon}, {"osd", caps.OSD}, {"mgr", caps.MGR}, {"mds", caps.MDS},
 	} {
 		if strings.IndexFunc(cap.expression, unicode.IsControl) != -1 {
-			return nil, fmt.Errorf("%s capabilities must not contain control characters", cap.service)
+			return nil, invalidRequest("%s capabilities must not contain control characters", cap.service)
 		}
 		if cap.expression != "" {
 			args = append(args, cap.service, cap.expression)
@@ -198,7 +198,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 		return nil, err
 	}
 	if l.authRecords.revocation(entity) != nil {
-		return nil, fmt.Errorf("cephx identity %q is revoked temporarily; call Restore or Remove first", entity)
+		return nil, invalidRequest("cephx identity %q is revoked temporarily; call Restore or Remove first", entity)
 	}
 	data, err := authStore{l.conn}.clientCommand(ctx, "check existing identity", "auth", "ls", "--format", "json")
 	if err != nil {

@@ -6,6 +6,8 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
@@ -118,6 +120,9 @@ func TestIOLimitFencesRestartAndForeignState(t *testing.T) {
 			calls := len(e.requests)
 			if kind == "restart" {
 				e.state.StartedAt = "another-start"
+				if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+					t.Fatalf("status after restart: %v", err)
+				}
 			} else {
 				e.run = func(iolimit.Request) (iolimit.Snapshot, error) {
 					return iolimit.Snapshot{}, errors.New("io.max changed outside the lease")

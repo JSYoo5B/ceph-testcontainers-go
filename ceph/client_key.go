@@ -178,7 +178,7 @@ func (c *Container) admitActiveClient(client *ClientConfig) error {
 		return errClusterTerminated
 	}
 	if !client.created || !client.ready || client.removed {
-		return errors.New("cephx client must be an active identity created by this cluster")
+		return invalidRequest("cephx client must be an active identity created by this cluster")
 	}
 	return nil
 }

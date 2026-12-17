@@ -189,6 +189,12 @@ func TestOverrideTimingRefusesUnqualifiedOrUnownedTargetsBeforeWrites(t *testing
 				testhelper.TestSetClosed(fs.base().Cluster(), true)
 			}
 			handles, err := fs.OverrideTiming(t.Context(), TimingProfile{DirectoryPins: true})
+			if reason == "version" {
+				var op *ceph.OperationError
+				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Target != "mds.fixture-1" || op.Version != "20.2.3" {
+					t.Fatalf("qualification: %v", err)
+				}
+			}
 			if err == nil || len(handles) != 0 {
 				t.Fatalf("%s admitted: handles=%d error=%v", reason, len(handles), err)
 			}

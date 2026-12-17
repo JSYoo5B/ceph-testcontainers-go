@@ -3,9 +3,10 @@ package fault
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"maps"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -124,6 +125,9 @@ func TestMemoryLimitFencesRestartAndForeignState(t *testing.T) {
 			calls := len(e.requests)
 			if kind == "restart" {
 				e.state.StartedAt = "another-start"
+				if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+					t.Fatalf("status after restart: %v", err)
+				}
 			} else {
 				e.run = func(memorylimit.Request) (memorylimit.Snapshot, error) {
 					return memorylimit.Snapshot{}, errors.New("memory.high/max changed outside the lease")

@@ -62,7 +62,7 @@ func TestAdminSocketRefusesBeforeRunningCommands(t *testing.T) {
 				test.edit(c)
 			}
 			_, err := adminSocketOf(t, c, test.daemon, test.args...)
-			if err == nil || !strings.Contains(err.Error(), test.want) || len(control.Calls) != 0 {
+			if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), test.want) || len(control.Calls) != 0 {
 				t.Fatalf("err=%v calls=%v", err, control.Calls)
 			}
 		})
