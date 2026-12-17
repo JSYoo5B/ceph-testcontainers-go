@@ -69,7 +69,7 @@ func TestKRBDXFS(t *testing.T) {
 			}
 			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "xfs", fresh, opts...) })
 			t.Run("clones", func(t *testing.T) { checkTreeClones(t, tools, "xfs", false, opts...) })
-			t.Run("growth", func(t *testing.T) { checkXFSGrowth(t, fresh, opts...) })
+			t.Run("growth", func(t *testing.T) { checkTreeGrowth(t, fresh, fresh.FormatImage, fresh.SizeMiB, opts...) })
 			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
 		})
 	}
@@ -95,6 +95,7 @@ func TestKRBDBtrfs(t *testing.T) {
 			}
 			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "btrfs", fresh, opts...) })
 			t.Run("clones", func(t *testing.T) { checkTreeClones(t, tools, "btrfs", mode.Host, opts...) })
+			t.Run("growth", func(t *testing.T) { checkTreeGrowth(t, fresh, tools, fresh.SizeMiB, opts...) })
 			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
 		})
 	}

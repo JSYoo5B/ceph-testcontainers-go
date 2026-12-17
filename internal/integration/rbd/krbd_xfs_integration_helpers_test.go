@@ -210,19 +210,42 @@ func xfsGeometry(t *testing.T, ctx context.Context, manager testcontainers.Conta
 	return 0
 }
 
-func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCustomizer) {
+// Read the member geometry known to the mounted filesystem. The block
+// device may already be larger at the intermediate checkpoint.
+func btrfsGeometry(t *testing.T, ctx context.Context, manager testcontainers.Container) int64 {
+	t.Helper()
+	report := fsMust(t, ctx, manager, "btrfs device usage -b /data")
+	var bytes int64
+	for line := range strings.SplitSeq(report, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Device size:"); ok {
+			if n, err := fmt.Sscan(v, &bytes); err != nil || n != 1 || bytes <= 0 {
+				t.Fatal(report)
+			}
+		}
+	}
+	if bytes == 0 {
+		t.Fatal(report)
+	}
+	return bytes
+}
+
+func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	cluster, admin, identity := fsCluster(t, ctx, opts...)
 	volume := requireKRBD(t, ctx, cluster, fsConfig(cluster, identity, "grow", f))
 	device, mount := volume.Device, volume.Mount
 	const spec = fsPool + "/grow"
-	manager := startContainer(t, ctx, f.FormatImage, volume.WithMount("/data"), testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+	geometry, resize, kind := xfsGeometry, "xfs_growfs -d /data", "xfs"
+	if _, ok := f.(krbd.Btrfs); ok {
+		geometry, resize, kind = btrfsGeometry, "btrfs filesystem resize max /data", "btrfs"
+	}
+	manager := startContainer(t, ctx, tools, volume.WithMount("/data"), testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 		h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: device.Path, PathInContainer: device.Path, CgroupPermissions: "rw"})
 		h.CapAdd = append(h.CapAdd, "SYS_ADMIN")
 	}))
 	observer := startSUT(t, ctx, volume, fsUser)
-	expected := sutMount{Device: mount.Device, Root: "/", Type: "xfs", Source: device.Path}
+	expected := sutMount{Device: mount.Device, Root: "/", Type: kind, Source: device.Path}
 	for _, actor := range []testcontainers.Container{manager, observer} {
 		if got := sutMountOf(t, ctx, actor); got != expected {
 			t.Fatalf("unexpected /data before growth: %+v", got)
@@ -231,10 +254,10 @@ func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCu
 	if !strings.Contains(blkidOf(t, ctx, device.Path), `UUID="`+mount.UUID+`"`) {
 		t.Fatal("unexpected UUID before growth")
 	}
-	old, newSize := int64(f.SizeMiB)<<20, int64(f.SizeMiB)<<21
-	before := xfsGeometry(t, ctx, manager)
+	old, newSize := int64(sizeMiB)<<20, int64(sizeMiB)<<21
+	before := geometry(t, ctx, manager)
 	if before != old || imageSize(t, ctx, admin, spec) != old || deviceCapacity(t, ctx, manager, device.Path) != old {
-		t.Fatalf("unexpected XFS geometry %d", before)
+		t.Fatalf("unexpected initial geometry %d", before)
 	}
 	baseline := fsMust(t, ctx, observer, writePayloadScript("old", "/data/base"))
 	small := capacityOf(t, ctx, observer)
@@ -247,14 +270,14 @@ func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCu
  [ "$(sha256sum <&3 | cut -d' ' -f1)" = "%s" ]
  )`, baseline))
 	waitLiveRounds(t, ctx, observer, 0)
-	harness.ExecOutput(t, ctx, admin, "rbd", "resize", spec, "--size", fmt.Sprint(2*f.SizeMiB))
+	harness.ExecOutput(t, ctx, admin, "rbd", "resize", spec, "--size", fmt.Sprint(2*sizeMiB))
 	waitMappingSize(t, ctx, volume, newSize)
 	waitDeviceCapacity(t, ctx, manager, device.Path, newSize)
-	if imageSize(t, ctx, admin, spec) != newSize || xfsGeometry(t, ctx, manager) != before || capacityOf(t, ctx, observer).Blocks != small.Blocks {
+	if imageSize(t, ctx, admin, spec) != newSize || geometry(t, ctx, manager) != before || capacityOf(t, ctx, observer).Blocks != small.Blocks {
 		t.Fatal("device-only growth checkpoint failed")
 	}
-	fsMust(t, ctx, manager, "xfs_growfs -d /data")
-	after, large := xfsGeometry(t, ctx, manager), capacityOf(t, ctx, observer)
+	fsMust(t, ctx, manager, resize)
+	after, large := geometry(t, ctx, manager), capacityOf(t, ctx, observer)
 	grew := func(geometry int64, space capacity, bind sutMount) bool {
 		return geometry == newSize && space.BlockSize == small.BlockSize && space.Blocks > small.Blocks && space.Available > small.Available && bind == expected
 	}
@@ -264,7 +287,7 @@ func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCu
 		t.Fatal("accepted missing geometry, unchanged capacity or a different mount")
 	}
 	if !grew(after, large, sutMountOf(t, ctx, observer)) {
-		t.Fatalf("XFS %d -> %d, capacity %+v -> %+v", before, after, small, large)
+		t.Fatalf("geometry %d -> %d, capacity %+v -> %+v", before, after, small, large)
 	}
 	stopLive(t, ctx, observer)
 	written := fsMust(t, ctx, observer, writePayloadScript("new", "/data/new"))
@@ -280,10 +303,10 @@ func checkXFSGrowth(t *testing.T, f krbd.XFS, opts ...testcontainers.ContainerCu
 	}
 	current.Options = mount.Options
 	grown := waitMappingSize(t, ctx, volume, newSize)
-	if *current != mount || grown.ImageID != rbdID(t, ctx, admin, "grow") || mount.Type != "xfs" {
+	if *current != mount || grown.ImageID != rbdID(t, ctx, admin, "grow") || mount.Type != kind {
 		t.Fatalf("unexpected mount %+v, mapping %+v", current, grown)
 	}
-	t.Logf("XFS geometry %d -> %d capacity %+v -> %+v mount %+v image %s", before, after, small, large, mount, grown.ImageID)
+	t.Logf("member geometry %d -> %d capacity %+v -> %+v mount %+v image %s", before, after, small, large, mount, grown.ImageID)
 	for _, ctr := range []testcontainers.Container{observer, manager} {
 		if err := ctr.Terminate(ctx); err != nil {
 			t.Fatal(err)
