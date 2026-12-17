@@ -31,8 +31,9 @@ const (
 // is the native, case-sensitive check code such as "OSD_DOWN". Severity,
 // when set, is the native severity the check must report (HEALTH_OK,
 // HEALTH_WARN or HEALTH_ERR). Muted states the reported mute flag. Count,
-// when nonzero, is the native summary count the check must report; a count
-// of zero cannot be required. The free-form summary and detail messages are
+// when positive, is the native summary count the check must report.
+// Zero skips the comparison. A negative count is invalid.
+// The free-form summary and detail messages are
 // never compared: they carry pool names, paths and other application data.
 type HealthCheck struct {
 	Code     string
@@ -186,8 +187,8 @@ func (e HealthEvaluation) String() string {
 // against the expectation. It reads only its arguments: no query, wait or
 // retry, so a test composes it with its own polling or assertion helpers. A
 // mismatch is a result; an error means no verdict. An expectation that
-// states nothing, an invalid FSID, status, severity or mute state, an empty
-// or repeated code, and a contradiction (a code both required and forbidden,
+// states nothing, an invalid FSID, status, severity or mute state, a negative
+// count, an empty or repeated code, and a contradiction (a code both required and forbidden,
 // both in Mutes and NoMutes, a muted required check without a stored mute or
 // an unmuted one with a stored mute, or an unmuted required severity worse
 // than Status) are ceph.ErrInvalidRequest. An observation with an invalid
@@ -363,6 +364,8 @@ func (e Health) validate() error {
 		switch {
 		case c.Code == "":
 			return invalid("requires a check without a code")
+		case c.Count < 0:
+			return invalid("wants a negative count for %s", c.Code)
 		case required[c.Code]:
 			return invalid("requires check %s twice", c.Code)
 		case forbid[c.Code]:

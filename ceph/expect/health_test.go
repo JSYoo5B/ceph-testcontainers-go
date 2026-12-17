@@ -141,6 +141,7 @@ func TestHealthExpectationRefusesInvalidExpectations(t *testing.T) {
 		"nil fsid":           {FSID: "00000000-0000-0000-0000-000000000000"},
 		"status":             {Status: "HEALTH_BAD"},
 		"empty require":      {Require: []HealthCheck{{Severity: "HEALTH_WARN"}}},
+		"negative count":     {Require: []HealthCheck{{Code: "OSD_DOWN", Count: -1}}},
 		"duplicate require":  {Require: []HealthCheck{{Code: "OSD_DOWN"}, {Code: "OSD_DOWN", Muted: HealthMuted}}},
 		"severity":           {Require: []HealthCheck{{Code: "OSD_DOWN", Severity: "WARN"}}},
 		"mute state":         {Require: []HealthCheck{{Code: "OSD_DOWN", Muted: "yes"}}},
