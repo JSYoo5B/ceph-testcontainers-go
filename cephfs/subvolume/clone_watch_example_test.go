@@ -49,7 +49,7 @@ func ExampleClone_Watch() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		switch event.Status.State {
+		switch event.Payload.State {
 		case "pending", "in-progress":
 			if !canceled {
 				// A clone that completes first refuses the cancellation;
@@ -60,7 +60,7 @@ func ExampleClone_Watch() {
 				canceled = true
 			}
 		default:
-			fmt.Printf("clone %s (errno %d) at event %d\n", event.Status.State, event.Status.FailureErrno, event.Sequence)
+			fmt.Printf("clone %s (errno %d) at event %d\n", event.Payload.State, event.Payload.FailureErrno, event.Sequence)
 		}
 	}
 	if err := watch.Stop(); err != nil {

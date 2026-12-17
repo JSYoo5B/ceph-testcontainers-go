@@ -243,6 +243,10 @@ func watchOwnedBucketPolicyImport(t *testing.T, ctx context.Context, group *mult
 				ended = true
 				break
 			}
+			if e.Payload == nil {
+				t.Logf("policy import gap: %s", harness.RGWSyncDiagnosticError(e.Err))
+				continue
+			}
 			t.Logf("policy import watch event %d %s period=%t policy=%t buckets=%t imported=%t err=%s", e.Sequence, e.Kind, e.Payload.PeriodImported, e.Payload.PolicyImported, e.Payload.BucketsImported, e.Payload.Imported, harness.RGWSyncDiagnosticError(e.Err))
 			if e.Sequence == 1 {
 				first = e
@@ -261,7 +265,7 @@ func watchOwnedBucketPolicyImport(t *testing.T, ctx context.Context, group *mult
 			t.Fatal("the policy import watch did not end within 4m")
 		}
 	}
-	if err := w.Stop(); err != nil || !last.Payload.Imported || last.Err != nil {
+	if err := w.Stop(); err != nil || last.Payload == nil || !last.Payload.Imported || last.Err != nil {
 		t.Fatalf("the policy import watch ended with %v after %+v", err, last)
 	}
 	t.Logf("bucket policy import watched before future writes: elapsed=%s events=%d partial=%t group=%s period=%s zone=%s/%s bucket=%s/%s:%s", time.Since(started).Round(time.Millisecond), last.Sequence, partial, last.Payload.GroupID, last.Payload.PeriodID, last.Payload.Zone, last.Payload.ZoneID, last.Payload.Bucket.Tenant, last.Payload.Bucket.Name, last.Payload.Bucket.ID)

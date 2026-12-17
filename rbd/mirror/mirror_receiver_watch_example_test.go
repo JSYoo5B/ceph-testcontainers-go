@@ -63,7 +63,7 @@ func ExampleContainer_WatchReceivers() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if leader := event.Status.LeaderDaemonName; leader != "" && leader != ready.LeaderDaemonName {
+		if leader := event.Payload.LeaderDaemonName; leader != "" && leader != ready.LeaderDaemonName {
 			fmt.Printf("%s took over from %s (event %d)\n", leader, ready.LeaderDaemonName, event.Sequence)
 			return
 		}

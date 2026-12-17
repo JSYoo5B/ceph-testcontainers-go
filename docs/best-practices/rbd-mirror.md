@@ -467,7 +467,7 @@ if err := link.Start(ctx); err != nil {
 // The daemon runs, but new checkpoints no longer reach the destination.
 // Existing destination data is kept.
 
-if err := link.Rebootstrap(ctx); err != nil { // new peer with a new UUID
+if _, err := link.RebootstrapPeer(ctx); err != nil { // new peer with a new UUID
 	t.Fatal(err)
 }
 if _, err := link.DestinationRBD(ctx, "mirror", "image", "resync", "volumes/disk"); err != nil {

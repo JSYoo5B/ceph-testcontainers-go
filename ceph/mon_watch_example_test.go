@@ -48,13 +48,13 @@ func ExampleObserver_WatchMonitors() {
 		if event.Kind == ceph.WatchGap {
 			continue // an election in progress, not an empty quorum
 		}
-		evaluation, err := expect.Monitors{Quorum: []string{stopped.DaemonName}}.Evaluate(event.Status)
+		evaluation, err := expect.Monitors{Quorum: []string{stopped.DaemonName}}.Evaluate(*event.Payload)
 		if err != nil {
 			panic(err)
 		}
 		// The MON is still a member and is out of the quorum.
 		if slices.ContainsFunc(evaluation.Mismatches, func(m expect.MonitorMismatch) bool { return m.Reason == expect.MonitorMismatchOutOfQuorum }) {
-			fmt.Printf("mon.%s left quorum %v at election epoch %d (baseline %d)\n", stopped.DaemonName, event.Status.QuorumNames, event.Status.ElectionEpoch, baseline.Status.ElectionEpoch)
+			fmt.Printf("mon.%s left quorum %v at election epoch %d (baseline %d)\n", stopped.DaemonName, event.Payload.QuorumNames, event.Payload.ElectionEpoch, baseline.Payload.ElectionEpoch)
 			return
 		}
 	}
