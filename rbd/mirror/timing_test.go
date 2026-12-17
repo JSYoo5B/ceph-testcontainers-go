@@ -88,7 +88,7 @@ func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *test
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := &timingDaemon{version: test.version, effective: test.effective}
-			err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d)
+			err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d, "west")
 			if (err == nil) != test.valid {
 				t.Fatalf("valid=%v err=%v", test.valid, err)
 			}
@@ -96,22 +96,27 @@ func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *test
 				if len(d.calls) != 2 {
 					t.Fatal("unqualified version reached config readback", d.calls)
 				}
-				if errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), strings.Fields(test.version)[2]) || !strings.Contains(err.Error(), "qualified only") {
-					t.Fatalf("unqualified profile lost version or claimed native incapability: %v", err)
+				var op *ceph.OperationError
+				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Kind != ceph.ErrUnsupported ||
+					op.Target != "rbd-mirror.west" || op.Version != strings.Fields(test.version)[2] ||
+					!strings.Contains(err.Error(), "(observed "+op.Version+")") || !strings.Contains(err.Error(), "qualified only") {
+					t.Fatalf("unexpected timing refusal: %v", err)
 				}
+			} else if errors.Is(err, ceph.ErrUnsupported) {
+				t.Fatalf("qualified version classified as unsupported: %v", err)
 			}
 		})
 	}
 	d := &timingDaemon{err: errors.New("native query failed")}
-	if err := (TimingProfile{}).verify(t.Context(), d); err != nil || len(d.calls) != 0 {
+	if err := (TimingProfile{}).verify(t.Context(), d, "west"); err != nil || len(d.calls) != 0 {
 		t.Fatal("zero profile queried native daemon", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := (TimingProfile{JournalPolling: true}).verify(ctx, d); !errors.Is(err, context.Canceled) {
+	if err := (TimingProfile{JournalPolling: true}).verify(ctx, d, "west"); !errors.Is(err, context.Canceled) {
 		t.Fatal("native verification lost cancellation", err)
 	}
-	if err := (TimingProfile{JournalPolling: true}).verify(t.Context(), nil); err == nil {
+	if err := (TimingProfile{JournalPolling: true}).verify(t.Context(), nil, "west"); err == nil {
 		t.Fatal("missing daemon accepted")
 	}
 }
@@ -126,7 +131,7 @@ func TestTimingProfileRejectsRemovedDuplicateAndAliasedStartupFlags(t *testing.T
 		"rbd-mirror\x00--rbd-mirror-journal-poll-age\x001\x00",
 	} {
 		d := &timingDaemon{command: []byte(command), version: "ceph version 20.2.4 (abc) tentacle", effective: `{"rbd_mirror_journal_poll_age":"1"}`}
-		if err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d); err == nil {
+		if err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d, "west"); err == nil {
 			t.Fatalf("altered startup flag accepted despite central value1: %q", command)
 		}
 		if len(d.calls) != 1 {
@@ -137,7 +142,7 @@ func TestTimingProfileRejectsRemovedDuplicateAndAliasedStartupFlags(t *testing.T
 
 func TestTimingProfileDoesNotClassifyUnparseableVersionAsUnsupported(t *testing.T) {
 	d := &timingDaemon{version: "not native version output", effective: `{"rbd_mirror_journal_poll_age":"1"}`}
-	err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d)
+	err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d, "west")
 	if err == nil || errors.Is(err, ceph.ErrUnsupported) {
 		t.Fatalf("unparseable version claimed a native unsupported capability: %v", err)
 	}
