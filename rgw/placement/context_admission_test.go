@@ -41,9 +41,9 @@ func TestRGWPlacementOperationsWaitForTheClusterOnlyUntilTheContextEnds(t *testi
 	for _, operation := range operations {
 		t.Run(operation.name, func(t *testing.T) {
 			calls, stops, starts := len(f.Calls), f.StopCount, f.StartCount
-			defaultPlacement := f.user["default_placement"]
+			defaultPlacement := f.Users["test-user"]["default_placement"]
 			clustertest.AssertContextLockQueued(t, testhelper.TestState(g.Cluster).Mutex, operation.call)
-			if len(f.Calls) != calls || f.StopCount != stops || f.StartCount != starts || f.user["default_placement"] != defaultPlacement || !p.confirmed {
+			if len(f.Calls) != calls || f.StopCount != stops || f.StartCount != starts || f.Users["test-user"]["default_placement"] != defaultPlacement || !p.confirmed {
 				t.Fatalf("a queued call reached native commands, restarted the gateway or changed state: %v", f.Calls[calls:])
 			}
 			if err := operation.call(t.Context()); err != nil {
@@ -51,7 +51,7 @@ func TestRGWPlacementOperationsWaitForTheClusterOnlyUntilTheContextEnds(t *testi
 			}
 		})
 	}
-	if f.user["default_placement"] != "tiered" {
+	if f.Users["test-user"]["default_placement"] != "tiered" {
 		t.Fatal("the fresh SetUserDefault did not set the user default")
 	}
 }

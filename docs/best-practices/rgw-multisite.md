@@ -210,7 +210,7 @@ restart(ms.Destination)
 // New users and buckets are now created through west.
 
 // 4. Bring back the old master as a secondary.
-if err := ms.PullSourcePeriod(ctx); err != nil {
+if err := ms.PullPeriod(ctx, "east", "west"); err != nil {
 	t.Fatal(err)
 }
 if err := ms.Source.Start(ctx); err != nil {
@@ -219,7 +219,7 @@ if err := ms.Source.Start(ctx); err != nil {
 
 // Failback is the same sequence in the other direction: wait for metadata in
 // east, fence west, promote with ZoneAdmin(ctx, "east", ...), restart east,
-// PullDestinationPeriod, start west.
+// PullPeriod(ctx, "west", "east"), start west.
 ```
 
 **Verification:** `period get` in a zone (`master_zone` equals the new

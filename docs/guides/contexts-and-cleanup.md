@@ -580,7 +580,7 @@ back. Some wrap several native settings:
 | `session.OverrideRequiredFeatures` | Adds named features to a filesystem's `required_client_features`; a feature already required is recorded and owned by nobody, and `Restore` removes only the added bits |
 | `cephfs.Filesystem.OverrideMaxFileSize` | A filesystem's `max_file_size` |
 | `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin` | One pin policy field of a subvolume or group |
-| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or of one bucket it owns; a refused call still returns a handle whose `Restore` does nothing |
+| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. |
 | `Pool.OverridePGPrimary` | The pg-upmap-primary entry of one PG of a replicated pool, and `require_min_compat_client` when the caller lets it raise the level; a refused call returns no handle |
 
 They share these rules:

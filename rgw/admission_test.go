@@ -38,6 +38,7 @@ func TestTypedOperationsStartTheirAdminBudgetAfterTheLock(t *testing.T) {
 	userModel := func() (*Gateway, *User, testcontainers.Container) {
 		base := gwtest.NewPlacementContainer()
 		f := gwtest.NewAccountContainer(base)
+		f.AllowDefaultUserScope = true
 		owner := testCluster(base, testhelper.TestConfig{StartupTimeout: budget}, map[string]testcontainers.Container{"rgw": f})
 		g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
 		user, err := g.CreateUser(t.Context(), UserConfig{ID: "budget"})

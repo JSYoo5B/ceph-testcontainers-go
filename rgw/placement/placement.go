@@ -419,6 +419,7 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 	}
 	if !reflect.DeepEqual(current, p.activation.period) {
 		if p.activation.commitPending && p.committedChange(current, target) == nil {
+			gwbase.RecordPlacementCommit(g.Cluster(), p.activation.period, current)
 			p.activation.period, p.activation.commitPending = current, false
 			return nil
 		}
@@ -469,6 +470,7 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 		p.activation.commitPending = false
 		return errors.Join(commitErr, err)
 	}
+	gwbase.RecordPlacementCommit(g.Cluster(), p.activation.period, committed)
 	p.activation.period, p.activation.commitPending = committed, false
 	return nil
 }

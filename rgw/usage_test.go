@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -429,5 +430,16 @@ func TestRGWUserUsageHeldControlDeadlineReleasesOwnerAndDoesNotReadStats(t *test
 	servicehook.Unlock(g.base().Cluster())
 	if _, err := user.Usage(t.Context()); err != nil {
 		t.Fatalf("fresh context could not reuse retained fixture: %v", err)
+	}
+}
+
+func TestUsageIdentityRetainsNativeFailure(t *testing.T) {
+	for _, i := range []int{0, 2} {
+		_, f, user := newRGWUsageFixture("test-user", rgwUsageFixture)
+		f.responses[i] = rgwAdminResponse{code: 13, data: "PRIVATE-SECRET identity read failure"}
+		_, err := user.Usage(t.Context())
+		if !errors.Is(err, ceph.ErrNativeFailure) || strings.Contains(err.Error(), "PRIVATE") {
+			t.Fatal(err)
+		}
 	}
 }

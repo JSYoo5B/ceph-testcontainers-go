@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"sync/atomic"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
@@ -74,7 +73,7 @@ func (u *User) OverrideBucketQuota(ctx context.Context, id BucketIdentity, q Quo
 		}
 		h.state = &bucketQuotaState{id: id, prior: prior, current: prior, possible: prior}
 		changes[id.quotaKey()] = h.state
-		return h.state.transition(b, prior, q)
+		return h.state.transition(b, stats, q)
 	})
 	return h, err
 }
@@ -115,7 +114,7 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 			if now != s.current && now != s.possible {
 				return servicehook.Invalid(errors.New("RGW bucket quota changed outside the override"))
 			}
-			if err := s.transition(b, now, s.prior); err != nil {
+			if err := s.transition(b, stats, s.prior); err != nil {
 				return err
 			}
 		}
@@ -125,33 +124,30 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 	})
 }
 
-func (s *bucketQuotaState) transition(b bucketReader, from, to Quota) error {
-	for from != to {
-		next, action := to, "set"
-		if to.Enabled {
-			action = "enable"
-		} else if from.Enabled {
-			action = "disable"
-			next = from
-			next.Enabled = false
-		}
-		args := append([]string{"quota", action, "--quota-scope", "bucket"}, b.selector()...)
-		if action != "disable" {
-			args = append(args, "--max-size", gwbase.QuotaSizeArgument(next.MaxSizeBytes), "--max-objects", strconv.FormatInt(next.MaxObjects, 10))
-		}
-		s.current, s.possible = from, next
+func (s *bucketQuotaState) transition(b bucketReader, before BucketStats, to Quota) error {
+	return gwbase.TransitionQuota(bucketQuotaSnapshot(before), gwbase.Quota(to), "bucket", b.selector(), func(old, next gwbase.Quota, args ...string) error {
+		s.current, s.possible = Quota(old), Quota(next)
 		if err := s.command.Record(b.g.MutateUser(b.ctx, b.user, args...)); err != nil {
 			return fmt.Errorf("RGW bucket quota write failed, retain the restoration handle: %w", err)
 		}
+		return nil
+	}, func() (gwbase.QuotaSnapshot, error) {
 		stats, err := b.check(s.id)
 		if err != nil {
-			return err
+			return gwbase.QuotaSnapshot{}, err
 		}
-		if stats.Quota == nil || *stats.Quota != next {
-			return errors.New("RGW bucket quota readback differs from requested policy")
+		if stats.Quota == nil {
+			return gwbase.QuotaSnapshot{}, errors.New("RGW bucket quota unavailable")
 		}
-		s.current = next
-		from = next
-	}
-	return nil
+		if *stats.Quota == s.possible {
+			s.current = s.possible
+		}
+		return bucketQuotaSnapshot(stats), nil
+	})
+}
+
+// Counters and shard counts may change independently during a quota write.
+// The bucket identity is checked separately by bucketReader.check.
+func bucketQuotaSnapshot(stats BucketStats) gwbase.QuotaSnapshot {
+	return gwbase.QuotaSnapshot{Limits: gwbase.Quota(*stats.Quota), Policy: map[string]any{"placement_rule": stats.PlacementRule}}
 }

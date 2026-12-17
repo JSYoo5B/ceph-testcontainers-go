@@ -125,8 +125,9 @@ See the Ceph [Admin Ops API](https://docs.ceph.com/en/tentacle/radosgw/adminops/
 
 A rate limit makes RGW answer excess requests with HTTP 503 `SlowDown`, for a
 test of the SUT's reaction to throttling. It is separate from quotas.
-`User.OverrideRateLimit` applies a policy to the user itself or to one bucket
-it owns, and the returned handle restores the prior policy:
+`User.OverrideRateLimit` applies a policy to the user or to one bucket in the user's tenant.
+For an account user, the bucket must belong to the account. Otherwise it must belong to the user.
+The returned handle restores the prior policy.
 
 ```go
 user, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "throttled"})

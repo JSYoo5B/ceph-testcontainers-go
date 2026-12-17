@@ -133,8 +133,8 @@ type rgwSyncGroupState struct {
 	id                 string
 	confirmed, removed bool
 	group              map[string]any
-	period             map[string]any
-	pending            *rgwSyncPending
+
+	pending *rgwSyncPending
 	// removedGroup is the last confirmed group of a removed handle. Its pipes
 	// name the destinations whose import of the removal can be observed.
 	removedGroup map[string]any
@@ -209,7 +209,7 @@ func (f *Fixture) CreateSyncGroup(ctx context.Context, scope SyncPolicyScope, co
 	if gid == "" {
 		return nil, servicehook.Invalid(errors.New("RGW sync policy requires an attached owned zonegroup"))
 	}
-	g := &SyncGroup{owner: f, scope: scope, realmID: f.RealmID, groupID: gid, state: &rgwSyncGroupState{id: config.ID, period: period}}
+	g := &SyncGroup{owner: f, scope: scope, realmID: f.RealmID, groupID: gid, state: &rgwSyncGroupState{id: config.ID}}
 	if scope.Bucket != "" {
 		g.bucketID, err = g.bucketInstanceID(ctx, master)
 		if err != nil {
@@ -235,6 +235,13 @@ func (f *Fixture) CreateSyncGroup(ctx context.Context, scope SyncPolicyScope, co
 		return g, err
 	}
 	g.state.group, g.state.confirmed = created, true
+	if scope.Bucket == "" {
+		if f.syncOwned == nil {
+			f.syncOwned = make(map[[2]string]*rgwSyncGroupState)
+			f.syncBase = period
+		}
+		f.syncOwned[[2]string{gid, config.ID}] = g.state
+	}
 	return g, nil
 }
 

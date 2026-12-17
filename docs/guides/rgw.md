@@ -44,9 +44,16 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    `Role.ARN()` as well: the SUT calls AssumeRole on the same endpoint.
 4. **Throttle the SUT** when the scenario tests its reaction to 503
    SlowDown: `User.OverrideRateLimit` applies a `rgw.RateLimit` to the user
-   (`rgw.RateLimitScope{}`) or to one bucket it owns (`RateLimitScope{Bucket:
-   ...}`, such as a bucket the SUT created), and the returned handle's
-   `Restore` puts the prior policy back. The user scope needs Ceph 20: on
+   (`rgw.RateLimitScope{}`) or to one bucket in the user's tenant
+   (`rgw.RateLimitScope{Bucket: name}`).
+   An account user can target a bucket owned by the account, including one
+   created by another user in that account. Other users can target only
+   their own buckets.
+   The returned handle's `Restore` puts the prior policy back.
+   To pin both overrides to a previously observed instance, pass
+   `stats.Identity` from `BucketStats` to `OverrideBucketRateLimit` and
+   `OverrideBucketQuota`. The name form binds at the time of the call.
+   The user scope needs Ceph 20: on
    Squid it returns `ceph.ErrUnsupported`, because a Squid gateway never
    applies a user's policy to requests its S3 keys sign. A user that stored
    no policy is restored to the stored native default, every budget zero and
@@ -103,7 +110,7 @@ recovery need the default two OSDs or more.
   as the example's Tentacle aggregate, unless `ceph.ImageOptions.WithImageSet`
   selects an `ImageSet` whose `RGW` role differs, and
   `ceph.ImageOptions.WithRGWImage` replaces either. The gateway image must
-  contain `radosgw` and `radosgw-admin` (`Gateway.Admin` runs inside the
+  contain `radosgw`, python3 with Linux process-group support and `radosgw-admin` (`Gateway.Admin` runs inside the
   gateway). Keep every role on the same Ceph
   release and architecture. The examples select Tentacle 20.2.5; Squid
   19.2.7 is supported. See
@@ -187,9 +194,9 @@ recovery need the default two OSDs or more.
   keys, and a failed call never includes native output. Every key the
   fixture created or tried to create, revoked ones included, is masked in
   diagnostics reports.
-- Gateways run 4 worker threads: functional tests, not load tests. Docker exec
-  cancellation does not stop a native worker already running (such as
-  `bucket sync run`).
+- Gateways run 4 worker threads: functional tests, not load tests. On cancellation,
+  the supervisor stops the command or `Gateway.Admin` returns a
+  `*ceph.NativeCommandUnstoppedError`. See [RGW administration](native-commands.md#rgw-administration).
 - Out of scope: managing a KMS (see
   [Server-side encryption with an external KMS](#server-side-encryption-with-an-external-kms)
   for wiring a test-owned Vault), other KMS backends, Swift large objects,

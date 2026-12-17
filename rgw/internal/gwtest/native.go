@@ -64,6 +64,7 @@ func Scope() gwbase.NativeScope {
 //testdouble:shared-double
 type PlacementContainer struct {
 	testcontainers.Container
+	identity              *AccountContainer
 	Calls                 [][]string
 	Group, Zone           map[string]any
 	CurrentPeriod         map[string]any
@@ -130,7 +131,6 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 	var result any
 	var raw string
 	code := 0
-	flag := Flag(args)
 	switch {
 	case args[0] == "hostname":
 		raw = "test-gateway\n"
@@ -149,83 +149,7 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 			{"pool_id": 4, "pool_name": "ec-data", "type": 3, "size": 3, "min_size": 3, "pg_num": 1},
 		}
 	case args[0] == "radosgw-admin":
-		command := strings.Join(Command(args), " ")
-		if !slices.Contains(placementCommands, command) {
-			return 0, nil, fmt.Errorf("unexpected command %v", args)
-		}
-		if flag("--zonegroup-id") != "" && (flag("--zonegroup-id") != "group-id" || flag("--zone-id") != "zone-id") {
-			return 0, nil, errors.New("wrong native scope")
-		}
-		if flag("--zonegroup-id") == "" && f.ForeignDefault {
-			result = map[string]any{"id": "foreign-default", "realm_id": ""}
-			break
-		}
-		if strings.HasPrefix(command, "period ") {
-			switch {
-			case command == "period get" && flag("--period") != "":
-				if flag("--period") != "realm-id:staging" || flag("--epoch") != "1" || flag("--realm-id") != "realm-id" {
-					return 0, nil, errors.New("wrong staging scope")
-				}
-				code = f.StagingExit
-				if f.StagingPeriod == nil && code == 0 {
-					code = 2
-				}
-				result = f.StagingPeriod
-			case command == "period get":
-				result = f.CurrentPeriod
-			case command == "period update":
-				f.StagingPeriod = Clone(f.CurrentPeriod)
-				f.StagingPeriod["id"] = "realm-id:staging"
-				group := f.StagingPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)
-				data, _ := json.Marshal(f.Group["placement_targets"])
-				var targets []any
-				_ = json.Unmarshal(data, &targets)
-				group["placement_targets"] = targets
-				result = f.StagingPeriod
-			case command == "period commit":
-				f.CurrentPeriod = Clone(f.StagingPeriod)
-				f.CurrentPeriod["id"] = "period-id"
-				epoch, err := strconv.Atoi(fmt.Sprint(f.CurrentPeriod["epoch"]))
-				if err != nil {
-					return 1, nil, err
-				}
-				f.CurrentPeriod["epoch"] = epoch + 1
-				result = f.CurrentPeriod
-			default:
-				return 0, nil, errors.New("unexpected period command")
-			}
-			break
-		}
-		class := flag("--storage-class")
-		if class != "" && class == f.FailClass {
-			raw = "PRIVATE-KEY native failure"
-			code = 1
-			break
-		}
-		if strings.HasPrefix(command, "zonegroup ") {
-			if command == "zonegroup placement add" {
-				target := GroupTarget(f.Group, flag("--placement-id"))
-				if target == nil {
-					target = map[string]any{"name": flag("--placement-id"), "tags": []any{}, "storage_classes": []any{}}
-					f.Group["placement_targets"] = append(f.Group["placement_targets"].([]any), target)
-				}
-				target["storage_classes"] = append(target["storage_classes"].([]any), class)
-			}
-			result = f.Group
-		} else {
-			if command == "zone placement add" {
-				mapping := ZonePlacement(f.Zone, flag("--placement-id"))
-				if mapping == nil {
-					mapping = map[string]any{"index_pool": flag("--index-pool"), "data_extra_pool": flag("--data-extra-pool"), "inline_data": true, "storage_classes": map[string]any{}}
-					f.Zone["placement_pools"] = append(f.Zone["placement_pools"].([]any), map[string]any{"key": flag("--placement-id"), "val": mapping})
-				}
-				mapping["storage_classes"].(map[string]any)[class] = map[string]any{"data_pool": flag("--data-pool")}
-				if slices.Contains(args, "--placement-inline-data=false") {
-					mapping["inline_data"] = false
-				}
-			}
-			result = f.Zone
-		}
+		return f.adminReply(original, args)
 	default:
 		return 0, nil, fmt.Errorf("unexpected command %v", args)
 	}
@@ -234,6 +158,116 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 		raw = string(data)
 	}
 	return Reply(original, code, Stream(false, []byte(raw)))
+}
+
+func (f *PlacementContainer) adminReply(original, args []string) (int, io.Reader, error) {
+	flag := Flag(args)
+	command := strings.Join(Command(args), " ")
+	if strings.HasPrefix(command, "metadata get account:") {
+		command = "metadata get account:<id>"
+	}
+	if flag("--zonegroup-id") == "" && flag("--zone-id") == "" && (command == "zonegroup get" || command == "zone get") {
+		if f.ForeignDefault {
+			return nativeReply(original, 0, map[string]any{"id": "foreign-default", "realm_id": ""})
+		}
+	} else if f.identity != nil && f.identity.AllowDefaultUserScope && !strings.Contains(flag("--uid"), "$") && flag("--zonegroup-id") == "" && flag("--zone-id") == "" && flag("--account-id") == "" && (strings.HasPrefix(command, "user ") || strings.HasPrefix(command, "caps ") || strings.HasPrefix(command, "quota ")) {
+		// Ordinary users without a tenant use the configured gateway default.
+	} else if flag("--zonegroup-id") != "group-id" || flag("--zone-id") != "zone-id" {
+		return 0, nil, errors.New("wrong native scope")
+	}
+	switch {
+	case slices.Contains(placementCommands, command):
+		if strings.HasPrefix(command, "period ") {
+			return f.period(original, command, flag)
+		}
+		return f.placement(original, args, command, flag)
+	case f.identity != nil && slices.Contains(accountCommands, command):
+		if strings.HasPrefix(command, "account ") || strings.HasPrefix(command, "metadata ") || strings.HasPrefix(command, "quota ") && flag("--account-id") != "" {
+			return f.identity.account(original, command, flag)
+		}
+		return f.identity.user(original, args, command, flag)
+	default:
+		return 0, nil, fmt.Errorf("unexpected command %v", args)
+	}
+}
+
+func nativeReply(original []string, code int, result any) (int, io.Reader, error) {
+	data, _ := json.Marshal(result)
+	return Reply(original, code, Stream(code != 0, data))
+}
+
+func (f *PlacementContainer) period(original []string, command string, flag func(string) string) (int, io.Reader, error) {
+	var result any
+	code := 0
+	switch {
+	case command == "period get" && flag("--period") != "":
+		if flag("--period") != "realm-id:staging" || flag("--epoch") != "1" || flag("--realm-id") != "realm-id" {
+			return 0, nil, errors.New("wrong staging scope")
+		}
+		code = f.StagingExit
+		if f.StagingPeriod == nil && code == 0 {
+			code = 2
+		}
+		result = f.StagingPeriod
+	case command == "period get":
+		result = f.CurrentPeriod
+	case command == "period update":
+		f.StagingPeriod = Clone(f.CurrentPeriod)
+		f.StagingPeriod["id"] = "realm-id:staging"
+		group := f.StagingPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)
+		data, _ := json.Marshal(f.Group["placement_targets"])
+		var targets []any
+		_ = json.Unmarshal(data, &targets)
+		group["placement_targets"] = targets
+		result = f.StagingPeriod
+	case command == "period commit":
+		f.CurrentPeriod = Clone(f.StagingPeriod)
+		f.CurrentPeriod["id"] = "period-id"
+		epoch, err := strconv.Atoi(fmt.Sprint(f.CurrentPeriod["epoch"]))
+		if err != nil {
+			return 1, nil, err
+		}
+		f.CurrentPeriod["epoch"] = epoch + 1
+		result = f.CurrentPeriod
+	default:
+		return 0, nil, errors.New("unexpected period command")
+	}
+	return nativeReply(original, code, result)
+}
+func (f *PlacementContainer) placement(original, args []string, command string, flag func(string) string) (int, io.Reader, error) {
+	var result any
+	class := flag("--storage-class")
+	if class != "" && class == f.FailClass {
+		return nativeReply(original, 1, "PRIVATE-KEY native failure")
+	}
+	if strings.HasPrefix(command, "zonegroup ") {
+		if command == "zonegroup placement add" {
+			target := GroupTarget(f.Group, flag("--placement-id"))
+			if target == nil {
+				target = map[string]any{"name": flag("--placement-id"), "tags": []any{}, "storage_classes": []any{}}
+				f.Group["placement_targets"] = append(f.Group["placement_targets"].([]any), target)
+			}
+			if tags := flag("--tags"); tags != "" {
+				target["tags"] = strings.Split(tags, ",")
+			}
+			target["storage_classes"] = append(target["storage_classes"].([]any), class)
+		}
+		result = f.Group
+	} else {
+		if command == "zone placement add" {
+			mapping := ZonePlacement(f.Zone, flag("--placement-id"))
+			if mapping == nil {
+				mapping = map[string]any{"index_pool": flag("--index-pool"), "data_extra_pool": flag("--data-extra-pool"), "inline_data": true, "storage_classes": map[string]any{}}
+				f.Zone["placement_pools"] = append(f.Zone["placement_pools"].([]any), map[string]any{"key": flag("--placement-id"), "val": mapping})
+			}
+			mapping["storage_classes"].(map[string]any)[class] = map[string]any{"data_pool": flag("--data-pool")}
+			if slices.Contains(args, "--placement-inline-data=false") {
+				mapping["inline_data"] = false
+			}
+		}
+		result = f.Zone
+	}
+	return nativeReply(original, 0, result)
 }
 
 // Flag returns the reader of the value that follows a flag in args.
@@ -279,7 +313,7 @@ var placementCommands = []string{"period get", "period update", "period commit",
 // accountCommands are the radosgw-admin commands that AccountContainer
 // answers; it refuses every other command. "metadata get account:<id>"
 // stands for the read of the metadata key of any account id.
-var accountCommands = []string{"metadata get account:<id>", "account list", "account create", "account rm", "quota set", "quota enable", "quota disable", "user list", "user create", "user info", "user stats", "user rm", "user suspend", "user enable", "caps add"}
+var accountCommands = []string{"metadata get account:<id>", "account list", "account create", "account rm", "quota set", "quota enable", "quota disable", "user list", "user create", "user info", "user modify", "user stats", "user rm", "user suspend", "user enable", "caps add"}
 
 // Clone returns a deep copy of a native document, with numbers preserved.
 //
@@ -327,6 +361,7 @@ func ZonePlacement(zone map[string]any, name string) map[string]any {
 //
 //testdouble:shared-double
 type AccountContainer struct {
+	AllowDefaultUserScope bool
 	*PlacementContainer
 	Users          map[string]map[string]any
 	Account        map[string]any
@@ -336,6 +371,8 @@ type AccountContainer struct {
 	UnrelatedQuota bool
 	OnUserCreate   func(map[string]any)
 	LostUserCreate bool
+	OnModify       func(map[string]any)
+	FailModify     bool
 }
 
 // NewAccountContainer returns the model over base without users or account,
@@ -343,7 +380,8 @@ type AccountContainer struct {
 //
 //testdouble:shared-double
 func NewAccountContainer(base *PlacementContainer) *AccountContainer {
-	return &AccountContainer{PlacementContainer: base, Users: map[string]map[string]any{}, VersionTag: "native-account-lifetime"}
+	base.identity = &AccountContainer{PlacementContainer: base, Users: map[string]map[string]any{}, VersionTag: "native-account-lifetime"}
+	return base.identity
 }
 
 // SeedAccount records the native account id with name and tenant, as account
@@ -354,26 +392,7 @@ func (f *AccountContainer) SeedAccount(id, name, tenant string) {
 	f.Account = map[string]any{"id": id, "name": name, "tenant": tenant, "email": "", "max_users": 1000, "max_roles": 1000, "max_groups": 1000, "max_buckets": 1000, "max_access_keys": 4, "quota": map[string]any{"enabled": false, "max_size": -1, "max_objects": -1}, "bucket_quota": map[string]any{"enabled": false, "max_size": -1, "max_objects": -1}}
 }
 
-// Exec answers radosgw-admin user and account commands and passes the others
-// to the PlacementContainer.
-//
-//testdouble:shared-double
-func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
-	original := args
-	args = Argv(args)
-	if args[0] != "radosgw-admin" {
-		return f.PlacementContainer.Exec(ctx, original, opts...)
-	}
-	f.Calls = append(f.Calls, slices.Clone(args))
-	flag := Flag(args)
-	words := Command(args)
-	command := strings.Join(words, " ")
-	if len(words) == 3 && words[0] == "metadata" && words[1] == "get" && strings.HasPrefix(words[2], "account:") {
-		command = "metadata get account:<id>"
-	}
-	if !slices.Contains(accountCommands, command) {
-		return 0, nil, fmt.Errorf("unexpected command %v", args)
-	}
+func (f *AccountContainer) account(original []string, command string, flag func(string) string) (int, io.Reader, error) {
 	var result any
 	code := 0
 	switch {
@@ -387,7 +406,7 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			tag = ""
 		}
 		result = map[string]any{"key": "account:" + f.Account["id"].(string), "ver": map[string]any{"tag": tag, "ver": 2}, "data": f.Account}
-	case words[0] == "account":
+	case strings.HasPrefix(command, "account "):
 		switch command {
 		case "account list":
 			ids := []string{}
@@ -396,6 +415,9 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			}
 			result = ids
 		case "account create":
+			if f.Account != nil {
+				return nativeReply(original, 17, "existing account")
+			}
 			f.SeedAccount(flag("--account-id"), flag("--account-name"), flag("--tenant"))
 			f.Account["email"] = flag("--email")
 			if flag("--max-buckets") != "" {
@@ -411,7 +433,7 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 				f.Account = nil
 			}
 		}
-	case words[0] == "quota" && flag("--account-id") != "":
+	case strings.HasPrefix(command, "quota ") && flag("--account-id") != "":
 		field := "quota"
 		if flag("--quota-scope") == "bucket" {
 			field = "bucket_quota"
@@ -438,15 +460,26 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			f.Account["max_roles"] = 2
 		}
 		result = f.Account
-	case command == "user list":
+
+	}
+	return nativeReply(original, code, result)
+}
+func (f *AccountContainer) user(original, args []string, command string, flag func(string) string) (int, io.Reader, error) {
+	var result any
+	code := 0
+	switch command {
+	case "user list":
 		ids := []string{}
 		for id := range f.Users {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
 		result = ids
-	case command == "user create":
+	case "user create":
 		id := flag("--uid")
+		if f.Users[id] != nil {
+			return nativeReply(original, 17, "existing user")
+		}
 		local := id
 		if _, right, found := strings.Cut(id, "$"); found {
 			local = right
@@ -478,6 +511,23 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 			break
 		}
 		switch command {
+		case "user modify":
+			if f.FailModify {
+				return nativeReply(original, 1, "PRIVATE-ACCESS PRIVATE-SECRET modify failed")
+			}
+			user["default_placement"] = flag("--placement-id")
+			user["default_storage_class"] = flag("--storage-class")
+			if flag("--storage-class") == "STANDARD" {
+				// Native rgw_placement_rule persists STANDARD without a suffix,
+				// then from_str clears the raw class on a later user info read.
+				user["default_storage_class"] = ""
+			}
+			if flag("--tags") != "" {
+				user["placement_tags"] = strings.Split(flag("--tags"), ",")
+			}
+			if f.OnModify != nil {
+				f.OnModify(user)
+			}
 		case "user rm":
 			delete(f.Users, id)
 		case "user suspend":
@@ -513,6 +563,5 @@ func (f *AccountContainer) Exec(ctx context.Context, args []string, opts ...tcex
 		}
 		result = user
 	}
-	data, _ := json.Marshal(result)
-	return Reply(original, code, Stream(code != 0, data))
+	return nativeReply(original, code, result)
 }

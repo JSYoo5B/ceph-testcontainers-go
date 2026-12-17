@@ -105,7 +105,8 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 	return result, nil
 }
 
-// RemoveZone detaches one owned non-master zone from its zonegroup, commits and
+// RemoveZone preserves the original pair fields after removal. Use Zones
+// for current membership. It detaches one owned non-master zone from its zonegroup, commits and
 // propagates the new period, then removes that zone's owned gateway and CLI.
 // The realm, zone configuration, users, pools and stored objects remain in its
 // storage cluster; this is not a destructive zone/pool purge. Detached names and
@@ -162,6 +163,9 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	}
 	if !removal.converged {
 		if err := f.waitZonePeriods(ctx, master, states); err != nil {
+			return err
+		}
+		if err := f.recordTopologyCommit(ctx); err != nil {
 			return err
 		}
 		if err := f.topology.reloadZoneGateways(ctx, states, nil); err != nil {

@@ -75,7 +75,7 @@ func (f *Fixture) SyncStatus(ctx context.Context, zoneName string) (SyncStatus, 
 // WaitSyncReady waits up to four minutes, bounded by the caller's context, for
 // metadata and the explicitly requested source-zone data streams to catch up.
 // With no sources, the wait compares metadata with the current master
-// and leaves DataSources empty. Setup images without Python or curl use
+// and leaves DataSources empty. Every command requires python3. Only setup images without curl use
 // combined status, which can block on an unavailable data peer.
 // Use SyncStatus to inspect all data streams.
 // When the wait ends unready it

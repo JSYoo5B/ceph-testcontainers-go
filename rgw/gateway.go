@@ -224,7 +224,7 @@ func namedDaemonOptions(c *ceph.Container, facts ceph.ClusterFacts, port, tlsPor
 	}
 	endpoint := net.JoinHostPort(facts.PublicAddress, strconv.Itoa(port))
 	// The control-plane executor (essential image) supplies Python for the HTTP
-	// probe; the gateway image needs only the shell and core utilities already
+	// probe. For this probe alone the gateway needs only the shell and core utilities already
 	// used by its bootstrap scripts.
 	opts = append(opts,
 		testcontainers.WithEnv(map[string]string{"CEPH_RGW_ENDPOINT": endpoint}),
