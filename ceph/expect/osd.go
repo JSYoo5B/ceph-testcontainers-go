@@ -26,8 +26,20 @@ import (
 // which OSD is missing, replaced, down or out.
 type OSDs struct {
 	Select []ceph.OSDState
-	Up, In bool
-	Exact  bool
+
+	// TODO(v2): Let false skip this check. OSDs{Up: false}
+	// would still compile but no longer require the OSD to be down.
+
+	// Up is always compared. False requires the OSD to be down.
+	Up bool
+
+	// TODO(v2): Let false skip this check. OSDs{In: false}
+	// would still compile but no longer require the OSD to be out.
+
+	// In is always compared. False requires the OSD to be out.
+	In bool
+
+	Exact bool
 }
 
 // OSDMismatchReason names why one OSD does not satisfy an OSDs expectation.

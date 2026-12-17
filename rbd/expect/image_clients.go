@@ -161,10 +161,9 @@ func (e ImageClients) Evaluate(observed rbd.ImageClientStatus) (ImageClientsEval
 		return ImageClientsEvaluation{}, err
 	}
 	e.Departed = slices.Clone(e.Departed)
-	result := ImageClientsEvaluation{
-		Expectation: e,
-		Observed:    rbd.ImageClientStatus{Watchers: slices.Clone(observed.Watchers), Locks: slices.Clone(observed.Locks)},
-	}
+	observed.Watchers = slices.Clone(observed.Watchers)
+	observed.Locks = slices.Clone(observed.Locks)
+	result := ImageClientsEvaluation{Expectation: e, Observed: observed}
 	result.Mismatches = e.mismatches(observed, owner)
 	result.Matched = len(result.Mismatches) == 0
 	return result, nil

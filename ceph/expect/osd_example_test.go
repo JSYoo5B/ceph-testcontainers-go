@@ -60,18 +60,20 @@ func ExampleOSDs_Evaluate_polling() {
 	var queryErr error
 	for {
 		states, err := observer.OSDStates(ctx)
-		if err == nil {
-			last, err = want.Evaluate(states)
-		}
-		if err == nil && last.Matched {
-			return
-		}
 		if err != nil {
 			queryErr = err
+		} else {
+			last, err = want.Evaluate(states)
+			if err != nil {
+				panic(err)
+			}
+			if last.Matched {
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():
-			panic(fmt.Sprintf("OSDs not restored: last %v, last error %v", last, queryErr))
+			panic(fmt.Sprintf("OSDs not restored: last %v, last query error %v", last, queryErr))
 		case <-time.After(time.Second):
 		}
 	}

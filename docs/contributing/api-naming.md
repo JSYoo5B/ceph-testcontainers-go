@@ -142,6 +142,20 @@ discussed.
     returned type keeps the noun of the native observation, and the type takes
     another noun (`subvolume.Info` returns `*subvolume.Metadata`).
 
+## Expectation booleans
+
+For new optional requirements, false leaves the condition unchecked. Use a
+three-state value like `ceph/expect.HealthMuteState` when callers need to
+require either state or skip the comparison. Document the zero value.
+
+In v1, `ceph/expect` always compares `OSDs.Up`, `OSDs.In` and
+`Managers.Available`, and `rbd/expect` always compares
+`ReceiverDaemon.Running`. Omitting one requires false. For example,
+`OSDs{Select: baseline, In: true}` requires every selected OSD to be down
+and in. In `rbd/expect`, a false `MirrorImage.Replaying` requires only
+that `ReplayReady` be false. A false `Receivers.Ready`,
+`ImageClients.OwnerWatches` or `ImageClients.Unwatched` adds no requirement.
+
 ## Expectation mismatches
 
 The `expect` packages (`ceph/expect`, `rbd/expect`, `cephfs/expect`,
@@ -160,8 +174,18 @@ this one:
   `internal/expectfmt`, so every evaluation bounds and joins the list the
   same way.
 
-Existing types that differ (`ManagerMismatch`, `MonitorMismatch` and
-`OSDMismatch` with typed fields, the spaced reasons of `HealthMismatch` and
-`PGMismatch`, `expect.HealthCheck`) keep their shape: a new shape would need
-parallel types and a new element type for `Mismatches`, which a deprecation
-cannot carry. Do not copy them.
+Keep these released exceptions in v1. Do not copy them into new APIs.
+
+- In `ceph/expect`, `ManagerMismatch`, `MonitorMismatch` and `OSDMismatch`
+  have typed fields. Some `HealthMismatch` and `PGMismatch` reasons contain
+  spaces. The requirement `HealthCheck` shares the observed type's name.
+- In `cephfs/expect`, `MDSMismatch` carries typed `Want` and `Observed`
+  fields and numeric `WantValue` and `ObservedValue` fields.
+  `MDSMismatchMaxMDS` uses the reason `max_mds`.
+- In `rbd/expect`, `MirrorImageMismatch` and `ImageClientsMismatch` omit
+  the target field.
+- In `rgw/expect`, `UserUsage` evaluates `rgw.UserUsage`.
+  `UserUsageMismatch` and `MultisiteDataSyncMismatch` omit the target field.
+  Refer to service constants directly in new expectations. The package
+  already re-exports `rgw.UsageScopeUser` and `rgw.UsageScopeAccount`
+  as `UsageScopeUser` and `UsageScopeAccount`.

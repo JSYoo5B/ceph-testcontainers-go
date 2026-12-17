@@ -143,9 +143,19 @@ func TestPGExpectationMatchesWholeTokensAndExactState(t *testing.T) {
 	}
 }
 
+func TestPGExpectationCanonicalizesSelection(t *testing.T) {
+	for _, id := range []ceph.PGID{"03.0", "3.00"} {
+		want := PGs{Pool: ceph.PoolState{ID: 3}, Select: []ceph.PGID{id}}
+		got, err := want.Evaluate(pgClean())
+		if err != nil || !got.Matched || want.Select[0] != id {
+			t.Errorf("selection %q: %+v %v, input %v", id, got, err, want.Select)
+		}
+	}
+}
+
 func TestPGExpectationSelectionAndCount(t *testing.T) {
 	observed := pgClean()
-	got, err := PGs{Select: []ceph.PGID{"3.5", "3.0"}, State: "active+clean"}.Evaluate(observed)
+	got, err := PGs{Select: []ceph.PGID{"03.05", "3.0"}, State: "active+clean"}.Evaluate(observed)
 	if err != nil || got.Matched || !slices.Equal(got.Mismatches, []PGMismatch{{Reason: PGMismatchAbsent, PGID: "3.5"}}) || got.Mismatches[0].String() != "pg 3.5 absent" {
 		t.Fatalf("absent selection: %+v %v", got, err)
 	}
@@ -178,6 +188,7 @@ func TestPGExpectationRefusesInvalidExpectations(t *testing.T) {
 		"negative pool":           {Count: 1, Pool: ceph.PoolState{ID: -1}},
 		"fsid":                    {Count: 1, FSID: "cluster"},
 		"pgid":                    {Select: []ceph.PGID{"3.x"}},
+		"equivalent pgids":        {Select: []ceph.PGID{"3.0", "3.00"}},
 		"duplicate pgid":          {Select: []ceph.PGID{"3.0", "3.0"}},
 		"pgid of another pool":    {Select: []ceph.PGID{"4.0"}, Pool: ceph.PoolState{ID: 3}},
 		"state":                   {Count: 1, State: "active++clean"},
