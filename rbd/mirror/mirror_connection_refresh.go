@@ -18,7 +18,7 @@ import (
 // state. It never starts or restarts them.
 // Original pool and default/selected namespace policies must still match.
 //
-// This changes local files only. After refreshing the files, call Rebootstrap
+// This changes local files only. After refreshing the files, call RebootstrapPeer
 // explicitly to refresh the destination peer's remote source mon_host/key
 // attributes. Verify replay readiness and application data separately.
 // A partial copy failure retains successful updates; retry with a fresh context.

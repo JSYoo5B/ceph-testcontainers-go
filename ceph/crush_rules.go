@@ -86,29 +86,29 @@ func crushRuleByName(rules []crushRule, name string) (crushRule, bool) {
 // placement is the root, device class and failure domain of a rule. Only
 // the simple take/choose/emit rule that this fixture generates is understood;
 // a custom algorithm is refused rather than miscounted.
-func (r crushRule) placement() (PoolConfig, error) {
+func (r crushRule) placement() (PoolPlacement, error) {
 	unsupported := fmt.Errorf("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", r.id)
 	if len(r.steps) != 3 || r.steps[0].op != "take" || r.steps[2].op != "emit" {
-		return PoolConfig{}, unsupported
+		return PoolPlacement{}, unsupported
 	}
 	choose := r.steps[1]
 	if choose.num == nil || *choose.num != 0 {
-		return PoolConfig{}, unsupported
+		return PoolPlacement{}, unsupported
 	}
 	if choose.op != "chooseleaf_firstn" && choose.op != "choose_firstn" {
-		return PoolConfig{}, unsupported
+		return PoolPlacement{}, unsupported
 	}
 	if choose.kind != "osd" && choose.kind != "host" && choose.kind != "rack" && choose.kind != "zone" {
-		return PoolConfig{}, unsupported
+		return PoolPlacement{}, unsupported
 	}
 	if choose.op == "choose_firstn" && choose.kind != "osd" {
-		return PoolConfig{}, unsupported
+		return PoolPlacement{}, unsupported
 	}
 	root, class, _ := strings.Cut(r.steps[0].itemName, "~")
 	if root == "" {
-		return PoolConfig{}, unsupported
+		return PoolPlacement{}, unsupported
 	}
-	return PoolConfig{CRUSHRoot: root, DeviceClass: class, FailureDomain: choose.kind}, nil
+	return PoolPlacement{CRUSHRoot: root, DeviceClass: class, FailureDomain: choose.kind}, nil
 }
 
 // poolKind maps the native pool type of an OSDMap pool to PoolState.Type:

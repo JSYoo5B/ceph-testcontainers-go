@@ -19,7 +19,7 @@ import (
 // of the image and fails, before the manager's identity, key or container
 // exists, when it reports another release than ClusterFacts.CephVersion.
 // DaemonOptions.WithImage of one AddManager call takes precedence over MGR.
-// After successful startup, [FactsOf] returns the resolved MGR image
+// After successful startup, FactsOf returns the resolved MGR image
 // in the snapshot’s Images.MGR field.
 type ImageSet struct {
 	Essential string

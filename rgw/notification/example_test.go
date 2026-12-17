@@ -11,11 +11,11 @@ import (
 )
 
 // A failed read has no counters. Check the receiver separately for delivery.
-func ExampleWatchQueue() {
+func ExampleWatchTopicQueue() {
 	waitForBacklog := func(gateway *rgw.Gateway) error {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		w, err := notification.WatchQueue(ctx, gateway, notification.Topic{Name: "orders"}, ceph.WatchConfig{})
+		w, err := notification.WatchTopicQueue(ctx, gateway, ceph.WatchConfig{}, notification.Topic{Name: "orders"})
 		if err != nil {
 			return err
 		}
@@ -24,8 +24,8 @@ func ExampleWatchQueue() {
 				fmt.Println("queue unavailable", event.Err)
 				continue
 			}
-			if event.Stats.Entries > 0 {
-				fmt.Println("pending", event.Stats.Entries)
+			if event.Payload.Stats.Entries > 0 {
+				fmt.Println("pending", event.Payload.Stats.Entries)
 				break
 			}
 		}

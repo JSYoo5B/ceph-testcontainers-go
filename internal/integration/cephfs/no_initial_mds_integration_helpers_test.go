@@ -164,10 +164,10 @@ func testNoInitialMDS(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	members := target.MDSs()
-	if len(members) != 1 || members[0].ID != "cold-target-0" || members[0].FilesystemName != target.FilesystemName || target.Container != members[0].Container || customizers.Load() != 1 {
+	if len(members) != 1 || members[0].DaemonName != "cold-target-0" || members[0].FilesystemName != target.FilesystemName || target.Container != members[0].Container || customizers.Load() != 1 {
 		t.Fatal("first ScaleMDS lost original handle/customizer/daemon ownership")
 	}
-	live := coldMDSMap(t, ctx, cluster, target.FilesystemName, members[0].ID)
+	live := coldMDSMap(t, ctx, cluster, target.FilesystemName, members[0].DaemonName)
 	process := coldMDSProcess(t, ctx, oracle, members[0])
 	reported, err := target.MDSStatus(ctx)
 	if result, err := evaluateMDSs(reported, err, expect.MDSs{
@@ -456,7 +456,7 @@ func coldMDSProcess(t *testing.T, parent context.Context, o *harness.NoInitialOS
 	}
 	s := raw.Container.State
 	start, err := time.Parse(time.RFC3339Nano, s.StartedAt)
-	if err != nil || start.IsZero() || !s.Running || s.Paused || s.Restarting || s.Dead || s.Status != "running" || s.Pid <= 0 || s.Error != "" || !slices.Equal(raw.Container.Config.Entrypoint, []string{"/bin/sh", "/tc/mds.sh"}) || !slices.Contains(raw.Container.Config.Env, "CEPH_MDS_ID="+mds.ID) || !slices.Contains(raw.Container.Config.Env, "CEPH_FILESYSTEM="+mds.FilesystemName) {
+	if err != nil || start.IsZero() || !s.Running || s.Paused || s.Restarting || s.Dead || s.Status != "running" || s.Pid <= 0 || s.Error != "" || !slices.Equal(raw.Container.Config.Entrypoint, []string{"/bin/sh", "/tc/mds.sh"}) || !slices.Contains(raw.Container.Config.Env, "CEPH_MDS_ID="+mds.DaemonName) || !slices.Contains(raw.Container.Config.Env, "CEPH_FILESYSTEM="+mds.FilesystemName) {
 		t.Fatal("original MDS task/configuration incoherent")
 	}
 	actual, err := mds.State(ctx)

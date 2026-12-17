@@ -121,6 +121,7 @@ func (m *Container) observeRBDMirrorImageLocked(ctx context.Context, imageName s
 // status it builds. A scoped observation reads a bound namespace's view with
 // its receiver witness; an unscoped one reads the fixture's original pair.
 type rbdImageObservation struct {
+	policy                 imageReadPolicy
 	m                      *Container
 	name                   string
 	pool, sourceNS, destNS string
@@ -135,7 +136,9 @@ func (m *Container) imageObservation(imageName string, scope *rbdReceiverScope, 
 	o := &rbdImageObservation{m: m, name: imageName, scope: scope, witness: witness,
 		pool: m.pair.config.Pool, sourceNS: m.pair.config.SourceNamespace, destNS: m.pair.config.DestinationNamespace,
 		mode: m.pair.config.Mode, checkIdentities: m.pair.checkObservedIdentities}
+	o.policy = originalImagePolicy{}
 	if scope != nil {
+		o.policy = namespaceImagePolicy{scope, witness}
 		o.pool, o.sourceNS, o.destNS = scope.selection[0], scope.selection[1], scope.selection[2]
 		o.mode = "" // The source image, not the owner's original mode, is authoritative.
 		o.checkIdentities = func(ctx context.Context) error { return m.checkRBDReceiverScopeIdentities(ctx, scope) }
@@ -154,7 +157,7 @@ func (o *rbdImageObservation) destinationSpec() string {
 }
 
 func (o *rbdImageObservation) readInfo(ctx context.Context, client testcontainers.Container, spec string) (rbdObservedInfo, error) {
-	return readRBDMirrorImageInfoForScope(ctx, client, spec, o.name, o.mode, o.scope != nil)
+	return readRBDMirrorImageInfoForScope(ctx, client, spec, o.name, o.mode, o.policy.bound())
 }
 
 // readSites reads both images' mirroring info after the identity check.
@@ -166,12 +169,8 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 	if err := o.checkIdentities(ctx); err != nil {
 		return source, destination, false, err
 	}
-	if o.scope == nil {
-		mode, err := normalizeRBDMirrorMode(o.mode)
-		if err != nil {
-			return source, destination, false, rbdImageGuardError("RBD mirror image mode is invalid")
-		}
-		o.mode, o.result.Mode = mode, mode
+	if err := o.policy.prepare(o); err != nil {
+		return source, destination, false, err
 	}
 	observation.Stage("read-source-image-info")
 	source, err = o.readInfo(ctx, o.m.pair.sourceClient, o.sourceSpec())
@@ -180,11 +179,8 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 	}
 	o.result.GlobalID, o.result.SourceImageID, o.result.SourcePrimary = source.GlobalID, source.ID, source.Primary
 	o.result.SourceMirrorState = source.State
-	if o.scope != nil {
-		o.mode, o.result.Mode = source.Mode, source.Mode
-		if o.scope.policies.source.selected.Mode == "pool" && o.mode != ModeJournal {
-			return source, destination, false, rbdImageGuardError("RBD pool-scoped image must use journal mirroring")
-		}
+	if err := o.policy.admitSource(o, source); err != nil {
+		return source, destination, false, err
 	}
 	observation.Stage("read-destination-image-info")
 	destination, err = o.readInfo(ctx, o.m.pair.destinationClient, o.destinationSpec())
@@ -204,7 +200,7 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 	}
 	// Creating/disabling are valid transitions, never replay-ready. Native status
 	// refuses these states. Preserve identities and let Wait retry.
-	if o.scope == nil && (source.State != "enabled" || destination.State != "enabled") {
+	if o.policy.settled(source, destination) {
 		observation.Stage("confirm-transition-identities")
 		if err := o.checkIdentities(ctx); err != nil {
 			return source, destination, false, err
@@ -221,7 +217,7 @@ func (o *rbdImageObservation) readReplay(ctx context.Context, source, destinatio
 	var status rbdObservedStatus
 	if source.State == "enabled" && destination.State == "enabled" {
 		var err error
-		status, err = readRBDMirrorImageStatusForScope(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID, o.scope != nil)
+		status, err = readRBDMirrorImageStatusForScope(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID, o.policy.bound())
 		if err != nil {
 			return err
 		}
@@ -231,10 +227,7 @@ func (o *rbdImageObservation) readReplay(ctx context.Context, source, destinatio
 		return nil
 	}
 	observation.Stage("attribute-receiving-process")
-	if o.scope != nil {
-		return o.attributeScoped(ctx, status.Service)
-	}
-	return o.attributeOwned(ctx, status.Service)
+	return o.policy.attribute(ctx, o, status.Service)
 }
 
 // attributeScoped matches the reporting service to a witnessed receiver
@@ -324,7 +317,7 @@ func (o *rbdImageObservation) confirm(ctx context.Context, source, destination r
 		}
 		if after != site.before {
 			o.result.ReplayReady = false
-			if o.scope == nil || after.ID != site.before.ID || after.GlobalID != site.before.GlobalID || after.Mode != site.before.Mode || after.Primary != site.before.Primary {
+			if !o.policy.allowsTransition(site.before, after) {
 				return rbdImageGuardError("RBD image identity or primary ownership changed during observation")
 			}
 			// A recognized state transition with stable scoped identity is non-ready.
@@ -334,14 +327,14 @@ func (o *rbdImageObservation) confirm(ctx context.Context, source, destination r
 	if err := o.checkIdentities(ctx); err != nil {
 		return err
 	}
-	if o.scope != nil {
-		if _, err := o.m.receiverWitness(o.scope, nil, o.witness); err != nil {
-			return err
-		}
+	if err := o.policy.confirm(o); err != nil {
+		return err
 	}
 	return ctx.Err()
 }
 
+// WaitReplayReady reevaluates the current daemon roster on each poll.
+// Unlike Namespace.WaitReplayReady it does not pin the starting cohort.
 // WaitReplayReady waits for up to four minutes, bounded by the caller context,
 // for this link to have a currently running owned receiver replaying the named
 // image. It does not wait for particular data or snapshot completion. The first

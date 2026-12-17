@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs",
-  "count": 64,
+  "count": 66,
   "types": {
     "cephfs.Config": [
       "Config.ActiveMDS field int",
@@ -45,6 +45,7 @@
     ],
     "cephfs.MDS": [
       "MDS embed testcontainers.Container",
+      "MDS.DaemonName field string",
       "MDS.FilesystemName field string",
       "MDS.ID field string"
     ],
@@ -78,6 +79,7 @@
       "MDSWatchEvent.Finished field time.Time",
       "MDSWatchEvent.Kind field ceph.WatchEventKind",
       "MDSWatchEvent.MDSMapEpoch field uint64",
+      "MDSWatchEvent.Payload field *FilesystemStatus",
       "MDSWatchEvent.Sequence field uint64",
       "MDSWatchEvent.Started field time.Time",
       "MDSWatchEvent.Status field FilesystemStatus"

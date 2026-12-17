@@ -36,7 +36,7 @@ func ExampleObserver_WatchHealth() {
 		panic(err)
 	}
 	defer func() { _ = watch.Stop() }() // before the cluster's Terminate
-	if baseline := <-watch.Events(); len(baseline.Health.Checks) != 0 {
+	if baseline := <-watch.Events(); len(baseline.Payload.Checks) != 0 {
 		panic("the cluster is not healthy before the fault")
 	}
 	grace := 10 * time.Second
@@ -48,7 +48,7 @@ func ExampleObserver_WatchHealth() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if check, ok := event.Health.Checks["OSD_DOWN"]; ok && !check.Muted {
+		if check, ok := event.Payload.Checks["OSD_DOWN"]; ok && !check.Muted {
 			fmt.Printf("OSD_DOWN %s with count %d (event %d)\n", check.Severity, check.Count, event.Sequence)
 			return
 		}

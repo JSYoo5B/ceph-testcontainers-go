@@ -14,7 +14,7 @@ const (
 )
 
 func osdDumpFor(entries ...string) string {
-	return `{"flags":"","osds":[` + strings.Join(entries, ",") + `]}`
+	return `{"epoch":1,"flags":"","osds":[` + strings.Join(entries, ",") + `]}`
 }
 
 func osdEntry(id, uuid string, up, in int) string {
@@ -103,7 +103,7 @@ func TestOwnedOSDStatesDumpFailuresAreNotEvidence(t *testing.T) {
 		"empty":         ``,
 		"null":          `null`,
 		"missing flags": `{"osds":[]}`,
-		"missing osds":  `{"flags":""}`,
+		"missing osds":  `{"epoch":1,"flags":""}`,
 	} {
 		cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(reply)}}
 		if got, err := ownedOSDStatesFrom(context.Background(), cli.run, owned); got != nil || err == nil {

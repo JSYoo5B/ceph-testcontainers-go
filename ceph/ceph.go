@@ -128,6 +128,9 @@ type Container struct {
 // shares, and OSDStorage.WithFilesystemLimit gives each OSD its own bounded
 // filesystem.
 // Stop/Start can be used for failure injection; OSDContainer.Remove drains and purges it.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type OSDContainer struct {
 	testcontainers.Container
 	ID         int

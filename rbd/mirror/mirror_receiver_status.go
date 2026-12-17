@@ -66,6 +66,7 @@ type rbdReceiverWitness struct {
 	binding  *rbdNamespaceBindingIdentity
 }
 
+// ReceiverStatus checks cohort identity and peer binding beyond the local election reported by Daemon.Status.
 // ReceiverStatus reads an exact owned cohort in this link's configured scope.
 // With no names, all current owned daemons (including stopped/partial ones)
 // are expected. Explicit names support waiting for an HA survivor while another

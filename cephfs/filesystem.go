@@ -62,8 +62,14 @@ type Config struct {
 // On a ceph.AddressDualStack cluster every MDS advertises a concrete IPv4 and
 // IPv6 address, IPv4 first; ms_bind_prefer_ipv4 = false in its [mds.<ID>]
 // section of a ceph.WithConfigFile file makes clients use IPv6.
+// Use Filesystem.ScaleMDS or Filesystem.Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type MDS struct {
 	testcontainers.Container
+	// DaemonName is a copy of the static native name. Edits do not select another daemon.
+	DaemonName string
+	// Deprecated: As of v1.3.0, use DaemonName. An edited ID can still fail identity checks.
 	ID             string
 	FilesystemName string
 	identity       *cephFSMDSIdentity
@@ -77,7 +83,9 @@ type MDS struct {
 // FilesystemName is what clients pass as libcephfs filesystem_name. The
 // embedded container is nil while a NoInitialMDS filesystem is cold and moves
 // to a surviving daemon when the original is retired; use MDSs for the
-// topology.
+// topology. Calling the promoted Terminate directly removes only that
+// embedded MDS container. It does not remove the filesystem or retire the
+// MDS from the fixture inventory. Terminate the cluster for full cleanup.
 //
 // Admitted operations share a setup gate across all filesystems of this
 // cluster. Even a native quiesce --await-for holds it. Calls wait within the
@@ -297,6 +305,9 @@ func (f mdsFleet) daemons() []*MDS {
 }
 
 // MDSs returns a snapshot of this filesystem's owned daemons in creation order.
+// This local snapshot waits for concurrent topology edits to finish.
+// Its slice-only signature cannot report cancellation or distinguish it
+// from an empty inventory.
 //
 //purpose:observation
 func (fs *Filesystem) MDSs() []*MDS {
@@ -763,7 +774,7 @@ func (f mdsFleet) publishStartedMDS(ctx context.Context, id string, ctr testcont
 	}
 	c := f.core.Cluster()
 	servicehook.Lock(c)
-	daemon := &MDS{Container: ctr, ID: id, FilesystemName: f.core.Name()}
+	daemon := &MDS{Container: ctr, DaemonName: id, ID: id, FilesystemName: f.core.Name()}
 	// A failed or canceled identity capture never loses the cleanup handle or
 	// changes the original starter's error.
 	daemon.identity = &cephFSMDSIdentity{fleet: f, native: f.core.Native(), descriptor: daemon, container: ctr, name: id, cid: ctr.GetContainerID()}

@@ -44,6 +44,9 @@ type PeerRemovalDaemonStatus struct {
 
 // BeginPeerRemoval validates every current owned daemon's original running
 // process, filesystem watcher and exact peer command before issuing removal.
+// Pass the canonical UUID of the currently registered peer as id. It binds
+// the receipt and retries to the intended peer so a stale request cannot
+// remove a replacement peer.
 // Stopped/zero-daemon and partial cohorts are refused before mutation; RemovePeer
 // retains its existing policy-request contract for those topologies.
 // The same UUID can be retried after an uncertain response. Rebootstrap and
@@ -274,7 +277,8 @@ func (r *PeerRemoval) statusWithAdmission(ctx context.Context, admitted *bool) (
 	return result, observed
 }
 
-// WaitDrained releases the fixture lock between observations. Deadline/cancel
+// WaitDrained waits for policy removal and unregister of the original peer on each daemon.
+// It releases the fixture lock between observations. Deadline/cancel
 // returns the last report with Drained=false and preserves the last query cause.
 //
 //purpose:observation

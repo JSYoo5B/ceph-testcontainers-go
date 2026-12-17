@@ -34,20 +34,22 @@ const directoryWatchOperation = "watch CephFS mirror directory"
 // could not be observed, and when the directory's assignment points at one of
 // them DaemonName is empty and Ready false. A WatchChanged event differs from
 // the previous successful read in a compared field: every field except the
-// free text of FailureReason, which is delivered but not compared, so the
-// exact source snapshot ID and name, the counters and each DaemonProblems
-// entry all count. On a WatchGap event Err is the read error and Status holds
+// diagnostic text of FailureReason and DaemonProblems. The exact source
+// snapshot ID and name, counters and set of unavailable daemons all count. On a WatchGap event Err is the read error and Status holds
 // only what that read established before it failed, with Ready false; it is
 // never compared and proves nothing about the directory. Each event has its
 // own Status, snapshots and map, which the consumer may keep or change. Two
 // events separated by a gap, or simply by the polling interval, do not
 // establish the transitions in between.
 type DirectoryWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *DirectoryStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            DirectoryStatus
-	Err               error
+	// Deprecated: As of v1.3.0, use Payload.
+	Status DirectoryStatus
+	Err    error
 }
 
 // DirectoryWatch is a running watch of one owned mirrored directory. One
@@ -245,6 +247,9 @@ func startDirectoryWatch(ctx context.Context, settings watch.Settings, directory
 		Event: func(m watch.Meta, s DirectoryStatus, err error) DirectoryWatchEvent {
 			e := DirectoryWatchEvent{Status: cloneDirectoryStatus(s), Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})
@@ -278,7 +283,7 @@ func directoryStatusEqual(a, b DirectoryStatus) bool {
 			s.SnapshotsSynced, s.SnapshotsDeleted, s.SnapshotsRenamed, s.Ready}
 	}
 	return fields(a) == fields(b) && snapshotEqual(a.CurrentSnapshot, b.CurrentSnapshot) &&
-		snapshotEqual(a.LastSyncedSnapshot, b.LastSyncedSnapshot) && maps.Equal(a.DaemonProblems, b.DaemonProblems)
+		snapshotEqual(a.LastSyncedSnapshot, b.LastSyncedSnapshot) && maps.EqualFunc(a.DaemonProblems, b.DaemonProblems, func(string, string) bool { return true })
 }
 
 func snapshotEqual(a, b *Snapshot) bool {

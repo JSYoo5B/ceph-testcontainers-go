@@ -24,6 +24,8 @@
 // injection is here because it is a purpose-built synthetic fault, although
 // Ceph implements it as a daemon debug switch; scrub, repair and inspection
 // of the damaged PG stay in package ceph.
+//
+// ceph.WithStartupTimeout caps cluster operations including InjectObjectDataError.
 package fault
 
 import (

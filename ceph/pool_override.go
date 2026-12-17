@@ -160,7 +160,7 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 		return nil, err
 	}
 	defer a.release()
-	desired, err := normalizePoolPlacement(a.state.Name, placement, clusterCRUSHRoot(a.c.settings))
+	desired, err := normalizePoolPlacement(placement, clusterCRUSHRoot(a.c.settings))
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 			return errors.New("current CRUSH rule is missing")
 		}
 		active, err := current.placement()
-		if err != nil || current.name != selected || !samePoolPlacement(active, desired) {
+		if err != nil || current.name != selected || active != desired {
 			return invalidRequest("placement changed outside this override")
 		}
 		if err := pc.checkID(a.ctx, a.state); err != nil {

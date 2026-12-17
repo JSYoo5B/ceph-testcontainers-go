@@ -116,7 +116,7 @@ func TestRunConfigCommandPrefixAndCancellation(t *testing.T) {
 	}
 }
 
-const osdDumpReply = `{"flags":"sortbitwise,noout,noup","osds":[{"osd":1,"uuid":"u1","up":1,"in":0,"weight":0.5},{"osd":0,"uuid":"u0","up":1,"in":1,"weight":1}]}`
+const osdDumpReply = `{"epoch":1,"flags":"sortbitwise,noout,noup","osds":[{"osd":1,"uuid":"u1","up":1,"in":0,"weight":0.5},{"osd":0,"uuid":"u0","up":1,"in":1,"weight":1}]}`
 
 func TestReadOSDFlagsSortedFromDump(t *testing.T) {
 	cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(osdDumpReply)}}
@@ -127,7 +127,7 @@ func TestReadOSDFlagsSortedFromDump(t *testing.T) {
 	if !reflect.DeepEqual(cli.calls, []string{osdDumpCmd}) {
 		t.Fatalf("calls = %q", cli.calls)
 	}
-	cli = &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(`{"flags":"","osds":[]}`)}}
+	cli = &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(`{"epoch":1,"flags":"","osds":[]}`)}}
 	if got, err := readOSDFlags(context.Background(), cli.run); err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("no flags = %#v, %v", got, err)
 	}
@@ -140,7 +140,7 @@ func TestReadOSDFlagsErrors(t *testing.T) {
 		t.Fatalf("command error = %v, %v", got, err)
 	}
 	// A missing flags field must not read as "no flags set".
-	for name, reply := range map[string]string{"missing flags": `{"osds":[]}`, "null flags": `{"flags":null,"osds":[]}`, "missing osds": `{"flags":""}`, "empty token": `{"flags":"noout,,noup","osds":[]}`, "duplicate": `{"flags":"noout,noout","osds":[]}`} {
+	for name, reply := range map[string]string{"missing flags": `{"osds":[]}`, "null flags": `{"epoch":1,"flags":null,"osds":[]}`, "missing osds": `{"epoch":1,"flags":""}`, "empty token": `{"epoch":1,"flags":"noout,,noup","osds":[]}`, "duplicate": `{"epoch":1,"flags":"noout,noout","osds":[]}`} {
 		cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(reply)}}
 		if got, err := readOSDFlags(context.Background(), cli.run); got != nil || err == nil {
 			t.Fatalf("%s: got %v, %v", name, got, err)

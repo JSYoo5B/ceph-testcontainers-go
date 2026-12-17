@@ -112,7 +112,7 @@ func TestHealthWatchBaselineIsBufferedBeforeWatchHealthReturns(t *testing.T) {
 	w := startTestHealthWatch(t, t.Context(), watch.Settings{Interval: time.Hour, Timeout: time.Second, Buffer: 1}, source)
 	select {
 	case event := <-w.Events():
-		if event.Sequence != 1 || event.Kind != WatchBaseline || event.Err != nil || event.Health.FSID != healthDetailsFixtureFSID ||
+		if event.Sequence != 1 || event.Kind != WatchBaseline || event.Err != nil || event.Payload == nil || event.Payload.FSID != event.Health.FSID || event.Health.FSID != healthDetailsFixtureFSID ||
 			event.Health.Status != "HEALTH_WARN" || len(event.Health.Checks) != 2 || !event.Health.Checks["FUTURE_Code_x"].Muted {
 			t.Fatalf("baseline = %+v", event)
 		}

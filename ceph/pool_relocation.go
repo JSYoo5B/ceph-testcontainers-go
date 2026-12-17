@@ -51,35 +51,37 @@ func validatePoolPGCount(pgNum int) error {
 	return nil
 }
 
-// normalizePoolPlacement applies PoolConfig's creation-time rules to the
-// placement fields, with root as the cluster's default CRUSH root.
-func normalizePoolPlacement(name string, placement PoolPlacement, root string) (PoolConfig, error) {
-	if placement.CRUSHRoot == "" {
-		placement.CRUSHRoot = root
-	}
-	// Existing native names, such as .mgr, are validated separately; only the
-	// placement fields use PoolConfig's creation-time rules here.
-	config := PoolConfig{Name: "placement", FailureDomain: placement.FailureDomain, CRUSHRoot: placement.CRUSHRoot, DeviceClass: placement.DeviceClass}
-	config, err := normalizePoolConfig(config)
-	if err != nil {
-		return PoolConfig{}, fmt.Errorf("configure pool placement: %w", err)
-	}
-	config.Name = name
-	return config, nil
+func (config PoolConfig) placement() PoolPlacement {
+	return PoolPlacement{FailureDomain: config.FailureDomain, CRUSHRoot: config.CRUSHRoot, DeviceClass: config.DeviceClass}
 }
 
-func samePoolPlacement(a, b PoolConfig) bool {
-	return a.FailureDomain == b.FailureDomain && a.CRUSHRoot == b.CRUSHRoot && a.DeviceClass == b.DeviceClass
+func normalizePoolPlacement(config PoolPlacement, root string) (PoolPlacement, error) {
+	if config.FailureDomain == "" {
+		config.FailureDomain = "osd"
+	}
+	if config.FailureDomain != "osd" && config.FailureDomain != "host" && config.FailureDomain != "rack" && config.FailureDomain != "zone" {
+		return config, invalid(errors.New("pool failure domain must be osd, host, rack or zone"))
+	}
+	if config.CRUSHRoot == "" {
+		config.CRUSHRoot = root
+	}
+	if len(config.CRUSHRoot) > 128 || !poolResourceName.MatchString(config.CRUSHRoot) {
+		return config, invalid(errors.New("pool CRUSH root must use letters, digits, underscores, dots or dashes"))
+	}
+	if config.DeviceClass != "" && (len(config.DeviceClass) > 128 || !poolResourceName.MatchString(config.DeviceClass)) {
+		return config, invalid(errors.New("pool device class must use letters, digits, underscores, dots or dashes"))
+	}
+	return config, nil
 }
 
 // Only fixture-named rules are reused. A hashed name always ends with eight
 // hex digits, so it cannot equal CreatePool's -replicated or -ec rule names.
-func poolPlacementRuleName(pool string, placement PoolConfig) string {
+func poolPlacementRuleName(pool string, placement PoolPlacement) string {
 	sum := sha256.Sum256([]byte(placement.CRUSHRoot + "\x00" + placement.FailureDomain + "\x00" + placement.DeviceClass))
 	return "tc-" + pool + "-placement-" + hex.EncodeToString(sum[:4])
 }
 
-func (pc poolCatalog) placementRule(ctx context.Context, pool string, desired PoolConfig) (string, bool, error) {
+func (pc poolCatalog) placementRule(ctx context.Context, pool string, desired PoolPlacement) (string, bool, error) {
 	rules, err := pc.crushRules(ctx)
 	if err != nil {
 		return "", false, err
@@ -91,7 +93,7 @@ func (pc poolCatalog) placementRule(ctx context.Context, pool string, desired Po
 			continue
 		}
 		current, err := rule.placement()
-		if err == nil && samePoolPlacement(current, desired) {
+		if err == nil && current == desired {
 			return name, true, nil
 		}
 		if name == hashed {

@@ -107,7 +107,7 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctr := &timingGateway{version: test.version, arguments: strings.Join(test.args, "\x00") + "\x00"}
-			err := (TimingProfile{IncrementalSync: true}).verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, GatewayName: "west"})
+			err := (TimingProfile{IncrementalSync: true}).verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, DaemonName: "west"})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("verify: %v", err)
 			}
@@ -262,7 +262,7 @@ func TestTimingProfileVerifiesTheSyncLeaseOfTheOwnedProcess(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctr := &timingGateway{version: "ceph version 20.2.4 (build) tentacle (stable)", arguments: strings.Join(test.args, "\x00") + "\x00"}
-			err := test.profile.verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, GatewayName: "west"})
+			err := test.profile.verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, DaemonName: "west"})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("verify: %v", err)
 			}

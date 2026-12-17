@@ -29,6 +29,17 @@ type FilesystemUsage struct {
 	Device         uint64 `json:"device"`
 }
 
+const (
+	// ExhaustionUnknown means no conclusive filler result is available.
+	ExhaustionUnknown = "unknown"
+	// ExhaustionUnreached means the filler reached its limit without a refusal.
+	ExhaustionUnreached = "unreached"
+	// ExhaustionAllocationRefused means allocation failed without proving the byte ceiling.
+	ExhaustionAllocationRefused = "allocation-refused"
+	// ExhaustionByteCeiling means the filler confirmed the byte ceiling.
+	ExhaustionByteCeiling = "byte-ceiling"
+)
+
 // FilesystemExhaustionStatus records allocation and descriptor closure, separate
 // from the daemon's liveness and recovery. Only Outcome "byte-ceiling" proves a
 // write returned ENOSPC with zero available bytes and remaining inodes. Other

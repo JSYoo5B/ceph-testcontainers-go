@@ -2,12 +2,12 @@ package fsbase
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -38,32 +38,53 @@ type FSMap struct {
 	FeatureFlags struct {
 		EnableMultiple bool `json:"enable_multiple"`
 	} `json:"feature_flags"`
-	Standbys    []MDSInfo `json:"standbys"`
-	Filesystems []struct {
-		ID     int64 `json:"id"`
-		MDSMap struct {
-			Epoch        uint64             `json:"epoch"`
-			Name         string             `json:"fs_name"`
-			MaxMDS       int                `json:"max_mds"`
-			Info         map[string]MDSInfo `json:"info"`
-			MetadataPool int64              `json:"metadata_pool"`
-			DataPools    []int64            `json:"data_pools"`
-		} `json:"mdsmap"`
-	} `json:"filesystems"`
+	Standbys    []MDSInfo         `json:"standbys"`
+	Filesystems []filesystemEntry `json:"filesystems"`
+}
+type filesystemEntry struct {
+	ID     int64 `json:"id"`
+	MDSMap struct {
+		Epoch        uint64             `json:"epoch"`
+		Name         string             `json:"fs_name"`
+		MaxMDS       int                `json:"max_mds"`
+		Info         map[string]MDSInfo `json:"info"`
+		MetadataPool int64              `json:"metadata_pool"`
+		DataPools    []int64            `json:"data_pools"`
+	} `json:"mdsmap"`
 }
 
-// DecodeFSMap decodes one fs dump reply. Every FSMap reader uses it, so they
-// share one presence rule: a reply that is not a JSON object, or that lacks
-// the filesystems or the standbys list (absent or null), is refused, because
-// an empty list and a missing one mean different things: a missing list
-// would hide a filesystem or a daemon.
+// DecodeFSMap projects the common mdsmap.DecodeGlobal result into the
+// filesystem setup view.
 func DecodeFSMap(data []byte) (FSMap, error) {
-	var fsmap FSMap
-	if err := json.Unmarshal(data, &fsmap); err != nil {
-		return FSMap{}, fmt.Errorf("decode FSMap: %w", err)
+	native, err := mdsmap.DecodeGlobal(data)
+	if err != nil {
+		return FSMap{}, err
 	}
-	if fsmap.Filesystems == nil || fsmap.Standbys == nil {
-		return FSMap{}, errors.New("decode FSMap: the filesystems or standbys list is missing")
+	var fsmap FSMap
+	fsmap.Epoch = native.Epoch
+	fsmap.FeatureFlags = native.FeatureFlags
+	fsmap.Standbys = make([]MDSInfo, 0, len(*native.Standbys))
+	for _, row := range *native.Standbys {
+		fsmap.Standbys = append(fsmap.Standbys, daemonInfo(row))
+	}
+	fsmap.Filesystems = make([]filesystemEntry, 0, len(*native.Filesystems))
+	for _, entry := range *native.Filesystems {
+		var fs filesystemEntry
+		fs.ID = fieldValue(entry.ID)
+		if m := entry.Map; m != nil {
+			fs.MDSMap.Epoch = m.Epoch
+			fs.MDSMap.Name = fieldValue(m.Name)
+			fs.MDSMap.MaxMDS = fieldValue(m.Max)
+			fs.MDSMap.MetadataPool = fieldValue(m.Metadata)
+			fs.MDSMap.DataPools = fieldValue(m.Data)
+			if m.Info != nil {
+				fs.MDSMap.Info = make(map[string]MDSInfo)
+				for key, row := range *m.Info {
+					fs.MDSMap.Info[key] = daemonInfo(row)
+				}
+			}
+		}
+		fsmap.Filesystems = append(fsmap.Filesystems, fs)
 	}
 	return fsmap, nil
 }
@@ -281,4 +302,14 @@ func ValidateExistingPool(name string) error {
 		return servicehook.Invalid(errors.New("invalid native pool name"))
 	}
 	return nil
+}
+
+func fieldValue[T any](v *T) (zero T) {
+	if v != nil {
+		return *v
+	}
+	return zero
+}
+func daemonInfo(row mdsmap.Row) MDSInfo {
+	return MDSInfo{Name: fieldValue(row.Name), Rank: fieldValue(row.Rank), GID: fieldValue(row.GID), State: fieldValue(row.State), JoinFSCID: fieldValue(row.Join), Owned: row.Owned}
 }

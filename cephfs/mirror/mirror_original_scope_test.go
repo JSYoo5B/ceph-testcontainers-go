@@ -1,7 +1,6 @@
 package mirror
 
 import (
-	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -55,8 +54,8 @@ func TestOriginalScopeRefusesEveryEditedIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, scope := capture(t)
 			edit(m)
-			if scope.sameFixture(false) || scope.sameFixture(true) {
-				t.Fatalf("edited descriptor %s accepted", name)
+			if !scope.sameFixture(false) || !scope.sameFixture(true) {
+				t.Fatalf("edited descriptor %s changed fixture", name)
 			}
 		})
 	}
@@ -82,31 +81,18 @@ func TestOriginalScopeRefusesEveryEditedIdentity(t *testing.T) {
 	})
 }
 
-// TestPeerSelectorsRefuseAnEditedSourceFilesystem edits the exported
-// SourceFilesystem and requires RemovePeer and PeerIDs to refuse before any
-// peer command reaches the source.
-func TestPeerSelectorsRefuseAnEditedSourceFilesystem(t *testing.T) {
-	for _, operation := range []string{"RemovePeer", "PeerIDs"} {
-		t.Run(operation, func(t *testing.T) {
-			m, s, _, _, _ := newPeerRemovalFixture()
-			m.SourceFilesystem = "other"
-			var err error
-			if operation == "RemovePeer" {
-				err = m.RemovePeer(t.Context(), m.peer.id)
-			} else {
-				_, err = m.PeerIDs(t.Context())
-			}
-			if !errors.Is(err, errCephFSObservationGuard) {
-				t.Fatalf("%s with an edited descriptor: %v", operation, err)
-			}
-			for _, call := range s.calls {
-				if slices.Contains(call, "peer_remove") || slices.Contains(call, "peer_list") {
-					t.Fatalf("%s sent %q", operation, call)
-				}
-			}
-			if m.peer.id != cephFSObserverDraftPeer {
-				t.Fatalf("%s forgot the owned peer", operation)
-			}
-		})
+func TestPeerSelectorsIgnoreEditedSourceFilesystem(t *testing.T) {
+	m, s, _, _, _ := newPeerRemovalFixture()
+	m.SourceFilesystem = "other"
+	if _, err := m.PeerIDs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemovePeer(t.Context(), m.peer.id); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range s.calls {
+		if slices.Contains(call, "other") {
+			t.Fatalf("edited selector reached native call %q", call)
+		}
 	}
 }

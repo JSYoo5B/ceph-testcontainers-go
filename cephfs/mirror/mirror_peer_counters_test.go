@@ -1,10 +1,13 @@
 package mirror
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
@@ -105,4 +108,20 @@ func TestPeerCounterSessionRejectsReplacedBinding(t *testing.T) {
 	if _, err := d.counterSession(t.Context()); err == nil {
 		t.Fatal("accepted same destination under another peer UUID")
 	}
+}
+
+func TestDaemonCountersWaitsForCallerAtFixtureGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &Daemon{owner: &Container{}}
+		d.owner.mu.Lock()
+		defer d.owner.mu.Unlock()
+		const budget = 40 * time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		defer cancel()
+		start := time.Now()
+		_, err := d.Counters(ctx, "group")
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != budget {
+			t.Fatalf("gate wait %s: %v", time.Since(start), err)
+		}
+	})
 }

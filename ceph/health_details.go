@@ -152,13 +152,21 @@ func healthDetailsExpiry(value string) bool {
 	return err == nil
 }
 
-// decodeNativeReport is the strict decoder of the native JSON reports that an
-// observation pins identities or numbers from: health, PG, OSD map, full-ratio
-// and pool usage reports. It refuses duplicate fields, keys that match a known
+// decodeNativeReport bounds reports with a fixed size budget. Like
+// decodeInventory it refuses duplicate fields, keys that match a known
 // field only when case is ignored, nulls of known fields and trailing
 // documents, none of which may silently change an assertion's native identity
 // or value; unrelated unknown fields are allowed. Map keys, such as health
 // codes, are case-sensitive and their values get the full nested validation.
 func decodeNativeReport(data []byte, value any) error {
-	return strictjson.Decode(data, value, strictjson.Options{MaxBytes: 4 << 20, RejectNull: true})
+	if len(data) > 4<<20 {
+		return strictjson.ErrSize
+	}
+	return decodeInventory(data, value)
+}
+
+// decodeInventory applies the same wire rules to variable-size inventories.
+// Their size grows with the number of PGs, pools or OSDs.
+func decodeInventory(data []byte, value any) error {
+	return strictjson.Decode(data, value, strictjson.Options{RejectNull: true})
 }

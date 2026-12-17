@@ -392,7 +392,7 @@ func TestOSDWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 	boom := errors.New("transient")
 	source.update(func(s *watchSource) { s.fail = boom })
 	gap := nextEvent(t, w)
-	if gap.Kind != WatchGap || !errors.Is(gap.Err, boom) || gap.States != nil || gap.Epoch != 0 || gap.Sequence != 2 {
+	if gap.Kind != WatchGap || !errors.Is(gap.Err, boom) || gap.Payload != nil || gap.States != nil || gap.Epoch != 0 || gap.Sequence != 2 {
 		t.Fatalf("gap = %+v", gap)
 	}
 	source.update(func(s *watchSource) { s.fail = nil })

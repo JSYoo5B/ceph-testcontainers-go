@@ -113,7 +113,7 @@ func TestRBDPausedLockOwner(t *testing.T) {
 				}
 			}
 			harness.ExecOutput(t, ctx, first, "rbd", "create", pool+"/"+imageName, "--size", "16M")
-			w, err := rbd.WatchImageClients(ctx, cluster, pool, "", imageName, ceph.WatchConfig{})
+			w, err := rbd.WatchClients(ctx, cluster, ceph.WatchConfig{}, pool, "", imageName)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,13 +146,13 @@ func TestRBDPausedLockOwner(t *testing.T) {
 							t.Logf("image clients gap: %v", e.Err)
 							continue
 						}
-						result, err := want.Evaluate(*e.Status)
+						result, err := want.Evaluate(*e.Payload)
 						if err != nil {
 							t.Fatal(err)
 						}
-						t.Logf("RBD_LOCK event %d %s %+v matched=%t", e.Sequence, e.Kind, e.Status, result.Matched)
+						t.Logf("RBD_LOCK event %d %s %+v matched=%t", e.Sequence, e.Kind, e.Payload, result.Matched)
 						if result.Matched {
-							if e.Status.ImageID != current.ImageID {
+							if e.Payload.ImageID != current.ImageID {
 								t.Fatal("watch and immediate read disagree on image ID")
 							}
 							return current

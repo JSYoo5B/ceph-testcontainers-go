@@ -482,7 +482,8 @@ func (r *DirectoryRemoval) statusWithAdmission(ctx context.Context, admitted *bo
 	return result, observed
 }
 
-// WaitReleased drops fixture/member locks after each bounded observation and
+// WaitReleased waits for path policy removal and release by the original daemon cohort.
+// It drops fixture/member locks after each bounded observation and
 // between polls. Deadline/cancel returns the last partial report, Released=false,
 // preserving both the caller cause and last native observation error.
 //

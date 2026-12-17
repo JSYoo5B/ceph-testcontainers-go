@@ -393,7 +393,7 @@ func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ .
 			}
 			rows = append(rows, map[string]any{"osd": state.ID, "uuid": state.UUID, "up": up, "in": in, "weight": state.Weight})
 		}
-		output, _ = json.Marshal(map[string]any{"flags": "", "osds": rows})
+		output, _ = json.Marshal(map[string]any{"epoch": 1, "flags": "", "osds": rows})
 		if control.raw != "" {
 			output = []byte(control.raw)
 		}

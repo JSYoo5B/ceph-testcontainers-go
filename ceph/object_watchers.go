@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ObjectWatcher is one client watching a RADOS object. Address is the
@@ -19,17 +20,27 @@ type ObjectWatcher struct {
 	Cookie   uint64
 }
 
-// validateRADOSArgument keeps a name from being read as a rados option or
-// from splitting the line-oriented output.
-func validateRADOSArgument(kind, value string, optional bool) error {
+type radosOutput uint8
+
+const (
+	radosJSON radosOutput = iota
+	radosLines
+)
+
+// validateRADOSArgument preserves the released name limits for each output
+// format. Only the line-oriented watcher command needs the extra restrictions.
+func validateRADOSArgument(kind, value string, optional bool, output radosOutput) error {
 	if value == "" {
 		if optional {
 			return nil
 		}
 		return invalid(fmt.Errorf("RADOS %s name is empty", kind))
 	}
-	if strings.HasPrefix(value, "-") || len(value) > 1024 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-		return invalid(fmt.Errorf("RADOS %s name must not start with a dash or contain control characters", kind))
+	if !utf8.ValidString(value) || strings.HasPrefix(value, "-") || strings.ContainsRune(value, 0) {
+		return invalid(fmt.Errorf("RADOS %s name must be valid UTF-8 without NUL or a leading dash", kind))
+	}
+	if output == radosLines && (len(value) > 1024 || strings.IndexFunc(value, unicode.IsControl) >= 0) {
+		return invalid(fmt.Errorf("RADOS %s name must be valid UTF-8 up to 1024 bytes without a leading dash or control characters", kind))
 	}
 	return nil
 }

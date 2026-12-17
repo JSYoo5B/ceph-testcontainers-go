@@ -97,7 +97,7 @@ func (ctr *progressingPoolFixture) Exec(ctx context.Context, args []string, opts
 
 func pgProgressListing(id, pgNum, target, pending, pgp, pgpTarget string) string {
 	return `[{"pool_id":` + id + `,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":` + pgNum +
-		`,"pg_num_target":` + target + `,"pg_num_pending":` + pending + `,"pg_placement_num":` + pgp + `,"pg_placement_num_target":` + pgpTarget + `,"crush_rule":3}]`
+		`,"pg_num_target":` + target + `,"pg_num_pending":` + pending + `,"pg_placement_num":` + pgp + `,"pg_placement_num_target":` + pgpTarget + `,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`
 }
 
 func TestWaitForPoolPGCountRequiresEveryNativeCounter(t *testing.T) {
@@ -126,7 +126,7 @@ func TestWaitForPoolPGCountRequiresEveryNativeCounter(t *testing.T) {
 		t.Fatalf("stale PG reports satisfied the wait: %v", err)
 	}
 	ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		`[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3}]`,
+		`[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
 	}}
 	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "native PG targets") {
 		t.Fatalf("missing native targets satisfied the wait: %v", err)
@@ -151,7 +151,7 @@ func TestPoolStatusReportsPGProgress(t *testing.T) {
 
 func TestPoolPlacementCreatesHashedRuleAndSelectsIt(t *testing.T) {
 	ctr := relocationFixture()
-	rule := poolPlacementRuleName("fixture", PoolConfig{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
+	rule := poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
 	if !strings.HasPrefix(rule, "tc-fixture-placement-") || len(rule) != len("tc-fixture-placement-")+8 {
 		t.Fatalf("unexpected placement rule name %q", rule)
 	}
@@ -166,7 +166,7 @@ func TestPoolPlacementCreatesHashedRuleAndSelectsIt(t *testing.T) {
 
 func TestPoolPlacementReusesMatchingFixtureRules(t *testing.T) {
 	ctr := relocationFixture()
-	rule := poolPlacementRuleName("fixture", PoolConfig{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
+	rule := poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
 	ctr.Output["osd crush rule dump --format json"] = strings.TrimSuffix(relocationRules, "]") +
 		`,{"rule_id":4,"rule_name":"` + rule + `","steps":[{"op":"take","item_name":"default~ssd"},{"op":"choose_firstn","type":"osd","num":0},{"op":"emit"}]}]`
 	ctr.Output["osd pool ls detail --format json"] = strings.Replace(ctr.Output["osd pool ls detail --format json"], `"crush_rule":3`, `"crush_rule":4`, 1)
@@ -191,7 +191,7 @@ func TestPoolPlacementRefusesUnsafeRequestsBeforeMutation(t *testing.T) {
 		},
 		"insufficient class domains": func(*poolFixtureContainer) PoolPlacement { return PoolPlacement{DeviceClass: "hdd"} },
 		"conflicting hashed rule": func(ctr *poolFixtureContainer) PoolPlacement {
-			rule := poolPlacementRuleName("fixture", PoolConfig{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
+			rule := poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
 			ctr.Output["osd crush rule dump --format json"] = strings.TrimSuffix(relocationRules, "]") +
 				`,{"rule_id":4,"rule_name":"` + rule + `","steps":[{"op":"take","item_name":"default"},{"op":"chooseleaf_firstn","type":"host","num":0},{"op":"emit"}]}]`
 			return PoolPlacement{DeviceClass: "ssd"}
@@ -214,12 +214,12 @@ func TestPoolPlacementRefusesUnsafeRequestsBeforeMutation(t *testing.T) {
 
 func TestPoolPlacementDefaultsToTheClusterCRUSHRoot(t *testing.T) {
 	for root, want := range map[string]string{"": "default", "rack-root": "rack-root"} {
-		config, err := normalizePoolPlacement("fixture", PoolPlacement{}, clusterCRUSHRoot(options{defaultCRUSHRoot: root}))
+		config, err := normalizePoolPlacement(PoolPlacement{}, clusterCRUSHRoot(options{defaultCRUSHRoot: root}))
 		if err != nil || config.CRUSHRoot != want {
 			t.Fatalf("cluster root %q: placement root %q, want %q: %v", root, config.CRUSHRoot, want, err)
 		}
 	}
-	config, err := normalizePoolPlacement("fixture", PoolPlacement{CRUSHRoot: "other"}, "rack-root")
+	config, err := normalizePoolPlacement(PoolPlacement{CRUSHRoot: "other"}, "rack-root")
 	if err != nil || config.CRUSHRoot != "other" {
 		t.Fatalf("an explicit root was replaced: %q %v", config.CRUSHRoot, err)
 	}
@@ -227,7 +227,7 @@ func TestPoolPlacementDefaultsToTheClusterCRUSHRoot(t *testing.T) {
 
 func TestSetPlacementReusesExistingZoneRuleAfterLostReply(t *testing.T) {
 	ctr := relocationFixture()
-	name := poolPlacementRuleName("fixture", PoolConfig{CRUSHRoot: "default", FailureDomain: "zone"})
+	name := poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "zone"})
 	ctr.Output["osd crush rule dump --format json"] = strings.TrimSuffix(relocationRules, "]") +
 		`,{"rule_id":4,"rule_name":"` + name + `","steps":[{"op":"take","item_name":"default"},{"op":"chooseleaf_firstn","type":"zone","num":0},{"op":"emit"}]}]`
 	ctr.Output["osd crush dump --format json"] = `{"devices":[{"id":0},{"id":1}],"buckets":[

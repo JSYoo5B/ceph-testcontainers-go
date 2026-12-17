@@ -75,20 +75,14 @@ func (o *OSDContainer) checkCapacityIdentity(ctx context.Context, s observationS
 	if err != nil {
 		return err
 	}
-	var identity struct {
-		FSID string `json:"fsid"`
-		OSDs []struct {
-			ID   *int   `json:"osd"`
-			UUID string `json:"uuid"`
-		} `json:"osds"`
-	}
-	if err := decodeNativeReport(data, &identity); err != nil {
+	identity, err := boundedOSDMap(data)
+	if err != nil {
 		return s.decodeFailed(ctx, err)
 	}
-	if identity.FSID != s.fsid {
+	if identity.FSID == nil || *identity.FSID != s.fsid {
 		return errors.New("capacity OSDMap does not identify the original cluster")
 	}
-	dump, err := decodeOSDPolicyDump(data)
+	dump, err := identity.policy()
 	if err != nil {
 		return s.decodeFailed(ctx, err)
 	}

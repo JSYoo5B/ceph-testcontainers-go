@@ -34,11 +34,55 @@ its caller context and starting the bootstrap timeout. Bootstrap, readiness
 waits and topology operations are bounded by the
 cluster's startup timeout, 3 minutes by default. Change it with
 `ceph.WithStartupTimeout(d)`. The shorter of the startup timeout and your
-context deadline applies to each operation. This covers, for example,
-bootstrap, `AddOSD`, `OSDContainer.Remove`, `WaitForClean`, `WaitForPGClean`,
-`WaitForQuorum`, `Pool.WaitForPGCount`, `DeepScrubPG`, `RepairPG`,
-`cephfs.Filesystem.WaitReady`, `subvolume.Clone.Wait` and the typed RGW
-user, account and placement helpers. Native escape hatches whose duration you
+context deadline applies to each bounded step. The limit follows the cluster
+that owns the step, including when another API calls it as part of a larger
+operation. The cap applies to the following steps, including the same steps
+inside watches and higher-level helpers. It does not limit the lifetime of a
+watch. Unless the operation includes lock acquisition in its budget, the
+caller context controls that wait.
+
+- Cluster `Run` bootstrap, service and auxiliary client startup, host port
+  reservations, daemon readiness, `AddMonitor`, `AddManager`, `AddOSD`,
+  their handle `Remove` operations, `RefreshMonitorConfig` and
+  `RefreshClientMonitorConfig`. The latter also has its own refresh limit.
+- Monitor and OSD `Detach`, `Reopen` and `OpenOfflineTool`, monitor `Replace`
+  and `LocalStatus`, OSD `Release`, `SetIn`, `EffectiveConfig`, `Capacity`,
+  `DetachedOSD.Checkpoint` and checkpoint `Restore` and `Close`. The cap also
+  applies to daemon `AdminSocket` commands and manager and OSD `RotateKey`.
+- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
+  `Delete`, and revocation handle `Restore`.
+- `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
+  `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
+- `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
+  `SetQuota`, `SetReplication`, the corresponding pool policy overrides,
+  `OverridePGPrimary` and the handles' `Restore` operations. The read-only
+  `Pool.Status` uses the caller context alone.
+- Observer reads through the topology gate with the cluster budget are
+  `Pools`, `Configuration`, `BlocklistEntries`, `MGRModules`, `OSDFlags`,
+  `OSDStates`, `ManagerServices`, `PGInconsistencies`, `ObjectWatchers`
+  and `CRUSHHierarchy`.
+- CephFS setup and removal, `Filesystem.WaitReady`, `Filesystem.ScaleMDS`
+  (including first daemon admission), `MDS.AddReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
+  admitted through the shared setup gate (including subvolume, snapshot
+  and clone operations such as `subvolume.Clone.Wait`) use the owning cluster limit after admission.
+  Setup gate acquisition itself uses the caller context.
+- RGW gateway startup, readiness, removal and typed user, account and placement operations
+  use the cluster limit, as do `Gateway.ReplaceTLS`, `Gateway.OverrideTLS`,
+  `TLSOverrideHandle.Restore` and TLS listener readiness.
+- Override operations using the shared apply and restore protocol include
+  both application and handle `Restore`. The entry points are `override.SetConfig`,
+  `SetFullRatios`, `SetMessengerPolicy`, `SetOSDFlag`, `SetIndividualOSDNoOut`,
+  `SetIndividualOSDFlag`, `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
+  a further five-second cap.
+- RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
+  `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
+  `rbd.ImageClients`, including pool setup for mirroring.
+- Fault injection through `fault.InjectObjectDataError` uses the cluster limit.
+- Dashboard setup and restoration use it in `dashboard.Start`,
+  `Dashboard.Restore`, `Dashboard.Endpoint`, `Dashboard.HostEndpoint`,
+  `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.
+
+Native escape hatches whose duration you
 choose, such as `Container.Ceph`, `rgw.Gateway.Admin` and
 `multisite.Fixture.ZoneAdmin`, are bounded by your context alone.
 
@@ -47,6 +91,9 @@ shorten:
 
 | Operation | Bound |
 | --- | --- |
+| RBD mirror daemon readiness | 1 minute |
+| CephFS mirror daemon readiness | 2 minutes |
+| Both mirror `Daemon.Counters` calls | 30 seconds for the read after waiting for the fixture gate under the caller context |
 | `rbdmirror.Container.WaitReplayReady`, `WaitReceiverReady` | 4 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
 | `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |
@@ -200,11 +247,11 @@ Watch takes a `ceph.WatchConfig` and has the same lifecycle:
 | `quiesce.Set.Watch` | native state, version, timeout and expiration of one quiesce set, until a terminal state | FSMap ID, the set ID, its members and the version `Start` confirmed | 1s |
 | `snapschedule.Lease.Watch` | active state, created and pruned counts, first and last snapshot times and retention of one schedule | FSMap ID and the schedule's native start and creation time | 5s |
 | `session.Watch` | admission, native state and removal of the selected client sessions, from samples bracketed by two reads of the active-rank holders | FSMap ID | 2s |
-| `rbd.WatchImageClients` | image header watchers and advisory and managed locks | FSID, pool ID, namespace and format 2 image ID | 3s |
+| `rbd.WatchClients` | image header watchers and advisory and managed locks | FSID, pool ID, namespace and format 2 image ID | 3s |
 | `mirror.Container.WatchReceivers` and `Namespace.WatchReceivers` (RBD) | receiver membership, instances and leader agreement | the receiver cohort, peer and policies | 5s |
 | `mirror.Container.WatchImage` and `Namespace.WatchImage` (RBD) | replay state and receiver assignment of one image pair | source image ID, global ID and the destination once enrolled | 5s |
 | `mirror.Container.WatchDirectory` (CephFS) | assignment, sync state and last synced snapshot of one directory | filesystems, peer and the directory policy | 5s |
-| `notification.WatchQueue` (RGW) | committed entries, reservations and queue bytes | gateway scope, tenant, topic name, ARN, reported owner and queue name | 2s |
+| `notification.WatchTopicQueue` (RGW) | committed entries, reservations and queue bytes | gateway scope, tenant, topic name, ARN, reported owner and queue name | 2s |
 | `multisite.Fixture.WatchSync` (RGW) | metadata sync and the selected sources' data sync of one zone | realm, zonegroup and zone IDs and the committed period | 5s |
 | `multisite.SyncGroup.WatchBucketSync` (RGW) | the bucket checkpoint of one pipe between two zones | the group's policy, both bucket instances and the committed period | 5s |
 | `multisite.SyncGroup.WatchBucketPolicy` (RGW) | period, policy and bucket metadata import of one bucket policy, or of its removal, into one zone, until imported | the committed period, the group's policy, the zone and the referenced bucket instances | 2s |
@@ -227,7 +274,7 @@ for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
 		continue // a failed read: event.Err says why
 	}
-	if slices.ContainsFunc(event.States, func(s ceph.OSDState) bool { return s.ID == osd.ID && !s.Up }) {
+	if slices.ContainsFunc(*event.Payload, func(s ceph.OSDState) bool { return s.ID == osd.ID && !s.Up }) {
 		break // the MON reported it down at event.Epoch
 	}
 }

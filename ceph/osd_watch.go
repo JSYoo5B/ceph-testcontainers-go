@@ -28,12 +28,18 @@ const osdWatchDefaultInterval = 2 * time.Second
 // keep or change. Two States separated by a gap, or simply by the polling
 // interval, do not establish the transitions in between.
 type OSDWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *[]OSDState
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	Epoch             uint64
-	States            []OSDState
-	Err               error
+	// TODO(v2): Use uint32. Existing additions of untyped constants would still compile but wrap sooner.
+
+	// Epoch widens the native unsigned 32-bit epoch to uint64.
+	Epoch uint64
+	// Deprecated: As of v1.3.0, use Payload.
+	States []OSDState
+	Err    error
 }
 
 // OSDWatch is a running watch of owned OSD state. One goroutine reads the
@@ -147,6 +153,9 @@ func startOSDWatch(ctx context.Context, settings watch.Settings, read osdSampleR
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Epoch, e.States = s.epoch, slices.Clone(s.states)
+			}
+			if err == nil {
+				e.Payload = &e.States
 			}
 			return e
 		},

@@ -78,7 +78,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 		t.Fatal("ordinary sibling setup failed", err)
 	}
 	members, siblingMembers := target.MDSs(), sibling.MDSs()
-	if len(members) != 1 || len(siblingMembers) != 1 || members[0].ID != "last-target-0" || siblingMembers[0].ID != "last-sibling-0" || target.Container != members[0].Container || sibling.Container != siblingMembers[0].Container || customizers.Load() != 1 || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
+	if len(members) != 1 || len(siblingMembers) != 1 || members[0].DaemonName != "last-target-0" || siblingMembers[0].DaemonName != "last-sibling-0" || target.Container != members[0].Container || sibling.Container != siblingMembers[0].Container || customizers.Load() != 1 || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
 		t.Fatal("original sole target/sibling ownership unavailable")
 	}
 	old := members[0]
@@ -86,7 +86,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	oldCID := old.GetContainerID()
 	oldTask := coldMDSProcess(t, ctx, oracle, old)
 	siblingTask := coldMDSProcess(t, ctx, oracle, siblingMembers[0])
-	before := lastMDSMap(t, ctx, cluster, "initial", target.FilesystemName, old.ID, sibling.FilesystemName, siblingMembers[0].ID, false)
+	before := lastMDSMap(t, ctx, cluster, "initial", target.FilesystemName, old.DaemonName, sibling.FilesystemName, siblingMembers[0].DaemonName, false)
 	originalGID := before.target.active.gid
 	identities := map[string]int64{}
 	for _, fs := range []*cephfs.Filesystem{target, sibling} {
@@ -138,7 +138,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	if time.Since(started) >= 15*time.Minute {
 		t.Fatal("preflight escaped the operation umbrella")
 	}
-	registered := lastMDSMap(t, ctx, cluster, "registered-before", target.FilesystemName, old.ID, sibling.FilesystemName, siblingMembers[0].ID, false)
+	registered := lastMDSMap(t, ctx, cluster, "registered-before", target.FilesystemName, old.DaemonName, sibling.FilesystemName, siblingMembers[0].DaemonName, false)
 	if registered.target.active != before.target.active {
 		t.Fatal("original registration expired before negative preflight")
 	}
@@ -150,7 +150,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 		t.Fatal("still-registered sole MDS was not a completed preflight refusal", refused, contextErr)
 	}
 	stoppedMDSExited(t, ctx, oracle, old, oldTask)
-	afterRefusal := lastMDSMap(t, ctx, cluster, "registered-after", target.FilesystemName, old.ID, sibling.FilesystemName, siblingMembers[0].ID, false)
+	afterRefusal := lastMDSMap(t, ctx, cluster, "registered-after", target.FilesystemName, old.DaemonName, sibling.FilesystemName, siblingMembers[0].DaemonName, false)
 	if afterRefusal.target.active != before.target.active || len(target.MDSs()) != 1 || target.MDSs()[0] != old || target.Container != old.Container || len(clusteraccess.ServiceContainers(t, cluster)) != 2 || customizers.Load() != 1 {
 		t.Fatal("refused preflight mutated original registration/cohort")
 	}
@@ -158,37 +158,37 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	stoppedMDSGrace(t, ctx, oracle, cluster)
 	coldMDSAuth(t, ctx, cluster, originalAuth)
 	lastMDSRetainedResources(t, ctx, oracle, cluster, client, "last-registered", old, oldTask)
-	t.Logf("LAST_MDS_REFUSED fsid=%s fscid=%d name=%s gid=%d cid=%s started_at=%s registered=true owned_mds=1 customizers=1", q.MonMap.FSID, before.target.id, old.ID, originalGID, oldCID, oldTask.startedAt)
+	t.Logf("LAST_MDS_REFUSED fsid=%s fscid=%d name=%s gid=%d cid=%s started_at=%s registered=true owned_mds=1 customizers=1", q.MonMap.FSID, before.target.id, old.DaemonName, originalGID, oldCID, oldTask.startedAt)
 	// Native failure is explicitly caller-controlled, never hidden inside Add.
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(originalGID, 10)); err != nil {
 		t.Fatal("explicit observed native GID fail failed", err)
 	}
-	failed := lastMDSMap(t, ctx, cluster, "failed", target.FilesystemName, "", sibling.FilesystemName, siblingMembers[0].ID, true)
-	if slices.Contains(failed.names, old.ID) || slices.Contains(failed.gids, originalGID) {
+	failed := lastMDSMap(t, ctx, cluster, "failed", target.FilesystemName, "", sibling.FilesystemName, siblingMembers[0].DaemonName, true)
+	if slices.Contains(failed.names, old.DaemonName) || slices.Contains(failed.gids, originalGID) {
 		t.Fatal("old name/GID remains globally registered")
 	}
 	recheck(failed)
 	lastMDSFailedHealth(t, ctx, cluster, target.FilesystemName)
 	coldMDSAvailability(t, ctx, client, target.FilesystemName)
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, sibling, siblingNonce, "verify", sibling.DataPool)
-	recheck(lastMDSMap(t, ctx, cluster, "after-unavailable-client", target.FilesystemName, "", sibling.FilesystemName, siblingMembers[0].ID, true))
+	recheck(lastMDSMap(t, ctx, cluster, "after-unavailable-client", target.FilesystemName, "", sibling.FilesystemName, siblingMembers[0].DaemonName, true))
 	coldMDSAuth(t, ctx, cluster, originalAuth)
 	if customizers.Load() != 1 || len(target.MDSs()) != 1 || target.Container != old.Container {
 		t.Fatal("read-only failed-rank observation launched a worker")
 	}
 	lastMDSRetainedResources(t, ctx, oracle, cluster, client, "last-failed", old, oldTask)
-	t.Logf("LAST_MDS_FAILED fsid=%s fscid=%d old_name=%s old_gid=%d old_cid=%s global_absent=true in=[0] failed=[0] owned_mds=1", q.MonMap.FSID, before.target.id, old.ID, originalGID, oldCID)
+	t.Logf("LAST_MDS_FAILED fsid=%s fscid=%d old_name=%s old_gid=%d old_cid=%s global_absent=true in=[0] failed=[0] owned_mds=1", q.MonMap.FSID, before.target.id, old.DaemonName, originalGID, oldCID)
 	replacement, err := old.AddReplacement(ctx)
 	if err != nil || replacement == nil {
 		t.Fatal("sole stopped MDS replacement failed", err)
 	}
 	members = target.MDSs()
-	if len(members) != 2 || members[0] != old || old.Container != oldHandle || old.GetContainerID() != oldCID || members[1] != replacement || replacement.ID != "last-target-1" || replacement.FilesystemName != target.FilesystemName || replacement.GetContainerID() == oldCID || customizers.Load() != 2 || target.Container != old.Container || len(clusteraccess.ServiceContainers(t, cluster)) != 3 {
+	if len(members) != 2 || members[0] != old || old.Container != oldHandle || old.GetContainerID() != oldCID || members[1] != replacement || replacement.DaemonName != "last-target-1" || replacement.FilesystemName != target.FilesystemName || replacement.GetContainerID() == oldCID || customizers.Load() != 2 || target.Container != old.Container || len(clusteraccess.ServiceContainers(t, cluster)) != 3 {
 		t.Fatal("new replacement lost exact publication or retained original")
 	}
 	newTask := coldMDSProcess(t, ctx, oracle, replacement)
-	current := lastMDSMap(t, ctx, cluster, "replacement", target.FilesystemName, replacement.ID, sibling.FilesystemName, siblingMembers[0].ID, false)
-	if current.target.active.gid == originalGID || slices.Contains(current.names, old.ID) || slices.Contains(current.gids, originalGID) {
+	current := lastMDSMap(t, ctx, cluster, "replacement", target.FilesystemName, replacement.DaemonName, sibling.FilesystemName, siblingMembers[0].DaemonName, false)
+	if current.target.active.gid == originalGID || slices.Contains(current.names, old.DaemonName) || slices.Contains(current.gids, originalGID) {
 		t.Fatal("replacement adopted original native identity")
 	}
 	recheck(current)
@@ -197,7 +197,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 		status, err := target.MDSStatus(ctx)
 		if result, err := evaluateMDSs(status, err, expect.MDSs{
 			FilesystemID: before.target.id, MaxMDS: 1, Owned: true, Exact: true,
-			Ranks:   []expect.MDSRank{{Rank: 0, Name: replacement.ID, GID: native.target.active.gid}},
+			Ranks:   []expect.MDSRank{{Rank: 0, Name: replacement.DaemonName, GID: native.target.active.gid}},
 			Standby: &expect.MDSStandbys{}, StandbyReplay: &expect.MDSStandbys{},
 		}); err != nil || !result.Matched {
 			t.Fatal("public replacement logical rank differs from strict native map:", result, err)
@@ -215,7 +215,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, target, newNonce, "seed", "last-extra")
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, target, newNonce, "verify", "last-extra")
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, sibling, siblingNonce, "verify", sibling.DataPool)
-	t.Logf("LAST_MDS_ACTIVE fsid=%s fscid=%d name=%s gid=%d cid=%s started_at=%s pid=%d old_cid=%s owned_mds=2 customizers=2", q.MonMap.FSID, before.target.id, replacement.ID, current.target.active.gid, replacement.GetContainerID(), newTask.startedAt, newTask.pid, oldCID)
+	t.Logf("LAST_MDS_ACTIVE fsid=%s fscid=%d name=%s gid=%d cid=%s started_at=%s pid=%d old_cid=%s owned_mds=2 customizers=2", q.MonMap.FSID, before.target.id, replacement.DaemonName, current.target.active.gid, replacement.GetContainerID(), newTask.startedAt, newTask.pid, oldCID)
 	if err := old.RemoveStopped(ctx); err != nil {
 		t.Fatal("unchanged Q original stopped CID retirement failed", err)
 	}
@@ -242,7 +242,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, target, retiredNonce, "seed", "last-extra")
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, target, retiredNonce, "verify", "last-extra")
 	stoppedMDSBytes(t, ctx, client, q.MonMap.FSID, sibling, siblingNonce, "verify", sibling.DataPool)
-	final := lastMDSMap(t, ctx, cluster, "final", target.FilesystemName, replacement.ID, sibling.FilesystemName, siblingMembers[0].ID, false)
+	final := lastMDSMap(t, ctx, cluster, "final", target.FilesystemName, replacement.DaemonName, sibling.FilesystemName, siblingMembers[0].DaemonName, false)
 	if final.target.active != current.target.active || coldMDSProcess(t, ctx, oracle, replacement) != newTask || len(target.MDSs()) != 1 || target.MDSs()[0] != replacement || target.Container != replacement.Container || customizers.Load() != 2 || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
 		t.Fatal("final replacement task/ownership changed after copied retries")
 	}
@@ -252,7 +252,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	coldMDSHealth(t, ctx, cluster, "last-final", target.FilesystemName, true)
-	t.Logf("LAST_MDS_RETIRED fsid=%s fscid=%d old_cid=%s replacement_cid=%s name=%s gid=%d owned_mds=1 old_auth_retained=true customizers=2", q.MonMap.FSID, before.target.id, oldCID, replacement.GetContainerID(), replacement.ID, final.target.active.gid)
+	t.Logf("LAST_MDS_RETIRED fsid=%s fscid=%d old_cid=%s replacement_cid=%s name=%s gid=%d owned_mds=1 old_auth_retained=true customizers=2", q.MonMap.FSID, before.target.id, oldCID, replacement.GetContainerID(), replacement.DaemonName, final.target.active.gid)
 	cleanup, finish := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer finish()
 	if err := client.Terminate(cleanup); err != nil {
@@ -425,7 +425,7 @@ func lastMDSRetainedResources(t *testing.T, parent context.Context, o *harness.N
 		if item.ID == old.GetContainerID() {
 			start, startErr := time.Parse(time.RFC3339Nano, state.StartedAt)
 			finish, finishErr := time.Parse(time.RFC3339Nano, state.FinishedAt)
-			if !owned || role != "mds" || state.Status != "exited" || state.Running || state.Paused || state.Restarting || state.Dead || state.Pid != 0 || state.Error != "" || state.ExitCode != 137 || state.StartedAt != task.startedAt || startErr != nil || finishErr != nil || start.IsZero() || !finish.After(start) || !slices.Contains(config.Env, "CEPH_MDS_ID="+old.ID) || !slices.Contains(config.Env, "CEPH_FILESYSTEM="+old.FilesystemName) {
+			if !owned || role != "mds" || state.Status != "exited" || state.Running || state.Paused || state.Restarting || state.Dead || state.Pid != 0 || state.Error != "" || state.ExitCode != 137 || state.StartedAt != task.startedAt || startErr != nil || finishErr != nil || start.IsZero() || !finish.After(start) || !slices.Contains(config.Env, "CEPH_MDS_ID="+old.DaemonName) || !slices.Contains(config.Env, "CEPH_FILESYSTEM="+old.FilesystemName) {
 				t.Fatal("exact original exited task changed in retained inventory")
 			}
 		} else if state.Status != "running" || !state.Running || state.Paused || state.Restarting || state.Dead || state.Pid <= 0 || state.Error != "" {

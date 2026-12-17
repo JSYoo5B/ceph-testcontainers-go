@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/mirror",
-  "count": 60,
+  "count": 61,
   "entries": [
     {
       "current": "rbd/mirror.Config",
@@ -83,9 +83,17 @@
     {
       "current": "rbd/mirror.Container.Rebootstrap",
       "kind": "method",
-      "signature": "func(ctx context.Context) (returnErr error)",
+      "signature": "func(ctx context.Context) error",
       "receiver": "*Container",
       "proposed": "rbd/mirror.Container.Rebootstrap",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.Container.RebootstrapPeer",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (string, error)",
+      "receiver": "*Container",
+      "proposed": "rbd/mirror.Container.RebootstrapPeer",
       "decision": "baseline"
     },
     {

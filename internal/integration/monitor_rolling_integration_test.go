@@ -71,7 +71,7 @@ func TestMonitorRollingReplacement(t *testing.T) {
 				t.Fatalf("initial native MGR identity is unavailable: %v", err)
 			}
 			initialMDS, err := filesystem.MDSStatus(ctx)
-			if err != nil || len(initialMDS.Active) != 1 || initialMDS.Active[0].Name != mds.ID || initialMDS.Active[0].GID == 0 {
+			if err != nil || len(initialMDS.Active) != 1 || initialMDS.Active[0].Name != mds.DaemonName || initialMDS.Active[0].GID == 0 {
 				t.Fatalf("initial native MDS identity is unavailable: %v", err)
 			}
 			callerConfig := monitorRollingFile(t, ctx, caller, "/etc/ceph/ceph.conf")
@@ -95,8 +95,8 @@ func TestMonitorRollingReplacement(t *testing.T) {
 			for _, osd := range clusteraccess.OSDs(t, cluster) {
 				record(fmt.Sprintf("osd.%d", osd.ID), "/etc/ceph/osd.keyring", osd)
 			}
-			record("mds."+mds.ID, "/etc/ceph/mds.keyring", mds)
-			record("rgw."+gateway.GatewayName, "/etc/ceph/ceph.client.admin.keyring", gateway)
+			record("mds."+mds.DaemonName, "/etc/ceph/mds.keyring", mds)
+			record("rgw."+gateway.DaemonName, "/etc/ceph/ceph.client.admin.keyring", gateway)
 			payload := make([]byte, 64<<10)
 			for i := range payload {
 				payload[i] = byte(i)
@@ -235,7 +235,7 @@ func TestMonitorRollingReplacement(t *testing.T) {
 			// Restore an obsolete bootstrap line in an original stopped MDS
 			// without changing any of its private content. Explicit refresh
 			// repairs this file without starting the daemon or changing keys.
-			mdsNode := nodes["mds."+mds.ID]
+			mdsNode := nodes["mds."+mds.DaemonName]
 			freshMDSConfig := monitorRollingFile(t, ctx, mds, "/etc/ceph/ceph.conf")
 			oldBootstrap := monitorRollingBootstrap(mdsNode.config)
 			if oldBootstrap == bootstrap {
@@ -280,7 +280,7 @@ func TestMonitorRollingReplacement(t *testing.T) {
 				}
 				restarted, err := expect.MDSs{
 					FilesystemID: initialMDS.FilesystemID, Owned: true, Exact: true,
-					Ranks: []expect.MDSRank{{Rank: 0, Name: mds.ID, NotGID: initialMDS.Active[0].GID}},
+					Ranks: []expect.MDSRank{{Rank: 0, Name: mds.DaemonName, NotGID: initialMDS.Active[0].GID}},
 				}.Evaluate(*status)
 				return err == nil && restarted.Matched
 			})

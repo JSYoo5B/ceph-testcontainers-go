@@ -183,21 +183,16 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	var native struct {
-		PGs []struct {
-			PGID  string `json:"pgid"`
-			State string `json:"state"`
-			Stamp string `json:"last_deep_scrub_stamp"`
-		} `json:"pg_stats"`
+	stamps := make(map[PGID]string)
+	_, reports, err := readPGReports(data, poolID, stamps)
+	if err != nil {
+		return time.Time{}, "", err
 	}
-	if err := json.Unmarshal(data, &native); err != nil {
-		return time.Time{}, "", errors.New("decode native PG scrub reports")
-	}
-	for _, pg := range native.PGs {
-		if PGID(pg.PGID) != pgid {
+	for _, pg := range reports {
+		if pg.PGID != pgid {
 			continue
 		}
-		stamp, err := time.Parse(scrubStampLayout, pg.Stamp)
+		stamp, err := time.Parse(scrubStampLayout, stamps[pgid])
 		if err != nil || pg.State == "" {
 			return time.Time{}, "", fmt.Errorf("PG %s has no valid native deep-scrub report", pgid)
 		}

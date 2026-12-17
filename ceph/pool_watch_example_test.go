@@ -46,10 +46,10 @@ func ExamplePool_WatchPGs() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		for _, pg := range event.Snapshot.PGs {
+		for _, pg := range event.Payload.PGs {
 			if strings.Contains(pg.State, "degraded") {
 				fmt.Printf("pg %s reported %s at OSDMap epoch %d (baseline %d)\n",
-					pg.PGID, pg.State, event.Snapshot.OSDMapEpochAfter, baseline.Snapshot.OSDMapEpochAfter)
+					pg.PGID, pg.State, event.Payload.OSDMapEpochAfter, baseline.Payload.OSDMapEpochAfter)
 				return
 			}
 		}

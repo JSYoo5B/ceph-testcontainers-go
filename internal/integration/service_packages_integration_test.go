@@ -76,7 +76,7 @@ func TestServicePackages(t *testing.T) {
 			cluster, client := harness.NewServiceClusterRun(t, ceph.Run, image, opts...)
 			servicePackageApplication(t, ctx, cluster, "volumes", "rbd")
 			filesystems, gateways := cephfs.Filesystems(cluster), clusteraccess.Gateways(t, cluster)
-			if len(filesystems) != 1 || filesystems[0].FilesystemName != "shared" || len(gateways) != 1 || gateways[0].GatewayName != "s3" {
+			if len(filesystems) != 1 || filesystems[0].FilesystemName != "shared" || len(gateways) != 1 || gateways[0].DaemonName != "s3" {
 				t.Fatalf("combined services differ: filesystems=%+v gateways=%+v", filesystems, gateways)
 			}
 			if err := filesystems[0].WaitReady(ctx); err != nil {

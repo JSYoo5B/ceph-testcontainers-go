@@ -623,8 +623,8 @@ func testDualStackReplacement(t *testing.T) {
 	fs := filesystems[0]
 	oldMDS := fs.MDSs()[0]
 	before := afterOSD.mds
-	if oldMDS.ID != before.Name {
-		t.Fatalf("owned MDS %s, active MDS %s", oldMDS.ID, before.Name)
+	if oldMDS.DaemonName != before.Name {
+		t.Fatalf("owned MDS %s, active MDS %s", oldMDS.DaemonName, before.Name)
 	}
 	timeout := 10 * time.Second
 	if err := oldMDS.Stop(ctx, &timeout); err != nil {
@@ -637,8 +637,8 @@ func testDualStackReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replacement.ID != replacementMDS {
-		t.Fatalf("the replacement MDS is %s, want %s", replacement.ID, replacementMDS)
+	if replacement.DaemonName != replacementMDS {
+		t.Fatalf("the replacement MDS is %s, want %s", replacement.DaemonName, replacementMDS)
 	}
 	if err := oldMDS.RemoveStopped(ctx); err != nil {
 		t.Fatal(err)

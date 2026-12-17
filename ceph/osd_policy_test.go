@@ -144,7 +144,7 @@ func (ctr *osdPolicyFixture) Exec(_ context.Context, args []string, _ ...tcexec.
 			}
 			rows = append(rows, map[string]any{"osd": osd.ID, "uuid": osd.UUID, "up": up, "in": in, "weight": osd.Weight})
 		}
-		raw, _ := json.Marshal(map[string]any{"flags": strings.Join(ctr.flags, ","), "osds": rows})
+		raw, _ := json.Marshal(map[string]any{"epoch": 1, "flags": strings.Join(ctr.flags, ","), "osds": rows})
 		output = string(raw)
 		if ctr.raw != "" {
 			output = ctr.raw

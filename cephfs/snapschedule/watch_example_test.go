@@ -70,12 +70,12 @@ func ExampleLease_Watch() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if !event.Status.Active {
+		if !event.Payload.Active {
 			fmt.Println("the module deactivated the schedule")
 			return
 		}
-		if event.Status.Created >= 3 && event.Status.Pruned >= 1 {
-			fmt.Printf("created %d, pruned %d, last at %s\n", event.Status.Created, event.Status.Pruned, event.Status.Last)
+		if event.Payload.Created >= 3 && event.Payload.Pruned >= 1 {
+			fmt.Printf("created %d, pruned %d, last at %s\n", event.Payload.Created, event.Payload.Pruned, event.Payload.Last)
 			return
 		}
 	}

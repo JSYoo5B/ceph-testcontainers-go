@@ -245,6 +245,9 @@ func validRGWZoneName(name string) bool {
 
 // Zones returns owned zone descriptors sorted by name, including partial zones
 // returned by a failed AddZone. It does not expose private system credentials.
+// This local snapshot waits for concurrent topology edits to finish.
+// Its slice-only signature cannot report cancellation or distinguish it
+// from an empty inventory.
 //
 //purpose:observation
 func (f *Fixture) Zones() []Zone {

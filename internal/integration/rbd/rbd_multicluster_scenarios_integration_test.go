@@ -50,7 +50,7 @@ func TestMultiClusterRBDPeerLifecycle(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
-	if err := link.Rebootstrap(ctx); err != nil {
+	if _, err := link.RebootstrapPeer(ctx); err != nil {
 		t.Fatal(err)
 	}
 	newPeer := harness.RBDScenarioPeer(t, ctx, link, pool)

@@ -394,7 +394,7 @@ func testCephFSClientMDSPathCut(t *testing.T, direction mdsPathDirection) {
 	clientIP := harness.AddressIP(t, session.Entity.Addr.Addr)
 	var mdsContainer *cephfs.MDS
 	for _, member := range fs.MDSs() {
-		if member.ID == m.MDS.Name {
+		if member.DaemonName == m.MDS.Name {
 			mdsContainer = member
 		}
 	}

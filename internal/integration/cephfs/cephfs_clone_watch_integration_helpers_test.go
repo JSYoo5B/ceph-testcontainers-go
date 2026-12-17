@@ -38,7 +38,7 @@ func awaitCloneWatchEvent(t *testing.T, w *subvolume.CloneWatch, last *uint64, g
 			if match(event) {
 				return event
 			}
-			t.Logf("%s: event %d %s: %+v", what, event.Sequence, event.Kind, *event.Status)
+			t.Logf("%s: event %d %s: %+v", what, event.Sequence, event.Kind, *event.Payload)
 		case <-timeout:
 			t.Fatalf("%s: no matching event within %v", what, limit)
 		}
@@ -67,7 +67,7 @@ func requireCloneWatchEnded(t *testing.T, w *subvolume.CloneWatch, last uint64, 
 }
 
 func cloneWatchTerminal(e subvolume.CloneWatchEvent) bool {
-	return e.Status.State == "complete" || e.Status.State == "failed" || e.Status.State == "canceled"
+	return e.Payload.State == "complete" || e.Payload.State == "failed" || e.Payload.State == "canceled"
 }
 
 // testCephFSCloneWatch watches two owned clones of one snapshot. The first is
@@ -156,10 +156,10 @@ func testCephFSCloneWatch(t *testing.T) {
 	var last uint64
 	gaps := 0
 	baseline := awaitCloneWatchEvent(t, w, &last, &gaps, time.Second, "held baseline", func(e subvolume.CloneWatchEvent) bool { return e.Kind == ceph.WatchBaseline })
-	if baseline.Status.State != "pending" || baseline.Status.SourceSnapshot != snapshot.Name || baseline.Status.SourceSubvolume != source.Name {
-		t.Fatalf("held baseline = %+v", *baseline.Status)
+	if baseline.Payload.State != "pending" || baseline.Payload.SourceSnapshot != snapshot.Name || baseline.Payload.SourceSubvolume != source.Name {
+		t.Fatalf("held baseline = %+v", *baseline.Payload)
 	}
-	t.Logf("held baseline: %s, read %v", baseline.Status.State, baseline.Finished.Sub(baseline.Started))
+	t.Logf("held baseline: %s, read %v", baseline.Payload.State, baseline.Finished.Sub(baseline.Started))
 
 	// The baseline advances the test: the watch has seen the clone pending, so
 	// the cancellation meets a clone that has not copied, and the snapshot
@@ -173,10 +173,10 @@ func testCephFSCloneWatch(t *testing.T) {
 	}
 	canceledAt := time.Now()
 	canceled := awaitCloneWatchEvent(t, w, &last, &gaps, 2*time.Minute, "held terminal", cloneWatchTerminal)
-	if canceled.Status.State != "canceled" || canceled.Kind == ceph.WatchBaseline {
-		t.Fatalf("held terminal = %s %+v", canceled.Kind, *canceled.Status)
+	if canceled.Payload.State != "canceled" || canceled.Kind == ceph.WatchBaseline {
+		t.Fatalf("held terminal = %s %+v", canceled.Kind, *canceled.Payload)
 	}
-	t.Logf("held terminal: event %d %s %s errno %d, observed %v after Cancel returned", canceled.Sequence, canceled.Kind, canceled.Status.State, canceled.Status.FailureErrno, canceled.Finished.Sub(canceledAt))
+	t.Logf("held terminal: event %d %s %s errno %d, observed %v after Cancel returned", canceled.Sequence, canceled.Kind, canceled.Payload.State, canceled.Payload.FailureErrno, canceled.Finished.Sub(canceledAt))
 	requireCloneWatchEnded(t, w, last, "held")
 	heldElapsed := time.Since(watchStarted)
 
@@ -224,8 +224,8 @@ func testCephFSCloneWatch(t *testing.T) {
 	t.Cleanup(func() { _ = w.Stop() })
 	last = 0
 	complete := awaitCloneWatchEvent(t, w, &last, &gaps, 3*time.Minute, "copied terminal", cloneWatchTerminal)
-	if complete.Status.State != "complete" || complete.Status.FailureErrno != 0 {
-		t.Fatalf("copied terminal = %+v", *complete.Status)
+	if complete.Payload.State != "complete" || complete.Payload.FailureErrno != 0 {
+		t.Fatalf("copied terminal = %+v", *complete.Payload)
 	}
 	t.Logf("copied terminal: event %d %s", complete.Sequence, complete.Kind)
 	requireCloneWatchEnded(t, w, last, "copied")

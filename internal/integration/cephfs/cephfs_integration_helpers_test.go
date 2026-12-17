@@ -84,9 +84,9 @@ func checkCephFSRemoval(t *testing.T, ctx context.Context, cluster *ceph.Contain
 	}
 	for _, daemon := range daemons {
 		_, stateErr := daemon.State(ctx)
-		_, authErr := cluster.Ceph(ctx, "auth", "get", "mds."+daemon.ID)
+		_, authErr := cluster.Ceph(ctx, "auth", "get", "mds."+daemon.DaemonName)
 		if err := cephFSRemovedMDSEvidence(stateErr, authErr); err != nil {
-			t.Fatalf("removed mds.%s: %v", daemon.ID, err)
+			t.Fatalf("removed mds.%s: %v", daemon.DaemonName, err)
 		}
 	}
 	assertCephFSActive(t, ctx, cluster, kept)

@@ -2,12 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw/multisite",
-  "count": 136,
+  "count": 139,
   "types": {
     "rgw/multisite.BucketPolicyWatchEvent": [
       "BucketPolicyWatchEvent.Err field error",
       "BucketPolicyWatchEvent.Finished field time.Time",
       "BucketPolicyWatchEvent.Kind field ceph.WatchEventKind",
+      "BucketPolicyWatchEvent.Payload field *BucketSyncPolicyStatus",
       "BucketPolicyWatchEvent.Sequence field uint64",
       "BucketPolicyWatchEvent.Started field time.Time",
       "BucketPolicyWatchEvent.Status field BucketSyncPolicyStatus"
@@ -47,6 +48,7 @@
       "BucketSyncWatchEvent.Err field error",
       "BucketSyncWatchEvent.Finished field time.Time",
       "BucketSyncWatchEvent.Kind field ceph.WatchEventKind",
+      "BucketSyncWatchEvent.Payload field *BucketSyncStatus",
       "BucketSyncWatchEvent.Sequence field uint64",
       "BucketSyncWatchEvent.Started field time.Time",
       "BucketSyncWatchEvent.Status field BucketSyncStatus"
@@ -144,6 +146,7 @@
       "SyncWatchEvent.Err field error",
       "SyncWatchEvent.Finished field time.Time",
       "SyncWatchEvent.Kind field ceph.WatchEventKind",
+      "SyncWatchEvent.Payload field *SyncStatus",
       "SyncWatchEvent.Ready field bool",
       "SyncWatchEvent.Sequence field uint64",
       "SyncWatchEvent.Started field time.Time",

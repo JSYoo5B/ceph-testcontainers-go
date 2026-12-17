@@ -129,7 +129,7 @@ func (l *sessionWatchLog) checkNoRemoval(t *testing.T, ids ...uint64) (gaps int)
 		}
 		if event.Kind == ceph.WatchGap {
 			gaps++
-			if event.Sessions != nil || event.Removed != nil {
+			if event.Payload != nil || event.Removed != nil {
 				t.Fatalf("a session watch gap reported sessions: %+v", event)
 			}
 		}
@@ -201,7 +201,7 @@ func startRankOneWatch(t *testing.T, ctx context.Context, cluster *ceph.Containe
 	}
 	w.log = startSessionWatchLog(t, ctx, fs, 500*time.Millisecond, w.retained, w.departing)
 	base := w.log.snapshot()[0]
-	if base.MaxMDS != 2 || len(base.After) != 2 || !w.listsAll(base.Sessions) {
+	if base.MaxMDS != 2 || len(base.After) != 2 || !w.listsAll(*base.Payload) {
 		t.Fatalf("session watch baseline = %+v, want both ranks and the sessions %+v", base, w.sessions)
 	}
 	return w
@@ -238,7 +238,7 @@ func (w *rankOneWatch) takenOver(t *testing.T, ctx context.Context, zero, one ce
 	w.takeover = w.log.await(t, ctx, time.Minute, func(e cephfssession.WatchEvent) bool {
 		return e.Kind != ceph.WatchGap && slices.Equal(e.After, roster)
 	})
-	if !slices.Equal(w.takeover.Rebaselined, []int{1}) || w.takeover.Added != nil || w.takeover.Removed != nil || w.takeover.Changed != nil || !w.listsAll(w.takeover.Sessions) {
+	if !slices.Equal(w.takeover.Rebaselined, []int{1}) || w.takeover.Added != nil || w.takeover.Removed != nil || w.takeover.Changed != nil || !w.listsAll((*w.takeover.Payload)) {
 		t.Fatalf("the first session sample after the rank 1 takeover = %+v, want rank 1 rebaselined and the sessions %+v", w.takeover, w.sessions)
 	}
 }

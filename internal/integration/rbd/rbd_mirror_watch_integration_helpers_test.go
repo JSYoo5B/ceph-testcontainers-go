@@ -179,13 +179,13 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 	isBaseline := func(kind ceph.WatchEventKind) bool { return kind == ceph.WatchBaseline }
 	receiverBaseline := receivers.await(t, time.Second, "baseline", func(e rbdmirror.ReceiverWatchEvent) bool { return isBaseline(e.Kind) })
 	imageBaseline := images.await(t, time.Second, "baseline", func(e rbdmirror.ImageWatchEvent) bool { return isBaseline(e.Kind) })
-	if s := receiverBaseline.Status; !s.Ready || s.LeaderDaemonName == "" || len(s.ExpectedDaemons) != 2 {
+	if s := *receiverBaseline.Payload; !s.Ready || s.LeaderDaemonName == "" || len(s.ExpectedDaemons) != 2 {
 		t.Fatalf("receiver baseline = %+v", receiverBaseline)
 	}
-	if s := imageBaseline.Status; !s.ReplayReady || s.DaemonName == "" || s.GlobalID == "" {
+	if s := *imageBaseline.Payload; !s.ReplayReady || s.DaemonName == "" || s.GlobalID == "" {
 		t.Fatalf("image baseline = %+v", imageBaseline)
 	}
-	victim := imageBaseline.Status.DaemonName
+	victim := imageBaseline.Payload.DaemonName
 	var stopped *rbdmirror.Daemon
 	survivor := ""
 	for _, daemon := range link.Daemons() {
@@ -195,11 +195,11 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 			survivor = daemon.DaemonName
 		}
 	}
-	victimBefore := receiverBaseline.Status.Daemons[victim]
-	if stopped == nil || survivor == "" || victimBefore.InstanceID == "" || victimBefore.InstanceID != imageBaseline.Status.InstanceID {
-		t.Fatalf("baseline replayer %s/%s does not match receiver cohort %+v", victim, imageBaseline.Status.InstanceID, receiverBaseline.Status)
+	victimBefore := receiverBaseline.Payload.Daemons[victim]
+	if stopped == nil || survivor == "" || victimBefore.InstanceID == "" || victimBefore.InstanceID != imageBaseline.Payload.InstanceID {
+		t.Fatalf("baseline replayer %s/%s does not match receiver cohort %+v", victim, imageBaseline.Payload.InstanceID, *receiverBaseline.Payload)
 	}
-	t.Logf("baseline: leader %s, image replayed by %s (instance %s), survivor %s", receiverBaseline.Status.LeaderDaemonName, imageBaseline.Status.DaemonName, imageBaseline.Status.InstanceID, survivor)
+	t.Logf("baseline: leader %s, image replayed by %s (instance %s), survivor %s", receiverBaseline.Payload.LeaderDaemonName, imageBaseline.Payload.DaemonName, imageBaseline.Payload.InstanceID, survivor)
 
 	grace := 2 * time.Second
 	stopBegan := time.Now()
@@ -209,13 +209,13 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 	stoppedAt := time.Now()
 	election := rbdexpect.Receivers{Select: []rbdexpect.ReceiverDaemon{{Name: survivor, Running: true}, {Name: victim}}, Leader: survivor}
 	elected := receivers.await(t, 4*time.Minute, "survivor election", func(e rbdmirror.ReceiverWatchEvent) bool {
-		result, err := election.Evaluate(e.Status)
+		result, err := election.Evaluate(*e.Payload)
 		if err != nil {
 			t.Fatalf("survivor election: %v", err)
 		}
 		return result.Matched
 	})
-	if !slices.Equal(elected.Status.ExpectedDaemons, receiverBaseline.Status.ExpectedDaemons) || elected.Status.Ready {
+	if !slices.Equal(elected.Payload.ExpectedDaemons, receiverBaseline.Payload.ExpectedDaemons) || elected.Payload.Ready {
 		t.Fatalf("the stopped member left the pinned cohort or was reported ready: %+v", elected)
 	}
 	t.Logf("survivor election: event %d %s, observed %v after the stop returned", elected.Sequence, elected.Kind, elected.Finished.Sub(stoppedAt))
@@ -234,15 +234,15 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 	second := harness.RBDMultiClusterPayload(2<<20, 73)
 	harness.RBDScopeIO(t, ctx, sourceClient, "write", sourceStatus.FSID, rbdMirrorWatchPool, "", "volume", 0, second)
 	checkpoint := harness.RBDReceiverNativeSnapshot(t, ctx, sourceClient, rbdMirrorWatchPool, "", "volume")
-	replay := rbdexpect.MirrorImage{Select: imageBaseline.Status, Replaying: true, Daemon: survivor, NewInstance: true}
+	replay := rbdexpect.MirrorImage{Select: *imageBaseline.Payload, Replaying: true, Daemon: survivor, NewInstance: true}
 	replaying := images.await(t, 4*time.Minute, "replayer moved", func(e rbdmirror.ImageWatchEvent) bool {
-		result, err := replay.Evaluate(e.Status)
+		result, err := replay.Evaluate(*e.Payload)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return e.Sequence > imageBaseline.Sequence && !e.Finished.Before(stopBegan) && result.Matched
 	})
-	t.Logf("survivor replay: event %d %s by %s (instance %s; baseline %s)", replaying.Sequence, replaying.Kind, replaying.Status.DaemonName, replaying.Status.InstanceID, imageBaseline.Status.DaemonName)
+	t.Logf("survivor replay: event %d %s by %s (instance %s; baseline %s)", replaying.Sequence, replaying.Kind, replaying.Payload.DaemonName, replaying.Payload.InstanceID, imageBaseline.Payload.DaemonName)
 	harness.RBDScopeWaitBytes(t, ctx, destinationClient, destinationStatus.FSID, rbdMirrorWatchPool, "", "volume", second)
 	t.Logf("checkpoint %d delivered through %s", checkpoint, survivor)
 
@@ -252,22 +252,22 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 	restartedAt := time.Now()
 	restart := rbdexpect.Receivers{Select: []rbdexpect.ReceiverDaemon{{Name: victim, Baseline: victimBefore, Running: true, NewInstance: true}}, Ready: true}
 	restarted := receivers.await(t, 4*time.Minute, "same-container restart", func(e rbdmirror.ReceiverWatchEvent) bool {
-		result, err := restart.Evaluate(e.Status)
+		result, err := restart.Evaluate(*e.Payload)
 		if err != nil {
 			t.Fatalf("same-container restart: %v", err)
 		}
 		return result.Matched
 	})
-	if d := restarted.Status.Daemons[victim]; d.ContainerID != victimBefore.ContainerID || stopped.GetContainerID() != victimBefore.ContainerID {
+	if d := restarted.Payload.Daemons[victim]; d.ContainerID != victimBefore.ContainerID || stopped.GetContainerID() != victimBefore.ContainerID {
 		t.Fatalf("the restarted member is another container: %+v", restarted)
 	}
-	t.Logf("restart: event %d %s, %s instance %s -> %s, observed %v after the start returned", restarted.Sequence, restarted.Kind, victim, victimBefore.InstanceID, restarted.Status.Daemons[victim].InstanceID, restarted.Finished.Sub(restartedAt))
+	t.Logf("restart: event %d %s, %s instance %s -> %s, observed %v after the start returned", restarted.Sequence, restarted.Kind, victim, victimBefore.InstanceID, restarted.Payload.Daemons[victim].InstanceID, restarted.Finished.Sub(restartedAt))
 
 	// A leader can assign the image to its peer. In that topology the first
 	// stop proved a replay move; stop the actual leader separately to also
 	// exercise a change in election.
-	if receiverBaseline.Status.LeaderDaemonName != victim {
-		leaderName := restarted.Status.LeaderDaemonName
+	if receiverBaseline.Payload.LeaderDaemonName != victim {
+		leaderName := restarted.Payload.LeaderDaemonName
 		var leader *rbdmirror.Daemon
 		next := ""
 		for _, daemon := range link.Daemons() {
@@ -278,20 +278,20 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 			}
 		}
 		if leader == nil || next == "" {
-			t.Fatalf("invalid restarted cohort: %+v", restarted.Status)
+			t.Fatalf("invalid restarted cohort: %+v", *restarted.Payload)
 		}
 		if err := leader.Stop(ctx, &grace); err != nil {
 			t.Fatal(err)
 		}
 		receivers.await(t, 4*time.Minute, "change of elected leader", func(e rbdmirror.ReceiverWatchEvent) bool {
-			return e.Status.LeaderDaemonName == next && !e.Status.Ready && !e.Status.Daemons[leaderName].Running && e.Status.Daemons[next].Running && slices.Equal(e.Status.ExpectedDaemons, receiverBaseline.Status.ExpectedDaemons)
+			return e.Payload.LeaderDaemonName == next && !e.Payload.Ready && !e.Payload.Daemons[leaderName].Running && e.Payload.Daemons[next].Running && slices.Equal(e.Payload.ExpectedDaemons, receiverBaseline.Payload.ExpectedDaemons)
 		})
 		if err := leader.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
 		receivers.await(t, 4*time.Minute, "leader restart", func(e rbdmirror.ReceiverWatchEvent) bool {
-			member := e.Status.Daemons[leaderName]
-			return e.Status.Ready && member.Running && member.ContainerID == leader.GetContainerID() && member.InstanceID != "" && member.InstanceID != restarted.Status.Daemons[leaderName].InstanceID
+			member := e.Payload.Daemons[leaderName]
+			return e.Payload.Ready && member.Running && member.ContainerID == leader.GetContainerID() && member.InstanceID != "" && member.InstanceID != restarted.Payload.Daemons[leaderName].InstanceID
 		})
 	}
 	receivers.finish(t)

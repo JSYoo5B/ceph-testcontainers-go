@@ -146,7 +146,7 @@ func (c *Container) configureDefaultCRUSHRoot(ctx context.Context) error {
 	}
 	// This name cannot collide with CreatePool's -replicated/-ec rule names.
 	const ruleName = "tc-default-placement"
-	config := PoolConfig{CRUSHRoot: root, FailureDomain: "osd"}
+	config := PoolPlacement{CRUSHRoot: root, FailureDomain: "osd"}
 	if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(config, ruleName)...); err != nil {
 		return err
 	}

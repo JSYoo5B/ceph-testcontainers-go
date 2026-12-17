@@ -126,7 +126,7 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 			trace = append(trace, "gap: "+event.Err.Error())
 			continue
 		}
-		current := event.Status
+		current := event.Payload
 		trace = append(trace, fmt.Sprintf("%d:%s active=%t %d/%d", event.Sequence, event.Kind, current.Active, current.Created, current.Pruned))
 		if !current.Active {
 			t.Fatalf("the module deactivated the schedule: %s; events %v", current.Raw, trace)

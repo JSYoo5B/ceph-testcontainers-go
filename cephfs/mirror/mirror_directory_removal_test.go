@@ -224,7 +224,7 @@ func TestCephFSDirectoryRemovalProductionPreflightNeverMutatesInvalidOwnership(t
 			case "missing-original-fs":
 				m.pair.sourceFilesystemID = 0
 			case "missing-source-auth":
-				m.SourceClientEntity = ""
+				m.pair.sourceClient = ""
 			case "missing-pool":
 				m.pair.metadataPool = ""
 			case "mapping":
@@ -1057,7 +1057,7 @@ func TestCephFSDirectoryMutationsRequireOriginalFilesystems(t *testing.T) {
 					m, source, destination, _, _ := newDirectoryRemovalFixture()
 					switch drift {
 					case "descriptor":
-						m.SourceFilesystem = "other-filesystem"
+						m.pair.sourceFilesystem = ""
 					case "filesystem ID":
 						source.id++
 					case "metadata pool ID":
@@ -1072,7 +1072,7 @@ func TestCephFSDirectoryMutationsRequireOriginalFilesystems(t *testing.T) {
 							err, source.adds, source.removals, m.directories)
 					}
 					if drift == "descriptor" && len(source.calls) != 0 {
-						t.Fatalf("a public descriptor reached native commands: %v", source.calls)
+						t.Fatalf("a missing private identity reached native commands: %v", source.calls)
 					}
 				})
 			}
