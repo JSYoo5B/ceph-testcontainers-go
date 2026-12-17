@@ -226,8 +226,19 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 // that Ceph itself added are reported and left.
 func testCephFSKernelMountEviction(t *testing.T) {
 	for _, policy := range []string{"", "clean"} {
-		t.Run("bridge-"+policy, func(t *testing.T) { compareEviction(t, policy) })
-		t.Run("host-"+policy, func(t *testing.T) { compareEviction(t, policy, ceph.WithHostNetwork()) })
+		for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+			name := policy
+			if name == "" {
+				name = "default"
+			}
+			t.Run(mode.Name+"-"+name, func(t *testing.T) {
+				var opts []testcontainers.ContainerCustomizer
+				if mode.Host {
+					opts = append(opts, ceph.WithHostNetwork())
+				}
+				compareEviction(t, policy, opts...)
+			})
+		}
 	}
 }
 func compareEviction(t *testing.T, policy string, opts ...testcontainers.ContainerCustomizer) {
@@ -361,6 +372,17 @@ func compareEviction(t *testing.T, policy string, opts ...testcontainers.Contain
 		t.Fatalf("peer baseline %s", got)
 	}
 	if policy == "clean" {
+		// New path I/O drives session establishment. A failed read on the
+		// stale descriptor alone need not open an MDS session.
+		code, out, e := harness.SessionExec(ctx, staleSUT, "sha256sum", "/data/baseline")
+		if e != nil || (code == 0 && !strings.HasPrefix(out, patternDigest("ctg-evict-baseline", 8192))) || (code != 0 && !strings.Contains(out, "Input/output error") && !strings.Contains(out, "I/O error")) {
+			t.Fatalf("fresh read %d %s %v", code, out, e)
+		}
+		t.Logf("fresh open with old descriptor: %d %s", code, out)
+		digest, _ := writeMountPayload(t, ctx, staleSUT, "reconnected", "ctg-clean")
+		if consumerDigest(t, ctx, other, "reconnected") != digest {
+			t.Fatal("fresh write not visible")
+		}
 		current, _, err := boundedPoll(ctx, realPollClock, 2*time.Minute, time.Second, func(probe context.Context) (cephfssession.Session, bool, error) {
 			s, e := stale.CurrentSession(probe)
 			return s, e == nil && s.Address != staleSession.Address, nil
@@ -370,15 +392,6 @@ func compareEviction(t *testing.T, policy string, opts ...testcontainers.Contain
 			t.Fatalf("reconnect %+v %+v %v %v read=%+v", current, observed, err, observeErr, staleRead)
 		}
 		t.Logf("reconnected session=%d endpoint=%s", current.ID, current.Address)
-		code, out, e := harness.SessionExec(ctx, staleSUT, "sha256sum", "/data/baseline")
-		if e != nil || (code == 0 && !strings.HasPrefix(out, patternDigest("ctg-evict-baseline", 8192))) || (code != 0 && !strings.Contains(out, "Input/output error")) {
-			t.Fatalf("fresh read %d %s %v", code, out, e)
-		}
-		t.Logf("fresh open with old descriptor: %d %s", code, out)
-		digest, _ := writeMountPayload(t, ctx, staleSUT, "reconnected", "ctg-clean")
-		if consumerDigest(t, ctx, other, "reconnected") != digest {
-			t.Fatal("fresh write not visible")
-		}
 		if err := actor.stop(ctx); err != nil {
 			t.Fatal(err)
 		}
