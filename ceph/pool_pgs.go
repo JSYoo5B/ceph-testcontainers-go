@@ -55,7 +55,7 @@ var (
 // map of another cluster is errPoolPGForeignMap and a valid map without the
 // name is errPoolPGAbsent; every other failure is a malformed report.
 func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, error) {
-	native, decodeErr := decodeOSDMap(data)
+	native, decodeErr := boundedOSDMap(data)
 	failure := func() (PoolState, uint32, error) {
 		return PoolState{}, 0, errors.New("incomplete or invalid native pool PG identity")
 	}
@@ -79,24 +79,10 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 		if *pool.Name != name {
 			continue
 		}
-		if pool.Type == nil || pool.Size == nil || *pool.Size == 0 || pool.MinSize == nil || *pool.MinSize == 0 || pool.PGNum == nil || int(*pool.PGNum) < 1 || pool.CRUSHRule == nil || pool.AutoscaleMode == nil || pool.ErasureCodeProfile == nil || pool.Flags == nil || pool.MaxBytes == nil || pool.MaxObjects == nil {
-			return failure()
-		}
-		kind, err := poolKind(int(*pool.Type))
+		var err error
+		result, err = pool.state(*pool.ID)
 		if err != nil {
 			return failure()
-		}
-		result = PoolState{ID: *pool.ID, Name: *pool.Name, Type: kind, Size: int(*pool.Size), MinSize: int(*pool.MinSize), PGNum: int(*pool.PGNum),
-			CRUSHRuleID: int(*pool.CRUSHRule), CRUSHRule: int(*pool.CRUSHRule), AutoscaleMode: *pool.AutoscaleMode, ErasureCodeProfile: *pool.ErasureCodeProfile,
-			Flags: *pool.Flags, Quota: PoolQuota{MaxBytes: *pool.MaxBytes, MaxObjects: *pool.MaxObjects}}
-		// Progress fields are optional; an omitted value remains zero.
-		for _, field := range []struct {
-			value  *uint32
-			target *int
-		}{{pool.PGNumTarget, &result.PGNumTarget}, {pool.PGNumPending, &result.PGNumPending}, {pool.PGPlacementNum, &result.PGPlacementNum}, {pool.PGPlacementTarget, &result.PGPlacementNumTarget}} {
-			if field.value != nil {
-				*field.target = int(*field.value)
-			}
 		}
 		found = true
 	}
@@ -110,6 +96,11 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 }
 
 func decodePoolPGReports(data []byte, poolID int64) (bool, []PGState, error) {
+	// Pool.PGs has always bounded the document. Scrub waits accept larger
+	// inventories and share the same row decoder.
+	if len(data) > 4<<20 {
+		return false, nil, errors.New("native pool PG reports exceed observation budget")
+	}
 	return readPGReports(data, poolID, nil)
 }
 
@@ -142,7 +133,7 @@ func readPGReports(data []byte, poolID int64, stamps map[PGID]string) (bool, []P
 	failure := func() (bool, []PGState, error) {
 		return false, nil, errors.New("incomplete or invalid native pool PG reports")
 	}
-	if err := decodeNativeReport(data, &native); err != nil || native.Ready == nil {
+	if decodeInventory(data, &native) != nil || native.Ready == nil {
 		return failure()
 	}
 	// A successful native query omits pg_stats when the filtered PG set is

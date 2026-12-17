@@ -53,3 +53,10 @@ func TestIdentityPresent(t *testing.T) {
 		}
 	}
 }
+
+func TestLargeFSMap(t *testing.T) {
+	data := strings.Repeat(" ", 4<<20) + `{"standbys":[],"filesystems":[]}`
+	if _, err := DecodeGlobal([]byte(data)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -79,7 +79,7 @@ func (session fullRatiosSession) CheckIdentity(ctx context.Context, fsid string)
 }
 
 func decodeFullRatios(data []byte, fsid string) (FullRatioSnapshot, error) {
-	native, decodeErr := decodeOSDMap(data)
+	native, decodeErr := boundedOSDMap(data)
 	if decodeErr != nil || native.FSID == nil || *native.FSID != fsid || native.Epoch == nil || native.NearFull == nil || native.BackfillFull == nil || native.Full == nil {
 		return FullRatioSnapshot{}, errors.New("incomplete native full ratios")
 	}

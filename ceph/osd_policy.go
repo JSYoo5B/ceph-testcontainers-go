@@ -97,11 +97,10 @@ func (dump nativeOSDMap) policy() (osdPolicySnapshot, error) {
 		if _, exists := result.osds[*osd.ID]; exists {
 			return result, errors.New("duplicate native OSDMap OSD ID")
 		}
-		var uuid string
-		if osd.UUID != nil {
-			uuid = *osd.UUID
+		if osd.UUID == nil || *osd.UUID == "" {
+			return result, errors.New("missing native OSDMap OSD UUID")
 		}
-		result.osds[*osd.ID] = OSDState{ID: *osd.ID, UUID: uuid, Up: *osd.Up == 1, In: *osd.In == 1, Weight: *osd.Weight}
+		result.osds[*osd.ID] = OSDState{ID: *osd.ID, UUID: *osd.UUID, Up: *osd.Up == 1, In: *osd.In == 1, Weight: *osd.Weight}
 	}
 	return result, nil
 }

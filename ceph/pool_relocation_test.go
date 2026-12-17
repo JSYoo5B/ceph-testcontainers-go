@@ -97,7 +97,7 @@ func (ctr *progressingPoolFixture) Exec(ctx context.Context, args []string, opts
 
 func pgProgressListing(id, pgNum, target, pending, pgp, pgpTarget string) string {
 	return `[{"pool_id":` + id + `,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":` + pgNum +
-		`,"pg_num_target":` + target + `,"pg_num_pending":` + pending + `,"pg_placement_num":` + pgp + `,"pg_placement_num_target":` + pgpTarget + `,"crush_rule":3}]`
+		`,"pg_num_target":` + target + `,"pg_num_pending":` + pending + `,"pg_placement_num":` + pgp + `,"pg_placement_num_target":` + pgpTarget + `,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`
 }
 
 func TestWaitForPoolPGCountRequiresEveryNativeCounter(t *testing.T) {
@@ -126,7 +126,7 @@ func TestWaitForPoolPGCountRequiresEveryNativeCounter(t *testing.T) {
 		t.Fatalf("stale PG reports satisfied the wait: %v", err)
 	}
 	ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		`[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3}]`,
+		`[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
 	}}
 	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "native PG targets") {
 		t.Fatalf("missing native targets satisfied the wait: %v", err)

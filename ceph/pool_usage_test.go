@@ -16,7 +16,7 @@ import (
 )
 
 const poolUsageFixtureFSID = "9b9b782d-a094-4b2a-b883-87ea6ea6c5f8"
-const poolUsageFixturePolicies = `[{"pool_id":7,"pool_name":"fixture","type":1,"size":3,"min_size":2,"pg_num":8},{"pool_id":8,"pool_name":"other","type":1,"size":3,"min_size":2,"pg_num":8}]`
+const poolUsageFixturePolicies = `[{"pool_id":7,"pool_name":"fixture","type":1,"size":3,"min_size":2,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":8,"pool_name":"other","type":1,"size":3,"min_size":2,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`
 const poolUsageFixtureStats = `{"stored":4099,"stored_data":4096,"stored_omap":3,"bytes_used":16384,"data_bytes_used":12288,"omap_bytes_used":4096,"objects":2,"max_avail":1048576,"percent_used":0.125}`
 
 func poolUsageFixtureDF(stats string) string {

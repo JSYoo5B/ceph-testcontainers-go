@@ -667,7 +667,7 @@ func (c *Container) readPGPrimaryMap(ctx context.Context, fsid string) (pgPrimar
 }
 
 func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
-	native, decodeErr := decodeOSDMap(data)
+	native, decodeErr := boundedOSDMap(data)
 	failure := errors.New("incomplete or invalid native OSDMap for a PG primary override")
 	if decodeErr != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
 		native.Pools == nil || native.OSDs == nil || native.Entries == nil || native.PrimaryTemp == nil {
@@ -688,7 +688,7 @@ func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
 		result.pools[*pool.Name] = pgPrimaryPool{id: *pool.ID, name: *pool.Name, pgNum: int(*pool.PGNum), replicated: kind == "replicated"}
 	}
 	for _, osd := range native.OSDs {
-		if osd.ID == nil || *osd.ID < 0 || osd.UUID == nil || osd.Up == nil {
+		if osd.ID == nil || *osd.ID < 0 || osd.UUID == nil || *osd.UUID == "" || osd.Up == nil {
 			return pgPrimaryMap{}, "", failure
 		}
 		if _, dup := result.osds[*osd.ID]; dup {

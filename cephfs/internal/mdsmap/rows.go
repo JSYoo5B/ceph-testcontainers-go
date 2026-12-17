@@ -258,11 +258,13 @@ func IdentityPresent(data []byte, entity string) (bool, error) {
 	return names[entity], nil
 }
 
-// DecodeGlobal decodes the common fs dump wire shape. Each operation decides
-// which topology fields must be present for its own identity checks.
+// DecodeGlobal requires both filesystems and standbys lists in fs dump.
+// CephFS setup, MDS and watch readers share this rule and check additional
+// topology fields for their own operations. The ceph package's MGR module
+// protection check separately reads only filesystems.
 func DecodeGlobal(data []byte) (GlobalMap, error) {
 	var native GlobalMap
-	if DecodeJSON(data, &native) != nil || native.Filesystems == nil || native.Standbys == nil {
+	if strictjson.Decode(data, &native, strictjson.Options{}) != nil || native.Filesystems == nil || native.Standbys == nil {
 		return GlobalMap{}, errors.New("decode FSMap: invalid document or missing filesystems or standbys")
 	}
 	return native, nil

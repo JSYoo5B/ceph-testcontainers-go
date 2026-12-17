@@ -53,11 +53,8 @@ type filesystemEntry struct {
 	} `json:"mdsmap"`
 }
 
-// DecodeFSMap decodes one fs dump reply. Every FSMap reader uses it, so they
-// share one presence rule: a reply that is not a JSON object, or that lacks
-// the filesystems or the standbys list (absent or null), is refused, because
-// an empty list and a missing one mean different things: a missing list
-// would hide a filesystem or a daemon.
+// DecodeFSMap projects the common mdsmap.DecodeGlobal result into the
+// filesystem setup view.
 func DecodeFSMap(data []byte) (FSMap, error) {
 	native, err := mdsmap.DecodeGlobal(data)
 	if err != nil {

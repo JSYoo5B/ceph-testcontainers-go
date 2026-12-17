@@ -75,7 +75,7 @@ func (o *OSDContainer) checkCapacityIdentity(ctx context.Context, s observationS
 	if err != nil {
 		return err
 	}
-	identity, err := decodeOSDMap(data)
+	identity, err := boundedOSDMap(data)
 	if err != nil {
 		return s.decodeFailed(ctx, err)
 	}

@@ -3,6 +3,7 @@ package ceph
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -126,5 +127,61 @@ func TestSharedReportRefusals(t *testing.T) {
 		if pg == nil || scrub == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+func TestSharedPoolPolicyFields(t *testing.T) {
+	listing := strings.Replace(poolPGFixturePool, `"pool":`, `"pool_id":`, 1)
+	for _, field := range []string{"crush_rule", "pg_autoscale_mode", "erasure_code_profile", "flags_names", "quota_max_bytes", "quota_max_objects", "type", "size", "min_size", "pg_num", "pg_num_target"} {
+		omit := func(s string) string { return strings.Replace(s, `"`+field+`"`, `"ignored"`, 1) }
+		_, ls := decodePoolStates([]byte("[" + omit(listing) + "]"))
+		_, _, pg := decodePoolPGOSDMap([]byte(poolPGFixtureMap(omit(poolPGFixturePool), 1)), poolPGFixtureFSID, "fixture")
+		// PoolState explicitly documents zero for omitted progress fields.
+		optional := field == "pg_num_target"
+		if (ls == nil) != optional || (pg == nil) != optional {
+			t.Errorf("%s: listing %v, dump %v", field, ls, pg)
+		}
+	}
+}
+
+func TestOSDIdentityAndLargeInventories(t *testing.T) {
+	read := func(name string) []byte {
+		t.Helper()
+		b, err := os.ReadFile("testdata/observations/20.2.5/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	dump := read("osd-dump")
+	m, err := decodeOSDMap(dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := &osdRegistration{nativeUUID: *m.OSDs[0].UUID}
+	id := *m.OSDs[0].ID
+	if _, _, err := decodeIndividualNoOut(dump, *m.FSID, id, reg); err != nil {
+		t.Fatal(err)
+	}
+	bad := bytes.Replace(dump, []byte(`"uuid"`), []byte(`"absent"`), 1)
+	_, policy := decodeOSDPolicyDump(bad)
+	_, _, primary := decodePGPrimaryMap(bad)
+	_, _, flag := decodeIndividualNoOut(bad, *m.FSID, id, reg)
+	if policy == nil || primary == nil || flag == nil {
+		t.Fatalf("missing UUID accepted: %v %v %v", policy, primary, flag)
+	}
+	large := func(b []byte) []byte { return append(bytes.Repeat([]byte(" "), 4<<20), b...) }
+	if _, err := decodeOSDPolicyDump(large(dump)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodePoolStates(large(read("pool-detail"))); err != nil {
+		t.Fatal(err)
+	}
+	reports := large(read("pg-ls-by-pool"))
+	if _, _, err := readPGReports(reports, 2, map[PGID]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := decodePoolPGReports(reports, 2); err == nil {
+		t.Fatal("lost Pool.PGs size limit")
 	}
 }

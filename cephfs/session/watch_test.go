@@ -51,7 +51,7 @@ const appFSDump = `{"filesystems":[{"id":7,"mdsmap":{"fs_name":"app","max_mds":1
 func newWatchFake(t *testing.T) *watchFake {
 	t.Helper()
 	f := &watchFake{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{
-		"osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"metadata","type":1,"size":1,"min_size":1,"pg_num":8},{"pool_id":2,"pool_name":"data","type":1,"size":1,"min_size":1,"pg_num":8}]`,
+		"osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"metadata","type":1,"size":1,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"data","type":1,"size":1,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
 	}}, sessions: map[int][]string{}, failRank: -1, fsDump: appFSDump}
 	cluster := testhelper.TestCluster(f, testhelper.TestConfig{StartupTimeout: time.Second, OSDs: 1})
 	descriptor := "app"

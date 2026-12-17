@@ -457,7 +457,7 @@ func (c *rbdNamespacePolicyFixture) Exec(ctx context.Context, args []string, opt
 			return 0, nil, errors.New("lost native mutation reply")
 		}
 	case slices.Equal(args, []string{"ceph", "--connect-timeout", "5", "osd", "pool", "ls", "detail", "--format", "json"}):
-		data = fmt.Appendf(nil, `[{"pool_id":%d,"pool_name":"images","type":1,"size":2,"min_size":1,"pg_num":8}]`, c.poolID)
+		data = fmt.Appendf(nil, `[{"pool_id":%d,"pool_name":"images","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`, c.poolID)
 	default:
 		return 0, nil, fmt.Errorf("unexpected command %v", args)
 	}

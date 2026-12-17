@@ -163,7 +163,7 @@ func stoppedMDSFixture(t *testing.T) (*Filesystem, *stoppedMDSControl, *MDS, *st
 	t.Helper()
 	n := &stoppedMDSControl{native: map[string]any{"standbys": []any{}, "filesystems": []any{map[string]any{"id": 7, "mdsmap": coldMDSTestMap("target", 0, 1)}}}, quorum: map[string]any{"quorum_names": []string{"a"}, "monmap": map[string]any{"fsid": coldMDSFixtureFSID, "mons": []any{map[string]any{"name": "a", "public_addrs": map[string]any{"addrvec": []any{map[string]any{"type": "v2", "addr": "127.0.0.1:3300/0"}}}}}}}}
 	for id, name := range []string{"target-metadata", "target-data", "extra"} {
-		n.pools = append(n.pools, map[string]any{"pool_id": id, "pool_name": name, "type": 1, "size": 2, "min_size": 1, "pg_num": 8})
+		n.pools = append(n.pools, map[string]any{"pool_id": id, "pool_name": name, "type": 1, "size": 2, "min_size": 1, "pg_num": 8, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0})
 	}
 	c := poolFixtureCluster(n, 2)
 	setServices(c, map[string]testcontainers.Container{})

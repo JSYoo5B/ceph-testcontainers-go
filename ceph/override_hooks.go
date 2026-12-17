@@ -372,7 +372,7 @@ func (overrideHooks) IndividualNoOut(ctx context.Context, c *Container, id int) 
 }
 
 func decodeIndividualNoOut(data []byte, fsid string, id int, reg *osdRegistration) (string, bool, error) {
-	report, err := decodeOSDMap(data)
+	report, err := boundedOSDMap(data)
 	if err != nil {
 		return "", false, err
 	}

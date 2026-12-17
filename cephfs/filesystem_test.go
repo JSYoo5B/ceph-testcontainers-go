@@ -111,7 +111,7 @@ func TestExistingCephFSDoesNotCreatePoolsOrChangeFilesystem(t *testing.T) {
 
 func TestCephFSSetsReplayAndAffinityOnlyAfterFilesystemCreation(t *testing.T) {
 	ctr := &poolFixtureContainer{
-		Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8}]`},
+		Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`},
 		Fail:   "fs set tenant refuse_standby_for_another_fs true",
 	}
 	cluster := poolFixtureCluster(&filesystemCreationCLI{poolFixtureContainer: ctr}, 2)
@@ -142,7 +142,7 @@ func TestCephFSSetsReplayAndAffinityOnlyAfterFilesystemCreation(t *testing.T) {
 // fs set commands that still run before any MDS starts.
 func TestCephFSSetsRankCountsSeparatelyOnCeph19(t *testing.T) {
 	ctr := &poolFixtureContainer{
-		Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8}]`},
+		Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`},
 		Fail:   "fs set tenant refuse_standby_for_another_fs true",
 	}
 	cluster := poolFixtureCluster(&filesystemCreationCLI{poolFixtureContainer: ctr}, 2)
@@ -332,7 +332,7 @@ func TestCephFSScaleDownPreservesFailuresAndRemovesOnlyOwnedStandby(t *testing.T
 		{"credential cleanup failure", nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			control := &poolFixtureContainer{Output: map[string]string{"fs dump --format json": before, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"metadata","type":1,"size":2,"min_size":1,"pg_num":8},{"pool_id":2,"pool_name":"data","type":1,"size":2,"min_size":1,"pg_num":8}]`}}
+			control := &poolFixtureContainer{Output: map[string]string{"fs dump --format json": before, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`}}
 			if tc.authFail {
 				control.Fail = "auth del mds.tenant-0"
 			}
@@ -417,7 +417,7 @@ func TestPartialStartNeverAdoptsReplacementFilesystem(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			control := &poolFixtureContainer{Output: map[string]string{
 				"fs dump --format json":            `{"standbys":[],"filesystems":[]}`,
-				"osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8}]`,
+				"osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
 			}}
 			wire := &filesystemCreationCLI{poolFixtureContainer: control}
 			switch mode {
