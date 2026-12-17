@@ -85,7 +85,7 @@ class SuppliedImagesTests(unittest.TestCase):
 
     def test_run_uses_inspected_ids_and_never_builds_or_pulls(self):
         process = mock.Mock()
-        process.stdout = io.StringIO(SUCCESS)
+        process.stdout = io.StringIO(SUCCESS + "GOCEPH_CLIENT id=" + "a" * 64 + " essential=selected-essential client=control cephfs=mds\n")
         process.wait.return_value = 0
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "output"
@@ -106,13 +106,21 @@ class SuppliedImagesTests(unittest.TestCase):
             report = json.loads((output / "summary.json").read_text())
             self.assertEqual(result, 0)
             self.assertTrue(report["passed"])
+            self.assertEqual(report["source_image"], "selected-essential")
+            self.assertEqual(report["source_images"], {"essential": "selected-essential",
+                                                        "client": "control", "cephfs": "mds"})
+            self.assertIn("TESTCONTAINERS_SESSION_ID=" + report["session_id"], command)
+            capture.assert_any_call(["docker", "ps", "-aq", "--no-trunc", "--filter",
+                                     "label=org.testcontainers.sessionId=" + report["session_id"]], text=True)
             self.assertEqual(report["image_builds"], 0)
             self.assertEqual(report["expected_go_ceph"], pinned)
             self.assertEqual(report["client_image"]["Id"], CLIENT_ID)
             self.assertEqual(report["runner_image"]["Id"], RUNNER_ID)
 
     def test_zero_exit_without_completed_scenario_fails(self):
-        for text in ("PASS\n", "=== RUN   TestGoCephLinux\n--- SKIP: TestGoCephLinux (0.00s)\nPASS\n"):
+        conflicting = (SUCCESS + "GOCEPH_CLIENT id=" + "a" * 64 + " essential=e client=c cephfs=m1\n"
+                       + "GOCEPH_CLIENT id=" + "b" * 64 + " essential=e client=c cephfs=m2\n")
+        for text in (conflicting, SUCCESS + "Container started: abcdef123456\n", "PASS\n", "=== RUN   TestGoCephLinux\n--- SKIP: TestGoCephLinux (0.00s)\nPASS\n"):
             with self.subTest(text=text), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary) / "output"
                 process = mock.Mock()
@@ -127,7 +135,10 @@ class SuppliedImagesTests(unittest.TestCase):
                 report = json.loads((output / "summary.json").read_text())
                 self.assertEqual(result, 1)
                 self.assertFalse(report["passed"])
-                self.assertIn(report["execution"]["status"], ("no_execution", "incomplete"))
+                if text.startswith(SUCCESS):
+                    self.assertIn("client evidence", report["error"])
+                else:
+                    self.assertIn(report["execution"]["status"], ("no_execution", "incomplete"))
                 self.assertEqual(report["remaining_owned_container_ids"], [])
 
     def test_missing_local_image_does_not_start_runner(self):
@@ -149,10 +160,6 @@ class SuppliedImagesTests(unittest.TestCase):
             self.assertEqual(result, 1)
             self.assertFalse(report["passed"])
             self.assertIn("unavailable locally", report["error"])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class PinnedGoCephTests(unittest.TestCase):
@@ -204,3 +211,7 @@ class PinnedGoCephTests(unittest.TestCase):
                      module + "require github.com/ceph/go-ceph v0.42.0\nrequire github.com/ceph/go-ceph v0.41.0\n"):
             with self.subTest(text=text), self.assertRaises(RuntimeError):
                 self.pinned(text)
+
+
+if __name__ == "__main__":
+    unittest.main()

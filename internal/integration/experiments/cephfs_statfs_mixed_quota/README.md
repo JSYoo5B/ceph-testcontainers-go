@@ -36,8 +36,9 @@ The defect is reproduced on Tentacle 20.2.4 and not on Tentacle 20.2.5.
 ## Requirements
 
 - One cluster with one filesystem (`cephfs.Run`) and its client toolkit,
-  whose `python3` has the `cephfs` module of the same release. Image roles
-  `essential`, `client` and `cephfs`, of one release.
+  whose `python3` has the `cephfs` module of the same release. Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables.
 - The client runs with its defaults; the test reads `client_quota` and
   `client_quota_df` from the mounted client and needs both `true`.
 - The data pool must report more than 64 MiB of capacity, so that it can be
@@ -134,7 +135,11 @@ Standalone runs, Linux amd64 host, bridge networking, one run per image:
 - Umbrella 21.2.0 `quay.io/ceph/ceph:v21.2.0`:
   `NOT_REPRODUCED` in 34 s.
 
-The release comparison ran on the 20.2.4 role images (`official-20.2.4-essential`, `official-20.2.4-client`, `official-20.2.4-cephfs`), the
+The following historical comparison predates the standalone case.
+It used the earlier batch configuration. Those role tags cannot be
+injected as a set into the current test.
+
+The historical comparison ran on the 20.2.4 role images (`official-20.2.4-essential`, `official-20.2.4-client`, `official-20.2.4-cephfs`), the
 19.2.5 role images (`official-19.2.5-essential`, `official-19.2.5-client`, `official-19.2.5-cephfs`), the 21.2.0 role images
 (`official-21.2.0-essential`, `official-21.2.0-client`, `official-21.2.0-cephfs`) and the 20.2.5 aggregate `quay.io/ceph/ceph:v20.2.5`, each with
 the client module of its own release.

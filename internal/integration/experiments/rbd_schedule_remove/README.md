@@ -90,7 +90,7 @@ Each native command prints one JSON line: `case`, `argv`, `code`, `out`,
 | `empty-before`, `empty-after` | Control: the policy is empty before and after the empty-policy removals (asserted). |
 | `empty-invalid-interval`, `empty-invalid-start` | The characterized outcome: recorded, never asserted. |
 | `add`, `present-before` | Control: a `2d` schedule exists (asserted). |
-| `present-invalid-interval`, `present-invalid-start` | Must exit nonzero on every build (asserted). |
+| `present-invalid-interval`, `present-invalid-start` | Must exit with code 22 on every build (asserted). |
 | `present-after` | The policy is unchanged by the refused removals (asserted). |
 | `cleanup`, `restored` | The `2d` schedule is removed and the policy is empty again (asserted). |
 

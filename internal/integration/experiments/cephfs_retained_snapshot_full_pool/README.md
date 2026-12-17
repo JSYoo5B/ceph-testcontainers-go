@@ -42,8 +42,9 @@ Tentacle 20.2.1 and Squid 19.2.7. In the release sources, Squid 19.2.0 to
 
 - One cluster with one filesystem (`cephfs.Run`) and its client toolkit,
   whose `python3` has the `cephfs` module of the same release, all from the
-  case's image. Image roles `essential`, `client` and `cephfs`, of one
-  release.
+  case's image. Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables.
 - The cluster is disposable: the case lowers its global full thresholds
   (`override.SetFullRatios`) and restores them.
 - The case's steps share a 15-minute deadline that starts before cluster
@@ -160,6 +161,9 @@ content.
   subvolume with the snapshot readable at its path. Only `ENOENT` counts as a
   missing path, both for a symptom and for the live `getpath` that must fail
   after the retry.
+- **Unavailable observation:** after a successful retry, an `info` command
+  that succeeds but returns invalid JSON or no readable `state` fails
+  the test before it can report either outcome.
 - **Unavailable prerequisite:** the failure starts with
   `unavailable prerequisite`: the cluster, the filesystem, the subvolume or
   its snapshot does not start or cannot be made, or the client's `python3`

@@ -111,6 +111,14 @@ The test prints one
   A timeout without an attributed discarded acknowledgement leaves the
   outcome inconclusive.
 
+Current route and layout checks on Linux amd64, Docker 29.9.1, bridge
+networking, one run per aggregate from `ghcr.io/jsyoo5b/ceph-testcontainers-images`:
+
+| Image tag | Result | Test time |
+| --- | --- | --- |
+| `official-20.2.4-all` | `REPRODUCED`. The leader acknowledged both controls. On the peon, mon.b discarded the MLogAck for osd.1 under tid 29 and sequence 4 remained unacknowledged. | 103.92 s |
+| `official-19.2.2-all` | `NOT_REPRODUCED`. All three OSDs received acknowledgements through sequence 4, including osd.1 through mon.c. | 47.16 s |
+
 Historical results with the original oracle (Linux amd64, Docker, aggregate
 images, one run each). The discarded-route counts served as diagnostics:
 

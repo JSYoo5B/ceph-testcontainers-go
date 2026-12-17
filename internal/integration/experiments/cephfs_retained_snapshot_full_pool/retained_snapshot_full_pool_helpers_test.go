@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"syscall"
@@ -135,7 +136,6 @@ type removalReport struct {
 	// and snapshot getpath answers and the file read at the snapshot path
 	// the volumes interface returned.
 	RetryInfo                          cephOutcome
-	RetryState                         string
 	RetryGetPath, RetrySnapshotGetPath cephOutcome
 	RetrySnapshot                      fileSeen
 }
@@ -219,8 +219,16 @@ func judgeRemoval(r removalReport) ([]string, error) {
 		return nil, unrelated("info after the retry", r.RetryInfo)
 	case !r.RetryInfo.OK:
 		symptoms = append(symptoms, "after the retry info failed: "+r.RetryInfo.String())
-	case r.RetryState != "snapshot-retained":
-		symptoms = append(symptoms, fmt.Sprintf("after the retry the subvolume is not snapshot-retained: state %q", r.RetryState))
+	default:
+		var info struct {
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal([]byte(r.RetryInfo.Out), &info); err != nil || strings.TrimSpace(info.State) == "" {
+			return nil, fmt.Errorf("unavailable observation: unreadable state in info after the retry: %q", r.RetryInfo.Out)
+		}
+		if info.State != "snapshot-retained" {
+			symptoms = append(symptoms, fmt.Sprintf("after the retry the subvolume is not snapshot-retained: state %q", info.State))
+		}
 	}
 	switch {
 	case r.RetryGetPath.OK:

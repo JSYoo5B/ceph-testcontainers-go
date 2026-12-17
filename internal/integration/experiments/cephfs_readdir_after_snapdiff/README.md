@@ -45,8 +45,9 @@ file is written to between the snapshots.
 
 - One cluster with one filesystem (`harness.CEPHFSRun`) and its client
   container, whose `python3-cephfs` provides `LibCephFS.opensnapdiff`.
-  Image roles `essential`, `client` and `cephfs`, all of one release, or one
-  aggregate image (`CEPH_TEST_IMAGE`). Bridge networking.
+  Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables. Bridge networking.
 - The default directory hash (rjenkins) and unfragmented directories, as a
   new filesystem has them.
 - The case's steps share a 15-minute deadline that starts before cluster
@@ -127,7 +128,11 @@ Standalone runs, Linux amd64 host, bridge networking, one run per image:
 - Tentacle 20.2.4 aggregate `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` (the default image when recorded): `REPRODUCED` in 38 s; the second listing of `trigger`
   held `collision_2379` only, and `control` was listed in full.
 
-The release comparison ran on the role images of 20.2.4 (`official-20.2.4-essential`), 21.2.0 (`official-21.2.0-essential`) and 19.2.5 (`official-19.2.5-essential`) with the `client` and `cephfs` roles of the same releases,
+The following historical comparison predates the standalone case.
+It used the earlier batch configuration. Those role tags cannot be
+injected as a set into the current test.
+
+The historical comparison ran on the role images of 20.2.4 (`official-20.2.4-essential`), 21.2.0 (`official-21.2.0-essential`) and 19.2.5 (`official-19.2.5-essential`) with the `client` and `cephfs` roles of the same releases,
 and on the official images of 20.2.5 (`quay.io/ceph/ceph:v20.2.5`) and 19.2.2
 (`quay.io/ceph/ceph:v19.2.2`) as aggregates. Linux amd64, bridge, one run per
 release.

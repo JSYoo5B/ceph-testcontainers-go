@@ -33,7 +33,7 @@ print(quiesce_verdict(counts))
 		}
 		args = append(args, "-c", quiesceVerdict+observations)
 		out, err := exec.CommandContext(t.Context(), "python3", args...).CombinedOutput()
-		if err != nil || strings.TrimSpace(string(out)) != "NOT_REPRODUCED|[]\nREPRODUCED|[group-skip notified watcher]" {
+		if err != nil || strings.TrimSpace(string(out)) != "NOT_REPRODUCED|[]\nREPRODUCED|[\"group-skip notified watcher\"]" {
 			t.Fatalf("python3 %q: %v\n%s", level, err, out)
 		}
 	}

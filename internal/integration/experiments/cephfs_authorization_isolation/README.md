@@ -1,6 +1,6 @@
 # CephFS authorization and data isolation between filesystems and subvolumes
 
-Owner: CephFS. Kind: cross-build characterization of fixed native defects.
+Owner: CephFS. Kind: known-defect reproducer.
 Test: `TestCephFSAuthorizationIsolation`, batch `topology/cephfs_authorization_isolation`.
 The fixture's own regression from the same qualification, survivor affinity
 after `Filesystem.Remove`, stays in `internal/integration/cephfs` as
@@ -23,8 +23,9 @@ Each subtest is one defect and prints its own
 [result line](../../../../docs/contributing/testing.md#experiment-result-lines),
 `case=cephfs_authorization_isolation/<defect>` with the defect
 `caps-per-filesystem`, `snapshot-of-a-deleted-directory` or
-`same-named-subvolumes`. The default image, Squid 19.2.2, is affected by all
-three; Squid 19.2.5, Tentacle 20.2.4 and Umbrella 21.2.0 by none.
+`same-named-subvolumes`. The recorded runs reproduced all three on the default
+Squid 19.2.2 image and none on Tentacle 20.2.4. The fixes above predict
+none on Squid 19.2.5 or Umbrella 21.2.0. Neither has a recorded run here.
 
 ## Requirements
 
@@ -77,9 +78,10 @@ CGO_ENABLED=0 go test -tags all -count=1 -v -timeout=30m \
   ./internal/integration/experiments/cephfs_authorization_isolation
 ```
 
+Based on the fixes, two unmeasured releases should separate the defects.
 Squid 19.2.3 (fixed snapshot read) and 19.2.4 (also fixed subvolume
-namespaces) separate the three defects; their aggregates are the
-`official-19.2.3-all` and `official-19.2.4-all` tags. Every probe line
+namespaces) use the aggregate tags
+`official-19.2.3-all` and `official-19.2.4-all`. Every probe line
 (`native probe: {...}`) is logged.
 
 ## Observations and controls
