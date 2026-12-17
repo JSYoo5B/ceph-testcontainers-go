@@ -211,7 +211,8 @@ made supported again.
 
 1. Classify each release or capability branch as the
    [policy](#classify-the-difference-first) does. A release-syntax,
-   representation or detected-capability branch is ordinary code; document the defect and [why it needs selection](#choosing-what-a-tag-selects).
+   representation or detected-capability branch is ordinary code.
+   Before registering a `ceph_bug_<id>` tag for a behavioral defect, document the defect and [why it needs selection](#choosing-what-a-tag-selects).
    Failure on a fixed image is not required.
 2. Register a concrete tag in the catalogue with its authoritative bug link,
    ordinary/alternate contract, confirmed image boundaries and selection advice.

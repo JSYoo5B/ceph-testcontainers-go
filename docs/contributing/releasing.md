@@ -61,7 +61,9 @@ Changing a JSON key changes stored output while the same marshal call still comp
 1. In a stable feature release, introduce the new meaning under a temporary name.
    Keep the old definition and tests and state in its `Deprecated:` paragraph that the name will be redefined.
    Name the temporary replacement and follow the [notice and grace rules](#deprecation-and-grace-period).
-2. Only in a stable feature release after that grace period, redefine the original name and deprecate the temporary name in favor of it.
+2. Redefinition removes the old definition, so the stable feature release must also meet the [removal rule after the grace period](#removal-after-the-grace-period).
+   If the old definition can stay as a thin layer, keep it until an eligible release raises the `go` directive.
+   When redefining the original name, deprecate the temporary name in favor of it.
    Keep the temporary name equivalent through a type alias, a function or method wrapper, or by populating both result fields with the same value.
    Identify the redefinition in that release's GitHub Release notes.
    Use the ordinary [catalogue regeneration and approval process](testing.md#package-layout-and-the-export-inventory).
