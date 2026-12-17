@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -53,8 +54,12 @@ func (client Client) Admit(ctx context.Context, operation string, helper testcon
 	}
 	for _, gate := range parsed.Gates {
 		if gate.State != Observed {
-			return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation,
-				Err: fmt.Errorf("kernel client prerequisite %s is %s (%s); nothing was %s and no module was requested", gate.Key, gate.State, gate.Cause, action)}
+			kind := ceph.ErrNativeFailure
+			if gate.State == Unavailable {
+				kind = ceph.ErrEnvironmentUnavailable
+			}
+			failure := &kernelclient.GateError{Key: string(gate.Key), State: string(gate.State), Cause: string(gate.Cause)}
+			return &ceph.OperationError{Kind: kind, Op: operation, Capability: failure.Key, Err: fmt.Errorf("%w; nothing was %s and no module was requested", failure, action)}
 		}
 	}
 	return nil

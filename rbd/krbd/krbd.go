@@ -178,6 +178,10 @@ type Container struct {
 // so it can unmount, unmap and remove the image it can prove it created.
 // A partial failure can leave an image whose ownership is uncertain.
 //
+// A failed prerequisite wraps *kernelclient.GateError with Key (such as
+// "rbd.bus"), State and Cause. An unavailable gate is
+// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+//
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
 	if err := ctx.Err(); err != nil {

@@ -19,7 +19,8 @@ package starts no container. See
    on an existing resource are methods of its handle: `Resize`,
    `Subvolume.CreateSnapshot` and `Snapshot.Clone` (then `Clone.Wait`),
    `Subvolume.Authorize` (a principal for this subvolume), `OverridePin` on a
-   subvolume or group.
+   subvolume or group, and `Subvolume.OverrideFileQuota` for a file count
+   limit. Use `Clone.Cancel` to request cancellation of an unfinished clone.
 3. **Hand it to the SUT**: pass `fs.FilesystemName` and `Subvolume.Path`, and
    run the client with `grant.Client.WithIdentity()` (the restricted
    principal) or `cluster.WithClient()` (admin keyring).
@@ -32,8 +33,9 @@ package starts no container. See
 5. **Clean up**: terminate the cluster; it removes the filesystem with every
    owned resource and principal. Use `Remove`, `Clone.RemovePartial`,
    `Authorization.Deauthorize`, `Authorization.EvictClients` and
-   `PinOverrideHandle.Restore` only to test those steps or to restore state
-   mid-test.
+   `PinOverrideHandle.Restore` or `FileQuotaOverrideHandle.Restore` only to test those steps or to restore state
+   mid-test. To keep snapshots, use `Subvolume.RemoveRetainingSnapshots`.
+   After `Clone.Cancel`, check the terminal status before removing a partial clone.
 
 ```golang
 const image = "quay.io/ceph/ceph:v20.2.5"
@@ -84,8 +86,9 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   returned with an error records an attempted creation; only a confirmed one
   can be changed.
 - Do not race the operations with raw `ceph fs subvolume` edits on the same
-  resources; the CLI has no compare-and-swap. Operations of one filesystem
-  wait for each other within the caller's context.
+  resources; the CLI has no compare-and-swap. Admitted operations serialize across all
+  filesystems of the cluster. A native wait such as quiesce `--await-for`
+  holds the setup gate and can exhaust another caller's deadline.
 - `Authorize` needs a namespace-isolated subvolume and creates a fresh
   principal; it never adopts an existing one. Deauthorize a grant before
   removing its subvolume.
@@ -97,7 +100,8 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   command `fs subvolume snapshot getpath` reports. Squid 19.2.0 to 19.2.3
   lack it, so on an active MGR that does not list it `CreateSnapshot` and
   `SnapshotInfo` return `ceph.ErrUnsupported` before any change.
-- Restore every pin override on a subvolume or group before removing it.
+- Live grants, file quota overrides and pin overrides block removal.
+  Deauthorize grants and restore overrides before removing the resource.
   A live override blocks removal with `ceph.ErrInvalidRequest`. If Restore
   finds an outside value on the same directory and inode, it preserves that
   value, releases the field and returns `ceph.ErrInvalidRequest`. The old

@@ -60,7 +60,10 @@ func (daemon *MDS) RemoveStopped(ctx context.Context) error {
 }
 
 // removeStoppedMDS implements MDS.RemoveStopped for the filesystem that
-// created daemon.
+// created daemon. Keep the topology lock through Terminate and confirmation
+// so no local topology change can claim the same daemon during removal.
+// The lock cannot freeze Docker or Ceph. Recheck identity before destruction
+// and read fresh evidence afterwards before retiring the handle.
 func (f mdsFleet) removeStoppedMDS(parent context.Context, daemon *MDS) error {
 	if err := parent.Err(); err != nil {
 		return err

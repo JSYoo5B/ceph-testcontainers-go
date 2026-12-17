@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/kernelclient",
-  "count": 67,
+  "count": 70,
   "types": {
     "ceph/kernelclient.CephFSMount": [
       "CephFSMount.Hostname field string `json:\"hostname\"`",
@@ -14,6 +14,11 @@
       "CephFSMount.Source field string `json:\"source\"`",
       "CephFSMount.SuperblockDevice field string `json:\"dev\"`",
       "CephFSMount.Type field string `json:\"fstype\"`"
+    ],
+    "ceph/kernelclient.GateError": [
+      "GateError.Cause field string",
+      "GateError.Key field string",
+      "GateError.State field string"
     ],
     "ceph/kernelclient.Holder": [
       "Holder.Command field string `json:\"command\"`",
@@ -70,17 +75,17 @@
       "Resource.Action field string `json:\"action\"`",
       "Resource.Boot field string `json:\"boot\"`",
       "Resource.Candidates field []RBDMapping `json:\"candidates\"`",
-      "Resource.CephFS field *CephFSMount `json:\"-\"`",
+      "Resource.CephFS field *CephFSMount `json:\"cephfs\"`",
       "Resource.Created field string `json:\"created\"`",
       "Resource.Detail field string `json:\"detail\"`",
       "Resource.Holders field []Holder `json:\"holders\"`",
       "Resource.ID field string `json:\"id\"`",
       "Resource.Kind field Kind `json:\"kind\"`",
-      "Resource.Mount field *RBDMount `json:\"-\"`",
+      "Resource.Mount field *RBDMount `json:\"mount\"`",
       "Resource.MountPhase field string `json:\"mount_phase,omitempty\"`",
-      "Resource.Outcome field Outcome `json:\"-\"`",
+      "Resource.Outcome field Outcome `json:\"outcome\"`",
       "Resource.Phase field string `json:\"phase\"`",
-      "Resource.RBD field *RBDMapping `json:\"-\"`",
+      "Resource.RBD field *RBDMapping `json:\"rbd\"`",
       "Resource.Request field Request `json:\"spec\"`"
     ],
     "ceph/kernelclient.UnresolvedError": [

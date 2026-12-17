@@ -26,7 +26,7 @@ import (
 // layouts select additional pools after filesystem creation. StandbyReplay
 // assigns up to one journal follower per active rank; extra standbys stay idle.
 //
-// Name is letters, digits, _, . or -, starting with a letter, digit or _.
+// Name is letters, digits, _, . or -, starting with a letter or _.
 // ActiveMDS (max_mds) is 1 to 256, and StandbyReplay needs StandbyMDS of at
 // least one. Every pool gets application=cephfs and another application is
 // refused; pools and OSD placements are validated before anything is created.
@@ -79,7 +79,8 @@ type MDS struct {
 // to a surviving daemon when the original is retired; use MDSs for the
 // topology.
 //
-// Operations on the filesystem and its handles wait for each other within the
+// Admitted operations share a setup gate across all filesystems of this
+// cluster. Even a native quiesce --await-for holds it. Calls wait within the
 // caller's context; a call canceled while waiting returns without changing Ceph
 // and can be retried. The Ceph CLI has no compare-and-swap for these resources,
 // so external ceph fs edits must not run on the same resources while a fixture
@@ -1139,8 +1140,8 @@ func normalizeCephFSConfig(config Config) (Config, error) {
 	if config.Name == "" {
 		config.Name = "tc-cephfs"
 	}
-	if len(config.Name) > 110 || !naming.PoolResource.MatchString(config.Name) {
-		return config, servicehook.Invalid(errors.New("filesystem name must use letters, digits, underscores, dots or dashes, start with a letter, digit or underscore, and fit generated pool names"))
+	if (config.Name[0] >= '0' && config.Name[0] <= '9') || len(config.Name) > 110 || !naming.PoolResource.MatchString(config.Name) {
+		return config, servicehook.Invalid(errors.New("filesystem name must use letters, digits, underscores, dots or dashes, start with a letter or underscore, and fit generated pool names"))
 	}
 	if config.NoInitialMDS && (config.ActiveMDS != 0 || config.StandbyMDS != 0 || config.StandbyReplay) {
 		return config, servicehook.Invalid(errors.New("NoInitialMDS requires omitted active/standby counts and no standby replay"))

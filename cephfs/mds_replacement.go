@@ -54,6 +54,9 @@ func (stopped *MDS) AddReplacement(ctx context.Context) (*MDS, error) {
 	return fleet.addMDSReplacement(ctx, stopped, fleet.startService)
 }
 
+// Admission evidence expires across daemon startup. Each observation must
+// attest the owner and current native topology again before accepting a
+// replacement, since the FSMap can change between polls.
 func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, start func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)) (*MDS, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err

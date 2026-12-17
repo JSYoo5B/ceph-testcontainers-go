@@ -13,6 +13,19 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// GateError describes a kernel prerequisite that the helper could not
+// confirm. Key names the probe gate, State is "unknown" or "unavailable",
+// and Cause is the probe reason, such as "unreadable".
+type GateError struct {
+	Key   string
+	State string
+	Cause string
+}
+
+func (e *GateError) Error() string {
+	return fmt.Sprintf("kernel client prerequisite %s is %s (%s)", e.Key, e.State, e.Cause)
+}
+
 // Kind is the kind of kernel client resource.
 type Kind string
 
@@ -200,17 +213,21 @@ type Resource struct {
 	Phase   string  `json:"phase"`
 	Boot    string  `json:"boot"`
 	Created string  `json:"created"`
-	Outcome Outcome `json:"-"`
+	Outcome Outcome `json:"outcome"`
 	Detail  string  `json:"detail"`
 	// Action is what Recover did: none, retired (the record of a released
 	// or stale resource) or release.
-	Action  string  `json:"action"`
+	Action string `json:"action"`
+	// TODO(v2): Rename spec to request. Existing inventory readers would
+	// still compile but silently lose the request when decoding.
+
+	// Request describes the operation recorded by the owner.
 	Request Request `json:"spec"`
 	// RBD or CephFS is the confirmed identity. Mount is the filesystem
 	// mount of an RBD mapping, while its record holds one.
-	RBD    *RBDMapping  `json:"-"`
-	CephFS *CephFSMount `json:"-"`
-	Mount  *RBDMount    `json:"-"`
+	RBD    *RBDMapping  `json:"rbd"`
+	CephFS *CephFSMount `json:"cephfs"`
+	Mount  *RBDMount    `json:"mount"`
 	// MountPhase is intent or confirmed for a recorded RBD filesystem
 	// mount. An intent can have a candidate in Mount without confirmation.
 	MountPhase string `json:"mount_phase,omitempty"`
@@ -391,15 +408,26 @@ func refusal(op string, reply kernelowner.Reply) error {
 
 // resource is a record verdict as owner.py prints it.
 type resource struct {
-	Resource
-	Outcome Outcome         `json:"outcome"`
-	Native  json.RawMessage `json:"native"`
-	Mount   json.RawMessage `json:"mount"`
+	ID         string          `json:"id"`
+	Kind       Kind            `json:"kind"`
+	Phase      string          `json:"phase"`
+	Boot       string          `json:"boot"`
+	Created    string          `json:"created"`
+	Detail     string          `json:"detail"`
+	Action     string          `json:"action"`
+	Request    Request         `json:"spec"`
+	MountPhase string          `json:"mount_phase,omitempty"`
+	Candidates []RBDMapping    `json:"candidates"`
+	Holders    []Holder        `json:"holders"`
+	Outcome    Outcome         `json:"outcome"`
+	Native     json.RawMessage `json:"native"`
+	Mount      json.RawMessage `json:"mount"`
 }
 
 func (r resource) public() Resource {
-	out := r.Resource
-	out.Outcome = r.Outcome
+	out := Resource{ID: r.ID, Kind: r.Kind, Phase: r.Phase, Boot: r.Boot, Created: r.Created,
+		Outcome: r.Outcome, Detail: r.Detail, Action: r.Action, Request: r.Request,
+		MountPhase: r.MountPhase, Candidates: r.Candidates, Holders: r.Holders}
 	if len(r.Native) > 0 && string(r.Native) != "{}" && string(r.Native) != "null" {
 		switch out.Kind {
 		case KindRBDMapping:

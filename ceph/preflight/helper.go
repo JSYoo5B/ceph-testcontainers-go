@@ -132,14 +132,14 @@ func startFailure(ctx context.Context, err error, report *Report) error {
 	case interrupted(ctx, err):
 		report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the helper start was interrupted", "")
 		return cause(ctx, err, ceph.ErrEnvironmentUnavailable, "start the helper")
-	case errdefs.IsNotFound(err):
-		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindImage, SourceHelperStart, "the engine could not find or pull the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
-		return nil
 	case errors.As(err, new(*pullError)):
 		// A registry that refused the pull proves nothing about the
 		// helper's configuration.
 		report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
 		return failure(ceph.ErrImageCapability, "start the helper: the engine could not provide the helper image")
+	case errdefs.IsNotFound(err):
+		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindImage, SourceHelperStart, "the engine could not find the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
+		return nil
 	case errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err):
 		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine refused the helper's privileged configuration", refusedGuidance)
 		return nil

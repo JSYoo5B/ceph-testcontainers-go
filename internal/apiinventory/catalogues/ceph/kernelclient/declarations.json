@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/kernelclient",
-  "count": 28,
+  "count": 30,
   "entries": [
     {
       "current": "ceph/kernelclient.CephFSMount",
@@ -20,6 +20,20 @@
       "current": "ceph/kernelclient.ErrUnresolved",
       "kind": "var",
       "proposed": "ceph/kernelclient.ErrUnresolved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateError",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.GateError",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateError.Error",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*GateError",
+      "proposed": "ceph/kernelclient.GateError.Error",
       "decision": "baseline"
     },
     {

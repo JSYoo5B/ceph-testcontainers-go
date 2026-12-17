@@ -83,7 +83,7 @@ func startKernelMountWithCleanup(t *testing.T, ctx context.Context, cluster *cep
 			}
 		})
 	}
-	if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "cephfs.filesystem is unavailable") {
+	if harness.KernelGateUnavailable(err, "cephfs.filesystem") {
 		t.Skip("the engine kernel has no ceph filesystem type registered; nothing was mounted or loaded:", err)
 	}
 	if err != nil {
@@ -275,6 +275,19 @@ func testCephFSKernelMountRefusals(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	cluster, _, fs, volume, grant := kernelMountCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES})
+	original := fs.FilesystemName
+	fs.FilesystemName = "edited"
+	fixture, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}))
+	fs.FilesystemName = original
+	if fixture != nil {
+		cleanup, stop := context.WithTimeout(context.Background(), 3*time.Minute)
+		terminateErr := harness.TerminateCephFS(t, cleanup, fixture)
+		stop()
+		t.Fatalf("edited descriptor started a helper: run error %v, cleanup error %v", err, terminateErr)
+	}
+	if !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("edited descriptor: got %v, want ceph.ErrInvalidRequest", err)
+	}
 	probe := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path})
 	outsider, err := cluster.CreateClient(ctx, "kmount-outsider", ceph.ClientCaps{Mon: "allow r"})
 	if err != nil {
@@ -337,7 +350,7 @@ func testCephFSKernelMountKeyType(t *testing.T) {
 	switch {
 	case err == nil:
 		t.Logf("CEPHFS_KERNEL_KEY_TYPE the engine kernel mounted with the default key type: %+v", m.Mount)
-	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "cephfs.filesystem is unavailable"):
+	case harness.KernelGateUnavailable(err, "cephfs.filesystem"):
 		t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && errors.As(err, &classified) && classified.Capability == "Cephx key type":
 		t.Logf("CEPHFS_KERNEL_KEY_TYPE refused and classified: %v", err)

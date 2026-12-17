@@ -47,7 +47,7 @@ func TestCephFSConfigDefaultsAndIndependentPools(t *testing.T) {
 
 func TestInvalidCephFSConfigDoesNotExecuteCeph(t *testing.T) {
 	for _, config := range []Config{
-		{Name: "--flag"}, {Name: "has space"}, {Name: strings.Repeat("a", 129)},
+		{Name: "1fs"}, {Name: "--flag"}, {Name: "has space"}, {Name: strings.Repeat("a", 129)},
 		{ActiveMDS: -1}, {StandbyMDS: -1}, {StandbyReplay: true},
 		{MetadataPool: ceph.PoolConfig{ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1}}},
 		{DataPool: ceph.PoolConfig{ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1, AllowOverwrites: true}}},

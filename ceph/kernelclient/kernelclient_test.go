@@ -1,7 +1,9 @@
 package kernelclient
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -105,5 +107,21 @@ func TestUnresolvedErrorGroupsHoldersByRecord(t *testing.T) {
 		"; krbd c ambiguous (unknown); run kernelclient.Recover after the owners are gone"
 	if got := err.Error(); got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestInventoryJSON(t *testing.T) {
+	inv, err := decode(kernelowner.Reply{Raw: []byte(`{"boot":"b","resources":[{"kind":"krbd","outcome":"owned","spec":{"fsid":"cluster","user":"client"},"native":{"id":"3","pool_ns":"ns","name":"image"},"mount":{"point":"/data"}},{"kind":"cephfs","native":{"mount_id":"4"}}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"Boot":"b"`, `"Resources":[`, `"outcome":"owned"`, `"spec":{"fsid":"cluster","user":"client"`, `"rbd":{"id":"3"`, `"pool_ns":"ns"`, `"name":"image"`, `"mount":{"point":"/data"`, `"cephfs":{"point":"","mount_id":"4"`} {
+		if !strings.Contains(string(data), key) {
+			t.Errorf("missing %s in %s", key, data)
+		}
 	}
 }

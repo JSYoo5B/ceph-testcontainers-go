@@ -69,6 +69,9 @@ func (f mdsFleet) captureColdMDS(ctx context.Context, originalFSID string) error
 	return nil
 }
 
+// Repeat identity checks before consuming cold-start authority. The setup
+// gate orders local operations but cannot prevent native changes during
+// the intervening reads.
 // Called with the original setup gate held. Only this additive branch accepts
 // nil embedded Container; successful first startup then uses ordinary scaling.
 func (f mdsFleet) scaleColdMDS(parent context.Context, active, standby int, start func(context.Context) error) error {

@@ -120,6 +120,12 @@ type Container struct {
 // helper and must keep it privileged, root and in the host PID namespace,
 // which Run sets.
 //
+// Before starting the helper, Run checks the original filesystem handle
+// and its native identity. A copied or edited descriptor, a removed or
+// replaced filesystem, or a closed cluster yields ceph.ErrInvalidRequest.
+// Run releases the cluster setup gate after this check so that an MDS can
+// start while the mount waits. Session discovery takes the gate separately.
+//
 // Before it mounts, Run checks the kernel client prerequisites in the helper
 // with the probe of ceph/preflight, so an engine without the ceph filesystem
 // type is refused with ceph.ErrEnvironmentUnavailable before a mount could
@@ -140,6 +146,10 @@ type Container struct {
 // instead of mounting again. The caller must Terminate a non-nil result, also
 // with an error.
 //
+// A failed prerequisite wraps *kernelclient.GateError with Key (such as
+// "cephfs.filesystem"), State and Cause. An unavailable gate is
+// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+//
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
 	if err := ctx.Err(); err != nil {
@@ -153,10 +163,14 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return nil, err
 	}
-	cluster := fsbase.Of(config.Filesystem).Cluster()
-	if cluster == nil {
-		return nil, invalid("the filesystem has no cluster")
+	core := fsbase.Of(config.Filesystem)
+	_, _, done, err := core.AdmitActive(ctx, true)
+	if err != nil {
+		return nil, err
 	}
+	// The mount may depend on ScaleMDS or a session override restoration.
+	done()
+	cluster := core.Cluster()
 	if config.HelperNetwork {
 		facts, err := ceph.FactsOf(cluster)
 		if err != nil {
@@ -190,7 +204,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, err
 	}
 	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
-		Filesystem: config.Filesystem.FilesystemName, Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
+		Filesystem: core.Name(), Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
 		HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
 	if err != nil {
@@ -279,7 +293,7 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 	}
 	_ = reply.Decode(&failed)
 	refused := fmt.Errorf("the kernel refused the mount of %s:%s with errno %d (%s); nothing is mounted",
-		config.Filesystem.FilesystemName, config.Root, failed.Errno, strings.TrimPrefix(reply.Message, "the kernel refused the mount: "))
+		fsbase.Of(config.Filesystem).Name(), config.Root, failed.Errno, strings.TrimPrefix(reply.Message, "the kernel refused the mount: "))
 	switch {
 	case failed.Errno == errnoENOENT:
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}

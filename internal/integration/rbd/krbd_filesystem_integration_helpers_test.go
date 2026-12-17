@@ -94,7 +94,7 @@ func runKRBDWithCleanup(t *testing.T, ctx context.Context, cluster *ceph.Contain
 // no RBD driver registered. A test that calls krbd.Run itself checks it
 // before its own expectations and skips, as runKRBD does.
 func rbdBusMissing(err error) bool {
-	return err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable")
+	return harness.KernelGateUnavailable(err, "rbd.bus")
 }
 
 func requireKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, config krbd.Config) *krbd.Container {
@@ -1023,7 +1023,7 @@ func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testc
 		// before.
 		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
 	}
-	if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable") {
+	if harness.KernelGateUnavailable(err, "rbd.bus") {
 		t.Skip("the engine kernel has no RBD driver registered:", err)
 	}
 	if err != nil {
@@ -1248,7 +1248,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	run := func(t *testing.T, ctx context.Context, image string, f krbd.Filesystem) (*krbd.Container, error) {
 		t.Helper()
 		m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, image, f)))
-		if err != nil && errors.Is(err, ceph.ErrEnvironmentUnavailable) && strings.Contains(err.Error(), "rbd.bus is unavailable") {
+		if harness.KernelGateUnavailable(err, "rbd.bus") {
 			t.Skip("the engine kernel has no RBD driver registered:", err)
 		}
 		return m, err
