@@ -1,6 +1,9 @@
 // Package supervised runs a command inside a container under a Python
-// supervisor that bounds its run time and output, and that a canceled caller
+// supervisor that a canceled caller
 // can stop without leaving the command behind. The container needs python3.
+// Run and its cushion and input variants use an immediate deadline for zero,
+// bound both streams and report signals as negative exit codes. RunRoleCommand
+// uses zero for no process or stdout limit, keeps all stderr and reports 128+signal.
 package supervised
 
 import (
@@ -391,7 +394,9 @@ func Command(ctx context.Context, ctr testcontainers.Container, label string, pr
 // is running or is yet to start; when Cancel fails, the error holds a
 // NotStoppedError. label names the command in errors. Run returns the
 // supervisor's report, also for a run that timed out or was truncated, and an
-// error only when it has no complete report.
+// error when it has no complete report or the attempt ends before decoding
+// finishes, even if the full envelope arrived. Zero duration expires immediately.
+// Both output limits are byte bounds. Signals are negative exit codes.
 func Run(ctx context.Context, ctr testcontainers.Container, label string, processLimit time.Duration, stdoutLimit, stderrLimit int, argv ...string) (Report, error) {
 	return RunWithExecCushion(ctx, ctr, label, processLimit, ExecCushion, stdoutLimit, stderrLimit, argv...)
 }
@@ -400,7 +405,12 @@ func Run(ctx context.Context, ctr testcontainers.Container, label string, proces
 // startup, interpreter initialization and returning the timeout report. It
 // does not lengthen processLimit or a shorter caller deadline. Control reads
 // keep Run's small default so their enclosing retry budgets remain available.
+// As in Run, zero duration expires immediately and signals give negative exits.
 func RunWithExecCushion(ctx context.Context, ctr testcontainers.Container, label string, processLimit, execCushion time.Duration, stdoutLimit, stderrLimit int, argv ...string) (Report, error) {
+	return runBounded(ctx, ctr, label, processLimit, execCushion, stdoutLimit, stderrLimit, nil, argv...)
+}
+
+func runBounded(ctx context.Context, ctr testcontainers.Container, label string, processLimit, execCushion time.Duration, stdoutLimit, stderrLimit int, input *inputDelivery, argv ...string) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
@@ -410,12 +420,15 @@ func RunWithExecCushion(ctx context.Context, ctr testcontainers.Container, label
 	if execCushion <= 0 {
 		return Report{}, errors.New("exec cushion must be positive")
 	}
+	if input != nil && (input.Limit <= 0 || input.Writes == nil || input.Closed == nil || input.Finished == nil) {
+		return Report{}, fmt.Errorf("%s input is incomplete", label)
+	}
 	attempt, cancel, seconds, err := attemptSeconds(ctx, processLimit, execCushion)
 	if err != nil {
 		return Report{}, err
 	}
 	defer cancel()
-	return run(ctx, attempt, ctr, label, seconds, stdoutLimit, stderrLimit, false, argv...)
+	return run(ctx, attempt, ctr, label, seconds, stdoutLimit, stderrLimit, false, input, argv...)
 }
 
 // attemptSeconds bounds one supervised attempt at processLimit plus
@@ -439,7 +452,7 @@ func attemptSeconds(ctx context.Context, processLimit, execCushion time.Duration
 
 // RunRoleCommand supervises a command in its feature's role container. A zero
 // limit leaves the process deadline to ctx. A zero stdout limit retains all
-// stdout, and stderr is retained for the caller's native diagnostics.
+// stdout, and all stderr is retained. Signal exits are reported as 128+signal.
 func RunRoleCommand(ctx context.Context, ctr testcontainers.Container, label string, limit, stdoutLimit int, argv ...string) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
@@ -454,7 +467,7 @@ func RunRoleCommand(ctx context.Context, ctr testcontainers.Container, label str
 	if stdoutLimit == 0 {
 		stdoutLimit = -1
 	}
-	report, err := run(ctx, ctx, ctr, label, seconds, stdoutLimit, -1, true, argv...)
+	report, err := run(ctx, ctx, ctr, label, seconds, stdoutLimit, -1, true, nil, argv...)
 	if report.ExitCode < 0 {
 		report.ExitCode = 128 - report.ExitCode
 	}
@@ -479,23 +492,30 @@ func MissingPython(err error) bool {
 	return errors.As(err, &exit) && (interpreterMissing(exit.Code) || exit.Code == PythonCapabilityExit)
 }
 
-func run(ctx, attempt context.Context, ctr testcontainers.Container, label, seconds string, stdoutLimit, stderrLimit int, confirm bool, argv ...string) (_ Report, err error) {
+func run(ctx, attempt context.Context, ctr testcontainers.Container, label, seconds string, stdoutLimit, stderrLimit int, confirm bool, input *inputDelivery, argv ...string) (_ Report, err error) {
 	command := append([]string{"python3", "-c", Script, strconv.Itoa(stdoutLimit), strconv.Itoa(stderrLimit), seconds}, argv...)
 	marker := MarkerDir + "/" + uuid.NewString()
-	if confirm {
-		defer func() {
-			if err == nil || MissingPython(err) {
+	// Until the transport returns an exit, even a failed attach may have
+	// started a command. Role calls also confirm a lost or invalid report.
+	exited := false
+	defer func() {
+		if err == nil || (exited && !confirm) {
+			return
+		}
+		if exited {
+			// A signal or cleanup failure is settled by the invocation owner.
+			if _, pending := Unconfirmed(err); pending || MissingPython(err) {
 				return
 			}
 			var exit *ExitError
 			if errors.As(err, &exit) && (exit.Code == LaunchFailedExit || exit.Code == LaunchUnavailableExit) {
 				return
 			}
-			if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
-				err = &NotStoppedError{Marker: marker, Err: errors.Join(err, cancelErr)}
-			}
-		}()
-	}
+		}
+		if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
+			err = errors.Join(err, &NotStoppedError{Marker: marker, Err: cancelErr})
+		}
+	}()
 	env := []string{MarkerVariable + "=" + marker}
 	if confirm {
 		env = append(env, roleTermGrace+"=2")
@@ -503,18 +523,22 @@ func run(ctx, attempt context.Context, ctr testcontainers.Container, label, seco
 			env = append(env, deadlineSignalVariable+"="+strconv.Itoa(signal))
 		}
 	}
-	code, reader, err := ctr.Exec(attempt, command, tcexec.Multiplexed(), tcexec.WithEnv(env))
-	if err != nil {
-		// Exec stops waiting when attempt ends, but Docker may already have
-		// accepted the exec and start or keep running the supervisor.
-		err = &BackendError{Op: "exec " + label + " supervisor", Err: err}
-		if !confirm {
-			if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
-				return Report{}, errors.Join(err, &NotStoppedError{Marker: marker, Err: cancelErr})
-			}
+	var code int
+	var reader io.Reader
+	var outcome *inputOutcome
+	if input != nil {
+		env = append(env, InputVariable+"="+strconv.FormatInt(input.Limit, 10))
+		code, reader, outcome, err = input.attach(attempt, ctr, label, marker, command, env, stdoutLimit, stderrLimit)
+	} else {
+		code, reader, err = ctr.Exec(attempt, command, tcexec.Multiplexed(), tcexec.WithEnv(env))
+		if err != nil {
+			err = &BackendError{Op: "exec " + label + " supervisor", Err: err}
 		}
+	}
+	if err != nil {
 		return Report{}, err
 	}
+	exited = true
 	// A signal killed the supervisor, or its cleanup failed, so its command
 	// may still run, whatever happened to attempt meanwhile.
 	if unconfirmedExit(code) {
@@ -543,7 +567,7 @@ func run(ctx, attempt context.Context, ctr testcontainers.Container, label, seco
 	if err != nil {
 		return Report{}, &BackendError{Op: "read " + label + " supervisor", Err: err}
 	}
-	return parseReport(attempt, label, marker, code, data, stdoutLimit, stderrLimit, nil)
+	return parseReport(attempt, label, marker, code, data, stdoutLimit, stderrLimit, outcome)
 }
 
 // envelopeLimit bounds the supervisor's envelope: both streams in base64 and

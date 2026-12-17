@@ -1,15 +1,14 @@
 package supervised
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -163,7 +162,9 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 // input.Limit, and passes it on as the command reads; see Script. Writes end
 // when the command ends or the call returns, and it returns only after it
 // stopped taking writes and its input and output work ended. The caller's
-// deadline still bounds the whole attempt.
+// deadline still bounds the whole attempt. Zero duration expires immediately,
+// signals give negative exits, and cancellation through decoding wins even
+// when the complete envelope has arrived.
 //
 // The exec runs through the target's Attacher, or the Docker engine. When the
 // run ends before the supervisor does, the call closes the connection and
@@ -182,38 +183,22 @@ func RunInputWithExecCushion(ctx context.Context, ctr testcontainers.Container, 
 		})
 	}
 	defer finished()
-	if err := ctx.Err(); err != nil {
-		return Report{}, err
-	}
-	if ctr == nil {
-		return Report{}, errors.New("ceph control container is unavailable")
-	}
-	if execCushion <= 0 {
-		return Report{}, errors.New("exec cushion must be positive")
-	}
-	if input.Limit <= 0 || input.Writes == nil || input.Closed == nil || input.Finished == nil {
-		return Report{}, fmt.Errorf("%s input is incomplete", label)
-	}
-	attempt, cancel, seconds, err := attemptSeconds(ctx, processLimit, execCushion)
-	if err != nil {
-		return Report{}, err
-	}
-	defer cancel()
-	command := append([]string{"python3", "-c", Script, strconv.Itoa(stdoutLimit), strconv.Itoa(stderrLimit), seconds}, argv...)
-	marker := MarkerDir + "/" + uuid.NewString()
-	env := []string{MarkerVariable + "=" + marker, InputVariable + "=" + strconv.FormatInt(input.Limit, 10)}
+	return runBounded(ctx, ctr, label, processLimit, execCushion, stdoutLimit, stderrLimit, &inputDelivery{Input: input, finished: finished}, argv...)
+}
+
+type inputDelivery struct {
+	Input
+	finished func()
+}
+
+func (input *inputDelivery) attach(attempt context.Context, ctr testcontainers.Container, label, marker string, command, env []string, stdoutLimit, stderrLimit int) (int, io.Reader, *inputOutcome, error) {
 	attacher, ok := ctr.(Attacher)
 	if !ok {
 		attacher = dockerAttacher{id: ctr.GetContainerID()}
 	}
 	attachment, err := attacher.AttachExec(attempt, command, env)
 	if err != nil {
-		// Docker may have accepted the exec and start it later.
-		err = &BackendError{Op: "exec " + label + " supervisor", Err: err}
-		if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
-			return Report{}, errors.Join(err, &NotStoppedError{Marker: marker, Err: cancelErr})
-		}
-		return Report{}, err
+		return 0, nil, nil, &BackendError{Op: "exec " + label + " supervisor", Err: err}
 	}
 	defer attachment.Release()
 
@@ -225,7 +210,7 @@ func RunInputWithExecCushion(ctx context.Context, ctr testcontainers.Container, 
 	outcome := &inputOutcome{}
 	go func() {
 		defer close(pumped)
-		defer finished()
+		defer input.finished()
 		for {
 			select {
 			case <-stop:
@@ -272,54 +257,30 @@ func RunInputWithExecCushion(ctx context.Context, ctr testcontainers.Container, 
 		// container.
 		_ = <-read
 		<-pumped
-		err := &BackendError{Op: "exec " + label + " supervisor", Err: attempt.Err()}
-		if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
-			return Report{}, errors.Join(err, &NotStoppedError{Marker: marker, Err: cancelErr})
-		}
-		return Report{}, err
+		return 0, nil, nil, &BackendError{Op: "exec " + label + " supervisor", Err: attempt.Err()}
 	}
 	<-pumped
 	// EOF alone cannot establish that the supervisor exited or cleaned up.
 	// Inspect its exit under a separate bound because attempt may have ended
 	// as the output did.
 	const attachedExitInspectTimeout = 10 * time.Second
-	inspectCtx, inspectCancel := context.WithTimeout(context.WithoutCancel(ctx), attachedExitInspectTimeout)
+	inspectCtx, inspectCancel := context.WithTimeout(context.WithoutCancel(attempt), attachedExitInspectTimeout)
 	defer inspectCancel()
 	code, inspectErr := attachment.ExitCode(inspectCtx)
 	if readErr != nil {
 		// A container that could not run python3 answers with its own
 		// message instead of the multiplexed stream.
 		if inspectErr == nil && interpreterMissing(code) {
-			return Report{}, &ExitError{Label: label, Code: code, Marker: marker}
+			return code, nil, nil, nil
 		}
 		var err error = &BackendError{Op: "read " + label + " supervisor", Err: readErr}
 		if errors.Is(readErr, errOversized) {
 			err = &ExitError{Label: label, Oversized: true, Marker: marker}
 		}
-		if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
-			return Report{}, errors.Join(err, &NotStoppedError{Marker: marker, Err: cancelErr})
-		}
-		return Report{}, err
+		return 0, nil, nil, err
 	}
 	if inspectErr != nil {
-		// The supervisor or its command may still run without a terminal
-		// inspection. Confirm the invocation stopped through its marker.
-		err := &BackendError{Op: "inspect " + label + " supervisor", Err: inspectErr}
-		if cancelErr := Cancel(ctx, ctr, label, marker); cancelErr != nil {
-			return Report{}, errors.Join(err, &NotStoppedError{Marker: marker, Err: cancelErr}, attempt.Err())
-		}
-		return Report{}, errors.Join(err, attempt.Err())
+		return 0, nil, nil, errors.Join(&BackendError{Op: "inspect " + label + " supervisor", Err: inspectErr}, attempt.Err())
 	}
-	// A signal killed the supervisor, or its cleanup failed, so its command
-	// may still run, whatever happened to attempt meanwhile.
-	if unconfirmedExit(code) {
-		return Report{}, errors.Join(&ExitError{Label: label, Code: code, Marker: marker}, attempt.Err())
-	}
-	if err := attempt.Err(); err != nil {
-		// The supervisor exited on its own, after its cleanup, and the run
-		// ended after that. As Run does, the call reports the context's
-		// error and has nothing to stop.
-		return Report{}, err
-	}
-	return parseReport(attempt, label, marker, code, output.data, stdoutLimit, stderrLimit, outcome)
+	return code, bytes.NewReader(output.data), outcome, nil
 }

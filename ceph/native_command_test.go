@@ -1195,3 +1195,32 @@ func TestNativeCommandLostReceiptAfterTheCommandRan(t *testing.T) {
 		})
 	}
 }
+
+// roleExitTarget returns a supervisor exit and counts the real cancel protocol calls.
+type roleExitTarget struct {
+	testcontainers.Container
+	code, stops int
+}
+
+func (f *roleExitTarget) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if len(args) > 3 && args[2] == supervised.CancelScript && strings.HasPrefix(args[3], supervised.MarkerDir+"/") {
+		f.stops++
+		return 0, nil, nil
+	}
+	return f.code, bytes.NewReader(nil), nil
+}
+func TestOwnedRoleSupervisorSettlement(t *testing.T) {
+	for _, owner := range []*Container{nil, {}} {
+		for _, tc := range []struct {
+			code, stops int
+			kind        error
+		}{{137, 1, nil}, {supervised.LaunchFailedExit, 0, ErrImageCapability}, {supervised.LaunchUnavailableExit, 0, ErrEnvironmentUnavailable}, {127, 0, ErrImageCapability}} {
+			target := &roleExitTarget{code: tc.code}
+			_, err := (serviceHooks{}).RunOwnedRoleCommand(t.Context(), owner, target, "role", 5, 1024, "missing")
+			var pending *NativeCommandUnstoppedError
+			if err == nil || errors.As(err, &pending) || target.stops != tc.stops || tc.kind != nil && !errors.Is(err, tc.kind) {
+				t.Fatalf("code %d stops %d err %v", tc.code, target.stops, err)
+			}
+		}
+	}
+}
