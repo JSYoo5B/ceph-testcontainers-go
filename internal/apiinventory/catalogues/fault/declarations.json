@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault",
-  "count": 76,
+  "count": 77,
   "entries": [
     {
       "current": "fault.AllPackets",
@@ -203,6 +203,12 @@
       "current": "fault.ErrNetemPermissionDenied",
       "kind": "var",
       "proposed": "fault.ErrNetemPermissionDenied",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ErrPreviousFault",
+      "kind": "var",
+      "proposed": "fault.ErrPreviousFault",
       "decision": "baseline"
     },
     {

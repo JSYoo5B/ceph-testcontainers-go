@@ -51,7 +51,8 @@ after the cluster.
    and its `Status` is refused with `ceph.ErrInvalidRequest`.
 5. **Restore** with the handle's `Resume` / `Restore` when the scenario needs
    recovery; `Terminate` restores what is still held. Keep a non-nil handle
-   returned with an error: restoring it stays retryable.
+   returned with an error unless it matches `fault.ErrPreviousFault`. In that
+   case the earlier caller still owns cleanup.
 
 ```golang
 osds, err := cluster.OSDs(ctx)
@@ -149,7 +150,7 @@ scenarios, client-side effects and the engines they were checked on are in
 `ApplyMemoryLimit(ctx, cluster, target, MemoryLimit{HighBytes: 16 << 20})`
 installs cgroup v2 `memory.high` on an owned running cluster container.
 `MaxBytes` selects `memory.max` independently; zero leaves a control alone.
-Selected limits must be page-aligned, positive and lower than the baseline.
+Selected limits must be multiples of 4096 bytes, positive and lower than the baseline.
 A high limit causes reclaim/throttling, while a hard ceiling can invoke
 cgroup OOM. Neither promises a particular delay or death time. Compare
 `Status().Kernel.Events` around a bounded workload; exit 137 alone is not

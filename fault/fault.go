@@ -11,12 +11,12 @@
 // package match them with errors.Is.
 //
 // A nil cluster is refused by every cluster-bound operation before it takes
-// any lock, with an error matching ceph.ErrInvalidRequest. A refusal returns a
-// nil handle, so every handle type follows one nil-receiver rule: its
+// any lock, with an error matching ceph.ErrInvalidRequest. An overlap can return the earlier
+// handle with ErrPreviousFault. Leave cleanup to its original owner.
+// Other pre-apply refusals return nil. Every handle type follows one nil-receiver rule: its
 // restoring method (Restore, PauseLease.Resume) returns nil, since there is
 // nothing to restore, and its observation methods (Status) return an error
-// matching ceph.ErrInvalidRequest. A deferred restore of a refused operation
-// is therefore safe.
+// matching ceph.ErrInvalidRequest.
 //
 // Policy and admission controls that only change how Ceph admits work, such
 // as full ratios, OSD flags and the session blocklist, live in package
@@ -28,12 +28,23 @@ package fault
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 )
+
+// ErrPreviousFault marks an overlap returning the previous caller's handle.
+var ErrPreviousFault = errors.New("overlap returns the previous fault handle")
+
+func overlapError(previous any, err error) error {
+	if previous != nil {
+		return errors.Join(ErrPreviousFault, err)
+	}
+	return err
+}
 
 func lockMutex(ctx context.Context, mu *sync.Mutex) error { return clusterutil.LockMutex(ctx, mu) }
 

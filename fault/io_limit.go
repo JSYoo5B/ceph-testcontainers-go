@@ -73,6 +73,9 @@ type IOLimitLease struct {
 // not workload attribution or a particular SUT response; Status exposes
 // the native counters a test can compare around its workload.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (lease *IOLimitLease, err error) {
 	if err := requireCluster(c, "an I/O limit"); err != nil {
@@ -93,7 +96,7 @@ func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.IOLimit, osd.GetContainerID())
 		if err != nil {
 			lease, _ = previous.(*IOLimitLease)
-			return err
+			return overlapError(previous, err)
 		}
 		lease, err = applyIOLimit(ctx, osd.Container, path, limit, nativeIOLimitEngine())
 		held := faulthook.Held{}
