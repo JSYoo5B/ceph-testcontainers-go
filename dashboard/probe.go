@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
 // probeScript makes the readiness requests of one probe inside the control
@@ -171,7 +172,7 @@ func runProbe(ctx context.Context, c *ceph.Container, url, want, username, passw
 
 func decodeProbeReport(data []byte) (probeReport, error) {
 	var report probeReport
-	if err := json.Unmarshal(data, &report); err != nil || !report.Finished {
+	if err := strictjson.Decode(data, &report, strictjson.Options{RejectNull: true}); err != nil || !report.Finished {
 		return probeReport{}, errors.New("decode dashboard readiness probe report")
 	}
 	return report, nil
@@ -212,7 +213,7 @@ func checkReadiness(report probeReport, active string) error {
 		return fmt.Errorf("dashboard %s answered HTTP %d %s", summaryPath, result.Status, result.Error)
 	}
 	var answered summary
-	if err := json.Unmarshal([]byte(result.Body), &answered); err != nil || answered.ManagerID == "" {
+	if err := strictjson.Decode([]byte(result.Body), &answered, strictjson.Options{RejectNull: true}); err != nil || answered.ManagerID == "" {
 		return fmt.Errorf("decode dashboard %s", summaryPath)
 	}
 	if answered.ManagerID != active {

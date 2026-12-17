@@ -41,8 +41,8 @@ var errStoppedTarget = errors.New("original stopped MDS name is still registered
 // one pass: each filesystem's membership and, for the owned one, its policy and
 // survivors; then the standbys and the attached pools.
 func DecodeStopped(data []byte, want StoppedExpectation) (*StoppedState, error) {
-	var native globalMap
-	if DecodeJSON(data, &native) != nil || native.Standbys == nil || native.Filesystems == nil {
+	native, decodeErr := DecodeGlobal(data)
+	if decodeErr != nil {
 		return nil, errors.New("decode stopped MDS global map")
 	}
 	s := newSeen()

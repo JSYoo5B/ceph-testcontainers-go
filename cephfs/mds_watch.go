@@ -2,13 +2,13 @@ package cephfs
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
 )
@@ -44,12 +44,15 @@ const mdsWatchOperation = "watch MDSs"
 // separated by a gap, or simply by the polling interval, do not establish the
 // transitions in between.
 type MDSWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload            *FilesystemStatus
 	Sequence           uint64
 	Kind               ceph.WatchEventKind
 	Started, Finished  time.Time
 	Epoch, MDSMapEpoch uint64
-	Status             FilesystemStatus
-	Err                error
+	// Deprecated: As of v1.4.0, use Payload.
+	Status FilesystemStatus
+	Err    error
 }
 
 // MDSWatch is a running watch of one filesystem's MDS ranks and standbys. One
@@ -186,6 +189,9 @@ func startMDSWatch(ctx context.Context, settings watch.Settings, name string, re
 			if err == nil {
 				e.Epoch, e.MDSMapEpoch, e.Status = s.epoch, s.mdsMapEpoch, cloneFilesystemStatus(s.status)
 			}
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})
@@ -193,19 +199,6 @@ func startMDSWatch(ctx context.Context, settings watch.Settings, name string, re
 		return nil, err
 	}
 	return &MDSWatch{stream: stream}, nil
-}
-
-// watchedFSMapSchema is the presence view of the FSMap fields that the
-// watch's permanent refusals rest on. A field that is absent or null is nil.
-type watchedFSMapSchema struct {
-	Filesystems *[]struct {
-		ID     *int64 `json:"id"`
-		MDSMap *struct {
-			Name         *string  `json:"fs_name"`
-			MetadataPool *int64   `json:"metadata_pool"`
-			DataPools    *[]int64 `json:"data_pools"`
-		} `json:"mdsmap"`
-	} `json:"filesystems"`
 }
 
 // checkWatchedFSMap confirms that an FSMap which lacks the watched filesystem,
@@ -216,22 +209,19 @@ type watchedFSMapSchema struct {
 // unnamed entry or an empty data_pools list, is a gap, because a later read
 // can still show the filesystem unchanged.
 func checkWatchedFSMap(data []byte, name string) error {
-	var schema watchedFSMapSchema
-	if err := json.Unmarshal(data, &schema); err != nil {
+	schema, err := mdsmap.DecodeGlobal(data)
+	if err != nil {
 		return fmt.Errorf("decode cephfs FSMap: %w", err)
 	}
-	if schema.Filesystems == nil {
-		return errors.New("decode cephfs FSMap: the filesystems list is missing")
-	}
 	for i, filesystem := range *schema.Filesystems {
-		m := filesystem.MDSMap
+		m := filesystem.Map
 		if m == nil || m.Name == nil || *m.Name == "" {
 			return fmt.Errorf("decode cephfs FSMap: filesystem entry %d has no name", i)
 		}
 		if *m.Name != name {
 			continue
 		}
-		if filesystem.ID == nil || *filesystem.ID < 0 || m.MetadataPool == nil || *m.MetadataPool < 0 || m.DataPools == nil || len(*m.DataPools) == 0 || slices.ContainsFunc(*m.DataPools, func(id int64) bool { return id < 0 }) {
+		if filesystem.ID == nil || *filesystem.ID < 0 || m.Metadata == nil || *m.Metadata < 0 || m.Data == nil || len(*m.Data) == 0 || slices.ContainsFunc(*m.Data, func(id int64) bool { return id < 0 }) {
 			return fmt.Errorf("decode cephfs FSMap: the entry of cephfs %q lacks a valid ID, metadata pool or data pool", name)
 		}
 	}

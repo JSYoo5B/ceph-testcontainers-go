@@ -2,7 +2,6 @@ package kernelclient
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -23,7 +23,7 @@ func ClusterFSID(ctx context.Context, operation string, command func(context.Con
 	var out struct {
 		FSID string `json:"fsid"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
+	if err := strictjson.Decode(data, &out, strictjson.Options{RejectNull: true}); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
 		return "", fmt.Errorf("%s: invalid cluster FSID output", operation)
 	}
 	return out.FSID, nil

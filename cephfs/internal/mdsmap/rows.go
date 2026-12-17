@@ -37,6 +37,7 @@ type Scope struct {
 
 // Row is one daemon row of the map, with its laggy mark.
 type Row struct {
+	Owned bool            `json:"owned"`
 	Name  *string         `json:"name"`
 	GID   *uint64         `json:"gid"`
 	Rank  *int            `json:"rank"`
@@ -45,8 +46,12 @@ type Row struct {
 	Laggy json.RawMessage `json:"laggy_since"`
 }
 
-// globalMap is the document of `fs dump`.
-type globalMap struct {
+// GlobalMap is the document of `fs dump`.
+type GlobalMap struct {
+	Epoch        uint64 `json:"epoch"`
+	FeatureFlags struct {
+		EnableMultiple bool `json:"enable_multiple"`
+	} `json:"feature_flags"`
 	Standbys    *[]Row             `json:"standbys"`
 	Filesystems *[]filesystemEntry `json:"filesystems"`
 }
@@ -59,6 +64,7 @@ type filesystemEntry struct {
 
 // mapFields is the mdsmap of one filesystem entry.
 type mapFields struct {
+	Epoch    uint64             `json:"epoch"`
 	Name     *string            `json:"fs_name"`
 	Max      *int               `json:"max_mds"`
 	Wanted   *int               `json:"standby_count_wanted"`
@@ -250,4 +256,14 @@ func IdentityPresent(data []byte, entity string) (bool, error) {
 		names[*entry.Entity] = true
 	}
 	return names[entity], nil
+}
+
+// DecodeGlobal decodes the common fs dump wire shape. Each operation decides
+// which topology fields must be present for its own identity checks.
+func DecodeGlobal(data []byte) (GlobalMap, error) {
+	var native GlobalMap
+	if DecodeJSON(data, &native) != nil || native.Filesystems == nil || native.Standbys == nil {
+		return GlobalMap{}, errors.New("decode FSMap: invalid document or missing filesystems or standbys")
+	}
+	return native, nil
 }

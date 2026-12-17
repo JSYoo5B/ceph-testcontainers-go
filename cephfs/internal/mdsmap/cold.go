@@ -22,8 +22,8 @@ type ColdExpectation struct {
 // takes no lock, reads no filesystem record, roster or container and starts no
 // command. It refuses up:oneshot-replay.
 func DecodeCold(data []byte, want ColdExpectation) error {
-	var native globalMap
-	if DecodeJSON(data, &native) != nil || native.Standbys == nil || native.Filesystems == nil {
+	native, decodeErr := DecodeGlobal(data)
+	if decodeErr != nil {
 		return errors.New("decode cold MDS map")
 	}
 	s := newSeen()

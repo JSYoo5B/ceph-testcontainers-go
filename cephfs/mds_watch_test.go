@@ -829,3 +829,12 @@ func TestMDSWatchEndsWhenTheFixtureEnds(t *testing.T) {
 		})
 	}
 }
+
+func TestFSMapReadersRefuseMalformedLists(t *testing.T) {
+	for _, input := range []string{`{"filesystems":[]}`, `{"filesystems":[],"standbys":null}`, `{"filesystems":[],"standbys":[],"standbys":[]}`, `{"filesystems":[],"STANDBYS":[]}`} {
+		_, err := fsbase.DecodeFSMap([]byte(input))
+		if err == nil || checkWatchedFSMap([]byte(input), "sample") == nil {
+			t.Errorf("accepted malformed map %s", input)
+		}
+	}
+}
