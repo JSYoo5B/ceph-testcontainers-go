@@ -27,7 +27,8 @@ type TimingProfile struct {
 
 // OverrideTiming applies profile to this filesystem's current owned active
 // MDSs. An unqualified release returns ceph.ErrUnsupported with the MDS
-// target and observed Version in a *ceph.OperationError. DirectoryPins requires their effective mds_tick_interval to be five
+// target and observed Version in a *ceph.OperationError.
+// DirectoryPins requires their effective mds_tick_interval to be five
 // seconds and sets a separate central entry for each selected daemon to one.
 // Every tracked MDS, including a standby, must retain confirmed ownership;
 // an edited or partially started tracked daemon makes the profile unavailable.
