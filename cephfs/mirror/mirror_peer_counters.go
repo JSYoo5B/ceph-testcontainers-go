@@ -14,40 +14,42 @@ import (
 const peerCounterGroup = "cephfs_mirror_peers"
 
 // Counters reads one native counter group and its schema from this owned
-// daemon's admin socket. The gate and socket read share a 30-second budget
-// bounded by ctx. It preserves separate labeled rows. Use PeerCounters
+// daemon's admin socket. The fixture gate waits for ctx, then the
+// socket read has at most 30 seconds. It preserves separate labeled rows. Use PeerCounters
 // to verify the binding to a particular peer UUID.
 //
 //purpose:observation
 func (daemon *Daemon) Counters(ctx context.Context, group string) (ceph.CounterSnapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := daemon.lockCounterSource(ctx); err != nil {
+	if err := daemon.lockCounterOwner(ctx); err != nil {
 		return ceph.CounterSnapshot{}, err
 	}
 	defer daemon.owner.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := daemon.lockCounterMember(ctx); err != nil {
+		return ceph.CounterSnapshot{}, err
+	}
 	defer daemon.mu.Unlock()
 	return perfcounter.Read(ctx, daemon.Container, "cephfs-mirror."+daemon.registeredName, cephFSMirrorAdminSocket, group)
 }
 
-// lockCounterSource pins membership and excludes Terminate until the caller
-// releases daemon.mu and then owner.mu.
-func (daemon *Daemon) lockCounterSource(ctx context.Context) error {
+func (daemon *Daemon) lockCounterOwner(ctx context.Context) error {
 	if daemon == nil || daemon.owner == nil {
 		return cephFSRefusal("CephFS mirror daemon has no owner")
 	}
+	return daemon.owner.lock(ctx)
+}
+
+// lockCounterMember pins membership under the fixture gate and excludes
+// Terminate until the caller releases daemon.mu.
+func (daemon *Daemon) lockCounterMember(ctx context.Context) error {
 	m := daemon.owner
-	if err := m.lock(ctx); err != nil {
-		return err
-	}
 	if err := clusterutil.LockMutex(ctx, &daemon.mu); err != nil {
-		m.mu.Unlock()
 		return err
 	}
 	if daemon.removed || !m.roster.has(daemon) || daemon.DaemonName != daemon.registeredName ||
 		daemon.Container == nil || daemon.registeredID == "" || daemon.GetContainerID() != daemon.registeredID {
 		daemon.mu.Unlock()
-		m.mu.Unlock()
 		return cephFSRefusal("CephFS mirror daemon is no longer the registered container")
 	}
 	return nil
@@ -82,11 +84,14 @@ type PeerCounters struct {
 func (daemon *Daemon) PeerCounters(ctx context.Context, peerID string) (PeerCounters, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := daemon.lockCounterSource(ctx); err != nil {
+	if err := daemon.lockCounterOwner(ctx); err != nil {
 		return PeerCounters{}, err
 	}
 	m := daemon.owner
 	defer m.mu.Unlock()
+	if err := daemon.lockCounterMember(ctx); err != nil {
+		return PeerCounters{}, err
+	}
 	defer daemon.mu.Unlock()
 	if peerID == "" || peerID != m.peer.id || m.peer.pendingImport != nil || !m.pair.identityConfirmed {
 		return PeerCounters{}, cephFSObserveGuard("CephFS mirror does not own this active peer")

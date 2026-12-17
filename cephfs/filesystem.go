@@ -69,7 +69,7 @@ type MDS struct {
 	testcontainers.Container
 	// DaemonName is a copy of the static native name. Edits do not select another daemon.
 	DaemonName string
-	// Deprecated: As of v1.4.0, use DaemonName. An edited ID can still fail identity checks.
+	// Deprecated: As of v1.3.0, use DaemonName. An edited ID can still fail identity checks.
 	ID             string
 	FilesystemName string
 	identity       *cephFSMDSIdentity
@@ -83,7 +83,9 @@ type MDS struct {
 // FilesystemName is what clients pass as libcephfs filesystem_name. The
 // embedded container is nil while a NoInitialMDS filesystem is cold and moves
 // to a surviving daemon when the original is retired; use MDSs for the
-// topology.
+// topology. Calling the promoted Terminate directly removes only that
+// embedded MDS container. It does not remove the filesystem or retire the
+// MDS from the fixture inventory. Terminate the cluster for full cleanup.
 //
 // Admitted operations share a setup gate across all filesystems of this
 // cluster. Even a native quiesce --await-for holds it. Calls wait within the

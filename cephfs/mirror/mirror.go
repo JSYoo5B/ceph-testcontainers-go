@@ -219,9 +219,6 @@ type cephFSPeerIdentity struct {
 // authorizes client.tc-cephfs-peer-<suffix> with rwps on / of the destination
 // filesystem. Pass the embedded *ceph.Container of a *cephfs.Container, such as
 // cluster.Container.
-// This local snapshot waits for concurrent topology edits to finish.
-// Its slice-only signature cannot report cancellation or distinguish it
-// from an empty inventory.
 //
 //purpose:construction
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
@@ -565,7 +562,9 @@ func (mirror *Container) RegisteredDirectories() []string {
 
 // Daemons returns the owned daemon inventory sorted by DaemonName, including
 // stopped and partially started processes. The returned slice is a copy.
-// Native assignment convergence is asynchronous.
+// Native assignment convergence is asynchronous. This local snapshot waits
+// for the fixture lock without a context, including during daemon startup.
+// The slice-only result cannot report cancellation.
 //
 //purpose:observation
 func (mirror *Container) Daemons() []*Daemon {

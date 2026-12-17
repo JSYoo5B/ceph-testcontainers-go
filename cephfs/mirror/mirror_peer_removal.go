@@ -44,6 +44,9 @@ type PeerRemovalDaemonStatus struct {
 
 // BeginPeerRemoval validates every current owned daemon's original running
 // process, filesystem watcher and exact peer command before issuing removal.
+// Pass the canonical UUID of the currently registered peer as id. It binds
+// the receipt and retries to the intended peer so a stale request cannot
+// remove a replacement peer.
 // Stopped/zero-daemon and partial cohorts are refused before mutation; RemovePeer
 // retains its existing policy-request contract for those topologies.
 // The same UUID can be retried after an uncertain response. Rebootstrap and

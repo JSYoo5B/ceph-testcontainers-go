@@ -34,12 +34,46 @@ its caller context and starting the bootstrap timeout. Bootstrap, readiness
 waits and topology operations are bounded by the
 cluster's startup timeout, 3 minutes by default. Change it with
 `ceph.WithStartupTimeout(d)`. The shorter of the startup timeout and your
-context deadline applies to each operation. This covers, for example,
-bootstrap, `AddOSD`, `OSDContainer.Remove`, `WaitForClean`, `WaitForPGClean`,
-`WaitForQuorum`, `Pool.WaitForPGCount`, `DeepScrubPG`, `RepairPG`,
-`cephfs.Filesystem.WaitReady`, `subvolume.Clone.Wait` and the typed RGW
-user, account and placement helpers. The same limit applies to these calls:
+context deadline applies to each bounded step. The limit follows the cluster
+that owns the step, including when another API calls it as part of a larger
+operation. The cap applies to the following steps, including the same steps
+inside watches and higher-level helpers. It does not limit the lifetime of a
+watch. Unless the operation includes lock acquisition in its budget, the
+caller context controls that wait.
 
+- Cluster `Run` bootstrap, service and auxiliary client startup, host port
+  reservations, daemon readiness, `AddMonitor`, `AddManager`, `AddOSD`,
+  their handle `Remove` operations, `RefreshMonitorConfig` and
+  `RefreshClientMonitorConfig`. The latter also has its own refresh limit.
+- Monitor and OSD `Detach`, `Reopen` and `OpenOfflineTool`, monitor `Replace`
+  and `LocalStatus`, OSD `Release`, `SetIn`, `EffectiveConfig`, `Capacity`,
+  `DetachedOSD.Checkpoint` and checkpoint `Restore` and `Close`. The cap also
+  applies to daemon `AdminSocket` commands and manager and OSD `RotateKey`.
+- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
+  `Delete`, and revocation handle `Restore`.
+- `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
+  `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
+- `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
+  `SetQuota`, `SetReplication`, the corresponding pool policy overrides,
+  `OverridePGPrimary` and the handles' `Restore` operations. The read-only
+  `Pool.Status` uses the caller context alone.
+- Observer reads through the topology gate with the cluster budget are
+  `Pools`, `Configuration`, `BlocklistEntries`, `MGRModules`, `OSDFlags`,
+  `OSDStates`, `ManagerServices`, `PGInconsistencies`, `ObjectWatchers`
+  and `CRUSHHierarchy`.
+- CephFS setup and removal, `Filesystem.WaitReady`, `Filesystem.ScaleMDS`
+  (including first daemon admission), `MDS.AddReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
+  admitted through the shared setup gate (including subvolume, snapshot
+  and clone operations such as `subvolume.Clone.Wait`) use the owning cluster limit after admission.
+  Setup gate acquisition itself uses the caller context.
+- RGW gateway startup, readiness, removal and typed user, account and placement operations
+  use the cluster limit, as do `Gateway.ReplaceTLS`, `Gateway.OverrideTLS`,
+  `TLSOverrideHandle.Restore` and TLS listener readiness.
+- Override operations using the shared apply and restore protocol include
+  both application and handle `Restore`. The entry points are `override.SetConfig`,
+  `SetFullRatios`, `SetMessengerPolicy`, `SetOSDFlag`, `SetIndividualOSDNoOut`,
+  `SetIndividualOSDFlag`, `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
+  a further five-second cap.
 - RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
   `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
   `rbd.ImageClients`, including pool setup for mirroring.
@@ -59,7 +93,7 @@ shorten:
 | --- | --- |
 | RBD mirror daemon readiness | 1 minute |
 | CephFS mirror daemon readiness | 2 minutes |
-| Both mirror Daemon.Counters calls including lock wait | 30 seconds |
+| Both mirror `Daemon.Counters` calls | 30 seconds for the read after waiting for the fixture gate under the caller context |
 | `rbdmirror.Container.WaitReplayReady`, `WaitReceiverReady` | 4 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
 | `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |

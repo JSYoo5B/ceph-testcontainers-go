@@ -244,8 +244,7 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // common utilities, and is refused when it is known to be another role of a
 // cluster (for example its essential image). Use the destination's RBDAux image
 // for the mirror daemons. Setup clients use their own cluster's Client image.
-// ceph.FactsOf
-// returns the snapshot containing each cluster's ImageSet. Pass the Config
+// ceph.FactsOf returns the snapshot containing each cluster's ImageSet. Pass the Config
 // through exactly one WithConfig among opts. Enable each intended source
 // image through EnableImage or the RBD CLI in image scope. Pool scope
 // automatically enrolls journal-enabled images. Snapshot images need subsequent
@@ -266,7 +265,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // Docker host namespace; bridge-mode daemons attach to both cluster networks.
 // Initial daemon names are a through z, then node-27 and onward. A process's
 // socket readiness does not guarantee pool discovery or leader convergence;
-// query the daemon Status for native election state.
+// Daemon.Status reads one socket without confirming the peer or cohort.
+// Use ReceiverStatus to check the expected receiver cohort and peer.
 // Named namespace setup initializes a disabled default namespace as init-only
 // (in image mode on Ceph 19, which has no init-only), preserving an existing active default policy. Existing target scope, remote
 // namespace mapping and configured site names must match; this method does not
@@ -568,13 +568,16 @@ func validateRBDMirrorDaemonName(name string) error {
 // installs the new peer generation; waits already running never adopt it, and
 // Namespace views must be bound again.
 //
-// Deprecated: As of v1.4.0, use RebootstrapPeer.
+// Deprecated: As of v1.3.0, use RebootstrapPeer.
 //
 //purpose:condition
 func (m *Container) Rebootstrap(ctx context.Context) error { return m.rebootstrap(ctx, nil) }
 
 // RebootstrapPeer refreshes the destination receiving peer and returns its
-// confirmed UUID. A successful refresh invalidates existing namespace views.
+// confirmed UUID. Changing remote monitor addresses invalidates the session
+// evidence pinned by watches and namespace views, even if the UUID survives.
+// The generation ends at the first native change, including on later failure.
+// Existing waits never adopt the replacement generation.
 // Bind them again and check ReceiverStatus before relying on replay.
 //
 //purpose:condition
