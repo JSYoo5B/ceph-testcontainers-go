@@ -264,12 +264,13 @@ func (v *validator) run(limits Limits) (Report, error) {
 		switch {
 		case subsecond >= fraction:
 			return verdict(report, Malformed, fmt.Sprintf("record %d timestamp fraction %d is not below %d", index, subsecond, fraction)), nil
-		case captured > limits.MaxRecordBytes:
-			return verdict(report, Malformed, fmt.Sprintf("record %d captured length %d exceeds the %d-byte record bound", index, captured, limits.MaxRecordBytes)), nil
 		case report.SnapLen != 0 && captured > report.SnapLen:
 			return verdict(report, Malformed, fmt.Sprintf("record %d captured length %d exceeds snaplen %d", index, captured, report.SnapLen)), nil
 		case captured > original:
 			return verdict(report, Malformed, fmt.Sprintf("record %d captured length %d exceeds its original length %d", index, captured, original)), nil
+		case captured > limits.MaxRecordBytes:
+			return verdict(report, LimitExceeded, fmt.Sprintf("record %d captured length %d exceeds the %d-byte record bound", index, captured, limits.MaxRecordBytes)), nil
+
 		}
 		copied, err := v.skip(int64(captured))
 		if errors.Is(err, errShort) {
