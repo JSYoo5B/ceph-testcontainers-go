@@ -44,7 +44,10 @@ func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, err
 }
 
 // Managers returns sorted owned candidate descriptors. The returned slice is
-// independent; descriptors and containers stay owned by the cluster. Stop the active manager's container (ManagerStatus names it) to
+// independent; descriptors and containers stay owned by the cluster.
+// A partial start can leave a descriptor with a nil Container. Check
+// manager.Container != nil before using embedded methods.
+// Stop the active manager's container (ManagerStatus names it) to
 // make a standby take over, or the only manager to test behaviour without one.
 //
 //purpose:observation
@@ -67,7 +70,9 @@ func (c *Container) Managers(ctx context.Context) ([]*ManagerContainer, error) {
 // Monitors returns the owned MON membership sorted by daemon name, waiting for the topology only while ctx remains active.
 //
 // The returned slice is independent; descriptors and containers stay owned by
-// the cluster. Stop and Start on a handle inject failures and keep the
+// the cluster. A partial start or replacement can leave a descriptor with
+// a nil Container. Check monitor.Container != nil before using embedded methods.
+// Stop and Start on a handle inject failures and keep the
 // monitor's store; MonitorContainer.Remove changes membership. When a majority
 // is stopped, quorum is lost and new clients cannot authenticate; after the
 // monitors start again, existing and new sessions work. On a bridge network a

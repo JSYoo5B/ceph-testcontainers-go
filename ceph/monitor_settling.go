@@ -176,8 +176,9 @@ func (m monitorSettling) barrier(ctx context.Context, mon monitorRoute, mons []m
 	if result.ExitCode != 0 {
 		return fmt.Errorf("auth add exited %d", result.ExitCode)
 	}
-	// The identity has no capabilities; remove it best effort.
-	_, _ = m.command(ctx, "ceph", "--connect-timeout", "5", "auth", "rm", entity)
+	if _, err := m.command(ctx, "ceph", "--connect-timeout", "5", "auth", "rm", entity); err != nil {
+		return fmt.Errorf("remove MON barrier identity %s: %w", entity, err)
+	}
 	picked := 0
 	for _, line := range strings.Split(string(result.Stderr), "\n") {
 		if !strings.Contains(line, "picked mon.") {

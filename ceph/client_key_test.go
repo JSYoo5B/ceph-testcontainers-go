@@ -126,8 +126,8 @@ func TestReplaceClientKeyRefusesBeforeAnyChange(t *testing.T) {
 			foreign.owner = &Container{}
 			return &foreign
 		},
-		"revoked client": func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
-			client.revoked = true
+		"removed client": func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
+			client.removed = true
 			return client
 		},
 	} {
@@ -380,8 +380,8 @@ func TestClientOperationsSettleEarlierChanges(t *testing.T) {
 			future := w.clone()
 			future.releaseAll()
 			if test.op == "remove" && test.applies {
-				if err == nil || !client.revoked {
-					t.Fatalf("a replacement after a removal that applied returned %v (revoked %t)", err, client.revoked)
+				if err == nil || !client.removed {
+					t.Fatalf("a replacement after a removal that applied returned %v (removed %t)", err, client.removed)
 				}
 				if _, ok := future.clients["client.app"]; ok {
 					t.Fatal("the identity came back")
@@ -523,7 +523,7 @@ func TestCopiedClientDescriptorsGoStale(t *testing.T) {
 			t.Fatalf("WithIdentity after a removal through a copy returned %v", err)
 		}
 		removals := w.counts["remove"]
-		if err := client.Delete(t.Context()); err != nil || !client.revoked || w.counts["remove"] != removals {
+		if err := client.Delete(t.Context()); err != nil || !client.removed || w.counts["remove"] != removals {
 			t.Fatalf("DeleteClient after a removal through a copy returned %v", err)
 		}
 	})

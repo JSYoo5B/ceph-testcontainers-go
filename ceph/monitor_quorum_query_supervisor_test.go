@@ -355,11 +355,23 @@ func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
 	// observations are delayed past its intrinsic expiry. Every individual
 	// verifier accepts the stale evidence; only the bound on the end of the
 	// observations rejects it.
-	late := runMonitorQuorumHang(t, 0, "import os\nos.setsid()\n"+monitorQuorumOwnedDescendant)
+	const expired = "open(sys.argv[1]+'.expired','w').close()\n"
+	late := runMonitorQuorumHang(t, 0, "import os\nos.setsid()\n"+monitorQuorumOwnedDescendant+expired)
 	if before, err := os.ReadFile(late.HeartbeatPath); err != nil || len(before) == 0 {
 		t.Fatalf("escaped descendant was not active before the delay: %d, %v", len(before), err)
 	}
-	time.Sleep(1600 * time.Millisecond)
+	// Wait for the last heartbeat rather than guessing when Python started.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := os.Stat(late.HeartbeatPath + ".expired")
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
+			t.Fatalf("waiting for natural expiry: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if settleErr := monitorQuorumObserveSettlement(t, python, &late); settleErr != nil {
 		t.Fatalf("delayed observation was expected to look settled through natural expiry: %v", settleErr)
 	}

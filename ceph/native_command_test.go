@@ -503,21 +503,26 @@ func gone(t *testing.T, pid int, what string) {
 
 // nativeWaiter publishes its PID and a descendant's PID below pids/name and
 // waits; only a kill or its 20 second bound ends it.
-const nativeWaiter = `import os,subprocess,sys,time
+// Skip site initialization and fork directly so both PIDs are published
+// within the short child budget even on a busy test host.
+const nativeWaiter = `import os,sys,time
 pids,name=sys.argv[1],sys.argv[2]
 def publish(role,pid):
  path=os.path.join(pids,name+'.'+role)
  with open(path+'.tmp','w') as f: f.write(str(pid))
  os.rename(path+'.tmp',path)
-child=subprocess.Popen([sys.executable,'-c','import time\nd=time.monotonic()+20\nwhile time.monotonic()<d: time.sleep(0.05)'])
-publish('descendant',child.pid)
+child=os.fork()
+if child==0:
+ time.sleep(20)
+ os._exit(0)
+publish('descendant',child)
 publish('command',os.getpid())
 deadline=time.monotonic()+20
 while time.monotonic()<deadline: time.sleep(0.01)
 `
 
 func waiterCommand(target *nativeTarget, name string, timeout time.Duration) NativeCommand {
-	return NativeCommand{Argv: []string{"python3", "-c", nativeWaiter, target.pids(), name}, Timeout: timeout,
+	return NativeCommand{Argv: []string{"python3", "-S", "-c", nativeWaiter, target.pids(), name}, Timeout: timeout,
 		MaxStdout: 4096, MaxStderr: 4096, Label: "waiter " + name}
 }
 

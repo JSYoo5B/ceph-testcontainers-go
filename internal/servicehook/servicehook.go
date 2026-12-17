@@ -39,7 +39,7 @@ type hooks interface {
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
 	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
-	ClientRevoked(client *ceph.ClientConfig) bool
+	ClientRemoved(client *ceph.ClientConfig) bool
 	ClonePool(config ceph.PoolConfig) ceph.PoolConfig
 	Closed(c *ceph.Container) bool
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
@@ -120,8 +120,8 @@ func ClientDeleted(client *ceph.ClientConfig) { get().ClientDeleted(client) }
 // ClientKeyring returns the keyring retrieved when the client was created.
 func ClientKeyring(client *ceph.ClientConfig) []byte { return get().ClientKeyring(client) }
 
-// ClientRevoked reports a client identity known to be deleted.
-func ClientRevoked(client *ceph.ClientConfig) bool { return get().ClientRevoked(client) }
+// ClientRemoved reports a client identity known to be deleted.
+func ClientRemoved(client *ceph.ClientConfig) bool { return get().ClientRemoved(client) }
 
 // ClonePool returns a copy of config that shares no storage with it, so a
 // service never aliases a pool configuration that ceph clones.

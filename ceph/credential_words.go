@@ -23,8 +23,10 @@ var (
 // argument or quoted credential field in line with [REDACTED]. A value is
 // one shell word: single-quoted runs, double-quoted runs with backslash
 // escapes, backslash-escaped characters and their concatenation, so the
-// xtrace form 'a'\”b' and "a\" b" are masked whole. A value whose quote is
-// not closed is masked to the end of the line.
+// following words are masked whole. An unclosed quote masks the rest of the line.
+//
+//	'a'\''b'
+//	"a\" b"
 func redactCredentialWords(line string) string {
 	type span struct{ start, end int }
 	var spans []span

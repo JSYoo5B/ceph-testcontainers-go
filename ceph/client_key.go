@@ -16,6 +16,7 @@ import (
 
 // clientRecord is the auth entry of a client identity as the MONs hold it.
 type clientRecord struct {
+	credentialRedaction
 	exists bool
 	key    string
 	caps   map[string]string
@@ -176,7 +177,7 @@ func (c *Container) admitActiveClient(client *ClientConfig) error {
 	if c.closed {
 		return errClusterTerminated
 	}
-	if !client.created || !client.ready || client.revoked {
+	if !client.created || !client.ready || client.removed {
 		return errors.New("cephx client must be an active identity created by this cluster")
 	}
 	return nil
@@ -310,7 +311,7 @@ func (l authLedger) restoreClient(ctx context.Context, state *clientRevocationSt
 // add applied. It refuses an identity with another key, or one that was
 // created again after its revocation. An earlier removal that turns out to
 // have applied makes it a no-op. The caller holds c.mu and has admitted a
-// created, not revoked descriptor.
+// created, not removed descriptor.
 func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) error {
 	if err := l.settleClient(ctx, client.name); err != nil {
 		return err
@@ -318,7 +319,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 	if _, ok := l.authRecords.confirmedKey(client.name); !ok {
 		// An earlier removal, maybe through a copy of the descriptor,
 		// turned out to have applied.
-		client.revoked = true
+		client.removed = true
 		return nil
 	}
 	// The revocation belongs to the identity, whichever descriptor of the
@@ -338,12 +339,12 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 			deleted()
 			return nil
 		case !current.equal(revocation.original):
-			return invalid(fmt.Errorf("cephx identity %s was created again with another key or other capabilities; refusing revocation", client.name))
+			return invalid(fmt.Errorf("cephx identity %s was created again with another key or other capabilities; refusing removal", client.name))
 		}
 		err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
 		return err
 	}
-	// A creation that failed after auth add applied can be revoked as well.
+	// A creation that failed after auth add applied can be removed as well.
 	if err := l.checkCurrentClient(client); err != nil {
 		return err
 	}
@@ -352,7 +353,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 		return err
 	}
 	if !current.exists || current.key != clientKey(client.keyring, client.name) {
-		return invalid(fmt.Errorf("cephx identity %s has a different key; refusing revocation", client.name))
+		return invalid(fmt.Errorf("cephx identity %s has a different key; refusing removal", client.name))
 	}
 	err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
 		l.clientDeleted(client)
@@ -361,9 +362,9 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 }
 
 // clientDeleted records that client's identity is gone: the descriptor is
-// revoked and the identity has no confirmed key. The caller holds c.mu.
+// removed and the identity has no confirmed key. The caller holds c.mu.
 func (l authLedger) clientDeleted(client *ClientConfig) {
-	client.revoked = true
+	client.removed = true
 	l.authRecords.confirmKey(client.name, "")
 }
 

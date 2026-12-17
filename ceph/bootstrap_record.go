@@ -34,6 +34,7 @@ import (
 // methods call only their pinned collaborators, and that the type adds no
 // mutex.
 type bootstrapRecord struct {
+	credentialRedaction
 	mu          sync.RWMutex
 	config      []byte
 	keyring     []byte

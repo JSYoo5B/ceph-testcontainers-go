@@ -53,8 +53,8 @@ func TestCephFSAuthorizationContextPublicAdmissionDeadline(t *testing.T) {
 						t.Fatal("fresh authorization did not confirm its original isolated subvolume")
 					}
 				case "deauthorize":
-					if !grant.identity.deauthorized || clientRevoked(grant.identity.client) {
-						t.Fatal("fresh scoped revocation lost its shared state or revoked the retained MON principal")
+					if !grant.identity.deauthorized || clientRemoved(grant.identity.client) {
+						t.Fatal("fresh scoped revocation lost its shared state or removed the retained MON principal")
 					}
 				case "evict":
 					if cephFSAuthorizationContextMutationCount(native.Calls, "evict") != 1 {
@@ -155,7 +155,7 @@ func TestCephFSAuthorizationContextCanceledAfterClientCreationReturnsClient(t *t
 	fs.Core.Cluster().Container = control
 	grant, err := volume.Authorize(ctx, AuthorizationConfig{ClientID: "writer", Access: "rw"})
 	if !errors.Is(err, context.Canceled) || grant == nil || grant.Client == nil ||
-		grant.Client != grant.identity.client || !clientCreated(grant.Client) || !clientReady(grant.Client) || clientRevoked(grant.Client) ||
+		grant.Client != grant.identity.client || !clientCreated(grant.Client) || !clientReady(grant.Client) || clientRemoved(grant.Client) ||
 		clientOwner(grant.Client) != fs.Core.Cluster() || grant.Client.Name() != "client.writer" ||
 		grant.identity.authorizeAttempted || grant.identity.authorized || grant.identity.deauthAttempted ||
 		len(volume.identity.authorizations) != 0 || native.grants["writer"] != "" {
@@ -206,7 +206,7 @@ func TestCephFSAuthorizationContextFinalReadbackPublishesAuthorizedState(t *test
 	grant, err := volume.Authorize(ctx, AuthorizationConfig{ClientID: "writer", Access: "rw"})
 	if err != nil || !errors.Is(ctx.Err(), context.Canceled) || grant == nil ||
 		!grant.identity.authorizeAttempted || !grant.identity.authorized ||
-		grant.identity.deauthorized || clientRevoked(grant.Client) || len(volume.identity.authorizations) != 1 {
+		grant.identity.deauthorized || clientRemoved(grant.Client) || len(volume.identity.authorizations) != 1 {
 		t.Fatalf("successful final native readback lost authorized bookkeeping after cancellation: %v", err)
 	}
 	assertAdmissionReleased(t, fs)
@@ -253,7 +253,7 @@ func TestCephFSAuthorizationContextFinalReadbackPublishesDeauthorization(t *test
 			copy := *grant
 			copy.Client, copy.AuthID, copy.Access, copy.SubvolumeName, copy.GroupName, copy.Path = nil, "foreign", "r", "foreign", "foreign", "/foreign"
 			if err := (&copy).Deauthorize(ctx); err != nil || !errors.Is(ctx.Err(), context.Canceled) ||
-				!grant.identity.deauthorized || clientRevoked(grant.identity.client) != !retainNeighbor ||
+				!grant.identity.deauthorized || clientRemoved(grant.identity.client) != !retainNeighbor ||
 				!equalAuthorizationCaps(grant.identity.remainingCaps, remaining) {
 				t.Fatalf("final revoke readback lost its confirmed original state: %v", err)
 			}
@@ -456,7 +456,7 @@ func cephFSAuthorizationContextOperation(ctx context.Context, fs *fstest.Filesys
 }
 
 type cephFSAuthorizationContextState struct {
-	attempted, authorized, revokeAttempted, deauthorized, revoked bool
+	attempted, authorized, revokeAttempted, deauthorized, removed bool
 	created, ready                                                bool
 	remaining                                                     map[string]string
 }
@@ -469,7 +469,7 @@ func cephFSAuthorizationContextGrantState(grant *Authorization) cephFSAuthorizat
 	return cephFSAuthorizationContextState{
 		attempted: identity.authorizeAttempted, authorized: identity.authorized,
 		revokeAttempted: identity.deauthAttempted, deauthorized: identity.deauthorized,
-		revoked: clientRevoked(identity.client), created: clientCreated(identity.client), ready: clientReady(identity.client),
+		removed: clientRemoved(identity.client), created: clientCreated(identity.client), ready: clientReady(identity.client),
 		remaining: maps.Clone(identity.remainingCaps),
 	}
 }

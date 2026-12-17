@@ -64,8 +64,8 @@ func (serviceHooks) ClientDeleted(client *ClientConfig) {
 // ClientKeyring returns the keyring retrieved when the client was created.
 func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.keyring }
 
-// ClientRevoked reports a client identity known to be deleted.
-func (serviceHooks) ClientRevoked(client *ClientConfig) bool { return client.revoked }
+// ClientRemoved reports a client identity known to be deleted.
+func (serviceHooks) ClientRemoved(client *ClientConfig) bool { return client.removed }
 
 // ClonePool returns a copy of config that shares no storage with it.
 func (serviceHooks) ClonePool(config PoolConfig) PoolConfig { return clonePoolConfig(config) }
@@ -269,7 +269,7 @@ func (serviceHooks) SettleClient(ctx context.Context, c *Container, client *Clie
 	if err := c.authLedger().settleClient(ctx, client.name); err != nil {
 		return err
 	}
-	if client.revoked {
+	if client.removed {
 		return nil
 	}
 	return c.authLedger().checkCurrentClient(client)

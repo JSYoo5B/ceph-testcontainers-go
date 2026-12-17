@@ -50,7 +50,7 @@ func clientReady(client *ceph.ClientConfig) bool {
 	return ready
 }
 
-func clientRevoked(client *ceph.ClientConfig) bool { return servicehook.ClientRevoked(client) }
+func clientRemoved(client *ceph.ClientConfig) bool { return servicehook.ClientRemoved(client) }
 
 func TestCephFSSubvolumeValidationPreventsCommands(t *testing.T) {
 	for _, config := range []Config{
