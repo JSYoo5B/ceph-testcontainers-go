@@ -79,6 +79,21 @@ func TestShellScript(t *testing.T) {
 			t.Fatal("the supervisor kept its marker")
 		}
 	})
+	t.Run("watcher diagnostics stay out of native stderr", func(t *testing.T) {
+		// A shell can report the signaled job between commands, outside
+		// wait's redirection. Emit that diagnostic without racing the watcher.
+		const diagnostic = "Terminated: 15"
+		script := strings.Replace(ShellScript, "\nstopped=0", "\necho '"+diagnostic+"' >&2\nstopped=0", 1)
+		if script == ShellScript {
+			t.Fatal("failed to inject the parent shell diagnostic")
+		}
+		m := marker(t)
+		code, stdout, stderr, _ := runShellScript(t, script, m, "5", "2", "sh", "-c",
+			`printf native; printf '%s' "$1" >&2; exit 3`, "sh", diagnostic)
+		if code != 3 || stdout != "native" || stderr != diagnostic+"\n"+ShellEndPrefix+m+" 3 0\n" {
+			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
+		}
+	})
 	t.Run("no limit", func(t *testing.T) {
 		if code, stdout, _, _ := runShellScript(t, ShellScript, marker(t), "0", "2", "sh", "-c", "sleep 1; echo done"); code != 0 || stdout != "done\n" {
 			t.Fatalf("code %d stdout %q", code, stdout)
