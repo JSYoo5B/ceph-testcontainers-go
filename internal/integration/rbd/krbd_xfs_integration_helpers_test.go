@@ -42,9 +42,9 @@ func checkTreeClones(t *testing.T, tools, kind string, reverse bool, opts ...tes
 		fsMust(t, ctx, writer, `set -e
 mkdir /tmp/tree
 mv /tmp/seed /tmp/tree/payload
-chmod 750 /tmp/tree
+chmod 755 /tmp/tree
 chmod 640 /tmp/tree/payload
-chown -R 1000:1000 /tmp/tree
+chown 1000:1000 /tmp/tree/payload
 mkfs.btrfs -q -K -r /tmp/tree /dev/xvdb </dev/null
 sync`)
 	} else {
@@ -130,7 +130,13 @@ sync`)
 		if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mount.Device, Root: "/", Type: kind, Source: m.Device.Path}) {
 			t.Fatal(got)
 		}
-		if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data /data/payload"); got != "1000:1000 750\n1000:1000 640" {
+		rootMode := "1000:1000 750"
+		if kind == "btrfs" {
+			// mkfs.btrfs -r imports the file, leaving the top-level tree
+			// owned by root. The consumer can update only its own file.
+			rootMode = "0:0 755"
+		}
+		if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data /data/payload"); got != rootMode+"\n1000:1000 640" {
 			t.Fatal(got)
 		}
 		if got := fsMust(t, ctx, sut, digestScript("/data/payload")); got != want {
