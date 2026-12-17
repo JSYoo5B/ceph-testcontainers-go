@@ -30,7 +30,13 @@ import (
 // available MGR, an expectation names the MGR registrations the test
 // requires.
 type Managers struct {
-	Available    bool
+
+	// TODO(v2): Let false skip this check. Managers{Available: false}
+	// would still compile but no longer require the MGR to be unavailable.
+
+	// Available is always compared. False requires the MGR to be unavailable.
+	Available bool
+
 	Active       string
 	ActiveGID    uint64
 	FormerGID    uint64
