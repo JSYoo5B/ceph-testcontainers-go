@@ -7,8 +7,8 @@
 // has a phase that package ceph fixes: network delays are undone first and
 // block I/O tables second, both with the cluster mutex released, then
 // interruptions under it (a failure keeps the network), then pauses, clock
-// offsets and CPU limits last under it. Callers cannot add a phase, change the order or register another
-// cleanup.
+// offsets and finally CPU, I/O and memory limits under it. Callers cannot
+// add a phase, change the order or register another cleanup.
 //
 // Lock rules: Reserve, Settle, Release, Closed, Owns, ClockTarget, OwnedOSD,
 // PoolPolicyReady and PoolState need the cluster mutex, held through

@@ -227,7 +227,7 @@ func setConfigLocked(ctx context.Context, c *ceph.Container, setting ceph.Config
 // If transport failure or that bound loses completion evidence, Restore keeps
 // ownership and returns an error; terminate the disposable cluster in that case.
 //
-//purpose:condition,lifetime
+//purpose:construction,condition,lifetime
 func (change *ConfigHandle) Restore(ctx context.Context) error {
 	if change == nil || change.state == nil {
 		return errors.New("configuration override is unavailable")
