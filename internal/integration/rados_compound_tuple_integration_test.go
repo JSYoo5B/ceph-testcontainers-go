@@ -20,7 +20,7 @@ import (
 // librados write on a disposable cluster. With Docker and the essential and
 // client role images configured, run from the repository root:
 //
-//	go test -tags=integration,topology -timeout=20m -v ./internal/integration -run '^TestRADOSCompoundTupleNoFault$'
+//	go test -tags=all -count=1 -timeout=20m -v ./internal/integration -run '^TestRADOSCompoundTupleNoFault$'
 //
 // Look for RADOS_TUPLE_CONTROL after both reads of the new value.
 // The phase logs include the original completion and the read subresults.

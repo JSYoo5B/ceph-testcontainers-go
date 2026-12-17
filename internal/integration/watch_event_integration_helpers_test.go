@@ -1,4 +1,4 @@
-//go:build all || (integration && features)
+//go:build all || (integration && (features || topology))
 
 package integration_test
 
