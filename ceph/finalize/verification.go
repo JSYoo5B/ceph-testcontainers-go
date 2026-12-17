@@ -38,7 +38,11 @@ type VerificationConfig struct {
 	// "post-test". Names are unique within one Finalization.
 	Name string
 	// Logs and Crashes are the expected events. A log expectation never
-	// matches a crash, nor a crash expectation a log line.
+	// matches a crash, nor a crash expectation a log line. Each event counts
+	// only toward the first matching expectation in slice order with room
+	// under MaxCount. Put required expectations before broad allowances.
+	// Verification rejects an unlimited optional rule that provably covers
+	// a later required rule by the criteria and pattern checks described on LogExpectation.
 	Logs    []LogExpectation
 	Crashes []CrashExpectation
 
@@ -222,6 +226,11 @@ func classifyVerificationLine(line string) (kind LogEvent, envelope verification
 
 // LogExpectation permits, or with Required requires, log events that match
 // all of its non-empty criteria. Pattern is required.
+// An earlier unlimited optional expectation hides a required one when
+// each specified filter also appears on the required expectation and its
+// pattern is identical or matches the required pattern's literal prefix
+// without boundary assertions. Validation checks these cases, not general
+// regular expression containment.
 type LogExpectation struct {
 	// Name identifies the expectation in the report.
 	Name string
@@ -249,7 +258,9 @@ type LogExpectation struct {
 // metadata timestamps are not filtered by VerificationWindow. A required match
 // proves observed new metadata, not occurrence inside the log interval. All
 // non-empty criteria must match; at least one of Daemon, Process and Signature
-// is required.
+// is required. The order and shadowing checks of LogExpectation apply,
+// with Process in place of Event and Signature in place of Pattern. An
+// omitted Signature covers every signature, including missing metadata.
 type CrashExpectation struct {
 	Name     string
 	Required bool
@@ -474,7 +485,47 @@ func normalizeVerificationConfig(config VerificationConfig) (VerificationConfig,
 		}
 		crashes = append(crashes, r)
 	}
+	for _, rules := range [][]*verificationRule{logs, crashes} {
+		for i, need := range rules {
+			if !need.required {
+				continue
+			}
+			for _, earlier := range rules[:i] {
+				if !earlier.required && earlier.max == 0 && earlier.covers(need) {
+					return fail(fmt.Errorf("required expectation %q is unreachable after unlimited optional expectation %q", need.name, earlier.name))
+				}
+			}
+		}
+	}
 	return config, logs, crashes, nil
+}
+
+// covers proves that every event matching need also matches r.
+func (r *verificationRule) covers(need *verificationRule) bool {
+	if (r.daemon != "" && r.daemon != need.daemon) ||
+		(r.event != "" && r.event != need.event) ||
+		(r.process != "" && r.process != need.process) {
+		return false
+	}
+	if r.pattern == nil {
+		return true
+	}
+	// Even .* needs a signature line to match a crash.
+	if need.pattern == nil {
+		return false
+	}
+	pattern := r.pattern.String()
+	if pattern == need.pattern.String() {
+		return true
+	}
+	// A match inside a mandatory substring survives surrounding text
+	// unless it depends on an anchor or a word boundary.
+	if strings.ContainsAny(pattern, "^$") || strings.Contains(pattern, "\\A") || strings.Contains(pattern, "\\z") ||
+		strings.Contains(pattern, "\\b") || strings.Contains(pattern, "\\B") {
+		return false
+	}
+	prefix, _ := need.pattern.LiteralPrefix()
+	return r.pattern.MatchString(prefix)
 }
 
 // verificationDefaults fills the zero fields of config.
