@@ -59,10 +59,12 @@ type ErasureCodeConfig struct {
 	AllowOverwrites bool
 }
 
-// Pool identifies the pool, CRUSH rule and optional EC profile created for a
-// fixture. PoolConfig records the creation request with defaults, not live state.
-// CRUSHRule names the creation rule. Use Status for the current rule ID. Cluster termination
-// disposes of its data together with the rest of the cluster.
+// Pool identifies a pool, its CRUSH rule and optional EC profile.
+// CreatePool sets PoolConfig from the request with defaults. Container.Pool
+// and Observer.Pools set it from the native policy at lookup time. Neither
+// snapshot follows later changes. CRUSHRule names the creation rule on a
+// created handle and is empty on lookup. Use Status for the current rule
+// ID. Cluster termination disposes of the pool data with the cluster.
 //
 // The operations on a pool are methods of its handle. The handle identifies
 // the native pool that it was created for or looked up as, by name and native

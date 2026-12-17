@@ -26,7 +26,7 @@ type ObjectPlacement struct {
 // would compile and silently map a different object.
 
 // ObjectPlacement takes object before namespace. It asks Ceph where object maps at the returned epoch. Pass
-// "" for the default namespace. Use UTF-8 names up to 1024 bytes without controls or
+// "" for the default namespace. Use valid UTF-8 names without NUL or
 // a leading dash. The native reply echoes namespace/object as one string,
 // so the original arguments are retained separately.
 //
@@ -46,10 +46,10 @@ func (p *Pool) ObjectPlacement(ctx context.Context, object, namespace string) (O
 	if err := validateExistingPoolName(p.Name); err != nil {
 		return ObjectPlacement{}, err
 	}
-	if err := validateRADOSArgument("object", object, false); err != nil {
+	if err := validateRADOSArgument("object", object, false, radosJSON); err != nil {
 		return ObjectPlacement{}, err
 	}
-	if err := validateRADOSArgument("namespace", namespace, true); err != nil {
+	if err := validateRADOSArgument("namespace", namespace, true, radosJSON); err != nil {
 		return ObjectPlacement{}, err
 	}
 	var result ObjectPlacement

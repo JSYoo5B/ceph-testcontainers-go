@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -80,6 +81,24 @@ func TestObjectPlacementRejectsInvalidArguments(t *testing.T) {
 	for _, args := range [][2]string{{"", ""}, {"--help", ""}, {"a", "-f"}, {"a", "a\x00b"}, {"\xff", ""}} {
 		if _, err := pool.ObjectPlacement(t.Context(), args[0], args[1]); err == nil || len(ctr.calls) != 0 {
 			t.Fatalf("%q: %v, calls %v", args, err, ctr.calls)
+		}
+	}
+}
+
+func TestPlacementKeepsJSONNameAcceptance(t *testing.T) {
+	for _, name := range []string{"a\tb", "a\nb", "a\x7fb", "a\u0085b", strings.Repeat("x", 1025), strings.Repeat("x", 2048)} {
+		cluster, ctr := newPoolPGFixture()
+		encoded, err := json.Marshal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctr.outputs[2] = strings.Replace(scopedMapping, `"scope/held"`, string(encoded), 1)
+		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), name, "")
+		if err != nil || got.Object != name {
+			t.Fatalf("placement rejected a released name: %v", err)
+		}
+		if validateRADOSArgument("object", name, false, radosLines) == nil {
+			t.Fatal("watcher accepted a restricted name")
 		}
 	}
 }

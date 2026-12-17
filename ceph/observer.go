@@ -410,10 +410,10 @@ func (o *Observer) ObjectWatchers(ctx context.Context, pool, namespace, object s
 	if err := validateExistingPoolName(pool); err != nil {
 		return nil, err
 	}
-	if err := validateRADOSArgument("namespace", namespace, true); err != nil {
+	if err := validateRADOSArgument("namespace", namespace, true, radosLines); err != nil {
 		return nil, err
 	}
-	if err := validateRADOSArgument("object", object, false); err != nil {
+	if err := validateRADOSArgument("object", object, false, radosLines); err != nil {
 		return nil, err
 	}
 	return lockedRead(ctx, c, func(ctx context.Context) ([]ObjectWatcher, error) {
