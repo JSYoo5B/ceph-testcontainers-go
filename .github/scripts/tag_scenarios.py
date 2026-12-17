@@ -464,13 +464,12 @@ def native_tags(category, batch, capabilities=CAPABILITY_TAGS, bugs=()):
 
 
 def same_inventory_under_bugs(catalog, package, tags, bugs, label):
-    """The tests of package under tags do not depend on bug selection.
+    """Check that toggling each bug tag preserves the compiled test names.
 
-    Toggling each registered bug tag that a file of the package names must
-    keep the same compiled test names: an ordinary path and its
-    compatibility path assert the same contract under one name. A toggle
-    that would activate a declared conflict is skipped: bug_selection refuses
-    that combination, so it is never planned."""
+    Paired tests can require different outcomes under the same name, such
+    as a known failure on an affected build and success on an unaffected
+    build. Skip toggles that would activate a declared conflict because
+    bug_selection rejects those combinations."""
     names = sorted({name for file in catalog if file["tests"] and package_path(file) == package
                     for name in file_bug_tags(file, bugs)})
     if not names:
