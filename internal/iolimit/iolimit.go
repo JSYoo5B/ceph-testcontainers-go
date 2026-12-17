@@ -6,30 +6,23 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/containerd/errdefs"
-	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 //go:embed control.py
-var controlScript string
+var controller string
+
+var controlScript = cgrouplimit.Guard + controller
 
 //go:embed device.py
 var deviceScript string
 
 // Identity pins the process and cgroup that an operation admitted.
-type Identity struct {
-	PID   int    `json:"pid"`
-	Start string `json:"start"`
-	Path  string `json:"path"`
-	Inode uint64 `json:"inode"`
-}
+type Identity = cgrouplimit.Identity
 
 // Snapshot holds native settings and the device's cumulative I/O evidence.
 type Snapshot struct {
@@ -59,46 +52,12 @@ type Request struct {
 // HelperOptions are the same for preflight and an operation. The helper
 // remains outside the target cgroup and has no network or Docker socket.
 func HelperOptions() []testcontainers.ContainerCustomizer {
-	return []testcontainers.ContainerCustomizer{
-		ceph.WithIdleEntrypoint(),
-		testcontainers.WithConfigModifier(func(c *container.Config) { c.User = "0" }),
-		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
-			h.Privileged = true
-			h.PidMode = "host"
-			h.CgroupnsMode = "host"
-			h.NetworkMode = "none"
-		}),
-		testcontainers.WithLabels(map[string]string{"org.testcontainers.ceph.role": "io-limit-helper"}),
-	}
+	return cgrouplimit.HelperOptions("io-limit-helper")
 }
 
-// Start separates image provisioning from a positively denied helper
-// configuration, so a registry refusal never proves an engine refusal.
+// Start provisions the controller outside the target cgroup.
 func Start(ctx context.Context, image string) (testcontainers.Container, error) {
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_, inspectErr := docker.ImageInspect(ctx, image)
-	_ = docker.Close()
-	if inspectErr != nil {
-		if !errdefs.IsNotFound(inspectErr) {
-			return nil, inspectErr
-		}
-		provider, err := testcontainers.NewDockerProvider()
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = provider.Close() }()
-		if err := provider.PullImage(ctx, image); err != nil {
-			return nil, fmt.Errorf("provide I/O helper image: %w", err)
-		}
-	}
-	helper, err := testcontainers.Run(ctx, image, HelperOptions()...)
-	if errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) {
-		err = errors.Join(nshelper.Category("the engine refused the I/O helper configuration", ceph.ErrEnvironmentUnavailable), err)
-	}
-	return helper, err
+	return cgrouplimit.Start(ctx, image, "io-limit-helper", "I/O")
 }
 
 // Device resolves the target's store using the target's mount namespace.
@@ -107,11 +66,12 @@ func Device(ctx context.Context, target testcontainers.Container, path string) (
 	if err != nil {
 		return Request{}, err
 	}
-	if result.ExitCode != 0 {
-		return Request{}, fmt.Errorf("resolve I/O backing device: exit %d: %.1024s", result.ExitCode, result.Stderr)
+	raw, err := result.HelperLine("resolve I/O backing device")
+	if err != nil {
+		return Request{}, err
 	}
 	var request Request
-	if err := json.Unmarshal(result.Stdout, &request); err != nil {
+	if err := json.Unmarshal(raw, &request); err != nil {
 		return Request{}, err
 	}
 	if request.Device == "" {
@@ -122,8 +82,7 @@ func Device(ctx context.Context, target testcontainers.Container, path string) (
 
 // Command builds the shared helper command, also used by preflight probes.
 func Command(request Request) ([]string, error) {
-	data, err := json.Marshal(request)
-	return []string{"python3", "-I", "-c", controlScript, string(data)}, err
+	return cgrouplimit.Command(controlScript, request)
 }
 
 // ProbeCommand applies and restores all four controls on the disposable
@@ -162,11 +121,8 @@ func Parse(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return snapshot, err
 	}
-	if snapshot.Unavailable != "" {
-		return snapshot, nshelper.Category(snapshot.Unavailable, ceph.ErrEnvironmentUnavailable)
-	}
-	if snapshot.Error != "" {
-		return snapshot, errors.New(snapshot.Error)
+	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Error); err != nil {
+		return snapshot, err
 	}
 	if snapshot.Identity.PID <= 0 || snapshot.Identity.Inode == 0 || snapshot.Device == "" || len(snapshot.Limits) != 4 {
 		return snapshot, errors.New("incomplete I/O controller observation")
@@ -181,12 +137,5 @@ func Run(ctx context.Context, helper testcontainers.Container, request Request) 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	result, err := supervised.Command(ctx, helper, "I/O controller", 15*time.Second, 64<<10, 4<<10, argv...)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if result.ExitCode != 0 {
-		return Snapshot{}, fmt.Errorf("I/O helper exited %d: %.1024s", result.ExitCode, result.Stderr)
-	}
-	return Parse(result.Stdout)
+	return cgrouplimit.Run(ctx, helper, "I/O", argv, Parse)
 }

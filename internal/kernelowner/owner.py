@@ -419,7 +419,7 @@ def bound(record):
     """How long a release of record may take: the kernel client gives up on
     an unreachable cluster after the record's timeout, once for each request
     that the release waits for."""
-    return 6 * int(record.get("timeout") or 120) + 30
+    return 6 * max(1, int(record.get("timeout", 120))) + 30
 
 
 def rbd_release(record, lockfd):

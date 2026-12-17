@@ -304,7 +304,7 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel CephFS client", Err: refused}
 }
 
-func seconds(d time.Duration) string { return fmt.Sprintf("%.0f", d.Seconds()) }
+func seconds(d time.Duration) string { return kernelowner.Seconds(d) }
 
 // locateSession records the ID of the one MDS session that reports the
 // mount's host name.

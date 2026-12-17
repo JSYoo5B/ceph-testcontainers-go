@@ -45,10 +45,11 @@ func (client Client) Admit(ctx context.Context, operation string, helper testcon
 	if err != nil {
 		return kernelowner.Classify(ctx, operation, err)
 	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("%s: the kernel client probe exited %d", operation, result.ExitCode)
+	raw, err := result.HelperLine("the kernel client probe")
+	if err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
 	}
-	parsed, err := Parse(client, result.Stdout)
+	parsed, err := Parse(client, raw)
 	if err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
 	}

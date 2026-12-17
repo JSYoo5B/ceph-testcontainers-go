@@ -407,7 +407,7 @@ func lastLine(b []byte) string {
 	return lines[len(lines)-1]
 }
 
-func seconds(d time.Duration) string { return fmt.Sprintf("%.0f", d.Seconds()) }
+func seconds(d time.Duration) string { return kernelowner.Seconds(d) }
 
 // ErrMappingLost means a confirmed mapping disappeared or its device was
 // reused by another mapping. It also matches ceph.ErrInvalidRequest.
