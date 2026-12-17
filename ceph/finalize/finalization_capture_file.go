@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	packet "github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 )
 
@@ -119,7 +120,17 @@ func copyCaptureFile(ctx context.Context, directory string, source CaptureFileSo
 		result.Error = "capture archive deadline expired"
 		return
 	}
-	reader, size, digest, err := source.CaptureFile(ctx)
+	var reader io.ReadCloser
+	var size int64
+	var digest string
+	var err error
+	if session, ok := source.(*packet.Session); ok {
+		var file packet.ArchiveFile
+		file, err = session.OpenCaptureFile(ctx)
+		reader, size, digest = file.Reader, file.Size, file.SHA256
+	} else {
+		reader, size, digest, err = source.CaptureFile(ctx)
+	}
 	if err != nil {
 		if reader != nil {
 			_ = reader.Close()

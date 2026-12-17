@@ -62,8 +62,9 @@ const (
 // is the caller's text and Applied, Restored and each transition's Readback
 // are the daemon's normalized effective values; an empty value was not read.
 type DebugLevelReceipt struct {
-	Daemon string `json:"daemon"`
-	Name   string `json:"name"`
+	SchemaVersion int    `json:"schema_version"`
+	Daemon        string `json:"daemon"`
+	Name          string `json:"name"`
 	// Generation is the daemon incarnation that the window was opened on:
 	// the container's ID and start time and, for an MDS or MGR, its native
 	// GID ("/gid=<GID>") and, for a MGR, the identity of its admin socket.

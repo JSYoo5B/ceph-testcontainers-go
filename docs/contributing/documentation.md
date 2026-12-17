@@ -113,3 +113,10 @@ Check example types against the source and follow changed links in rendered
 Markdown. When moving a section, check incoming links and preserve guidance
 that has no other home. Before a release, a focused review of affected
 guides is [recommended](releasing.md#candidate-checklist).
+
+## Evidence records
+
+Give each independently archived JSON report a schema_version starting at 1.
+Increment it for incompatible changes, independently of the archive manifest.
+Use lower-case kebab-case for new enum values. Preserve released spellings
+when extending an existing enum so stored evidence remains comparable.

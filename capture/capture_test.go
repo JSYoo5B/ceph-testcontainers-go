@@ -780,6 +780,9 @@ func TestSettleIsStopForFinalization(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, ok := value.(Report)
+	if typed, err := session.SettleReport(ctx); err != nil || typed.SchemaVersion != 1 || typed.Output != report.Output {
+		t.Fatalf("typed report: %+v %v", typed, err)
+	}
 	if !ok {
 		t.Fatalf("settled value is %T", value)
 	}
