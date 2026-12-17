@@ -2,6 +2,14 @@
 
 package integration_test
 
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+)
+
 const poolPolicyProbe = `import rados,sys
 phase=sys.argv[1]
 payload=bytes(range(256))*256
@@ -25,3 +33,13 @@ try:
     print("pool policy native phase passed:",phase)
 finally: c.shutdown()
 `
+
+// restorePoolPolicy retries cleanup even if apply or a client assertion failed.
+func restorePoolPolicy(t *testing.T, h *ceph.PoolPolicyOverrideHandle) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := h.Restore(ctx); err != nil {
+		t.Errorf("restore pool policy: %v", err)
+	}
+}

@@ -93,19 +93,37 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=20,check=Tr
 			if current, err := policy.Status(ctx); err != nil || current.Quota != initial.Quota {
 				t.Fatalf("quota restore: %+v %v", current, err)
 			}
-			for _, size := range []struct{ size, min int }{{3, 2}, {2, 1}} {
-				if err := harness.PoolHandle(t, ctx, cluster, "tc-policy").SetReplication(ctx, size.size, size.min); err != nil {
-					t.Fatal(err)
-				}
+			checkReplication := func(size, minSize int) {
+				t.Helper()
 				if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 					t.Fatal(err)
 				}
 				state, err := harness.PoolHandle(t, ctx, cluster, "tc-policy").Status(ctx)
-				if err != nil || state.ID != initial.ID || state.Size != size.size || state.MinSize != size.min || state.PGNum != initial.PGNum || state.CRUSHRule != initial.CRUSHRule {
+				if err != nil || state.ID != initial.ID || state.Size != size || state.MinSize != minSize || state.PGNum != initial.PGNum || state.CRUSHRule != initial.CRUSHRule || state.Quota != initial.Quota {
 					t.Fatalf("policy mutation changed identity/layout: %+v %v", state, err)
 				}
+
+				t.Logf("pool %d size=%d min_size=%d rule=%d", state.ID, state.Size, state.MinSize, state.CRUSHRule)
 				probe("verify")
 			}
+			for _, size := range []struct{ size, min int }{{3, 2}, {2, 1}} {
+				if err := harness.PoolHandle(t, ctx, cluster, "tc-policy").SetReplication(ctx, size.size, size.min); err != nil {
+					t.Fatal(err)
+				}
+				checkReplication(size.size, size.min)
+			}
+			replication, err := policy.OverrideReplication(ctx, 3, 2)
+			if replication != nil {
+				t.Cleanup(func() { restorePoolPolicy(t, replication) })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkReplication(3, 2)
+			if err := replication.Restore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			checkReplication(initial.Size, initial.MinSize)
 			// A completed native placement edit must override cached fixture
 			// placement when deciding whether a new replica count is feasible.
 			osdID := clusteraccess.OSDs(t, cluster)[2].ID

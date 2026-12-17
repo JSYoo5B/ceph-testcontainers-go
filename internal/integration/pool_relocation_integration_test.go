@@ -201,6 +201,49 @@ func TestPoolPGRelocation(t *testing.T) {
 					t.Fatalf("relocation changed pool identity/policy: %+v %v", final, err)
 				}
 			})
+			t.Run("overrides", func(t *testing.T) {
+				pool := harness.PoolHandle(t, ctx, cluster, poolName)
+				check := func(phase string, count, osd int) {
+					t.Helper()
+					if err := pool.WaitForPGCount(ctx, count); err != nil {
+						t.Fatal(phase, err)
+					}
+					waitPGs(t, phase, count, osd, true)
+					state, err := pool.Status(ctx)
+					if err != nil || state.ID != original.ID || state.Size != original.Size || state.MinSize != original.MinSize || state.Quota != original.Quota ||
+						state.PGNum != count || state.PGPlacementNum != count || state.PGNumTarget != count || state.PGPlacementNumTarget != count ||
+						(state.CRUSHRule == original.CRUSHRule) != (osd == fast.ID) {
+						t.Fatalf("%s: unexpected pool policy %+v (original %+v): %v", phase, state, original, err)
+					}
+					t.Logf("%s pool=%d rule=%d PGs=%d", phase, state.ID, state.CRUSHRule, state.PGNum)
+					probe(t, phase)
+				}
+				check("baseline", original.PGNum, fast.ID)
+				count, err := pool.OverridePGCount(ctx, 16)
+				if count != nil {
+					t.Cleanup(func() { restorePoolPolicy(t, count) })
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				check("expanded", 16, fast.ID)
+				placement, err := pool.OverridePlacement(ctx, ceph.PoolPlacement{DeviceClass: "slow"})
+				if placement != nil {
+					t.Cleanup(func() { restorePoolPolicy(t, placement) })
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				check("moved", 16, slow.ID)
+				if err := placement.Restore(ctx); err != nil {
+					t.Fatal(err)
+				}
+				check("rule_restored", 16, fast.ID)
+				if err := count.Restore(ctx); err != nil {
+					t.Fatal(err)
+				}
+				check("count_restored", original.PGNum, fast.ID)
+			})
 		})
 	}
 }
@@ -228,6 +271,8 @@ func relocationExec(t *testing.T, ctx context.Context, ctr testcontainers.Contai
 const poolRelocationRADOSProbe = `import rados,sys,json,hashlib
 pool,phase=sys.argv[1:]
 phases=['seed','split','held','relocated','merge','returned']
+overrides=['seed','baseline','expanded','moved','rule_restored','count_restored']
+if phase not in phases: phases=overrides
 client=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'keyring':'/etc/ceph/ceph.client.admin.keyring','rados_osd_op_timeout':'20','rados_mon_op_timeout':'20'})
 client.connect(); io=client.open_ioctx(pool)
 def payload(name): return hashlib.sha256(name.encode()).digest()*2048
