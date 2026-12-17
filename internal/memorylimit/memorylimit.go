@@ -17,31 +17,28 @@ var controller string
 
 var controlScript = cgrouplimit.Guard + controller
 
-// Identity pins the process and cgroup that an operation admitted.
-type Identity = cgrouplimit.Identity
-
 // Snapshot is one native reading of the selected cgroup.
 type Snapshot struct {
-	Identity    Identity          `json:"identity"`
-	Limits      map[string]string `json:"limits"`
-	Swap        string            `json:"swap"`
-	Current     uint64            `json:"current"`
-	Events      map[string]uint64 `json:"events"`
-	Pressure    string            `json:"pressure"`
-	Unavailable string            `json:"unavailable"`
-	Error       string            `json:"error"`
+	Identity    cgrouplimit.Identity `json:"identity"`
+	Limits      map[string]string    `json:"limits"`
+	Swap        string               `json:"swap"`
+	Current     uint64               `json:"current"`
+	Events      map[string]uint64    `json:"events"`
+	Pressure    string               `json:"pressure"`
+	Unavailable string               `json:"unavailable"`
+	Error       string               `json:"error"`
 }
 
 // Request changes only selected memory controls of a frozen generation.
 type Request struct {
-	PID       int               `json:"pid"`
-	Container string            `json:"container"`
-	Identity  *Identity         `json:"identity,omitempty"`
-	Baseline  map[string]string `json:"baseline,omitempty"`
-	Applied   map[string]string `json:"applied,omitempty"`
-	Change    map[string]string `json:"change,omitempty"`
-	Swap      string            `json:"swap,omitempty"`
-	Restore   bool              `json:"restore,omitempty"`
+	PID       int                   `json:"pid"`
+	Container string                `json:"container"`
+	Identity  *cgrouplimit.Identity `json:"identity,omitempty"`
+	Baseline  map[string]string     `json:"baseline,omitempty"`
+	Applied   map[string]string     `json:"applied,omitempty"`
+	Change    map[string]string     `json:"change,omitempty"`
+	Swap      string                `json:"swap,omitempty"`
+	Restore   bool                  `json:"restore,omitempty"`
 }
 
 // HelperOptions are the same for preflight and an operation. The helper

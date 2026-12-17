@@ -21,32 +21,29 @@ var controlScript = cgrouplimit.Guard + controller
 //go:embed device.py
 var deviceScript string
 
-// Identity pins the process and cgroup that an operation admitted.
-type Identity = cgrouplimit.Identity
-
 // Snapshot holds native settings and the device's cumulative I/O evidence.
 type Snapshot struct {
-	Identity    Identity          `json:"identity"`
-	Device      string            `json:"device"`
-	Limits      map[string]string `json:"limits"`
-	Stat        string            `json:"stat"`
-	Pressure    string            `json:"pressure"`
-	Unavailable string            `json:"unavailable"`
-	Error       string            `json:"error"`
+	Identity    cgrouplimit.Identity `json:"identity"`
+	Device      string               `json:"device"`
+	Limits      map[string]string    `json:"limits"`
+	Stat        string               `json:"stat"`
+	Pressure    string               `json:"pressure"`
+	Unavailable string               `json:"unavailable"`
+	Error       string               `json:"error"`
 }
 
 // Request addresses only the recorded generation and selected keys.
 type Request struct {
-	PID       int               `json:"pid"`
-	Container string            `json:"container"`
-	Device    string            `json:"device"`
-	Upper     string            `json:"upper"`
-	Resolved  string            `json:"resolved,omitempty"`
-	Identity  *Identity         `json:"identity,omitempty"`
-	Baseline  map[string]string `json:"baseline,omitempty"`
-	Applied   map[string]string `json:"applied,omitempty"`
-	Change    map[string]string `json:"change,omitempty"`
-	Restore   bool              `json:"restore,omitempty"`
+	PID       int                   `json:"pid"`
+	Container string                `json:"container"`
+	Device    string                `json:"device"`
+	Upper     string                `json:"upper"`
+	Resolved  string                `json:"resolved,omitempty"`
+	Identity  *cgrouplimit.Identity `json:"identity,omitempty"`
+	Baseline  map[string]string     `json:"baseline,omitempty"`
+	Applied   map[string]string     `json:"applied,omitempty"`
+	Change    map[string]string     `json:"change,omitempty"`
+	Restore   bool                  `json:"restore,omitempty"`
 }
 
 // HelperOptions are the same for preflight and an operation. The helper
