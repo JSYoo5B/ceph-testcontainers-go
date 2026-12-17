@@ -87,7 +87,7 @@ func TestCephFSMirrorDaemonRemovalRetainsFailedResourceAndPolicy(t *testing.T) {
 	if mirror.Daemons()[0] != a {
 		t.Fatal("caller changed owned inventory through the returned slice")
 	}
-	if err := (&Daemon{Container: aContainer, DaemonName: "a", owner: mirror}).Remove(t.Context()); err == nil || aContainer.terminateCalls != 0 || bContainer.terminateCalls != 0 {
+	if err := (&Daemon{Container: aContainer, DaemonName: "a", owner: mirror}).Remove(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || aContainer.terminateCalls != 0 || bContainer.terminateCalls != 0 {
 		t.Fatal("removal touched an unowned daemon")
 	}
 	if err := a.Remove(t.Context()); err == nil || len(mirror.Daemons()) != 2 || mirror.Container != aContainer || a.removed {

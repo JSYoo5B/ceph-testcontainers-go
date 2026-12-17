@@ -61,8 +61,8 @@ func TestRBDPoolPreflightRejectsUnsafeMetadata(t *testing.T) {
 			case "invalid map":
 				control.mapOverride = `{"pools":null}`
 			}
-			if err := initPool(t.Context(), rbdTestCluster(control), "images"); err == nil {
-				t.Fatal("unsafe metadata pool accepted")
+			if err := initPool(t.Context(), rbdTestCluster(control), "images"); err == nil || errors.Is(err, ceph.ErrInvalidRequest) != (scenario != "invalid map") {
+				t.Fatalf("metadata admission: %v", err)
 			}
 			if !slices.Equal(control.calls, []string{"ceph osd dump --format json"}) {
 				t.Fatalf("unsafe metadata executed mutations: %v", control.calls)

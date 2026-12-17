@@ -36,6 +36,8 @@ func (h *probeHelper) Exec(_ context.Context, args []string, _ ...tcexec.Process
 	case slices.Equal(cmd, []string{"cat", "/proc/filesystems"}):
 		h.calls = append(h.calls, "probe")
 		return 0, bytes.NewReader(clustertest.QuorumEnvelope(h.probe.Stdout, h.probe.Stderr, h.probe.ExitCode, false, false)), nil
+	case len(cmd) == 7 && cmd[4] == "observe" && cmd[5] == "record":
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope(h.probe.Stdout, nil, 0, false, false)), nil
 	case len(cmd) == 7 && cmd[4] == "unmap" && cmd[5] == "record":
 		h.calls = append(h.calls, "unmap")
 		return 0, bytes.NewReader(clustertest.QuorumEnvelope([]byte(`{"status":"ok","outcome":"released"}`), nil, 0, false, false)), nil
@@ -437,5 +439,34 @@ dd if=volume of=/dev/xvdb bs=1M conv=sparse,fsync` {
 		if validateFilesystem(Config{Filesystem: fs}) == nil {
 			t.Fatalf("accepted %+v", fs)
 		}
+	}
+}
+
+func TestObserveLostMapping(t *testing.T) {
+	for _, state := range []string{"absent", "replaced"} {
+		h := &probeHelper{probe: supervised.Result{Stdout: []byte(`{"status":"ok","state":"` + state + `"}`)}}
+		c := &Container{Container: h, RecordID: "record", confirmed: true}
+		if _, err := c.Observe(t.Context()); !errors.Is(err, ErrMappingLost) || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), state) {
+			t.Fatalf("%s: %v", state, err)
+		}
+	}
+	if _, err := (&Container{}).Observe(t.Context()); errors.Is(err, ErrMappingLost) || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+}
+func TestFormatterStartError(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.New("registry unavailable"), errors.New("cannot connect to Docker")} {
+		if err := formatterStartError(t.Context(), cause); errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, cause) {
+			t.Fatal(err)
+		}
+	}
+	missing := errors.New(`OCI runtime create failed: exec: "sleep": executable file not found in $PATH`)
+	if err := formatterStartError(t.Context(), missing); !errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, missing) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := formatterStartError(ctx, missing); !errors.Is(err, context.Canceled) || errors.Is(err, ceph.ErrImageCapability) {
+		t.Fatal(err)
 	}
 }

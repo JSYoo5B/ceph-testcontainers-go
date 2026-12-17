@@ -604,9 +604,23 @@ func (c *Container) startFormatter(ctx context.Context, img, device string) (tes
 		c.formatters = append(c.formatters, ctr)
 	}
 	if err != nil {
-		return nil, &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: "sh and sleep", Err: err}
+		return nil, formatterStartError(ctx, err)
 	}
 	return ctr, nil
+}
+
+// Only a missing entrypoint identifies an image problem. Docker may
+// return a partial container for other startup failures as well.
+func formatterStartError(ctx context.Context, err error) error {
+	const op = "format the filesystem image"
+	if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		for _, tool := range []string{"sh", "sleep"} {
+			if strings.Contains(err.Error(), `exec: "`+tool+`": executable file not found`) {
+				return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: op, Capability: tool, Err: err}
+			}
+		}
+	}
+	return kernelowner.Classify(ctx, op, err)
 }
 
 // dropFormatters removes the formatter containers, including any process

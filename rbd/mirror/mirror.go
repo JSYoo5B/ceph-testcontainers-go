@@ -407,7 +407,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.config.Destination == nil {
-		return nil, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable or terminated"))
+		return nil, unavailableFixture()
 	}
 	if m.roster.named(name) {
 		return nil, servicehook.Invalid(fmt.Errorf("RBD mirror daemon %q already exists", name))
@@ -511,7 +511,7 @@ func (r *rbdDaemonRoster) remove(d *Daemon) bool {
 //purpose:condition,lifetime
 func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if d == nil || d.owner == nil {
-		return servicehook.Invalid(errors.New("RBD mirror daemon is not owned by a fixture"))
+		return unownedDaemon()
 	}
 	m := d.owner
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
@@ -560,14 +560,14 @@ func validateRBDMirrorDaemonName(name string) error {
 //purpose:condition
 func (m *Container) Rebootstrap(ctx context.Context) (returnErr error) {
 	if m == nil {
-		return errors.New("RBD mirror setup clients are unavailable")
+		return unavailableFixture()
 	}
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil {
-		return errors.New("RBD mirror setup clients are unavailable")
+		return unavailableFixture()
 	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return err
@@ -987,4 +987,12 @@ func normalizeRBDMirrorMode(mode Mode) (Mode, error) {
 	default:
 		return "", servicehook.Invalid(fmt.Errorf("unsupported RBD mirror mode %q; use snapshot or journal", mode))
 	}
+}
+
+func unownedDaemon() error {
+	return servicehook.Invalid(errors.New("RBD mirror daemon is not owned by a fixture"))
+}
+
+func unavailableFixture() error {
+	return servicehook.Invalid(errors.New("RBD mirror fixture is unavailable or terminated"))
 }

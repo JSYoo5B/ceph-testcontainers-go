@@ -676,7 +676,7 @@ func (daemon *Daemon) Remove(ctx context.Context, opts ...testcontainers.Termina
 	}
 	defer mirror.mu.Unlock()
 	if !mirror.roster.has(daemon) {
-		return fmt.Errorf("CephFS mirror does not own daemon %q", daemon.DaemonName)
+		return cephFSRefusal(fmt.Sprintf("CephFS mirror does not own daemon %q", daemon.DaemonName))
 	}
 	if err := daemon.Terminate(ctx, opts...); err != nil {
 		return fmt.Errorf("remove CephFS mirror daemon %q: %w", daemon.DaemonName, err)
@@ -1403,7 +1403,7 @@ func (mirror *Container) RemovePeer(ctx context.Context, id string) error {
 		return err
 	}
 	if id == "" || id != mirror.peer.id {
-		return errors.New("CephFS mirror does not own this peer")
+		return cephFSRefusal("CephFS mirror does not own this peer")
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
 		return err
