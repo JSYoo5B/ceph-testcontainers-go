@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -46,13 +45,24 @@ type Query struct {
 // Complete reports whether the read is an observation.
 func (q Query) Complete() bool { return q.Status == StatusComplete }
 
-type incompleteCommand struct{ timedOut, truncated bool }
-
-func (e *incompleteCommand) Error() string {
-	return fmt.Sprintf("%v: timed out %t, truncated %t", ceph.ErrNativeCommandIncomplete, e.timedOut, e.truncated)
+type incompleteCommand struct {
+	cause               error
+	timedOut, truncated bool
 }
 
-func (*incompleteCommand) Unwrap() error { return ceph.ErrNativeCommandIncomplete }
+func (e *incompleteCommand) Error() string { return e.cause.Error() }
+func (e *incompleteCommand) Unwrap() error { return e.cause }
+
+// RunNativeCommand returns both the supervisor flags and a labelled error.
+func commandObservationError(result ceph.NativeCommandResult, err error) error {
+	if result.Complete() || (err != nil && !errors.Is(err, ceph.ErrNativeCommandIncomplete)) {
+		return err
+	}
+	if err == nil {
+		err = ceph.ErrNativeCommandIncomplete
+	}
+	return &incompleteCommand{cause: err, timedOut: result.TimedOut, truncated: result.StdoutTruncated || result.StderrTruncated}
+}
 
 // queryStatus classifies the error of a read.
 func queryStatus(err error) string {

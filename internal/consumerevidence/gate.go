@@ -291,10 +291,7 @@ func tellVersion(ctx context.Context, cluster *ceph.Container, target string, bo
 		}
 		printed = append(slices.Clone(result.Stdout), result.Stderr...)
 		control.ExitCode, control.Complete = result.ExitCode, err == nil && result.Complete()
-		if err == nil && !result.Complete() {
-			err = &incompleteCommand{timedOut: result.TimedOut, truncated: result.StdoutTruncated || result.StderrTruncated}
-		}
-		return err
+		return commandObservationError(result, err)
 	})
 	return control, query, printed, stopErr
 }

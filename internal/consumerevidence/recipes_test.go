@@ -92,14 +92,29 @@ func TestQueryStatus(t *testing.T) {
 	for err, want := range map[error]string{
 		nil:                      StatusComplete,
 		context.DeadlineExceeded: StatusTimedOut,
-		fmt.Errorf("truncated true: %w", &incompleteCommand{timedOut: true}): StatusTimedOut,
-		fmt.Errorf("%w: timed out true", ceph.ErrNativeCommandIncomplete):    StatusFailed,
-		&incompleteCommand{truncated: true}:                                  StatusTruncated,
-		errors.New(`no valid command found; 10 closest matches`):             StatusUnsupported,
-		errors.New("connection refused"):                                     StatusFailed,
+		errors.New(`no valid command found; 10 closest matches`): StatusUnsupported,
+		errors.New("connection refused"):                         StatusFailed,
 	} {
 		if got := queryStatus(err); got != want {
 			t.Errorf("%v: %s, want %s", err, got, want)
+		}
+	}
+}
+
+func TestCommandObservationError(t *testing.T) {
+	for _, tc := range []struct {
+		result ceph.NativeCommandResult
+		want   string
+	}{
+		{ceph.NativeCommandResult{TimedOut: true}, StatusTimedOut},
+		{ceph.NativeCommandResult{StdoutTruncated: true}, StatusTruncated},
+		{ceph.NativeCommandResult{StderrTruncated: true}, StatusTruncated},
+		{ceph.NativeCommandResult{TimedOut: true, StderrTruncated: true}, StatusTruncated},
+	} {
+		cause := fmt.Errorf("tell mon.a version: %w", ceph.ErrNativeCommandIncomplete)
+		err := commandObservationError(tc.result, cause)
+		if !errors.Is(err, cause) || queryStatus(err) != tc.want || queryStatus(fmt.Errorf("truncated true, timed out true: %w", err)) != tc.want {
+			t.Errorf("result %+v: got %v (%s), want wrapped cause and %s", tc.result, err, queryStatus(err), tc.want)
 		}
 	}
 }
