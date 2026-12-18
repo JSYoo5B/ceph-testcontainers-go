@@ -160,7 +160,10 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	}
 	// Pause on this dedicated cluster before the final client checks. Verify
 	// the actual backlog below, independently of the stored MGR setting.
+	// Without the option the backlog cannot be held: the setting must be
+	// refused, and only the drained counts are checked.
 	requirePendingDeletions(t, ctx, cluster, fs, 0)
+	hold := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSPausePurging)
 	pause, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true"})
 	if pause != nil {
 		t.Cleanup(func() {
@@ -171,8 +174,13 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 			}
 		})
 	}
-	if err != nil {
+	switch {
+	case hold && err != nil:
 		t.Fatal(err)
+	case !hold && err == nil:
+		t.Fatal("mgr/volumes/pause_purging was accepted by a release without the option")
+	case !hold:
+		t.Logf("held deletion backlog not applicable: %v", err)
 	}
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "verify-grown", "tenant", 0)
 	if err := group.Remove(ctx); err == nil {
@@ -196,9 +204,11 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := defaultSubvolume.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	requirePendingDeletions(t, ctx, cluster, fs, 2)
-	if err := pause.Restore(ctx); err != nil {
-		t.Fatal(err)
+	if hold {
+		requirePendingDeletions(t, ctx, cluster, fs, 2)
+		if err := pause.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	requirePendingDeletions(t, ctx, cluster, fs, 0)
 	copyGroupBeforeRemoval := *group

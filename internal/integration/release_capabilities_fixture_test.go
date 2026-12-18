@@ -5,6 +5,7 @@
 package integration_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -43,7 +44,9 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			t.Fatalf("classifyRelease(%q) = %v, %v; want error %q", version, got, err, want)
 		}
 	}
-	if harness.ReleaseCapabilities[harness.CapabilityCephFSSnapshotPath].FirstPatch == nil || harness.ReleaseCapabilities[harness.CapabilityCephFSMirrorDirectoryList].FirstPatch == nil {
+	rows := harness.ReleaseCapabilities
+	if rows[harness.CapabilityCephFSSnapshotPath].FirstPatch[19] != 4 || rows[harness.CapabilityCephFSMirrorDirectoryList].FirstPatch[19] != 4 ||
+		rows[harness.CapabilityCephFSPausePurging].FirstPatch[19] != 5 {
 		t.Fatal("the CephFS rows are not classified by their first Squid patch")
 	}
 	for _, row := range harness.ReleaseCapabilities {
@@ -51,7 +54,8 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			continue
 		}
 		id := row.ID
-		for version, want := range map[string]bool{"19.2.0": false, "19.2.3": false, "19.2.4": true, "19.2.7": true, "20.2.0": true, "20.2.5": true, "21.2.0": true} {
+		first := row.FirstPatch[19]
+		for version, want := range map[string]bool{"19.2.0": false, "19.2." + strconv.Itoa(first-1): false, "19.2." + strconv.Itoa(first): true, "19.2.7": true, "20.2.0": true, "20.2.5": true, "21.2.0": true} {
 			if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
 				t.Fatalf("%s: classifyRelease(%q) = %v, %v; want %v", id, version, got, err, want)
 			}
