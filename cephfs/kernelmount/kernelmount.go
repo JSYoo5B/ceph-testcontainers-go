@@ -213,7 +213,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err := probe.CephFS.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}
-	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
+	spec := kernelowner.Spec{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
 		Filesystem: core.Name(), Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
 		RecoverSession: config.RecoverSession, HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
@@ -236,13 +236,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, fmt.Errorf("%s: %s", operation, reply.Message)
 	}
 	var mounted struct {
-		Native kernelclient.CephFSMount `json:"native"`
+		Native kernelowner.CephFSMount `json:"native"`
 	}
 	if err := reply.Decode(&mounted); err != nil {
 		return c, fmt.Errorf("%s: decode the mount: %w", operation, err)
 	}
 	c.mu.Lock()
-	c.Mount, c.confirmed = mounted.Native, true
+	c.Mount, c.confirmed = kernelclient.CephFSMount(mounted.Native), true
 	c.mu.Unlock()
 	if !policyMatches(config.RecoverSession, c.Mount.Options) {
 		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "recover_session", Err: errors.New("mount options do not confirm the requested recovery policy")}
@@ -385,21 +385,21 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []k
 	if reply.Status != kernelowner.StatusOK {
 		return nil, nil, kernelowner.Refusal(op, reply)
 	}
-	var observed struct {
-		State   string                    `json:"state"`
-		Current *kernelclient.CephFSMount `json:"current"`
-		Holders []kernelclient.Holder     `json:"holders"`
-	}
+	var observed kernelowner.Observation
 	if err := reply.Decode(&observed); err != nil {
 		return nil, nil, err
 	}
-	if observed.State != "present" || observed.Current == nil {
-		return nil, observed.Holders, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.State)}
+	mounted, err := kernelowner.Identity[kernelowner.CephFSMount](observed.Current)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: decode the current mount: %w", op, err)
 	}
-	current := *observed.Current
+	if observed.State != "present" || mounted == nil {
+		return nil, holders(observed.Holders), &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.State)}
+	}
+	current := kernelclient.CephFSMount(*mounted)
 	current.Hostname, current.SessionID = c.Mount.Hostname, c.Mount.SessionID
 	current.SessionAddress = c.Mount.SessionAddress
-	return &current, observed.Holders, nil
+	return &current, holders(observed.Holders), nil
 }
 
 // WithMount hands the mounted directory to a separately started consumer
@@ -483,17 +483,18 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 	if reply.Status != kernelowner.StatusOK {
 		return kernelclient.Resource{}, kernelowner.Refusal(op, reply)
 	}
-	var result struct {
-		Outcome kernelclient.Outcome  `json:"outcome"`
-		Detail  string                `json:"detail"`
-		Holders []kernelclient.Holder `json:"holders"`
-	}
+	var result kernelowner.Verdict
 	if err := reply.Decode(&result); err != nil {
 		return kernelclient.Resource{}, err
 	}
 	mounted := c.Mount
-	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindCephFSMount, Outcome: result.Outcome, Detail: result.Detail,
-		CephFS: &mounted, Holders: result.Holders}, nil
+	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindCephFSMount, Outcome: kernelclient.Outcome(result.Outcome), Detail: result.Detail,
+		CephFSMount: &mounted, Holders: holders(result.Holders)}, nil
+}
+
+// holders converts the holders that owner.py reported.
+func holders(in []kernelowner.Holder) []kernelclient.Holder {
+	return kernelowner.Each(in, func(h kernelowner.Holder) kernelclient.Holder { return kernelclient.Holder(h) })
 }
 
 func policyMatches(request, options string) bool {

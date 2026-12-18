@@ -599,11 +599,11 @@ func requireOrphaned(t *testing.T, ctx context.Context, img string, inventory *k
 	if m == nil || mounted == nil || m.Outcome != kernelclient.OutcomeOrphaned || mounted.Outcome != kernelclient.OutcomeOrphaned {
 		t.Fatalf("the victim's mapping %+v and mount %+v are not orphaned", m, mounted)
 	}
-	if m.RBD == nil || m.RBD.ClientID != point.Device.ClientID || m.RBD.Device != point.Device.Device {
-		t.Fatalf("the orphaned mapping %+v is not the victim's %+v", m.RBD, point.Device)
+	if m.RBDMapping == nil || m.RBDMapping.ClientID != point.Device.ClientID || m.RBDMapping.Device != point.Device.Device {
+		t.Fatalf("the orphaned mapping %+v is not the victim's %+v", m.RBDMapping, point.Device)
 	}
-	if mounted.CephFS == nil || mounted.CephFS.SuperblockDevice != point.Mounted.SuperblockDevice {
-		t.Fatalf("the orphaned mount %+v is not the victim's %+v", mounted.CephFS, point.Mounted)
+	if mounted.CephFSMount == nil || mounted.CephFSMount.SuperblockDevice != point.Mounted.SuperblockDevice {
+		t.Fatalf("the orphaned mount %+v is not the victim's %+v", mounted.CephFSMount, point.Mounted)
 	}
 }
 

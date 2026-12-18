@@ -416,24 +416,6 @@ func (run *kernelRun) liveRecord(ctx context.Context, e *KernelClientEvidence, h
 	e.Observations = append(e.Observations, observation)
 }
 
-// ownerObservation is the reply of owner.py's observe command.
-type ownerObservation struct {
-	FS      *mountObservation     `json:"fs"`
-	State   string                `json:"state"`
-	Current json.RawMessage       `json:"current"`
-	Holders []kernelclient.Holder `json:"holders"`
-	Record  *struct {
-		FS      *mountRecordData     `json:"fs"`
-		ID      string               `json:"id"`
-		Kind    kernelclient.Kind    `json:"kind"`
-		Phase   string               `json:"phase"`
-		Boot    string               `json:"boot"`
-		Invalid bool                 `json:"invalid"`
-		Spec    kernelclient.Request `json:"spec"`
-		Native  json.RawMessage      `json:"native"`
-	} `json:"record"`
-}
-
 // The states that owner.py's observe command reports for each kind.
 var ownerStates = map[kernelclient.Kind][]KernelClientState{
 	kernelclient.KindRBDMapping:  {KernelClientPresent, KernelClientReplaced, KernelClientAbsent},
@@ -449,7 +431,7 @@ func (run *kernelRun) applyRecord(e *KernelClientEvidence, kind kernelclient.Kin
 		}
 		return false, kernelowner.Refusal("observe kernel client record", reply)
 	}
-	var observed ownerObservation
+	var observed kernelowner.Observation
 	if err := reply.Decode(&observed); err != nil {
 		return false, fmt.Errorf("decode the owner record: %w", err)
 	}
@@ -460,12 +442,14 @@ func (run *kernelRun) applyRecord(e *KernelClientEvidence, kind kernelclient.Kin
 		return false, nil
 	case record.Invalid:
 		return false, errors.New("the owner record cannot be read")
-	case record.ID != e.RecordID || record.Kind != kind:
+	case kernelclient.Kind(record.Kind) != kind || record.ID != e.RecordID:
 		return false, fmt.Errorf("the owner record is %s %s, not %s %s", record.Kind, record.ID, kind, e.RecordID)
 	}
-	spec := record.Spec
-	e.Request, e.Phase, e.Boot = &spec, record.Phase, record.Boot
-	run.recorded(e, record.Native)
+	request := kernelclient.Request(record.Spec)
+	e.Request, e.Phase, e.Boot = &request, record.Phase, record.Boot
+	if err := run.recorded(e, record.Native); err != nil {
+		return false, err
+	}
 	if record.Phase != "confirmed" {
 		e.State = KernelClientUnconfirmed
 		return false, nil
@@ -475,26 +459,32 @@ func (run *kernelRun) applyRecord(e *KernelClientEvidence, kind kernelclient.Kin
 		return false, fmt.Errorf("unknown kernel state %q of the owner record", observed.State)
 	}
 	e.State = state
-	if len(observed.Current) > 0 && string(observed.Current) != "null" {
-		switch kind {
-		case kernelclient.KindRBDMapping:
-			var current kernelclient.RBDMapping
-			if err := json.Unmarshal(observed.Current, &current); err != nil {
-				return false, fmt.Errorf("decode the current mapping: %w", err)
-			}
-			e.CurrentMapping = &current
-		case kernelclient.KindCephFSMount:
-			var current kernelclient.CephFSMount
-			if err := json.Unmarshal(observed.Current, &current); err != nil {
-				return false, fmt.Errorf("decode the current mount: %w", err)
-			}
-			e.CurrentMount = allowMount(current)
+	switch kind {
+	case kernelclient.KindRBDMapping:
+		current, err := kernelowner.Identity[kernelowner.Mapping](observed.Current)
+		if err != nil {
+			return false, fmt.Errorf("decode the current mapping: %w", err)
+		}
+		if current != nil {
+			mapping := kernelclient.RBDMapping(*current)
+			e.CurrentMapping = &mapping
+		}
+		return run.rbdMount(e, record.FS, observed.FS)
+	case kernelclient.KindCephFSMount:
+		current, err := kernelowner.Identity[kernelowner.CephFSMount](observed.Current)
+		if err != nil {
+			return false, fmt.Errorf("decode the current mount: %w", err)
+		}
+		if current != nil {
+			e.CurrentMount = allowMount(kernelclient.CephFSMount(*current))
 		}
 	}
-	if kind == kernelclient.KindRBDMapping {
-		return run.rbdMount(e, record.FS, observed.FS)
-	}
-	return run.addHolders(e, observed.Holders), nil
+	return run.addHolders(e, ownerHolders(observed.Holders)), nil
+}
+
+// ownerHolders converts the holders that owner.py reported.
+func ownerHolders(in []kernelowner.Holder) []kernelclient.Holder {
+	return kernelowner.Each(in, func(h kernelowner.Holder) kernelclient.Holder { return kernelclient.Holder(h) })
 }
 
 func (run *kernelRun) addHolders(e *KernelClientEvidence, all []kernelclient.Holder) bool {
@@ -506,27 +496,33 @@ func (run *kernelRun) addHolders(e *KernelClientEvidence, all []kernelclient.Hol
 }
 
 // recorded fills the recorded identity from a record's native identity when
-// the fixture's handle has none.
-func (run *kernelRun) recorded(e *KernelClientEvidence, native json.RawMessage) {
-	if len(native) == 0 || string(native) == "{}" || string(native) == "null" {
-		return
-	}
+// the fixture's handle has none. A native identity that is present and does
+// not decode is an error.
+func (run *kernelRun) recorded(e *KernelClientEvidence, native json.RawMessage) error {
 	switch e.Kind {
 	case kernelclient.KindRBDMapping:
-		var m kernelclient.RBDMapping
-		if e.RecordedMapping == nil && json.Unmarshal(native, &m) == nil && m.Device != "" {
-			e.RecordedMapping = &m
+		m, err := kernelowner.Identity[kernelowner.Mapping](native)
+		if err != nil {
+			return fmt.Errorf("decode the recorded mapping: %w", err)
+		}
+		if e.RecordedMapping == nil && m != nil && m.Device != "" {
+			mapping := kernelclient.RBDMapping(*m)
+			e.RecordedMapping = &mapping
 		}
 	case kernelclient.KindCephFSMount:
-		var m kernelclient.CephFSMount
-		if json.Unmarshal(native, &m) == nil && m.MountPoint != "" {
+		m, err := kernelowner.Identity[kernelowner.CephFSMount](native)
+		if err != nil {
+			return fmt.Errorf("decode the recorded mount: %w", err)
+		}
+		if m != nil && m.MountPoint != "" {
 			if e.RecordedMount == nil {
-				e.RecordedMount = allowMount(m)
+				e.RecordedMount = allowMount(kernelclient.CephFSMount(*m))
 			} else if e.RecordedMount.SessionID == 0 {
 				e.RecordedMount.SessionID = m.SessionID
 			}
 		}
 	}
+	return nil
 }
 
 // verdict adds the inspection's judgement of the target's record. A target
@@ -557,15 +553,15 @@ func (run *kernelRun) verdict(e *KernelClientEvidence, live bool) {
 			spec := r.Request
 			e.Request, e.Phase, e.Boot = &spec, r.Phase, r.Boot
 		}
-		if e.RecordedMapping == nil && r.RBD != nil {
-			m := *r.RBD
+		if e.RecordedMapping == nil && r.RBDMapping != nil {
+			m := *r.RBDMapping
 			e.RecordedMapping = &m
 		}
 		if r.Kind == kernelclient.KindRBDMapping && (!live || e.RecordedRBDMount == nil && e.RBDMountState == KernelClientUnknown) {
 			inspectedMount(e, r, live)
 		}
-		if e.RecordedMount == nil && r.CephFS != nil {
-			e.RecordedMount = allowMount(*r.CephFS)
+		if e.RecordedMount == nil && r.CephFSMount != nil {
+			e.RecordedMount = allowMount(*r.CephFSMount)
 		}
 		if !live && run.addHolders(e, r.Holders) {
 			at := run.now()

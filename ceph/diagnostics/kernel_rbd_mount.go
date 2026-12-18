@@ -11,17 +11,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
-type mountRecordData struct {
-	Phase  string                `json:"phase"`
-	Native kernelclient.RBDMount `json:"native"`
-}
-
-type mountObservation struct {
-	State   KernelClientState      `json:"state"`
-	Current *kernelclient.RBDMount `json:"current"`
-	Holders []kernelclient.Holder  `json:"holders"`
-}
-
 func allowRBDMount(m kernelclient.RBDMount) *KernelRBDMount {
 	return &KernelRBDMount{MountID: m.MountID, Device: m.Device, Type: m.Type, UUID: m.UUID}
 }
@@ -48,18 +37,18 @@ func inspectedMount(e *KernelClientEvidence, r kernelclient.Resource, live bool)
 	switch {
 	case r.Outcome == kernelclient.OutcomeInaccessible:
 		return
-	case r.MountPhase == "intent":
+	case r.RBDMountPhase == "intent":
 		if !live {
 			e.RBDMountState = KernelClientUnconfirmed
 		}
-	case r.MountPhase == "confirmed" && r.Mount != nil && validRBDMount(*r.Mount, e.RecordedMapping, e.RecordID):
-		e.RecordedRBDMount = allowRBDMount(*r.Mount)
-	case r.Mount == nil && r.MountPhase == "" && !live && r.Phase == "confirmed":
+	case r.RBDMountPhase == "confirmed" && r.RBDMount != nil && validRBDMount(*r.RBDMount, e.RecordedMapping, e.RecordID):
+		e.RecordedRBDMount = allowRBDMount(*r.RBDMount)
+	case r.RBDMount == nil && r.RBDMountPhase == "" && !live && r.Phase == "confirmed":
 		e.RBDMountState = KernelClientRaw
 	}
 }
 
-func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *mountRecordData, observed *mountObservation) (bool, error) {
+func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *kernelowner.FSRecord, observed *kernelowner.FSObservation) (bool, error) {
 	if record == nil {
 		if observed != nil || e.RecordedRBDMount != nil {
 			return false, errors.New("the mapping record lacks the expected filesystem identity")
@@ -71,7 +60,7 @@ func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *mountRecordData,
 		e.RBDMountState = KernelClientUnconfirmed
 		return false, nil
 	}
-	m := record.Native
+	m := kernelclient.RBDMount(record.Native)
 	if record.Phase != "confirmed" || !validRBDMount(m, e.RecordedMapping, e.RecordID) {
 		return false, errors.New("incomplete or conflicting RBD filesystem record")
 	}
@@ -88,24 +77,29 @@ func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *mountRecordData,
 	if observed == nil || !sameMappingIdentity(e.RecordedMapping, e.CurrentMapping) {
 		return false, errors.New("missing RBD filesystem observation or inconsistent mapping")
 	}
-	current := observed.Current
-	switch observed.State {
+	var current *kernelclient.RBDMount
+	if observed.Current != nil {
+		m := kernelclient.RBDMount(*observed.Current)
+		current = &m
+	}
+	state := KernelClientState(observed.State)
+	switch state {
 	case KernelClientPresent, KernelClientCovered, KernelClientDisplaced:
 		if current == nil || current.MountID != m.MountID || current.Device != m.Device || current.MemberDevice != m.MemberDevice || current.RuntimeFSID != m.RuntimeFSID || current.Type != m.Type || current.Source != m.Source ||
-			current.UUID != "" && current.UUID != m.UUID || current.MountPoint == "" || (current.MountPoint != m.MountPoint) != (observed.State == KernelClientDisplaced) {
+			current.UUID != "" && current.UUID != m.UUID || current.MountPoint == "" || (current.MountPoint != m.MountPoint) != (state == KernelClientDisplaced) {
 			return false, errors.New("inconsistent current RBD filesystem mount")
 		}
 		e.CurrentRBDMount = allowRBDMount(*current)
 		e.CurrentRBDMount.UUID = ""
 	case KernelClientAbsent, KernelClientReplaced, KernelClientHeld:
-		if current != nil || (len(observed.Holders) > 0) != (observed.State == KernelClientHeld) {
+		if current != nil || (len(observed.Holders) > 0) != (state == KernelClientHeld) {
 			return false, errors.New("inconsistent RBD filesystem holders or current mount")
 		}
 	default:
 		return false, errors.New("unknown RBD filesystem state")
 	}
-	e.RBDMountState = observed.State
-	return run.addHolders(e, observed.Holders), nil
+	e.RBDMountState = state
+	return run.addHolders(e, ownerHolders(observed.Holders)), nil
 }
 
 // Match the owner's mapping identity. Size may change while mounted.

@@ -37,7 +37,7 @@ kernel.
   confirmed phases. While that mount exists it decides the record's
   verdict, with the CephFS mount rules below (a consumer's bind keeps it
   `retained`; a covered or moved mount, or an unconfirmed one found away
-  from its point, is `ambiguous`); `Resource.Mount` describes it.
+  from its point, is `ambiguous`); `Resource.RBDMount` describes it.
 - **One command at a time.** Every command that maps, unmaps, mounts,
   unmounts or recovers holds an engine-wide lock, and the kernel command it
   starts keeps the lock until it ends. A lock that outlives its owner is a

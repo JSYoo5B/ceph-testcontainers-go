@@ -2,7 +2,6 @@ package kernelclient
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -148,9 +147,9 @@ func (o Outcome) Unresolved() bool {
 // Request is what a fixture asked for. It holds no credential.
 type Request struct {
 	// ClusterFSID is the cluster's FSID.
-	ClusterFSID string `json:"fsid"`
+	ClusterFSID string `json:"cluster_fsid"`
 	// Client is the Cephx user, without client.
-	Client   string `json:"user"`
+	Client   string `json:"client"`
 	ReadOnly bool   `json:"read_only"`
 	// Pool, Namespace, Image, Snapshot, ImageID and Exclusive are the RBD
 	// image of a mapping.
@@ -179,22 +178,22 @@ type RBDMapping struct {
 	// Device is the device ID N of /sys/bus/rbd/devices/N and /dev/rbdN.
 	// It and the device numbers are reused after an unmap: ClientID and
 	// ImageID tell mappings apart.
-	Device      string `json:"id"`
+	Device      string `json:"device"`
 	Path        string `json:"path"`
 	ClusterFSID string `json:"cluster_fsid"`
 	Pool        string `json:"pool"`
-	Namespace   string `json:"pool_ns"`
-	Image       string `json:"name"`
+	Namespace   string `json:"namespace"`
+	Image       string `json:"image"`
 	ImageID     string `json:"image_id"`
 	// Snapshot is "-" for the image head.
-	Snapshot   string `json:"current_snap"`
-	SnapshotID string `json:"snap_id"`
+	Snapshot   string `json:"snapshot"`
+	SnapshotID string `json:"snapshot_id"`
 	// ClientID is the kernel client's Ceph global ID, such as client4235,
 	// which the image's watcher reports.
 	ClientID  string `json:"client_id"`
 	Major     int    `json:"major"`
 	Minor     int    `json:"minor"`
-	SizeBytes int64  `json:"size"`
+	SizeBytes int64  `json:"size_bytes"`
 	ReadOnly  bool   `json:"read_only"`
 }
 
@@ -203,13 +202,13 @@ type RBDMapping struct {
 type CephFSMount struct {
 	// MountPoint is the directory in the engine daemon's mount namespace,
 	// where Docker resolves the source of a bind mount.
-	MountPoint string `json:"point"`
+	MountPoint string `json:"mount_point"`
 	// MountID is the mount's ID in that namespace; IDs are reused.
 	MountID string `json:"mount_id"`
 	// SuperblockDevice is the major:minor of the mount's superblock, which
 	// every bind of it in other namespaces shares.
-	SuperblockDevice string `json:"dev"`
-	Type             string `json:"fstype"`
+	SuperblockDevice string `json:"superblock_device"`
+	Type             string `json:"type"`
 	// Source is the MON addresses and the mounted root.
 	Source string `json:"source"`
 	// Options are the superblock options without the secret.
@@ -231,7 +230,7 @@ type CephFSMount struct {
 type RBDMount struct {
 	// MountPoint is the directory in the engine daemon's mount namespace,
 	// where Docker resolves the source of a bind mount.
-	MountPoint string `json:"point"`
+	MountPoint string `json:"mount_point"`
 	// MountID is the mount's ID in that namespace; IDs are reused.
 	MountID string `json:"mount_id"`
 	// MemberDevice identifies the sole Btrfs backing mapping.
@@ -239,8 +238,8 @@ type RBDMount struct {
 	// RuntimeFSID can change across Btrfs remounts with duplicate UUIDs.
 	RuntimeFSID string `json:"runtime_fsid,omitempty"`
 	// Device is the mountinfo major:minor, anonymous for Btrfs.
-	Device string `json:"dev"`
-	Type   string `json:"fstype"`
+	Device string `json:"device"`
+	Type   string `json:"type"`
 	// Source is the mapping's device path, such as /dev/rbd0.
 	Source string `json:"source"`
 	// Options are the superblock options. They do not identify the mount:
@@ -252,13 +251,14 @@ type RBDMount struct {
 
 // Holder is a mount namespace with another mount of a mount's superblock:
 // a consumer container with a bind of it, or the engine daemon's own mount
-// namespace with a bind of it at another path.
+// namespace with a bind of it at another path. MountPoints are the paths of
+// those mounts in that namespace.
 type Holder struct {
 	Namespace   string   `json:"namespace"`
 	PID         int      `json:"pid"`
 	Command     string   `json:"command"`
-	ContainerID string   `json:"container"`
-	MountPoints []string `json:"points"`
+	ContainerID string   `json:"container_id"`
+	MountPoints []string `json:"mount_points"`
 }
 
 // Resource is one owner record and its verdict.
@@ -276,19 +276,19 @@ type Resource struct {
 	// Action is what Recover did: none, retired (the record of a released
 	// or stale resource) or release.
 	Action string `json:"action"`
-	// TODO(v2): Rename spec to request. Existing inventory readers would
-	// still compile but silently lose the request when decoding.
-
 	// Request describes the operation recorded by the owner.
-	Request Request `json:"spec"`
-	// RBD or CephFS is the confirmed identity. Mount is the filesystem
-	// mount of an RBD mapping, while its record holds one.
-	RBD    *RBDMapping  `json:"rbd"`
-	CephFS *CephFSMount `json:"cephfs"`
-	Mount  *RBDMount    `json:"mount"`
-	// MountPhase is intent or confirmed for a recorded RBD filesystem
-	// mount. An intent can have a candidate in Mount without confirmation.
-	MountPhase string `json:"mount_phase,omitempty"`
+	Request Request `json:"request"`
+	// RBDMapping or CephFSMount is the confirmed identity. RBDMount is the
+	// filesystem mount of an RBD mapping, while its record holds one. An
+	// identity that the owner reported and that does not decode makes the
+	// resource OutcomeInaccessible.
+	RBDMapping  *RBDMapping  `json:"rbd_mapping"`
+	CephFSMount *CephFSMount `json:"cephfs_mount"`
+	RBDMount    *RBDMount    `json:"rbd_mount"`
+	// RBDMountPhase is intent or confirmed for a recorded RBD filesystem
+	// mount. An intent can have a candidate in RBDMount without
+	// confirmation.
+	RBDMountPhase string `json:"rbd_mount_phase,omitempty"`
 	// Candidates are the mappings that an ambiguous RBD record may have
 	// made.
 	Candidates []RBDMapping `json:"candidates"`
@@ -298,8 +298,8 @@ type Resource struct {
 // Inventory is the verdict on every owner record of the engine.
 type Inventory struct {
 	// Boot is the boot ID of the engine kernel.
-	Boot      string
-	Resources []Resource
+	Boot      string     `json:"boot"`
+	Resources []Resource `json:"resources"`
 }
 
 // Unresolved returns the resources that refuse a new mapping or mount.
@@ -441,15 +441,15 @@ func init() { kernelowner.SetRefusal(refusal) }
 // refusal is the error of a command that was refused or failed.
 func refusal(op string, reply kernelowner.Reply) error {
 	var detail struct {
-		Resources  []resource `json:"resources"`
-		LockHolder string     `json:"lock_holder"`
+		Resources  []kernelowner.Verdict `json:"resources"`
+		LockHolder string                `json:"lock_holder"`
 	}
 	_ = reply.Decode(&detail)
 	switch reply.Kind {
 	case "conflict":
 		resources := make([]Resource, 0, len(detail.Resources))
 		for _, r := range detail.Resources {
-			resources = append(resources, r.public())
+			resources = append(resources, public(r))
 		}
 		return &UnresolvedError{Op: op, Resources: resources}
 	case "pending":
@@ -464,63 +464,50 @@ func refusal(op string, reply kernelowner.Reply) error {
 	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: op, Err: errors.New(reply.Message)}
 }
 
-// resource is a record verdict as owner.py prints it.
-type resource struct {
-	ID         string          `json:"id"`
-	Kind       Kind            `json:"kind"`
-	Phase      string          `json:"phase"`
-	Boot       string          `json:"boot"`
-	Created    string          `json:"created"`
-	Detail     string          `json:"detail"`
-	Action     string          `json:"action"`
-	Request    Request         `json:"spec"`
-	MountPhase string          `json:"mount_phase,omitempty"`
-	Candidates []RBDMapping    `json:"candidates"`
-	Holders    []Holder        `json:"holders"`
-	Outcome    Outcome         `json:"outcome"`
-	Native     json.RawMessage `json:"native"`
-	Mount      json.RawMessage `json:"mount"`
-}
-
-func (r resource) public() Resource {
-	out := Resource{ID: r.ID, Kind: r.Kind, Phase: r.Phase, Boot: r.Boot, Created: r.Created,
-		Outcome: r.Outcome, Detail: r.Detail, Action: r.Action, Request: r.Request,
-		MountPhase: r.MountPhase, Candidates: r.Candidates, Holders: r.Holders}
-	if len(r.Native) > 0 && string(r.Native) != "{}" && string(r.Native) != "null" {
-		switch out.Kind {
-		case KindRBDMapping:
-			var m RBDMapping
-			if json.Unmarshal(r.Native, &m) == nil {
-				out.RBD = &m
-			}
-		case KindCephFSMount:
-			var m CephFSMount
-			if json.Unmarshal(r.Native, &m) == nil {
-				out.CephFS = &m
-			}
+// public converts a record verdict that owner.py printed. A native or
+// mount identity that is present and does not decode makes the resource
+// inaccessible instead of leaving its identity out.
+func public(r kernelowner.Verdict) Resource {
+	out := Resource{ID: r.ID, Kind: Kind(r.Kind), Phase: r.Phase, Boot: r.Boot, Created: r.Created,
+		Outcome: Outcome(r.Outcome), Detail: r.Detail, Action: r.Action, Request: Request(r.Spec),
+		RBDMountPhase: r.MountPhase, Candidates: kernelowner.Each(r.Candidates, func(m kernelowner.Mapping) RBDMapping { return RBDMapping(m) }),
+		Holders: kernelowner.Each(r.Holders, func(h kernelowner.Holder) Holder { return Holder(h) })}
+	var err error
+	switch out.Kind {
+	case KindRBDMapping:
+		var m *kernelowner.Mapping
+		if m, err = kernelowner.Identity[kernelowner.Mapping](r.Native); m != nil {
+			mapping := RBDMapping(*m)
+			out.RBDMapping = &mapping
+		}
+		mount, mountErr := kernelowner.Identity[kernelowner.RBDMount](r.Mount)
+		if mount != nil {
+			rbdMount := RBDMount(*mount)
+			out.RBDMount = &rbdMount
+		}
+		err = errors.Join(err, mountErr)
+	case KindCephFSMount:
+		var m *kernelowner.CephFSMount
+		if m, err = kernelowner.Identity[kernelowner.CephFSMount](r.Native); m != nil {
+			mount := CephFSMount(*m)
+			out.CephFSMount = &mount
 		}
 	}
-	if out.Kind == KindRBDMapping && len(r.Mount) > 0 && string(r.Mount) != "{}" && string(r.Mount) != "null" {
-		var m RBDMount
-		if json.Unmarshal(r.Mount, &m) == nil {
-			out.Mount = &m
-		}
+	if err != nil {
+		out.Outcome, out.Detail = OutcomeInaccessible, fmt.Sprintf("the owner reported %s (%s) with an identity that does not decode: %v", r.Outcome, r.Detail, err)
 	}
 	return out
 }
 
 // decode reads the inventory of an inspect or recover command.
 func decode(reply kernelowner.Reply) (*Inventory, error) {
-	var raw struct {
-		Boot      string     `json:"boot"`
-		Resources []resource `json:"resources"`
-	}
+	var raw kernelowner.Inventory
 	if err := reply.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("decode the kernel client inventory: %w", err)
 	}
 	inventory := &Inventory{Boot: raw.Boot, Resources: make([]Resource, 0, len(raw.Resources))}
 	for _, r := range raw.Resources {
-		inventory.Resources = append(inventory.Resources, r.public())
+		inventory.Resources = append(inventory.Resources, public(r))
 	}
 	return inventory, nil
 }

@@ -1032,7 +1032,7 @@ func checkOrphanMount(t *testing.T, ctx context.Context, cluster *ceph.Container
 		t.Fatal(err)
 	}
 	r := resource(inventory)
-	if r == nil || r.Outcome != kernelclient.OutcomeRetained || r.Mount == nil || r.Mount.Type != m.Mount.Type || r.Mount.UUID != m.Mount.UUID || len(r.Holders) == 0 {
+	if r == nil || r.Outcome != kernelclient.OutcomeRetained || r.RBDMount == nil || r.RBDMount.Type != m.Mount.Type || r.RBDMount.UUID != m.Mount.UUID || len(r.Holders) == 0 {
 		t.Fatalf("the orphaned filesystem held by the SUT is %+v", r)
 	}
 	inventory, err = kernelclient.Recover(ctx, helperImage)
@@ -1064,7 +1064,7 @@ func checkOrphanMount(t *testing.T, ctx context.Context, cluster *ceph.Container
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := resource(inventory); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" || r.Mount == nil {
+	if r := resource(inventory); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" || r.RBDMount == nil {
 		t.Fatalf("Recover did not release the orphaned filesystem: %+v", r)
 	}
 	report, _ := json.Marshal(inventory.Resources)
