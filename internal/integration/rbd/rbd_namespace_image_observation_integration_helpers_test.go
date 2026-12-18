@@ -363,8 +363,12 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 	}
 	t.Cleanup(func() { _ = rw.Stop() })
 	receivers := &rbdMirrorWatchStream[rbdmirror.ReceiverWatchEvent]{name: "bound receiver", events: rw.Events(), stop: rw.Stop, meta: func(e rbdmirror.ReceiverWatchEvent) (uint64, ceph.WatchEventKind) {
+		// A gap carries no payload; record counts and logs it.
+		if e.Kind == ceph.WatchGap {
+			return e.Sequence, e.Kind
+		}
 		r := *e.Payload
-		if e.Kind != ceph.WatchGap && (r.Pool != pool || r.SourceFSID != sourceStatus.FSID || r.DestinationFSID != destinationStatus.FSID || r.SourceNamespace != mappings[1][0] || r.DestinationNamespace != mappings[1][1] || r.PeerID != identity.PeerUUID || len(r.ExpectedDaemons) != 1 || r.ExpectedDaemons[0] != receiver.DaemonName || r.Daemons[receiver.DaemonName].ContainerID != receiver.GetContainerID()) {
+		if r.Pool != pool || r.SourceFSID != sourceStatus.FSID || r.DestinationFSID != destinationStatus.FSID || r.SourceNamespace != mappings[1][0] || r.DestinationNamespace != mappings[1][1] || r.PeerID != identity.PeerUUID || len(r.ExpectedDaemons) != 1 || r.ExpectedDaemons[0] != receiver.DaemonName || r.Daemons[receiver.DaemonName].ContainerID != receiver.GetContainerID() {
 			t.Fatalf("bound receiver lost its mapping, peer or cohort: %+v", r)
 		}
 		return e.Sequence, e.Kind
