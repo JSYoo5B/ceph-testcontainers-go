@@ -414,14 +414,28 @@ func checkDaemonCounters(t *testing.T, ctx context.Context, c *ceph.Container) {
 		t.Fatalf("OSD histograms: %v", err)
 	}
 	raw, err := osd.AdminSocket(ctx, "perf", "histogram", "dump")
-	var native map[string]map[string]ceph.CounterHistogram
+	// The native wire keys, decoded independently of the fixture's types.
+	var native map[string]map[string]struct {
+		Axes []struct {
+			Name      string `json:"name"`
+			Min       int64  `json:"min"`
+			QuantSize int64  `json:"quant_size"`
+			Buckets   int    `json:"buckets"`
+			Scale     string `json:"scale_type"`
+		} `json:"axes"`
+		Values [][]uint64 `json:"values"`
+	}
 	if err != nil || json.Unmarshal(raw, &native) != nil || len(native["osd"]) == 0 {
 		t.Fatalf("native histogram: %v %.200s", err, raw)
 	}
 	for field, want := range native["osd"] {
 		got := hist.Rows[0].Values[field].Histogram
-		if got == nil || !slices.Equal(got.Axes, want.Axes) || len(got.Values) != len(want.Values) {
-			t.Fatalf("histogram axes differ for %s", field)
+		var axes []ceph.CounterAxis
+		for _, a := range want.Axes {
+			axes = append(axes, ceph.CounterAxis{Name: a.Name, Min: a.Min, QuantSize: a.QuantSize, Buckets: a.Buckets, Scale: a.Scale})
+		}
+		if got == nil || !slices.Equal(got.Axes, axes) || len(got.Values) != len(want.Values) {
+			t.Fatalf("histogram axes differ for %s: fixture %+v, native %+v", field, got, axes)
 		}
 		for i, row := range got.Values {
 			if len(row) != len(want.Values[i]) {
