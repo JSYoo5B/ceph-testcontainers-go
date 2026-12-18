@@ -56,9 +56,9 @@ func TestFinalizationStepBudgetWaitsForReturnAndRecordsExpiry(t *testing.T) {
 }
 
 // The archive runs in a synctest bubble, so its budget expires only after
-// every goroutine of the archive is blocked: both collectors report before
-// the expiry however loaded the host is, and the held write is the only one
-// that ends after it.
+// every goroutine of the archive is blocked: both collectors finish before
+// the deadline however loaded the host is, and the deadline expires while
+// the selected write is blocked.
 func TestFinalizationArchiveBudgetIncludesLateWrites(t *testing.T) {
 	for _, filename := range []string{"diagnostics.json", ".manifest.json.tmp"} {
 		t.Run(filename, func(t *testing.T) {
