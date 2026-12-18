@@ -1209,6 +1209,9 @@ func (f *roleExitTarget) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 	}
 	return f.code, bytes.NewReader(nil), nil
 }
+// A signal that killed the supervisor (137) is no category: the command may
+// still have run, so the error is the supervisor's exit with its code, after
+// one confirmed stop. The launch failures are classified without a stop.
 func TestOwnedRoleSupervisorSettlement(t *testing.T) {
 	for _, owner := range []*Container{nil, {}} {
 		for _, tc := range []struct {
@@ -1220,6 +1223,10 @@ func TestOwnedRoleSupervisorSettlement(t *testing.T) {
 			var pending *NativeCommandUnstoppedError
 			if err == nil || errors.As(err, &pending) || target.stops != tc.stops || tc.kind != nil && !errors.Is(err, tc.kind) {
 				t.Fatalf("code %d stops %d err %v", tc.code, target.stops, err)
+			}
+			var exit *supervised.ExitError
+			if tc.kind == nil && (classified(err) || !errors.As(err, &exit) || exit.Code != tc.code) {
+				t.Fatalf("code %d: want the unclassified supervisor exit, got %v", tc.code, err)
 			}
 		}
 	}
