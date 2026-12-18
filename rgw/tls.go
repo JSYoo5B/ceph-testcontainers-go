@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -248,13 +249,16 @@ type TLSOverrideHandle struct{ state *tlsOverride }
 type tlsOverride struct {
 	gateway     Gateway
 	prior, next *TLSConfig
-	restored    bool
+	// restored is read before the cluster lock, so a restored override
+	// needs neither the gateway nor the cluster.
+	restored atomic.Bool
 }
 
 // OverrideTLS replaces the listener as ReplaceTLS does and retains its
-// previous certificate and key for Restore. Keep a non-nil handle even on
-// error. Serialize external replacements and restart operations. Only the
-// fixture's expected material is tracked, not external file edits.
+// previous certificate and key for Restore. A refused call returns a nil
+// handle; keep a handle returned with an error. Serialize external
+// replacements and restart operations. Only the fixture's expected material
+// is tracked, not external file edits.
 //
 //purpose:condition
 func (g *Gateway) OverrideTLS(ctx context.Context, config TLSConfig) (*TLSOverrideHandle, error) {
@@ -280,16 +284,21 @@ func (g *Gateway) OverrideTLS(ctx context.Context, config TLSConfig) (*TLSOverri
 
 // Restore reinstalls the prior material and restarts the gateway. Refresh
 // mapped endpoints as after ReplaceTLS. Retry an uncertain restart before
-// using the gateway again.
+// using the gateway again. Restore on a nil handle is a no-op, and after a
+// successful Restore later calls on any copy return nil, even once the
+// gateway is removed or the cluster is closed.
 //
 //purpose:condition,lifetime
 func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
 	if h == nil || h.state == nil {
-		return servicehook.Invalid(errors.New("TLS override is unavailable"))
+		return nil
 	}
 	s := h.state
+	if s.restored.Load() {
+		return nil
+	}
 	return s.gateway.withTLS(ctx, func(ctx context.Context, c *ceph.Container, owned *Gateway) error {
-		if s.restored {
+		if s.restored.Load() {
 			return nil
 		}
 		l := owned.tls
@@ -303,11 +312,10 @@ func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
 		if err := replaceTLS(ctx, c, owned.Container, l, s.prior); err != nil {
 			return err
 		}
-		s.restored = true
+		s.restored.Store(true)
 		s.prior, s.next, l.override = nil, nil, nil
 		return nil
 	})
-
 }
 
 // replaceTLS installs next in the running gateway container ctr, whose

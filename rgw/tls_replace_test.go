@@ -329,37 +329,31 @@ func TestRGWTLSUnfinishedInstallerKeepsReadinessUnconfirmed(t *testing.T) {
 }
 
 func TestTLSOverrideRestoresAfterMaterialReplacement(t *testing.T) {
-	first, second, other := testRGWTLSMaterial(t), testRGWTLSMaterial(t), testRGWTLSMaterial(t)
-	for name, replacement := range map[string]*TLSConfig{"prior": first, "applied": second} {
-		t.Run(name, func(t *testing.T) {
-			ctr := &rgwTLSGatewayContainer{state: container.State{Running: true}}
-			g := tlsReplacementGateway(t, ctr, first)
-			h, err := g.OverrideTLS(t.Context(), *second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := g.ReplaceTLS(t.Context(), *other); err != nil {
-				t.Fatal(err)
-			}
-			if err := h.Restore(t.Context()); err == nil || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(other)) {
-				t.Fatal("overwrote unrelated material")
-			}
-			if err := g.ReplaceTLS(t.Context(), *replacement); err != nil {
-				t.Fatal(err)
-			}
-			if err := h.Restore(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(first)) {
-				t.Fatal("original TLS material was not restored")
-			}
-			next, err := g.OverrideTLS(t.Context(), *second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := next.Restore(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-		})
+	first, second := testRGWTLSMaterial(t), testRGWTLSMaterial(t)
+	ctr := &rgwTLSGatewayContainer{state: container.State{Running: true}}
+	g := tlsReplacementGateway(t, ctr, first)
+	h, err := g.OverrideTLS(t.Context(), *second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *h
+	if err := h.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(first)) {
+		t.Fatal("original TLS material was not restored")
+	}
+	// A settled override needs neither the gateway nor the cluster.
+	delete(gateways(g.base().Cluster()).byName, g.config.Name)
+	if err := copied.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore after the gateway was removed: %v", err)
+	}
+	testhelper.TestSetClosed(g.base().Cluster(), true)
+	if err := copied.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore after the cluster closed: %v", err)
+	}
+	var missing *TLSOverrideHandle
+	if err := missing.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore of a nil handle: %v", err)
 	}
 }

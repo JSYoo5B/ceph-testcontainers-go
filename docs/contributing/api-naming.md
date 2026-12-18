@@ -157,8 +157,8 @@ discussed.
 
 A condition refused before application normally returns a nil handle.
 Keep a handle returned with an error for cleanup. Two exceptions matter.
-Package `override` and RGW user rate-limit and bucket-quota overrides return
-a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+Package `override`, RGW user rate-limit and bucket-quota overrides and
+`rgw.Role.OverridePolicy` return a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
 returns the earlier owner's handle. Leave cleanup to that owner.
 A non-nil handle alone cannot establish whether a write ran.
 
