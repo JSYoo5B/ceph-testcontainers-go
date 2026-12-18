@@ -442,9 +442,9 @@ func (admitted admittedPool) setPGCount(pgNum int) error {
 		return fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name)
 	}
 	// pg_num first: native pgp_num targets cannot exceed the pg_num target.
-	for _, setting := range []string{"pg_num", "pgp_num"} {
+	for i, setting := range []string{"pg_num", "pgp_num"} {
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-			return err
+			return unwrittenIf(err, i > 0)
 		}
 		if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, setting, strconv.Itoa(pgNum)); err != nil {
 			return fmt.Errorf("set pool %q %s target (earlier settings may have changed): %w", name, setting, err)
@@ -584,7 +584,7 @@ func (admitted admittedPool) writePlacement(plan placementPlan) error {
 		return nil
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-		return err
+		return unwrittenIf(err, false)
 	}
 	if !plan.exists {
 		if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(plan.desired, plan.rule)...); err != nil {
@@ -592,7 +592,7 @@ func (admitted admittedPool) writePlacement(plan placementPlan) error {
 		}
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-		return err
+		return unwrittenIf(err, !plan.exists)
 	}
 	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", plan.rule); err != nil {
 		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, plan.rule, err)
@@ -624,6 +624,7 @@ func (p *Pool) SetQuota(ctx context.Context, quota PoolQuota) error {
 // setQuota uses the admitted pool state. The caller holds Container.mu.
 func (admitted admittedPool) setQuota(quota PoolQuota) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
+	wrote := false
 	for _, setting := range []struct {
 		name             string
 		current, desired uint64
@@ -635,8 +636,9 @@ func (admitted admittedPool) setQuota(quota PoolQuota) error {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-			return err
+			return unwrittenIf(err, wrote)
 		}
+		wrote = true
 		if _, err := c.conn().ceph(ctx, "osd", "pool", "set-quota", name, setting.name, strconv.FormatUint(setting.desired, 10)); err != nil {
 			return fmt.Errorf("set pool %q %s quota (earlier settings may have changed): %w", name, setting.name, err)
 		}
@@ -711,13 +713,15 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 	if minSize < pool.MinSize {
 		settings[0], settings[1] = settings[1], settings[0]
 	}
+	wrote := false
 	for _, setting := range settings {
 		if setting.current == setting.desired {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-			return err
+			return unwrittenIf(err, wrote)
 		}
+		wrote = true
 		args := []string{"osd", "pool", "set", name, setting.name, strconv.Itoa(setting.desired)}
 		if setting.name == "size" && setting.desired == 1 {
 			args = append(args, "--yes-i-really-mean-it")

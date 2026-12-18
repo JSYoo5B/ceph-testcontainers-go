@@ -1,10 +1,15 @@
 package ceph
 
 import (
+	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func TestPoolOverrideRestoresPartialReplication(t *testing.T) {
@@ -146,5 +151,54 @@ func TestPoolOverrideRejectsUnrestorableReplication(t *testing.T) {
 	// The one-way setter may still repair an undersized pool.
 	if err := p.SetReplication(t.Context(), 3, 2); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// detailReadFailure fails one native pool detail read, counted from the
+// first, and answers every other command from the canned table.
+type detailReadFailure struct {
+	*poolFixtureContainer
+	failAt, reads int
+}
+
+func (ctr *detailReadFailure) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if strings.Join(clustertest.ModuleArgs(args), " ") == "osd pool ls detail --format json" {
+		ctr.reads++
+		if ctr.reads == ctr.failAt {
+			return 0, nil, errors.New("injected pool detail read failure")
+		}
+	}
+	return ctr.poolFixtureContainer.Exec(ctx, args, opts...)
+}
+
+func TestPoolOverrideFailedIdentityReadBeforeWriteReservesNothing(t *testing.T) {
+	for name, override := range map[string]func(*Pool) (*PoolPolicyOverrideHandle, error){
+		"placement": func(p *Pool) (*PoolPolicyOverrideHandle, error) {
+			return p.OverridePlacement(t.Context(), PoolPlacement{DeviceClass: "ssd"})
+		},
+		"quota": func(p *Pool) (*PoolPolicyOverrideHandle, error) {
+			return p.OverrideQuota(t.Context(), PoolQuota{MaxObjects: 10})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The admission reads the pool first; the second read is the
+			// identity check before the first write.
+			ctr := &detailReadFailure{poolFixtureContainer: relocationFixture(), failAt: 2}
+			p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
+			ctr.reads = 0
+			h, err := override(p)
+			// policyMutations covers set and set-quota, relocationMutations
+			// rule creation.
+			writes := func() int {
+				return len(policyMutations(ctr.poolFixtureContainer)) + len(relocationMutations(ctr.poolFixtureContainer))
+			}
+			if h != nil || err == nil || !strings.Contains(err.Error(), "injected pool detail read failure") || writes() != 0 {
+				t.Fatalf("failed identity read: handle=%v err=%v writes=%d", h, err, writes())
+			}
+			h, err = override(p)
+			if h == nil || err != nil || writes() == 0 {
+				t.Fatalf("retry after the failed read: handle=%v err=%v", h, err)
+			}
+		})
 	}
 }

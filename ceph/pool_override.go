@@ -32,7 +32,9 @@ type policyDisplaced struct{ err error }
 func (d policyDisplaced) Error() string { return d.err.Error() }
 func (d policyDisplaced) Unwrap() error { return d.err }
 
-// overridePolicyLocked publishes the handle before mutation. The caller holds Container.mu.
+// overridePolicyLocked publishes the handle before mutation. An apply that
+// fails before its first native write releases the slot and returns no
+// handle. The caller holds Container.mu.
 func (p *Pool) overridePolicyLocked(a admittedPool, key string, apply, undo func(admittedPool) error) (*PoolPolicyOverrideHandle, error) {
 	token, _, err := a.c.faults.reserve(a.ctx, faultPoolPolicy, strconv.FormatInt(a.state.ID, 10)+"/"+key)
 	if err != nil {
@@ -40,7 +42,29 @@ func (p *Pool) overridePolicyLocked(a admittedPool, key string, apply, undo func
 	}
 	h := &PoolPolicyOverrideHandle{state: &poolPolicyOverride{pool: *p, token: token, undo: undo}}
 	a.c.faults.settle(token, "", h, nil, nil)
-	return h, apply(a)
+	err = apply(a)
+	var unwritten poolUnwritten
+	if errors.As(err, &unwritten) {
+		a.c.faults.release(token)
+		return nil, unwritten.err
+	}
+	return h, err
+}
+
+// poolUnwritten marks a pool policy write that failed before its first
+// native write.
+type poolUnwritten struct{ err error }
+
+func (u poolUnwritten) Error() string { return u.err.Error() }
+func (u poolUnwritten) Unwrap() error { return u.err }
+
+// unwrittenIf marks err as a failure before the first native write when no
+// write has been sent.
+func unwrittenIf(err error, wrote bool) error {
+	if wrote {
+		return err
+	}
+	return poolUnwritten{err}
 }
 
 // Restore returns the captured setting on the original pool. A failed write
@@ -107,7 +131,9 @@ func policyValue[T comparable](current, prior, requested T) bool {
 }
 
 // OverrideQuota applies SetQuota and records both limits for Restore.
-// Keep the handle on error and serialize other quota edits.
+// A call that fails before its first write returns a nil handle and
+// reserves nothing. Keep a handle returned with an error and serialize
+// other quota edits.
 //
 //purpose:condition
 func (p *Pool) OverrideQuota(ctx context.Context, q PoolQuota) (*PoolPolicyOverrideHandle, error) {
@@ -139,7 +165,9 @@ func (p *Pool) OverrideQuota(ctx context.Context, q PoolQuota) (*PoolPolicyOverr
 
 // OverrideReplication applies SetReplication and records size and min_size
 // for Restore. The current rule must have enough eligible owned domains
-// for both sizes. Keep the handle on error and serialize replication edits.
+// for both sizes. A call that fails before its first write returns a nil
+// handle and reserves nothing. Keep a handle returned with an error and
+// serialize replication edits.
 //
 //purpose:condition
 func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*PoolPolicyOverrideHandle, error) {
@@ -185,8 +213,9 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 }
 
 // OverridePGCount applies SetPGCount when the original PG and placement
-// targets are known and equal. Keep the handle on error and serialize
-// target changes. Restore resets the targets, not data movement.
+// targets are known and equal. A call that fails before its first write
+// returns a nil handle and reserves nothing. Keep a handle returned with an
+// error and serialize target changes. Restore resets the targets, not data movement.
 //
 //purpose:condition
 func (p *Pool) OverridePGCount(ctx context.Context, count int) (*PoolPolicyOverrideHandle, error) {
@@ -219,8 +248,8 @@ func (p *Pool) OverridePGCount(ctx context.Context, count int) (*PoolPolicyOverr
 
 // OverridePlacement applies SetPlacement and records the original CRUSH
 // rule. Restore reselects that rule and leaves created rules in place. A
-// placement refused before any write, such as one with too few owned
-// domains, returns a nil handle and reserves nothing. Keep a handle returned
+// placement refused or failed before its first write, such as one with too
+// few owned domains, returns a nil handle and reserves nothing. Keep a handle returned
 // with an error and serialize pool and CRUSH edits.
 //
 //purpose:condition
