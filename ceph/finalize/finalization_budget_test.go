@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
@@ -54,44 +55,54 @@ func TestFinalizationStepBudgetWaitsForReturnAndRecordsExpiry(t *testing.T) {
 	}
 }
 
+// The archive runs in a synctest bubble, so its budget expires only after
+// every goroutine of the archive is blocked: both collectors finish before
+// the deadline however loaded the host is, and the deadline expires while
+// the selected write is blocked.
 func TestFinalizationArchiveBudgetIncludesLateWrites(t *testing.T) {
 	for _, filename := range []string{"diagnostics.json", ".manifest.json.tmp"} {
 		t.Run(filename, func(t *testing.T) {
-			fx := newFinalizationFixture(t, Config{Archive: true, ArchiveTimeout: 10 * time.Millisecond})
-			var archiveCtx context.Context
-			collect := fx.collectDiagnostics
-			fx.collectDiagnostics = func(ctx context.Context, config diagnostics.Config) (*diagnostics.Report, error) {
-				archiveCtx = ctx
-				return collect(ctx, config)
-			}
-			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			write := fx.writeFile
-			delayed := false
-			fx.writeFile = func(path string, data []byte) error {
-				if filepath.Base(path) == filename && !delayed {
-					delayed = true
-					close(entered)
-					<-release
-				}
-				return write(path, data)
-			}
-			run := &finalizationRun{manifest: fx.newManifest()}
-			go func() { defer close(done); fx.archive(run, "before-cleanup") }()
-			<-entered
-			<-archiveCtx.Done()
-			select {
-			case <-done:
-				close(release)
-				t.Fatal("archive abandoned the active writer")
-			default:
-			}
-			close(release)
-			<-done
-			m := readManifest(t, run.directory)
-			if m.Archive.Complete || !strings.Contains(m.Archive.Error, context.DeadlineExceeded.Error()) || len(m.Files) != 2 {
-				t.Fatalf("late write lost partial evidence or expiry: %+v", m)
-			}
+			synctest.Test(t, func(t *testing.T) { testArchiveBudgetIncludesLateWrite(t, filename) })
 		})
+	}
+}
+
+func testArchiveBudgetIncludesLateWrite(t *testing.T, filename string) {
+	fx := newFinalizationFixture(t, Config{Archive: true, ArchiveTimeout: 10 * time.Millisecond})
+	var archiveCtx context.Context
+	collect := fx.collectDiagnostics
+	fx.collectDiagnostics = func(ctx context.Context, config diagnostics.Config) (*diagnostics.Report, error) {
+		archiveCtx = ctx
+		return collect(ctx, config)
+	}
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	write := fx.writeFile
+	delayed := false
+	fx.writeFile = func(path string, data []byte) error {
+		if filepath.Base(path) == filename && !delayed {
+			delayed = true
+			close(entered)
+			<-release
+		}
+		return write(path, data)
+	}
+	run := &finalizationRun{manifest: fx.newManifest()}
+	go func() { defer close(done); fx.archive(run, "before-cleanup") }()
+	<-entered
+	<-archiveCtx.Done()
+	// Let an archive that does not wait for its writer return first.
+	synctest.Wait()
+	select {
+	case <-done:
+		close(release)
+		t.Fatal("archive abandoned the active writer")
+	default:
+	}
+	close(release)
+	<-done
+	m := readManifest(t, run.directory)
+	if m.Archive.Complete || !strings.Contains(m.Archive.Error, context.DeadlineExceeded.Error()) || len(m.Files) != 2 {
+		t.Fatalf("late write lost partial evidence or expiry: %+v", m)
 	}
 }
 
