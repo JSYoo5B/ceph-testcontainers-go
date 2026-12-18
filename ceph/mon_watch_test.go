@@ -599,8 +599,8 @@ func TestMonitorWatchHoldsNoLockAndReadsWhileTheConsumerHoldsOne(t *testing.T) {
 		// filling the buffer, let delivery park without advancing its timer.
 		synctest.Wait()
 		requireUnlocked("during delivery")
-		if services, err := observer.ManagerServices(t.Context()); err != nil || len(services) != 0 {
-			t.Fatalf("consumer query during the watch = %v, %v", services, err)
+		if status, err := observer.QuorumStatus(t.Context()); err != nil || !slices.Equal(status.QuorumNames, []string{"a", "b"}) || status.Leader != "a" {
+			t.Fatalf("consumer quorum query during the watch = %+v, %v", status, err)
 		}
 		if baseline := daemonWatchNext(t, w); baseline.Kind != WatchBaseline || len(baseline.Quorum) != 3 || baseline.MonMapEpoch != 1 {
 			t.Fatalf("baseline = %+v", baseline)
