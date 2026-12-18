@@ -737,7 +737,7 @@ the current-version `Expiration` (or no header).
 
 ## RGW multisite
 
-### A bucket create forwarded to the metadata master on Squid 19.2.2
+### A bucket create forwarded to the metadata master on Squid 19.2.0 to 19.2.2
 
 A gateway that is not the realm's metadata master forwards an S3 bucket
 create to the master without the request body. It keeps the client's
@@ -747,15 +747,19 @@ the client receives `503 ServiceUnavailable`. A create that sets a
 `LocationConstraint` for the zonegroup of the zone it was sent to, which
 needs a body, cannot succeed.
 
-- Affected: Squid 19.2.2.
-- Not affected: Squid 19.2.7.
+- Affected: Squid 19.2.1 and 19.2.2. Squid 19.2.0 forwards the create through
+  the same code.
+- Not affected: Squid 19.2.3 and 19.2.7.
 - Guidance: a test that creates a bucket in a non-master zonegroup of an
   [`rgw/multisite`](rgw-multisite.md) realm, through that
-  zonegroup's gateway, needs a release that is not affected. On 19.2.2 there
-  is no request that makes such a bucket.
+  zonegroup's gateway, needs a release that is not affected. On an affected
+  release there is no request that makes such a bucket.
 - Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
-  `eu` bucket create on 19.2.2 and passes on 19.2.7. With `debug_rgw` 20 the
-  master logs `empty payload checksum mismatch` for the forwarded `PUT`.
+  `eu` bucket create on 19.2.1 and 19.2.2 and passes on 19.2.3 and 19.2.7.
+  With `debug_rgw` 20 the 19.2.2 master logs `empty payload checksum mismatch`
+  for the forwarded `PUT`; on 19.2.1 the master answers the forwarded `PUT`
+  with the same `400`. The release tags show the empty forwarded body in
+  19.2.0 to 19.2.2 and the body kept from 19.2.3 on. 19.2.0 has not been run.
 
 ### A bucket's object lock rule in other zones
 

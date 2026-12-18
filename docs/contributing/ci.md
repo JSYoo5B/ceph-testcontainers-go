@@ -1292,6 +1292,16 @@ Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
 CPU/platform preflight is an environment result, not a Ceph failure.
 
+A parent that a [known release issue](../guides/known-release-issues.md)
+makes fail on a historical patch stays a failure of that patch's cell.
+Periodic neither excludes it nor turns it into a characterization by its
+release: a known refusal needs the preselected characterization described
+above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
+variant fail at the `eu` bucket create with `503` on Squid 19.2.0 to 19.2.2
+([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-on-squid-1920-to-1922)).
+Compare such a failure with the entry before opening an issue: a different
+step, response or release is a new difference.
+
 Two directed characterizations ride on their patches whenever a draw takes
 them, outside the counters. The `discovery_schedule` characterization on
 19.2.2/19.2.3
