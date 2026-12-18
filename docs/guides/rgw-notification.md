@@ -45,7 +45,8 @@ if err != nil {
 	t.Fatal(err)
 }
 defer func() { _ = w.Stop() }()
-baseline := <-w.Events()
+// A failed baseline starts no watch, so the first event has a Payload.
+baseline := (<-w.Events()).Payload
 if baseline.Stats.Entries != 0 {
 	t.Fatal("test requires an initially empty queue")
 }
@@ -80,7 +81,7 @@ if !slices.ContainsFunc(snapshot.Pending, func(e notification.PendingEntry) bool
 This example assumes an isolated topic with a single expected event.
 Only the explicit sample reads pending entries.
 The watch reports changes to any of the three counters, even if the committed count stays constant.
-A gap carries no statistics and the next successful event reports the current counters.
+A gap has a nil `Payload` and the next successful event reports the current counters.
 After restarting the receiver, check its own record for the expected operation and key.
 Check queue drain separately because expiry and exhausted retries can also empty a queue.
 
