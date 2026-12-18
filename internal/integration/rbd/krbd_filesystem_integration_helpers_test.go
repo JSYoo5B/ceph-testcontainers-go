@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +25,6 @@ import (
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const (
@@ -114,41 +112,16 @@ func freshFilesystem() *krbd.Ext4 {
 	return &krbd.Ext4{SizeMiB: 64, FormatImage: fsToolImage, UID: 1000, GID: 1000, Mode: 0o750}
 }
 
-// fsRun runs a shell script in ctr and returns its exit code and output.
-func fsRun(t *testing.T, ctx context.Context, ctr testcontainers.Container, script string) (int, string) {
-	t.Helper()
-	execCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	code, r, err := ctr.Exec(execCtx, []string{"sh", "-c", script}, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read the output of %q: %v", script, err)
-	}
-	return code, strings.TrimSpace(string(out))
-}
-
-// tryRun is fsRun for a goroutine: it reports an exec failure instead of
-// failing the test.
+// tryRun is runScript for a goroutine: it reports an exec failure instead
+// of failing the test.
 func tryRun(ctx context.Context, ctr testcontainers.Container, script string) (int, string, error) {
-	execCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	code, r, err := ctr.Exec(execCtx, []string{"sh", "-c", script}, tcexec.Multiplexed())
-	if err != nil {
-		return 0, "", err
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		return 0, "", fmt.Errorf("read the output of %q: %w", script, err)
-	}
-	return code, strings.TrimSpace(string(out)), nil
+	code, out, err := harness.SessionExec(ctx, ctr, "sh", "-c", script)
+	return code, strings.TrimSpace(out), err
 }
 
 func fsMust(t *testing.T, ctx context.Context, ctr testcontainers.Container, script string) string {
 	t.Helper()
-	code, out := fsRun(t, ctx, ctr, script)
+	code, out := runScript(t, ctx, ctr, script)
 	if code != 0 {
 		t.Fatalf("%s exited %d: %s", script, code, out)
 	}
@@ -209,7 +182,7 @@ func rbdInfo(t *testing.T, ctx context.Context, admin testcontainers.Container, 
 	if id != "" {
 		script = "rbd info --format json --pool " + fsPool + " --image-id " + id
 	}
-	code, out := fsRun(t, ctx, admin, script+" 2>/dev/null")
+	code, out := runScript(t, ctx, admin, script+" 2>/dev/null")
 	if code != 0 {
 		return nil, false
 	}
@@ -218,15 +191,6 @@ func rbdInfo(t *testing.T, ctx context.Context, admin testcontainers.Container, 
 		t.Fatalf("rbd info %s: %v", out, err)
 	}
 	return info, true
-}
-
-func rbdID(t *testing.T, ctx context.Context, admin testcontainers.Container, name string) string {
-	t.Helper()
-	info, ok := rbdInfo(t, ctx, admin, name, "")
-	if !ok {
-		t.Fatalf("image %s does not exist", name)
-	}
-	return info["id"].(string)
 }
 
 func rbdSnapID(t *testing.T, ctx context.Context, admin testcontainers.Container, image, snap string) (uint64, bool) {
@@ -423,7 +387,7 @@ func holdEngineLock(t *testing.T, ctx context.Context) func() {
 		}))
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		code, _ := fsRun(t, ctx, holder, "flock -n /state/lock true")
+		code, _ := runScript(t, ctx, holder, "flock -n /state/lock true")
 		if code != 0 {
 			break
 		}
@@ -439,19 +403,6 @@ func holdEngineLock(t *testing.T, ctx context.Context) func() {
 				t.Error(err)
 			}
 		})
-	}
-}
-
-// fillPool sets the pool's object quota to 1 and waits until the pool is
-// full: writes then wait, while reads go on. The returned function lifts
-// the quota.
-func fillPool(t *testing.T, ctx context.Context, admin testcontainers.Container) func() {
-	t.Helper()
-	fsMust(t, ctx, admin, `ceph osd pool set-quota `+fsPool+` max_objects 1 >/dev/null 2>&1 &&
-for i in $(seq 120); do ceph osd pool ls detail | grep "'`+fsPool+`'" | grep -q full && exit 0; sleep 1; done; exit 1`)
-	return func() {
-		fsMust(t, ctx, admin, `ceph osd pool set-quota `+fsPool+` max_objects 0 >/dev/null 2>&1 &&
-for i in $(seq 120); do ceph osd pool ls detail | grep "'`+fsPool+`'" | grep -q full || exit 0; sleep 1; done; exit 1`)
 	}
 }
 
@@ -653,8 +604,8 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 		t.Fatal(err)
 	}
 	p, d := fixture.Prepared, fixture.Device
-	if p.Name != "volume" || p.Pool != fsPool || p.Parent != nil || p.ID == "" || p.ID != rbdID(t, ctx, admin, "volume") || d.ImageID != p.ID {
-		t.Fatalf("prepared %+v, device %+v, native ID %s", p, d, rbdID(t, ctx, admin, "volume"))
+	if p.Name != "volume" || p.Pool != fsPool || p.Parent != nil || p.ID == "" || p.ID != imageID(t, ctx, admin, fsPool, "volume") || d.ImageID != p.ID {
+		t.Fatalf("prepared %+v, device %+v, native ID %s", p, d, imageID(t, ctx, admin, fsPool, "volume"))
 	}
 	mounted, holders, err := fixture.ObserveMount(ctx)
 	if err != nil {
@@ -691,12 +642,12 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 	if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data"); got != "1000:1000 750" {
 		t.Fatalf("the root directory is %s, want 1000:1000 750", got)
 	}
-	if code, out := fsRun(t, ctx, sut, "command -v mkfs.ext4 rbd mount; grep CapEff /proc/self/status"); !strings.HasSuffix(out, "0000000000000000") {
+	if code, out := runScript(t, ctx, sut, "command -v mkfs.ext4 rbd mount; grep CapEff /proc/self/status"); !strings.HasSuffix(out, "0000000000000000") {
 		t.Fatalf("the SUT has tools or capabilities (exit %d): %s", code, out)
 	}
 	written := fsMust(t, ctx, sut, writePayloadScript("fs-payload", "/data/payload"))
 	stranger := startSUT(t, ctx, fixture, "2000:2000")
-	if code, out := fsRun(t, ctx, stranger, "touch /data/stranger"); code == 0 {
+	if code, out := runScript(t, ctx, stranger, "touch /data/stranger"); code == 0 {
 		t.Fatalf("another user wrote to the root directory: %s", out)
 	}
 	_, holders, err = fixture.ObserveMount(ctx)
@@ -844,7 +795,7 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 	cluster, admin, identity := fsCluster(t, ctx, opts...)
 	harness.ExecOutput(t, ctx, admin, "rbd", "create", fsPool+"/existing", "--size", "64")
 	_, existingUUID := seedFilesystem(t, ctx, cluster, identity, "existing")
-	existingID, existingDigest := rbdID(t, ctx, admin, "existing"), exportDigest(t, ctx, admin, "existing")
+	existingID, existingDigest := imageID(t, ctx, admin, fsPool, "existing"), exportDigest(t, ctx, admin, "existing")
 
 	cancelled, stop := context.WithCancel(ctx)
 	stop()
@@ -888,7 +839,7 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 			requireNoReserved(t, ctx, admin)
 		})
 	}
-	if id, digest := rbdID(t, ctx, admin, "existing"), exportDigest(t, ctx, admin, "existing"); id != existingID || digest != existingDigest {
+	if id, digest := imageID(t, ctx, admin, fsPool, "existing"), exportDigest(t, ctx, admin, "existing"); id != existingID || digest != existingDigest {
 		t.Fatalf("the existing image changed: ID %s digest %s, want %s %s", id, digest, existingID, existingDigest)
 	}
 	t.Logf("KRBD_FS_EXISTING id=%s uuid=%s digest=%s", existingID, existingUUID, existingDigest)
@@ -911,7 +862,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 	defer cancel()
 	cluster, admin, identity := fsCluster(t, ctx, opts...)
 	harness.ExecOutput(t, ctx, admin, "rbd", "create", fsPool+"/bystander", "--size", "64")
-	bystanderID, bystanderDigest := rbdID(t, ctx, admin, "bystander"), exportDigest(t, ctx, admin, "bystander")
+	bystanderID, bystanderDigest := imageID(t, ctx, admin, fsPool, "bystander"), exportDigest(t, ctx, admin, "bystander")
 	failsEarly := buildFormatter(t, ctx, "echo refused >&2; exit 1")
 	failsLate := buildFormatter(t, ctx, `/usr/sbin/mkfs.ext4 "$@" || exit; echo formatted, then failed >&2; exit 70`)
 	stalls := buildFormatter(t, ctx, "exec sleep 600")
@@ -928,7 +879,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 	}
 
 	t.Run("lost create reply", func(t *testing.T) {
-		lift := fillPool(t, ctx, admin)
+		lift := harness.FillPool(t, ctx, admin, fsPool)
 		short, stop := context.WithTimeout(ctx, 45*time.Second)
 		m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "lost", freshFilesystem())))
 		stop()
@@ -1024,7 +975,7 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 		requireReleased(t, ctx, cluster, admin, m)
 	})
 
-	if id, digest := rbdID(t, ctx, admin, "bystander"), exportDigest(t, ctx, admin, "bystander"); id != bystanderID || digest != bystanderDigest {
+	if id, digest := imageID(t, ctx, admin, fsPool, "bystander"), exportDigest(t, ctx, admin, "bystander"); id != bystanderID || digest != bystanderDigest {
 		t.Fatalf("the bystander image changed: %s %s", id, digest)
 	}
 }
@@ -1150,7 +1101,7 @@ func testKRBDFilesystemClones(t *testing.T, opts ...testcontainers.ContainerCust
 	seedDigest, seedUUID := seedFilesystem(t, ctx, cluster, identity, "seed")
 	harness.ExecOutput(t, ctx, admin, "rbd", "snap", "create", fsPool+"/seed@base")
 	harness.ExecOutput(t, ctx, admin, "rbd", "snap", "protect", fsPool+"/seed@base")
-	seedID := rbdID(t, ctx, admin, "seed")
+	seedID := imageID(t, ctx, admin, fsPool, "seed")
 	snapID, _ := rbdSnapID(t, ctx, admin, "seed", "base")
 	sourceDigest, headDigest := exportDigest(t, ctx, admin, "seed@base"), exportDigest(t, ctx, admin, "seed")
 
@@ -1226,7 +1177,7 @@ func testKRBDFilesystemClones(t *testing.T, opts ...testcontainers.ContainerCust
 		t.Fatalf("the source still has children %q", children)
 	}
 	id, protected := rbdSnapID(t, ctx, admin, "seed", "base")
-	if id != snapID || !protected || rbdID(t, ctx, admin, "seed") != seedID {
+	if id != snapID || !protected || imageID(t, ctx, admin, fsPool, "seed") != seedID {
 		t.Fatalf("the source changed: snapshot %d protected %t", id, protected)
 	}
 	if exportDigest(t, ctx, admin, "seed@base") != sourceDigest || exportDigest(t, ctx, admin, "seed") != headDigest {
@@ -1257,7 +1208,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	} {
 		fsMust(t, ctx, admin, script)
 	}
-	seedID, takenID := rbdID(t, ctx, admin, "seed"), rbdID(t, ctx, admin, "taken")
+	seedID, takenID := imageID(t, ctx, admin, fsPool, "seed"), imageID(t, ctx, admin, fsPool, "taken")
 	snapID, _ := rbdSnapID(t, ctx, admin, "seed", "base")
 	sourceDigest, blankDigest := exportDigest(t, ctx, admin, "seed@base"), exportDigest(t, ctx, admin, "blank@empty")
 
@@ -1322,7 +1273,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 			check(t, name, tc.image, m, err, tc.kind)
 		})
 	}
-	if rbdID(t, ctx, admin, "taken") != takenID || exportDigest(t, ctx, admin, "blank@empty") != blankDigest {
+	if imageID(t, ctx, admin, fsPool, "taken") != takenID || exportDigest(t, ctx, admin, "blank@empty") != blankDigest {
 		t.Fatal("a refusal changed the taken image or the blank source")
 	}
 	if children := harness.ExecOutput(t, ctx, admin, "rbd", "children", fsPool+"/journaled@s"); children != "" {
@@ -1420,7 +1371,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 			t.Fatal(err)
 		}
 		requireReleased(t, ctx, cluster, admin, m)
-		if rbdID(t, ctx, admin, "seed") != seedID {
+		if imageID(t, ctx, admin, fsPool, "seed") != seedID {
 			t.Fatal("the source image changed")
 		}
 	})

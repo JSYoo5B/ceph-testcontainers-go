@@ -85,7 +85,7 @@ sync`)
 	if !protected || snap == 0 || id == "" {
 		t.Fatal("missing seed identity")
 	}
-	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: rbdID(t, ctx, admin, seed), SnapshotID: snap}
+	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: imageID(t, ctx, admin, fsPool, seed), SnapshotID: snap}
 	digest := namespaceDigest(t, ctx, admin, seed+"@base")
 	from := func(source *krbd.SnapshotSource) krbd.Filesystem {
 		if kind == "btrfs" {
@@ -222,7 +222,7 @@ sync`)
 		}
 		if kind == "btrfs" && i == 0 {
 			checkOrphanMount(t, ctx, cluster, m)
-			if rbdID(t, ctx, admin, "trees/"+m.Prepared.Name) != m.Prepared.ID {
+			if imageID(t, ctx, admin, fsPool, "trees/"+m.Prepared.Name) != m.Prepared.ID {
 				t.Fatal("orphan image replaced")
 			}
 			harness.ExecOutput(t, ctx, admin, "rbd", "rm", fsPool+"/trees/"+m.Prepared.Name)
@@ -356,7 +356,7 @@ func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int,
 	}
 	current.Options = mount.Options
 	grown := waitMappingSize(t, ctx, volume, newSize)
-	if *current != mount || grown.ImageID != rbdID(t, ctx, admin, "grow") || mount.Type != kind {
+	if *current != mount || grown.ImageID != imageID(t, ctx, admin, fsPool, "grow") || mount.Type != kind {
 		t.Fatalf("unexpected mount %+v, mapping %+v", current, grown)
 	}
 	t.Logf("member geometry %d -> %d capacity %+v -> %+v mount %+v image %s", before, after, small, large, mount, grown.ImageID)

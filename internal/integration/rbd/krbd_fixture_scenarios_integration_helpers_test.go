@@ -54,7 +54,7 @@ func librbdExtent(t *testing.T, ctx context.Context, admin testcontainers.Contai
 // exit.
 func mustConsumer(t *testing.T, ctx context.Context, consumer testcontainers.Container, what, script string) string {
 	t.Helper()
-	code, out := consumerRun(t, ctx, consumer, script)
+	code, out := runScript(t, ctx, consumer, script)
 	if code != 0 {
 		t.Fatalf("%s exited %d: %s", what, code, out)
 	}
@@ -96,7 +96,7 @@ func testKRBDLiveGrowth(t *testing.T) {
 	// The device was just read; a block device refuses a seek past its end
 	// with EINVAL, so dd cannot reach the offset. Any other outcome fails
 	// the test.
-	if code, out := consumerRun(t, ctx, consumer, fmt.Sprintf(`dd if=/dev/zero of=/dev/xvdb bs=1048576 seek=%d count=1 oflag=direct 2>&1`, grownMiB)); code != 1 ||
+	if code, out := runScript(t, ctx, consumer, fmt.Sprintf(`dd if=/dev/zero of=/dev/xvdb bs=1048576 seek=%d count=1 oflag=direct 2>&1`, grownMiB)); code != 1 ||
 		out != "dd: /dev/xvdb: Invalid argument" {
 		t.Fatalf("a write past the end of the device before the growth exited %d, want 1 with the seek refused: %s", code, out)
 	}
@@ -144,7 +144,7 @@ done`, krbdOffsetMiB, krbdLengthMiB, baseline, liveMiB))
 			t.Fatalf("librbd reads %s from the %s extent, want %s", got, check.name, check.want)
 		}
 	}
-	if m.Device.ImageID != imageID(t, ctx, admin, "growing") {
+	if m.Device.ImageID != imageID(t, ctx, admin, krbdPool, "growing") {
 		t.Fatalf("the image was replaced: the mapping has image ID %s", m.Device.ImageID)
 	}
 	if !krbdWatched(t, ctx, cluster, "growing", m.Device.ClientID) {
@@ -191,17 +191,11 @@ func krbdOwner(t *testing.T, ctx context.Context, cluster *ceph.Container, image
 // clientID.
 func krbdWatcherAddress(t *testing.T, ctx context.Context, cluster *ceph.Container, image, clientID string) string {
 	t.Helper()
-	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
-	if err != nil {
-		t.Fatal(err)
+	w, watchers := harness.KernelClientWatcher(t, ctx, cluster, krbdPool, image, clientID)
+	if w == nil {
+		t.Fatalf("no watcher of %s has the kernel client ID %s: %+v", image, clientID, watchers)
 	}
-	for _, w := range status.Watchers {
-		if fmt.Sprintf("client%d", w.ClientID) == clientID {
-			return w.Address
-		}
-	}
-	t.Fatalf("no watcher of %s has the kernel client ID %s: %+v", image, clientID, status.Watchers)
-	return ""
+	return w.Address
 }
 
 // entity is the entity name of a kernel client ID: client.4235 for
@@ -499,7 +493,7 @@ func testKRBDFencedWriterHandover(t *testing.T) {
 	// fail; a timeout, a kill or another error fails the test.
 	mustConsumer(t, ctx, oldC, "stage the conflicting payload", fmt.Sprintf(`set -e; [ -b /dev/xvdb ]; yes ctg-krbd-conflict | head -c %[1]d > /tmp/conflict; [ "$(wc -c < /tmp/conflict)" -eq %[1]d ]`,
 		krbdLengthMiB<<20))
-	code, refusal := consumerRun(t, ctx, oldC, fmt.Sprintf(`timeout 150 dd if=/tmp/conflict of=/dev/xvdb bs=1048576 seek=%d oflag=direct conv=fsync`, sharedMiB))
+	code, refusal := runScript(t, ctx, oldC, fmt.Sprintf(`timeout 150 dd if=/tmp/conflict of=/dev/xvdb bs=1048576 seek=%d oflag=direct conv=fsync`, sharedMiB))
 	if code != 1 || !strings.Contains(refusal, "dd: error writing '/dev/xvdb': Input/output error") {
 		t.Fatalf("the fenced writer's conflicting write exited %d, want 1 with an I/O error: %s", code, refusal)
 	}

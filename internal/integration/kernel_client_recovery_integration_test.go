@@ -9,8 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +23,6 @@ import (
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -184,12 +181,8 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 		}
 		requireKernelAbsent(t, ctx, point)
 		requireLiveIntact(t, ctx, live, liveMount)
-		status, err := rbd.ImageClients(ctx, cluster, ownerLossPool, "", "subject")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.ContainsFunc(status.Watchers, func(w rbd.ImageWatcher) bool { return fmt.Sprintf("client%d", w.ClientID) == live.Device.ClientID }) {
-			t.Fatalf("the live owner's watcher %s went with the victim: %+v", live.Device.ClientID, status.Watchers)
+		if w, watchers := harness.KernelClientWatcher(t, ctx, cluster, ownerLossPool, "subject", live.Device.ClientID); w == nil {
+			t.Fatalf("the live owner's watcher %s went with the victim: %+v", live.Device.ClientID, watchers)
 		}
 		consumer, err := testcontainers.Run(ctx, ownerLossConsumer, testcontainers.WithEntrypoint("sleep", "infinity"),
 			live.WithDevice("/dev/xvdb"), liveMount.WithMount("/data"))
@@ -197,7 +190,7 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out := ownerLossExec(t, ctx, consumer, `set -e; yes bystander | head -c 1048576 > /tmp/p
+		out := harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; yes bystander | head -c 1048576 > /tmp/p
 dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/bystander bs=1048576 conv=fsync 2>/dev/null
 a=$(sha256sum /tmp/p | cut -d' ' -f1); b=$(dd if=/dev/xvdb bs=1048576 count=1 2>/dev/null | sha256sum | cut -d' ' -f1); c=$(sha256sum /data/bystander | cut -d' ' -f1)
 [ "$a" = "$b" ] && [ "$a" = "$c" ] && echo "$a"`)
@@ -295,7 +288,7 @@ a=$(sha256sum /tmp/p | cut -d' ' -f1); b=$(dd if=/dev/xvdb bs=1048576 count=1 2>
 		if err != nil {
 			t.Fatal(err)
 		}
-		out := ownerLossExec(t, ctx, consumer, `set -e; yes fresh | head -c 1048576 > /tmp/p
+		out := harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; yes fresh | head -c 1048576 > /tmp/p
 dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/fresh bs=1048576 conv=fsync 2>/dev/null
 a=$(sha256sum /tmp/p | cut -d' ' -f1); b=$(dd if=/dev/xvdb bs=1048576 count=1 2>/dev/null | sha256sum | cut -d' ' -f1); c=$(sha256sum /data/fresh | cut -d' ' -f1)
 [ "$a" = "$b" ] && [ "$a" = "$c" ] && echo "$a"`)
@@ -391,19 +384,6 @@ func ownerLossAbandoned(t *testing.T, img string, terminate ...func(context.Cont
 	}
 }
 
-func ownerLossExec(t *testing.T, ctx context.Context, ctr testcontainers.Container, script string) string {
-	t.Helper()
-	code, r, err := ctr.Exec(ctx, []string{"sh", "-c", script}, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, _ := io.ReadAll(r)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
 // runOwnerLossVictim is the disposable owner. It reports its checkpoint and
 // then waits to be killed; it never cleans up.
 func runOwnerLossVictim(t *testing.T, mode, dir string) {
@@ -421,7 +401,7 @@ func runOwnerLossVictim(t *testing.T, mode, dir string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			point.Payload = ownerLossExec(t, ctx, consumer, `set -e; yes victim | head -c 1048576 > /tmp/p
+			point.Payload = harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; yes victim | head -c 1048576 > /tmp/p
 dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/victim bs=1048576 conv=fsync 2>/dev/null; sha256sum /tmp/p | cut -d' ' -f1`)
 			point.Consumers = []string{consumer.GetContainerID()}
 		}
@@ -432,8 +412,8 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 		// Timeout, and a short one lets the kernel end the command soon
 		// after the owner is gone.
 		if mode == "uncertain-krbd" {
-			harness.ExecOutput(t, ctx, admin, "sh", "-c", `ceph osd pool set-quota `+ownerLossPool+` max_objects 1 &&
-for i in $(seq 120); do ceph osd pool ls detail | grep "'`+ownerLossPool+`'" | grep -q full && exit 0; sleep 1; done; exit 1`)
+			// The victim never lifts the quota: its cluster goes with it.
+			harness.FillPool(t, ctx, admin, ownerLossPool)
 		} else {
 			harness.ExecOutput(t, ctx, admin, "ceph", "osd", "set", "pause")
 		}
@@ -480,7 +460,7 @@ func awaitKernelCommand(t *testing.T, ctx context.Context, kind string, done <-c
 			t.Fatal("no kernel command was in progress")
 		case <-time.After(time.Second):
 		}
-		out := ownerLossExec(t, ctx, probe, `grep -l '"phase": "intent"' /proc/1/root/run/ctg-kernel-clients/state/records/*.json 2>/dev/null | xargs -r grep -l '"kind": "`+kind+`"'; true`)
+		out := harness.ExecOutput(t, ctx, probe, "sh", "-c", `grep -l '"phase": "intent"' /proc/1/root/run/ctg-kernel-clients/state/records/*.json 2>/dev/null | xargs -r grep -l '"kind": "`+kind+`"'; true`)
 		if strings.TrimSpace(out) != "" {
 			return
 		}
@@ -721,7 +701,7 @@ func ownerLossKernel(t *testing.T, ctx context.Context) ownerLossKernelState {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := ownerLossExec(t, ctx, probe, `for d in /sys/bus/rbd/devices/*; do [ -e "$d/client_id" ] && echo "rbd ${d##*/} $(cat $d/client_id)"; done
+	out := harness.ExecOutput(t, ctx, probe, "sh", "-c", `for d in /sys/bus/rbd/devices/*; do [ -e "$d/client_id" ] && echo "rbd ${d##*/} $(cat $d/client_id)"; done
 for f in /proc/[0-9]*/mountinfo; do cat "$f" 2>/dev/null; done | awk '{for (i = 1; i <= NF; i++) if ($i == "-") { if ($(i+1) == "ceph") print "ceph", $3; break }}' | sort -u; true`)
 	state := ownerLossKernelState{devices: map[string]string{}, mounts: map[string]bool{}}
 	for _, line := range strings.Split(out, "\n") {

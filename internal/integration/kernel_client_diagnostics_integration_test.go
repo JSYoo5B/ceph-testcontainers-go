@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
@@ -101,9 +99,9 @@ func testKernelClientDiagnostics(t *testing.T, opts ...testcontainers.ContainerC
 	reader := kernelDiagStart(t, ctx, "sleep infinity", mounted.WithMount("/data"))
 	// The payload is the test's own: written and read back through the
 	// consumer, never by the collection.
-	payload := kernelDiagExec(t, ctx, consumer, `set -e; yes kdiag | head -c 1048576 > /tmp/p
+	payload := harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; yes kdiag | head -c 1048576 > /tmp/p
 dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/payload bs=1048576 conv=fsync 2>/dev/null; sha256sum /tmp/p | cut -d' ' -f1`)
-	deviceNumbers := kernelDiagExec(t, ctx, consumer, "stat -c '%t %T' /dev/xvdb")
+	deviceNumbers := harness.ExecOutput(t, ctx, consumer, "sh", "-c", "stat -c '%t %T' /dev/xvdb")
 
 	// A target whose fixture was terminated: its helper and record are gone.
 	retired := kernelDiagMap(t, ctx, cluster, identity, "retired")
@@ -114,7 +112,7 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 	// it behind its fixture's back and maps the next image, which takes the
 	// lowest free device ID.
 	displaced := kernelDiagMap(t, ctx, cluster, identity, "displaced")
-	kernelDiagExec(t, ctx, displaced, fmt.Sprintf("echo %s > /sys/bus/rbd/remove_single_major", displaced.Device.Device))
+	harness.ExecOutput(t, ctx, displaced, "sh", "-c", fmt.Sprintf("echo %s > /sys/bus/rbd/remove_single_major", displaced.Device.Device))
 	intruder := kernelDiagMap(t, ctx, cluster, identity, "intruder")
 	if intruder.Device.Device != displaced.Device.Device {
 		t.Fatalf("the intruder got device %s, not the freed %s", intruder.Device.Device, displaced.Device.Device)
@@ -160,7 +158,7 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 	if after := kernelDiagObservations(t, ctx, cluster, volume, bystander, mounted); !reflect.DeepEqual(before, after) {
 		t.Fatalf("the collection changed the resources:\nbefore %+v\nafter  %+v", before, after)
 	}
-	if got := kernelDiagExec(t, ctx, consumer, `set -e; a=$(head -c 1048576 /dev/xvdb | sha256sum | cut -d' ' -f1); b=$(sha256sum < /data/payload | cut -d' ' -f1); echo "$a $b"`); got != payload+" "+payload {
+	if got := harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; a=$(head -c 1048576 /dev/xvdb | sha256sum | cut -d' ' -f1); b=$(sha256sum < /data/payload | cut -d' ' -f1); echo "$a $b"`); got != payload+" "+payload {
 		t.Fatalf("payload read back %q, wrote %s", got, payload)
 	}
 
@@ -535,22 +533,6 @@ func kernelDiagStart(t *testing.T, ctx context.Context, script string, opts ...t
 	return c
 }
 
-func kernelDiagExec(t *testing.T, ctx context.Context, ctr testcontainers.Container, script string) string {
-	t.Helper()
-	code, r, err := ctr.Exec(ctx, []string{"sh", "-c", script}, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
 // kernelDiagRestart starts a stopped helper again and waits until it holds
 // its lease, so that its fixture can release the mapping.
 func kernelDiagRestart(t *testing.T, m *krbd.Container) {
@@ -583,14 +565,14 @@ func kernelDiagFiles(t *testing.T, ctx context.Context, cluster *ceph.Container,
 	f.reader = kernelDiagStart(t, ctx, "sleep infinity", f.held.WithMount("/private-files"))
 	// The consumer sees its own bind ID. Its block device and type must
 	// match the engine mount, whose ID we check in dockerd's namespace.
-	got := kernelDiagExec(t, ctx, f.reader, `set -e; echo payload >/private-files/check; awk '$5=="/private-files"{print $3, $(NF-2)}' /proc/self/mountinfo`)
+	got := harness.ExecOutput(t, ctx, f.reader, "sh", "-c", `set -e; echo payload >/private-files/check; awk '$5=="/private-files"{print $3, $(NF-2)}' /proc/self/mountinfo`)
 	if got != f.held.Mount.Device+" ext4" {
 		t.Fatalf("consumer mount = %q", got)
 	}
 	for _, v := range []*krbd.Container{f.held, f.missing, f.lost} {
 		// Simulate an external unmount only for the selected missing case.
 		// Keep the record intact so the collector must read the kernel.
-		kernelDiagExec(t, ctx, v, fmt.Sprintf(`python3 -I - <<'PY'
+		harness.ExecOutput(t, ctx, v, "sh", "-c", fmt.Sprintf(`python3 -I - <<'PY'
 import ctypes, os, pathlib
 point, mid, dev, source = %q, %q, %q, %q
 if point != %q: raise ValueError("unexpected fixture mount point")
