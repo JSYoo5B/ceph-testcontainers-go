@@ -205,9 +205,9 @@ type PoolReplayerStatus struct {
 	Instances        []string `json:"instances"`
 }
 
-// Status does not verify peer identity or cohort readiness. Use ReceiverStatus for those checks.
 // Status queries native rbd-mirror election state through this daemon's admin
 // socket. It fails when the process is stopped or its socket is unavailable.
+// Status does not verify peer identity or cohort readiness. Use ReceiverStatus for those checks.
 //
 //purpose:observation
 func (d *Daemon) Status(ctx context.Context) (*DaemonStatus, error) {
@@ -233,10 +233,10 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 	return multicluster.TerminateOnce(ctx, &d.mu, &d.terminated, d.Container, opts...)
 }
 
-// Run creates the link. Use ReceiverStatus to verify the receiving cohort.
 // Run enables the selected scope on both pool/namespaces, imports a receiving
 // peer into the destination, and starts the configured initial daemons connected
-// to both clusters. NoInitialDaemons retains setup without launching a daemon.
+// to both clusters. Use ReceiverStatus to verify the receiving cohort.
+// NoInitialDaemons retains setup without launching a daemon.
 // A new peer is rx-only; an existing tx-only peer becomes rx-tx so creating a
 // reverse link preserves the transmission already used by the first link.
 // img is the mirror daemon image and is required: it must meet the rbd-aux (or
@@ -378,9 +378,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 // Daemons returns a membership snapshot of this fixture's current daemons,
 // including stopped containers. It does not discover daemons owned by another
 // fixture, even if they replay the same pool.
-// This local snapshot waits for concurrent topology edits to finish.
-// Its slice-only signature cannot report cancellation or distinguish it
-// from an empty inventory.
+// It blocks while another fixture operation holds the mirror.
 //
 //purpose:observation
 func (m *Container) Daemons() []*Daemon {
@@ -550,35 +548,34 @@ func validateRBDMirrorDaemonName(name string) error {
 	return nil
 }
 
-// Rebootstrap refreshes monitor endpoints through a fresh generation because
-// a change of connection attributes invalidates the session evidence held by
-// existing namespace views.
 // Rebootstrap creates or refreshes this link's destination receiving peer using
-// the existing setup clients. It is useful after an explicit peer removal, and
-// fills credentials and upgrades a matching tx-only peer to rx-tx when creating
-// a reverse link. Native bootstrap import refreshes its monitor/key attributes
-// but does not populate an existing peer's client name or receiving direction.
-// The caller owns the policy for quiescing writes and resynchronizing images.
-//
-// After an explicit peer removal it creates a new peer with a new UUID; request
-// rbd mirror image resync on the destination for images that must catch up. The
-// previous receiver-observation state is invalidated as soon as Rebootstrap
-// reaches its first native change; a call refused earlier (busy fixture,
-// cancelled context, failed preflight) keeps it. Only a fully confirmed call
-// installs the new peer generation; waits already running never adopt it, and
-// Namespace views must be bound again.
+// the existing setup clients. It does exactly what RebootstrapPeer does, whose
+// documentation holds the full contract, but does not return the confirmed
+// peer UUID.
 //
 // Deprecated: As of v1.3.0, use RebootstrapPeer.
 //
 //purpose:condition
 func (m *Container) Rebootstrap(ctx context.Context) error { return m.rebootstrap(ctx, nil) }
 
-// RebootstrapPeer refreshes the destination receiving peer and returns its
-// confirmed UUID. Changing remote monitor addresses invalidates the session
+// RebootstrapPeer creates or refreshes this link's destination receiving peer
+// using the existing setup clients and returns its confirmed UUID. It is
+// useful after an explicit peer removal, and fills credentials and upgrades a
+// matching tx-only peer to rx-tx when creating a reverse link. Native
+// bootstrap import refreshes its monitor/key attributes but does not populate
+// an existing peer's client name or receiving direction. The caller owns the
+// policy for quiescing writes and resynchronizing images.
+//
+// After an explicit peer removal it creates a new peer with a new UUID;
+// request rbd mirror image resync on the destination for images that must
+// catch up. Changing remote monitor addresses invalidates the session
 // evidence pinned by watches and namespace views, even if the UUID survives.
-// The generation ends at the first native change, including on later failure.
-// Existing waits never adopt the replacement generation.
-// Bind them again and check ReceiverStatus before relying on replay.
+// The previous receiver-observation generation ends as soon as
+// RebootstrapPeer reaches its first native change, including on later
+// failure; a call refused earlier (busy fixture, cancelled context, failed
+// preflight) keeps it. Only a fully confirmed call installs the new peer
+// generation, and waits already running never adopt it. Bind Namespace views
+// again and check ReceiverStatus before relying on replay.
 //
 //purpose:condition
 func (m *Container) RebootstrapPeer(ctx context.Context) (string, error) {

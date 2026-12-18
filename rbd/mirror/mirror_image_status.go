@@ -333,11 +333,11 @@ func (o *rbdImageObservation) confirm(ctx context.Context, source, destination r
 	return ctx.Err()
 }
 
-// WaitReplayReady reevaluates the current daemon roster on each poll.
-// Unlike Namespace.WaitReplayReady it does not pin the starting cohort.
 // WaitReplayReady waits for up to four minutes, bounded by the caller context,
 // for this link to have a currently running owned receiver replaying the named
-// image. It does not wait for particular data or snapshot completion. The first
+// image. It reevaluates the current daemon roster on each poll; unlike
+// Namespace.WaitReplayReady it does not pin the starting cohort.
+// It does not wait for particular data or snapshot completion. The first
 // observed source identity is pinned even while the destination is not present
 // or not enrolled yet, as while rbd-mirror creates it; once a destination
 // appears its local image identity is pinned as well.
