@@ -788,9 +788,9 @@ kernel release. Keep a clone's source snapshot and image until the clone
 is gone.
 
 **Terminal fixture error.** After removing its helper, `krbd.Container.Terminate`
-repeats the saved error for an ambiguous mapping or an unresolved image.
-After an ambiguous unmount, `kernelmount.Container.Terminate` can instead return nil.
-Neither result proves release. Keep the original error. Only after the
+and `kernelmount.Container.Terminate` repeat the saved error on every later
+call: an ambiguous mapping or an unresolved image, or an ambiguous mount.
+The repeated error is not a new observation and proves no release. Only after the
 independent checks above confirm release and any owned image is reconciled,
 retire exactly that failed fixture step and continue with its dependencies:
 

@@ -113,6 +113,10 @@ type Container struct {
 	confirmed bool
 	released  bool
 	helperOff bool
+	// terminal is the unresolved outcome, an ambiguous mount, that the
+	// Terminate which removed the helper reported. Every later Terminate
+	// reports it again.
+	terminal error
 }
 
 // Run mounts the configured directory with the kernel CephFS client of the
@@ -431,6 +435,9 @@ func (c *Container) WithMount(target string) testcontainers.CustomizeRequestOpti
 // creation was never confirmed is not unmounted: Terminate removes the helper
 // and returns such an error. Call it while the cluster still runs.
 //
+// A Terminate that removed the helper while it reported an ambiguous mount
+// returns that error again on every later call: the outcome stays reported.
+//
 //purpose:lifetime
 func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if c == nil {
@@ -439,7 +446,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.helperOff {
-		return nil
+		return c.terminal
 	}
 	var releaseErr error
 	if !c.released && c.Container != nil {
@@ -461,7 +468,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if err := c.Container.Terminate(ctx, opts...); err != nil {
 		return errors.Join(releaseErr, err)
 	}
-	c.helperOff = true
+	c.helperOff, c.terminal = true, releaseErr
 	return releaseErr
 }
 
