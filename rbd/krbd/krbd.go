@@ -166,9 +166,11 @@ type Container struct {
 // the helper's network (Config.HelperNetwork maps from the helper's), and
 // confirms the one new mapping of the image's
 // cluster FSID, pool, namespace, name, snapshot and image ID. It never
-// disables an image feature or falls back to librbd or NBD: the kernel's
-// refusal is ceph.ErrNativeFailure, or ceph.ErrUnsupported for unsupported
-// image features.
+// disables an image feature or falls back to librbd or NBD. A refused map is
+// classified: unsupported image features are ceph.ErrUnsupported, a key type
+// the kernel client cannot decode (an aes256k key on a kernel without it,
+// which the kernel refuses with ENOTSUPP) ceph.ErrEnvironmentUnavailable with
+// capability "Cephx key type", any other refusal ceph.ErrNativeFailure.
 //
 // When the outcome of the map is not established, Run keeps the record
 // instead of mapping again. The caller must Terminate a non-nil result, also
