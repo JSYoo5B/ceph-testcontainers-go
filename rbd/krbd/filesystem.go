@@ -739,8 +739,11 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 	if err != nil {
 		return err
 	}
-	// The main process opens the device right after it starts.
-	held, _, err := execFormatter(ctx, ctr, "for i in $(seq 100); do [ \"$(readlink /proc/1/fd/3)\" = "+formatDevice+" ] && exit 0; sleep 0.1; done; exit 1",
+	// The main process opens the device right after it starts. The wait
+	// needs only the shell's own test and arithmetic, and the sleep that
+	// the formatter's entrypoint already requires: -ef compares the device
+	// node that the main process holds with the formatter's device node.
+	held, _, err := execFormatter(ctx, ctr, "i=0; while [ \"$i\" -lt 100 ]; do [ /proc/1/fd/3 -ef "+formatDevice+" ] && exit 0; sleep 0.1; i=$((i+1)); done; exit 1",
 		time.Minute)
 	if err != nil {
 		return kernelowner.Classify(ctx, op, err)
