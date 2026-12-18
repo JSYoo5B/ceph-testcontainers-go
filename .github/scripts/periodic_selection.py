@@ -820,7 +820,7 @@ def write_summary(summary, bundle):
             bugs = ', '.join(plan['bug_compatibility']) or 'none'
             for rule in plan.get('contracts', {}).values():
                 for row in rule['excluded']:
-                    out.write(f"| {plan['release']} | {plan['source']} | {bugs} | image conflict | "
+                    out.write(f"| {plan['release']} | {plan['source']} | {bugs} | {row['reason'].replace('_', ' ')} | "
                               f"{row['parent']} requires {row['required']} | | excluded |\n")
             for e in contracts.eligible(plan):
                 share = components.get(selection_key(e), 'directed') if selection else 'explicit'

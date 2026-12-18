@@ -1068,6 +1068,12 @@ other two come uniformly from every remaining cell. An aggregate (the
 upstream image, or a historical patch) serves the five dependency roles; a
 drawn profile that declares an optional role (`mgr-modules`) is left out of
 that cell and recorded under `ineligible` rather than run on a guessed image.
+A parent whose premise is the essential role image itself is excluded from an
+aggregate cell as `role_image_required`, and its siblings still run.
+`TestDashboardEssentialMGRRefused` is one: it needs a manager image without
+the dashboard module, and an aggregate ships every module. Its refusal is
+checked only where the essential role image serves the manager, so an
+aggregate cell never counts as that check passing.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
 the inventory refuses any other reference. A cell never falls back to the other source: a missing

@@ -843,9 +843,10 @@ class ExecutionControls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 executor.characterization(path)
 
-    def frozen(self, batch, release='19.2.7', source='upstream'):
+    def frozen(self, batch, release='19.2.7', source='upstream', network=None):
         item = next(e for e in sample.candidates(self.catalog).values()
-                    if e['profile']['batch'] == batch and e['network'] != 'bridge')
+                    if e['profile']['batch'] == batch and
+                    (e['network'] == network if network is not None else e['network'] != 'bridge'))
         plan = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release, source=source,
                                   profiles=item['profile']['id'])['runs'][0]
         plan.update(mode='sample', reason='random_sample')
@@ -920,6 +921,30 @@ class ExecutionControls(unittest.TestCase):
                 rule['excluded'][0]['required'] = 'other'
                 with self.assertRaises(ValueError):
                     contracts.verify_exclusions(plan)
+
+    def test_an_aggregate_cell_excludes_a_parent_that_needs_the_essential_role_image(self):
+        parent = 'TestDashboardEssentialMGRRefused'
+        roles = self.frozen('mgr_dashboard', '20.2.5', 'pruned', 'bridge')
+        self.assertEqual(roles['images']['layout'], 'roles')
+        rule, = roles['contracts'].values()
+        self.assertNotIn('role_image_required', {e['reason'] for e in rule['excluded']})
+        self.assertIn(parent, rule['tests'])
+        for release, source in (('19.2.3', 'pruned'), ('20.2.5', 'upstream'), ('20.2.0', 'upstream')):
+            with self.subTest(release=release, source=source):
+                plan = self.frozen('mgr_dashboard', release, source, 'bridge')
+                self.assertEqual(plan['images']['layout'], 'aggregate')
+                rule, = plan['contracts'].values()
+                self.assertIn((parent, 'role_image_required'), [(e['parent'], e['reason']) for e in rule['excluded']])
+                self.assertNotIn(parent, rule['tests'])
+                contracts.verify_exclusions(plan)
+        self.assertEqual([e['parent'] for e in rule['excluded']], [parent])
+        self.assertEqual(rule['tests'], sorted(set(plan['entries'][0]['tests']) - {parent}))
+        # The exclusion is a recorded difference, never a pass of the refusal.
+        code, result, calls = self.run_control(plan=plan)
+        self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
+        self.assertEqual(result['exclusions'][0]['parent'], parent)
+        self.assertNotIn(parent, result['entries'][0]['tests'])
+        self.assertFalse(sample.counter_projection([result])['counters'])
 
     def test_no_eligible_work_has_no_native_credit_and_no_pulls(self):
         plan = self.frozen('cephfs_authorization_isolation', '19.2.3', 'pruned')
