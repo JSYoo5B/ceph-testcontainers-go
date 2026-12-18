@@ -360,7 +360,8 @@ func (c *Container) locateSession(ctx context.Context) error {
 // Observe reads the mount again from the engine daemon's mount namespace,
 // with every other mount of its superblock, such as a consumer's bind of
 // it. It fails with ceph.ErrInvalidRequest when the mount is gone, was moved
-// from its point or is under another mount there. Its session fields
+// from its point or is under another mount there. An owner record that
+// cannot be read is ceph.ErrEnvironmentUnavailable. Its session fields
 // describe the original connection. Use CurrentSession after eviction.
 //
 //purpose:observation,native

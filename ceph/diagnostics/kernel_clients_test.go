@@ -319,7 +319,7 @@ func TestCollectKernelClientsDistinguishesKernelStates(t *testing.T) {
 		"absent device":    {mapRecord, fmt.Sprintf(`{"status":"ok","state":"absent","current":null,"record":%s}`, mappingRecordJSON("confirmed")), KernelClientAbsent, KernelObserved},
 		"unconfirmed map":  {mapRecord, fmt.Sprintf(`{"status":"ok","state":"absent","current":null,"record":%s}`, mappingRecordJSON("intent")), KernelClientUnconfirmed, KernelObserved},
 		"retired record":   {mapRecord, `{"status":"ok","state":"absent"}`, KernelClientUnrecorded, KernelObserved},
-		"unreadable":       {mapRecord, fmt.Sprintf(`{"status":"ok","state":"absent","record":{"id":%q,"invalid":true}}`, mapRecord), KernelClientUnknown, KernelFailed},
+		"unreadable":       {mapRecord, `{"status":"refused","kind":"environment","message":"the owner record cannot be read"}`, KernelClientUnknown, KernelFailed},
 		"engine lock held": {mapRecord, `{"status":"refused","kind":"pending","message":"another kernel client command holds the engine lock"}`, KernelClientPending, KernelFailed},
 		"kernel unreadable": {mapRecord, `{"status":"refused","kind":"environment","message":"kernel client state cannot be read"}`,
 			KernelClientUnknown, KernelFailed},
@@ -340,6 +340,9 @@ func TestCollectKernelClientsDistinguishesKernelStates(t *testing.T) {
 			}
 			if target.State != c.state || observation(t, target, kernelSourceRecord).Status != c.status {
 				t.Fatalf("state %s / %+v, want %s / %s", target.State, target.Observations, c.state, c.status)
+			}
+			if name == "unreadable" && !strings.Contains(observation(t, target, kernelSourceRecord).Error, "the owner record cannot be read") {
+				t.Fatalf("an unreadable owner record is not reported as such: %+v", target.Observations)
 			}
 			if name == "replaced device" && (target.CurrentMapping == nil || target.CurrentMapping.Image != "intruder" || target.RecordedMapping.Image != "volume") {
 				t.Fatalf("a replaced device reports the current mapping apart from the recorded one: %+v", target)

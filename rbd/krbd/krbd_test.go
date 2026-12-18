@@ -454,6 +454,16 @@ func TestObserveLostMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestObserveUnreadableRecord returns the owner's refusal of a record that
+// cannot be read, not a lost mapping: the mapping may still exist.
+func TestObserveUnreadableRecord(t *testing.T) {
+	h := &probeHelper{probe: supervised.Result{Stdout: []byte(`{"status":"refused","kind":"environment","message":"the owner record cannot be read"}`)}}
+	c := &Container{Container: h, RecordID: "record", confirmed: true}
+	if _, err := c.Observe(t.Context()); err == nil || errors.Is(err, ErrMappingLost) || !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+		t.Fatalf("an unreadable record: %v", err)
+	}
+}
 func TestFormatterStartError(t *testing.T) {
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.New("registry unavailable"), errors.New("cannot connect to Docker")} {
 		if err := formatterStartError(t.Context(), cause); errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, cause) {

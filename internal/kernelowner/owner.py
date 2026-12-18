@@ -1521,6 +1521,10 @@ def main(argv):
         record = load(check_id(args[0]))
         if record is None:
             emit(status="ok", state="absent")
+        if record.get("invalid"):
+            # An unreadable record says nothing about the kernel: its mapping
+            # or mount may still exist.
+            refuse("environment", "the owner record cannot be read")
         if record.get("kind") == "krbd":
             state, current = rbd_state(record)
             mounted = None

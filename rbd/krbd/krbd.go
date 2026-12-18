@@ -414,7 +414,9 @@ func seconds(d time.Duration) string { return kernelowner.Seconds(d) }
 var ErrMappingLost = fmt.Errorf("confirmed kernel RBD mapping lost: %w", ceph.ErrInvalidRequest)
 
 // Observe reads the mapping again from the engine kernel. It returns an
-// error matching ErrMappingLost when the mapping is absent or replaced.
+// error matching ErrMappingLost when the mapping is absent or replaced. An
+// owner record that cannot be read is ceph.ErrEnvironmentUnavailable, not a
+// lost mapping: the mapping may still exist.
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, error) {
