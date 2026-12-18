@@ -37,16 +37,62 @@ func TestPoolOverridePGTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctr.Output[detail] = pgProgressListing("7", "16", "24", "16", "16", "24")
-	if err := h.Restore(t.Context()); !errors.Is(err, ErrInvalidRequest) || len(policyMutations(ctr)) != 2 {
-		t.Fatal(err, policyMutations(ctr))
+	// An outside pg_num target edit: pgp_num still holds the applied target
+	// and goes back, then the slot is released.
+	ctr.Output[detail] = pgProgressListing("7", "16", "24", "16", "16", "16")
+	refusal := h.Restore(t.Context())
+	if !errors.Is(refusal, ErrInvalidRequest) {
+		t.Fatal(refusal)
 	}
 	ctr.Output[detail] = pgProgressListing("7", "16", "16", "16", "16", "16")
-	if err := h.Restore(t.Context()); err != nil {
+	copied := *h
+	if err := copied.Restore(t.Context()); err != refusal {
+		t.Fatalf("copy after displacement: %v", err)
+	}
+	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture pg_num 16", "osd pool set fixture pgp_num 16", "osd pool set fixture pgp_num 8"}) {
+		t.Fatal(got)
+	}
+	ctr.Output[detail] = pgProgressListing("7", "24", "24", "24", "24", "24")
+	if next, err := p.OverridePGCount(t.Context(), 32); err != nil || next == nil {
+		t.Fatalf("override after displacement: %v", err)
+	}
+}
+
+func TestPoolOverrideQuotaOutsideEditReleasesSlot(t *testing.T) {
+	ctr := policyFixture("2", "1", "1")
+	const detail = "osd pool ls detail --format json"
+	original := ctr.Output[detail]
+	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
+	h, err := p.OverrideQuota(t.Context(), PoolQuota{MaxBytes: 200, MaxObjects: 10})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture pg_num 16", "osd pool set fixture pgp_num 16", "osd pool set fixture pg_num 8", "osd pool set fixture pgp_num 8"}) {
+	// The SUT changes max_objects; max_bytes still holds the applied limit.
+	edited := strings.Replace(strings.Replace(original, `"quota_max_bytes":100`, `"quota_max_bytes":200`, 1), `"quota_max_objects":4`, `"quota_max_objects":20`, 1)
+	ctr.Output[detail] = edited
+	ctr.Fail = "osd pool set-quota fixture max_bytes 100"
+	if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("failed write-back: %v", err)
+	}
+	if _, err := p.OverrideQuota(t.Context(), PoolQuota{MaxObjects: 5}); err == nil {
+		t.Fatal("a failed write-back released the slot")
+	}
+	ctr.Fail = ""
+	refusal := h.Restore(t.Context())
+	if !errors.Is(refusal, ErrInvalidRequest) {
+		t.Fatal(refusal)
+	}
+	copied := *h
+	if err := copied.Restore(t.Context()); err != refusal {
+		t.Fatalf("copy after displacement: %v", err)
+	}
+	// The failed and the repeated write-back of max_bytes; max_objects stays at 20.
+	want := []string{"osd pool set-quota fixture max_objects 10", "osd pool set-quota fixture max_bytes 200", "osd pool set-quota fixture max_bytes 100", "osd pool set-quota fixture max_bytes 100"}
+	if got := policyMutations(ctr); !slices.Equal(got, want) {
 		t.Fatal(got)
+	}
+	if next, err := p.OverrideQuota(t.Context(), PoolQuota{MaxObjects: 5}); err != nil || next == nil {
+		t.Fatalf("override after displacement: %v", err)
 	}
 }
 

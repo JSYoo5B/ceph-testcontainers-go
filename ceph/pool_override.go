@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"sync/atomic"
@@ -18,8 +19,18 @@ type poolPolicyOverride struct {
 	pool     Pool
 	token    *faultEntry
 	restored atomic.Bool
-	undo     func(admittedPool) error
+	// displaced is the refusal of a confirmed outside edit, set once when
+	// Restore released the slot for it.
+	displaced atomic.Pointer[error]
+	undo      func(admittedPool) error
 }
+
+// policyDisplaced marks the refusal of a confirmed outside edit. Restore
+// records it, releases the slot and returns it from every copy.
+type policyDisplaced struct{ err error }
+
+func (d policyDisplaced) Error() string { return d.err.Error() }
+func (d policyDisplaced) Unwrap() error { return d.err }
 
 // overridePolicyLocked publishes the handle before mutation. The caller holds Container.mu.
 func (p *Pool) overridePolicyLocked(a admittedPool, key string, apply, undo func(admittedPool) error) (*PoolPolicyOverrideHandle, error) {
@@ -32,9 +43,15 @@ func (p *Pool) overridePolicyLocked(a admittedPool, key string, apply, undo func
 	return h, apply(a)
 }
 
-// Restore returns the captured setting on the original pool. It refuses
-// unexpected values and leaves failed writes retryable. As with SetPGCount
-// and SetPlacement, movement after target changes is asynchronous.
+// Restore returns the captured setting on the original pool. A failed write
+// keeps the slot, so Restore can be retried. A value that is neither the
+// captured nor the applied one is an outside edit: Restore first writes the
+// captured value back to each other owned value that still holds the
+// applied value, where that write alone is valid for the pool, then refuses
+// with ErrInvalidRequest and releases the slot. Later calls on any copy
+// return the same refusal, and a new override of the same pool and setting
+// is accepted. As with SetPGCount and SetPlacement, movement after target
+// changes is asynchronous.
 //
 //purpose:condition,lifetime
 func (h *PoolPolicyOverrideHandle) Restore(ctx context.Context) error {
@@ -42,26 +59,47 @@ func (h *PoolPolicyOverrideHandle) Restore(ctx context.Context) error {
 		return invalidRequest("pool policy handle is unavailable")
 	}
 	s := h.state
-	if s.restored.Load() {
-		return nil
+	if done, err := s.finished(); done {
+		return err
 	}
 	a, err := s.pool.lockOperation(ctx, poolAdmission{op: "PoolPolicyOverrideHandle.Restore", state: true})
 	if err != nil {
 		return err
 	}
 	defer a.release()
-	if s.restored.Load() {
-		return nil
+	if done, err := s.finished(); done {
+		return err
 	}
 	if !a.c.faults.tracks(s.token) {
 		return invalidRequest("pool override is no longer tracked")
 	}
 	if err := s.undo(a); err != nil {
-		return err
+		var displaced policyDisplaced
+		if !errors.As(err, &displaced) {
+			return err
+		}
+		refusal := displaced.err
+		s.displaced.Store(&refusal)
+		a.c.faults.release(s.token)
+		return refusal
 	}
 	s.restored.Store(true)
 	a.c.faults.release(s.token)
 	return nil
+}
+
+// finished reports whether a Restore already released the slot, and its
+// result.
+func (s *poolPolicyOverride) finished() (bool, error) {
+	if refusal := s.displaced.Load(); refusal != nil {
+		return true, *refusal
+	}
+	return s.restored.Load(), nil
+}
+
+// displacePolicy refuses an outside edit of the setting named by what.
+func displacePolicy(what string) error {
+	return policyDisplaced{invalidRequest("%s changed outside this override", what)}
 }
 
 func policyValue[T comparable](current, prior, requested T) bool {
@@ -81,10 +119,21 @@ func (p *Pool) OverrideQuota(ctx context.Context, q PoolQuota) (*PoolPolicyOverr
 	old := a.state.Quota
 	return p.overridePolicyLocked(a, "quota", func(a admittedPool) error { return a.setQuota(q) }, func(a admittedPool) error {
 		v := a.state.Quota
-		if !policyValue(v.MaxBytes, old.MaxBytes, q.MaxBytes) || !policyValue(v.MaxObjects, old.MaxObjects, q.MaxObjects) {
-			return invalidRequest("pool quota changed outside this override")
+		if policyValue(v.MaxBytes, old.MaxBytes, q.MaxBytes) && policyValue(v.MaxObjects, old.MaxObjects, q.MaxObjects) {
+			return a.setQuota(old)
 		}
-		return a.setQuota(old)
+		// Each limit is written alone, so either can go back.
+		back := v
+		if v.MaxBytes == q.MaxBytes {
+			back.MaxBytes = old.MaxBytes
+		}
+		if v.MaxObjects == q.MaxObjects {
+			back.MaxObjects = old.MaxObjects
+		}
+		if err := a.setQuota(back); err != nil {
+			return err
+		}
+		return displacePolicy("pool quota")
 	})
 }
 
@@ -110,10 +159,25 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 		return nil, err
 	}
 	return p.overridePolicyLocked(a, "replication", func(a admittedPool) error { return a.writeReplication(size, minSize) }, func(a admittedPool) error {
-		if !policyValue(a.state.Size, old.Size, size) || !policyValue(a.state.MinSize, old.MinSize, minSize) {
-			return invalidRequest("pool replication changed outside this override")
+		v := a.state
+		if !policyValue(v.Size, old.Size, size) || !policyValue(v.MinSize, old.MinSize, minSize) {
+			// Write back the value that still holds the applied one when
+			// min_size stays within 1..size.
+			backSize, backMin := v.Size, v.MinSize
+			if v.Size == size {
+				backSize = old.Size
+			}
+			if v.MinSize == minSize {
+				backMin = old.MinSize
+			}
+			if backMin >= 1 && backMin <= backSize {
+				if err := a.writeReplication(backSize, backMin); err != nil {
+					return err
+				}
+			}
+			return displacePolicy("pool replication")
 		}
-		if a.state.Size == old.Size && a.state.MinSize == old.MinSize {
+		if v.Size == old.Size && v.MinSize == old.MinSize {
 			return nil
 		}
 		return a.setReplication(old.Size, old.MinSize)
@@ -139,10 +203,14 @@ func (p *Pool) OverridePGCount(ctx context.Context, count int) (*PoolPolicyOverr
 		return nil, invalidRequest("expected equal PG targets without automatic scaling")
 	}
 	return p.overridePolicyLocked(a, "pg", func(a admittedPool) error { return a.setPGCount(count) }, func(a admittedPool) error {
-		if !policyValue(a.state.PGNumTarget, old, count) || !policyValue(a.state.PGPlacementNumTarget, old, count) {
-			return invalidRequest("pool PG targets changed outside this override")
+		v := a.state
+		if !policyValue(v.PGNumTarget, old, count) || !policyValue(v.PGPlacementNumTarget, old, count) {
+			if err := a.writeBackPGTarget(v, old, count); err != nil {
+				return err
+			}
+			return displacePolicy("pool PG targets")
 		}
-		if a.state.PGNumTarget == old && a.state.PGPlacementNumTarget == old {
+		if v.PGNumTarget == old && v.PGPlacementNumTarget == old {
 			return nil
 		}
 		return a.setPGCount(old)
@@ -181,7 +249,7 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 		}
 		original, ok := crushRuleByID(rules, old.id)
 		if !ok || !reflect.DeepEqual(original, old) {
-			return invalidRequest("original CRUSH rule changed")
+			return policyDisplaced{invalidRequest("original CRUSH rule changed")}
 		}
 		if a.state.CRUSHRuleID == old.id {
 			return nil
@@ -192,7 +260,7 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 		}
 		active, err := current.placement()
 		if err != nil || current.name != selected || active != desired {
-			return invalidRequest("placement changed outside this override")
+			return displacePolicy("placement")
 		}
 		if err := pc.checkID(a.ctx, a.state); err != nil {
 			return err
@@ -200,4 +268,29 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 		_, err = pc.conn.ceph(a.ctx, "osd", "pool", "set", a.state.Name, "crush_rule", old.name)
 		return err
 	})
+}
+
+// writeBackPGTarget writes old back to the one PG target that still holds
+// count after an outside edit of the other, when autoscaling is not on and
+// the native pgp_num target stays at most the pg_num target. The caller
+// holds Container.mu.
+func (a admittedPool) writeBackPGTarget(v PoolState, old, count int) error {
+	setting, value := "", 0
+	switch {
+	case old == count || v.AutoscaleMode == "on":
+		return nil
+	case v.PGNumTarget == count && v.PGPlacementNumTarget != count && v.PGPlacementNumTarget <= old:
+		setting, value = "pg_num", old
+	case v.PGPlacementNumTarget == count && v.PGNumTarget != count && old <= v.PGNumTarget:
+		setting, value = "pgp_num", old
+	default:
+		return nil
+	}
+	if err := (poolCatalog{a.c.conn()}).checkID(a.ctx, v); err != nil {
+		return err
+	}
+	if _, err := a.c.conn().ceph(a.ctx, "osd", "pool", "set", v.Name, setting, strconv.Itoa(value)); err != nil {
+		return fmt.Errorf("set pool %q %s target: %w", v.Name, setting, err)
+	}
+	return nil
 }

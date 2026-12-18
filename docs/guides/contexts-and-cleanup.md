@@ -637,7 +637,7 @@ back. Some wrap several native settings:
 | `cephfs.Filesystem.OverrideMaxFileSize` | A filesystem's `max_file_size` |
 | `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin` | One pin policy field of a subvolume or group |
 | `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. |
-| `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. |
+| `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. After an outside edit, `Restore` writes the original value back to each other owned value that still holds the applied one, where that write alone is valid for the pool, then releases the slot; every copy keeps the same `ErrInvalidRequest` refusal. A failed write keeps the slot. |
 | `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. |
 | `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. |
 | `Pool.OverridePGPrimary` | The pg-upmap-primary entry of one PG of a replicated pool, and `require_min_compat_client` when the caller lets it raise the level; a refused call returns no handle |
