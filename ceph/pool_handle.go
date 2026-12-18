@@ -682,22 +682,32 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 // checkReplicationDomains counts eligible domains under the current rule.
 // The caller holds Container.mu.
 func (admitted admittedPool) checkReplicationDomains(replicas int) error {
-	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
-	if pool.Type != "replicated" {
+	if admitted.state.Type != "replicated" {
 		return errors.New("replication policy requires a replicated pool")
 	}
-	placement, err := poolCatalog{c.conn()}.rulePlacement(ctx, pool.CRUSHRuleID)
-	if err != nil {
-		return err
-	}
-	domains, err := c.nativePoolDomains(ctx, placement)
+	placement, domains, err := admitted.replicationDomains()
 	if err != nil {
 		return err
 	}
 	if domains < replicas {
-		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", name, replicas, placement.FailureDomain, domains)
+		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", admitted.state.Name, replicas, placement.FailureDomain, domains)
 	}
 	return nil
+}
+
+// replicationDomains reads the placement of the pool's current rule and
+// counts its eligible owned domains. The caller holds Container.mu.
+func (admitted admittedPool) replicationDomains() (PoolPlacement, int, error) {
+	c, ctx, pool := admitted.c, admitted.ctx, admitted.state
+	placement, err := poolCatalog{c.conn()}.rulePlacement(ctx, pool.CRUSHRuleID)
+	if err != nil {
+		return PoolPlacement{}, 0, err
+	}
+	domains, err := c.nativePoolDomains(ctx, placement)
+	if err != nil {
+		return PoolPlacement{}, 0, err
+	}
+	return placement, domains, nil
 }
 
 // writeReplication applies a policy checked under the same topology lock.

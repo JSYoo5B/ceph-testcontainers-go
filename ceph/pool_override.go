@@ -71,7 +71,8 @@ func unwrittenIf(err error, wrote bool) error {
 // keeps the slot, so Restore can be retried. A value that is neither the
 // captured nor the applied one is an outside edit: Restore first writes the
 // captured value back to each other owned value that still holds the
-// applied value, where that write alone is valid for the pool, then refuses
+// applied value, where that write alone is valid for the pool and, for a
+// raised size, for the eligible domains of its current rule, then refuses
 // with ErrInvalidRequest and releases the slot. Later calls on any copy
 // return the same refusal, and a new override of the same pool and setting
 // is accepted. As with SetPGCount and SetPlacement, movement after target
@@ -190,7 +191,8 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 		v := a.state
 		if !policyValue(v.Size, old.Size, size) || !policyValue(v.MinSize, old.MinSize, minSize) {
 			// Write back the value that still holds the applied one when
-			// min_size stays within 1..size.
+			// min_size stays within 1..size and the current rule still has
+			// enough eligible owned domains for a raised size.
 			backSize, backMin := v.Size, v.MinSize
 			if v.Size == size {
 				backSize = old.Size
@@ -198,7 +200,15 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 			if v.MinSize == minSize {
 				backMin = old.MinSize
 			}
-			if backMin >= 1 && backMin <= backSize {
+			valid := backMin >= 1 && backMin <= backSize
+			if valid && backSize > v.Size {
+				_, domains, err := a.replicationDomains()
+				if err != nil {
+					return err
+				}
+				valid = domains >= backSize
+			}
+			if valid {
 				if err := a.writeReplication(backSize, backMin); err != nil {
 					return err
 				}

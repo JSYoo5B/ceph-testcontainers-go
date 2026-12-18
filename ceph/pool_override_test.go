@@ -202,3 +202,37 @@ func TestPoolOverrideFailedIdentityReadBeforeWriteReservesNothing(t *testing.T) 
 		})
 	}
 }
+
+func TestPoolOverrideReplicationSkipsSizeWriteBackWithoutDomains(t *testing.T) {
+	ctr := policyFixture("3", "2", "1")
+	const detail = "osd pool ls detail --format json"
+	const crush = "osd crush dump --format json"
+	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
+	h, err := p.OverrideReplication(t.Context(), 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The SUT lowers min_size to 1 and the rule loses one eligible domain.
+	ctr.Output[detail] = strings.Replace(strings.Replace(ctr.Output[detail], `"size":3`, `"size":2`, 1), `"min_size":2`, `"min_size":1`, 1)
+	full := ctr.Output[crush]
+	ctr.Output[crush] = `{"devices":[{"id":0,"class":"ssd"},{"id":1,"class":"ssd"}],"buckets":[{"id":-1,"name":"default","type_name":"root","items":[{"id":0,"weight":1},{"id":1,"weight":1}]}]}`
+	ctr.Fail = crush
+	if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("failed domain lookup: %v", err)
+	}
+	if _, err := p.OverrideReplication(t.Context(), 2, 1); err == nil {
+		t.Fatal("a failed domain lookup released the slot")
+	}
+	ctr.Fail = ""
+	refusal := h.Restore(t.Context())
+	if !errors.Is(refusal, ErrInvalidRequest) {
+		t.Fatal(refusal)
+	}
+	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture size 2"}) {
+		t.Fatalf("size written back without enough domains: %v", got)
+	}
+	ctr.Output[crush] = full
+	if next, err := p.OverrideReplication(t.Context(), 2, 1); err != nil || next == nil {
+		t.Fatalf("override after displacement: %v", err)
+	}
+}
