@@ -519,11 +519,14 @@ describe a time in seconds or a number of events.
 
 A missing map key is an absent field. Use errors.Is with ErrCounterMissing
 for an absent group, ErrCounterMalformed for invalid data and
-ErrCounterChanged for a detected change during sampling. Command failures
+ErrSampleChanged for a detected change during sampling.
+A daemon that restarts or stops during the read is such a change.
+A daemon that is not running when the read starts is refused with ErrInvalidRequest and does not match ErrSampleChanged.
+OSDContainer.EffectiveConfig reports both cases with the same errors. Command failures
 propagate as errors. Reads have a 30-second collection budget and respect
 shorter caller deadlines. Each command samples independently.
 
-Compare the daemon, ContainerID, Process, group and labels. For MDS,
+Compare the daemon, ContainerID, StartedAt, group and labels. For MDS,
 also compare filesystem ID, rank and GID. Start over after a replacement,
 reassignment, reset or decrease in a cumulative value. Native counters
 can reset while the process survives. A reset followed by enough work,

@@ -80,7 +80,7 @@ func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow,
 		return nil, fmt.Errorf("dump: %w", err)
 	}
 	if len(samples) != len(descriptors) {
-		return nil, ErrCounterChanged
+		return nil, ErrSampleChanged
 	}
 	if len(samples) == 0 {
 		if hist {
@@ -102,7 +102,7 @@ func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow,
 		key, _ := json.Marshal(sample.Labels)
 		d, ok := byLabel[string(key)]
 		if !ok {
-			return nil, ErrCounterChanged
+			return nil, ErrSampleChanged
 		}
 		delete(byLabel, string(key))
 		if len(d.Counters) != len(sample.Counters) {

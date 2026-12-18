@@ -66,7 +66,7 @@ func TestMDSPurgeQueueRechecksAssignment(t *testing.T) {
 		if !changed || q != nil || err == nil || next == "cancel" && !errors.Is(err, context.Canceled) {
 			t.Fatalf("after %s: %+v, %v", next, q, err)
 		}
-		if (next == replay || next == successor) && (!errors.Is(err, ceph.ErrCounterChanged) || errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "changed during purge queue read")) {
+		if (next == replay || next == successor) && (!errors.Is(err, ceph.ErrSampleChanged) || errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "changed during purge queue read")) {
 			t.Errorf("rank changed after admission: %v", err)
 		}
 	}

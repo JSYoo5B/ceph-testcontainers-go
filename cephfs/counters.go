@@ -21,7 +21,7 @@ type MDSCounterSnapshot struct {
 
 // MDSCounters samples one group from the owned active MDS at rank.
 // Both tell commands address its GID. A change of assignment observed
-// across them returns ceph.ErrCounterChanged. A handoff and return between
+// across them returns ceph.ErrSampleChanged. A handoff and return between
 // FSMap reads may be invisible. Use a new baseline after any handoff.
 //
 //purpose:observation
@@ -44,7 +44,7 @@ func (fs *Filesystem) MDSCounters(ctx context.Context, rank int, group string) (
 		}
 	}
 	if daemon == nil {
-		return MDSCounterSnapshot{}, ceph.ErrCounterChanged
+		return MDSCounterSnapshot{}, ceph.ErrSampleChanged
 	}
 	target := "mds." + strconv.FormatUint(active.GID, 10)
 	snapshot, err := servicehook.Counters(ctx, daemon.Container, "mds."+active.Name, group, func(ctx context.Context, args ...string) ([]byte, error) {
@@ -58,7 +58,7 @@ func (fs *Filesystem) MDSCounters(ctx context.Context, rank int, group string) (
 		return MDSCounterSnapshot{}, err
 	}
 	if !sameCounterRank(status, active, current) {
-		return MDSCounterSnapshot{}, ceph.ErrCounterChanged
+		return MDSCounterSnapshot{}, ceph.ErrSampleChanged
 	}
 	return MDSCounterSnapshot{FilesystemID: status.FilesystemID, FilesystemName: status.FilesystemName, Active: active, CounterSnapshot: snapshot}, nil
 }

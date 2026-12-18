@@ -160,7 +160,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		if during.Last != first || during.Synced != baseline.Synced {
 			t.Fatalf("the cut daemon advanced: %+v, before %+v", during, baseline)
 		}
-		if stalled.Process == "" && during.State == "syncing" && during.Current == second {
+		if stalled.StartedAt == "" && during.State == "syncing" && during.Current == second {
 			stalled = readCephFSPeerCounters(t, ctx, daemon, expected)
 		}
 		mapping := cephFSMirrorDirmap(t, ctx, source, sourceFS.FilesystemName)
@@ -177,7 +177,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("the cut daemon is not syncing %s: %+v", second.Name, during)
 	}
 	verify("backup-1")
-	if stalled.Process != before.Process || stalled.SessionAddress != before.SessionAddress || stalled.SnapshotsSynced != before.SnapshotsSynced || stalled.SyncFailures < before.SyncFailures {
+	if stalled.StartedAt != before.StartedAt || stalled.SessionAddress != before.SessionAddress || stalled.SnapshotsSynced != before.SnapshotsSynced || stalled.SyncFailures < before.SyncFailures {
 		t.Fatalf("unexpected peer progress during cut: before %+v, during %+v", before, stalled)
 	}
 	if stalled.SyncFailures == before.SyncFailures {

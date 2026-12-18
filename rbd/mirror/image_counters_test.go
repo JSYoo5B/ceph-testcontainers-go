@@ -27,7 +27,7 @@ func TestImageCountersSelection(t *testing.T) {
 	} {
 		after := status
 		change(&after)
-		if _, err := selectImageCounters(status, after, snapshot); !errors.Is(err, ceph.ErrCounterChanged) {
+		if _, err := selectImageCounters(status, after, snapshot); !errors.Is(err, ceph.ErrSampleChanged) {
 			t.Fatalf("accepted changed status %+v: %v", after, err)
 		}
 	}

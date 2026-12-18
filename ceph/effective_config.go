@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"unicode/utf8"
@@ -13,12 +14,13 @@ import (
 )
 
 // EffectiveConfig is one option reported by a running OSD's local admin socket.
-// Daemon is the Ceph name, Generation identifies the container and its start
-// time, and Name is the requested option. Compare generations before combining
-// samples. The potentially sensitive value requires explicit access.
+// Daemon is the Ceph name, ContainerID and StartedAt (the container start time
+// that Docker reports) identify the daemon process, as in CounterSnapshot, and
+// Name is the requested option. Compare ContainerID and StartedAt before
+// combining samples. The potentially sensitive value requires explicit access.
 type EffectiveConfig struct {
-	Daemon, Generation, Name string
-	value                    *string
+	Daemon, ContainerID, StartedAt, Name string
+	value                                *string
 }
 
 // Value returns the daemon's exact option text, which may contain secrets.
@@ -33,30 +35,53 @@ func (s EffectiveConfig) Value() string {
 	return *s.value
 }
 
-// runningDaemonIdentity checks the registered handle under the topology lock.
-// Use for daemons whose lifetime follows the container's main process.
+// daemonProcess identifies one daemon process: its container and the
+// container's start time.
+type daemonProcess struct{ containerID, startedAt string }
+
+// runningDaemonIdentity is runningDaemonProcess as one text,
+// containerID@startedAt.
 func (c *Container) runningDaemonIdentity(ctx context.Context, h interface {
 	daemonHandle
 	testcontainers.Container
 }) (string, error) {
-	if err := c.lockTopology(ctx); err != nil {
+	p, err := c.runningDaemonProcess(ctx, h)
+	if err != nil {
 		return "", err
+	}
+	return p.containerID + "@" + p.startedAt, nil
+}
+
+// runningDaemonProcess checks the registered handle under the topology lock
+// and returns its running process. A daemon that is not running is refused as
+// runningStartTime refuses it. Use for daemons whose lifetime follows the
+// container's main process.
+func (c *Container) runningDaemonProcess(ctx context.Context, h interface {
+	daemonHandle
+	testcontainers.Container
+}) (daemonProcess, error) {
+	if err := c.lockTopology(ctx); err != nil {
+		return daemonProcess{}, err
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return "", errClusterTerminated
+		return daemonProcess{}, errClusterTerminated
 	}
 	if !h.ownedBy(c) || h.GetContainerID() == "" {
-		return "", invalidRequest("stale or unowned daemon")
+		return daemonProcess{}, invalidRequest("stale or unowned daemon")
 	}
 	state, err := h.State(ctx)
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return daemonProcess{}, ctx.Err()
 	}
-	if err != nil || state == nil || !state.Running || state.Paused || state.Restarting || state.StartedAt == "" {
-		return "", errors.New("running daemon generation unavailable")
+	if err != nil {
+		return daemonProcess{}, errors.New("running daemon state unavailable")
 	}
-	return daemonIdentity(h, state), nil
+	startedAt, err := runningStartTime(state)
+	if err != nil {
+		return daemonProcess{}, err
+	}
+	return daemonProcess{containerID: h.GetContainerID(), startedAt: startedAt}, nil
 }
 
 // EffectiveConfig reads one OSD option with config get on this handle's
@@ -67,9 +92,10 @@ func (c *Container) runningDaemonIdentity(ctx context.Context, h interface {
 // propagation nor identifies which source supplied the value.
 //
 // The cluster startup timeout bounds the whole read unless ctx ends earlier.
-// Both sides of the command must identify the same running container generation.
-// A missing option, an unavailable daemon or an observed replacement fails the
-// read. The sample cannot guarantee that the setting remains in effect.
+// Both sides of the command must identify the same daemon process. A daemon
+// that is not running when the read starts is refused with ErrInvalidRequest,
+// and a restart, stop or replacement of the process during the read returns
+// ErrSampleChanged, as Counters does. A missing option fails the read. The sample cannot guarantee that the setting remains in effect.
 // If the error contains a NativeCommandUnstoppedError, use its Stop
 // method with a fresh context to retry cleanup.
 //
@@ -84,7 +110,7 @@ func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (Effect
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	before, err := c.runningDaemonIdentity(ctx, o)
+	before, err := c.runningDaemonProcess(ctx, o)
 	if err != nil {
 		return EffectiveConfig{}, err
 	}
@@ -95,12 +121,12 @@ func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (Effect
 	if ctx.Err() != nil {
 		return EffectiveConfig{}, ctx.Err()
 	}
-	after, err := c.runningDaemonIdentity(ctx, o)
+	after, err := c.runningDaemonProcess(ctx, o)
+	if errors.Is(err, errDaemonNotRunning) || err == nil && before != after {
+		return EffectiveConfig{}, fmt.Errorf("OSD process changed during config get: %w", ErrSampleChanged)
+	}
 	if err != nil {
 		return EffectiveConfig{}, err
-	}
-	if before != after {
-		return EffectiveConfig{}, errors.New("OSD generation changed during config get")
 	}
 	value, err := decodeEffectiveConfig(out, name)
 	if err != nil {
@@ -109,7 +135,7 @@ func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (Effect
 	if ctx.Err() != nil {
 		return EffectiveConfig{}, ctx.Err()
 	}
-	return EffectiveConfig{Daemon: "osd." + strconv.Itoa(o.ID), Generation: before, Name: name, value: &value}, nil
+	return EffectiveConfig{Daemon: "osd." + strconv.Itoa(o.ID), ContainerID: before.containerID, StartedAt: before.startedAt, Name: name, value: &value}, nil
 }
 
 // Require exactly one key, including when a malformed reply repeats a name.

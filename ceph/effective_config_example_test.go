@@ -26,5 +26,5 @@ func ExampleOSDContainer_EffectiveConfig() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(sample.Daemon, sample.Generation, sample.Name, sample.Value())
+	fmt.Println(sample.Daemon, sample.ContainerID, sample.StartedAt, sample.Name, sample.Value())
 }

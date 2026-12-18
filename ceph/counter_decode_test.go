@@ -32,7 +32,7 @@ func TestCounterRows(t *testing.T) {
 		{`"n":0`, `"n":0.5`, ErrCounterMalformed},
 		{`"n":0`, `"other":0`, ErrCounterMalformed},
 		{`"avgcount":0`, `"other":0`, ErrCounterMalformed},
-		{`"peer":"a"`, `"peer":"c"`, ErrCounterChanged},
+		{`"peer":"a"`, `"peer":"c"`, ErrSampleChanged},
 	} {
 		if _, err := decodeCounters([]byte(schema), []byte(strings.Replace(data, tc.from, tc.to, 1)), "g", false); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", tc.to, err)
@@ -70,8 +70,30 @@ func TestCounterRestart(t *testing.T) {
 		ctr.state.StartedAt = "b"
 		return []byte("{}"), nil
 	})
-	if !errors.Is(err, ErrCounterChanged) {
+	if !errors.Is(err, ErrSampleChanged) {
 		t.Fatal(err)
+	}
+}
+
+func TestCounterRefusesAStoppedDaemon(t *testing.T) {
+	for _, state := range []container.State{{StartedAt: "a"}, {Running: true, Paused: true, StartedAt: "a"}, {Running: true}} {
+		ctr := &debugLevelOSD{id: "osd", state: state}
+		ran := false
+		_, err := collectCounters(t.Context(), ctr, "osd.0", "osd", false, func(context.Context, ...string) ([]byte, error) {
+			ran = true
+			return []byte("{}"), nil
+		})
+		if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrSampleChanged) || ran {
+			t.Errorf("%+v: ran %t, %v", state, ran, err)
+		}
+	}
+	ctr := &debugLevelOSD{id: "osd", state: container.State{Running: true, StartedAt: "a"}}
+	_, err := collectCounters(t.Context(), ctr, "osd.0", "osd", false, func(context.Context, ...string) ([]byte, error) {
+		ctr.state.Running = false
+		return []byte("{}"), nil
+	})
+	if !errors.Is(err, ErrSampleChanged) || errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("stop during the read: %v", err)
 	}
 }
 

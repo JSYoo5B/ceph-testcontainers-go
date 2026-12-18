@@ -148,13 +148,13 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-2", "/tmp/cephfs-backup-2.json")
 	t.Log("native cephfs-mirror restart: caught up changed bytes, deleted file, renamed file and new file; old snapshot retained its original data; user xattr differences reported explicitly")
 	restarted := readCephFSPeerCounters(t, ctx, daemon, expected)
-	if restarted.Process == initialCounters.Process || restarted.SnapshotsSynced == 0 {
+	if restarted.StartedAt == initialCounters.StartedAt || restarted.SnapshotsSynced == 0 {
 		t.Fatalf("missing replay on new process: %+v", restarted)
 	}
 	fsCommand(sourceClient, sourceFS.FilesystemName, "remove-snapshot", "backup-1")
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-1", false)
 	deleted := readCephFSPeerCounters(t, ctx, daemon, expected)
-	if deleted.Process != restarted.Process || deleted.SnapshotsDeleted != restarted.SnapshotsDeleted+1 {
+	if deleted.StartedAt != restarted.StartedAt || deleted.SnapshotsDeleted != restarted.SnapshotsDeleted+1 {
 		t.Fatalf("missing snapshot deletion: %+v", deleted)
 	}
 	t.Log("native CephFS snapshot deletion propagated to the destination")

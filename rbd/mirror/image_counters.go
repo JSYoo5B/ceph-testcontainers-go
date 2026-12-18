@@ -58,7 +58,7 @@ func (m *Container) receiverCountersLocked(ctx context.Context, name string, exp
 // not payload size or network traffic.
 type ImageCounters struct {
 	Image                                         ImageStatus
-	ContainerID, Process                          string
+	ContainerID, StartedAt                        string
 	Entries, ReplayBytes                          *uint64
 	ReplayLatency                                 *ceph.CounterAverage
 	Snapshots, SyncBytes, LastSyncBytes           *uint64
@@ -112,7 +112,7 @@ func (m *Container) ImageCounters(ctx context.Context, imageName string) (ImageC
 
 func selectImageCounters(before, after ImageStatus, snapshot ceph.CounterSnapshot) (ImageCounters, error) {
 	if !before.ReplayReady || !after.ReplayReady || before.GlobalID != after.GlobalID || before.SourceImageID != after.SourceImageID || before.DestinationImageID != after.DestinationImageID || before.Mode != after.Mode || before.DaemonName != after.DaemonName || before.InstanceID != after.InstanceID {
-		return ImageCounters{}, fmt.Errorf("RBD replay assignment or image: %w", ceph.ErrCounterChanged)
+		return ImageCounters{}, fmt.Errorf("RBD replay assignment or image: %w", ceph.ErrSampleChanged)
 	}
 	labels := map[string]string{"pool": before.Pool, "namespace": before.DestinationNamespace, "image": before.Name}
 	var values map[string]ceph.CounterValue
@@ -130,7 +130,7 @@ func selectImageCounters(before, after ImageStatus, snapshot ceph.CounterSnapsho
 	if !matched {
 		return ImageCounters{}, fmt.Errorf("RBD image row: %w", ceph.ErrCounterMissing)
 	}
-	result := ImageCounters{Image: before, ContainerID: snapshot.ContainerID, Process: snapshot.Process}
+	result := ImageCounters{Image: before, ContainerID: snapshot.ContainerID, StartedAt: snapshot.StartedAt}
 	if before.Mode == ModeJournal {
 		result.Entries = values["entries"].Integer
 		result.ReplayBytes = values["replay_bytes"].Integer

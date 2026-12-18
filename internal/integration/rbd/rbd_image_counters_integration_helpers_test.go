@@ -23,7 +23,7 @@ func rbdImageWork(t *testing.T, ctx context.Context, link *rbdmirror.Container, 
 		if err != nil || previous == nil {
 			return sample, err == nil, err
 		}
-		if sample.Process != previous.Process || sample.ContainerID != previous.ContainerID || sample.Image.InstanceID != previous.Image.InstanceID || sample.Image.GlobalID != previous.Image.GlobalID || sample.Image.SourceImageID != previous.Image.SourceImageID || sample.Image.DestinationImageID != previous.Image.DestinationImageID {
+		if sample.StartedAt != previous.StartedAt || sample.ContainerID != previous.ContainerID || sample.Image.InstanceID != previous.Image.InstanceID || sample.Image.GlobalID != previous.Image.GlobalID || sample.Image.SourceImageID != previous.Image.SourceImageID || sample.Image.DestinationImageID != previous.Image.DestinationImageID {
 			t.Fatal("image or process changed during controlled write")
 		}
 		if sample.Image.Mode == rbdmirror.ModeJournal {
@@ -38,7 +38,7 @@ func rbdImageWork(t *testing.T, ctx context.Context, link *rbdmirror.Container, 
 	receiver := link.Daemons()[0]
 	group := "rbd_mirror_" + string(sample.Image.Mode) + "_image"
 	snapshot, err := receiver.Counters(ctx, group)
-	if err != nil || snapshot.ContainerID != receiver.GetContainerID() || snapshot.ContainerID != sample.ContainerID || snapshot.Process != sample.Process || sample.Image.DaemonName != receiver.DaemonName || len(snapshot.Rows) != 1 {
+	if err != nil || snapshot.ContainerID != receiver.GetContainerID() || snapshot.ContainerID != sample.ContainerID || snapshot.StartedAt != sample.StartedAt || sample.Image.DaemonName != receiver.DaemonName || len(snapshot.Rows) != 1 {
 		t.Fatalf("receiver counter identity differs: %+v %v", snapshot, err)
 	}
 	raw := harness.MultiClusterExecOutput(t, ctx, receiver, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "counter", "dump")
