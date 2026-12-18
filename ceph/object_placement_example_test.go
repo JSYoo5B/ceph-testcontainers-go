@@ -23,7 +23,7 @@ func ExamplePool_ObjectPlacement() {
 	if err != nil {
 		panic(err)
 	}
-	mapping, err := pool.ObjectPlacement(ctx, "invoice", "tenant")
+	mapping, err := pool.ObjectPlacement(ctx, "tenant", "invoice")
 	if err != nil {
 		panic(err)
 	}
