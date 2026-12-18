@@ -50,11 +50,11 @@ type CounterValue struct {
 // CounterSchema preserves the native type bits and metadata. Nil means
 // unreported, including when the native field has no declared unit.
 type CounterSchema struct {
-	Type        *uint64 `json:"type"`
-	MetricType  *string `json:"metric_type"`
-	ValueType   *string `json:"value_type"`
-	Units       *string `json:"units"`
-	Description *string `json:"description"`
+	Type        *uint64
+	MetricType  *string
+	ValueType   *string
+	Units       *string
+	Description *string
 }
 
 // CounterAverage retains avgcount and the exact numeric sum, including
@@ -67,17 +67,17 @@ type CounterAverage struct {
 // CounterHistogram is a two-dimensional native distribution. Values[i][j]
 // uses bucket i of the first axis and bucket j of the second.
 type CounterHistogram struct {
-	Axes   []CounterAxis `json:"axes"`
-	Values [][]uint64    `json:"values"`
+	Axes   []CounterAxis
+	Values [][]uint64
 }
 
 // CounterAxis describes the native bucket scale in array order.
 type CounterAxis struct {
-	Name      string `json:"name"`
-	Min       int64  `json:"min"`
-	QuantSize int64  `json:"quant_size"`
-	Buckets   int    `json:"buckets"`
-	Scale     string `json:"scale_type"`
+	Name      string
+	Min       int64
+	QuantSize int64
+	Buckets   int
+	Scale     string
 }
 
 type counterCommand func(context.Context, ...string) ([]byte, error)
