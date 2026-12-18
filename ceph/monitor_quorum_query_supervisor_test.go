@@ -235,33 +235,46 @@ func monitorQuorumObserveSettlement(t *testing.T, python string, obs *monitorQuo
 	return err
 }
 
-// The supervisor must reap the direct child itself. Only the orphaned
-// descendant gets a bounded grace period for the system reaper.
+// errQuorumProcessAlive reports a recorded process that has not settled.
 var errQuorumProcessAlive = errors.New("recorded process still exists")
 
+// monitorQuorumVerifyReaped checks that the process whose PID path records
+// has settled. The supervisor must reap the direct child itself, so the
+// direct child must already be gone. Only the orphaned descendant gets a
+// bounded grace period, and a zombie descendant counts as settled: the group
+// kill ended it, and only a reaper that a container may lack removes it. The
+// probe reads the zombie state from /proc/<pid>/stat, or from ps where there
+// is no /proc.
 func monitorQuorumVerifyReaped(t *testing.T, python, path string, descendant bool) error {
 	t.Helper()
 	pid, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("process did not publish initial activity: %w", err)
 	}
-	grace := "0"
+	grace, zombieSettles := "0", "0"
 	if descendant {
-		grace = "0.5"
+		grace, zombieSettles = "0.5", "1"
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	const probe = `import os,sys,time
+	const probe = `import os,subprocess,sys,time
 pid=int(sys.argv[1])
 assert pid>0
 end=time.monotonic()+float(sys.argv[2])
+def zombie():
+ if os.path.isdir('/proc/self'):
+  try:
+   with open('/proc/%d/stat'%pid) as f: return f.read().rsplit(')',1)[1].split()[0]=='Z'
+  except FileNotFoundError: return True
+ return subprocess.run(['ps','-o','stat=','-p',str(pid)],capture_output=True,text=True).stdout.strip().startswith('Z')
 while True:
  try: os.kill(pid,0)
  except ProcessLookupError: print("reaped"); break
+ if sys.argv[3]=='1' and zombie(): print("reaped"); break
  if time.monotonic()>=end: print("alive"); break
  time.sleep(0.01)
 `
-	out, err := exec.CommandContext(ctx, python, "-c", probe, string(pid), grace).Output()
+	out, err := exec.CommandContext(ctx, python, "-c", probe, string(pid), grace, zombieSettles).Output()
 	if err != nil {
 		return fmt.Errorf("probe %s: %w", filepath.Base(path), err)
 	}
@@ -293,14 +306,15 @@ func TestMonitorQuorumPythonFullJSONThenHangKillsAndReapsOwnedGroup(t *testing.T
 }
 
 // With interpreter admission delayed past the caller-relative allowance, the
-// former strict condition (elapsed below the caller deadline) is violated by
-// construction, while the semantic contract and the explicit bound still hold.
+// query returns after the caller deadline by construction, while the semantic
+// contract and the explicit overall bound, the only wall-clock checks, still
+// hold.
 func TestMonitorQuorumHangControlStartupDelayBreaksOnlyWallClockMargin(t *testing.T) {
 	python := installedPython(t)
 	obs := runMonitorQuorumHang(t, 700*time.Millisecond, monitorQuorumOwnedDescendant)
 	t.Logf("phases: %s", obs)
 	if obs.Returned < monitorQuorumHangCaller {
-		t.Fatalf("injected delay did not cross the former strict margin: %s", obs)
+		t.Fatalf("injected delay did not push the return past the caller deadline: %s", obs)
 	}
 	if err := errors.Join(monitorQuorumVerifyNoFalseSuccess(obs), monitorQuorumObserveSettlement(t, python, &obs),
 		monitorQuorumVerifyOverallBound(obs)); err != nil {
@@ -347,6 +361,25 @@ func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
 		t.Error("accepted a live direct child as reaped")
 	}
 	_ = sleeper.Process.Kill()
+
+	// A zombie, a process that exited but that no reaper removed, is settled
+	// as a descendant but not as the direct child the supervisor must reap.
+	// The descendant probe's grace period covers the interpreter's exit.
+	exited := exec.CommandContext(t.Context(), python, "-c", "pass")
+	if err := exited.Start(); err != nil {
+		t.Fatal(err)
+	}
+	zombiePath := filepath.Join(t.TempDir(), "zombie-pid")
+	if err := os.WriteFile(zombiePath, []byte(strconv.Itoa(exited.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := monitorQuorumVerifyReaped(t, python, zombiePath, true); err != nil {
+		t.Errorf("a zombie descendant was not settled: %v", err)
+	}
+	if !errors.Is(monitorQuorumVerifyReaped(t, python, zombiePath, false), errQuorumProcessAlive) {
+		t.Error("accepted an unreaped direct child as reaped")
+	}
+	_ = exited.Wait()
 
 	// A descendant that left the owned process group survives the group kill.
 	escaped := runMonitorQuorumHang(t, 0, "import os\nos.setsid()\n"+monitorQuorumOwnedDescendant+"open(sys.argv[1]+'.expired','w').close()\n")
