@@ -26,7 +26,7 @@ import (
 // invalid function left. The map is the one record of the counts: a change
 // that adds or removes a classified refusal updates its package's value.
 var invalidCallSites = map[string]int{
-	"rbd": 35, "cephfs": 36, "rgw": 62,
+	"rbd": 34, "cephfs": 36, "rgw": 63,
 	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 10,
 	"cephfs/session": 8, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,

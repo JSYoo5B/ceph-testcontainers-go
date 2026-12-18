@@ -73,7 +73,9 @@ def observations(plan, item, record, log, prepared):
         record.setdefault('observations', {})[parent] = verdict
         if verdict in ('build_mismatch', 'unexpected_behavior'):
             record['classification'] = 'compatibility_difference'
-        elif verdict != 'supported' and record['classification'] == 'passed':
+        elif verdict not in ('supported', 'observed') and record['classification'] == 'passed':
+            # observed means no rule exists for this build: nothing was
+            # compared, so a passing entry stays passed.
             record['classification'] = 'characterized'
 
 

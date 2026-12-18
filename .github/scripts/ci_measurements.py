@@ -1403,10 +1403,18 @@ def parse_markers(values):
 def periodic_samples(directory):
     """Packed receipts alongside existing Actions job timing, without turning
     sample passes into full-profile or current-main coverage claims."""
-    from periodic_selection import validate_receipt
-    samples = []
+    from periodic_selection import SCHEMA, validate_receipt
+    samples, skipped = [], []
     for path in sorted(Path(directory).rglob("periodic-run.json")):
-        row = validate_receipt(json.loads(path.read_text()))
+        row = json.loads(path.read_text())
+        if not isinstance(row, dict) or row.get("schema") != SCHEMA:
+            # Receipts of an earlier sample schema (rotate and discovery
+            # modes, no image source) are not measured; a current receipt
+            # that fails validation still stops the report.
+            skipped.append(str(path))
+            print("skipped " + str(path) + ": not a " + SCHEMA + " receipt", file=sys.stderr)
+            continue
+        row = validate_receipt(row)
         phases = {name: sum(entry.get("phases", {}).get(name, {}).get("elapsed_seconds", 0)
                             for entry in row["entries"]) for name in ("compile", "test_images", "native")}
         samples.append({"execution": row["execution"], "source_sha": row["source_sha"],
@@ -1421,7 +1429,7 @@ def periodic_samples(directory):
                         "runner_seconds": None,
                         "created_to_start_seconds": None,
                         "runner_queue_seconds": None})
-    return {"schema": "ceph-ci-periodic-measurements/v1", "samples": samples,
+    return {"schema": "ceph-ci-periodic-measurements/v1", "samples": samples, "skipped": skipped,
             "scope": "sampled execution only; runner acquisition is unknown without dependency-ready evidence"}
 
 

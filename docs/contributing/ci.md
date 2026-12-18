@@ -1068,6 +1068,12 @@ other two come uniformly from every remaining cell. An aggregate (the
 upstream image, or a historical patch) serves the five dependency roles; a
 drawn profile that declares an optional role (`mgr-modules`) is left out of
 that cell and recorded under `ineligible` rather than run on a guessed image.
+A parent whose premise is the essential role image itself is excluded from an
+aggregate cell as `role_image_required`, and its siblings still run.
+`TestDashboardEssentialMGRRefused` is one: it needs a manager image without
+the dashboard module, and an aggregate ships every module. Its refusal is
+checked only where the essential role image serves the manager, so an
+aggregate cell never counts as that check passing.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
 the inventory refuses any other reference. A cell never falls back to the other source: a missing
@@ -1260,8 +1266,9 @@ evidence can report `unsupported_capability`. For the
 two directed schedule builds, the executor checks the client and control
 builds and every case exit code. Empty-policy malformed removals must return
 0 on the observed 19.2.2 build (`known_defect`) and 22 on the observed
-19.2.3 build (`matched_refusal`). Other builds outside those two selections
-remain observations. A changed build in a bound cell, unexpected outcome,
+19.2.3 build (`matched_refusal`). Other builds have no rule: the entry's
+`observations` records `observed`, which compares nothing, and a passing entry
+stays `passed`. A changed build in a bound cell, unexpected outcome,
 missing evidence or failed control fails the sample.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
@@ -1284,6 +1291,16 @@ immediate check. Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
 CPU/platform preflight is an environment result, not a Ceph failure.
+
+A parent that a [known release issue](../guides/known-release-issues.md)
+makes fail on a historical patch stays a failure of that patch's cell.
+Periodic neither excludes it nor turns it into a characterization by its
+release: a known refusal needs the preselected characterization described
+above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
+variant fail at the `eu` bucket create with `503` on Squid 19.2.0 to 19.2.2
+([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-on-squid-1920-to-1922)).
+Compare such a failure with the entry before opening an issue: a different
+step, response or release is a new difference.
 
 Two directed characterizations ride on their patches whenever a draw takes
 them, outside the counters. The `discovery_schedule` characterization on
@@ -1340,7 +1357,10 @@ python3 .github/scripts/ci_measurements.py periodic --receipts <artifact-directo
 ```
 
 This reports observed preparation/compile/native times per cell; shared
-runner allocation and queue timing remain unknown in these receipts.
+runner allocation and queue timing remain unknown in these receipts. Only
+receipts of the current sample schema are measured. A receipt of an earlier
+schema is skipped with a note on standard error and listed under `skipped`;
+a current receipt that fails validation stops the report.
 
 ### Supported releases
 

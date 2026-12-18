@@ -13,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -69,6 +70,10 @@ type bucketGateway struct {
 	policy    string
 	refuse    bool
 	write     func(string) error
+	// stats, when set, runs after each bucket stats reply is built, with the
+	// number of reads so far.
+	stats func(int)
+	reads int
 }
 
 func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -88,6 +93,9 @@ func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.
 				if f.accountID != "" {
 					data = strings.Replace(data, "team$reader", f.accountID, 1)
 				}
+				if f.reads++; f.stats != nil {
+					f.stats(f.reads)
+				}
 				return gwtest.Reply(args, 0, gwtest.Stream(false, []byte(data)))
 			}
 			if f.refuse {
@@ -100,6 +108,44 @@ func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.
 		}
 	}
 	return f.AccountContainer.Exec(ctx, args, opts...)
+}
+
+// TestRGWBucketScopeRecheck changes the gateway scope or the owned user's
+// keys between the two bucket reads of BucketStats. The re-check refuses both
+// with ceph.ErrInvalidRequest, as admission does.
+func TestRGWBucketScopeRecheck(t *testing.T) {
+	for _, change := range []string{"scope", "keys"} {
+		t.Run(change, func(t *testing.T) {
+			base := gwtest.NewPlacementContainer()
+			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: `{"enabled":false,"max_objects":2,"max_size":-1}`}
+			f.AllowDefaultUserScope = true
+			owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
+			g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+			user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.stats = func(reads int) {
+				if reads != 2 {
+					return
+				}
+				switch change {
+				case "scope":
+					base.Group["realm_id"] = "moved-realm"
+				case "keys":
+					f.Users["team$reader"]["keys"] = []gwbase.NativeKey{{AccessKey: "ACCESS-team$reader", SecretKey: "rotated"}}
+				}
+			}
+			_, err = user.BucketStats(t.Context(), "one")
+			if f.reads != 2 || !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("re-check after %d reads: %v", f.reads, err)
+			}
+			want := map[string]string{"scope": "RGW bucket scope changed", "keys": "RGW user has different credentials"}[change]
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("re-check reason lost: %v", err)
+			}
+		})
+	}
 }
 
 func TestRGWBucketQuotaOwnership(t *testing.T) {

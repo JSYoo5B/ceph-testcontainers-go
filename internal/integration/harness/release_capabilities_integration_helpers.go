@@ -50,6 +50,10 @@ const (
 	// Without it the mirror fixture refuses the directory operations that
 	// read the policy.
 	CapabilityCephFSMirrorDirectoryList capabilityID = "fs snapshot mirror ls"
+	// CapabilityCephFSPausePurging is the volumes module option
+	// mgr/volumes/pause_purging, which holds the subvolume purge queue
+	// (Squid 19.2.5 and later). Without it, setting the option is refused.
+	CapabilityCephFSPausePurging capabilityID = "mgr/volumes/pause_purging"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -117,6 +121,14 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		FirstPatch: map[int]int{19: 4},
 		refusal:    "(Squid 19.2.4 and later)",
+	},
+	CapabilityCephFSPausePurging: {
+		ID: CapabilityCephFSPausePurging,
+		// Only setting the option reveals it. The expectation comes from
+		// the release, so a refusal on a release that has it fails instead
+		// of passing as a missing capability.
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		FirstPatch: map[int]int{19: 5},
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,

@@ -160,19 +160,28 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	}
 	// Pause on this dedicated cluster before the final client checks. Verify
 	// the actual backlog below, independently of the stored MGR setting.
+	// A release without the option cannot hold the backlog: the release
+	// table selects that, the write is left out, and only the drained counts
+	// are checked.
 	requirePendingDeletions(t, ctx, cluster, fs, 0)
-	pause, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true"})
-	if pause != nil {
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := pause.Restore(cleanup); err != nil {
-				t.Errorf("restore purge setting: %v", err)
-			}
-		})
-	}
-	if err != nil {
-		t.Fatal(err)
+	hold := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSPausePurging)
+	var pause *override.ConfigHandle
+	if hold {
+		pause, err = override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true"})
+		if pause != nil {
+			t.Cleanup(func() {
+				cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				if err := pause.Restore(cleanup); err != nil {
+					t.Errorf("restore purge setting: %v", err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Log("held deletion backlog not applicable: the release has no mgr/volumes/pause_purging")
 	}
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "verify-grown", "tenant", 0)
 	if err := group.Remove(ctx); err == nil {
@@ -196,9 +205,11 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := defaultSubvolume.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	requirePendingDeletions(t, ctx, cluster, fs, 2)
-	if err := pause.Restore(ctx); err != nil {
-		t.Fatal(err)
+	if hold {
+		requirePendingDeletions(t, ctx, cluster, fs, 2)
+		if err := pause.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	requirePendingDeletions(t, ctx, cluster, fs, 0)
 	copyGroupBeforeRemoval := *group

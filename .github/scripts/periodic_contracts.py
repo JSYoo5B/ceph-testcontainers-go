@@ -15,6 +15,10 @@ KEY_TYPE_PARENTS = NEGATIVE_CONTROLS | {
     'TestMessengerClientProfileDelayedManagers', 'TestMessengerClientProfileUnreachableMonitor',
 }
 KEY_TYPE = 'ceph-authtool --key-type'
+# Parents whose premise is the essential role image itself, which drops the
+# optional MGR modules. An aggregate serves the essential role with every
+# module, so the premise cannot hold there and a run would check nothing.
+ESSENTIAL_ROLE_PARENTS = {'TestDashboardEssentialMGRRefused'}
 # The client and control images must both report the observed build. The
 # empty-policy removals are the only varying cases in this experiment.
 SCHEDULE_BUILDS = {
@@ -55,6 +59,11 @@ def exclusions(plan, item):
         for parent in use['tests']:
             result.append({'parent': parent, 'reason': 'image_conflict', 'selected': selected,
                            'required': ref, 'position': use['position']})
+    if selection['layout'] == 'aggregate':
+        conflicting = {row['parent'] for row in result}
+        for parent in sorted(ESSENTIAL_ROLE_PARENTS.intersection(item['tests']) - conflicting):
+            result.append({'parent': parent, 'reason': 'role_image_required', 'selected': selected,
+                           'required': 'the essential role image'})
     return result
 
 

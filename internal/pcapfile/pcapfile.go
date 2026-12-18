@@ -31,6 +31,11 @@ const (
 	// LimitExceeded means the file is larger than the requested bound; the
 	// part that was read is reported, the rest was not checked.
 	LimitExceeded Status = "limit_exceeded"
+	// RecordLimitExceeded means a record's captured length fits the file's
+	// own snaplen and the record's original length but exceeds
+	// Limits.MaxRecordBytes. The records before it are reported; the rest of
+	// the file was not checked.
+	RecordLimitExceeded Status = "record_limit_exceeded"
 )
 
 // Limits bound one check. Zero fields take the defaults.
@@ -269,8 +274,7 @@ func (v *validator) run(limits Limits) (Report, error) {
 		case captured > original:
 			return verdict(report, Malformed, fmt.Sprintf("record %d captured length %d exceeds its original length %d", index, captured, original)), nil
 		case captured > limits.MaxRecordBytes:
-			return verdict(report, LimitExceeded, fmt.Sprintf("record %d captured length %d exceeds the %d-byte record bound", index, captured, limits.MaxRecordBytes)), nil
-
+			return verdict(report, RecordLimitExceeded, fmt.Sprintf("record %d captured length %d exceeds the %d-byte record bound", index, captured, limits.MaxRecordBytes)), nil
 		}
 		copied, err := v.skip(int64(captured))
 		if errors.Is(err, errShort) {

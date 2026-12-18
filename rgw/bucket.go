@@ -137,14 +137,30 @@ func (b bucketReader) check(want BucketIdentity) (BucketStats, error) {
 	return b.verifyScope(s)
 }
 
+// verifyScope repeats, after the bucket reads, the admission checks of
+// newBucketReader. A changed gateway scope or a refused owned user is
+// ceph.ErrInvalidRequest, as at admission; a failed read is redacted.
 func (b bucketReader) verifyScope(s BucketStats) (BucketStats, error) {
-	if _, err := b.g.RequireScope(b.ctx, b.scope, "RGW bucket scope changed"); err != nil {
-		return BucketStats{}, rgwUserUsageReadError(b.ctx, err)
+	scope, err := b.g.RuntimeScope(b.ctx)
+	if err != nil {
+		return BucketStats{}, bucketScopeReadError(b.ctx, err)
+	}
+	if scope != b.scope {
+		return BucketStats{}, servicehook.Invalid(errors.New("RGW bucket scope changed"))
 	}
 	if _, err := b.g.OwnedUserIn(b.ctx, b.user, b.scope); err != nil {
-		return BucketStats{}, rgwUserUsageReadError(b.ctx, err)
+		return BucketStats{}, bucketScopeReadError(b.ctx, err)
 	}
 	return s, b.ctx.Err()
+}
+
+// bucketScopeReadError passes a refused request through, as withBucket does
+// before admission, and redacts any other failure.
+func bucketScopeReadError(ctx context.Context, err error) error {
+	if errors.Is(err, ceph.ErrInvalidRequest) {
+		return err
+	}
+	return rgwReadError(ctx, err, "verify RGW bucket scope")
 }
 
 func (b bucketReader) read() (BucketStats, error) {
