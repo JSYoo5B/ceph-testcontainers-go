@@ -87,8 +87,10 @@ testcontainers.CleanupContainer(t, sut)
 
 A refused mount leaves nothing behind: a missing `Root` is
 `ceph.ErrInvalidRequest`, a key type the kernel client cannot decode
+(an `aes256k` key that the kernel refuses with `ENOTSUPP`)
 `ceph.ErrEnvironmentUnavailable` with capability `Cephx key type`, other
-refusals `ceph.ErrNativeFailure`.
+refusals `ceph.ErrNativeFailure`. A denied grant (`EACCES`) is
+`ceph.ErrNativeFailure` whatever the key type.
 
 ## Network of the kernel client
 

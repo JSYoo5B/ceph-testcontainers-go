@@ -36,9 +36,10 @@ func TestMountFailure(t *testing.T) {
 	config := Config{Filesystem: &cephfs.Filesystem{FilesystemName: "fs"}, Root: "/x"}
 	for raw, want := range map[string]error{
 		`{"errno": 2, "key_type": 1}`:   ceph.ErrInvalidRequest,
-		`{"errno": 22, "key_type": 2}`:  ceph.ErrEnvironmentUnavailable,
 		`{"errno": 524, "key_type": 2}`: ceph.ErrEnvironmentUnavailable,
 		`{"errno": 13, "key_type": 1}`:  ceph.ErrNativeFailure,
+		`{"errno": 13, "key_type": 2}`:  ceph.ErrNativeFailure,
+		`{"errno": 22, "key_type": 2}`:  ceph.ErrNativeFailure,
 		`{"errno": 110, "key_type": 2}`: ceph.ErrNativeFailure,
 	} {
 		err := mountFailure(kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(raw)}, config)

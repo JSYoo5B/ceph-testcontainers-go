@@ -139,10 +139,11 @@ type Container struct {
 // mount and network namespaces (the helper's network namespace with
 // Config.HelperNetwork) at kernelowner's mount point, and confirms the mount
 // there. Errors and the fixture never carry the key. A refused mount
-// is classified: a missing Root is ceph.ErrInvalidRequest, an authentication
-// the kernel client does not support (such as an aes256k key on a kernel
-// without it) or a rejected recovery option ceph.ErrEnvironmentUnavailable,
-// any other refusal ceph.ErrNativeFailure. Run checks the effective policy
+// is classified: a missing Root is ceph.ErrInvalidRequest, a key type the
+// kernel client cannot decode (an aes256k key on a kernel without it, which
+// the kernel refuses with ENOTSUPP) or a rejected recovery option
+// ceph.ErrEnvironmentUnavailable, any other refusal, such as a denied grant
+// (EACCES) whatever the key type, ceph.ErrNativeFailure. Run checks the effective policy
 // and records the original MDS session ID and address by host name.
 //
 // When the outcome of the mount is not established, Run keeps the record
@@ -284,13 +285,12 @@ func validate(img string, config Config) (Config, error) {
 
 // Linux errno values of the engine kernel, which need not be the host's.
 const (
-	errnoENOENT       = 2
-	errnoEACCES       = 13
-	errnoEINVAL       = 22
-	errnoEOPNOTSUPP   = 95
-	errnoEKEYREJECTED = 129
+	errnoENOENT     = 2
+	errnoEINVAL     = 22
+	errnoEOPNOTSUPP = 95
 	// errnoENOTSUPP is the kernel-internal ENOTSUPP, which reaches mount(2)
-	// when libceph cannot parse a key of an unknown type.
+	// when libceph cannot parse a key of an unknown type. It is the only
+	// errno recorded for a key type that the engine kernel lacks.
 	errnoENOTSUPP = 524
 )
 
@@ -307,7 +307,7 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "recover_session", Err: refused}
 	case failed.Errno == errnoENOENT:
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}
-	case failed.KeyType != keyTypeAES && slices.Contains([]int{errnoEINVAL, errnoEACCES, errnoEKEYREJECTED, errnoEOPNOTSUPP, errnoENOTSUPP}, failed.Errno):
+	case failed.KeyType != keyTypeAES && failed.Errno == errnoENOTSUPP:
 		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "Cephx key type",
 			Err: fmt.Errorf("%w; the client key is of type %d, not aes: a kernel client without that cipher refuses it; use a client created with ClientOptions.WithKeyType(ceph.CipherAES)", refused, failed.KeyType)}
 	}
