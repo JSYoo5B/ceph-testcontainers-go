@@ -174,11 +174,12 @@ printf '%s\n' "$result" > "$3" || exit 1
 exit "$result"
 `
 
-// ReplaceTLS is one-way fixture construction. It retains no prior material for undo.
 // ReplaceTLS replaces the certificate chain and private key that this
 // gateway's native HTTPS listener serves, for a test of how the SUT meets a
-// renewed certificate or a changed CA. Beast loads them only when the gateway
-// starts, so ReplaceTLS installs them in the gateway container and restarts
+// renewed certificate or a changed CA. The change is one-way: ReplaceTLS
+// retains no prior material, so use OverrideTLS when the test needs the
+// previous material back. Beast loads the material only when the gateway
+// starts, so ReplaceTLS installs it in the gateway container and restarts
 // it: the gateway refuses connections while it restarts, connections
 // established before are closed rather than moved to the new certificate,
 // and requests in flight can fail with an unknown outcome. Only connections
