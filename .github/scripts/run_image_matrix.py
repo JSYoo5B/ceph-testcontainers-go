@@ -17,7 +17,6 @@ fails on a registry transport error is retried a bounded number of times
 """
 
 import argparse
-import go_test_log
 import datetime
 import hashlib
 import json
@@ -31,6 +30,7 @@ import sys
 import time
 import uuid
 
+import go_test_log
 import registry_pull
 
 

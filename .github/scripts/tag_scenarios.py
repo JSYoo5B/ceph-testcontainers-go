@@ -7,7 +7,6 @@ compiled inventory, records its partial scope and may lower the time bound.
 """
 
 import argparse
-import go_test_log
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
@@ -24,6 +23,7 @@ import tempfile
 import threading
 import time
 
+import go_test_log
 import registry_pull
 import run_image_matrix as images
 
