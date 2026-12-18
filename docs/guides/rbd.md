@@ -64,7 +64,7 @@ if err != nil {
 
 ## Watch an exclusive lock handover
 
-Start `rbd.WatchClients(ctx, cluster.Container, ceph.WatchConfig{}, "rbd", "", imageName)` before the first write.
+Start `rbd.WatchImageClients(ctx, cluster.Container, ceph.WatchConfig{}, "rbd", "", imageName)` before the first write.
 Read the buffered baseline, run the writers and evaluate each complete status with [rbd/expect](rbd-expect.md).
 A failed lock read produces a gap with no status, even if the watchers were readable.
 Check the result of `Stop` before fixture cleanup as described in [Watching state](contexts-and-cleanup.md#watching-state).

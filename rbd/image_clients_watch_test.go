@@ -27,7 +27,7 @@ func startClientWatch(t *testing.T, ctx context.Context) (*ImageClientsWatch, fu
 	c.watchers = firstWatcher + secondWatcher
 	c.lockInfo = managedLock
 	cluster := rbdTestCluster(c)
-	w, err := WatchImageClients(ctx, cluster, "images", "", "disk", ceph.WatchConfig{Buffer: 1})
+	w, err := WatchImageClients(ctx, cluster, ceph.WatchConfig{Buffer: 1}, "images", "", "disk")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,13 +59,13 @@ func TestWatchImageClientsPartialReads(t *testing.T) {
 					t.Fatalf("want %s, got %+v", kind, e)
 				}
 				if kind == ceph.WatchGap {
-					if e.Err == nil || e.Status != nil {
+					if e.Err == nil || e.Payload != nil {
 						t.Fatalf("partial status published: %+v", e)
 					}
-				} else if e.Err != nil || e.Status == nil {
+				} else if e.Err != nil || e.Payload == nil {
 					t.Fatalf("missing status: %+v", e)
 				}
-				return e.Status
+				return e.Payload
 			case <-time.After(4 * time.Second):
 				t.Fatalf("missing %s", kind)
 				return nil
@@ -152,7 +152,7 @@ func TestWatchImageClientsRequiresStableBaseline(t *testing.T) {
 		c := newRBDTestControl()
 		c.mapOverride = clientMap
 		c.imageInfo = info
-		w, err := WatchImageClients(t.Context(), rbdTestCluster(c), "images", "", "disk", ceph.WatchConfig{})
+		w, err := WatchImageClients(t.Context(), rbdTestCluster(c), ceph.WatchConfig{}, "images", "", "disk")
 		if err == nil || w != nil {
 			_ = w.Stop()
 			t.Fatalf("accepted %s", info)

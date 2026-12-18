@@ -113,7 +113,7 @@ func TestRBDPausedLockOwner(t *testing.T) {
 				}
 			}
 			harness.ExecOutput(t, ctx, first, "rbd", "create", pool+"/"+imageName, "--size", "16M")
-			w, err := rbd.WatchClients(ctx, cluster, ceph.WatchConfig{}, pool, "", imageName)
+			w, err := rbd.WatchImageClients(ctx, cluster, ceph.WatchConfig{}, pool, "", imageName)
 			if err != nil {
 				t.Fatal(err)
 			}
