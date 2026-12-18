@@ -19,8 +19,19 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// The prototype populates the seed offline. No writer has the device open
-// when we snapshot it, and no journal replay is needed to obtain the file.
+// checkTreeClones snapshots a seed of kind (xfs or btrfs) and mounts two
+// writable clones of it, a and b, side by side. The prototype populates the
+// seed offline. No writer has the device open when we snapshot it, and no
+// journal replay is needed to obtain the file.
+//
+// reverse maps and mounts b before a. For Btrfs the order decides which
+// clone mounts first with the shared on-disk UUID and which is mounted
+// while its sibling is, where the kernel can give it a temporary
+// RuntimeFSID, and a is the clone whose owner is lost and recovered.
+// TestKRBDFilesystemBtrfs reverses in host-network mode only, so its two
+// network modes start the recovered clone both ways. XFS mounts every clone
+// with nouuid, so the order does not change how a clone mounts, and
+// TestKRBDFilesystemXFS keeps one order.
 func checkTreeClones(t *testing.T, tools, kind string, reverse bool, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
