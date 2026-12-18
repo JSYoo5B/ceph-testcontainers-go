@@ -119,7 +119,7 @@ type mdsWatchRead func(context.Context) (owner mdsOwnerSample, data []byte, err 
 // while the event is sent or during the wait for the next read, and never
 // the setup gate, so the consumer may call any fixture operation while the
 // watch runs, and reads continue while a ScaleMDS is in progress. A
-// successful read whose Status equals the previous successful read produces
+// successful read whose Payload equals the previous successful read produces
 // no event. A failed read produces a WatchGap and the watch continues; the
 // next successful read is WatchResumed. These end the watch instead: ctx
 // ending, Stop, a terminated cluster, a filesystem that was removed or is

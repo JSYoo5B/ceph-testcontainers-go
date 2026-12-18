@@ -110,8 +110,8 @@ func (w *ImageWatch) Stop() error {
 // the wait for the next read, so the consumer may call any fixture operation
 // while the watch runs. Enrollment, a changed native replay state, another
 // owned daemon or native instance reporting the replay, and the loss of the
-// reporting process are changes of Status, not errors. A read whose compared
-// Status equals the previous successful read produces no event. A failed read
+// reporting process are changes of Payload, not errors. A read whose compared
+// Payload equals the previous successful read produces no event. A failed read
 // produces a WatchGap and the watch continues; the next successful read is
 // WatchResumed. These end the watch instead: ctx ending, Stop, a terminated
 // mirror or cluster (ceph.ErrInvalidRequest), a full buffer
