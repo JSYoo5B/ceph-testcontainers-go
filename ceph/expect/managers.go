@@ -10,7 +10,7 @@ import (
 )
 
 // Managers states the MGRMap ownership a test expects in one
-// ceph.Observer.ManagerStatus observation, such as the status of a
+// ceph.Observer.ManagerStatus observation, such as the non-nil Payload of a
 // ceph.ManagerWatchEvent.
 //
 // Available is always compared: the zero value expects an MGRMap with no
