@@ -579,12 +579,15 @@ reply that the command's recent events retained had succeeded. Whether the
 arm64 signals, which have no resolved frame, are the same defect is not
 established.
 
-The Ceph source of these releases has a race that accounts for the wait and the signal.
+The Ceph source of these releases has a race that could explain the waits and the 20.2.5 amd64 signal.
+The recorded failures do not show which outcome occurred: the signal's stack gives the fault site but not whether the shard was freed before that reply, and the waiting commands recorded neither the list's element count nor the state of their wakeup.
 Without a coroutine of the caller, as in `radosgw-admin`, `cls_bucket_head` delivers the replies on a strand but sends the reads from the calling thread outside that strand.
 Until that thread first waits, it adds shards to the list of outstanding reads while replies on librados threads remove them, and nothing orders the two.
-A lost update of the list's element count can make the thread wait with nothing outstanding and shards left to send, and a reply can arrive before the thread has registered to be woken; either way the command never returns.
-A lost link can end the reads while one is still in flight, and its reply then clears the cancellation slot of a shard that was already freed, which is where the 20.2.5 signal was raised.
-A standalone program that runs this code of Tentacle 20.2.5 with simulated replies shows the race and all three outcomes; no Ceph build was instrumented.
+A standalone program that runs this code of Tentacle 20.2.5 with simulated replies shows the race and three outcomes of it; no Ceph build was instrumented.
+In the first, a lost update of the list's element count makes the thread wait with nothing outstanding and shards left to send.
+In the second, the reply that removes the last outstanding shard runs after the thread has found the list not empty and before it has registered to be woken, so nothing wakes it; a reply outside that window wakes the thread or lets it return normally.
+Either way the command never returns.
+In the third, a lost link ends the reads while one is still in flight, and its reply then clears the cancellation slot of a shard that was already freed, the operation in which the 20.2.5 signal was raised.
 The same code is in Tentacle 20.2.4 and 20.2.5 and in Umbrella 21.2.0, and the other `radosgw-admin` index operations that address every shard start their reads or writes the same way; only `bucket stats` has been seen failing this way.
 
 Tentacle and Umbrella read the shards with an implementation that Squid does
