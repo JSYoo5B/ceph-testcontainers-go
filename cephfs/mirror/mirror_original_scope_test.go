@@ -8,16 +8,46 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
-// TestOriginalScopeRefusesEveryEditedIdentity edits each exported descriptor
-// and each field of the private pair after a scope captured them, and
-// requires sameFixture to refuse the fixture.
-func TestOriginalScopeRefusesEveryEditedIdentity(t *testing.T) {
+// TestOriginalScopeIgnoresEditedDescriptors edits each exported descriptor
+// after a scope captured the fixture, and requires sameFixture to keep
+// accepting it: the scope follows the private pair, not the descriptors.
+func TestOriginalScopeIgnoresEditedDescriptors(t *testing.T) {
 	descriptors := map[string]func(*Container){
 		"SourceFilesystem":        func(m *Container) { m.SourceFilesystem = "other" },
 		"DestinationFilesystem":   func(m *Container) { m.DestinationFilesystem = "other" },
 		"SourceClientEntity":      func(m *Container) { m.SourceClientEntity = "client.other" },
 		"DestinationClientEntity": func(m *Container) { m.DestinationClientEntity = "client.other" },
 	}
+	for name, edit := range descriptors {
+		t.Run(name, func(t *testing.T) {
+			m, scope := captureOriginalScopeFixture(t)
+			edit(m)
+			if !scope.sameFixture(false) || !scope.sameFixture(true) {
+				t.Fatalf("edited descriptor %s changed fixture", name)
+			}
+		})
+	}
+}
+
+// captureOriginalScopeFixture captures the original scope of a peer removal
+// fixture and checks that the unchanged fixture is accepted.
+func captureOriginalScopeFixture(t *testing.T) (*Container, *cephFSOriginalScope) {
+	t.Helper()
+	m, _, _, _, _ := newPeerRemovalFixture()
+	scope, err := m.captureOriginalScope(t.Context(), "test", m.peer.id, peerRemovalClusterReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !scope.sameFixture(false) {
+		t.Fatal("unchanged fixture refused")
+	}
+	return m, scope
+}
+
+// TestOriginalScopeRefusesEditedPrivateIdentity edits each field of the
+// private pair, and the peer, after a scope captured them, and requires
+// sameFixture to refuse the fixture.
+func TestOriginalScopeRefusesEditedPrivateIdentity(t *testing.T) {
 	pairFields := map[string]func(*cephFSMirrorPair){
 		"source":                    func(p *cephFSMirrorPair) { p.source = &ceph.Container{} },
 		"destination":               func(p *cephFSMirrorPair) { p.destination = &ceph.Container{} },
@@ -39,26 +69,7 @@ func TestOriginalScopeRefusesEveryEditedIdentity(t *testing.T) {
 			t.Fatalf("pair field %s has no edit case", pairType.Field(i).Name)
 		}
 	}
-	capture := func(t *testing.T) (*Container, *cephFSOriginalScope) {
-		m, _, _, _, _ := newPeerRemovalFixture()
-		scope, err := m.captureOriginalScope(t.Context(), "test", m.peer.id, peerRemovalClusterReader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !scope.sameFixture(false) {
-			t.Fatal("unchanged fixture refused")
-		}
-		return m, scope
-	}
-	for name, edit := range descriptors {
-		t.Run(name, func(t *testing.T) {
-			m, scope := capture(t)
-			edit(m)
-			if !scope.sameFixture(false) || !scope.sameFixture(true) {
-				t.Fatalf("edited descriptor %s changed fixture", name)
-			}
-		})
-	}
+	capture := captureOriginalScopeFixture
 	for name, edit := range pairFields {
 		t.Run("pair."+name, func(t *testing.T) {
 			m, scope := capture(t)
