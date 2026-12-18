@@ -169,7 +169,7 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 	if err != nil {
 		return nil, err
 	}
-	old, ok := crushRuleByID(rules, a.state.CRUSHRule)
+	old, ok := crushRuleByID(rules, a.state.CRUSHRuleID)
 	if !ok || a.state.Type != "replicated" {
 		return nil, invalidRequest("expected a replicated pool with a known CRUSH rule")
 	}
@@ -183,10 +183,10 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 		if !ok || !reflect.DeepEqual(original, old) {
 			return invalidRequest("original CRUSH rule changed")
 		}
-		if a.state.CRUSHRule == old.id {
+		if a.state.CRUSHRuleID == old.id {
 			return nil
 		}
-		current, ok := crushRuleByID(rules, a.state.CRUSHRule)
+		current, ok := crushRuleByID(rules, a.state.CRUSHRuleID)
 		if !ok {
 			return errors.New("current CRUSH rule is missing")
 		}

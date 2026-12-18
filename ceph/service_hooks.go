@@ -197,7 +197,6 @@ func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, targe
 	return c.invokeNative(ctx, target, "", label, nil, func(runCtx context.Context) (supervised.Report, error) {
 		return supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
 	})
-
 }
 
 // ScriptFile returns an embedded bootstrap script as a container file.

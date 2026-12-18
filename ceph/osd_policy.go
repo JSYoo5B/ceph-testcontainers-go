@@ -2,7 +2,6 @@ package ceph
 
 import (
 	"context"
-
 	"errors"
 	"math"
 	"slices"

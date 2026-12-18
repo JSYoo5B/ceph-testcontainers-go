@@ -542,7 +542,7 @@ func (admitted admittedPool) setPlacement(desired PoolPlacement, selected *strin
 	if pool.Type != "replicated" {
 		return errors.New("placement changes require a replicated pool")
 	}
-	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRule); err == nil && current == desired {
+	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRuleID); err == nil && current == desired {
 		return nil
 	}
 	domains, err := c.nativePoolDomains(ctx, desired)
@@ -662,7 +662,7 @@ func (admitted admittedPool) checkReplicationDomains(replicas int) error {
 	if pool.Type != "replicated" {
 		return errors.New("replication policy requires a replicated pool")
 	}
-	placement, err := poolCatalog{c.conn()}.rulePlacement(ctx, pool.CRUSHRule)
+	placement, err := poolCatalog{c.conn()}.rulePlacement(ctx, pool.CRUSHRuleID)
 	if err != nil {
 		return err
 	}
