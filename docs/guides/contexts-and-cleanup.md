@@ -72,7 +72,7 @@ caller context controls that wait.
 - Override operations using the shared apply and restore protocol include
   both application and handle `Restore`. The entry points are `override.SetConfig`,
   `SetFullRatios`, `SetMessengerPolicy`, `SetOSDFlag`, `SetIndividualOSDNoOut`,
-  `SetIndividualOSDFlag`, `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
+  `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
   a further five-second cap.
 - RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
   `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and

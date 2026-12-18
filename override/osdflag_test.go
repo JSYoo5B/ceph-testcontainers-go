@@ -313,17 +313,22 @@ func TestOSDFlagZeroAndNilHandlesAreUnavailable(t *testing.T) {
 	}
 }
 
-func TestSetIndividualOSDFlagRejectsBeforeMutation(t *testing.T) {
+func TestSetIndividualOSDNoOutRejectsBeforeMutation(t *testing.T) {
 	c, native := newOSDFlagFixture(t)
-	for _, flag := range []ceph.OSDFlag{"noin", "noout ", "*", "NOOUT", "noout,noup"} {
-		h, err := SetIndividualOSDFlag(t.Context(), c, 0, flag)
-		if !errors.Is(err, ceph.ErrInvalidRequest) || h.Restore(t.Context()) != nil {
-			t.Fatalf("flag %q: %v", flag, err)
+	for _, tc := range []struct {
+		name    string
+		cluster *ceph.Container
+		id      int
+	}{{"nil cluster", nil, 0}, {"negative ID", c, -1}} {
+		h, err := SetIndividualOSDNoOut(t.Context(), tc.cluster, tc.id)
+		var op *ceph.OperationError
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !errors.As(err, &op) || op.Op != "override.SetIndividualOSDNoOut" || h.Restore(t.Context()) != nil {
+			t.Fatalf("%s: %v", tc.name, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	h, err := SetIndividualOSDFlag(ctx, c, 1, ceph.OSDFlagNoOut)
+	h, err := SetIndividualOSDNoOut(ctx, c, 1)
 	if !errors.Is(err, context.Canceled) || h.Restore(t.Context()) != nil || len(native.calls) != 0 || len(heldOSDFlags(c)) != 0 {
 		t.Fatalf("canceled admission: %v", err)
 	}
