@@ -170,10 +170,13 @@ func checkIndividualNoOut(t *testing.T, ctx context.Context, c *ceph.Container, 
 		t.Fatal(err)
 	}
 	waitOSDPolicyState(t, ctx, c, down(selected, true))
+	// The caller sets mon_osd_down_out_interval to 3 s, and the control
+	// above went out under it. Twice that interval passes before the
+	// selected OSD must still be in.
 	select {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
-	case <-time.After(6 * time.Second):
+	case <-time.After(2 * 3 * time.Second):
 	}
 	requireOSDs(t, ctx, c, "individual noout", down(selected, true))
 	requireBit(false, true)
