@@ -37,8 +37,10 @@ type SubtreeFragment struct {
 
 // SubtreeAuthority samples get subtrees on every active rank for an absolute,
 // clean directory path. Use the base path from PinPolicy for a subvolume pin.
-// It checks each directory component with libcephfs in the client container,
-// rejecting symlinks. Missing reports, ambiguous authority, incomplete fragment
+// An incomplete active MDS membership and a rank without an owned active MDS
+// are refused with ceph.ErrInvalidRequest before any subtree or directory
+// read. It checks each directory component with libcephfs in the client
+// container, rejecting symlinks. Missing reports, ambiguous authority, incomplete fragment
 // coverage and changed identities return errors. The reads are not atomic.
 // A migration or replacement that reverses between reads can escape detection.
 // Neither policy convergence nor the daemon serving a specific request follows
@@ -53,19 +55,16 @@ func (fs *Filesystem) SubtreeAuthority(ctx context.Context, directory string) (*
 	if err != nil {
 		return nil, err
 	}
-	if before.MaxMDS < 1 || len(before.Active) != before.MaxMDS {
-		return nil, errors.New("incomplete active MDS membership")
+	daemons, err := subtreeRanks(before)
+	if err != nil {
+		return nil, err
 	}
 	chain, err := fs.directoryChain(ctx, before.FilesystemName, directory)
 	if err != nil {
 		return nil, err
 	}
 	reports := make(map[string][]subtreeClaim)
-	for rank := range before.MaxMDS {
-		d, ok := activeMDSAtRank(before, rank)
-		if !ok || !d.Owned {
-			return nil, fmt.Errorf("missing owned active MDS for rank %d", rank)
-		}
+	for rank, d := range daemons {
 		data, err := fs.base().Cluster().Ceph(ctx, "tell", "mds."+strconv.FormatUint(d.GID, 10), "get", "subtrees", "--format", "json")
 		if err != nil {
 			return nil, fmt.Errorf("read subtrees for rank %d: %w", rank, err)
@@ -89,6 +88,24 @@ func (fs *Filesystem) SubtreeAuthority(ctx context.Context, directory string) (*
 		return nil, err
 	}
 	return selectSubtree(directory, before.FilesystemID, chain, reports)
+}
+
+// subtreeRanks returns the owned active MDS of every rank, in rank order. An
+// incomplete active membership and a rank without an owned active MDS are
+// refused with ceph.ErrInvalidRequest.
+func subtreeRanks(status *FilesystemStatus) ([]MDSDaemonStatus, error) {
+	if status.MaxMDS < 1 || len(status.Active) != status.MaxMDS {
+		return nil, invalidMDSObservation("incomplete active MDS membership")
+	}
+	daemons := make([]MDSDaemonStatus, 0, status.MaxMDS)
+	for rank := range status.MaxMDS {
+		d, ok := activeMDSAtRank(status, rank)
+		if !ok || !d.Owned {
+			return nil, invalidMDSObservation("missing owned active MDS for rank %d", rank)
+		}
+		daemons = append(daemons, d)
+	}
+	return daemons, nil
 }
 
 func sameSubtreeScope(before, after *FilesystemStatus, chain, again map[string]uint64) bool {
