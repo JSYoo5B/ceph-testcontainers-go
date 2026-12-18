@@ -75,6 +75,9 @@ type PeerCounters struct {
 // fields match ceph.ErrCounterMalformed. A change of session address
 // during sampling matches ceph.ErrSampleChanged.
 //
+// The fixture gate waits for ctx, then the session and counter reads have at
+// most 30 seconds together.
+//
 // Start a new baseline after peer rebootstrap, process or session
 // replacement, replayer recreation or a counter reset.
 // Directory reassignment changes which work contributes to these totals.
@@ -82,8 +85,6 @@ type PeerCounters struct {
 //
 //purpose:observation
 func (daemon *Daemon) PeerCounters(ctx context.Context, peerID string) (PeerCounters, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	if err := daemon.lockCounterOwner(ctx); err != nil {
 		return PeerCounters{}, err
 	}
@@ -96,6 +97,8 @@ func (daemon *Daemon) PeerCounters(ctx context.Context, peerID string) (PeerCoun
 	if peerID == "" || peerID != m.peer.id || m.peer.pendingImport != nil || !m.pair.identityConfirmed {
 		return PeerCounters{}, cephFSObserveGuard("CephFS mirror does not own this active peer")
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	before, err := daemon.counterSession(ctx)
 	if err != nil {
 		return PeerCounters{}, err
