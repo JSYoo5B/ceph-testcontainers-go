@@ -575,7 +575,9 @@ func TestCollectKernelClientsRefusesInvalidLimits(t *testing.T) {
 		"image":     {InspectionImage: "a\nb"},
 		"values":    {RedactValues: []string{strings.Repeat("x", 5000)}},
 	} {
-		if _, err := CollectKernelClients(context.Background(), nil, nil, config); !errors.Is(err, ceph.ErrInvalidRequest) {
+		// CollectKernelClients refuses a nil cluster with the same error
+		// class, so each limit is checked on its normalization alone.
+		if _, err := normalizeKernelClientConfig(config, 0); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
