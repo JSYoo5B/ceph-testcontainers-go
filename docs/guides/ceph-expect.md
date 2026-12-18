@@ -160,7 +160,7 @@ expectation names the members the test requires.
 ## MGR registrations
 
 `expect.Managers` states the MGRMap of one `ceph.Observer.ManagerStatus`
-observation, or of the `Status` of a `ceph.ManagerWatchEvent`. `Available`
+observation, or of the non-nil `Payload` of a `ceph.ManagerWatchEvent`. `Available`
 is always compared. `Active` names the active MGR, `ActiveGID` pins its
 registration so a restart under the same name does not pass, and
 `FormerGID` requires an active MGR with any GID other than an earlier one,

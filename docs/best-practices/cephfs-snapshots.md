@@ -240,7 +240,7 @@ for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
 		continue
 	}
-	if event.Status.Pruned >= 1 {
+	if event.Payload.Pruned >= 1 {
 		pruned = true
 		break
 	}

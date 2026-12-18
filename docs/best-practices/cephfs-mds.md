@@ -25,7 +25,7 @@ if err != nil {
 holder := baseline.Active[0]
 var stopped *cephfs.MDS
 for _, mds := range fs.MDSs() {
-	if mds.ID == holder.Name {
+	if mds.DaemonName == holder.Name {
 		stopped = mds
 	}
 }
@@ -81,7 +81,8 @@ Notes:
   `Standby: &expect.MDSStandbys{Count: 1, Daemons: []expect.MDSDaemon{{Name: holder.Name, NotGID: holder.GID}}}`.
 - To react to the topology while the SUT runs, `fs.WatchMDSs` sends each
   change of `MDSStatus` on a channel. Receive its baseline before you stop the
-  daemon. Its event `Status` can be evaluated with the same expectation.
+  daemon. The non-nil `Payload` of each event can be evaluated with the same
+  expectation; a gap has a nil `Payload`.
 - With `StandbyReplay: true` the follower takes over faster because it already
   replays the active daemon's journal; a restarted daemon rejoins as the new
   follower.
@@ -117,7 +118,7 @@ if err := old.RemoveStopped(ctx); err != nil {
 if err := fs.WaitReady(ctx); err != nil {
 	t.Fatal(err)
 }
-t.Logf("rank 0 is now mds.%s", replacement.ID)
+t.Logf("rank 0 is now mds.%s", replacement.DaemonName)
 ```
 
 The old daemon's Cephx key stays in the cluster. Files written before the
@@ -181,7 +182,7 @@ if err != nil {
 holder := status.Active[0]
 var active *cephfs.MDS
 for _, mds := range fs.MDSs() {
-	if mds.ID == holder.Name {
+	if mds.DaemonName == holder.Name {
 		active = mds
 	}
 }

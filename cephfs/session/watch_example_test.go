@@ -47,7 +47,7 @@ func ExampleWatch() {
 	sameSession := func(s session.Session) bool {
 		return s.ID == client.ID && s.Rank == client.Rank && s.Address == client.Address
 	}
-	if !slices.ContainsFunc((<-w.Events()).Sessions, sameSession) {
+	if !slices.ContainsFunc(*(<-w.Events()).Payload, sameSession) {
 		panic("target session absent from baseline")
 	}
 	// ... freeze the SUT with fault.Pause ...

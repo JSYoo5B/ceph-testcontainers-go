@@ -476,9 +476,10 @@ if _, err := link.DestinationRBD(ctx, "mirror", "image", "resync", "volumes/disk
 waitReplicated(ctx, t, link, "volumes/disk", "volumes/disk")
 ```
 
-`Rebootstrap` reuses the link's setup clients. It invalidates earlier receiver
-observations as soon as it reaches its first native change, waits already
-running never adopt the new peer, and `Namespace` views must be bound again.
+`RebootstrapPeer` reuses the link's setup clients. It invalidates earlier
+receiver observations as soon as it reaches its first native change.
+Waits that are already running never adopt the new peer, and `Namespace` views
+must be bound again.
 Quiescing writes and resynchronizing images stay with the caller.
 
 ## Configure mirroring before starting receivers
@@ -665,9 +666,9 @@ want := expect.MirrorImage{Select: replay, Replaying: true, Daemon: "a", NewInst
 recovered := false
 for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
-		continue // a failed read; Status is only its partial report
+		continue // a failed read has a nil Payload
 	}
-	result, err := want.Evaluate(event.Status)
+	result, err := want.Evaluate(*event.Payload)
 	if err != nil {
 		t.Fatal(err) // an invalid expectation or a malformed observation
 	}

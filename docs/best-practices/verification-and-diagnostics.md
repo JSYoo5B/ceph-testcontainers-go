@@ -361,8 +361,8 @@ if err != nil {
 	t.Fatal(err)
 }
 defer func() { _ = watch.Stop() }()
-if baseline := <-watch.Events(); len(baseline.Health.Checks) != 0 {
-	t.Fatalf("not healthy before the fault: %v", baseline.Health.Checks)
+if baseline := (<-watch.Events()).Payload; len(baseline.Checks) != 0 {
+	t.Fatalf("not healthy before the fault: %v", baseline.Checks)
 }
 osds, err := cluster.OSDs(ctx)
 if err != nil {
@@ -376,7 +376,7 @@ for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
 		continue // a failed read, never a healthy observation
 	}
-	if check, ok := event.Health.Checks["OSD_DOWN"]; ok && !check.Muted {
+	if check, ok := event.Payload.Checks["OSD_DOWN"]; ok && !check.Muted {
 		break
 	}
 }

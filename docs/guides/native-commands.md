@@ -891,7 +891,7 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 | `radosgw-admin role`, `role-policy` or `role-trust-policy` changes to a role that `CreateRole` created | `Role.Remove`, which refuses a replaced or edited role and leaves it as it is | `Gateway.CreateRole`, `Role.Remove`; put the role back as created before `Remove` |
 | `radosgw-admin ratelimit set`/`enable`/`disable` on a user or bucket scope held by a rate-limit handle | `User.OverrideRateLimit`, whose `Restore` refuses an outside edit | `User.OverrideRateLimit` |
 | `radosgw-admin period`/`zone`/`zonegroup` edits in a multisite fixture | `AddZone`, `RemoveZone`, `SyncGroup.Apply` | Typed topology calls, one at a time |
-| `rbd mirror pool enable`/`peer` changes on a mirrored pool | `rbdmirror.Container` operations, which compare captured policies | `rbdmirror.Container` methods, `Rebootstrap` |
+| `rbd mirror pool enable`/`peer` changes on a mirrored pool | `rbdmirror.Container` operations, which compare captured policies | `rbdmirror.Container` methods, `RebootstrapPeer` |
 | Messenger mode and bind options with `MessengerV2Secure` | The fixed bootstrap policy; `override.SetConfig` refuses them | Choose `NetworkConfig.WithMessengerMode` at `Run` |
 | `docker stop`, `docker pause`, `docker network disconnect` on owned containers | Pause and interruption tracking, `Terminate` order | `Stop`/`Start`, `fault.Pause`, `InterruptNetwork` |
 

@@ -147,7 +147,7 @@ func (m *Container) WatchImage(ctx context.Context, cfg ceph.WatchConfig, imageN
 // respect, and pins as Namespace.WaitReplayReady does the original owner's
 // cohort at the baseline and the source image's mode when first observed: an
 // added, removed or replaced owned daemon, a changed mode, a changed selected
-// policy, and a Rebootstrap attempt or Terminate of the owner end it. A
+// policy, and a RebootstrapPeer attempt or Terminate of the owner end it. A
 // same-container restart of an original daemon is an event. The default
 // WatchConfig.Interval is 5 seconds.
 //
