@@ -501,7 +501,16 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	helperImage := harness.StaticFacts(cluster).Images.Client
 	config := kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}
 	bystander := startKernelMount(t, ctx, cluster, config)
-	covered := startKernelMount(t, ctx, cluster, config)
+	// Terminate keeps the ambiguous outcome of the covered mount after
+	// Recover released it; only that saved error is accepted afterwards.
+	var coveredRecovered error
+	covered := startKernelMountWithCleanup(t, ctx, cluster, config, func(ctx context.Context, m *kernelmount.Container) error {
+		err := harness.TerminateCephFS(t, ctx, m)
+		if err != nil && err == coveredRecovered {
+			return nil
+		}
+		return err
+	})
 	replaced := startKernelMount(t, ctx, cluster, config)
 	engine := startEngineMounts(t, ctx, helperImage)
 	bystanderSession := checkKernelMountIdentity(t, ctx, admin, fs, bystander, volume.Path, grant.AuthID)
@@ -551,6 +560,7 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 		t.Fatalf("Observe of a covered mount returned %v", err)
 	}
 	err := covered.Terminate(ctx)
+	unresolvedCovered := err
 	var unresolved *kernelclient.UnresolvedError
 	if !errors.As(err, &unresolved) || len(unresolved.Resources) != 1 || unresolved.Resources[0].Outcome != kernelclient.OutcomeAmbiguous {
 		t.Fatalf("Terminate of a covered mount returned %v, want an ambiguous outcome", err)
@@ -594,6 +604,10 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	if r := kernelMountResource(inventory, covered.RecordID); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" {
 		t.Fatalf("Recover did not release the uncovered orphan: %+v", r)
 	}
+	if again := covered.Terminate(ctx); again != unresolvedCovered {
+		t.Fatalf("Terminate after Recover returned %v, want the saved ambiguous outcome %v", again, unresolvedCovered)
+	}
+	coveredRecovered = unresolvedCovered
 	if state := engine.state(t, ctx, point); len(state.Here) != 0 || slices.Contains(state.Ceph, covered.Mount.SuperblockDevice) || state.Exists {
 		t.Fatalf("the recovered mount or its empty point is left: %+v", state)
 	}
