@@ -48,17 +48,17 @@ func TestStripedLayoutApply(t *testing.T) {
 
 func TestParseLayoutReceiptOutputs(t *testing.T) {
 	// rados listsnaps on quay.io/ceph/ceph after one snapshot and an overwrite.
-	clones, err := harness.ParseRadosListSnaps("rbd_data.1063b8f7e5a1.0000000000000000:\ncloneid\tsnaps\tsize\toverlap\n4\t4\t4194304\t[0~131072,139264~4055040]\nhead\t-\t4194304\n")
+	clones, err := harness.ParseRADOSListSnaps("rbd_data.1063b8f7e5a1.0000000000000000:\ncloneid\tsnaps\tsize\toverlap\n4\t4\t4194304\t[0~131072,139264~4055040]\nhead\t-\t4194304\n")
 	if err != nil || len(clones) != 1 || clones[0].ID != 4 || !slices.Equal(clones[0].Snaps, []uint64{4}) || clones[0].Size != 4194304 {
 		t.Fatalf("%+v %v", clones, err)
 	}
 	if _, ok := harness.CloneHolding(clones, 4); !ok {
 		t.Fatal("snapshot 4 has no clone")
 	}
-	if clones, err := harness.ParseRadosListSnaps("x:\ncloneid\tsnaps\tsize\toverlap\nhead\t-\t10\n"); err != nil || len(clones) != 0 {
+	if clones, err := harness.ParseRADOSListSnaps("x:\ncloneid\tsnaps\tsize\toverlap\nhead\t-\t10\n"); err != nil || len(clones) != 0 {
 		t.Fatalf("%+v %v", clones, err)
 	}
-	if _, err := harness.ParseRadosListSnaps("x:\ncloneid\tsnaps\tsize\toverlap\n"); err == nil {
+	if _, err := harness.ParseRADOSListSnaps("x:\ncloneid\tsnaps\tsize\toverlap\n"); err == nil {
 		t.Fatal("a listing without head was accepted")
 	}
 	layout, pool, namespace, err := harness.ParseCephFSLayoutXattr("stripe_unit=1048576 stripe_count=2 object_size=4194304 pool=cephfs.tc.data pool_namespace=tc-layout")
