@@ -491,7 +491,7 @@ func kernelDiagVolume(t *testing.T, ctx context.Context, cluster *ceph.Container
 		})
 	}
 	if err != nil {
-		if harness.KernelGateUnavailable(err, "rbd.bus") {
+		if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
 			t.Skip("the engine kernel has no RBD driver registered:", err)
 		}
 		t.Fatal(err)
@@ -513,7 +513,7 @@ func kernelDiagMount(t *testing.T, ctx context.Context, cluster *ceph.Container,
 		})
 	}
 	if err != nil {
-		if harness.KernelGateUnavailable(err, "cephfs.filesystem") {
+		if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 			t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 		}
 		t.Fatal(err)

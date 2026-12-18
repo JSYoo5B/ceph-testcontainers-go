@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 )
 
@@ -342,17 +343,23 @@ const (
 	// the engine's /dev.
 	CheckKeyKernelRBDHelperStart CheckKey = "kernel.rbd.helper-start"
 	// CheckKeyKernelRBDDriver is the rbd driver that the engine kernel
-	// registers, as a module or built in: its bus in sysfs.
-	CheckKeyKernelRBDDriver CheckKey = "kernel.rbd.driver"
+	// registers, as a module or built in: its bus in sysfs. A fixture that
+	// cannot confirm it fails with a kernelclient.GateError whose Key is
+	// kernelclient.GateRBDDriver, this check's key; so do the other kernel
+	// prerequisite checks below with their kernelclient.GateKey.
+	CheckKeyKernelRBDDriver CheckKey = CheckKey(kernelclient.GateRBDDriver)
 	// CheckKeyKernelRBDControl is write access to the bus control file that
-	// rbd device map writes. The probe checks it and never writes it.
-	CheckKeyKernelRBDControl CheckKey = "kernel.rbd.control"
+	// rbd device map writes. The probe checks it and never writes it. Its
+	// fixture key is kernelclient.GateRBDControl.
+	CheckKeyKernelRBDControl CheckKey = CheckKey(kernelclient.GateRBDControl)
 	// CheckKeyKernelRBDDevices is a devtmpfs at the helper's /dev, where
-	// the kernel creates the device node of a mapping without udev.
-	CheckKeyKernelRBDDevices CheckKey = "kernel.rbd.devices"
+	// the kernel creates the device node of a mapping without udev. Its
+	// fixture key is kernelclient.GateRBDDevices.
+	CheckKeyKernelRBDDevices CheckKey = CheckKey(kernelclient.GateRBDDevices)
 	// CheckKeyKernelRBDPrivileges is the helper's effective CAP_SYS_ADMIN
-	// in the initial user namespace.
-	CheckKeyKernelRBDPrivileges CheckKey = "kernel.rbd.privileges"
+	// in the initial user namespace. Its fixture key is
+	// kernelclient.GateRBDPrivileges.
+	CheckKeyKernelRBDPrivileges CheckKey = CheckKey(kernelclient.GateRBDPrivileges)
 	// CheckKeyKernelRBDFilesystem checks the selected filesystem registration.
 	CheckKeyKernelRBDFilesystem CheckKey = "kernel.rbd.filesystem"
 	// CheckKeyKernelRBDFormatter checks the fresh volume formatter image for its mkfs tool.
@@ -362,11 +369,13 @@ const (
 	// privileged configuration of a mount's client container.
 	CheckKeyKernelCephFSHelperStart CheckKey = "kernel.cephfs.helper-start"
 	// CheckKeyKernelCephFSFilesystem is the ceph filesystem type that the
-	// engine kernel registers, as a module or built in.
-	CheckKeyKernelCephFSFilesystem CheckKey = "kernel.cephfs.filesystem"
+	// engine kernel registers, as a module or built in. Its fixture key is
+	// kernelclient.GateCephFSFilesystem.
+	CheckKeyKernelCephFSFilesystem CheckKey = CheckKey(kernelclient.GateCephFSFilesystem)
 	// CheckKeyKernelCephFSPrivileges is the helper's effective CAP_SYS_ADMIN
-	// in the initial user namespace.
-	CheckKeyKernelCephFSPrivileges CheckKey = "kernel.cephfs.privileges"
+	// in the initial user namespace. Its fixture key is
+	// kernelclient.GateCephFSPrivileges.
+	CheckKeyKernelCephFSPrivileges CheckKey = CheckKey(kernelclient.GateCephFSPrivileges)
 )
 
 // Source names the observation that concluded a check.

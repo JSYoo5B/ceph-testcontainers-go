@@ -237,6 +237,15 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `kernel.cephfs.filesystem` | `kernel.cephfs` | The engine kernel registers the `ceph` filesystem type, as a module or built in. |
 | `kernel.cephfs.privileges` | `kernel.cephfs` | The helper holds `CAP_SYS_ADMIN` in the initial user namespace. |
 
+`krbd.Run` and `kernelmount.Run` check the same kernel prerequisites in their
+own helper. A refusal wraps a `kernelclient.GateError` whose `Key` is a
+`kernelclient.GateKey` with the key of the check above, such as
+`kernelclient.GateRBDDriver` for `kernel.rbd.driver`, and whose `State` is
+`kernelclient.GateUnavailable` or `kernelclient.GateUnknown`, with the text
+of `StateUnavailable` or `StateUnknown`. Compare
+`preflight.CheckKey(gate.Key)` with a check key, or `gate.Key` with the
+`kernelclient` constant.
+
 The source is `SourceEngineInfo` (`engine-info`), `SourceHelperStart`
 (`helper-start`) or `SourceHelperProbe` (`helper-probe`). The states and
 kinds are the `State` and `Kind` constants:

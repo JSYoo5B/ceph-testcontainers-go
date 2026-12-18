@@ -83,7 +83,7 @@ func startKernelMountWithCleanup(t *testing.T, ctx context.Context, cluster *cep
 			}
 		})
 	}
-	if harness.KernelGateUnavailable(err, "cephfs.filesystem") {
+	if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 		t.Skip("the engine kernel has no ceph filesystem type registered; nothing was mounted or loaded:", err)
 	}
 	if err != nil {
@@ -335,7 +335,7 @@ func testCephFSKernelMountKeyType(t *testing.T) {
 	switch {
 	case err == nil:
 		t.Logf("CEPHFS_KERNEL_KEY_TYPE the engine kernel mounted with the default key type: %+v", m.Mount)
-	case harness.KernelGateUnavailable(err, "cephfs.filesystem"):
+	case harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem):
 		t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && errors.As(err, &classified) && classified.Capability == "Cephx key type":
 		t.Logf("CEPHFS_KERNEL_KEY_TYPE refused and classified: %v", err)

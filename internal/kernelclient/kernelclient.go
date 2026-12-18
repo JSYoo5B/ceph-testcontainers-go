@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -51,6 +52,17 @@ const (
 	// namespace, which the kernel requires for both clients.
 	GatePrivileges GateKey = "privileges"
 )
+
+// publicGates are the public prerequisite keys of the gates, by client.
+var publicGates = map[Client]map[GateKey]kernelclient.GateKey{
+	RBD: {GateRBDBus: kernelclient.GateRBDDriver, GateRBDControl: kernelclient.GateRBDControl, GateRBDDevices: kernelclient.GateRBDDevices,
+		GatePrivileges: kernelclient.GateRBDPrivileges},
+	CephFS: {GateCephFSFilesystem: kernelclient.GateCephFSFilesystem, GatePrivileges: kernelclient.GateCephFSPrivileges},
+}
+
+// Public is the public key of gate of client, which is also the key of its
+// ceph/preflight check; empty for a gate that client does not have.
+func (client Client) Public(gate GateKey) kernelclient.GateKey { return publicGates[client][gate] }
 
 // Gates are the gates of client, in the order the probe reports them.
 func Gates(client Client) []GateKey {
@@ -180,4 +192,3 @@ func Parse(client Client, data []byte) (Probe, error) {
 	}
 	return probe, nil
 }
-

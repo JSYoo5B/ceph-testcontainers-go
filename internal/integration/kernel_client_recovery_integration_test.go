@@ -332,7 +332,7 @@ func ownerLossMap(t *testing.T, ctx context.Context, cluster *ceph.Container, cl
 		if m != nil {
 			_ = m.Terminate(context.WithoutCancel(ctx))
 		}
-		if harness.KernelGateUnavailable(err, "rbd.bus") {
+		if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
 			t.Skip("the engine kernel has no RBD driver registered:", err)
 		}
 		t.Fatal(err)
@@ -348,7 +348,7 @@ func ownerLossMount(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 		if m != nil {
 			_ = m.Terminate(context.WithoutCancel(ctx))
 		}
-		if harness.KernelGateUnavailable(err, "cephfs.filesystem") {
+		if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 			t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 		}
 		t.Fatal(err)

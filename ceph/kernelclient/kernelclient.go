@@ -13,12 +13,63 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// GateKey names a kernel client prerequisite that the helper of an rbd/krbd
+// or cephfs/kernelmount fixture checks before it maps or mounts. Each value
+// is the key of the ceph/preflight check of the same prerequisite:
+// preflight.CheckKey(key) is that check, and preflight declares its
+// CheckKeyKernel constants from these.
+type GateKey string
+
+// The prerequisites of a kernel RBD mapping and a CephFS kernel mount.
+const (
+	// GateRBDDriver is the rbd driver that the engine kernel registers, as a
+	// module or built in: its bus in sysfs. It is the check
+	// preflight.CheckKeyKernelRBDDriver.
+	GateRBDDriver GateKey = "kernel.rbd.driver"
+	// GateRBDControl is write access to the bus control file that the map
+	// writes. It is the check preflight.CheckKeyKernelRBDControl.
+	GateRBDControl GateKey = "kernel.rbd.control"
+	// GateRBDDevices is a devtmpfs at the helper's /dev, where the kernel
+	// creates the node of a mapping. It is the check
+	// preflight.CheckKeyKernelRBDDevices.
+	GateRBDDevices GateKey = "kernel.rbd.devices"
+	// GateRBDPrivileges is the helper's effective CAP_SYS_ADMIN in the
+	// initial user namespace, for a mapping. It is the check
+	// preflight.CheckKeyKernelRBDPrivileges.
+	GateRBDPrivileges GateKey = "kernel.rbd.privileges"
+	// GateCephFSFilesystem is the ceph filesystem type that the engine
+	// kernel registers, as a module or built in. It is the check
+	// preflight.CheckKeyKernelCephFSFilesystem.
+	GateCephFSFilesystem GateKey = "kernel.cephfs.filesystem"
+	// GateCephFSPrivileges is the helper's effective CAP_SYS_ADMIN in the
+	// initial user namespace, for a mount. It is the check
+	// preflight.CheckKeyKernelCephFSPrivileges.
+	GateCephFSPrivileges GateKey = "kernel.cephfs.privileges"
+)
+
+// GateState is the state of a prerequisite that the helper could not
+// confirm. Each value has the text of the ceph/preflight state of the same
+// meaning: preflight.State(state) is that state.
+type GateState string
+
+// The states of a prerequisite that was not confirmed.
+const (
+	// GateUnavailable is a prerequisite that the helper proved missing, as
+	// preflight.StateUnavailable. The fixture's error is also
+	// ceph.ErrEnvironmentUnavailable.
+	GateUnavailable GateState = "unavailable"
+	// GateUnknown is evidence that the helper could not read, as
+	// preflight.StateUnknown. The fixture's error is also
+	// ceph.ErrNativeFailure.
+	GateUnknown GateState = "unknown"
+)
+
 // GateError describes a kernel prerequisite that the helper could not
-// confirm. Key names the probe gate, State is "unknown" or "unavailable",
-// and Cause is the probe reason, such as "unreadable".
+// confirm: Key names it, State says how it ended, and Cause is the probe's
+// reason, such as "unreadable".
 type GateError struct {
-	Key   string
-	State string
+	Key   GateKey
+	State GateState
 	Cause string
 }
 

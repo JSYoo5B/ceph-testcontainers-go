@@ -38,21 +38,24 @@ type kernelGate struct {
 var (
 	kernelRBD = kernelClient{
 		capability: CapabilityKernelRBD, client: kernelclient.RBD, helper: "kernel.rbd.helper", start: CheckKeyKernelRBDHelperStart,
-		gates: []kernelGate{
-			{kernelclient.GateRBDBus, CheckKeyKernelRBDDriver},
-			{kernelclient.GateRBDControl, CheckKeyKernelRBDControl},
-			{kernelclient.GateRBDDevices, CheckKeyKernelRBDDevices},
-			{kernelclient.GatePrivileges, CheckKeyKernelRBDPrivileges},
-		},
+		gates: kernelGates(kernelclient.RBD),
 	}
 	kernelCephFS = kernelClient{
 		capability: CapabilityKernelCephFS, client: kernelclient.CephFS, helper: "kernel.cephfs.helper", start: CheckKeyKernelCephFSHelperStart,
-		gates: []kernelGate{
-			{kernelclient.GateCephFSFilesystem, CheckKeyKernelCephFSFilesystem},
-			{kernelclient.GatePrivileges, CheckKeyKernelCephFSPrivileges},
-		},
+		gates: kernelGates(kernelclient.CephFS),
 	}
 )
+
+// kernelGates are the probe's gates of client with their checks: the check
+// of a gate has the key of the kernelclient.GateError that a fixture reports
+// for it.
+func kernelGates(client kernelclient.Client) []kernelGate {
+	var gates []kernelGate
+	for _, gate := range kernelclient.Gates(client) {
+		gates = append(gates, kernelGate{gate, CheckKey(client.Public(gate))})
+	}
+	return gates
+}
 
 // keys are the checks of k, in report order.
 func (k kernelClient) keys() []CheckKey {

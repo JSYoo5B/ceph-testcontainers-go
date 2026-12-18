@@ -155,8 +155,10 @@ type Container struct {
 // with an error.
 //
 // A failed prerequisite wraps *kernelclient.GateError with Key (such as
-// "cephfs.filesystem"), State and Cause. An unavailable gate is
-// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+// kernelclient.GateCephFSFilesystem, the key of the ceph/preflight check of the same
+// prerequisite), State and Cause. An unavailable gate
+// (kernelclient.GateUnavailable) is ceph.ErrEnvironmentUnavailable. Unknown
+// evidence (kernelclient.GateUnknown) is ceph.ErrNativeFailure.
 //
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {

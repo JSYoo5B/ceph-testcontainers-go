@@ -10,7 +10,7 @@ import (
 )
 
 // KernelGateUnavailable reports a conclusive refusal for the specified prerequisite.
-func KernelGateUnavailable(err error, key string) bool {
+func KernelGateUnavailable(err error, key kernelclient.GateKey) bool {
 	gate, ok := errors.AsType[*kernelclient.GateError](err)
-	return ok && gate.Key == key && gate.State == "unavailable" && errors.Is(err, ceph.ErrEnvironmentUnavailable)
+	return ok && gate.Key == key && gate.State == kernelclient.GateUnavailable && errors.Is(err, ceph.ErrEnvironmentUnavailable)
 }

@@ -179,8 +179,10 @@ type Container struct {
 // A partial failure can leave an image whose ownership is uncertain.
 //
 // A failed prerequisite wraps *kernelclient.GateError with Key (such as
-// "rbd.bus"), State and Cause. An unavailable gate is
-// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+// kernelclient.GateRBDDriver, the key of the ceph/preflight check of the same
+// prerequisite), State and Cause. An unavailable gate
+// (kernelclient.GateUnavailable) is ceph.ErrEnvironmentUnavailable. Unknown
+// evidence (kernelclient.GateUnknown) is ceph.ErrNativeFailure.
 //
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
