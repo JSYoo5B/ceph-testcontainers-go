@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -164,7 +165,13 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
 	run("seed")
 	read := func() ceph.CRUSHHierarchy {
 		t.Helper()
+		// Peering after a CRUSH edit can advance the OSDMap between the two
+		// bracketing reads; that read is retried, any other error fails.
 		h, err := observer.CRUSHHierarchy(ctx)
+		for errors.Is(err, ceph.ErrSampleChanged) {
+			t.Logf("CRUSH hierarchy read raced an OSDMap change; reading again: %v", err)
+			h, err = observer.CRUSHHierarchy(ctx)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
