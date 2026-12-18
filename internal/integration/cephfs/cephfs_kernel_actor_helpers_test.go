@@ -547,7 +547,8 @@ func patternHex(seed string, n int) string {
 	return hex.EncodeToString([]byte(strings.Repeat(seed, n/len(seed)+1)[:n]))
 }
 
-// patternDigest is the SHA-256 of patternHex(seed, n).
+// patternDigest is the hex SHA-256 of the n bytes of seed repeated, the
+// bytes that patternHex encodes.
 func patternDigest(seed string, n int) string {
 	sum := sha256.Sum256([]byte(strings.Repeat(seed, n/len(seed)+1)[:n]))
 	return hex.EncodeToString(sum[:])
