@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,9 +166,11 @@ type Container struct {
 // the helper's network (Config.HelperNetwork maps from the helper's), and
 // confirms the one new mapping of the image's
 // cluster FSID, pool, namespace, name, snapshot and image ID. It never
-// disables an image feature or falls back to librbd or NBD: the kernel's
-// refusal is ceph.ErrNativeFailure, or ceph.ErrUnsupported for unsupported
-// image features.
+// disables an image feature or falls back to librbd or NBD. A refused map is
+// classified: unsupported image features are ceph.ErrUnsupported, a key type
+// the kernel client cannot decode (an aes256k key on a kernel without it,
+// which the kernel refuses with ENOTSUPP) ceph.ErrEnvironmentUnavailable with
+// capability "Cephx key type", any other refusal ceph.ErrNativeFailure.
 //
 // When the outcome of the map is not established, Run keeps the record
 // instead of mapping again. The caller must Terminate a non-nil result, also
@@ -384,24 +388,48 @@ func imageIdentity(ctx context.Context, helper testcontainers.Container, config 
 	return image.ID, nil
 }
 
-// enxio is Linux's ENXIO.
-const enxio = 6
+const (
+	// enxio is Linux's ENXIO.
+	enxio = 6
+	// enotsupp is the kernel-internal ENOTSUPP. rbd device map prints it in
+	// full and exits with its low byte.
+	enotsupp = 524
+	// keyTypeAES is the key type of a Cephx key in its first two bytes.
+	keyTypeAES = 1
+)
+
+// mapErrno matches the last line of a failed rbd device map,
+// "rbd: map failed: (N) ...", which carries the errno in full.
+var mapErrno = regexp.MustCompile(`^rbd: map failed: \((\d+)\) `)
 
 func mapFailure(reply kernelowner.Reply) error {
 	var failed struct {
-		Code  int    `json:"code"`
-		Error string `json:"error"`
+		Code    int    `json:"code"`
+		Error   string `json:"error"`
+		KeyType *int   `json:"key_type"`
 	}
 	_ = reply.Decode(&failed)
-	// The kernel refuses an image with features it does not support with
-	// ENXIO, which rbd device map returns as its exit code; the reason is
-	// only in the kernel log.
-	kind := ceph.ErrNativeFailure
-	if failed.Code == enxio {
-		kind = ceph.ErrUnsupported
+	last := lastLine([]byte(failed.Error))
+	errno := 0
+	if m := mapErrno.FindStringSubmatch(last); m != nil {
+		errno, _ = strconv.Atoi(m[1])
 	}
-	return &ceph.OperationError{Kind: kind, Op: operation, Target: "kernel RBD client",
-		Err: fmt.Errorf("rbd device map exited %d: %s; nothing was mapped", failed.Code, lastLine([]byte(failed.Error)))}
+	refused := fmt.Errorf("rbd device map exited %d: %s; nothing was mapped", failed.Code, last)
+	switch {
+	case failed.KeyType != nil && *failed.KeyType != keyTypeAES && errno == enotsupp:
+		// A kernel client without the cipher of the key refuses the map
+		// with ENOTSUPP.
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "Cephx key type",
+			Err: fmt.Errorf("%w; the client key is of type %d, not aes: a kernel client without that cipher refuses it; "+
+				"use an aes key from a cluster with AuthConfig{KeyType: ceph.CipherAES}, or from ClientOptions.WithKeyType(ceph.CipherAES) "+
+				"where the cluster's AllowedCiphers include aes", refused, *failed.KeyType)}
+	case failed.Code == enxio:
+		// The kernel refuses an image with features it does not support with
+		// ENXIO, which rbd device map returns as its exit code; the reason is
+		// only in the kernel log.
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "kernel RBD client", Err: refused}
+	}
+	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel RBD client", Err: refused}
 }
 
 func lastLine(b []byte) string {

@@ -17,8 +17,10 @@ The [rbd package](rbd.md) itself never maps through the kernel. See
 2. **Create the image and an identity** in a running cluster, for example
    `cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd",
    OSD: "profile rbd pool=krbd"})`. The kernel client must support the
-   identity's key type; a cluster for an older kernel uses
-   `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
+   identity's key type. Support for `aes256k` depends on the kernel build,
+   not only on its version: of two Ubuntu 6.8 builds, 6.8.0-155 maps with an
+   `aes256k` key and 6.8.0-117 refuses it. A cluster for a kernel without it
+   uses `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
 3. **Map** with `krbd.Run(ctx, clientImage, krbd.WithConfig(krbd.Config{...}))`.
 4. **Hand off** the device with `mapping.WithDevice("/dev/xvdb")` as an option
    of the consumer's container.
@@ -72,7 +74,10 @@ before the mapping.
   instance's client ID.
 
 A refused map leaves nothing behind: image features the kernel does not
-support are `ceph.ErrUnsupported`, other refusals `ceph.ErrNativeFailure`.
+support are `ceph.ErrUnsupported`, a key type the kernel client cannot
+decode (an `aes256k` key that the kernel refuses with `ENOTSUPP`)
+`ceph.ErrEnvironmentUnavailable` with capability `Cephx key type`, other
+refusals `ceph.ErrNativeFailure`.
 When the outcome of the map is not established (the command did not end
 within `Timeout`, or the caller's context ended), Run keeps the record
 instead of mapping again; `Terminate` and `kernelclient.Recover` then decide

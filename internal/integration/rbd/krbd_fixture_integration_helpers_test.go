@@ -54,6 +54,45 @@ func krbdCluster(t *testing.T, ctx context.Context, images []string, opts ...tes
 	return cluster, admin, identity
 }
 
+// testKRBDKeyType maps with the release's default key type. A kernel client
+// that lacks its cipher refuses the map, which the fixture classifies; one
+// that has it maps.
+func testKRBDKeyType(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	cluster, admin := harness.NewServiceCluster(t)
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: krbdPool, Application: "rbd", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rbd.InitPool(ctx, cluster, krbdPool); err != nil {
+		t.Fatal(err)
+	}
+	harness.ExecOutput(t, ctx, admin, "rbd", "create", krbdPool+"/disk", "--size", fmt.Sprint(krbdImageMiB))
+	identity, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=" + krbdPool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapping, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "disk"}))
+	if mapping != nil {
+		defer func() {
+			if err := mapping.Terminate(ctx); err != nil {
+				t.Errorf("terminate: %v", err)
+			}
+		}()
+	}
+	var classified *ceph.OperationError
+	switch {
+	case err == nil:
+		t.Logf("KRBD_KEY_TYPE the engine kernel mapped with the default key type: %+v", mapping.Device)
+	case harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver):
+		t.Skip("the engine kernel has no RBD driver registered:", err)
+	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && errors.As(err, &classified) && classified.Capability == "Cephx key type":
+		t.Logf("KRBD_KEY_TYPE refused and classified: %v", err)
+	default:
+		t.Fatalf("a map with the default key type returned %v", err)
+	}
+}
+
 // startKRBD maps image and registers its Terminate. It skips the test on an
 // engine whose kernel has no RBD driver registered: nothing was mapped and no
 // module was requested.

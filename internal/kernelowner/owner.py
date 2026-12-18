@@ -412,6 +412,18 @@ def child(argv, lockfd, seconds):
         return "timeout", None, "", ""
 
 
+def client_key(user):
+    """Returns the Cephx key of the client keyring, or None when it has none."""
+    with open("/etc/ceph/ceph.client.%s.keyring" % user) as keyring:
+        key = re.search(r"key\s*=\s*(\S+)", keyring.read())
+    return key.group(1) if key else None
+
+
+def cephx_key_type(secret):
+    """Returns the key type a Cephx key stores in its first two bytes."""
+    return int.from_bytes(base64.b64decode(secret)[:2], "little")
+
+
 REMOVE = "import os, sys\ntry:\n    fd = os.open(sys.argv[1], os.O_WRONLY)\n    os.write(fd, sys.argv[2].encode())\nexcept OSError as e:\n    sys.exit(e.errno)\n"
 
 
@@ -495,7 +507,12 @@ def cmd_map(rid, spec, lock_seconds, seconds):
     if how != "exited" or code != 0 or len(found) != 1:
         if not found and how == "exited":
             retire(record)
-            emit(status="failed", code=code, error=err, message="rbd device map created no mapping")
+            try:
+                secret = client_key(spec["user"])
+                key_type = cephx_key_type(secret) if secret else None
+            except (OSError, ValueError):
+                key_type = None
+            emit(status="failed", code=code, error=err, key_type=key_type, message="rbd device map created no mapping")
         record["candidates"] = found
         save(record)
         emit(status="uncertain", how=how, code=code, error=err, candidates=found,
@@ -891,12 +908,10 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
     fsid = re.search(r"^\s*fsid\s*=\s*(\S+)", text, re.M)
     if not fsid or fsid.group(1) != spec["fsid"]:
         refuse("invalid", "the client identity belongs to another cluster")
-    with open("/etc/ceph/ceph.client.%s.keyring" % spec["user"]) as keyring:
-        key = re.search(r"key\s*=\s*(\S+)", keyring.read())
-    if not key:
+    secret = client_key(spec["user"])
+    if secret is None:
         refuse("invalid", "the client keyring has no key")
-    secret = key.group(1)
-    key_type = int.from_bytes(base64.b64decode(secret)[:2], "little")
+    key_type = cephx_key_type(secret)
     engine = engine_pid()
     hostname = spec["hostname"]
     if libc().sethostname(hostname.encode(), len(hostname)) != 0:

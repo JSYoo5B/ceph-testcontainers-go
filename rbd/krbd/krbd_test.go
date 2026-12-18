@@ -157,6 +157,25 @@ func TestMapFailure(t *testing.T) {
 	if err := mapFailure(other); !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "nothing was mapped") {
 		t.Errorf("other failure: %v", err)
 	}
+	// rbd device map exits with the low byte of ENOTSUPP (524) and prints it
+	// in full; only a non-AES key makes that a missing kernel cipher.
+	keyType := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 12, "key_type": 2, "error": "rbd: sysfs write failed\nrbd: map failed: (524) Unknown error 524"}`)}
+	var classified *ceph.OperationError
+	if err := mapFailure(keyType); !errors.Is(err, ceph.ErrEnvironmentUnavailable) || !errors.As(err, &classified) || classified.Capability != "Cephx key type" {
+		t.Errorf("aes256k key refused: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"aes key":           `{"code": 12, "key_type": 1, "error": "rbd: map failed: (524) Unknown error 524"}`,
+		"no key type":       `{"code": 12, "error": "rbd: map failed: (524) Unknown error 524"}`,
+		"ENOMEM":            `{"code": 12, "key_type": 2, "error": "rbd: map failed: (12) Cannot allocate memory"}`,
+		"EACCES":            `{"code": 13, "key_type": 2, "error": "rbd: map failed: (13) Permission denied"}`,
+		"not the last line": `{"code": 12, "key_type": 2, "error": "rbd: map failed: (524) Unknown error 524\nrbd: other"}`,
+	} {
+		err := mapFailure(kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(raw)})
+		if !errors.Is(err, ceph.ErrNativeFailure) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 func TestTerminateNil(t *testing.T) {
