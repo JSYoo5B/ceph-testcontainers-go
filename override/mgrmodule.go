@@ -111,7 +111,7 @@ func SetMGRModule(ctx context.Context, c *ceph.Container, name string, enabled b
 
 // setMGRModuleLocked runs the apply with the cluster mutex held.
 func setMGRModuleLocked(ctx context.Context, c *ceph.Container, name string, enabled bool) (*MGRModuleHandle, error) {
-	return applyLocked(ctx, c, overridehook.MGRModule, name,
+	return applyLocked(ctx, c, protocol{kind: overridehook.MGRModule}, name,
 		func(err error) (*MGRModuleHandle, error) { return mgrModuleNotApplied(name, err) }, func(ctx context.Context, token overridehook.Token) (*MGRModuleHandle, func() error, error) {
 			modules, activeGID, err := overridehook.MGRModulesSnapshot(ctx, c)
 			if err != nil {
@@ -201,11 +201,11 @@ func (h *MGRModuleHandle) Restore(ctx context.Context) error {
 	if h.state != nil {
 		l = &h.state.lifecycle
 	}
-	return l.restore(ctx, h.owner, overridehook.MGRModule, "MGR module", h.restoreLocked)
+	return l.restore(ctx, h.owner, protocol{kind: overridehook.MGRModule}, "MGR module", h.restoreLocked)
 }
 
 func (h *MGRModuleHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return h.state.lifecycle.restoreLocked(ctx, c, "MGR module", overridehook.MGRModule, func(ctx context.Context) error {
+	return h.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.MGRModule}, "MGR module", func(ctx context.Context) error {
 		module, activeGID, err := h.snapshot(ctx, c)
 		if err != nil {
 			return err

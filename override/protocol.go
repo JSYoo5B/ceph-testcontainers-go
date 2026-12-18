@@ -21,16 +21,27 @@ func applyOverride[H any](ctx context.Context, c *ceph.Container, refuse refusal
 	return handle, err
 }
 
-// capture reads and validates the baseline. Its write callback compares,
-// records every native step on the handle's fence and verifies readback.
-// Even a no-op holds the reservation until Restore confirms the baseline.
-func applyLocked[H any](ctx context.Context, c *ceph.Container, kind overridehook.Kind, key string, refuse refusal[H], capture func(context.Context, overridehook.Token) (*H, func() error, error)) (*H, error) {
-	if kind != overridehook.FullRatios { // OpenFullRatios admits its own session.
+// protocol names one override kind and how the shared helpers admit it.
+type protocol struct {
+	kind overridehook.Kind
+	// ownSession leaves admission to a native session that the kind opens
+	// itself. Application then skips the readiness check, Restore returns a
+	// canceled context before anything else, and restoration checks tracking
+	// only after the last recorded step settles.
+	ownSession bool
+}
+
+// applyLocked reserves the key of kind and applies one override. capture
+// reads and validates the baseline. Its write callback compares, records
+// every native step on the handle's fence and verifies readback. Even a
+// no-op holds the reservation until Restore confirms the baseline.
+func applyLocked[H any](ctx context.Context, c *ceph.Container, p protocol, key string, refuse refusal[H], capture func(context.Context, overridehook.Token) (*H, func() error, error)) (*H, error) {
+	if !p.ownSession {
 		if err := overridehook.Ready(c); err != nil {
 			return refuse(err)
 		}
 	}
-	token, err := overridehook.Reserve(ctx, c, kind, key)
+	token, err := overridehook.Reserve(ctx, c, p.kind, key)
 	if err != nil {
 		return refuse(err)
 	}
@@ -54,11 +65,11 @@ type lifecycle struct {
 	command  mutation.Fence
 }
 
-func (l *lifecycle) restore(ctx context.Context, c *ceph.Container, kind overridehook.Kind, subject string, locked func(context.Context, *ceph.Container) error) error {
+func (l *lifecycle) restore(ctx context.Context, c *ceph.Container, p protocol, subject string, locked func(context.Context, *ceph.Container) error) error {
 	if l != nil && l.refused != nil {
 		return nil
 	}
-	if kind == overridehook.FullRatios && ctx.Err() != nil {
+	if p.ownSession && ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if l == nil || c == nil {
@@ -78,9 +89,10 @@ func (l *lifecycle) readback(ctx context.Context, bound time.Duration, writeErr 
 }
 
 // restoreLocked keeps ownership until reconciliation confirms the prior state.
-// Full ratios settle their last step before checking tracking and session identity.
-func (l *lifecycle) restoreLocked(ctx context.Context, c *ceph.Container, subject string, kind overridehook.Kind, reconcile func(context.Context) error) error {
-	session := kind == overridehook.FullRatios
+// A kind with its own session settles its last step before checking tracking
+// and session identity.
+func (l *lifecycle) restoreLocked(ctx context.Context, c *ceph.Container, p protocol, subject string, reconcile func(context.Context) error) error {
+	session := p.ownSession
 	if l.restored {
 		return nil
 	}

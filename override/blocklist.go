@@ -115,7 +115,7 @@ func AddBlocklist(ctx context.Context, c *ceph.Container, address string, durati
 
 // addBlocklistLocked runs the apply with the cluster mutex held.
 func addBlocklistLocked(ctx context.Context, c *ceph.Container, address string, duration time.Duration) (*BlocklistHandle, error) {
-	return applyLocked(ctx, c, overridehook.Blocklist, address,
+	return applyLocked(ctx, c, protocol{kind: overridehook.Blocklist}, address,
 		func(err error) (*BlocklistHandle, error) { return notApplied(address, err) }, func(ctx context.Context, token overridehook.Token) (*BlocklistHandle, func() error, error) {
 			entries, err := overridehook.BlocklistEntries(ctx, c)
 			if err != nil {
@@ -170,11 +170,11 @@ func (h *BlocklistHandle) Restore(ctx context.Context) error {
 	if h.state != nil {
 		l = &h.state.lifecycle
 	}
-	return l.restore(ctx, h.owner, overridehook.Blocklist, "client blocklist", h.restoreLocked)
+	return l.restore(ctx, h.owner, protocol{kind: overridehook.Blocklist}, "client blocklist", h.restoreLocked)
 }
 
 func (h *BlocklistHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return h.state.lifecycle.restoreLocked(ctx, c, "client blocklist", overridehook.Blocklist, func(ctx context.Context) error {
+	return h.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.Blocklist}, "client blocklist", func(ctx context.Context) error {
 		entries, err := overridehook.BlocklistEntries(ctx, c)
 		if err != nil {
 			return err

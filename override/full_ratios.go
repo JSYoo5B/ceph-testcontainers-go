@@ -32,6 +32,9 @@ type fullRatiosState struct {
 	epoch              uint32
 }
 
+// fullRatiosProtocol admits through the session that OpenFullRatios opens.
+var fullRatiosProtocol = protocol{kind: overridehook.FullRatios, ownSession: true}
+
 // notAppliedFullRatios returns the handle of a call that changed nothing.
 func notAppliedFullRatios(cause error) (*FullRatiosHandle, error) {
 	return &FullRatiosHandle{state: &fullRatiosState{lifecycle: lifecycle{refused: cause}}}, cause
@@ -102,7 +105,7 @@ func SetFullRatios(ctx context.Context, c *ceph.Container, requested ceph.FullRa
 
 // setFullRatiosLocked runs the apply with the cluster mutex held.
 func setFullRatiosLocked(ctx context.Context, c *ceph.Container, requested ceph.FullRatios) (*FullRatiosHandle, error) {
-	return applyLocked(ctx, c, overridehook.FullRatios, "",
+	return applyLocked(ctx, c, fullRatiosProtocol, "",
 		func(err error) (*FullRatiosHandle, error) { return notAppliedFullRatios(err) }, func(ctx context.Context, token overridehook.Token) (*FullRatiosHandle, func() error, error) {
 			session, err := overridehook.OpenFullRatios(ctx, c)
 			if err != nil {
@@ -148,11 +151,11 @@ func (change *FullRatiosHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return l.restore(ctx, change.owner, overridehook.FullRatios, "full ratios", change.restoreLocked)
+	return l.restore(ctx, change.owner, fullRatiosProtocol, "full ratios", change.restoreLocked)
 }
 
 func (change *FullRatiosHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return change.state.lifecycle.restoreLocked(ctx, c, "full ratios", overridehook.FullRatios, func(ctx context.Context) error {
+	return change.state.lifecycle.restoreLocked(ctx, c, fullRatiosProtocol, "full ratios", func(ctx context.Context) error {
 		session, err := overridehook.OpenFullRatios(ctx, c)
 		if err != nil {
 			return err

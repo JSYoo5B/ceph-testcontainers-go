@@ -108,7 +108,7 @@ func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag,
 	if target != nil {
 		key = "osd." + strconv.Itoa(target.id) + "/" + key
 	}
-	return applyLocked(ctx, c, overridehook.OSDFlag, key,
+	return applyLocked(ctx, c, protocol{kind: overridehook.OSDFlag}, key,
 		func(err error) (*OSDFlagHandle, error) { return notAppliedOSDFlag(flag, err) }, func(ctx context.Context, token overridehook.Token) (*OSDFlagHandle, func() error, error) {
 			current, err := target.read(ctx, c, flag)
 			if err != nil {
@@ -158,11 +158,11 @@ func (change *OSDFlagHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return l.restore(ctx, change.owner, overridehook.OSDFlag, "OSD flag", change.restoreLocked)
+	return l.restore(ctx, change.owner, protocol{kind: overridehook.OSDFlag}, "OSD flag", change.restoreLocked)
 }
 
 func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return change.state.lifecycle.restoreLocked(ctx, c, "OSD flag", overridehook.OSDFlag, func(ctx context.Context) error {
+	return change.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.OSDFlag}, "OSD flag", func(ctx context.Context) error {
 		target := change.state.target
 		current, err := target.read(ctx, c, change.flag)
 		if err != nil {
