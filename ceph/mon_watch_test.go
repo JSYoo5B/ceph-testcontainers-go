@@ -301,8 +301,12 @@ func TestMonitorWatchUnreachableQuorumIsAGapThenResumed(t *testing.T) {
 		t.Fatalf("resumed = %+v (an unchanged quorum after a gap is still reported)", resumed)
 	}
 	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "c"} })
-	if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
+	changed := daemonWatchNext(t, w)
+	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []MonitorWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.Status)
 	}
 	if err := w.Stop(); err != nil {
 		t.Fatal(err)

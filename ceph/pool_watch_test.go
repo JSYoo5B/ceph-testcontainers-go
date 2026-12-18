@@ -34,6 +34,21 @@ func nextOf[E any](t *testing.T, w watchHandle[E]) E {
 	return zero
 }
 
+// requireWatchPayload fails unless a gap has a nil Payload and every other
+// event a Payload equal to the deprecated field it replaces.
+func requireWatchPayload[T any](t *testing.T, kind WatchEventKind, payload *T, deprecated T) {
+	t.Helper()
+	if kind == WatchGap {
+		if payload != nil {
+			t.Fatalf("%s event has payload %+v", kind, *payload)
+		}
+		return
+	}
+	if payload == nil || !reflect.DeepEqual(*payload, deprecated) {
+		t.Fatalf("%s payload = %+v, want %+v", kind, payload, deprecated)
+	}
+}
+
 // closedOf drains the buffered events and fails unless the channel is closed
 // after them.
 func closedOf[E any](t *testing.T, w watchHandle[E]) []E {
@@ -319,8 +334,12 @@ func TestPoolPGWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 		t.Fatalf("resumed = %+v (an unchanged state after a gap is still reported)", resumed)
 	}
 	source.setState("7.2", "active+clean+scrubbing")
-	if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
+	changed := nextOf(t, w)
+	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []PoolPGWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.Snapshot)
 	}
 }
 

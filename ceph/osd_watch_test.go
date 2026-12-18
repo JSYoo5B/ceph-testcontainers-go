@@ -410,6 +410,9 @@ func TestOSDWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 || changed.States[0].Up {
 		t.Fatalf("changed = %+v", changed)
 	}
+	for _, e := range []OSDWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.States)
+	}
 	if err := w.Stop(); err != nil {
 		t.Fatal(err)
 	}
