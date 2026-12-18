@@ -12,16 +12,19 @@ import (
 	dockernetwork "github.com/moby/moby/api/types/network"
 )
 
-// applyFake makes InterruptLink use a fake Docker client whose endpoint is
-// attached until disconnect detaches it.
+// applyFake returns a fake Docker client whose endpoint is attached until
+// disconnect detaches it.
 func applyFake(t *testing.T, disconnect func(d *linkDockerFake, ctx context.Context) error) *linkDockerFake {
 	t.Helper()
 	d := &linkDockerFake{endpoint: &dockernetwork.EndpointSettings{IPAddress: netip.MustParseAddr("172.22.0.8"), Aliases: []string{"osd-0"}, GwPriority: 5}}
 	d.disconnect = func(ctx context.Context) error { return disconnect(d, ctx) }
-	previous := newLinkClient
-	newLinkClient = func(context.Context) (networkLinkClient, error) { return d, nil }
-	t.Cleanup(func() { newLinkClient = previous })
 	return d
+}
+
+// interruptWithFake is InterruptNetwork on the public plane with d as the
+// interruption's Docker client.
+func interruptWithFake(ctx context.Context, c *ceph.Container, d *linkDockerFake) (*NetworkInterruption, error) {
+	return interruptNetwork(ctx, c, contextLockClient{}, ceph.PublicNetworkPlane, func(context.Context) (networkLinkClient, error) { return d, nil })
 }
 
 // A disconnect that Docker applies while the caller's context ends, or whose
@@ -41,11 +44,11 @@ func TestInterruptNetworkRetainsAnUncertainDisconnect(t *testing.T) {
 				return outcome(cancel)
 			})
 			cluster := testhelper.TestCluster(nil, testhelper.TestConfig{NetworkName: "cluster-network"})
-			link, err := InterruptNetwork(ctx, cluster, contextLockClient{}, ceph.PublicNetworkPlane)
+			link, err := interruptWithFake(ctx, cluster, d)
 			if err == nil || link == nil || testhelper.TestFaults(cluster, faulthook.NetworkInterruption)["cluster-network/osd-0"] != link {
 				t.Fatalf("uncertain disconnect returned %v, %v; want its handle, an error and the cluster retaining it", link, err)
 			}
-			retained, err := InterruptNetwork(t.Context(), cluster, contextLockClient{}, ceph.PublicNetworkPlane)
+			retained, err := interruptWithFake(t.Context(), cluster, d)
 			if err == nil || retained != link || d.disconnects != 1 {
 				t.Fatalf("second call returned %v, %v after %d disconnects; want the retained handle with a refusal", retained, err, d.disconnects)
 			}
@@ -63,11 +66,11 @@ func TestInterruptNetworkRetainsAnUncertainDisconnect(t *testing.T) {
 func TestInterruptNetworkRetainsARefusedDisconnect(t *testing.T) {
 	d := applyFake(t, func(*linkDockerFake, context.Context) error { return errors.New("daemon refused") })
 	cluster := testhelper.TestCluster(nil, testhelper.TestConfig{NetworkName: "cluster-network"})
-	link, err := InterruptNetwork(t.Context(), cluster, contextLockClient{}, ceph.PublicNetworkPlane)
+	link, err := interruptWithFake(t.Context(), cluster, d)
 	if err == nil || link == nil {
 		t.Fatalf("refused disconnect returned %v, %v; want its handle and an error", link, err)
 	}
-	retained, err := InterruptNetwork(t.Context(), cluster, contextLockClient{}, ceph.PublicNetworkPlane)
+	retained, err := interruptWithFake(t.Context(), cluster, d)
 	if err == nil || retained != link {
 		t.Fatalf("second call returned %v, %v; want the retained handle with a refusal", retained, err)
 	}
@@ -75,7 +78,7 @@ func TestInterruptNetworkRetainsARefusedDisconnect(t *testing.T) {
 		t.Fatalf("restoration of an attached endpoint: %v after %d connects", err, d.connects)
 	}
 	d.disconnect = func(context.Context) error { d.endpoint = nil; return nil }
-	next, err := InterruptNetwork(t.Context(), cluster, contextLockClient{}, ceph.PublicNetworkPlane)
+	next, err := interruptWithFake(t.Context(), cluster, d)
 	if err != nil || next == nil || next == link {
 		t.Fatalf("interruption after the restoration returned %v, %v; want a new handle", next, err)
 	}
