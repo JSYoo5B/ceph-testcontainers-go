@@ -3,11 +3,11 @@ module github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/awssdk/pro
 go 1.26.0
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.49.1
+	github.com/aws/aws-sdk-go-v2 v1.50.0
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
-	github.com/aws/smithy-go v1.30.0
+	github.com/aws/smithy-go v1.30.1
 )
 
 require (
