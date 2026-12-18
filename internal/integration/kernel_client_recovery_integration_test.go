@@ -89,7 +89,7 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Minute)
 	defer cancel()
-	cluster, admin, fs, client := ownerLossCluster(t, ctx)
+	cluster, _, fs, client := ownerLossCluster(t, ctx)
 	helperImage := harness.StaticFacts(cluster).Images.Client
 
 	// The live concurrent owner: this process's mapping and mount of the
@@ -135,7 +135,6 @@ func TestKernelClientOwnerLoss(t *testing.T) {
 			}
 			requireKernelAbsent(t, ctx, checkpoint)
 			requireLiveIntact(t, ctx, live, liveMount)
-			_ = admin
 		})
 	}
 

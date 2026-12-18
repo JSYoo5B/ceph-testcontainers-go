@@ -82,7 +82,7 @@ func testKRBDLiveGrowth(t *testing.T) {
 	cluster, admin, identity := krbdCluster(t, ctx, []string{"growing"})
 	spec := krbdPool + "/growing"
 	m := startKRBD(t, ctx, cluster, krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "growing"})
-	checkKRBDIdentity(t, ctx, cluster, admin, m, "growing", "", false)
+	checkKRBDIdentity(t, ctx, admin, m, "growing", "", false)
 	consumer := startKRBDConsumer(t, ctx, m)
 
 	baseline := mustConsumer(t, ctx, consumer, "the baseline write", extentWriteScript("ctg-krbd-baseline", krbdOffsetMiB, krbdLengthMiB))
@@ -380,9 +380,9 @@ func testKRBDFencedWriterHandover(t *testing.T) {
 	byConfig := config
 	byConfig.Image = "bystander"
 	bystander := startKRBD(t, ctx, cluster, byConfig)
-	checkKRBDIdentity(t, ctx, cluster, admin, old, "shared", "", false)
-	checkKRBDIdentity(t, ctx, cluster, admin, replacement, "shared", "", false)
-	checkKRBDIdentity(t, ctx, cluster, admin, bystander, "bystander", "", false)
+	checkKRBDIdentity(t, ctx, admin, old, "shared", "", false)
+	checkKRBDIdentity(t, ctx, admin, replacement, "shared", "", false)
+	checkKRBDIdentity(t, ctx, admin, bystander, "bystander", "", false)
 
 	// Three kernel client instances, not three containers: each mapping has
 	// its own global ID and device, and each writer its own watch with its

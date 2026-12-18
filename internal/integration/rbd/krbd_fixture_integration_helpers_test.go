@@ -109,7 +109,7 @@ func librbdDigest(t *testing.T, ctx context.Context, admin testcontainers.Contai
 }
 
 // checkKRBDIdentity requires the native identity of a fresh mapping of image.
-func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, m *krbd.Container, image, snapshot string, readOnly bool) {
+func checkKRBDIdentity(t *testing.T, ctx context.Context, admin testcontainers.Container, m *krbd.Container, image, snapshot string, readOnly bool) {
 	t.Helper()
 	namespace, name, named := strings.Cut(image, "/")
 	if !named {
@@ -140,7 +140,6 @@ func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Containe
 	if *observed != d {
 		t.Fatalf("observed %+v, Run confirmed %+v", *observed, d)
 	}
-	_ = cluster
 }
 
 // krbdWatched reports whether the image's watchers include clientID.
@@ -173,8 +172,8 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	subjectConfig.Image, bystanderConfig.Image = "subject", "bystander"
 	bystander := startKRBD(t, ctx, cluster, bystanderConfig)
 	subject := startKRBD(t, ctx, cluster, subjectConfig)
-	checkKRBDIdentity(t, ctx, cluster, admin, subject, "subject", "", false)
-	checkKRBDIdentity(t, ctx, cluster, admin, bystander, "bystander", "", false)
+	checkKRBDIdentity(t, ctx, admin, subject, "subject", "", false)
+	checkKRBDIdentity(t, ctx, admin, bystander, "bystander", "", false)
 	if subject.Device.ClientID == bystander.Device.ClientID || subject.Device.Device == bystander.Device.Device {
 		t.Fatalf("independent mappings share a client or device: %+v %+v", subject.Device, bystander.Device)
 	}
@@ -197,7 +196,7 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	snapConfig := subjectConfig
 	snapConfig.Snapshot, snapConfig.ReadOnly = "frozen", true
 	frozen := startKRBD(t, ctx, cluster, snapConfig)
-	checkKRBDIdentity(t, ctx, cluster, admin, frozen, "subject", "frozen", true)
+	checkKRBDIdentity(t, ctx, admin, frozen, "subject", "frozen", true)
 	reader := startKRBDConsumer(t, ctx, frozen)
 	if code, read := runScript(t, ctx, reader, krbdReadScript); code != 0 || read != written {
 		t.Fatalf("the snapshot reads %s (exit %d), want %s", read, code, written)
@@ -276,14 +275,14 @@ rbd import /tmp/seed "$2"`, "sh", strconv.Itoa(krbdImageMiB), krbdPool+"/"+name,
 	}
 	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "disk"}
 	control := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, control, "disk", "", false)
+	checkKRBDIdentity(t, ctx, admin, control, "disk", "", false)
 	reader := startKRBDConsumer(t, ctx, control)
 	if code, got := runScript(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes || got == namedBytes || control.Device.ImageID == namedID {
 		t.Fatalf("default mapping did not distinguish the named image: %+v, read %q (exit %d)", control.Device, got, code)
 	}
 	config.Namespace = "blue"
 	named := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, named, "blue/disk", "", false)
+	checkKRBDIdentity(t, ctx, admin, named, "blue/disk", "", false)
 	if client, err := engineRBDClient(ctx, named.Device.Device); err != nil || client != named.Device.ClientID {
 		t.Fatalf("live named mapping: client=%q, err=%v", client, err)
 	}
@@ -304,7 +303,7 @@ rbd import /tmp/seed "$2"`, "sh", strconv.Itoa(krbdImageMiB), krbdPool+"/"+name,
 	if client, err := engineRBDClient(ctx, named.Device.Device); err != nil || client == named.Device.ClientID {
 		t.Fatalf("named mapping release: client=%q, err=%v", client, err)
 	}
-	checkKRBDIdentity(t, ctx, cluster, admin, control, "disk", "", false)
+	checkKRBDIdentity(t, ctx, admin, control, "disk", "", false)
 	if code, got := runScript(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes {
 		t.Fatalf("default device after release: exit %d, read %q, want %s", code, got, controlBytes)
 	}
@@ -401,7 +400,7 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 	cluster, admin, identity := krbdCluster(t, ctx, []string{"subject"}, opts...)
 	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "subject"}
 	subject := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, subject, "subject", "", false)
+	checkKRBDIdentity(t, ctx, admin, subject, "subject", "", false)
 
 	harness.RemoveKernelRBDDevice(t, ctx, subject.Device.Device)
 	if _, err := subject.Observe(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
@@ -409,7 +408,7 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 	}
 
 	replacement := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, replacement, "subject", "", false)
+	checkKRBDIdentity(t, ctx, admin, replacement, "subject", "", false)
 	reused, old := replacement.Device, subject.Device
 	if reused.Device != old.Device || reused.Path != old.Path || reused.Major != old.Major || reused.Minor != old.Minor {
 		t.Fatalf("the kernel did not reuse the device: replacement %+v, subject %+v", reused, old)
