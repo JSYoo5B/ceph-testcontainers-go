@@ -37,8 +37,11 @@ type ClientCaps struct {
 	MDS string
 }
 
-// credentialRedaction keeps internal records opaque to fmt, including
-// bootstrap records whose mutex must never be copied by a value method.
+// credentialRedaction makes a record that embeds it print "[REDACTED]" when the
+// record itself is formatted, for example by a test or debug message that
+// passes a clientRecord or a *bootstrapRecord to fmt. fmt does not call it for
+// a record held in an unexported field of a formatted value; Container.Format
+// keeps the records of a formatted cluster out of its output.
 type credentialRedaction struct{}
 
 func (credentialRedaction) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[REDACTED]") }
