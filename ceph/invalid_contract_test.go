@@ -84,14 +84,18 @@ import (
 // MDSPurgeQueue classifies a negative rank and the absence of an active
 // daemon at the requested rank. MDSCounters refuses an unowned or inactive
 // rank and Gateway.Counters refuses a gateway without a cluster.
-// Bucket reads and overrides classify four more refusals for names,
-// instance changes, mismatched scope or owner, and conflicting quotas.
+// Bucket reads and overrides classify five more refusals for names,
+// instance changes, mismatched scope or owner, a scope that changed after
+// the bucket reads, and conflicting quotas. RBD pool admission passes
+// servicehook.Invalid as a value, which is not counted as a call, so that
+// the verification after rbd pool init classifies the same refusal as a
+// native failure instead.
 // Role overrides classify invalid input, unavailable targets, missing or
 // incomplete permission sets and removal before restoration.
 // Subvolume retention, file quota admission and restore, and live
 // removal with outstanding changes add eight more shared refusals.
 var invalidCallSites = map[string]int{
-	"rbd": 35, "cephfs": 34, "rgw": 62,
+	"rbd": 34, "cephfs": 34, "rgw": 63,
 	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 10,
 	"cephfs/session": 8, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,

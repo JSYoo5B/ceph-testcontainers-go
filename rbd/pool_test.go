@@ -90,6 +90,11 @@ func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
 			if (err == nil) != (scenario == "success") {
 				t.Fatalf("native init verification incorrect: %v", err)
 			}
+			// A pool left untagged after rbd pool init reported success is a
+			// native failure of an admitted request, not a refused request.
+			if scenario == "false CLI success" && (!errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest)) {
+				t.Fatalf("false CLI success classified as %v", err)
+			}
 			if err == nil {
 				if err := initPool(t.Context(), cluster, "images"); err != nil {
 					t.Fatalf("repeat native initialization failed: %v", err)

@@ -201,7 +201,8 @@ const (
 	// as pcapng.
 	FileUnsupported FileStatus = "unsupported"
 	// FileMalformed means the file is not classic pcap or breaks its
-	// structure, including a final record that was cut off.
+	// structure, including a final record that was cut off and a record
+	// longer than the request's SnapLen.
 	FileMalformed FileStatus = "malformed"
 	// FileLimitExceeded means the helper's file is larger than the
 	// request's bound; only the first MaxBytes were kept and checked.
@@ -904,8 +905,15 @@ func (s *Session) retrieve(ctx context.Context) (err error) {
 }
 
 func fileReport(r pcapfile.Report) FileReport {
+	status := FileStatus(r.Status)
+	if r.Status == pcapfile.RecordLimitExceeded {
+		// The record bound is the requested SnapLen. A longer record breaks
+		// the request's structure even when the file declares no snaplen or a
+		// larger one; it says nothing about the file's size.
+		status = FileMalformed
+	}
 	return FileReport{
-		Status: FileStatus(r.Status), Reason: r.Reason, ByteOrder: r.ByteOrder, TimestampUnit: r.TimestampUnit,
+		Status: status, Reason: r.Reason, ByteOrder: r.ByteOrder, TimestampUnit: r.TimestampUnit,
 		VersionMajor: r.VersionMajor, VersionMinor: r.VersionMinor, SnapLen: r.SnapLen, LinkType: r.LinkType,
 		Packets: r.Packets, TruncatedPackets: r.TruncatedPackets, BytesRead: r.BytesRead, SHA256: r.SHA256, Complete: r.Complete,
 	}
