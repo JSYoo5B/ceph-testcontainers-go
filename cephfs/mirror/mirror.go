@@ -1369,8 +1369,8 @@ func (mirror *Container) peerRecords(ctx context.Context) (map[string]cephFSPeer
 	return readPeerList(ctx, mirror.pair, "list CephFS mirror peers")
 }
 
-// RemovePeer requires the peer UUID so a stale request cannot remove a replacement.
-// RemovePeer unregisters only the peer this mirror bootstrapped. It preserves
+// RemovePeer unregisters only the peer this mirror bootstrapped. It requires
+// the peer UUID so a stale request cannot remove a replacement. It preserves
 // destination data, snapshots and credentials. Daemon changes are asynchronous;
 // policy acknowledgement does not prove native replayer teardown. For a retained
 // strict same-session drain receipt, use BeginPeerRemoval and WaitDrained.
