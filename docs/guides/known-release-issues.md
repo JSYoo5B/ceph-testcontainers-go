@@ -569,12 +569,21 @@ On arm64 the 499-shard loop also ended a few commands with SIGSEGV or SIGBUS
 (three in 21,860 on Umbrella and five in 21,562 on Tentacle), in the handler
 of a shard's reply (`rgwrados::shard_io`) where a backtrace was printed.
 About 1,187,000 commands on amd64, with either shard count, ended none this
-way.
+way. One amd64 command has: on Tentacle 20.2.5, a single `bucket stats` of a
+bucket with the default 11 shards ended with SIGSEGV in thread
+`io_context_pool` in CI. Resolved against the debug symbols of the same build,
+the signal came from the completion of a shard's header read, where
+`librados::detail::AsyncHandler` clears the cancellation slot of the shard
+(`rgwrados::shard_io::detail::ReadHandler`) before the handler runs. Every
+reply that the command's recent events retained had succeeded. Whether the
+arm64 signals, which have no resolved frame, are the same defect is not
+established.
 
 Both releases read the shards with an implementation that Squid does not
 contain. The module does not repeat the command.
 
-- Affected: Tentacle 20.2.4 and Umbrella 21.2.0.
+- Affected: Tentacle 20.2.4 and Umbrella 21.2.0. The fatal signal was also
+  recorded on Tentacle 20.2.5 on amd64; the wait was not looked for there.
 - Not affected: Squid 19.2.5 in 23,014 commands on arm64; it was not run on
   amd64.
 - Guidance: give each `Gateway.Admin` call a context with its own deadline,
@@ -591,7 +600,9 @@ contain. The module does not repeat the command.
   the command was stopped.
 - Evidence: native research in
   [#909](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/909) and
-  [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469); no
+  [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469), and
+  the 20.2.5 signal in
+  [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493); no
   case manual.
 
 ### `radosgw-admin role list` beyond 100 roles
