@@ -23,7 +23,7 @@ const healthWatchDefaultInterval = 5 * time.Second
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph raised or cleared a check.
 //
-// Health is the read as HealthDetails returns it, with Mutes sorted by code.
+// Payload is the read as HealthDetails returns it, with Mutes sorted by code.
 // Its FSID is the original cluster's, the same in every event. The watch
 // compares Status, the set of check codes and, for each check, Severity,
 // Count and Muted, and for each stored mute its Code, Count, Sticky and
@@ -34,14 +34,17 @@ const healthWatchDefaultInterval = 5 * time.Second
 // or change. Messages can contain pool names, paths or other application
 // data; do not print or publish events unfiltered. Two snapshots separated by
 // a gap, or simply by the polling interval, do not establish the transitions
-// in between: a check can appear and clear unseen. On a WatchGap, Health is
-// zero and Err is the failure.
+// in between: a check can appear and clear unseen. On a WatchGap, Payload is
+// nil and Err is the failure.
 type HealthWatchEvent struct {
 	// Payload is the observed value. A gap has a nil payload.
 	Payload           *HealthSnapshot
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
+	// Health is a separate copy of *Payload that shares its map and slices.
+	// It is zero on a gap.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	Health HealthSnapshot
 	Err    error

@@ -29,9 +29,9 @@ const mdsWatchOperation = "watch MDSs"
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state. Epoch is the native FSMap epoch
 // of that read and MDSMapEpoch the epoch of this filesystem's MDSMap in the
-// same FSMap; an epoch change that leaves Status equal produces no event.
+// same FSMap; an epoch change that leaves *Payload equal produces no event.
 //
-// Status is what MDSStatus reports for that one FSMap. FilesystemName and
+// Payload is what MDSStatus reports for that one FSMap. FilesystemName and
 // FilesystemID are the watched filesystem and never change. MaxMDS and the
 // Active, Standby and StandbyReplay lists are compared field by field (name,
 // rank, GID, state, ownership), each list sorted by rank and then name, so a
@@ -40,7 +40,7 @@ const mdsWatchOperation = "watch MDSs"
 // replay, reconnect or rejoin during a takeover) is in no list, so a takeover
 // shows as the rank leaving Active and coming back under the new name and
 // GID. Each event has its own slices, which the consumer may keep or
-// change. A WatchGap carries a zero Status and zero epochs. Two Statuses
+// change. A WatchGap carries a nil Payload and zero epochs. Two payloads
 // separated by a gap, or simply by the polling interval, do not establish the
 // transitions in between.
 type MDSWatchEvent struct {
@@ -50,6 +50,9 @@ type MDSWatchEvent struct {
 	Kind               ceph.WatchEventKind
 	Started, Finished  time.Time
 	Epoch, MDSMapEpoch uint64
+	// Status is a separate copy of *Payload that shares its slices. It is
+	// zero on a gap.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	Status FilesystemStatus
 	Err    error
