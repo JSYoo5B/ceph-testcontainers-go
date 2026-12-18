@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// observation is what observe saw: the last value that a probe returned
+// Observation is what Observe saw: the last value that a probe returned
 // within the phase, how many probes ran and how long the phase took.
 type Observation[T any] struct {
 	Value    T
@@ -16,7 +16,7 @@ type Observation[T any] struct {
 	Elapsed  time.Duration
 }
 
-// observe polls a read-only probe until it reports the condition reached,
+// Observe polls a read-only probe until it reports the condition reached,
 // returns an error, or the phase of bound ends. Probes run one after another,
 // interval apart, each with its own context of probeBound inside the phase,
 // so that one slow probe cannot outlast the phase. A probe that returns after

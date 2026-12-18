@@ -25,6 +25,12 @@ type NoInitialOSDOracle struct {
 
 func NewNoInitialOSDOracle(t *testing.T, ctx context.Context) *NoInitialOSDOracle {
 	t.Helper()
+	client, engine, before := dockerBaseline(t, ctx)
+	return &NoInitialOSDOracle{Client: client, Engine: engine, Before: before}
+}
+
+func dockerBaseline(t *testing.T, ctx context.Context) (*mobycl.Client, string, map[string]bool) {
+	t.Helper()
 	client, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -42,14 +48,14 @@ func NewNoInitialOSDOracle(t *testing.T, ctx context.Context) *NoInitialOSDOracl
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &NoInitialOSDOracle{Client: client.Client, Engine: info.Info.ID, Before: map[string]bool{}}
+	before := map[string]bool{}
 	for _, item := range listed.Items {
-		if len(item.ID) != 64 || o.Before[item.ID] {
+		if len(item.ID) != 64 || before[item.ID] {
 			t.Fatal("invalid original full-CID inventory")
 		}
-		o.Before[item.ID] = true
+		before[item.ID] = true
 	}
-	return o
+	return client.Client, info.Info.ID, before
 }
 
 // The exclusive test may create one standard session Ryuk in addition to the
@@ -151,13 +157,5 @@ func (o *NoInitialOSDOracle) AssertRemoved(t *testing.T, ctx context.Context) {
 
 func NoInitialOSDCleanup(t *testing.T, cluster *ceph.Container) {
 	t.Helper()
-	if cluster != nil {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			defer cancel()
-			if err := cluster.Terminate(ctx); err != nil {
-				t.Error("whole-cluster cleanup failed", err)
-			}
-		})
-	}
+	cleanupCluster(t, cluster, 3*time.Minute)
 }

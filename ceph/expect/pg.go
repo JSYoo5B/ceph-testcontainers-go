@@ -20,7 +20,9 @@ import (
 // recreated under the same name does not match. A PoolState from an earlier
 // observation, such as the PoolAfter of a baseline, pins both.
 //
-// Select names the PGs to check; when it is empty every reported PG is
+// Select names the PGs to check. Evaluate uses ceph.ParsePGID to canonicalize
+// each selection before checking for duplicates or comparing PGs.
+// When Select is empty every reported PG is
 // checked. Count, when nonzero, is the exact number of PGs the pool must
 // report. An expectation selects no PG unless it sets Count or Select, so an
 // empty report never matches by having nothing to check.
@@ -222,7 +224,8 @@ func (e PGEvaluation) String() string {
 //
 //purpose:observation
 func (e PGs) Evaluate(observed ceph.PoolPGSnapshot) (PGEvaluation, error) {
-	if err := e.validate(); err != nil {
+	e = e.clone()
+	if err := e.validateAndNormalize(); err != nil {
 		return PGEvaluation{}, err
 	}
 	byID, err := observedPGs(observed)
@@ -234,7 +237,7 @@ func (e PGs) Evaluate(observed ceph.PoolPGSnapshot) (PGEvaluation, error) {
 		return PGEvaluation{}, fmt.Errorf("malformed pool PG observation: %w", err)
 	}
 
-	result := PGEvaluation{Expectation: e.clone(), Observed: clonePGs(observed)}
+	result := PGEvaluation{Expectation: e, Observed: clonePGs(observed)}
 	add := func(reason PGMismatchReason, id ceph.PGID, want, got string) {
 		result.Mismatches = append(result.Mismatches, PGMismatch{Reason: reason, PGID: id, Want: want, Observed: got})
 	}
@@ -314,7 +317,7 @@ func (e PGs) evaluatePG(pg ceph.PGState, add func(PGMismatchReason, ceph.PGID, s
 	}
 }
 
-func (e PGs) validate() error {
+func (e PGs) validateAndNormalize() error {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: PG expectation "+format, append([]any{ceph.ErrInvalidRequest}, args...)...)
 	}
@@ -336,10 +339,12 @@ func (e PGs) validate() error {
 		}
 	}
 	seen := make(map[ceph.PGID]bool, len(e.Select))
-	for _, id := range e.Select {
-		if _, err := ceph.ParsePGID(string(id)); err != nil {
-			return invalid("selects invalid PGID %q", id)
+	for i, raw := range e.Select {
+		id, err := ceph.ParsePGID(string(raw))
+		if err != nil {
+			return invalid("selects invalid PGID %q", raw)
 		}
+		e.Select[i] = id
 		if seen[id] {
 			return invalid("selects pg %s twice", id)
 		}

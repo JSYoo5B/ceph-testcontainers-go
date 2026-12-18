@@ -39,11 +39,12 @@ type hooks interface {
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
 	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
-	ClientRevoked(client *ceph.ClientConfig) bool
+	ClientRemoved(client *ceph.ClientConfig) bool
 	ClonePool(config ceph.PoolConfig) ceph.PoolConfig
 	Closed(c *ceph.Container) bool
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
 	Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error)
+	Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
 	Extension(c *ceph.Container, kind string, create func() any) any
@@ -71,6 +72,7 @@ type hooks interface {
 	ServiceImage(c *ceph.Container, role string) string
 	SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientConfig) error
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
+	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
 	StartupTimeout(c *ceph.Container) time.Duration
 	Unlock(c *ceph.Container)
 }
@@ -118,8 +120,8 @@ func ClientDeleted(client *ceph.ClientConfig) { get().ClientDeleted(client) }
 // ClientKeyring returns the keyring retrieved when the client was created.
 func ClientKeyring(client *ceph.ClientConfig) []byte { return get().ClientKeyring(client) }
 
-// ClientRevoked reports a client identity known to be deleted.
-func ClientRevoked(client *ceph.ClientConfig) bool { return get().ClientRevoked(client) }
+// ClientRemoved reports a client identity known to be deleted.
+func ClientRemoved(client *ceph.ClientConfig) bool { return get().ClientRemoved(client) }
 
 // ClonePool returns a copy of config that shares no storage with it, so a
 // service never aliases a pool configuration that ceph clones.
@@ -137,6 +139,11 @@ func ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, erro
 // Command runs a CLI command in ctr and returns its standard output.
 func Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
 	return get().Command(ctx, ctr, args...)
+}
+
+// Counters brackets the service's native schema and dump commands with process checks.
+func Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
+	return get().Counters(ctx, ctr, daemon, group, run)
 }
 
 // DeleteService forgets a service container. The caller holds the mutex.
@@ -265,6 +272,13 @@ func SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientCon
 // records it for termination. It takes the cluster mutex itself.
 func StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	return get().StartService(ctx, c, name, image, opts...)
+}
+
+// StartupContext returns err, a failed start of the container ctr of
+// target (nil when none was created), as a *ceph.StartupFailure with what
+// Docker reports of the container; nil for a nil err.
+func StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error {
+	return get().StartupContext(ctx, target, ctr, err)
 }
 
 // StartupTimeout bounds one fixture operation.

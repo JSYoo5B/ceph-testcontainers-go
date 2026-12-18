@@ -40,20 +40,26 @@ var errSyncPeriodChanged = errors.New("the committed period changed; start a new
 //
 // Sequence starts at 1 with the baseline and increases by one for each event,
 // and no event is dropped. Started and Finished are the local clock around
-// the read, not the time RGW changed state. Status is the SyncStatus of that
-// read; on a WatchGap it is the partial report of the failed read, evidence
-// of what the read got before Err. Ready is the condition WaitSyncReady waits
+// the read, not the time RGW changed state. Payload is the SyncStatus of a
+// successful read; on a WatchGap it is nil. Ready is the condition WaitSyncReady waits
 // for, for the source zones the watch selected: metadata caught up and every
 // selected source's data caught up. It is false on a gap. Two statuses
 // separated by a gap, or by the polling interval, do not establish the
 // transitions in between.
 type SyncWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *SyncStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            SyncStatus
-	Ready             bool
-	Err               error
+	// Status is a separate copy of *Payload that shares its DataSources
+	// slice. On a WatchGap it is the partial report of the failed read,
+	// evidence of what the read got before Err.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Status SyncStatus
+	Ready  bool
+	Err    error
 }
 
 // SyncWatch is a running watch of one zone's sync state. One goroutine reads
@@ -167,6 +173,9 @@ func (f *Fixture) WatchSync(ctx context.Context, cfg ceph.WatchConfig, zoneName 
 			s.DataSources = slices.Clone(s.DataSources)
 			e := SyncWatchEvent{Status: s, Err: err, Ready: err == nil && syncStatusReady(s, sources)}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})
@@ -230,17 +239,23 @@ func syncWatchSource(status SyncStatus, name string) (DataSyncStatus, bool) {
 
 // BucketSyncWatchEvent is one event of a BucketSyncWatch.
 //
-// Sequence, Kind, Started and Finished are as in SyncWatchEvent. Status is the
-// BucketSyncStatus of that read, compared whole; on a WatchGap it is the
-// partial report of the failed read, with CaughtUp false. Two statuses
+// Sequence, Kind, Started and Finished are as in SyncWatchEvent. Payload is the
+// BucketSyncStatus of a successful read, compared whole; on a WatchGap it is
+// nil. Two statuses
 // separated by a gap, or by the polling interval, do not establish the
 // transitions in between.
 type BucketSyncWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *BucketSyncStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            BucketSyncStatus
-	Err               error
+	// Status is a separate copy of *Payload. On a WatchGap it is the partial
+	// report of the failed read, with CaughtUp false.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Status BucketSyncStatus
+	Err    error
 }
 
 // BucketSyncWatch is a running watch of one bucket checkpoint. It behaves as
@@ -329,6 +344,9 @@ func (g *SyncGroup) WatchBucketSync(ctx context.Context, cfg ceph.WatchConfig, p
 		Event: func(m watch.Meta, s BucketSyncStatus, err error) BucketSyncWatchEvent {
 			e := BucketSyncWatchEvent{Status: s, Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})
@@ -401,22 +419,28 @@ func (p *bucketSyncWatchPins) read(ctx context.Context, f *Fixture, pipeID, sour
 
 // BucketPolicyWatchEvent is one event of a BucketPolicyWatch.
 //
-// Sequence, Kind, Started and Finished are as in SyncWatchEvent. Status is the
-// BucketSyncPolicyStatus of that read; its stages PeriodImported,
+// Sequence, Kind, Started and Finished are as in SyncWatchEvent. Payload is the
+// BucketSyncPolicyStatus of a successful read; its stages PeriodImported,
 // PolicyImported, BucketsImported and Imported are compared. On a WatchGap
-// Status contains the partial read with Imported false, or the zero value
-// if the query timed out acquiring the topology lock. A referenced bucket that
+// Payload is nil. A referenced bucket that
 // the destination does not know yet is a successful read with BucketsImported
 // false (and PolicyImported false while that bucket is the group's own), not a
 // gap. Two statuses
 // separated by a gap, or by the polling interval, do not establish the stages
 // in between.
 type BucketPolicyWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *BucketSyncPolicyStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            BucketSyncPolicyStatus
-	Err               error
+	// Status is a separate copy of *Payload that shares its Buckets slice.
+	// On a WatchGap it contains the partial read with Imported false, or the
+	// zero value if the query timed out acquiring the topology lock.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Status BucketSyncPolicyStatus
+	Err    error
 }
 
 // BucketPolicyWatch is a running watch of one bucket policy import. It
@@ -525,6 +549,9 @@ func (g *SyncGroup) WatchBucketPolicy(ctx context.Context, cfg ceph.WatchConfig,
 			s.Buckets = slices.Clone(s.Buckets)
 			e := BucketPolicyWatchEvent{Status: s, Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})

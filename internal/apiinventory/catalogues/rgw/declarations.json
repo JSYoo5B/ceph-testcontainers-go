@@ -2,12 +2,50 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw",
-  "count": 63,
+  "count": 80,
   "entries": [
     {
       "current": "rgw.AdminCapability",
       "kind": "type",
       "proposed": "rgw.AdminCapability",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketIdentity",
+      "kind": "type",
+      "proposed": "rgw.BucketIdentity",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketQuotaOverrideHandle",
+      "kind": "type",
+      "proposed": "rgw.BucketQuotaOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketQuotaOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*BucketQuotaOverrideHandle",
+      "proposed": "rgw.BucketQuotaOverrideHandle.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketReshardState",
+      "kind": "type",
+      "proposed": "rgw.BucketReshardState",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketStats",
+      "kind": "type",
+      "proposed": "rgw.BucketStats",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.BucketUsage",
+      "kind": "type",
+      "proposed": "rgw.BucketUsage",
       "decision": "baseline"
     },
     {
@@ -34,6 +72,14 @@
       "signature": "func(ctx context.Context, args ...string) ([]byte, error)",
       "receiver": "*Gateway",
       "proposed": "rgw.Gateway.Admin",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.Gateway.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (ceph.CounterSnapshot, error)",
+      "receiver": "*Gateway",
+      "proposed": "rgw.Gateway.Counters",
       "decision": "baseline"
     },
     {
@@ -74,6 +120,14 @@
       "signature": "func() string",
       "receiver": "Gateway",
       "proposed": "rgw.Gateway.GoString",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.Gateway.OverrideTLS",
+      "kind": "method",
+      "signature": "func(ctx context.Context, config TLSConfig) (*TLSOverrideHandle, error)",
+      "receiver": "*Gateway",
+      "proposed": "rgw.Gateway.OverrideTLS",
       "decision": "baseline"
     },
     {
@@ -194,6 +248,14 @@
       "decision": "baseline"
     },
     {
+      "current": "rgw.Role.OverridePolicy",
+      "kind": "method",
+      "signature": "func(ctx context.Context, policy RolePolicy) (*RolePolicyOverrideHandle, error)",
+      "receiver": "*Role",
+      "proposed": "rgw.Role.OverridePolicy",
+      "decision": "baseline"
+    },
+    {
       "current": "rgw.Role.Remove",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -219,6 +281,20 @@
       "current": "rgw.RolePolicy",
       "kind": "type",
       "proposed": "rgw.RolePolicy",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.RolePolicyOverrideHandle",
+      "kind": "type",
+      "proposed": "rgw.RolePolicyOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.RolePolicyOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*RolePolicyOverrideHandle",
+      "proposed": "rgw.RolePolicyOverrideHandle.Restore",
       "decision": "baseline"
     },
     {
@@ -318,6 +394,20 @@
       "decision": "baseline"
     },
     {
+      "current": "rgw.TLSOverrideHandle",
+      "kind": "type",
+      "proposed": "rgw.TLSOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.TLSOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*TLSOverrideHandle",
+      "proposed": "rgw.TLSOverrideHandle.Restore",
+      "decision": "baseline"
+    },
+    {
       "current": "rgw.UsageScopeAccount",
       "kind": "const",
       "proposed": "rgw.UsageScopeAccount",
@@ -333,6 +423,22 @@
       "current": "rgw.User",
       "kind": "type",
       "proposed": "rgw.User",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.BucketReshard",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (BucketReshardState, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.BucketReshard",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.BucketStats",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (BucketStats, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.BucketStats",
       "decision": "baseline"
     },
     {
@@ -381,6 +487,22 @@
       "signature": "func(ctx context.Context) (UserInfo, error)",
       "receiver": "*User",
       "proposed": "rgw.User.Info",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.OverrideBucketQuota",
+      "kind": "method",
+      "signature": "func(ctx context.Context, id BucketIdentity, q Quota) (*BucketQuotaOverrideHandle, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.OverrideBucketQuota",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw.User.OverrideBucketRateLimit",
+      "kind": "method",
+      "signature": "func(ctx context.Context, id BucketIdentity, limit RateLimit) (*RateLimitOverrideHandle, error)",
+      "receiver": "*User",
+      "proposed": "rgw.User.OverrideBucketRateLimit",
       "decision": "baseline"
     },
     {

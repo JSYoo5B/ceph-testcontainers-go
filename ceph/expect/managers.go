@@ -10,7 +10,7 @@ import (
 )
 
 // Managers states the MGRMap ownership a test expects in one
-// ceph.Observer.ManagerStatus observation, such as the status of a
+// ceph.Observer.ManagerStatus observation, such as the non-nil Payload of a
 // ceph.ManagerWatchEvent.
 //
 // Available is always compared: the zero value expects an MGRMap with no
@@ -30,7 +30,13 @@ import (
 // available MGR, an expectation names the MGR registrations the test
 // requires.
 type Managers struct {
-	Available    bool
+
+	// TODO(v2): Let false skip this check. Managers{Available: false}
+	// would still compile but no longer require the MGR to be unavailable.
+
+	// Available is always compared. False requires the MGR to be unavailable.
+	Available bool
+
 	Active       string
 	ActiveGID    uint64
 	FormerGID    uint64

@@ -36,8 +36,9 @@ The defect is reproduced on Tentacle 20.2.4 and not on Tentacle 20.2.5.
 ## Requirements
 
 - One cluster with one filesystem (`cephfs.Run`) and its client toolkit,
-  whose `python3` has the `cephfs` module of the same release. Image roles
-  `essential`, `client` and `cephfs`, of one release.
+  whose `python3` has the `cephfs` module of the same release. Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables.
 - The client runs with its defaults; the test reads `client_quota` and
   `client_quota_df` from the mounted client and needs both `true`.
 - The data pool must report more than 64 MiB of capacity, so that it can be

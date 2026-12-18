@@ -48,7 +48,7 @@ func (h DebugLevelHandle) GoString() string { return h.String() }
 //purpose:observation
 func (h *DebugLevelHandle) Receipt() DebugLevelReceipt {
 	if h == nil || h.state == nil {
-		return DebugLevelReceipt{Transitions: []DebugLevelTransition{}}
+		return DebugLevelReceipt{SchemaVersion: 1, Transitions: []DebugLevelTransition{}}
 	}
 	s := h.state
 	s.mu.Lock()
@@ -85,7 +85,8 @@ func (h *DebugLevelHandle) Receipt() DebugLevelReceipt {
 // Restore every returned handle with a fresh context, including on error.
 // When collecting diagnostics, register it immediately with
 // Finalization.TrackDebugLevel and arrange restoration with Finalization.Cleanup.
-// See ceph/finalize/README.md for the cleanup and archive order.
+// This lets finalization capture the window before cleanup on test failure
+// and record its restoration separately before terminating the cluster.
 //
 // Each set is admitted only while the daemon still runs the window's
 // incarnation, and the cluster's own topology operations, such as
@@ -233,7 +234,7 @@ type debugLevelState struct {
 // was opened. Nothing was applied, so no registry slot is held.
 func debugNotApplied(setting DebugLevelSetting, cause error) (*DebugLevelHandle, error) {
 	s := &debugLevelState{setting: setting, now: time.Now,
-		receipt: DebugLevelReceipt{Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
+		receipt: DebugLevelReceipt{SchemaVersion: 1, Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
 	return s.refuse(cause)
 }
 
@@ -324,7 +325,7 @@ type setRefusal interface {
 func openDebugLevel(ctx context.Context, registry overridehook.DebugWindows, target overridehook.DebugTarget, setting DebugLevelSetting, owned string, bound time.Duration, now func() time.Time) (*DebugLevelHandle, error) {
 	s := &debugLevelState{registry: registry, key: setting.Daemon + "/" + setting.Name, target: target, setting: setting,
 		owned: owned, bound: bound, now: now, lock: make(chan struct{}, 1),
-		receipt: DebugLevelReceipt{Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
+		receipt: DebugLevelReceipt{SchemaVersion: 1, Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
 	if err := registry.Reserve(s.key, s); err != nil {
 		return s.refuse(err)
 	}
@@ -353,51 +354,7 @@ func openDebugLevel(ctx context.Context, registry overridehook.DebugWindows, tar
 	s.record(DebugLevelPriorRead, prior, nil)
 	handle := &DebugLevelHandle{state: s}
 
-	settle, setErr := target.Set(ctx, s.identity, setting.Name, setting.Level)
-	if setErr != nil {
-		setErr = fmt.Errorf("set %s of %s: %w", setting.Name, setting.Daemon, setErr)
-	}
-	if refusal := setRefusal(nil); errors.As(setErr, &refusal) {
-		// The target changed during the prior read and nothing was set.
-		return s.refuse(setErr)
-	}
-	s.record(DebugLevelApplyAttempted, "", nil)
-	s.pending = settle
-	// A lost reply or cancellation does not prove that the set did not
-	// apply; read back with a fresh bounded context, after a set that may
-	// still run is stopped.
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
-	defer cancel()
-	settleErr := s.settle(readCtx)
-	value, readErr := target.Get(readCtx, setting.Name)
-	changed, genErr := s.sameGeneration(readCtx)
-	if readErr != nil {
-		readErr = fmt.Errorf("read back %s of %s: %w", setting.Name, setting.Daemon, readErr)
-		value = ""
-	}
-	if value != "" {
-		s.mu.Lock()
-		s.receipt.Applied = value
-		s.mu.Unlock()
-	}
-	switch {
-	case settleErr != nil:
-		// The window keeps the set, which Restore settles first.
-		err = errors.Join(setErr, settleErr, readErr, genErr)
-		s.record(DebugLevelApplyUncertain, value, err)
-		return handle, err
-	case changed:
-		return handle, s.finish(DebugLevelTargetChanged, value, errors.Join(setErr, genErr))
-	case setErr == nil && readErr == nil && genErr == nil && sameDebugLevel(value, owned):
-		s.record(DebugLevelApplied, value, nil)
-		return handle, nil
-	}
-	err = errors.Join(setErr, readErr, genErr)
-	if readErr == nil && !sameDebugLevel(value, owned) {
-		err = errors.Join(err, fmt.Errorf("%s of %s reads back %q, not the requested %q", setting.Name, setting.Daemon, value, setting.Level))
-	}
-	s.record(DebugLevelApplyUncertain, value, err)
-	return handle, err
+	return handle, s.writeAndVerify(ctx, setting.Level, false)
 }
 
 // Restore returns the daemon's runtime level to the prior value after it
@@ -415,7 +372,7 @@ func openDebugLevel(ctx context.Context, registry overridehook.DebugWindows, tar
 // startup timeout. A handle of a call that was not applied returns nil without
 // taking a lock.
 //
-//purpose:condition,lifetime
+//purpose:condition,evidence,lifetime
 func (h *DebugLevelHandle) Restore(ctx context.Context) error {
 	if h == nil || h.state == nil {
 		return errors.New("debug level override is unavailable")
@@ -468,16 +425,34 @@ func (h *DebugLevelHandle) Restore(ctx context.Context) error {
 	if !sameDebugLevel(current, s.owned) {
 		return s.finish(DebugLevelConflict, current, fmt.Errorf("%s of %s changed outside this window to %q; it was not restored", name, daemon, current))
 	}
-	settle, setErr := s.target.Set(ctx, s.identity, name, prior)
+	return s.writeAndVerify(ctx, prior, true)
+}
+
+// writeAndVerify settles the native command under a fresh deadline before
+// classifying its readback. A pending command always keeps the window open.
+func (s *debugLevelState) writeAndVerify(ctx context.Context, want string, restore bool) error {
+	name, daemon := s.setting.Name, s.setting.Daemon
+	op, uncertain := "set", DebugLevelApplyUncertain
+	if restore {
+		op, uncertain = "restore", DebugLevelUnconfirmed
+	}
+	settle, setErr := s.target.Set(ctx, s.identity, name, want)
 	if setErr != nil {
-		setErr = fmt.Errorf("restore %s of %s: %w", name, daemon, setErr)
+		setErr = fmt.Errorf("%s %s of %s: %w", op, name, daemon, setErr)
 	}
 	if refusal := setRefusal(nil); errors.As(setErr, &refusal) {
+		if !restore {
+			_, err := s.refuse(setErr)
+			return err
+		}
 		if refusal.Changed() {
 			return s.finish(DebugLevelTargetChanged, "", setErr)
 		}
-		s.record(DebugLevelUnconfirmed, "", setErr)
+		s.record(uncertain, "", setErr)
 		return setErr
+	}
+	if !restore {
+		s.record(DebugLevelApplyAttempted, "", nil)
 	}
 	s.pending = settle
 	readCtx, readCancel := context.WithTimeout(context.WithoutCancel(ctx), s.bound)
@@ -489,17 +464,36 @@ func (h *DebugLevelHandle) Restore(ctx context.Context) error {
 		readErr = fmt.Errorf("read back %s of %s: %w", name, daemon, readErr)
 		value = ""
 	}
-	switch {
-	case settleErr != nil:
-		// No terminal state releases the window while its set may run.
+
+	if !restore && value != "" {
+		s.mu.Lock()
+		s.receipt.Applied = value
+		s.mu.Unlock()
+	}
+	if settleErr != nil {
 		err := errors.Join(setErr, settleErr, readErr, genErr)
-		s.record(DebugLevelUnconfirmed, value, err)
+		s.record(uncertain, value, err)
 		return err
-	case changed:
+	}
+	if changed {
 		return s.finish(DebugLevelTargetChanged, value, errors.Join(setErr, genErr))
+	}
+	err := errors.Join(setErr, readErr, genErr)
+	if !restore {
+		if readErr == nil && !sameDebugLevel(value, s.owned) {
+			err = errors.Join(err, fmt.Errorf("%s of %s reads back %q, not the requested %q", name, daemon, value, want))
+		}
+		if err == nil {
+			s.record(DebugLevelApplied, value, nil)
+			return nil
+		}
+		s.record(uncertain, value, err)
+		return err
+	}
+	prior := want
+	switch {
 	case readErr != nil || genErr != nil:
-		err := errors.Join(setErr, readErr, genErr)
-		s.record(DebugLevelUnconfirmed, value, err)
+		s.record(uncertain, value, err)
 		return err
 	case sameDebugLevel(value, prior):
 		// The readback proves restoration even after a lost reply, whose

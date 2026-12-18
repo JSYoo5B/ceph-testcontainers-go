@@ -57,7 +57,7 @@ func messengerDaemons(t *testing.T, m *cephFSSingleMDS) []messengerDaemon {
 		daemons = append(daemons, messengerDaemon{fmt.Sprintf("osd.%d", osd.ID), osd.Container})
 	}
 	for _, mds := range m.FS.MDSs() {
-		daemons = append(daemons, messengerDaemon{"mds." + mds.ID, mds.Container})
+		daemons = append(daemons, messengerDaemon{"mds." + mds.DaemonName, mds.Container})
 	}
 	return daemons
 }
@@ -194,9 +194,9 @@ func testCephFSMessengerV2Sessions(t *testing.T) {
 	addrs := fsDumpMDSAddrs(t, ctx, m.Cluster)
 	receipt["mds_addrs"] = addrs
 	for _, mds := range m.FS.MDSs() {
-		vector := addrs[mds.ID]
+		vector := addrs[mds.DaemonName]
 		if len(vector) == 0 || slices.ContainsFunc(vector, func(a harness.MessengerAddress) bool { return a.Type != "v2" }) {
-			t.Fatalf("mds.%s advertises %+v in fs dump, not only v2", mds.ID, vector)
+			t.Fatalf("mds.%s advertises %+v in fs dump, not only v2", mds.DaemonName, vector)
 		}
 	}
 	for option, want := range map[string]string{"ms_bind_msgr1": "false", "ms_bind_msgr2": "true"} {
@@ -270,7 +270,7 @@ func testCephFSMessengerV2Sessions(t *testing.T) {
 func mdsContainer(t *testing.T, m *cephFSSingleMDS) *cephfs.MDS {
 	t.Helper()
 	for _, member := range m.FS.MDSs() {
-		if member.ID == m.MDS.Name {
+		if member.DaemonName == m.MDS.Name {
 			return member
 		}
 	}

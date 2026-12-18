@@ -139,6 +139,12 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	// container, from Begin until the last observational Status. The reply fault
 	// sits in front of the source CLI counter only while Begin is retried.
 	// Neither replaces a native outcome.
+	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory removal", func(ctx context.Context) error {
+		_, err := mirror.BeginDirectoryRemoval(ctx, selected)
+		return err
+	}) {
+		return
+	}
 	sourceCounters, restoreSource := cephFSInstallMutationCounters(t, ctx, source)
 	destinationCounters, restoreDestination := cephFSInstallMutationCounters(t, ctx, destination)
 	sourceCounter := sourceCounters.control

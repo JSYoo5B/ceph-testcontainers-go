@@ -290,23 +290,18 @@ func TestLeaseWatchRefusesUnboundLeasesAndInvalidConfig(t *testing.T) {
 }
 
 func TestLeaseWatchStalledConsumerOverflowsWithAnAttributableCause(t *testing.T) {
-	var mu sync.Mutex
-	created := 0
+	created := -1
 	read := func(context.Context) (Status, error) {
-		mu.Lock()
-		defer mu.Unlock()
+		// Each successive read changes the sample, including the first
+		// change that cannot fit behind the two unread events.
+		created++
 		return Status{Path: "/", Schedule: "1m", Active: true, Created: created, Retention: map[string]int{}}, nil
 	}
 	w, err := startLeaseWatch(t.Context(), watch.Settings{Interval: 2 * time.Millisecond, Timeout: time.Second, Buffer: 2}, "watch snapshot schedule 1m of /", read)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 3; i++ {
-		mu.Lock()
-		created = i
-		mu.Unlock()
-		time.Sleep(20 * time.Millisecond)
-	}
+	defer func() { _ = w.Stop() }()
 	awaitLeaseWatchDone(t, w)
 	if err := w.Stop(); !errors.Is(err, ceph.ErrWatchOverflow) || !strings.Contains(err.Error(), "watch snapshot schedule 1m of /: event 3 (changed)") {
 		t.Fatalf("Stop = %v", err)

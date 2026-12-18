@@ -14,8 +14,22 @@ import (
 // and whether its restore was confirmed. Every copy of the override's handle
 // shares it; the setup gate guards it.
 type OverrideRecord struct {
-	FSID     int64
-	Restored bool
+	FSID      int64
+	Restored  bool
+	displaced error
+}
+
+// Displace records a confirmed outside edit while the setup gate is held.
+func (r *OverrideRecord) Displace(err error) error {
+	r.displaced = OutsideEdit(err)
+	return r.displaced
+}
+
+// OutsideEdit classifies the refusal of a confirmed outside edit, as
+// ceph.ErrInvalidRequest. Displace records it; an override that keeps its
+// slot after the edit returns it without recording it.
+func OutsideEdit(err error) error {
+	return servicehook.Invalid(err)
 }
 
 // Override is one per-filesystem MDSMap override as its Restore drives it.
@@ -32,7 +46,7 @@ type Override struct {
 	// known tracked and bound to fsID.
 	Restore func(ctx context.Context, fsID int64) error
 	// Forget drops Record from the filesystem's tracked overrides after a
-	// confirmed restore.
+	// confirmed restore or outside edit.
 	Forget func()
 }
 
@@ -57,11 +71,12 @@ func OverrideActive(subject string) error {
 func (c *Core) RestoreOverride(ctx context.Context, o Override) error {
 	if c.Cluster() != nil {
 		var restored bool
-		if err := c.WithSetupGate(ctx, func() { restored = o.Record.Restored }); err != nil {
+		var displaced error
+		if err := c.WithSetupGate(ctx, func() { restored, displaced = o.Record.Restored, o.Record.displaced }); err != nil {
 			return err
 		}
-		if restored {
-			return nil
+		if restored || displaced != nil {
+			return displaced
 		}
 	}
 	ctx, fsID, done, err := c.AdmitOwned(ctx)
@@ -69,8 +84,8 @@ func (c *Core) RestoreOverride(ctx context.Context, o Override) error {
 		return err
 	}
 	defer done()
-	if o.Record.Restored {
-		return nil
+	if o.Record.Restored || o.Record.displaced != nil {
+		return o.Record.displaced
 	}
 	if !o.Tracked() {
 		return servicehook.Invalid(errors.New("CephFS " + o.Subject + " is not tracked by this filesystem"))
@@ -79,6 +94,9 @@ func (c *Core) RestoreOverride(ctx context.Context, o Override) error {
 		return servicehook.Invalid(errors.New("CephFS filesystem identity changed since the " + o.Subject))
 	}
 	if err := o.Restore(ctx, fsID); err != nil {
+		if o.Record.displaced != nil {
+			o.Forget()
+		}
 		return err
 	}
 	o.Record.Restored = true

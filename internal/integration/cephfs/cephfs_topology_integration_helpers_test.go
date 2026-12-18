@@ -30,7 +30,7 @@ func cephFSTopologyStatus(t *testing.T, ctx context.Context, fs *cephfs.Filesyst
 func cephFSOwnedMDS(t *testing.T, fs *cephfs.Filesystem, name string) *cephfs.MDS {
 	t.Helper()
 	for _, daemon := range fs.MDSs() {
-		if daemon.ID == name {
+		if daemon.DaemonName == name {
 			return daemon
 		}
 	}
@@ -71,7 +71,7 @@ func cephFSKillMDS(t *testing.T, parent context.Context, daemon *cephfs.MDS) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("killed mds.%s still running: %v", daemon.ID, ctx.Err())
+			t.Fatalf("killed mds.%s still running: %v", daemon.DaemonName, ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

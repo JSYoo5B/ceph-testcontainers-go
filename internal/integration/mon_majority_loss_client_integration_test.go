@@ -82,6 +82,32 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Check the two MONs that stay connected against the independent
+	// all-member oracle at each stable checkpoint.
+	generations := make(map[string]string)
+	checkLocal := func(want []string) {
+		t.Helper()
+		for _, mon := range monitors {
+			if !slices.Contains(baseline.Members[3:], mon.DaemonName) {
+				continue
+			}
+			sampleCtx, done := context.WithTimeout(ctx, rec.bounds.Query)
+			sample, err := mon.LocalStatus(sampleCtx)
+			done()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sample.Name != mon.DaemonName || sample.FSID != baseline.FSID || sample.MonMapEpoch != uint64(baseline.MonMapEpoch) || !slices.Equal(sortedClone(sample.Members), baseline.Members) || sample.QuorumNames == nil || !slices.Equal(sortedClone(sample.QuorumNames), want) {
+				t.Fatalf("local mon.%s status %+v, want quorum %v on baseline monmap", mon.DaemonName, sample, want)
+			}
+			if previous, ok := generations[sample.Name]; sample.Generation == "" || ok && previous != sample.Generation {
+				t.Fatalf("mon.%s generation missing or changed", sample.Name)
+			}
+			generations[sample.Name] = sample.Generation
+			t.Logf("MON_LOSS_CLIENT_LOCAL mon.%s state=%s election=%d quorum=%v", sample.Name, sample.State, sample.ElectionEpoch, sample.QuorumNames)
+		}
+	}
+	checkLocal(baseline.Members)
 	t.Logf("MON_LOSS_CLIENT_BASELINE ceph=%s fsid=%s members=%v monmap_epoch=%d election_epoch=%d", harness.StaticFacts(cluster).CephVersion, baseline.FSID, baseline.Members, baseline.MonMapEpoch, baseline.ElectionEpoch)
 	for _, name := range baseline.Members {
 		m := baseline.Mons[name]
@@ -266,6 +292,7 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 	cut(baseline.Members[0])
 	cut(baseline.Members[1])
 	wait("MINORITY_CUT", majority, quorumWait)
+	checkLocal(majority)
 	token(monLossPhaseMinority)
 	if _, ok := waitCalls("calls at 3/5", 3*time.Minute, steady(monLossPhaseMinority)); !ok {
 		t.Fatal("the retained client did not complete reads and writes at 3/5")
@@ -278,6 +305,7 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 	token(monLossPhaseApplying)
 	cut(baseline.Members[2])
 	rounds := wait("MAJORITY_LOSS", nil, outageWait)
+	checkLocal(nil)
 	token(monLossPhaseOutage)
 	windowStart := time.Now()
 	management := make(chan majorityManagement, 1)
@@ -332,6 +360,7 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	rounds = wait("FULL_QUORUM", baseline.Members, quorumWait)
+	checkLocal(baseline.Members)
 	last := rounds[len(rounds)-1]
 	for attempt := 1; ; attempt++ {
 		problems, undecided := checkMajorityContinuity(baseline, last)

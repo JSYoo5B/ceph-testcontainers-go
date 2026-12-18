@@ -34,14 +34,6 @@ const (
 	zoneObjectSize = 4 << 20
 )
 
-// zonePath is one fixed probe: TCP connection setup from an endpoint to a
-// Ceph-advertised address and port. Cross paths leave their zone.
-type zonePath struct {
-	Name, From string
-	To         netip.AddrPort
-	Cross      bool
-}
-
 // TestZoneBoundaryRegionalCluster places the daemons and clients of one
 // cluster in two logical availability zones on one Docker engine and routes
 // every cross-zone packet of both planes through a caller-owned boundary:
@@ -184,7 +176,7 @@ func TestZoneBoundaryRegionalCluster(t *testing.T) {
 	// Step 2: baseline, one-way delay, both directions, restoration.
 	base := zoneProbePhase(t, ctx, b, "baseline", paths, zoneSamples, 2*time.Second)
 	for _, p := range paths {
-		if err := zoneComplete(base[p.Name]); err != nil {
+		if err := harness.ZoneComplete(base[p.Name]); err != nil {
 			t.Fatalf("baseline %s: %v", p.Name, err)
 		}
 	}
@@ -192,14 +184,14 @@ func TestZoneBoundaryRegionalCluster(t *testing.T) {
 	zoneShapeAll(t, ctx, b, []string{"a"}, profile)
 	oneWay := zoneProbePhase(t, ctx, b, "zone A to B delayed", paths, zoneSamples, 2*time.Second)
 	zoneLeaseStatus(t, ctx, b, "zone A to B delayed")
-	zoneJudge(t, paths, base, oneWay, zoneOneWay)
+	regionalJudge(t, paths, base, oneWay, zoneOneWay)
 	if err := b.restoreLeases(ctx); err != nil {
 		t.Fatal(err)
 	}
 	zoneShapeAll(t, ctx, b, []string{"a", "b"}, profile)
 	both := zoneProbePhase(t, ctx, b, "both directions delayed", paths, zoneSamples, 2*time.Second)
 	zoneLeaseStatus(t, ctx, b, "both directions delayed")
-	zoneJudge(t, paths, base, both, 2*zoneOneWay)
+	regionalJudge(t, paths, base, both, 2*zoneOneWay)
 
 	// Step 3: a write across the zones while the boundary is shaped.
 	first := zoneWriteObject(t, ctx, b, pool, clientA, "client-a", "zone-object-1", zoneObjectSize, zoneOfOSD)
@@ -208,7 +200,7 @@ func TestZoneBoundaryRegionalCluster(t *testing.T) {
 	}
 	restored := zoneProbePhase(t, ctx, b, "restored", paths, zoneSamples, 2*time.Second)
 	for _, p := range paths {
-		if err := checkZoneControl(base[p.Name], restored[p.Name]); err != nil {
+		if err := harness.CheckZoneControl(base[p.Name], restored[p.Name]); err != nil {
 			t.Errorf("restored %s: %v", p.Name, err)
 		}
 	}
@@ -218,7 +210,7 @@ func TestZoneBoundaryRegionalCluster(t *testing.T) {
 
 	// Step 3: a bidirectional partition, then recovery and read-back.
 	second := zonePartition(t, ctx, b, observer, pool, clientA, clientB, paths, base, osdB, zoneOfOSD, helperImage)
-	for _, obj := range []zoneObject{first, second} {
+	for _, obj := range []regionalObject{first, second} {
 		for _, reader := range []struct {
 			name string
 			ctr  testcontainers.Container
@@ -417,7 +409,7 @@ func zoneOSDs(t *testing.T, zoneOfOSD map[int]string) (int, int, int) {
 
 // zoneProbePaths fixes the probes: client and daemon paths across the
 // boundary in both directions on both planes, and same-zone controls.
-func zoneProbePaths(t *testing.T, native ceph.DaemonAddresses, osdA0, osdA1, osdB int) []zonePath {
+func zoneProbePaths(t *testing.T, native ceph.DaemonAddresses, osdA0, osdA1, osdB int) []regionalPath {
 	t.Helper()
 	osd := func(id int) ceph.OSDAddress {
 		for _, entry := range native.OSDs {
@@ -430,7 +422,7 @@ func zoneProbePaths(t *testing.T, native ceph.DaemonAddresses, osdA0, osdA1, osd
 	}
 	port := func(vector []ceph.EntityAddress) netip.AddrPort {
 		t.Helper()
-		addr, err := entityAddrPort(vector, "v2")
+		addr, err := harness.EntityAddrPort(vector, "v2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -442,7 +434,7 @@ func zoneProbePaths(t *testing.T, native ceph.DaemonAddresses, osdA0, osdA1, osd
 	mon := port(native.Monitors[0].Addrs)
 	a0, a1, b := osd(osdA0), osd(osdA1), osd(osdB)
 	name := func(id int) string { return fmt.Sprintf("osd.%d", id) }
-	return []zonePath{
+	return []regionalPath{
 		{Name: "client-a to " + name(osdB) + " public", From: "client-a", To: port(b.Public), Cross: true},
 		{Name: "client-b to " + name(osdA0) + " public", From: "client-b", To: port(a0.Public), Cross: true},
 		{Name: name(osdB) + " to mon.a", From: name(osdB), To: mon, Cross: true},
@@ -456,7 +448,7 @@ func zoneProbePaths(t *testing.T, native ceph.DaemonAddresses, osdA0, osdA1, osd
 
 // zoneProbePhase probes every path and logs the summaries and the routers'
 // counter deltas over the phase.
-func zoneProbePhase(t *testing.T, ctx context.Context, b *zoneBoundary, phase string, paths []zonePath, count int, timeout time.Duration) map[string]zoneRTT {
+func zoneProbePhase(t *testing.T, ctx context.Context, b *zoneBoundary, phase string, paths []regionalPath, count int, timeout time.Duration) map[string]zoneRTT {
 	t.Helper()
 	before, err := b.allCounters(ctx)
 	if err != nil {
@@ -529,37 +521,13 @@ func zoneLeaseStatus(t *testing.T, ctx context.Context, b *zoneBoundary, phase s
 	}
 }
 
-// zoneJudge compares a shaped phase with the baseline: cross-zone paths gain
-// added once, same-zone paths keep their baseline.
-func zoneJudge(t *testing.T, paths []zonePath, base, shaped map[string]zoneRTT, added time.Duration) {
-	t.Helper()
-	for _, p := range paths {
-		var err error
-		if p.Cross {
-			err = checkZoneShaped(base[p.Name], shaped[p.Name], added)
-		} else {
-			err = checkZoneControl(base[p.Name], shaped[p.Name])
-		}
-		if err != nil {
-			t.Errorf("%s: %v", p.Name, err)
-		}
-	}
-	if t.Failed() {
-		t.FailNow()
-	}
-}
-
-type zoneObject struct {
-	Name, SHA256 string
-}
-
 // zoneWriteObject writes size random bytes from a client and checks that
 // the object's PG spans the zones and that the replication crossed the
 // boundary: the cluster-plane router of the primary's zone sent at least the
 // object's size while the write ran.
-func zoneWriteObject(t *testing.T, ctx context.Context, b *zoneBoundary, pool *ceph.Pool, client testcontainers.Container, clientName, name string, size int, zoneOfOSD map[int]string) zoneObject {
+func zoneWriteObject(t *testing.T, ctx context.Context, b *zoneBoundary, pool *ceph.Pool, client testcontainers.Container, clientName, name string, size int, zoneOfOSD map[int]string) regionalObject {
 	t.Helper()
-	pg := zoneSinglePG(t, ctx, pool)
+	pg := regionalSinglePG(t, ctx, pool)
 	zones, err := actingZones(pg.Acting, zoneOfOSD)
 	if err != nil {
 		t.Fatal(err)
@@ -599,19 +567,7 @@ func zoneWriteObject(t *testing.T, ctx context.Context, b *zoneBoundary, pool *c
 			t.Fatalf("the client write to a zone B primary did not cross the public boundary: %d bytes", ingress.TxBytes)
 		}
 	}
-	return zoneObject{Name: name, SHA256: digest}
-}
-
-func zoneSinglePG(t *testing.T, ctx context.Context, pool *ceph.Pool) ceph.PGState {
-	t.Helper()
-	snapshot, err := pool.PGs(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snapshot.PGs) != 1 {
-		t.Fatalf("pool has %d PGs, want 1", len(snapshot.PGs))
-	}
-	return snapshot.PGs[0]
+	return regionalObject{Name: name, SHA256: digest}
 }
 
 func zoneReadObject(t *testing.T, ctx context.Context, client testcontainers.Container, name string) string {
@@ -628,8 +584,8 @@ func zoneReadObject(t *testing.T, ctx context.Context, client testcontainers.Con
 // restores the boundary and waits for recovery. It returns the object
 // written under the partition.
 func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer *ceph.Observer, pool *ceph.Pool, clientA, clientB testcontainers.Container,
-	paths []zonePath, base map[string]zoneRTT, osdB int, zoneOfOSD map[int]string, helperImage string,
-) zoneObject {
+	paths []regionalPath, base map[string]zoneRTT, osdB int, zoneOfOSD map[int]string, helperImage string,
+) regionalObject {
 	t.Helper()
 	requirePartitionStat(t, ctx, clientB, zonePool, "zone-object-1", zoneObjectSize, false)
 	// The router each cross-zone path leaves through, read before the cut:
@@ -660,7 +616,7 @@ func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer 
 		if p.Cross {
 			err = harness.CheckZoneCut(s, gateways[p.Name])
 		} else {
-			err = checkZoneControl(base[p.Name], s)
+			err = harness.CheckZoneControl(base[p.Name], s)
 		}
 		t.Logf("RTT %-24s %-28s %s", "partitioned", p.Name, s)
 		if err != nil {
@@ -723,7 +679,7 @@ func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer 
 		t.Fatalf("recovery after the partition: %v", err)
 	}
 	requirePartitionStat(t, ctx, clientB, zonePool, "zone-object-1", zoneObjectSize, false)
-	pg := zoneSinglePG(t, ctx, pool)
+	pg := regionalSinglePG(t, ctx, pool)
 	zones, err := actingZones(pg.Acting, zoneOfOSD)
 	if err != nil || len(zones["a"]) != 1 || len(zones["b"]) != 1 {
 		t.Fatalf("after recovery PG %s acting %v does not span the zones: %v %v", pg.PGID, pg.Acting, zones, err)
@@ -734,7 +690,7 @@ func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer 
 
 // zoneWriteDuringPartition writes an object from zone A while the boundary is
 // cut; with min_size 1 the zone A replica acknowledges it.
-func zoneWriteDuringPartition(t *testing.T, ctx context.Context, pool *ceph.Pool, clientA testcontainers.Container) zoneObject {
+func zoneWriteDuringPartition(t *testing.T, ctx context.Context, pool *ceph.Pool, clientA testcontainers.Container) regionalObject {
 	t.Helper()
 	name := "zone-object-2"
 	path := "/tmp/" + name
@@ -745,7 +701,7 @@ func zoneWriteDuringPartition(t *testing.T, ctx context.Context, pool *ceph.Pool
 		t.Fatalf("client-a write during the partition: exit %d %q %v", code, out, err)
 	}
 	t.Logf("client-a wrote %s during the partition in %v: acknowledged", name, time.Since(start).Round(time.Millisecond))
-	return zoneObject{Name: name, SHA256: strings.Fields(sum)[0]}
+	return regionalObject{Name: name, SHA256: strings.Fields(sum)[0]}
 }
 
 // zonePartialTeardown first checks that the released boundary left the
@@ -754,7 +710,7 @@ func zoneWriteDuringPartition(t *testing.T, ctx context.Context, pool *ceph.Pool
 // fails and a probe to an unused address fails. Releasing it must leave
 // nothing behind either.
 func zonePartialTeardown(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, helperImage string, planes map[string]string,
-	byName map[string]zoneEndpoint, osdA0, osdB int, paths []zonePath, base map[string]zoneRTT,
+	byName map[string]zoneEndpoint, osdA0, osdB int, paths []regionalPath, base map[string]zoneRTT,
 ) {
 	t.Helper()
 	partial, err := newZoneBoundary(ctx, t, docker, helperImage, planes)
@@ -806,7 +762,7 @@ func zonePartialTeardown(t *testing.T, ctx context.Context, docker *testcontaine
 			t.Fatal(err)
 		}
 		t.Logf("RTT %-24s %-28s %s", "direct after release", p.Name, s)
-		if err := checkZoneControl(base[p.Name], s); err != nil {
+		if err := harness.CheckZoneControl(base[p.Name], s); err != nil {
 			t.Fatalf("direct %s after the release: %v", p.Name, err)
 		}
 	}
@@ -1003,7 +959,7 @@ while True:
 		t.Helper()
 		var s zoneRTT
 		for range 10 {
-			if s = probe(from, to); zoneComplete(s) == nil {
+			if s = probe(from, to); harness.ZoneComplete(s) == nil {
 				return
 			}
 			time.Sleep(200 * time.Millisecond)

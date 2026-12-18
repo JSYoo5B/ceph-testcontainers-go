@@ -14,7 +14,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-type RBDReceiverIndependentIdentity struct{ mirrorUUID, PeerUUID, Site, Client, remoteMirrorUUID string }
+type RBDReceiverIndependentIdentity struct{ MirrorUUID, PeerUUID, Site, Client, RemoteMirrorUUID string }
 
 func RBDReceiverNativeIdentity(t *testing.T, ctx context.Context, client testcontainers.Container, pool string) RBDReceiverIndependentIdentity {
 	t.Helper()
@@ -44,17 +44,17 @@ func RBDReceiverNativeIdentity(t *testing.T, ctx context.Context, client testcon
 
 func RBDReceiverNativePeerMatches(t *testing.T, current, original RBDReceiverIndependentIdentity, sourceMirrorUUID string) {
 	t.Helper()
-	if current.remoteMirrorUUID != "" && current.remoteMirrorUUID != sourceMirrorUUID || original.remoteMirrorUUID != "" && original.remoteMirrorUUID != sourceMirrorUUID {
+	if current.RemoteMirrorUUID != "" && current.RemoteMirrorUUID != sourceMirrorUUID || original.RemoteMirrorUUID != "" && original.RemoteMirrorUUID != sourceMirrorUUID {
 		t.Fatal("independent receiving remote mirror UUID contradicts original source base UUID")
 	}
 	// An explicitly present empty UUID is async learning, not a new identity.
-	current.remoteMirrorUUID = original.remoteMirrorUUID
+	current.RemoteMirrorUUID = original.RemoteMirrorUUID
 	if current != original {
 		t.Fatalf("independent original native receiving tuple changed: before=%+v after=%+v", original, current)
 	}
 }
 
-type RBDReceiverIndependentPolicy struct{ Mode, MirrorUUID, Remote, site string }
+type RBDReceiverIndependentPolicy struct{ Mode, MirrorUUID, Remote, Site string }
 
 func RBDReceiverNativePolicy(t *testing.T, ctx context.Context, client testcontainers.Container, pool, namespace string) RBDReceiverIndependentPolicy {
 	t.Helper()

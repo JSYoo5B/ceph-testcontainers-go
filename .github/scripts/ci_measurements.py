@@ -74,7 +74,9 @@ PHASES = (
                "Resolve the test merge of the pull request base and head",
                "Rebuild the test merge Plan selected from",
                "Check out the Block I/O kernel preparation from the workflow commit",
-               "Prepare the Block I/O kernel")),
+               "Prepare the Block I/O kernel",
+               "Check out the kernel client preparation from the workflow commit",
+               "Prepare the kernel clients")),
     ("compile", ("Compile selected tagged suite",)),
     ("storage", ("Prepare runner storage", "Record runner storage", "Verify post-image runner headroom",
                  "Release the qualification pressure file")),
@@ -1401,14 +1403,23 @@ def parse_markers(values):
 def periodic_samples(directory):
     """Packed receipts alongside existing Actions job timing, without turning
     sample passes into full-profile or current-main coverage claims."""
-    from periodic_selection import validate_receipt
-    samples = []
+    from periodic_selection import SCHEMA, validate_receipt
+    samples, skipped = [], []
     for path in sorted(Path(directory).rglob("periodic-run.json")):
-        row = validate_receipt(json.loads(path.read_text()))
+        row = json.loads(path.read_text())
+        if not isinstance(row, dict) or row.get("schema") != SCHEMA:
+            # Receipts of an earlier sample schema (rotate and discovery
+            # modes, no image source) are not measured; a current receipt
+            # that fails validation still stops the report.
+            skipped.append(str(path))
+            print("skipped " + str(path) + ": not a " + SCHEMA + " receipt", file=sys.stderr)
+            continue
+        row = validate_receipt(row)
         phases = {name: sum(entry.get("phases", {}).get(name, {}).get("elapsed_seconds", 0)
                             for entry in row["entries"]) for name in ("compile", "test_images", "native")}
         samples.append({"execution": row["execution"], "source_sha": row["source_sha"],
                         "source_provenance": row.get("source_provenance"), "release": row["release"],
+                        "image_source": row["images"]["source"],
                         "cell": row["cell"], "classification": row.get("classification"),
                         "complete": row["complete"], "advances": row["advances"],
                         "executor_seconds": row.get("elapsed_seconds"),
@@ -1418,7 +1429,7 @@ def periodic_samples(directory):
                         "runner_seconds": None,
                         "created_to_start_seconds": None,
                         "runner_queue_seconds": None})
-    return {"schema": "ceph-ci-periodic-measurements/v1", "samples": samples,
+    return {"schema": "ceph-ci-periodic-measurements/v1", "samples": samples, "skipped": skipped,
             "scope": "sampled execution only; runner acquisition is unknown without dependency-ready evidence"}
 
 

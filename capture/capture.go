@@ -201,7 +201,8 @@ const (
 	// as pcapng.
 	FileUnsupported FileStatus = "unsupported"
 	// FileMalformed means the file is not classic pcap or breaks its
-	// structure, including a final record that was cut off.
+	// structure, including a final record that was cut off and a record
+	// longer than the request's SnapLen.
 	FileMalformed FileStatus = "malformed"
 	// FileLimitExceeded means the helper's file is larger than the
 	// request's bound; only the first MaxBytes were kept and checked.
@@ -259,6 +260,7 @@ type FileReport struct {
 // sanitize; keep capture files only where the caller deliberately selects
 // them.
 type Report struct {
+	SchemaVersion int `json:"schema_version"`
 	// ContainerID, Network, Interface and MACAddress identify the captured
 	// endpoint; SandboxID, TargetStartedAt and Namespace the network
 	// namespace generation that the helper joined.
@@ -414,7 +416,7 @@ func startSession(ctx context.Context, b backend, target testcontainers.Containe
 		return nil, nshelper.InvalidRequest("create the capture output: %w", err)
 	}
 	s := &Session{backend: b, request: req, target: state}
-	s.report = Report{
+	s.report = Report{SchemaVersion: 1,
 		ContainerID: id, Network: req.Network, Interface: req.Interface, MACAddress: state.MAC,
 		SandboxID: state.SandboxID, TargetStartedAt: state.StartedAt, HelperImage: req.HelperImage,
 		Filter: req.Filter, SnapLen: req.SnapLen, MaxPackets: req.MaxPackets, MaxBytes: req.maxBytes(),
@@ -903,8 +905,15 @@ func (s *Session) retrieve(ctx context.Context) (err error) {
 }
 
 func fileReport(r pcapfile.Report) FileReport {
+	status := FileStatus(r.Status)
+	if r.Status == pcapfile.RecordLimitExceeded {
+		// The record bound is the requested SnapLen. A longer record breaks
+		// the request's structure even when the file declares no snaplen or a
+		// larger one; it says nothing about the file's size.
+		status = FileMalformed
+	}
 	return FileReport{
-		Status: FileStatus(r.Status), Reason: r.Reason, ByteOrder: r.ByteOrder, TimestampUnit: r.TimestampUnit,
+		Status: status, Reason: r.Reason, ByteOrder: r.ByteOrder, TimestampUnit: r.TimestampUnit,
 		VersionMajor: r.VersionMajor, VersionMinor: r.VersionMinor, SnapLen: r.SnapLen, LinkType: r.LinkType,
 		Packets: r.Packets, TruncatedPackets: r.TruncatedPackets, BytesRead: r.BytesRead, SHA256: r.SHA256, Complete: r.Complete,
 	}
@@ -978,8 +987,18 @@ func (s *Session) SettlementAllowance() time.Duration {
 // it waits for a Stop that is already running, and a Stop that already
 // finished is not repeated.
 //
+// Deprecated: As of v1.3.0, use SettleReport. The legacy finalize.CaptureSettler
+// interface requires this method. Session will stop satisfying it when the
+// method is removed.
+//
 //purpose:evidence,lifetime
-func (s *Session) Settle(ctx context.Context) (any, error) {
+func (s *Session) Settle(ctx context.Context) (any, error) { return s.SettleReport(ctx) }
+
+// SettleReport stops the capture and returns its report with only the output
+// base name. Repeated calls return the first result, including any error.
+//
+//purpose:evidence,lifetime
+func (s *Session) SettleReport(ctx context.Context) (Report, error) {
 	report, err := s.Stop(ctx)
 	if report.Output != "" {
 		report.Output = filepath.Base(report.Output)

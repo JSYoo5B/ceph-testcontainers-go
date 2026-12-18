@@ -75,15 +75,24 @@ func TestCephFSPins(t *testing.T) {
 				cephFSPinGroupLease(t, ctx, fs, group, subvolume.PinSetting{Type: kind, Value: 0})
 				cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: kind, Value: 0})
 			}
-			paths := []string{volume.Path}
+			control, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "control", GroupName: group.Name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{volume.Path, control.Path}
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "write", paths)
 			groupExport := cephFSPinGroupLease(t, ctx, fs, group, subvolume.PinSetting{Type: subvolume.PinExport, Value: 1})
 			cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{group.Path: true}, 1, subvolume.PinExport)
+			cephFSPinCheckBoundary(t, ctx, fs, volume.Path, group.Path, groupPrior.Inode, 1)
+			cephFSPinCheckBoundary(t, ctx, fs, control.Path, group.Path, groupPrior.Inode, 1)
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
 			// A closer subvolume pin overrides the parent group's rank. Verify
 			// actual native authority rather than only the assigned xattr.
 			volumeExport := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: subvolume.PinExport, Value: 0})
 			cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{volumePrior.Path: true}, 0, subvolume.PinExport)
+			cephFSPinCheckBoundary(t, ctx, fs, volumePrior.Path, volumePrior.Path, volumePrior.Inode, 0)
+			cephFSPinCheckBoundary(t, ctx, fs, volume.Path, volumePrior.Path, volumePrior.Inode, 0)
+			cephFSPinCheckBoundary(t, ctx, fs, control.Path, group.Path, groupPrior.Inode, 1)
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
 			if err := volumeExport.Restore(ctx); err != nil {
 				t.Fatal(err)

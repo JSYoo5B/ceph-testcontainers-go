@@ -4,15 +4,155 @@ A `ceph_bug_<id>` build tag selects a compatibility path for one behavioral
 Ceph defect. The CI planner validates a selection, and the tagged runtime
 workflow carries one selection input through every job (see
 [Bug compatibility selection](../contributing/ci.md#bug-compatibility-selection)).
-No caller sets that input. This page lists the registered tags. The policy
+No caller sets that input; Periodic builds the cells of an affected patch
+with its tag (see
+[Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing)).
+This page lists the registered tags. The policy
 for adding, maintaining and retiring one is in
 [Bug compatibility tags](../contributing/bug-compatibility.md); see also the
 [release/image guide](releases-and-images.md).
 
+## Choosing tags for your build
+
+Start with the operation you need and the contract the ordinary fixture cannot meet because of a particular defect.
+Check the actual fixes in your build.
+Two images reporting the same release can carry different backports.
+Omit each tag whose defect is fixed and select only those still present.
+For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwarded payload hash, select only `ceph_bug_74579`.
+
+- If the operation cannot work on that build, a tag can select tests alone.
+  The affected test must confirm the exact failure and its effects.
+  A passing characterization leaves the operation unsupported.
+  The ordinary test requires success and every postcondition.
+  See the [paired example](../contributing/bug-compatibility.md#paired-tests-for-an-unsupported-operation).
+- If a workaround breaks working builds, the tag selects the implementation that restores the same result.
+  A single safe implementation that needs no detection can serve all builds.
+- A costly, state-changing or unreliable probe also justifies explicit selection, even when a fixed build accepts the workaround.
+  For example, probing forwarding creates a bucket and a 403 alone cannot identify the defect.
+  With or without the forwarding tag, bucket creation must return HTTP 200.
+
 ## Registered tags
 
-No tag is registered yet, so there is no supported tag to enable and no
-ordinary/compatibility build pair exists.
+| Tag | Defect | Affected images | Compatibility path |
+| --- | --- | --- | --- |
+| [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
+| [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
+
+### `ceph_bug_79803`
+
+- Identity: the tag `ceph_bug_79803` names Ceph Tracker 79803, an RGW
+  regression of Squid 19.2.6 that refuses an AWS signature version 4 request
+  carrying an `x-amz-` header outside its signed headers. Tentacle 20.2.4
+  has the same gateway check but is not affected: a secondary zone starts
+  there without the tag.
+  The `tracker` of its catalogue entry is the authoritative link.
+  The affected operation is every `rgw/multisite` command that sends a
+  request to another zone's gateway: the realm pull of a secondary zone in
+  `Run`, `AddZone`, `AddZonegroup`, the `Pull*Period` methods and sync
+  policy publication, and the period commit that a secondary forwards to the
+  metadata master. The client side of the same defect, `radosgw-admin`
+  leaving `x-amz-content-sha256` unsigned, is changed in Ceph Tracker 73315;
+  it has no tag of its own, because the path works around the gateway's
+  refusal of what that client sends.
+- Defect evidence: on 19.2.6 the master gateway answers a secondary's
+  `GET /admin/realm` with 403, its debug log says
+  `'x-amz-content-sha256' supplied, but not in CanonicalHeaders`, and
+  `radosgw-admin` exits 13 (`EACCES`). The client signs
+  `date;host;x-amz-date` and sends `x-amz-content-sha256: UNSIGNED-PAYLOAD`
+  beside them. With only the realm pull signed by version 2, the secondary's
+  `POST /admin/realm/period`, the period commit it forwards, is refused with
+  403 next. The gateway skips the check when `rgw_sigv4_insecure` is set.
+- Image boundaries, on Linux amd64 with the aggregate
+  `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-<release>-all` for
+  every role:
+  - Affected: 19.2.6, `ceph version 19.2.6 (f9fd95b4335bad6a26d7a74468f55d269e8dbef4)`.
+  - Not affected: 19.2.5, `ceph version 19.2.5 (abc7aa7f2701e5d46878fd5e6bb7e2955f1a395a)`,
+    whose gateway accepts the unsigned header; 19.2.7,
+    `ceph version 19.2.7 (9ec952b9f9668e9fa97e29a4c2b51e951674df2a)`, whose
+    `radosgw-admin` signs it; 20.2.4,
+    `ceph version 20.2.4 (7f793731f1b39eb4f465e960113d2363c311b964)`,
+    which starts a secondary zone without the tag. Its gateway has the check,
+    so its `radosgw-admin` is taken to sign the header; its signed headers
+    were not logged.
+  - Not verified: arm64, the upstream `quay.io/ceph/ceph` images, the other
+    Tentacle patches, Umbrella and custom builds.
+- Behavior: on the ordinary path every fixture command runs as the
+  release's `radosgw-admin` runs it. On the compatibility path every command
+  that the fixture runs in its CLI clients carries
+  `--rgw-s3-client-max-sig-ver 2`, so `radosgw-admin` signs what it sends with
+  AWS signature version 2, which covers every `x-amz-` header. This tag alone
+  leaves gateway settings unchanged. `rgw_sigv4_insecure` stays off, and
+  every gateway verifies
+  every request, the SUT's included, as the release does. Both paths keep the
+  final success criteria of `multisite.Run`: the secondary zone starts, every
+  zone commits the same period, and the sync status, replication and cleanup
+  checks pass. The compatibility path needs a gateway that accepts a
+  version 2 signature from the realm's system user. 19.2.5 and 19.2.7 do, and
+  `TestMultiClusterRGWMultisite` passes there with the tag too. A gateway
+  that refused version 2 signatures would refuse the path; none was run.
+- Selection: select it for an image whose gateway refuses the unsigned
+  header while its `radosgw-admin` sends it, which is the official 19.2.6
+  images. Leave it out for 19.2.5, 19.2.7, Tentacle and Umbrella, and for a
+  custom 19.2.6 build whose `radosgw-admin` signs the header or whose gateway
+  accepts it. A test binary takes it as a build tag
+  (`go test -tags=all,ceph_bug_79803`), and the CI planner as
+  `--bug-compatibility ceph_bug_79803`.
+- Conflicts and scope: no registered tag conflicts with it. The selection
+  applies to every `rgw/multisite` fixture of the binary, so one binary
+  cannot run one realm on the ordinary path and another on the compatibility
+  path. A command that a test runs outside the fixture's CLI clients, such
+  as `rgw.Gateway.Admin` in a gateway, signs as the release does in either
+  build.
+- Verification: `TestRGWFixtureCommandsCarryTheBuildSigning`
+  (`rgw/multisite`) runs in both builds (`make test`) and requires the build's
+  signing options on every fixture command, the join's realm pull and period
+  commit included. `make tag-compile` compiles the module with this tag alone
+  and with both tags. The planner's `plan`, `verify` and `compile` accept
+  the selection. Natively, `TestMultiClusterRGWMultisite` (bridge) and
+  `TestHostNetworkRGWMultisite` (host) pass on 19.2.6 with the tag and fail
+  without it with the symptom above; `TestMultiClusterRGWMultisite` passes on
+  19.2.5 and 19.2.7 with and without the tag, and on 20.2.4 without it.
+- Execution provenance: Periodic records the selection in each cell's plan
+  and receipt and shows it in its job summaries beside the images that ran.
+- Maintenance: supported. Periodic selects it for every 19.2.6 cell.
+
+### `ceph_bug_74579`
+
+- Identity: `ceph_bug_74579` names Ceph Tracker 74579. The fix preserves
+  the hash already set by `forward_request` in `AWSSignerV4::prepare` when
+  the signer has no separate content buffer.
+- Defect evidence: after bootstrap a secondary gateway can forward a signed
+  bucket PUT to the metadata master. Squid 19.2.6 signs the original SHA-256
+  and then sends `UNSIGNED-PAYLOAD` in its place. The header is in SignedHeaders.
+  The master reports signature mismatch (-2027), both hops return 403 and no
+  bucket appears. The [comparison](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1417#issuecomment-7780432199)
+  distinguishes this from the CLI's missing signed header.
+- Behavior and scope: with this tag, every multisite gateway started outside
+  the realm's initial metadata master uses `--rgw-s3-client-max-sig-ver 2`.
+  This process-wide choice covers its other outgoing S3 requests too, including
+  after a restart. It requires peers that accept version 2. The setting follows
+  the gateway, even if the topology changes later. The metadata master's
+  initial gateway, standalone gateways, incoming verification, the original
+  application request and the fixture's CLI retain their own settings.
+- Selection and conflicts: for affected official 19.2.6 images use
+  `go test -tags=all,ceph_bug_74579,ceph_bug_79803` or
+  `--bug-compatibility ceph_bug_74579,ceph_bug_79803` with the planner.
+  The two tags compose independently. For custom builds select only the
+  defects present. Omit the forwarding tag when the forwarder preserves the
+  original hash. One binary cannot select different signing paths per realm.
+- Verification: `make test` exercises the two signers separately and together.
+  `TestForwardSigningScope` checks the startup arguments. The host parent
+  `TestHostNetworkRGWZonegroupsAndRemovalTopology` requires successful
+  forwarding and all data and removal checks. Qualification covers Linux
+  amd64, the upstream and pruned 19.2.6 aggregates (build
+  `f9fd95b4335bad6a26d7a74468f55d269e8dbef4`) and ordinary upstream 19.2.7
+  (`9ec952b9f9668e9fa97e29a4c2b51e951674df2a`). Other releases, architectures,
+  custom builds and bridge networking remain unverified for this defect.
+- Maintenance and provenance: supported. Periodic selects both tags for
+  catalogued 19.2.6 cells and records them in plans, receipts and summaries.
+  A refusal still fails the topology test.
+
+## Catalogue format
 
 The machine-readable record is
 [`bug-compatibility-tags.json`](bug-compatibility-tags.json). The CI planner
@@ -27,7 +167,7 @@ Each entry has exactly these fields:
 | `tag` | The exact `ceph_bug_<id>` tag: lowercase letters and digits in `_`-separated words. |
 | `tracker` | The authoritative `https` tracker link for the bug. |
 | `status` | `supported`, or `retired` for a tag that can no longer be selected and must not guard a test. |
-| `sources` | The repository Go files of its ordinary and compatibility paths. Each must have one `//go:build` line that names the tag. Required for a supported tag. |
+| `sources` | The Go files selecting its ordinary and compatibility paths, which may be test files alone. Each must have one `//go:build` line that names the tag. Required for a supported tag. |
 
 `conflicts` lists pairs of registered tags that cannot be selected together.
 A unit test keeps this section and the record in agreement: every registered tag

@@ -7,9 +7,9 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,14 +113,9 @@ func TestCephFSPausedClientEviction(t *testing.T) {
 			}
 			short := cephfssession.Limits{Timeout: 30 * time.Second, Autoclose: time.Minute}
 			change, err := cephfssession.OverrideTimeouts(ctx, fs, short)
+			var detached bool
 			if change != nil {
-				t.Cleanup(func() {
-					cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-					defer cancel()
-					if err := change.Restore(cleanupCtx); err != nil {
-						t.Errorf("restore session timeouts: %v", err)
-					}
-				})
+				restoreWhileOwned(t, "session timeouts", change.Restore, &detached)
 			}
 			if err != nil {
 				t.Fatal("shorten session timeouts:", err)
@@ -131,16 +126,33 @@ func TestCephFSPausedClientEviction(t *testing.T) {
 			if again, err := cephfssession.OverrideTimeouts(ctx, fs, defaults); again != nil || err == nil {
 				t.Fatal("overlapping session timeouts override was admitted")
 			}
-			// An outside edit is refused instead of overwritten, and Restore
-			// proceeds once the owned value is back.
+			// An outside edit is refused instead of overwritten, and releases the slot.
 			harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "session_autoclose", "90")
-			if err := change.Restore(ctx); err == nil || !strings.Contains(err.Error(), "outside this override") {
+			if err := change.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Fatalf("restore over an outside edit: %v", err)
 			}
+			detached = true
 			if current, err := cephfssession.Timeouts(ctx, fs); err != nil || current.Autoclose != 90*time.Second {
 				t.Fatalf("refused restore changed the outside edit: %+v, %v", current, err)
 			}
-			harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "session_autoclose", "60")
+			// Reset the two native settings before the eviction phases so the
+			// new owner captures the original defaults.
+			harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "session_autoclose", "300")
+			harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "session_timeout", "60")
+			displaced := *change
+			change, err = cephfssession.OverrideTimeouts(ctx, fs, short)
+			if change != nil {
+				restoreInCleanup(t, "session timeouts", change.Restore)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := displaced.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("displaced timeout handle regained ownership: %v", err)
+			}
+			if current, err := cephfssession.Timeouts(ctx, fs); err != nil || current != short {
+				t.Fatalf("replacement session timeouts = %+v, %v", current, err)
+			}
 
 			phase := cephFSPausedHolderPhase{ctx: ctx, cluster: cluster, client: client, fs: fs}
 			t.Run("idle", func(t *testing.T) {
@@ -198,7 +210,7 @@ func (p cephFSPausedHolderPhase) run(t *testing.T, workdir, path string, contend
 	}
 	t.Logf("CEPHFS_SESSION holder %+v", *holder)
 	watched := startSessionWatchLog(t, ctx, p.fs, time.Second, holder.ID)
-	if base := watched.snapshot()[0]; len(base.Sessions) != 1 || base.Sessions[0].Address != holder.Address {
+	if base := watched.snapshot()[0]; len(*base.Payload) != 1 || (*base.Payload)[0].Address != holder.Address {
 		t.Fatalf("session watch baseline = %+v, want only the holder %+v", base, *holder)
 	}
 

@@ -1,3 +1,4 @@
 # Blank issues stay enabled for compatibility experiments and research
-# questions, which follow no fixed form (see CONTRIBUTING.md).
+# questions, which follow no fixed form. A blank issue has no issue type;
+# CONTRIBUTING.md says which type it receives.
 blank_issues_enabled: true

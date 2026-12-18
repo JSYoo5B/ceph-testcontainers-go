@@ -341,3 +341,9 @@ func TestSelectBatchesFollowsTargetArchitecture(t *testing.T) {
 		})
 	}
 }
+
+func TestReadGuideSelectsAll(t *testing.T) {
+	if ignored, _, reason := classify("pkg", nil, fileDiff{path: "docs/guides/messenger-client-fixtures.md"}); ignored || reason == "" {
+		t.Fatal("read guide must select every batch")
+	}
+}

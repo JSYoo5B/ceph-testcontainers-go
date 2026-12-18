@@ -27,7 +27,7 @@ import (
 //   - shard-degraded RECEIPT: read both while a shard is missing, then write
 //     under the snapshot's context.
 //   - shard-verify RECEIPT: read both again, then remove the snapshot.
-const radosErasureCodedScript = `import hashlib,json,sys,rados
+const radosErasureCodedScript = radosWriteOpScript + `import hashlib,json,sys,rados
 phase,pool=sys.argv[1],sys.argv[2]
 HEAD=rados.LIBRADOS_SNAP_HEAD
 EOPNOTSUPP=95
@@ -45,6 +45,8 @@ def errno_of(fn):
     try: fn()
     except rados.Error as e: return getattr(e,'errno',None)
     return 0
+def raised(result):
+    if result<0: raise rados.Error('librados result %d'%result,errno=-result)
 def operate(ioctx,name,build):
     with rados.WriteOpCtx() as op:
         build(op); ioctx.operate_write_op(op,name)
@@ -64,7 +66,7 @@ try:
             ('append',lambda: a.append('object',b'A'*13),lambda d: d+b'A'*13),
             ('write',lambda: a.write('object',b'W'*5,3),lambda d: d[:3]+b'W'*5+d[8:]),
             ('truncate',lambda: a.trunc('object',100),lambda d: d[:100]),
-            ('zero',lambda: operate(a,'object',lambda op: op.zero(0,10)),lambda d: b'\0'*10+d[10:]),
+            ('zero',lambda: raised(librados_zero(pool,'','object',0,10)),lambda d: b'\0'*10+d[10:]),
             ('omap',lambda: operate(a,'object',lambda op: a.set_omap(op,('key',),(b'value',))),lambda d: d),
             ('xattr',lambda: a.set_xattr('object','key',b'value'),lambda d: d),
         ]

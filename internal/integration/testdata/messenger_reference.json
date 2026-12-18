@@ -1,6 +1,6 @@
 {
-  "ceph_commit": "7f793731f1b39eb4f465e960113d2363c311b964",
-  "ceph_release": "20.2.4",
+  "ceph_commit": "ed27c686770872022f4c1de04f6b0ac5d5384ded",
+  "ceph_release": "20.2.5",
   "sources": {"src/include/ceph_features.h": "c5a7c25ba0414b4c3b6eed012672b5cbda4972ea91056be048bfac64f349f93e", "src/include/ceph_fs.h": "3b4769dd1aee560b2961d2354adda155a3d32bfaba3d09da13d358ccf4d62cd9", "src/include/msgr.h": "7eb1d06765ef153f6480b0a28c410df7c56946e42ac98637139079b372134e23", "src/include/rados.h": "abd9410e17a9b93ad5c666197164f0b7f86a07da361e0cbf40451f93958a01fb", "src/msg/Message.h": "81f9b84fc9f6b2bdd93aad232a441eae268ac337a1c8a2075b927b7a954a629a"},
   "counts": {"feature": 97, "message": 178, "msgr2_feature": 2, "osd_op": 80},
   "entries": [

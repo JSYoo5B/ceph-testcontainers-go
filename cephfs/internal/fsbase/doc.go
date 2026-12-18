@@ -16,7 +16,8 @@
 // Lock contract: the setup gate (cephfs filesystemRegistry.setupMu) is taken
 // before the cluster topology mutex, never after it. The setup gate serializes
 // filesystem creation, removal, MDS topology changes and every admitted
-// operation; Admit takes both locks in that order, releases the topology
+// operation across all filesystems of the cluster, including native waits
+// such as quiesce --await-for. Admit takes both locks in that order, releases the topology
 // mutex before it returns and leaves the setup gate to the returned release.
 // WithSetupGate takes the setup gate alone for a short read of feature state
 // that it guards. ActiveRanks takes the topology mutex itself, so it runs with

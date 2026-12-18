@@ -5,8 +5,7 @@ points that take them: the `Run` groups (`ceph.ClusterConfig`, `ceph.ImageOption
 `ceph.OSDStorage`, `ceph.NetworkConfig`, `ceph.ZoneConfig`, `ceph.ClockConfig`,
 `ceph.MonitorStorage`) and the operation values
 (`ceph.OSDOptions`, `ceph.DaemonOptions`, `ceph.ClientOptions`,
-`ceph.ClientContainerOptions`). The `ceph` doc comments link to this page as the design note of these
-values.
+`ceph.ClientContainerOptions`).
 
 ## Shape
 
@@ -47,9 +46,9 @@ values.
    validated) is assembled and validated in one place before any external
    effect: before the topology lock, any registration and any container. A
    refusal changes no state and does not wait for a lock.
-6. **Ordering of checks is part of the contract:** configuration validation,
-   which has no effects, then the context, then the effects: the topology lock
-   and the registration and cleanup path.
+6. **Check ordering depends on the operation.** Run prepares options before
+   checking the caller context. AddOSD checks the context before composing
+   its options. Both reject invalid options before creating resources.
 7. **Ownership.** A value owns its data. Copies must not share mutable storage:
    a configuration that holds a slice or map clones it with `slices.Clone` or
    `maps.Clone`, never with `append([]T(nil), v...)`, because the latter turns a
@@ -130,7 +129,7 @@ variadic is the only place for configuration.
 ### Topology and placement group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
 c, err := ceph.Run(ctx, image, ceph.WithClusterConfig(cluster))
 ```
@@ -165,7 +164,7 @@ a blank image is refused.
 ### OSD storage group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
 cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ```
@@ -196,7 +195,7 @@ cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ### Network and messenger group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network))
 ```
@@ -228,7 +227,7 @@ before any resource is created.
 ### Zone group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
@@ -248,7 +247,7 @@ an OSD zone needs zones. A container's zone is not a `Run` setting:
 ### Clock group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
@@ -272,7 +271,7 @@ operation, not of `Run`.
 ### MON storage group
 
 ```go
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 storage := ceph.MonitorStorage{}.WithVolume()
 cluster, err := ceph.Run(ctx, image, ceph.WithMonitorStorage(storage))
 ```

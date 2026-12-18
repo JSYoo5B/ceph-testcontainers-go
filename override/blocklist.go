@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 )
 
@@ -28,14 +27,9 @@ type BlocklistHandle struct {
 }
 
 type blocklistState struct {
-	command         mutation.Fence
-	until           time.Time
-	known, restored bool
-	// token is the entry in the owner's registry of held overrides.
-	token overridehook.Token
-	// refused is why the call was not applied. A handle with it owns no entry
-	// and has no token.
-	refused error
+	lifecycle
+	until time.Time
+	known bool
 }
 
 // Address returns the exact client session that the handle fences, as
@@ -53,7 +47,7 @@ func (h *BlocklistHandle) Address() string {
 
 // notApplied returns the handle of a call that changed nothing.
 func notApplied(address string, cause error) (*BlocklistHandle, error) {
-	return &BlocklistHandle{address: address, state: &blocklistState{refused: cause}}, cause
+	return &BlocklistHandle{address: address, state: &blocklistState{lifecycle: lifecycle{refused: cause}}}, cause
 }
 
 // AddBlocklist fences a specific native session for a positive duration
@@ -115,62 +109,42 @@ func AddBlocklist(ctx context.Context, c *ceph.Container, address string, durati
 	if duration < time.Second {
 		return notApplied(address, errors.New("client blocklist duration must be at least one second"))
 	}
-	var (
-		handle   *BlocklistHandle
-		applyErr error
-	)
-	if err := overridehook.WithTopology(ctx, c, func() error {
-		handle, applyErr = addBlocklistLocked(ctx, c, address, duration)
-		return nil
-	}); err != nil {
-		return notApplied(address, err)
-	}
-	return handle, applyErr
+	return applyOverride(ctx, c, func(err error) (*BlocklistHandle, error) { return notApplied(address, err) },
+		func() (*BlocklistHandle, error) { return addBlocklistLocked(ctx, c, address, duration) })
 }
 
 // addBlocklistLocked runs the apply with the cluster mutex held.
 func addBlocklistLocked(ctx context.Context, c *ceph.Container, address string, duration time.Duration) (*BlocklistHandle, error) {
-	if err := overridehook.Ready(c); err != nil {
-		return notApplied(address, err)
-	}
-	// A restored override has left the registry, so a held one is active.
-	token, err := overridehook.Reserve(ctx, c, overridehook.Blocklist, address)
-	if err != nil {
-		return notApplied(address, err)
-	}
-	ctx, cancel := operationDeadline(ctx, c)
-	defer cancel()
-	entries, err := overridehook.BlocklistEntries(ctx, c)
-	if err != nil {
-		_, _ = overridehook.Settle(c, token, nil)
-		return notApplied(address, err)
-	}
-	if findBlocklistEntry(entries, address) != nil {
-		_, _ = overridehook.Settle(c, token, nil)
-		return notApplied(address, overridehook.Invalid(errors.New("client session already has a native blocklist entry; refusing to renew or adopt it")))
-	}
-	handle := &BlocklistHandle{owner: c, address: address, state: &blocklistState{token: token}}
-	// Tracked before the command: an uncertain add still needs Restore.
-	_, _ = overridehook.Settle(c, token, handle)
-	setErr := handle.state.command.Record(overridehook.BlocklistAdd(ctx, c, address, duration))
-	readCtx, readCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer readCancel()
-	if err := handle.state.command.Wait(readCtx); err != nil {
-		return handle, errors.Join(setErr, err)
-	}
-	entries, readErr := overridehook.BlocklistEntries(readCtx, c)
-	if readErr == nil {
-		if current := findBlocklistEntry(entries, address); current != nil {
-			handle.state.until, handle.state.known = current.Until, true
-		}
-	}
-	if setErr != nil || readErr != nil {
-		return handle, errors.Join(setErr, readErr)
-	}
-	if !handle.state.known {
-		return handle, errors.New("client blocklist add returned success without a stored entry")
-	}
-	return handle, nil
+	return applyLocked(ctx, c, protocol{kind: overridehook.Blocklist}, address,
+		func(err error) (*BlocklistHandle, error) { return notApplied(address, err) }, func(ctx context.Context, token overridehook.Token) (*BlocklistHandle, func() error, error) {
+			entries, err := overridehook.BlocklistEntries(ctx, c)
+			if err != nil {
+				return nil, nil, err
+			}
+			if findBlocklistEntry(entries, address) != nil {
+				return nil, nil, overridehook.Invalid(errors.New("client session already has a native blocklist entry; refusing to renew or adopt it"))
+			}
+			handle := &BlocklistHandle{owner: c, address: address, state: &blocklistState{lifecycle: lifecycle{token: token}}}
+			// Tracked before the command: an uncertain add still needs Restore.
+			return handle, func() error {
+				setErr := handle.state.command.Record(overridehook.BlocklistAdd(ctx, c, address, duration))
+				return handle.state.readback(ctx, 5*time.Second, setErr, func(readCtx context.Context) error {
+					entries, readErr := overridehook.BlocklistEntries(readCtx, c)
+					if readErr == nil {
+						if current := findBlocklistEntry(entries, address); current != nil {
+							handle.state.until, handle.state.known = current.Until, true
+						}
+					}
+					if setErr != nil || readErr != nil {
+						return readErr
+					}
+					if !handle.state.known {
+						return errors.New("client blocklist add returned success without a stored entry")
+					}
+					return nil
+				})
+			}, nil
+		})
 }
 
 // Restore removes only this newly created exact entry. Prior native entries and
@@ -192,64 +166,42 @@ func (h *BlocklistHandle) Restore(ctx context.Context) error {
 	if h == nil {
 		return errors.New("client blocklist override is unavailable")
 	}
-	if h.state != nil && h.state.refused != nil {
-		return nil
+	var l *lifecycle
+	if h.state != nil {
+		l = &h.state.lifecycle
 	}
-	if h.owner == nil || h.state == nil {
-		return errors.New("client blocklist override is unavailable")
-	}
-	c := h.owner
-	return overridehook.WithTopology(ctx, c, func() error { return h.restoreLocked(ctx, c) })
+	return l.restore(ctx, h.owner, protocol{kind: overridehook.Blocklist}, "client blocklist", h.restoreLocked)
 }
 
 func (h *BlocklistHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	if h.state.restored {
-		return nil
-	}
-	if err := overridehook.Ready(c); err != nil {
-		return err
-	}
-	if !overridehook.Tracks(c, h.state.token) {
-		return errors.New("client blocklist override is not tracked by this cluster")
-	}
-	ctx, cancel := operationDeadline(ctx, c)
-	defer cancel()
-	if err := h.state.command.Wait(ctx); err != nil {
-		return err
-	}
+	return h.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.Blocklist}, "client blocklist", func(ctx context.Context) error {
+		entries, err := overridehook.BlocklistEntries(ctx, c)
+		if err != nil {
+			return err
+		}
+		current := findBlocklistEntry(entries, h.address)
+		if current == nil {
+			return nil
+		}
+		if !h.state.known {
+			return errors.New("client blocklist apply readback was unavailable; inspect native state or terminate the cluster")
+		}
+		if !current.Until.Equal(h.state.until) {
+			return overridehook.Invalid(errors.New("client blocklist entry changed outside this override; refusing removal"))
+		}
+		if err := h.state.command.Record(overridehook.BlocklistRemove(ctx, c, h.address)); err != nil {
+			return err
+		}
+		entries, err = overridehook.BlocklistEntries(ctx, c)
+		if err != nil {
+			return err
+		}
+		if findBlocklistEntry(entries, h.address) != nil {
+			return errors.New("client blocklist removal readback still contains the entry")
+		}
 
-	entries, err := overridehook.BlocklistEntries(ctx, c)
-	if err != nil {
-		return err
-	}
-	current := findBlocklistEntry(entries, h.address)
-	if current == nil {
-		h.finish(c)
 		return nil
-	}
-	if !h.state.known {
-		return errors.New("client blocklist apply readback was unavailable; inspect native state or terminate the cluster")
-	}
-	if !current.Until.Equal(h.state.until) {
-		return overridehook.Invalid(errors.New("client blocklist entry changed outside this override; refusing removal"))
-	}
-	if err := h.state.command.Record(overridehook.BlocklistRemove(ctx, c, h.address)); err != nil {
-		return err
-	}
-	entries, err = overridehook.BlocklistEntries(ctx, c)
-	if err != nil {
-		return err
-	}
-	if findBlocklistEntry(entries, h.address) != nil {
-		return errors.New("client blocklist removal readback still contains the entry")
-	}
-	h.finish(c)
-	return nil
-}
-
-func (h *BlocklistHandle) finish(c *ceph.Container) {
-	h.state.restored = true
-	overridehook.Release(c, h.state.token)
+	})
 }
 
 func findBlocklistEntry(entries []ceph.BlocklistEntry, address string) *ceph.BlocklistEntry {

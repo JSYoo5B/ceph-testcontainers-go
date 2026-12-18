@@ -54,4 +54,9 @@ fi
 if [ -n "${CEPH_RGW_ZONE:-}" ]; then
     set -- "$@" --rgw-zone "$CEPH_RGW_ZONE"
 fi
+case "${CEPH_RGW_FORWARD_V2:-}" in
+    "") ;;
+    1) set -- "$@" --rgw-s3-client-max-sig-ver 2 ;;
+    *) echo "invalid RGW forwarding signer" >&2; exit 1 ;;
+esac
 exec "$@"

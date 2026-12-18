@@ -23,12 +23,12 @@ import (
 func TestClientValidationBeforeCephCommands(t *testing.T) {
 	for _, name := range []string{"", "client.", "--admin", "has space", "a/b", "x\n[client.admin]", strings.Repeat("a", 129)} {
 		ctr := &authFixtureContainer{}
-		if _, err := authFixtureCluster(ctr).CreateClient(t.Context(), name, ClientCaps{Mon: "allow r"}); err == nil || len(ctr.calls) != 0 {
+		if _, err := authFixtureCluster(ctr).CreateClient(t.Context(), name, ClientCaps{Mon: "allow r"}); !errors.Is(err, ErrInvalidRequest) || len(ctr.calls) != 0 {
 			t.Fatalf("invalid name reached Ceph: %q", name)
 		}
 	}
 	ctr := &authFixtureContainer{}
-	if _, err := authFixtureCluster(ctr).CreateClient(t.Context(), "reader", ClientCaps{OSD: "allow r\nallow *"}); err == nil || len(ctr.calls) != 0 {
+	if _, err := authFixtureCluster(ctr).CreateClient(t.Context(), "reader", ClientCaps{OSD: "allow r\nallow *"}); !errors.Is(err, ErrInvalidRequest) || len(ctr.calls) != 0 {
 		t.Fatal("control characters reached the capabilities command")
 	}
 }
@@ -36,7 +36,7 @@ func TestClientValidationBeforeCephCommands(t *testing.T) {
 func TestCreateClientRejectsExistingWithoutMutation(t *testing.T) {
 	ctr := &authFixtureContainer{listing: `{"auth_dump":[{"entity":"client.reader","key":"DO-NOT-LOG"}]}`}
 	client, err := authFixtureCluster(ctr).CreateClient(t.Context(), "client.reader", ClientCaps{Mon: "allow r", OSD: "allow *"})
-	if err == nil || client != nil || len(ctr.calls) != 1 || !slices.Contains(ctr.calls[0], "ls") || strings.Contains(err.Error(), "DO-NOT-LOG") {
+	if !errors.Is(err, ErrInvalidRequest) || client != nil || len(ctr.calls) != 1 || !slices.Contains(ctr.calls[0], "ls") || strings.Contains(err.Error(), "DO-NOT-LOG") {
 		t.Fatalf("existing identity was accepted or modified: calls=%v", ctr.calls)
 	}
 }
@@ -103,7 +103,7 @@ func TestClientFailurePreservesDescriptorAndRedactsOutput(t *testing.T) {
 		if err == nil || client == nil || client.Name() != "client.reader" || strings.Contains(err.Error(), "PRIVATE-KEY") {
 			t.Fatalf("creation failure lost identity or leaked output: err=%v", err)
 		}
-		if _, err := client.ConnectionConfig(); err == nil {
+		if _, err := client.ConnectionConfig(); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatal("partial identity returned usable credentials")
 		}
 		for _, call := range ctr.calls {
@@ -116,7 +116,7 @@ func TestClientFailurePreservesDescriptorAndRedactsOutput(t *testing.T) {
 
 // Remove and the deprecated Delete share one contract; the test runs it
 // through both.
-func TestDeleteClientOnlyRevokesOwnedUnchangedIdentity(t *testing.T) {
+func TestDeleteClientOnlyRemovesOwnedUnchangedIdentity(t *testing.T) {
 	for name, remove := range map[string]func(*ClientConfig, context.Context) error{
 		"Remove": (*ClientConfig).Remove,
 		"Delete": (*ClientConfig).Delete,
@@ -136,16 +136,16 @@ func testClientRemoval(t *testing.T, remove func(*ClientConfig, context.Context)
 	// A descriptor belongs to the cluster that created it. One that names the
 	// identity for a cluster that did not create it is refused.
 	foreign := &ClientConfig{owner: other, name: client.name}
-	if err := remove(foreign, t.Context()); err == nil {
-		t.Fatal("another cluster revoked an unowned client")
+	if err := remove(foreign, t.Context()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal("another cluster removed an unowned client")
 	}
 	var request testcontainers.GenericContainerRequest
-	if err := foreign.WithIdentity()(&request); err == nil {
+	if err := foreign.WithIdentity()(&request); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatal("another cluster attached an unowned client")
 	}
 	ctr.key = "REPLACEMENT-KEY"
 	if err := remove(client, t.Context()); err == nil || ctr.deleted {
-		t.Fatal("revocation deleted an externally replaced key")
+		t.Fatal("Remove deleted an externally replaced key")
 	}
 	ctr.key = "PRIVATE-KEY"
 	if err := remove(client, t.Context()); err != nil {
@@ -153,10 +153,10 @@ func testClientRemoval(t *testing.T, remove func(*ClientConfig, context.Context)
 	}
 	before := len(ctr.calls)
 	if err := remove(client, t.Context()); err != nil || len(ctr.calls) != before {
-		t.Fatal("repeat revocation was not a no-op")
+		t.Fatal("repeat removal was not a no-op")
 	}
-	if err := client.WithIdentity()(&request); err == nil {
-		t.Fatal("revoked identity was attached to a new client")
+	if err := client.WithIdentity()(&request); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal("removed identity was attached to a new client")
 	}
 }
 
@@ -393,4 +393,15 @@ func (ctr *authFixtureContainer) run(args []string) (int, string) {
 		return 1, strings.Join(args, " ")
 	}
 	return 0, ""
+}
+
+func TestInvalidHookNilContracts(t *testing.T) {
+	// The override hook decorates optional errors. The service hook constructs
+	// a refusal even when the caller supplies no underlying cause.
+	if err := (overrideHooks{}).Invalid(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := (serviceHooks{}).Invalid(nil); !errors.Is(err, ErrInvalidRequest) || errors.Unwrap(err) != nil {
+		t.Fatalf("service refusal: %v", err)
+	}
 }

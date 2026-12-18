@@ -19,7 +19,7 @@ import (
 // MemoryLimit selects positive byte limits for memory.high (reclaim and
 // throttling) and memory.max (a hard ceiling that can invoke cgroup OOM).
 // Zero leaves that control unchanged; at least one must be positive. Each
-// selected limit must be page-aligned and below its current baseline.
+// selected limit must be a multiple of 4096 bytes and below its current baseline.
 // Limits apply to all processes in the container, with no fixed failure time.
 type MemoryLimit struct {
 	HighBytes, MaxBytes uint64
@@ -84,6 +84,9 @@ type MemoryLimitLease struct {
 // OOM outcome when no live cgroup reading is possible. Only one memory lease
 // per container is allowed. Cluster Terminate also restores the lease.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func ApplyMemoryLimit(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, limit MemoryLimit) (*MemoryLimitLease, error) {
 	return applyMemoryLimitInCluster(ctx, c, ctr, limit, nativeMemoryLimitEngine())
@@ -95,6 +98,9 @@ func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testc
 	}
 	if len(limit.values()) == 0 {
 		return nil, nshelper.InvalidRequest("a memory limit needs at least one positive limit")
+	}
+	if limit.HighBytes%4096 != 0 || limit.MaxBytes%4096 != 0 {
+		return nil, nshelper.InvalidRequest("memory limits must be multiples of 4096 bytes")
 	}
 	err = faulthook.WithTopology(ctx, c, func() error {
 		if faulthook.Closed(c) {
@@ -114,7 +120,7 @@ func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testc
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.MemoryLimit, ctr.GetContainerID())
 		if err != nil {
 			lease, _ = previous.(*MemoryLimitLease)
-			return err
+			return overlapError(previous, err)
 		}
 		lease, err = applyMemoryLimit(ctx, ctr, limit, engine)
 		held := faulthook.Held{}
@@ -178,9 +184,6 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 	lease.request.Applied = limit.values()
 	for key, value := range lease.request.Applied {
 		next, _ := strconv.ParseUint(value, 10, 64)
-		if next%4096 != 0 {
-			return lease, nshelper.InvalidRequest("memory limits must be multiples of 4096 bytes")
-		}
 		baseline := lease.baseline.Limits[key]
 		if baseline == "max" {
 			continue
@@ -232,7 +235,8 @@ func (lease *MemoryLimitLease) Restore(ctx context.Context) error {
 }
 
 // Status reads native memory counters from the admitted running generation,
-// or Docker's retained outcome after it stops. It refuses restarted targets.
+// or Docker's retained outcome after it stops. It refuses restarted targets
+// with ceph.ErrInvalidRequest.
 // LastKernel is historical and never substitutes for an unavailable live
 // reading. After Restore only the retained reading and Docker outcome remain.
 //

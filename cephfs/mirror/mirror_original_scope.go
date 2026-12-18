@@ -32,7 +32,7 @@ type cephFSOriginalScope struct {
 // names the receipt in the refusals. Container.mu is held.
 func (mirror *Container) captureOriginalScope(ctx context.Context, operation, peerID string, readClusters func(context.Context) ([2]string, error)) (*cephFSOriginalScope, error) {
 	pair := mirror.pair
-	if !mirror.describes(pair) || pair.sourceFilesystem == "" || pair.destinationFilesystem == "" || !pair.identityConfirmed || pair.sourceMetadataPoolID < 0 || pair.destinationMetadataPoolID < 0 || pair.sourceClient == "" || pair.metadataPool == "" {
+	if pair.sourceFilesystem == "" || pair.destinationFilesystem == "" || !pair.identityConfirmed || pair.sourceMetadataPoolID < 0 || pair.destinationMetadataPoolID < 0 || pair.sourceClient == "" || pair.metadataPool == "" {
 		return nil, cephFSObserveGuard(operation + " original filesystem metadata identity is unavailable")
 	}
 	if readClusters == nil {
@@ -55,13 +55,13 @@ func (s *cephFSOriginalScope) usable() bool {
 }
 
 // sameFixture reports whether the fixture still has the recorded pair and
-// peer, and whether its exported descriptors still name that pair. A peer
+// peer independently of writable descriptor copies. A peer
 // removal passes allowClearedPeer, because its own request clears the
 // fixture's peer. Container.mu is held.
 func (s *cephFSOriginalScope) sameFixture(allowClearedPeer bool) bool {
 	m := s.mirror
 	peer := m.peer.id == s.peerID || (allowClearedPeer && m.peer.id == "")
-	return peer && m.pair == s.pair && m.describes(s.pair)
+	return peer && m.pair == s.pair
 }
 
 // directoryPolicy reads the source filesystem's native directory policy with

@@ -1,0 +1,100 @@
+{
+  "schema": "ceph-api-naming-members/v2",
+  "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
+  "package": "ceph/kernelclient",
+  "count": 74,
+  "types": {
+    "ceph/kernelclient.CephFSMount": [
+      "CephFSMount.Hostname field string `json:\"hostname\"`",
+      "CephFSMount.MountID field string `json:\"mount_id\"`",
+      "CephFSMount.MountPoint field string `json:\"mount_point\"`",
+      "CephFSMount.Options field string `json:\"options\"`",
+      "CephFSMount.ReadOnly field bool `json:\"read_only\"`",
+      "CephFSMount.SessionAddress field string `json:\"session_address,omitempty\"`",
+      "CephFSMount.SessionID field uint64 `json:\"session_id\"`",
+      "CephFSMount.Source field string `json:\"source\"`",
+      "CephFSMount.SuperblockDevice field string `json:\"superblock_device\"`",
+      "CephFSMount.Type field string `json:\"type\"`"
+    ],
+    "ceph/kernelclient.GateError": [
+      "GateError.Cause field string",
+      "GateError.Key field GateKey",
+      "GateError.State field GateState"
+    ],
+    "ceph/kernelclient.Holder": [
+      "Holder.Command field string `json:\"command\"`",
+      "Holder.ContainerID field string `json:\"container_id\"`",
+      "Holder.MountPoints field []string `json:\"mount_points\"`",
+      "Holder.Namespace field string `json:\"namespace\"`",
+      "Holder.PID field int `json:\"pid\"`"
+    ],
+    "ceph/kernelclient.Inventory": [
+      "Inventory.Boot field string `json:\"boot\"`",
+      "Inventory.Resources field []Resource `json:\"resources\"`"
+    ],
+    "ceph/kernelclient.RBDMapping": [
+      "RBDMapping.ClientID field string `json:\"client_id\"`",
+      "RBDMapping.ClusterFSID field string `json:\"cluster_fsid\"`",
+      "RBDMapping.Device field string `json:\"device\"`",
+      "RBDMapping.Image field string `json:\"image\"`",
+      "RBDMapping.ImageID field string `json:\"image_id\"`",
+      "RBDMapping.Major field int `json:\"major\"`",
+      "RBDMapping.Minor field int `json:\"minor\"`",
+      "RBDMapping.Namespace field string `json:\"namespace\"`",
+      "RBDMapping.Path field string `json:\"path\"`",
+      "RBDMapping.Pool field string `json:\"pool\"`",
+      "RBDMapping.ReadOnly field bool `json:\"read_only\"`",
+      "RBDMapping.SizeBytes field int64 `json:\"size_bytes\"`",
+      "RBDMapping.Snapshot field string `json:\"snapshot\"`",
+      "RBDMapping.SnapshotID field string `json:\"snapshot_id\"`"
+    ],
+    "ceph/kernelclient.RBDMount": [
+      "RBDMount.Device field string `json:\"device\"`",
+      "RBDMount.MemberDevice field string `json:\"member_device,omitempty\"`",
+      "RBDMount.MountID field string `json:\"mount_id\"`",
+      "RBDMount.MountPoint field string `json:\"mount_point\"`",
+      "RBDMount.Options field string `json:\"options\"`",
+      "RBDMount.RuntimeFSID field string `json:\"runtime_fsid,omitempty\"`",
+      "RBDMount.Source field string `json:\"source\"`",
+      "RBDMount.Type field string `json:\"type\"`",
+      "RBDMount.UUID field string `json:\"uuid\"`"
+    ],
+    "ceph/kernelclient.Request": [
+      "Request.Client field string `json:\"client\"`",
+      "Request.ClusterFSID field string `json:\"cluster_fsid\"`",
+      "Request.Exclusive field bool `json:\"exclusive\"`",
+      "Request.Filesystem field string `json:\"filesystem\"`",
+      "Request.HelperNetwork field bool `json:\"helper_network\"`",
+      "Request.Hostname field string `json:\"hostname\"`",
+      "Request.Image field string `json:\"image\"`",
+      "Request.ImageID field string `json:\"image_id\"`",
+      "Request.Namespace field string `json:\"namespace\"`",
+      "Request.Pool field string `json:\"pool\"`",
+      "Request.ReadOnly field bool `json:\"read_only\"`",
+      "Request.RecoverSession field string `json:\"recover_session,omitempty\"`",
+      "Request.Root field string `json:\"root\"`",
+      "Request.Snapshot field string `json:\"snapshot\"`"
+    ],
+    "ceph/kernelclient.Resource": [
+      "Resource.Action field string `json:\"action\"`",
+      "Resource.Boot field string `json:\"boot\"`",
+      "Resource.Candidates field []RBDMapping `json:\"candidates\"`",
+      "Resource.CephFSMount field *CephFSMount `json:\"cephfs_mount\"`",
+      "Resource.Created field string `json:\"created\"`",
+      "Resource.Detail field string `json:\"detail\"`",
+      "Resource.Holders field []Holder `json:\"holders\"`",
+      "Resource.ID field string `json:\"id\"`",
+      "Resource.Kind field Kind `json:\"kind\"`",
+      "Resource.Outcome field Outcome `json:\"outcome\"`",
+      "Resource.Phase field string `json:\"phase\"`",
+      "Resource.RBDMapping field *RBDMapping `json:\"rbd_mapping\"`",
+      "Resource.RBDMount field *RBDMount `json:\"rbd_mount\"`",
+      "Resource.RBDMountPhase field string `json:\"rbd_mount_phase,omitempty\"`",
+      "Resource.Request field Request `json:\"request\"`"
+    ],
+    "ceph/kernelclient.UnresolvedError": [
+      "UnresolvedError.Op field string",
+      "UnresolvedError.Resources field []Resource"
+    ]
+  }
+}

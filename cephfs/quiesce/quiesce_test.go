@@ -100,11 +100,12 @@ func quiesceFixture(t *testing.T) (*fstest.Filesystem, *quiesceTestControl, *vol
 
 func TestCephFSQuiesceVersionReleaseAndCopiedHandle(t *testing.T) {
 	fs, control, volume := quiesceFixture(t)
-	q, err := start(t.Context(), fs.Core, []*volbase.Volume{volume}, Config{Timeout: 10 * time.Second, Expiration: 30 * time.Second})
+	cfg := Config{Timeout: 10 * time.Second, Expiration: 30 * time.Second}
+	q, err := start(t.Context(), fs.Core, []*volbase.Volume{volume}, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state, err := q.Status(t.Context()); err != nil || state.State != "QUIESCED" || state.Version != 12 {
+	if state, err := q.Status(t.Context()); err != nil || state.State != "QUIESCED" || state.Version != 12 || state.Timeout != cfg.Timeout.Seconds() || state.Expiration != cfg.Expiration.Seconds() {
 		t.Fatal(state, err)
 	}
 	if control.mutations != 1 {
@@ -254,10 +255,10 @@ func TestSetWithoutAStartIsUnavailable(t *testing.T) {
 		if q.ID() != "" {
 			t.Errorf("%s: ID = %q", name, q.ID())
 		}
-		if _, err := q.Status(t.Context()); err == nil || err.Error() != "quiesce handle is unavailable" {
+		if _, err := q.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: Status error = %v", name, err)
 		}
-		if err := q.Release(t.Context()); err == nil || err.Error() != "quiesce handle is unavailable" {
+		if err := q.Release(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: Release error = %v", name, err)
 		}
 	}

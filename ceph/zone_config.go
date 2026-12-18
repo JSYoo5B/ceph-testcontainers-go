@@ -21,11 +21,6 @@ const (
 // pass it to Run through its one grouped option function, WithZoneConfig. The
 // zero value changes nothing, and each field records whether it was set.
 //
-//	zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
-//	layout := ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})
-//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
-//	cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout))
-//
 // A zone is at once a CRUSH bucket of type zone below the OSDs' root and a
 // set of endpoints on the cluster's bridges. The cluster keeps its one public
 // bridge (and its replication bridge with NetworkConfig.WithSeparateClusterNetwork),
@@ -37,8 +32,13 @@ const (
 // the member's own zone. Every cross-zone packet therefore crosses exactly one
 // router, the one of the zone it leaves, and a packet within a zone goes
 // directly. fault.ApplyZoneProfile shapes or cuts what one router forwards.
-// See docs/guides/regional-zones.md for the membership rules, the route
-// lifecycle and the limits of a single Docker engine.
+//
+// MONs, MGRs, the control CLI and the cluster's own client belong to the
+// quorum zone. Service daemons default to it. Each OSD uses OSDConfig.Zone.
+// For a caller's WithClient or ClientConfig.WithIdentity container, supply
+// Container.WithZone explicitly. Otherwise enrollment fails after startup
+// and the caller must terminate the returned container. All zones share
+// one Docker engine, so an engine failure affects every zone.
 //
 // All three settings are required together, and Run refuses zones with host
 // networking, with an address family other than AddressIPv4, with OSDs that

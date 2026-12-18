@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 
+import go_test_log
 import registry_pull
 import run_image_matrix as images
 
@@ -124,8 +125,8 @@ GO_PLATFORMS = frozenset((
 GO_TOOL_TAGS = frozenset(("cgo", "gc", "gccgo", "unix", "race", "msan", "asan", "boringcrypto"))
 # The verbose result lines of one test or subtest; scenario_history.py reads
 # the same lines for per-test durations.
-RUN_LINE = re.compile(r"=== RUN\s+(Test\S+)")
-RESULT_LINE = re.compile(r"\s*--- (PASS|FAIL|SKIP): (Test\S+) \(([0-9.]+)s\)")
+RUN_LINE = go_test_log.RUN_LINE
+RESULT_LINE = go_test_log.RESULT_LINE
 # go test -v names the test whose output follows.
 TEST_MARKER = re.compile(r"=== (?:RUN|CONT|NAME|PAUSE)\s+(Test\S+)\s*")
 # Ceph bug compatibility tags (docs/guides/bug-compatibility.md) select
@@ -463,13 +464,12 @@ def native_tags(category, batch, capabilities=CAPABILITY_TAGS, bugs=()):
 
 
 def same_inventory_under_bugs(catalog, package, tags, bugs, label):
-    """The tests of package under tags do not depend on bug selection.
+    """Check that toggling each bug tag preserves the compiled test names.
 
-    Toggling each registered bug tag that a file of the package names must
-    keep the same compiled test names: an ordinary path and its
-    compatibility path assert the same contract under one name. A toggle
-    that would activate a declared conflict is skipped: bug_selection refuses
-    that combination, so it is never planned."""
+    Paired tests can require different outcomes under the same name, such
+    as a known failure on an affected build and success on an unaffected
+    build. Skip toggles that would activate a declared conflict because
+    bug_selection rejects those combinations."""
     names = sorted({name for file in catalog if file["tests"] and package_path(file) == package
                     for name in file_bug_tags(file, bugs)})
     if not names:
@@ -1304,6 +1304,11 @@ def load_catalog(root=ROOT):
     return json.loads(result.stdout)
 
 
+# Optional batches whose hosted runners need RBD and CephFS modules.
+KERNEL_CLIENT_BATCHES = ("cephfs_kernel_mount", "kernel_client_diagnostics", "kernel_client_recovery",
+                         "krbd_filesystem", "krbd_fixture")
+
+
 def discover_optional(catalog, bugs=NO_BUGS):
     """Keep native defect regressions explicitly outside required coverage."""
     profiles = {}
@@ -1320,7 +1325,7 @@ def discover_optional(catalog, bugs=NO_BUGS):
             raise ValueError(file["path"] + ": optional test must declare one valid batch")
         batch = next(iter(batches))
         package = package_path(file)
-        profile = {"category": "optional", "batch": batch, "package": package,
+        profile = {"kernel_clients": batch in KERNEL_CLIENT_BATCHES, "category": "optional", "batch": batch, "package": package,
                    "tags": native_tags("optional", batch, capabilities, selected_bugs), **parse_metadata(file)}
         if profile["representative"]:
             raise ValueError(file["path"] + ": an optional batch cannot be representative")
@@ -1524,26 +1529,10 @@ def completion(log, expected, package, execution=GO_TEST, cases=()):
     proves the package binding and the process exit status separately."""
     if execution not in EXECUTIONS:
         raise ValueError("unknown native execution format")
-    runs, passes, failures, skips = [], [], [], []
-    package_passes, packages = [], []
-    run_positions, pass_positions = {}, {}
-    lines = log.splitlines()
-    for index, line in enumerate(lines):
-        run = RUN_LINE.fullmatch(line)
-        if run:
-            runs.append(run[1])
-            run_positions[run[1]] = index
-        result = RESULT_LINE.fullmatch(line)
-        if result:
-            {"PASS": passes, "FAIL": failures, "SKIP": skips}[result[1]].append(result[2])
-            if result[1] == "PASS":
-                pass_positions[result[2]] = index
-        if re.match(r"^FAIL(?:\s|$)|^panic:", line):
-            failures.append("package failure")
-        if line == "PASS":
-            package_passes.append(index)
-        if re.fullmatch(r"ok\s+" + re.escape(package) + r"\s+[0-9.]+s", line):
-            packages.append(index)
+    parsed = go_test_log.Log(log.splitlines())
+    runs, passes, failures, skips = parsed.runs, parsed.passes, parsed.failures, parsed.skips
+    run_positions, pass_positions = parsed.run_positions, parsed.pass_positions
+    package_passes = parsed.package_passes
     errors = []
     parent_runs = Counter(name for name in runs if "/" not in name)
     parent_passes = Counter(name for name in passes if "/" not in name)
@@ -1559,24 +1548,13 @@ def completion(log, expected, package, execution=GO_TEST, cases=()):
         errors.append("native log contains failed tests or package failure")
     if skips:
         errors.append("native log contains skipped tests")
-    if not package_completed(lines, package_passes, packages, execution):
+    if not parsed.completed(package, execution):
         errors.append("native log lacks exactly one successful Go package completion")
     elif any(run_positions[name] >= pass_positions.get(name, -1)
              or pass_positions.get(name, package_passes[0]) >= package_passes[0] for name in runs):
         errors.append("native tests did not finish after RUN and before package completion")
     return {"passed": not errors, "errors": errors, "execution": execution, "observed_runs": runs,
             "observed_passes": passes, "failed_tests": failures, "skipped_tests": skips}
-
-
-def package_completed(lines, package_passes, packages, execution):
-    """One PASS line, then exactly one ok line (go test), or one PASS line as
-    the last line and no ok line (test binary)."""
-    if len(package_passes) != 1:
-        return False
-    if execution == GO_TEST:
-        return len(packages) == 1 and package_passes[0] < packages[0]
-    last = max((index for index, line in enumerate(lines) if line.strip()), default=-1)
-    return not packages and package_passes[0] == last
 
 
 def strict_completion(log, profile, network, execution=GO_TEST):
@@ -2245,8 +2223,12 @@ def main(argv=None):
     command.add_argument("--directory", required=True, type=Path)
     command.add_argument("--binary", type=Path,
                          help="Compile directory; run its verified test binary instead of go test")
+    commands.add_parser("kernel-clients", help="List batches requiring kernel module preparation")
     args = parser.parse_args(argv)
     try:
+        if args.command == "kernel-clients":
+            print(json.dumps(KERNEL_CLIENT_BATCHES))
+            return 0
         if args.command == "plan":
             if args.include_batches and args.exclude_batches:
                 raise ValueError("runtime batch inclusion and exclusion cannot be combined")
@@ -2324,6 +2306,7 @@ def main(argv=None):
                 with args.github_output.open("a", encoding="utf-8") as output:
                     output.write("matrix=" + json.dumps({"include": report["include"]}, separators=(",", ":")) + "\n")
                     output.write("count=" + str(len(report["include"])) + "\n")
+                    output.write("coverage_digest=" + report["coverage"]["digest"] + "\n")
             print(json.dumps(report, indent=2, sort_keys=True))
             return 0 if report["passed"] else 1
         if args.command == "vocabulary":

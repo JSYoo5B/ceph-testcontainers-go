@@ -3,7 +3,6 @@ package ceph
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
@@ -64,8 +63,8 @@ func (serviceHooks) ClientDeleted(client *ClientConfig) {
 // ClientKeyring returns the keyring retrieved when the client was created.
 func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.keyring }
 
-// ClientRevoked reports a client identity known to be deleted.
-func (serviceHooks) ClientRevoked(client *ClientConfig) bool { return client.revoked }
+// ClientRemoved reports a client identity known to be deleted.
+func (serviceHooks) ClientRemoved(client *ClientConfig) bool { return client.removed }
 
 // ClonePool returns a copy of config that shares no storage with it.
 func (serviceHooks) ClonePool(config PoolConfig) PoolConfig { return clonePoolConfig(config) }
@@ -86,6 +85,11 @@ func (serviceHooks) ClusterIdentity(ctx context.Context, c *Container) (string, 
 // Command runs a CLI command in ctr and returns its standard output.
 func (serviceHooks) Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
 	return command(ctx, ctr, args...)
+}
+
+// Counters reads the service's schema and values from one process.
+func (serviceHooks) Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (CounterSnapshot, error) {
+	return collectCounters(ctx, ctr, daemon, group, false, run)
 }
 
 // DeleteService forgets a service container. The caller holds the mutex.
@@ -190,38 +194,9 @@ func (serviceHooks) ResolvePool(c *Container, config PoolConfig) PoolConfig {
 // command in a container that no cluster owns: nothing tracks it, so only the
 // error's Stop retries an unconfirmed stop.
 func (serviceHooks) RunOwnedRoleCommand(ctx context.Context, c *Container, target testcontainers.Container, label string, limit, stdoutLimit int, argv ...string) (supervised.Report, error) {
-	// Only the owner's Terminate cancels a call, so an untracked call runs
-	// under ctx itself.
-	runCtx, cancel := ctx, context.CancelCauseFunc(func(error) {})
-	if c != nil {
-		runCtx, cancel = context.WithCancelCause(ctx)
-		defer cancel(nil)
-	}
-	inv := newNativeInvocation(c, target, "", label, cancel)
-	// An owned role command has no target instance, which no fence can name, so the
-	// fence check of admit never refuses it.
-	if c != nil && c.native.calls.admit(inv, nil) == nativeRefusedClosed {
-		return supervised.Report{}, fmt.Errorf("%s: %w", label, errClusterTerminated)
-	}
-	report, err := supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
-	unstopped, _ := supervised.Unconfirmed(err)
-	if c != nil {
-		c.finishInvocation(inv, unstopped, unstopped != "")
-	} else {
-		inv.marker = unstopped
-		close(inv.done)
-	}
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(runCtx), errNativeTerminated) {
-		err = fmt.Errorf("%s: %w: %w", label, errNativeTerminated, err)
-	}
-	err = safeNativeError(err)
-	if supervised.MissingPython(err) {
-		return supervised.Report{}, &OperationError{Kind: ErrImageCapability, Op: label, Capability: "python3", Err: err}
-	}
-	if unstopped != "" {
-		return supervised.Report{}, &NativeCommandUnstoppedError{invocation: inv, err: err}
-	}
-	return report, err
+	return c.invokeNative(ctx, target, "", label, nil, func(runCtx context.Context) (supervised.Report, error) {
+		return supervised.RunRoleCommand(runCtx, target, label, limit, stdoutLimit, argv...)
+	})
 }
 
 // ScriptFile returns an embedded bootstrap script as a container file.
@@ -264,7 +239,7 @@ func (serviceHooks) SettleClient(ctx context.Context, c *Container, client *Clie
 	if err := c.authLedger().settleClient(ctx, client.name); err != nil {
 		return err
 	}
-	if client.revoked {
+	if client.removed {
 		return nil
 	}
 	return c.authLedger().checkCurrentClient(client)
@@ -274,6 +249,12 @@ func (serviceHooks) SettleClient(ctx context.Context, c *Container, client *Clie
 // records it for termination. It takes the cluster mutex itself.
 func (serviceHooks) StartService(ctx context.Context, c *Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	return c.startService(ctx, name, image, opts...)
+}
+
+// StartupContext returns err, a failed start of the container ctr of target,
+// as a *StartupFailure with what Docker reports of the container.
+func (serviceHooks) StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error {
+	return withStartupContext(ctx, "", err, startupTarget{target, ctr})
 }
 
 // StartupTimeout bounds one fixture operation.

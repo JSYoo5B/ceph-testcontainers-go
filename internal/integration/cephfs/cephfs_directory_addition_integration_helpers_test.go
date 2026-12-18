@@ -181,6 +181,12 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 		t.Fatalf("initial exact owned peer: %v %v", peers, err)
 	}
 	expected.PeerID = peers[0]
+	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory addition", func(ctx context.Context) error {
+		_, err := mirror.BeginDirectoryAddition(ctx, added)
+		return err
+	}) {
+		return
+	}
 	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: seed, Client: mirror.DestinationClientEntity, Site: site}
 	if err := policy.Capture(ctx); err != nil {
 		t.Fatal(err)

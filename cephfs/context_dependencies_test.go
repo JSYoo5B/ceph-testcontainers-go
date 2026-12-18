@@ -92,7 +92,7 @@ func TestCephFSDataPoolFinalRADOSReadHonorsBusyControl(t *testing.T) {
 }
 
 func TestCephFSInheritedCreatePoolAdmissionHonorsBusyOwner(t *testing.T) {
-	native := &poolFixtureContainer{Output: map[string]string{"osd pool ls detail --format json": `[{"pool_id":5,"pool_name":"queued-cephfs","type":1,"size":2,"min_size":1,"pg_num":8}]`}}
+	native := &poolFixtureContainer{Output: map[string]string{"osd pool ls detail --format json": `[{"pool_id":5,"pool_name":"queued-cephfs","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`}}
 	cluster := poolFixtureCluster(native, 2)
 	assertContextLockQueued(t, testhelper.TestState(cluster).Mutex, func(ctx context.Context) error {
 		pool, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "queued-cephfs"})

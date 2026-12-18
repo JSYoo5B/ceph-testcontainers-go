@@ -34,11 +34,11 @@ type RateLimit struct {
 // RateLimitScope selects the native rate-limit scope that
 // User.OverrideRateLimit changes. The zero value selects the user itself: the
 // policy throttles every request that the user's credentials sign. Bucket
-// names one existing bucket that the user natively owns, in the user's
-// tenant, and the policy throttles every request to that bucket, whoever
-// signs it; the user's other buckets are not affected. Bucket is at most 255
-// ASCII letters, digits, dots, underscores and hyphens and starts with a
-// letter or a digit.
+// names an existing bucket in the user's tenant. Its native owner must be
+// the user's account for an account user, or the user otherwise. The policy
+// throttles every request to that bucket, whoever signs it. Other buckets
+// are unaffected. Bucket is at most 255 ASCII letters, digits, dots,
+// underscores and hyphens and starts with a letter or a digit.
 //
 // The user scope needs Ceph 20 or later. A Ceph 19 gateway stores and reports
 // a user's policy but never applies it to a request that the user's S3 keys
@@ -87,16 +87,20 @@ type rateLimitState struct {
 // A bucket is bound by its instance ID and marker, so a bucket deleted and
 // created again under the same name is a different target.
 type rateLimitTarget struct {
-	uid, userPool                          string
-	bucket, tenant, bucketID, bucketMarker string
+	uid, userPool            string
+	bucket, tenant, bucketID string
+	identity                 BucketIdentity
+	scope                    gwbase.NativeScope
 }
 
 // OverrideRateLimit applies limit, as a whole, to one native rate-limit scope
 // of this owned user and returns the handle that restores the prior policy.
 // It binds the scope's native identity first: the user's created key, type and
 // account association, and for a bucket scope the bucket's instance ID, marker,
-// tenant and native owner, which must be this user. It reads the prior policy
-// of that scope, changes it with radosgw-admin ratelimit set and enable or
+// tenant and native owner. As in BucketStats, the expected owner is the
+// account for an account user and the user otherwise. A reported zonegroup
+// must match the gateway's zonegroup. OverrideRateLimit reads the prior
+// policy, changes it with radosgw-admin ratelimit set and enable or
 // disable, and reads it back. Policy fields that RateLimit does not name are
 // kept as they are. A second override of the same scope is refused while the
 // first is not restored, even for the same policy.
@@ -126,23 +130,42 @@ type rateLimitTarget struct {
 //   - Invalid limit or bucket name: not applied handle; ceph.ErrInvalidRequest.
 //   - User scope on a Ceph 19 cluster: not applied handle; ceph.ErrUnsupported,
 //     a *ceph.OperationError that names the release.
-//   - Bucket not owned by this user: not applied handle; ceph.ErrInvalidRequest.
+//   - Bucket owner, tenant or reported zonegroup mismatch: not applied
+//     handle; ceph.ErrInvalidRequest.
+//   - Bucket statistics command failed, including a missing bucket: not
+//     applied handle. As in BucketStats, the error redacts native output
+//     and preserves error classifications, including fs.ErrNotExist for
+//     ENOENT, and any *ceph.NativeCommandUnstoppedError.
 //   - The user is no longer the identity it created or is missing (also when
-//     a Ceph 21 ratelimit get reports ENOENT), the bucket is missing, the
-//     scope is already overridden, the context ended, or a read failed: not
+//     a Ceph 21 ratelimit get reports ENOENT), the scope is already
+//     overridden, the context ended, or another read failed: not
 //     applied handle; the original error.
 //   - A failure from the first native change on (command, readback, canceled
-//     context): real handle (uncertain); the original error.
+//     context): real handle (uncertain) and the error from the failed step.
+//     The same redaction rules apply to bucket statistics readback.
 //
 //purpose:condition
 func (u *User) OverrideRateLimit(ctx context.Context, scope RateLimitScope, limit RateLimit) (*RateLimitOverrideHandle, error) {
+	return u.overrideRateLimit(ctx, scope, limit, nil)
+}
+
+// OverrideBucketRateLimit applies a bucket rate limit only to the instance
+// observed by BucketStats. A different identity matches ceph.ErrInvalidRequest.
+// Handle ownership, uncertain writes and recovery follow OverrideRateLimit.
+//
+//purpose:condition
+func (u *User) OverrideBucketRateLimit(ctx context.Context, id BucketIdentity, limit RateLimit) (*RateLimitOverrideHandle, error) {
+	return u.overrideRateLimit(ctx, RateLimitScope{Bucket: id.Name}, limit, &id)
+}
+
+func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limit RateLimit, pinned *BucketIdentity) (*RateLimitOverrideHandle, error) {
 	refuse := func(cause error) (*RateLimitOverrideHandle, error) {
 		return &RateLimitOverrideHandle{user: u, state: &rateLimitState{refused: cause}}, cause
 	}
 	if limit.MaxReadOps < 0 || limit.MaxWriteOps < 0 || limit.MaxReadBytes < 0 || limit.MaxWriteBytes < 0 {
 		return refuse(servicehook.Invalid(errors.New("RGW rate-limit budgets must be zero (unlimited) or positive")))
 	}
-	if scope.Bucket != "" && !gwbase.RateLimitBucket.Valid(scope.Bucket) {
+	if (pinned != nil || scope.Bucket != "") && !gwbase.RateLimitBucket.Valid(scope.Bucket) {
 		return refuse(servicehook.Invalid(errors.New("RGW rate-limit bucket must be a plain bucket name of letters, digits, dots, underscores or hyphens")))
 	}
 	if err := ctx.Err(); err != nil {
@@ -161,6 +184,12 @@ func (u *User) OverrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 		target, err := bindRateLimitTarget(ctx, g, user, native, scope.Bucket)
 		if err != nil {
 			return err
+		}
+		if pinned != nil && target.identity != *pinned {
+			return servicehook.Invalid(errors.New("RGW rate-limit bucket instance changed"))
+		}
+		if target.bucket != "" {
+			user = target.scopedUser(user)
 		}
 		overrides := rateLimitOverridesOf(g.Cluster())
 		key := target.key()
@@ -194,8 +223,12 @@ func (u *User) OverrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 // OverrideRateLimit describes. A scope that already holds that policy needs no
 // command. It refuses a scope whose identity changed and a policy that is
 // neither that one nor one this override left, rather than overwriting an
-// outside edit. It is idempotent across copies; after an uncertain failure,
-// retry with a fresh context. A handle of a refused call returns nil.
+// outside edit. Such a refusal keeps the scope's slot held: a new override
+// of the scope is refused until the scope holds the prior policy or one this
+// override left again and Restore succeeds, or until the cluster is
+// discarded. It is idempotent across copies; after an uncertain failure,
+// retry with a fresh context. Restore on a nil handle is a no-op, and a
+// handle of a refused call returns nil.
 //
 // Gateways see the restored policy after their metadata caches update; poll
 // with new requests before relying on unthrottled access.
@@ -207,7 +240,10 @@ func (u *User) OverrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 //
 //purpose:condition,lifetime
 func (change *RateLimitOverrideHandle) Restore(ctx context.Context) error {
-	if change == nil || change.state == nil {
+	if change == nil {
+		return nil
+	}
+	if change.state == nil {
 		return errors.New("RGW rate-limit override is unavailable")
 	}
 	if change.state.refused != nil {
@@ -247,6 +283,9 @@ func (change *RateLimitOverrideHandle) Restore(ctx context.Context) error {
 		}
 		if err := checkRateLimitTarget(ctx, g, user, native, state.target); err != nil {
 			return err
+		}
+		if state.target.bucket != "" {
+			user = state.target.scopedUser(user)
 		}
 		current, err := readRateLimitPolicy(ctx, g, user, state.target)
 		if err != nil {
@@ -340,7 +379,7 @@ func (s *rateLimitState) transition(ctx context.Context, g *gwbase.Core, user *g
 	}
 	s.owned = []rateLimitPolicy{actual}
 	if s.target.bucket != "" {
-		if _, err := bindRateLimitBucket(ctx, g, user, s.target.tenant, s.target.bucket, s.target); err != nil {
+		if err := s.target.checkBucket(ctx, g, user); err != nil {
 			return err
 		}
 	}
@@ -365,11 +404,13 @@ func (t rateLimitTarget) selector() []string {
 	if t.bucket == "" {
 		return []string{"--ratelimit-scope", "user", "--uid", t.uid}
 	}
-	args := []string{"--ratelimit-scope", "bucket", "--bucket", t.bucket}
-	if t.tenant != "" {
-		args = append(args, "--tenant", t.tenant)
-	}
-	return args
+	return append([]string{"--ratelimit-scope", "bucket"}, (bucketReader{name: t.bucket, tenant: t.tenant}).selector()...)
+}
+func (t rateLimitTarget) scopedUser(u *gwbase.User) *gwbase.User {
+	user, state := *u, *u.State
+	state.NativeScope = &t.scope
+	user.State = &state
+	return &user
 }
 
 // resolveRateLimitUser pins a configured realm's implicit zone to the
@@ -407,7 +448,16 @@ func bindRateLimitTarget(ctx context.Context, g *gwbase.Core, user *gwbase.User,
 		}
 		return rateLimitTarget{uid: user.ID, userPool: pool}, nil
 	}
-	return bindRateLimitBucket(ctx, g, user, native.Info.Tenant, bucket)
+	b, err := newBucketReader(ctx, g, user, native, bucket)
+	if err != nil {
+		return rateLimitTarget{}, err
+	}
+	stats, err := b.read()
+	if err != nil {
+		return rateLimitTarget{}, err
+	}
+	target := rateLimitTarget{uid: user.ID, bucket: bucket, tenant: b.tenant, bucketID: stats.Identity.ID, identity: stats.Identity, scope: b.scope}
+	return target, target.checkBucket(ctx, g, user)
 }
 
 // checkRateLimitTarget refuses a scope whose native identity changed since the
@@ -429,8 +479,7 @@ func checkRateLimitTarget(ctx context.Context, g *gwbase.Core, user *gwbase.User
 	if native.Info.Tenant != target.tenant {
 		return servicehook.Invalid(errors.New("RGW user's tenant changed; refusing rate-limit restoration"))
 	}
-	_, err := bindRateLimitBucket(ctx, g, user, target.tenant, target.bucket, target)
-	return err
+	return target.checkBucket(ctx, g, user)
 }
 
 // readRateLimitUserPool reads the backing pool and namespace of user
@@ -452,33 +501,10 @@ func readRateLimitUserPool(ctx context.Context, g *gwbase.Core, user *gwbase.Use
 	return pool, nil
 }
 
-// bindRateLimitBucket reads the native identity of bucket and requires that
-// user owns it in tenant. With an expected identity, a different bucket
-// instance is refused as a replaced target.
-func bindRateLimitBucket(ctx context.Context, g *gwbase.Core, user *gwbase.User, tenant, bucket string, expected ...rateLimitTarget) (rateLimitTarget, error) {
-	args := []string{"bucket", "stats", "--bucket", bucket}
-	if tenant != "" {
-		args = append(args, "--tenant", tenant)
-	}
-	data, err := g.UserCommand(ctx, user, args...)
-	if err != nil {
-		return rateLimitTarget{}, fmt.Errorf("read RGW bucket identity (bucket stats): %w", err)
-	}
-	stats, err := gwbase.DecodeBucketIdentity(data)
-	if err != nil || !stats.Has("bucket") || !stats.Has("marker") || !stats.Has("owner") || stats.Marker == "" {
-		return rateLimitTarget{}, errors.New("decode RGW bucket identity")
-	}
-	if stats.Bucket != bucket || stats.Tenant != tenant {
-		return rateLimitTarget{}, errors.New("RGW bucket statistics name another bucket")
-	}
-	target := rateLimitTarget{uid: user.ID, bucket: bucket, tenant: tenant, bucketID: stats.ID, bucketMarker: stats.Marker}
-	if len(expected) > 0 && (target.bucketID != expected[0].bucketID || target.bucketMarker != expected[0].bucketMarker) {
-		return rateLimitTarget{}, servicehook.Invalid(errors.New("RGW bucket was replaced since the rate-limit override bound it; refusing mutation"))
-	}
-	if stats.Owner != user.ID {
-		return rateLimitTarget{}, servicehook.Invalid(errors.New("RGW bucket is not owned by this user; refusing rate-limit override"))
-	}
-	return target, nil
+func (t rateLimitTarget) checkBucket(ctx context.Context, g *gwbase.Core, user *gwbase.User) error {
+	b := bucketReader{ctx, g, t.scopedUser(user), t.scope, t.tenant, t.bucket, t.identity.Owner}
+	_, err := b.check(t.identity)
+	return err
 }
 
 // rateLimitPolicy is one native policy object: the typed budgets and the

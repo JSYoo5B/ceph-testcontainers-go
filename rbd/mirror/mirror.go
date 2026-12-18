@@ -207,6 +207,7 @@ type PoolReplayerStatus struct {
 
 // Status queries native rbd-mirror election state through this daemon's admin
 // socket. It fails when the process is stopped or its socket is unavailable.
+// Status does not verify peer identity or cohort readiness. Use ReceiverStatus for those checks.
 //
 //purpose:observation
 func (d *Daemon) Status(ctx context.Context) (*DaemonStatus, error) {
@@ -234,7 +235,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 
 // Run enables the selected scope on both pool/namespaces, imports a receiving
 // peer into the destination, and starts the configured initial daemons connected
-// to both clusters. NoInitialDaemons retains setup without launching a daemon.
+// to both clusters. Use ReceiverStatus to verify the receiving cohort.
+// NoInitialDaemons retains setup without launching a daemon.
 // A new peer is rx-only; an existing tx-only peer becomes rx-tx so creating a
 // reverse link preserves the transmission already used by the first link.
 // img is the mirror daemon image and is required: it must meet the rbd-aux (or
@@ -242,8 +244,7 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // common utilities, and is refused when it is known to be another role of a
 // cluster (for example its essential image). Use the destination's RBDAux image
 // for the mirror daemons. Setup clients use their own cluster's Client image.
-// [ceph.FactsOf]
-// returns the snapshot containing each cluster's ImageSet. Pass the Config
+// ceph.FactsOf returns the snapshot containing each cluster's ImageSet. Pass the Config
 // through exactly one WithConfig among opts. Enable each intended source
 // image through EnableImage or the RBD CLI in image scope. Pool scope
 // automatically enrolls journal-enabled images. Snapshot images need subsequent
@@ -264,7 +265,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // Docker host namespace; bridge-mode daemons attach to both cluster networks.
 // Initial daemon names are a through z, then node-27 and onward. A process's
 // socket readiness does not guarantee pool discovery or leader convergence;
-// query the daemon Status for native election state.
+// Daemon.Status reads one socket without confirming the peer or cohort.
+// Use ReceiverStatus to check the expected receiver cohort and peer.
 // Named namespace setup initializes a disabled default namespace as init-only
 // (in image mode on Ceph 19, which has no init-only), preserving an existing active default policy. Existing target scope, remote
 // namespace mapping and configured site names must match; this method does not
@@ -284,6 +286,9 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // create), imports it on the destination as the receiving peer and starts the
 // initial daemons, each with its own destination Cephx user
 // client.rbd-mirror.tc-<uuid> (mon 'profile rbd-mirror' osd 'profile rbd').
+//
+// A non-replicated metadata pool or a missing named namespace returns
+// ceph.ErrInvalidRequest before setup changes either cluster.
 //
 // On Ceph 19 (Squid) a different SourceNamespace and DestinationNamespace
 // cannot be mapped, because its rbd has no --remote-namespace: Run fails before
@@ -373,6 +378,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 // Daemons returns a membership snapshot of this fixture's current daemons,
 // including stopped containers. It does not discover daemons owned by another
 // fixture, even if they replay the same pool.
+// It blocks while another fixture operation holds the mirror.
 //
 //purpose:observation
 func (m *Container) Daemons() []*Daemon {
@@ -407,7 +413,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.config.Destination == nil {
-		return nil, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable or terminated"))
+		return nil, unavailableFixture()
 	}
 	if m.roster.named(name) {
 		return nil, servicehook.Invalid(fmt.Errorf("RBD mirror daemon %q already exists", name))
@@ -448,9 +454,13 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		}
 	}
 	if err != nil {
-		return daemon, fmt.Errorf("run destination RBD mirror daemon: %w", err)
+		var started testcontainers.Container
+		if ctr != nil {
+			started = ctr
+		}
+		return daemon, servicehook.StartupContext(ctx, "rbd-mirror."+name, started, fmt.Errorf("run destination RBD mirror daemon: %w", err))
 	}
-	if err := m.pair.config.Timing.verify(ctx, ctr); err != nil {
+	if err := m.pair.config.Timing.verify(ctx, ctr, name); err != nil {
 		if daemon != nil {
 			daemon.receiverStartupConfirmed = false
 		}
@@ -507,7 +517,7 @@ func (r *rbdDaemonRoster) remove(d *Daemon) bool {
 //purpose:condition,lifetime
 func (d *Daemon) Remove(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if d == nil || d.owner == nil {
-		return servicehook.Invalid(errors.New("RBD mirror daemon is not owned by a fixture"))
+		return unownedDaemon()
 	}
 	m := d.owner
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
@@ -539,31 +549,53 @@ func validateRBDMirrorDaemonName(name string) error {
 }
 
 // Rebootstrap creates or refreshes this link's destination receiving peer using
-// the existing setup clients. It is useful after an explicit peer removal, and
-// fills credentials and upgrades a matching tx-only peer to rx-tx when creating
-// a reverse link. Native bootstrap import refreshes its monitor/key attributes
-// but does not populate an existing peer's client name or receiving direction.
-// The caller owns the policy for quiescing writes and resynchronizing images.
+// the existing setup clients. It does exactly what RebootstrapPeer does, whose
+// documentation holds the full contract, but does not return the confirmed
+// peer UUID.
 //
-// After an explicit peer removal it creates a new peer with a new UUID; request
-// rbd mirror image resync on the destination for images that must catch up. The
-// previous receiver-observation state is invalidated as soon as Rebootstrap
-// reaches its first native change; a call refused earlier (busy fixture,
-// cancelled context, failed preflight) keeps it. Only a fully confirmed call
-// installs the new peer generation; waits already running never adopt it, and
-// Namespace views must be bound again.
+// Deprecated: As of v1.3.0, use RebootstrapPeer.
 //
 //purpose:condition
-func (m *Container) Rebootstrap(ctx context.Context) (returnErr error) {
+func (m *Container) Rebootstrap(ctx context.Context) error { return m.rebootstrap(ctx, nil) }
+
+// RebootstrapPeer creates or refreshes this link's destination receiving peer
+// using the existing setup clients and returns its confirmed UUID. It is
+// useful after an explicit peer removal, and fills credentials and upgrades a
+// matching tx-only peer to rx-tx when creating a reverse link. Native
+// bootstrap import refreshes its monitor/key attributes but does not populate
+// an existing peer's client name or receiving direction. The caller owns the
+// policy for quiescing writes and resynchronizing images.
+//
+// After an explicit peer removal it creates a new peer with a new UUID;
+// request rbd mirror image resync on the destination for images that must
+// catch up. Changing remote monitor addresses invalidates the session
+// evidence pinned by watches and namespace views, even if the UUID survives.
+// The previous receiver-observation generation ends as soon as
+// RebootstrapPeer reaches its first native change, including on later
+// failure; a call refused earlier (busy fixture, cancelled context, failed
+// preflight) keeps it. Only a fully confirmed call installs the new peer
+// generation, and waits already running never adopt it. Bind Namespace views
+// again and check ReceiverStatus before relying on replay.
+//
+//purpose:condition
+func (m *Container) RebootstrapPeer(ctx context.Context) (string, error) {
+	var id string
+	if err := m.rebootstrap(ctx, &id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (m *Container) rebootstrap(ctx context.Context, id *string) (returnErr error) {
 	if m == nil {
-		return errors.New("RBD mirror setup clients are unavailable")
+		return unavailableFixture()
 	}
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil {
-		return errors.New("RBD mirror setup clients are unavailable")
+		return unavailableFixture()
 	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return err
@@ -590,6 +622,9 @@ func (m *Container) Rebootstrap(ctx context.Context) (returnErr error) {
 			if returnErr == nil && receiverCandidate != nil && ctxErr == nil {
 				receiverCandidate.generation = m.receiver.generation
 				m.receiver.peer = receiverCandidate
+				if id != nil {
+					*id = receiverCandidate.uuid
+				}
 			}
 		}()
 	}
@@ -983,4 +1018,12 @@ func normalizeRBDMirrorMode(mode Mode) (Mode, error) {
 	default:
 		return "", servicehook.Invalid(fmt.Errorf("unsupported RBD mirror mode %q; use snapshot or journal", mode))
 	}
+}
+
+func unownedDaemon() error {
+	return servicehook.Invalid(errors.New("RBD mirror daemon is not owned by a fixture"))
+}
+
+func unavailableFixture() error {
+	return servicehook.Invalid(errors.New("RBD mirror fixture is unavailable or terminated"))
 }

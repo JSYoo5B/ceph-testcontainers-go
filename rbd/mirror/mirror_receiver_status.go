@@ -67,6 +67,7 @@ type rbdReceiverWitness struct {
 }
 
 // ReceiverStatus reads an exact owned cohort in this link's configured scope.
+// It checks cohort identity and peer binding beyond the local election reported by Daemon.Status.
 // With no names, all current owned daemons (including stopped/partial ones)
 // are expected. Explicit names support waiting for an HA survivor while another
 // owned daemon is stopped. It never adopts a process, bootstraps a peer or
@@ -318,10 +319,21 @@ func (m *Container) readRBDReceiver(ctx context.Context, scope *rbdReceiverScope
 	}
 	pid, started := before.Pid, before.StartedAt
 	result.report.Running, result.report.StartedAt = true, started
-	data, err := read.exec(ctx, member.handle, "read RBD receiving process discovery", "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
+	data, execErr := read.exec(ctx, member.handle, "read RBD receiving process discovery", "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
+	after, err := member.handle.State(ctx)
 	if err != nil {
+		result.problem = "receiver-state-query-failed"
+		return result, read.query(ctx, "recheck RBD receiving process", err)
+	}
+	if !normalRBDReceiverProcess(after) || started != after.StartedAt || pid != after.Pid {
+		result.problem = "receiver-process-changing"
+		result.report.Running = false
+		return result, nil
+	}
+
+	if execErr != nil {
 		result.problem = "receiver-status-query-failed"
-		return result, err
+		return result, execErr
 	}
 	selected, present, err := decodeRBDReceiverDiscovery(data, scope.selection[0], m.receiver.peer)
 	if err != nil {
@@ -339,15 +351,6 @@ func (m *Container) readRBDReceiver(ctx context.Context, scope *rbdReceiverScope
 		} else if !result.report.NamespaceDiscovered {
 			result.problem = "receiver-namespace-undiscovered"
 		}
-	}
-	after, err := member.handle.State(ctx)
-	if err != nil {
-		result.problem = "receiver-state-query-failed"
-		return result, read.query(ctx, "recheck RBD receiving process", err)
-	}
-	if !normalRBDReceiverProcess(after) || started != after.StartedAt || pid != after.Pid {
-		result.problem = "receiver-process-changing"
-		result.report.Running = false
 	}
 	return result, nil
 }
@@ -440,7 +443,7 @@ func (row rbdReceiverPoolRow) decode(legacy bool) (rbdReceiverDiscovery, error) 
 		return rbdReceiverDiscovery{}, rbdReceiverGuard("decode RBD receiver discovery identity/state")
 	}
 	if legacy {
-		converted, err := legacyRBDNamespaceReplayers(row.LegacyImages, row.LegacyNames)
+		converted, err := legacyRBDNamespaceReplayers(row.LegacyImages, row.LegacyNames, *row.State)
 		if err != nil {
 			return rbdReceiverDiscovery{}, err
 		}
@@ -523,7 +526,7 @@ func decodeRBDReceiverMembers(raw json.RawMessage) ([]string, error) {
 // releases from Ceph 19's rbd-mirror status. That release reports the default
 // namespace's image_replayers on the pool row and each named namespace as
 // {name, image_replayers}; it mirrors only same-named namespaces.
-func legacyRBDNamespaceReplayers(images, names json.RawMessage) (json.RawMessage, error) {
+func legacyRBDNamespaceReplayers(images, names json.RawMessage, state string) (json.RawMessage, error) {
 	type replayer struct {
 		Local  string          `json:"local_namespace"`
 		Remote string          `json:"remote_namespace"`
@@ -533,8 +536,15 @@ func legacyRBDNamespaceReplayers(images, names json.RawMessage) (json.RawMessage
 		Name   *string         `json:"name"`
 		Images json.RawMessage `json:"image_replayers"`
 	}
-	if len(images) == 0 || len(names) == 0 || json.Unmarshal(names, &named) != nil || named == nil {
+	if len(names) == 0 || json.Unmarshal(names, &named) != nil || named == nil {
 		return nil, rbdReceiverGuard("decode Ceph 19 RBD receiver namespace discovery")
+	}
+	// A failed pool can have no default namespace replayer at all.
+	if state == "error" && len(images) == 0 && len(named) == 0 {
+		return json.RawMessage("[]"), nil
+	}
+	if len(images) == 0 {
+		return nil, rbdReceiverGuard("missing Ceph 19 RBD default namespace discovery")
 	}
 	replayers := []replayer{{Images: images}}
 	for _, namespace := range named {

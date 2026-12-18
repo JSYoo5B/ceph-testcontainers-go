@@ -56,7 +56,10 @@ type DaemonAddresses struct {
 	ActiveManager    *DaemonAddress
 	ManagerAvailable bool
 	StandbyManagers  []string
-	OSDMapEpoch      int
+	// TODO(v2): Use uint32. Untyped epoch literals would still compile with different arithmetic.
+
+	// OSDMapEpoch holds a native unsigned 32-bit epoch that fits in int.
+	OSDMapEpoch int
 	// OSDs are the OSDMap entries in ID order.
 	OSDs []OSDAddress
 }
@@ -146,23 +149,12 @@ func parseManagerAddresses(data []byte, result *DaemonAddresses) error {
 }
 
 func parseOSDAddresses(data []byte, result *DaemonAddresses) error {
-	var dump struct {
-		Epoch *int `json:"epoch"`
-		OSDs  *[]struct {
-			ID             *int                `json:"osd"`
-			Up             *int                `json:"up"`
-			In             *int                `json:"in"`
-			Public         nativeAddressVector `json:"public_addrs"`
-			Cluster        nativeAddressVector `json:"cluster_addrs"`
-			HeartbeatFront nativeAddressVector `json:"heartbeat_front_addrs"`
-			HeartbeatBack  nativeAddressVector `json:"heartbeat_back_addrs"`
-		} `json:"osds"`
-	}
-	if err := json.Unmarshal(data, &dump); err != nil || dump.Epoch == nil || dump.OSDs == nil {
+	dump, decodeErr := decodeOSDMap(data)
+	if decodeErr != nil || dump.Epoch == nil || int(*dump.Epoch) < 0 || dump.OSDs == nil {
 		return errors.New("decode osdmap: missing epoch or OSDs")
 	}
-	result.OSDMapEpoch = *dump.Epoch
-	for _, osd := range *dump.OSDs {
+	result.OSDMapEpoch = int(*dump.Epoch)
+	for _, osd := range dump.OSDs {
 		if osd.ID == nil || *osd.ID < 0 || osd.Up == nil || osd.In == nil {
 			return errors.New("decode osdmap: OSD entry is incomplete")
 		}

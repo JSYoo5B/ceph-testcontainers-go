@@ -11,20 +11,24 @@ for each daemon role, and what an image must contain.
 
 The consumer selects the Ceph release, distribution, registry and build,
 then passes that reference to `Run` or supplies role images through
-`ImageOptions.WithImageSet`. For example, this published, pruned Tentacle
-aggregate supplies every baseline role:
+`ImageOptions.WithImageSet`. The official upstream image of a release
+supplies every role and every tool the module runs, and the examples use it:
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all
+quay.io/ceph/ceph:v20.2.5
 ```
 
-The tag is a multi-architecture manifest for `linux/amd64` and
-`linux/arm64`; Docker pulls the variant of the engine's native architecture.
-[ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
-publishes every image as `<variant>-<release>-<role>` and replaces a
-published image under the same tag when it is rebuilt, for example after a
-packaging correction or when a role gains a binary the module needs. A
-selected tag therefore follows compatible rebuilds without a new module version.
+This repository's own tests use a different source to save pull time and
+disk space. [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
+builds smaller [role images](#role-images) from the official packages and
+publishes them as `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
+such as `official-<release>-essential` or the `official-<release>-all`
+aggregate. An `official-*` tag names the package source; it is not the
+upstream Quay image. Those tags are multi-architecture manifests for
+`linux/amd64` and `linux/arm64`, and a rebuild replaces the image under the
+same tag, for example after a packaging correction or when a role gains a
+binary the module needs. Use them only when the smaller pulls matter to you;
+the module does not depend on them.
 
 Which build a host runs is the caller's choice, as for any image reference:
 
@@ -41,7 +45,7 @@ Which build a host runs is the caller's choice, as for any image reference:
   later fixture container. Record `docker image inspect` output for the
   containers in your own test run when you need exact-build evidence.
 
-Use [`preflight.ObserveImages`](../../ceph/preflight/README.md#image-requirements)
+Use [`preflight.ObserveImages`](ceph-preflight.md#image-requirements)
 to check the image requirements of selected operations before starting the
 fixture. An observed contract does not certify every role requirement or
 predict a successful fault or recovery. Engine prerequisites have their own
@@ -53,7 +57,7 @@ it starts each container, so any image that meets the
 [requirements](#role-images) can be selected.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image)
 ```
 
@@ -61,33 +65,48 @@ cluster, err := ceph.Run(ctx, image)
 
 | Release | Status | Tested image |
 | --- | --- | --- |
-| Tentacle 20.2.x | Repository test default; every feature on 20.2.4. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.4-all` aggregate and the `official-20.2.4-<role>` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.0, with the [known issues](known-release-issues.md) of that release; repository tests default to Tentacle | Published official role images, the `official-21.2.0-<role>` tags; official amd64 requires x86-64-v3 |
-| Squid 19.2.x | Supported on 19.2.5, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.5-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.5` |
+| Tentacle 20.2.x | Repository test default; every feature on 20.2.5. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.5-all` aggregate and the `official-20.2.5-<role>` role tags |
+| Umbrella 21.2.x | Periodic CI on 21.2.1, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.1-<role>` tags; official amd64 requires x86-64-v3 |
+| Squid 19.2.x | Supported on 19.2.7, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.7-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.7` |
 
 Support is established on the patch each row names: the repository's
-continuous integration runs its test suites on 20.2.4, 21.2.0 and 19.2.5 (see
+continuous integration runs its test suites on 20.2.5, 21.2.1 and 19.2.7 (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
 
-- Squid 19.2.6: RGW multisite cannot start, because the master gateway
-  refuses a secondary zone's `realm pull`; see
+- Squid 19.2.6: RGW multisite starts only in a test binary built with the
+  `ceph_bug_79803` tag, because the master gateway refuses a secondary zone's
+  `realm pull` otherwise; see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926),
-  which holds the guidance. When Periodic `discovery` draws 19.2.6, it runs
-  `TestMultiClusterRGWMultisite` there as a control next to its sampled core
-  tests. The CephFS entries of the known issues that name 19.2.6
+  which holds the guidance. When a Periodic sample draws 19.2.6, it builds
+  that cell with the tag and runs `TestMultiClusterRGWMultisite` there next
+  to its sampled tests. The CephFS entries of the known issues that name 19.2.6
   were run on it and behaved as on 19.2.5. Nothing else of the fixture has
   been run on 19.2.6, so its other behaviour is untested.
+- Squid 19.2.0 to 19.2.3 have neither the MGR command
+  `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
+  19.2.4. Without the first, `subvolume.Subvolume.CreateSnapshot` and
+  `subvolume.SnapshotInfo` cannot confirm a snapshot's frozen data path, and
+  without the second, `cephfsmirror.Container.RemoveDirectory`,
+  `RebalanceDirectories`, `BeginDirectoryAddition` and `BeginDirectoryRemoval`
+  cannot read the directory policy. Each of them returns `ceph.ErrUnsupported`
+  before any change when the active MGR does not list its command. A Periodic
+  sample that draws one of these patches asserts that refusal in the tests
+  that need the commands, and returns there. The tests expect the refusal
+  from the release number, not from the fixture's own detection, so on any
+  other release a refusal fails them.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
-- Other patches, such as Tentacle 20.2.5 and Squid 19.2.7, appear as fixed or
+- Other patches, such as Tentacle 20.2.4 and Squid 19.2.5, appear as fixed or
   affected releases in the known issues and the experiment cases, and
-  Periodic `discovery` can sample a few core tests on them (see
-  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.7 it also
+  a Periodic sample can draw release-matrix tests on them, from the pruned
+  aggregate or the upstream image (see
+  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.5 it also
   runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
-  sample is not support.
+  sample is not support. The rolling upgrade test keeps its own pair,
+  [19.2.5 to 20.2.4](#rolling-upgrade-from-squid-to-tentacle).
 
 Native defects of particular releases, and limits shared across releases
 such as a daemon stranded without a MON session after its ticket expired, are
@@ -96,21 +115,22 @@ listed by service in [Known release issues](known-release-issues.md).
 To run against Squid, pass a Squid image to `Run`:
 
 ```golang
-cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.5")
+cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.7")
 ```
 
 ## Detecting the release at run time
 
 Right after the first MON starts, `Run` executes `ceph --version` in the
 first MON's essential image. The snapshot returned by `ceph.FactsOf(cluster)`
-includes that release in `CephVersion` (for example, `"20.2.4"`). The fixture
+includes that release in `CephVersion` (for example, `"20.2.5"`). The fixture
 uses it to choose commands that differ between releases.
 
 Where a tool reveals a feature, the fixture checks the tool instead of the
 release number, so that patched and stripped images behave as they are: the
-essential image's `ceph-authtool` decides Cephx key types, and the `rbd` of each
+essential image's `ceph-authtool` decides Cephx key types, the `rbd` of each
 RBD mirror setup client and each cluster's client toolkit decides namespace
-mapping. A feature that the relevant
+mapping, and the command list of the active MGR decides CephFS snapshot paths
+and the mirror's directory policy reads. A feature that the relevant
 target lacks fails before any change with `ceph.ErrUnsupported`, whose
 `*ceph.OperationError` names the target, its version and the feature. Assert
 that outcome instead of skipping on the version string; see
@@ -146,7 +166,7 @@ lists every known difference and what you can observe.
 
 | Area | Tentacle 20.2.x | Squid 19.2.x | Effect on your test |
 | --- | --- | --- | --- |
-| Cephx key types and MonMap ciphers | 20.2.4 supports `aes` and `aes256k`; earlier patches support only `aes`. | Only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
+| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | Only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
 | CephFS filesystem creation | `fs new` sets `max_mds` and `standby_count_wanted` inline. | Squid does not accept the inline settings, so the fixture runs `fs set` right after `fs new`. | None. Both forms complete before any MDS starts. |
 | RBD mirroring of named namespaces only | The default namespace is put in `init-only` mode. | Squid has no `init-only` mode, so the default namespace is put in `image` mode. | On Squid nothing in the default namespace replicates unless you enable an image explicitly. |
 | RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid has no remote namespaces and its `rbd` no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
@@ -174,7 +194,9 @@ These affect commands or client libraries you run yourself, not the typed API:
 
 `ceph.ImageSet` selects Essential, Client, CephFS, RBDAux, RGW and MGR, or an
 All image that supplies every role and may be combined only with MGR. This is
-the image model used by the module and its CI.
+the image model used by the module and its CI. Separate role images let a test
+pull only the daemons and tools its features use; this repository's CI selects
+them for that reason. One official image passed to `Run` supplies every role.
 `Run(ctx, image)` treats the image as an aggregate. Pass
 `ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(set))` to `Run` for explicit roles, with an empty
 image argument (or the set's essential image, which is not a second input); a
@@ -205,8 +227,9 @@ if err != nil { t.Fatal(err) }
 Use matching Ceph releases. The published role images are the
 `<variant>-<release>-<role>` tags of
 `ghcr.io/jsyoo5b/ceph-testcontainers-images`, for example
-`official-20.2.4-essential`; this repository keeps no digest list of them.
-The module default is the official-derived aggregate, `official-20.2.4-all`.
+`official-20.2.5-essential`; this repository keeps no digest list of them.
+The deprecated `ceph.DefaultImage` names the official-derived aggregate
+`official-20.2.4-all`.
 
 Cluster administration remains on MON/the stable multi-MON CLI. Ordinary
 RBD/CephFS and native userspace oracles use the owned lazy client toolkit;
@@ -215,6 +238,22 @@ daemons use their respective client and feature images. RGW administration
 runs in rgw without requiring a generic client. Cache daemon/plugin/socket
 stay with their consuming librbd client. OSD plugins stay with essential, and
 MGR modules with the MGR image. Caller-owned external clients remain caller-owned.
+
+### The OSD implementation
+
+Every OSD runs the classic implementation through the image's `ceph-osd`
+command: the initial OSDs, `AddOSD` and every restart. The official Umbrella
+21.2.0 image also ships the Crimson implementation, `ceph-osd-crimson`, but
+its `ceph-osd` alternatives link points to `ceph-osd-classic`, so the module
+runs the classic OSD there as well. The published essential role images keep
+only the classic implementation.
+
+The module offers no Crimson selection. Its bootstrap sets none of the MON
+settings a Crimson OSD needs (the `allow_crimson` OSDMap flag, the `crimson`
+pool flag and `crimson_cpu_num`), and its OSD script uses classic
+command-line queries. An image whose `ceph-osd` runs Crimson is therefore not
+a usable essential or OSD image: the Crimson OSD refuses to start without
+`crimson_cpu_num` and never joins the cluster.
 
 ### The MGR image
 
@@ -267,7 +306,7 @@ cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.With
   `Observer.WaitMGRModuleReady` knows only built-in modules; probe a module of
   your own through its own command. The Dashboard, which the official image
   ships and essential does not, is prepared by the
-  [`dashboard`](../../dashboard/README.md) package. The prometheus module
+  [`dashboard`](dashboard.md) package. The prometheus module
   that `Observer.ManagerMetrics` scrapes is not a baseline module either;
   the `mgr-modules` role ships it.
 - The enabled list of `ceph mgr dump` also names the release's
@@ -360,13 +399,14 @@ never installs packages at run time. This has visible consequences:
 - No `tc`, `ip`, `iptables` or `nft` in the Ceph containers. Network faults
   of the baseline are whole-endpoint Docker operations or Ceph messenger
   options (see [Fault injection](fault-injection.md)).
-- No kernel RBD mapping or kernel/FUSE CephFS mounts: clients use librbd and
-  libcephfs in user space.
+- No kernel RBD mapping or kernel/FUSE CephFS mounts by default: clients use
+  librbd and libcephfs in user space. A kernel mapping or mount is the opt-in
+  [`rbd/krbd`](rbd-krbd.md) or [`cephfs/kernelmount`](cephfs-kernelmount.md).
 - No privileged containers, host disks or LVM: OSDs default to sparse
   BlueStore files; MemStore and memory-backed BlueStore are opt-in alternatives.
 - The default cluster can run without the Dashboard, cephadm, ceph-volume,
   NFS Ganesha and iSCSI gateways. Include the Dashboard module in the MGR
-  image when using the explicit [Dashboard fixture](../../dashboard/README.md).
+  image when using the explicit [Dashboard fixture](dashboard.md).
 
 Extra tools and services for your own tests (go-ceph programs, S3 SDKs, a
 Vault server for RGW server-side encryption, and so on) belong in their own
@@ -405,14 +445,14 @@ sends, on the whole interface or only to selected peers, families and TCP
 ports, and with `NetworkProfile.Direction` also what peers send to it (shaped
 at the peers' endpoints). The module checks the kernel's `prio` qdisc and u32
 classifier in its preflight helper before it selects peers. Packet inspection
-is the separate [`capture`](../../capture/README.md) package.
+is the separate [`capture`](capture.md) package.
 
 ## One daemon from another image
 
 `DaemonOptions.WithImage` starts one new MON or MGR, and `OSDOptions.WithImage` one new
 OSD, from an image other than the cluster's essential image. They are options of
 `AddMonitor`, `AddManager` and `AddOSD`; see
-[Per-daemon images](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#DaemonOptions.WithImage) for the full contract.
+Per-daemon images for the full contract.
 
 ```golang
 osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage("registry.example/ceph:other"))
@@ -420,7 +460,7 @@ if err != nil {
 	t.Fatal(err)
 }
 // osd.Image() is "registry.example/ceph:other"; the cluster's default essential image is unchanged.
-release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.4"
+release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.5"
 ```
 
 Read this scope before relying on it:
@@ -469,11 +509,39 @@ writes is acknowledged. Tentacle MONs report the `AUTH_INSECURE_*` health
 checks for the keys Squid created, so the cluster is in `HEALTH_ERR` from the
 first Tentacle MON on; the fixture rotates no key.
 
+Before the first MON replacement, a Python worker in the Squid toolkit opens
+one librados client and one I/O context. At the source, after each MON
+replacement, MGR addition and removal, and OSD reopen, and after the final
+clean wait, the worker writes a distinct object. It checks all its writes
+and one write from each fresh batch. A separate client reads back every
+acknowledged object, including the worker's. Each reply must match the
+checkpoint sequence, object digest, process ID, startup nonce and Python
+client and I/O context identities. The worker closes both handles before
+cluster teardown.
+
+These ten checkpoints allow librados to reconnect internally. They do not
+establish continuous availability during a replacement. A worker failure
+ends the test without reopening the client.
+
 What stays on the source release: `ClusterFacts.CephVersion`, the fixture's
 Ceph CLI in the control container and the client toolkit. Command forms are
 chosen from them, so the fixture keeps using Squid command forms against the
 upgraded daemons. Mixing releases is therefore still not a general contract:
 this upgrade is one pair, run forward only. Downgrade is not attempted.
+
+### Identify the daemon that upgraded
+
+At a stable checkpoint, enumerate `Monitors(ctx)`, `Managers(ctx)` and `OSDs(ctx)` on the cluster.
+Record each role, daemon ID and container ID alongside the handle's `Version(ctx)` result.
+It reads the running daemon's admin socket and returns major.minor.patch.
+Refresh the roster after the reads and repeat any comparison affected by replacement.
+Sequential reads cannot establish a simultaneous inventory.
+
+For example, in a [bridge run](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1356) the first replacement reported 20.2.4 on mon.a while mon.b and mon.c still reported 19.2.5.
+The old mon.a handle was stale.
+`ceph versions` gave the correct counts but could not identify which MON had changed.
+Keep an absent handle, a stale handle, an unreachable socket and missing cluster reports distinct.
+None supplies a version for that daemon.
 
 ### An interrupted upgrade, resumed
 
@@ -502,13 +570,13 @@ have mixed releases, and each establishes only what it observed:
 | --- | --- | --- |
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
-| [Legacy replication destination readback](../../internal/integration/experiments/rgw_legacy_replication_destination/README.md) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
+| Legacy replication destination readback (`internal/integration/experiments/rgw_legacy_replication_destination/README.md`) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
 `radosgw-admin` cannot fetch the MON configuration of the 20.2.4 cluster. So
-the refusal of the timing profile for a gateway other than 20.2.4 was not
-reached natively. It is checked only by the Docker-free
+the refusal of the timing profile for a gateway outside its qualified
+releases was not reached natively. It is checked only by the Docker-free
 `TestPollTimingProfileOutcomeFollowsTheGatewayBinary`, which judges the
 outcome from the release the gateway's `radosgw` reports.
 
@@ -516,14 +584,9 @@ None of these runs makes another pairing, another role or a downgrade supported.
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `Run`, `FactsOf`,
-  `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`),
-  `DaemonOptions.WithImage`, the error categories.
-- [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and
-  how to write tests that hold on every release.
-- [`cephfs/mirror`](../../cephfs/mirror/README.md): `Run`, `Container.RebalanceDirectories`.
-- [`rgw/multisite`](../../rgw/multisite/README.md): `Run`, `WithTopology`,
-  `Config.SetupImage`.
-- [`rbd/mirror`](../../rbd/mirror/README.md): `Run`, namespace mapping.
-- [Testing this repository](../contributing/testing.md): running the module's
-  own suites against another image or release.
+- [`ceph`](cluster.md): `Run`, `FactsOf`, `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`), `DaemonOptions.WithImage`, the error categories.
+- [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
+- [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and how to write tests that hold on every release.
+- [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.
+- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopology`, `Config.SetupImage`.
+- [Testing this repository](../contributing/testing.md): running the module's own suites against another image or release.

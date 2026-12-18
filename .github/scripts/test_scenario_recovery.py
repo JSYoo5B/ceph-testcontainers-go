@@ -13,6 +13,7 @@ import check_scenario_recovery as checker
 import check_scenario_quiescence as original_checker
 
 
+RECORDED_PACKAGE = "github.com/jsyoo5b/ceph-testcontainers-go/internal/integration"
 FIXTURE = Path(__file__).with_name("fixtures") / "cephfs-recovery-native.log"
 PROVENANCE = FIXTURE.with_suffix(".provenance.json")
 JSON_FIXTURE = FIXTURE.with_name("cephfs-recovery-native-json.log")
@@ -28,7 +29,8 @@ def native_leaf_log(case):
     leaf = checker.required_leaf(case)
     ancestors = {checker.PARENT, leaf.rsplit("/", 1)[0], leaf}
     selected = []
-    for line in FIXTURE.read_text().splitlines():
+    # Adapt the historical package identity only in this parser control.
+    for line in FIXTURE.read_text().replace(RECORDED_PACKAGE, original_checker.PACKAGE).splitlines():
         run = re.fullmatch(r"=== RUN\s+(\S+)", line)
         passed = re.fullmatch(r"\s*--- PASS: (\S+) \([0-9.]+s\)", line)
         marker = next((marker for marker in checker.MARKERS if marker in line), None)
@@ -37,7 +39,7 @@ def native_leaf_log(case):
         elif marker and json.loads(line.split(marker, 1)[1])["case"] == leaf:
             selected.append(line)
         # The fixture was recorded before the module path changed case.
-        elif line == "PASS" or re.fullmatch(r"ok\s+" + re.escape(original_checker.FORMER_PACKAGE) + r"\s+[0-9.]+s", line):
+        elif line == "PASS" or re.fullmatch(r"ok\s+" + re.escape(original_checker.PACKAGE) + r"\s+[0-9.]+s", line):
             selected.append(line)
     return "\n".join(selected) + "\n"
 
@@ -50,6 +52,26 @@ def mutate_proof(log, marker, change, occurrence=0):
     change(proof)
     lines[index] = prefix + marker + json.dumps(proof)
     return "\n".join(lines) + "\n"
+
+
+def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
+    """Cut an actual leaf log after its two initial byte proofs and add the
+    release refusal the fixture records where the MGR lacks the directory
+    list command. Only the history is rewritten; the test lifecycle lines
+    stay as recorded."""
+    leaf = original_checker.required_leaf(case) if marker is None else marker(case)
+    kept, initial = [], 0
+    for line in log.splitlines():
+        proof = next((m for m in kind_markers if m in line), None)
+        if proof is None:
+            kept.append(line)
+        elif original_checker.BYTES_MARKER in line and json.loads(line.split(proof, 1)[1])["stage"] == "initial":
+            kept.append(line)
+            initial += 1
+            if initial == 2:
+                kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
+                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
+    return "\n".join(kept) + "\n"
 
 
 class RecoveryCoverageTests(unittest.TestCase):
@@ -120,7 +142,7 @@ class RecoveryCoverageTests(unittest.TestCase):
         for log in (self.log.replace("--- PASS:", "--- SKIP:", 1),
                     self.log.replace("--- PASS:", "--- FAIL:", 1),
                     self.log.replace("\nPASS\n", "\n"), self.log.replace("\nPASS\n", "\nPASS\nPASS\n"),
-                    self.log.replace(original_checker.FORMER_PACKAGE, "example.com/foreign/package"),
+                    self.log.replace(original_checker.PACKAGE, "example.com/foreign/package"),
                     self.log + "ok\t" + original_checker.PACKAGE + "\t1.00s\n",
                     self.log + "FAIL\n", self.log + "panic: test timed out\n"):
             self.assert_rejected(log)
@@ -188,6 +210,35 @@ class RecoveryCoverageTests(unittest.TestCase):
         for key, value in (("original_removals", 2), ("kind", "directory"), ("stage", "unknown")):
             self.assert_rejected(mutate_proof(self.log, checker.REPLAY_MARKER, lambda proof: proof.update({key: value})))
 
+    def test_a_directory_release_refusal_is_the_whole_leaf_only_after_the_initial_bytes(self):
+        case = "process-recovery-bridge-directory"
+        refused = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS)
+        result = checker.validate(refused, case)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(len(result["release_refusals"]), 1)
+        peer = "process-recovery-bridge-peer"
+        self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(peer), peer, checker.required_leaf,
+                                                           checker.PROOF_MARKERS), peer)["passed"])
+        line = next(row for row in refused.splitlines() if checker.REFUSAL_MARKER in row)
+        full = native_leaf_log(case)
+        lost = next(row for row in full.splitlines() if checker.LOST_MARKER in row)
+        for log in (refused.replace(line + "\n", ""),
+                    full.replace(lost, line + "\n" + lost),
+                    line + "\n" + refused.replace(line + "\n", ""),
+                    refused.replace(line, line + "\n" + line),
+                    refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
+                    refused.replace('"kind": "directory"', '"kind": "peer"')):
+            self.assertFalse(checker.validate(log, case)["passed"])
+
+    def test_a_release_with_the_directory_list_cannot_shorten_the_history(self):
+        case = "process-recovery-bridge-directory"
+        for version in ("19.2.0", "19.2.1", "19.2.2"):
+            log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
+            self.assertTrue(checker.validate(log, case)["passed"])
+        for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
+            log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
+            self.assertFalse(checker.validate(log, case)["passed"], version)
+
     def test_unknown_case_and_cli_false_green_or_missing_log_fail(self):
         for case in ("all", "process-recovery", "process-recovery-bridge", "", "process-recovery-host-peer/phase"):
             with self.assertRaises(ValueError):
@@ -209,7 +260,7 @@ class RecoveryCoverageTests(unittest.TestCase):
 class RecoveryJSONCoverageTests(unittest.TestCase):
     def setUp(self):
         self.case = "process-recovery-bridge-peer"
-        self.raw = JSON_FIXTURE.read_text()
+        self.raw = JSON_FIXTURE.read_text().replace(RECORDED_PACKAGE, original_checker.PACKAGE)
         self.rows = [json.loads(line) for line in self.raw.splitlines()]
 
     def assert_rejected(self, rows):
@@ -302,8 +353,13 @@ class RecoveryJSONCoverageTests(unittest.TestCase):
                 self.assertFalse(checker.validate_json(raw, self.case)["passed"])
 
     def test_cli_json_requires_explicit_format_and_complete_structured_history(self):
+        self.assertFalse(checker.validate_json(JSON_FIXTURE.read_text(), self.case)["passed"])
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        adapted = Path(temporary.name) / "current.json"
+        adapted.write_text(self.raw)
         for options, code in (([], 1), (["--format", "go-json"], 0)):
-            result = subprocess.run([sys.executable, checker.__file__, str(JSON_FIXTURE), "--case", self.case, *options],
+            result = subprocess.run([sys.executable, checker.__file__, str(adapted), "--case", self.case, *options],
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, code, result.stderr)
             self.assertEqual(json.loads(result.stdout)["passed"], code == 0)

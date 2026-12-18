@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd",
-  "count": 32,
+  "count": 37,
   "entries": [
     {
       "current": "rbd.Container",
@@ -68,6 +68,34 @@
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, pool, namespace, image string) (*ImageClientStatus, error)",
       "proposed": "rbd.ImageClients",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImageClientsWatch",
+      "kind": "type",
+      "proposed": "rbd.ImageClientsWatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImageClientsWatch.Events",
+      "kind": "method",
+      "signature": "func() \u003c-chan ImageClientsWatchEvent",
+      "receiver": "*ImageClientsWatch",
+      "proposed": "rbd.ImageClientsWatch.Events",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImageClientsWatch.Stop",
+      "kind": "method",
+      "signature": "func() error",
+      "receiver": "*ImageClientsWatch",
+      "proposed": "rbd.ImageClientsWatch.Stop",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImageClientsWatchEvent",
+      "kind": "type",
+      "proposed": "rbd.ImageClientsWatchEvent",
       "decision": "baseline"
     },
     {
@@ -217,6 +245,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, client testcontainers.Container, config ImmutableObjectCache) (*ImmutableObjectCacheLease, error)",
       "proposed": "rbd.StartImmutableObjectCache",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.WatchImageClients",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, pool, namespace, image string) (*ImageClientsWatch, error)",
+      "proposed": "rbd.WatchImageClients",
       "decision": "baseline"
     },
     {

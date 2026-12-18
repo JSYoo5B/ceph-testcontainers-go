@@ -28,7 +28,7 @@ func (c *Container) bootstrapFirstMonitor(ctx context.Context, opts []testcontai
 		c.Container = mon
 	}
 	if err != nil {
-		return fmt.Errorf("run ceph monitor: %w", err)
+		return withStartupContext(ctx, "", fmt.Errorf("run ceph monitor: %w", err), startupTarget{"mon." + daemonName(0), mon})
 	}
 	config, err := readFile(ctx, mon, "/etc/ceph/ceph.conf")
 	c.bootstrap.recordConfig(config)

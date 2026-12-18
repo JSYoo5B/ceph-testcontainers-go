@@ -73,7 +73,7 @@ func (c *receiverTestClient) Exec(ctx context.Context, args []string, opts ...tc
 	case slices.Equal(args, []string{"ceph", "fsid"}) || slices.Equal(args, []string{"ceph", "--connect-timeout", "5", "fsid"}):
 		data = []byte(c.fsid + "\n")
 	case slices.Equal(args, []string{"ceph", "--connect-timeout", "5", "osd", "pool", "ls", "detail", "--format", "json"}):
-		data = fmt.Appendf(nil, `[{"pool_id":%d,"pool_name":"images","type":1,"size":2,"min_size":1,"pg_num":8}]`, c.poolID)
+		data = fmt.Appendf(nil, `[{"pool_id":%d,"pool_name":"images","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`, c.poolID)
 	case len(args) > 5 && slices.Equal(args[:4], []string{"rbd", "mirror", "pool", "info"}):
 		policy := c.policies[args[4]]
 		fields := map[string]any{"mode": policy.Mode, "mirror_uuid": policy.MirrorUUID, "remote_namespace": policy.RemoteNamespace}
@@ -1068,5 +1068,70 @@ func TestRBDReceiverStatusDecodesTheDaemonReportShape(t *testing.T) {
 	status, err := h.m.ReceiverStatus(t.Context())
 	if err != nil || !status.Ready || !status.Daemons["a"].NamespaceDiscovered {
 		t.Fatalf("Ceph 19 daemon report: %+v %v", status, err)
+	}
+}
+
+func TestSquidFailedPoolWithoutDefaultReplayer(t *testing.T) {
+	h := newReceiverHarness(t, "", "", 1)
+	failed := `{"pool":"images","peer":"uuid: ` + receiverPeerUUID + ` cluster: source client: ` + receiverPeerClient + `","state":"error","namespaces":[]}`
+	d := h.daemons[0]
+	d.status = `{"pool_replayers":[` + failed + `]}`
+	status, err := h.m.ReceiverStatus(t.Context())
+	if err != nil || status.Ready || status.Daemons["a"].PoolState != "error" || status.Daemons["a"].NamespaceDiscovered || status.DaemonProblems["a"] != "receiver-pool-not-running" {
+		t.Fatalf("failed pool: %+v %v", status, err)
+	}
+	for _, bad := range []string{strings.Replace(failed, "error", "running", 1), strings.Replace(failed, "[]", "null", 1)} {
+		d.status = `{"pool_replayers":[` + bad + `]}`
+		if _, err := h.m.ReceiverStatus(t.Context()); !IsObservationGuard(err) {
+			t.Fatalf("invalid row: %v", err)
+		}
+	}
+}
+
+func TestReceiverShutdownDuringDiscovery(t *testing.T) {
+	for _, mode := range []string{"empty", "exec", "live", "recheck"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newReceiverHarness(t, "", "", 1)
+			d := h.daemons[0]
+			d.status = ""
+			d.hook = func(_ context.Context, _ int) {
+				switch mode {
+				case "exec":
+					d.statusErr = errors.New("exec interrupted")
+					d.state.Running = false
+				case "empty":
+					d.state.Running = false
+				case "recheck":
+					d.stateErr = errors.New("inspect interrupted")
+				}
+			}
+			status, err := h.m.ReceiverStatus(t.Context())
+			switch mode {
+			case "live":
+				if !IsObservationGuard(err) {
+					t.Fatalf("live malformed: %v", err)
+				}
+			case "recheck":
+				if err == nil || IsObservationGuard(err) {
+					t.Fatalf("recheck: %v", err)
+				}
+			default:
+				if err != nil || status.Ready || status.Daemons["a"].Running {
+					t.Fatalf("shutdown: %+v %v", status, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMirrorObservationGuard(t *testing.T) {
+	query := rbdReceiverQuery(t.Context(), "query", errors.New("transport"))
+	if IsObservationGuard(nil) || IsObservationGuard(query) {
+		t.Fatal("query or nil classified as guard")
+	}
+	for _, guard := range []error{rbdReceiverGuard("receiver"), rbdImageGuardError("image")} {
+		if !IsObservationGuard(errors.Join(query, fmt.Errorf("wrapped: %w", guard))) {
+			t.Fatal("missed guard")
+		}
 	}
 }

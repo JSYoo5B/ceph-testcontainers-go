@@ -41,6 +41,19 @@ const (
 	// per address. Ceph 19 hands the whole value to smtplib as one
 	// recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
+	// CapabilityCephFSSnapshotPath is the MGR command that reads a
+	// subvolume snapshot's frozen data path (Squid 19.2.4 and later).
+	// Without it subvolume.CreateSnapshot and SnapshotInfo are refused.
+	CapabilityCephFSSnapshotPath capabilityID = "fs subvolume snapshot getpath"
+	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
+	// filesystem's native mirroring policy (Squid 19.2.4 and later).
+	// Without it the mirror fixture refuses the directory operations that
+	// read the policy.
+	CapabilityCephFSMirrorDirectoryList capabilityID = "fs snapshot mirror ls"
+	// CapabilityCephFSPausePurging is the volumes module option
+	// mgr/volumes/pause_purging, which holds the subvolume purge queue
+	// (Squid 19.2.5 and later). Without it, setting the option is refused.
+	CapabilityCephFSPausePurging capabilityID = "mgr/volumes/pause_purging"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -48,14 +61,19 @@ const (
 // from a release prefix of its own.
 type releaseCapability struct {
 	ID capabilityID
-	// detect probes the target that runs the operation. A row with a probe
+	// Detect probes the target that runs the operation. A row with a probe
 	// never looks at the release, so a patched image is classified by what
 	// it actually has.
 	Detect func(t *testing.T, ctx context.Context, cluster *ceph.Container) bool
-	// releases classifies the rows that no tool reveals, by major release.
+	// Releases classifies the rows that no tool reveals, and the rows whose
+	// fixture detection the contract must not trust to set its own
+	// expectation, by major release.
 	// Every supported release is listed; a release that is not is an
 	// explicit failure of the test configuration, not a guess.
 	Releases map[int]bool
+	// FirstPatch narrows a supported major release of Releases to its
+	// stable patches from FirstPatch[major] on (major.2.FirstPatch[major]).
+	FirstPatch map[int]int
 	// refusal is the text of the classified error the fixture returns where
 	// the capability is missing. Empty when the fixture does not refuse and
 	// the contract proves the behaviour another way.
@@ -88,6 +106,29 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		// requests the user signs are still admitted.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-scope rate limits need Ceph 20 or later",
+	},
+	CapabilityCephFSSnapshotPath: {
+		ID: CapabilityCephFSSnapshotPath,
+		// The fixture detects the MGR command; the expectation comes from
+		// the release, so a broken detection fails instead of passing as a
+		// refusal.
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		FirstPatch: map[int]int{19: 4},
+		refusal:    "(Squid 19.2.4 and later)",
+	},
+	CapabilityCephFSMirrorDirectoryList: {
+		ID:         CapabilityCephFSMirrorDirectoryList,
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		FirstPatch: map[int]int{19: 4},
+		refusal:    "(Squid 19.2.4 and later)",
+	},
+	CapabilityCephFSPausePurging: {
+		ID: CapabilityCephFSPausePurging,
+		// Only setting the option reveals it. The expectation comes from
+		// the release, so a refusal on a release that has it fails instead
+		// of passing as a missing capability.
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		FirstPatch: map[int]int{19: 5},
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
@@ -136,10 +177,24 @@ func ClassifyRelease(row releaseCapability, version string) (bool, error) {
 		return false, errors.New("capability " + string(row.ID) + " has no expectation for Ceph " + version +
 			"; add the release to releaseCapabilities after observing it")
 	}
+	if first, narrowed := row.FirstPatch[major]; supported && narrowed {
+		match := cephStablePattern.FindStringSubmatch(version)
+		if match == nil {
+			return false, errors.New("capability " + string(row.ID) + ": Ceph " + version + " is not a stable patch release")
+		}
+		patch, err := strconv.Atoi(match[1])
+		if err != nil {
+			return false, errors.New("capability " + string(row.ID) + ": " + err.Error())
+		}
+		return patch >= first, nil
+	}
 	return supported, nil
 }
 
-var cephReleasePattern = regexp.MustCompile(`^(\d+)\.\d+\.\d+$`)
+var (
+	cephReleasePattern = regexp.MustCompile(`^(\d+)\.\d+\.\d+$`)
+	cephStablePattern  = regexp.MustCompile(`^\d+\.2\.(\d+)$`)
+)
 
 func cephMajor(version string) (int, error) {
 	match := cephReleasePattern.FindStringSubmatch(version)

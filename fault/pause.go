@@ -52,6 +52,9 @@ type PauseLease struct {
 // containers are removed; resume explicitly before removing a caller-owned
 // container.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func Pause(ctx context.Context, c *ceph.Container, ctr testcontainers.Container) (*PauseLease, error) {
 	return pauseContainerInCluster(ctx, c, ctr, func(ctx context.Context) (containerPauseClient, error) {
@@ -88,7 +91,7 @@ func pauseContainerInCluster(ctx context.Context, c *ceph.Container, ctr testcon
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.ContainerPause, id)
 		if err != nil {
 			pause, _ = previous.(*PauseLease)
-			return err
+			return overlapError(previous, err)
 		}
 		docker, err := connect(ctx)
 		if err == nil {

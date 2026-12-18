@@ -9,7 +9,7 @@ described in [Continuous integration](ci.md).
 | Layer | Location | Needs Docker | Selected by |
 | --- | --- | --- | --- |
 | Unit tests | Next to the code, no build tags | No | `go test ./...` |
-| Package examples | `examples_test.go` in `ceph`, `rbd`, `cephfs`, `rgw`, `fault`; `*_example_test.go` in `override` | No (Docker examples are only compiled) | `go test ./...` |
+| [Go examples](documentation.md#go-example-tests) | `Example...` functions in package test files | No (Docker examples are only compiled) | `go test ./...` |
 | Ceph integration tests | `internal/integration`, its `rbd`, `cephfs` and `rgw` test packages and its `experiments/<case>` packages, plus `*_integration_test.go` in `ceph`, `rbd/mirror`, `internal/debugoverhead` and `internal/capturearchive` | Yes, plus Ceph images | Build tags |
 | Docker environment tests | `internal/dockerbridge` and `capture`, `*_integration_test.go` | Docker only | Build tags |
 | CI tooling tests | `.github/scripts/test_*.py` | No | `python3 -m unittest` |
@@ -26,7 +26,8 @@ Integration tests are excluded by build tags, not by `t.Skip`. The skips that
 exist only report a missing environment prerequisite of a local run, for
 example an undeclared `CEPH_TEST_NETWORK` mode (`harness.NetworkModes`), an
 engine without NBD (`TestDesktopRBDOverNBD`) or without the kernel RBD or
-CephFS client (`desktop_kernel_clients`), or the cgroup controls, memory or
+CephFS client (`krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`,
+`kernel_client_recovery`), or the cgroup controls, memory or
 filesystem headroom of a resource scenario, or a host without `python3` for a
 pure fixture that compiles a script. CI counts every skip as a
 failure; see [CI](ci.md). A plain
@@ -39,14 +40,14 @@ fails instead of passing. An `Example...` that starts a cluster has no
 The checks without Docker need:
 
 - GNU make (or a compatible `make`).
-- Go 1.21 or newer. It downloads the `toolchain` that [go.mod](../../go.mod)
+- Go 1.21 or newer. It downloads the `toolchain` that `go.mod`
   names (go1.26.10, which `make vulncheck` needs) when the installed one is
   older, unless `GOTOOLCHAIN=local` is set.
 - A C toolchain that cgo can use (`gcc` or `clang` as `CC`) on a platform the
   race detector supports, such as linux/amd64, linux/arm64, darwin/amd64 or
   darwin/arm64. Only `make race`, which `make check` runs, needs it: it sets
   `CGO_ENABLED=1`, and every other target builds with `CGO_ENABLED=0`.
-- Python 3.9 or later for `.github/scripts`.
+- Python 3.11 or later for `.github/scripts`. The desktop scripts support Python 3.9.
 - [golangci-lint](https://golangci-lint.run/) v2, at the version that the
   Code checks workflow pins (`.github/workflows/code.yml`, also named in the
   Makefile's `lint` comment).
@@ -90,7 +91,7 @@ external module preparation:
 | device-mapper `delay` and `flakey` | not built | the delay window of `TestBlockDeviceFault` is recorded as not eligible; it runs on GitHub-hosted runners |
 | FUSE | built in | `TestCephFSFuseMount` runs |
 | NBD | built in | `TestDesktopRBDOverNBD` (optional batch `desktop_capabilities`) maps an RBD image through `rbd-nbd` |
-| kernel RBD and kernel CephFS clients | not built | the fixtures use librbd and libcephfs; `TestDesktopRBDKernelClient` and `TestDesktopCephFSKernelMount` (optional batch `desktop_kernel_clients`) run after you load your own modules |
+| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount` and `kernel_client_recovery` run then |
 
 No test or fixture operation loads a kernel module or changes a Desktop
 setting. To load modules that you build and supply, use the explicit
@@ -101,8 +102,10 @@ and reassessing them after every Desktop update, is up to you.
 
 ## Local checks without Docker
 
-These start no container. Run them before pushing; together they cover the
-Docker-free jobs of [Code checks](ci.md#code-checks):
+Run `make pre-push` from the repository root with the
+[prerequisites](#prerequisites) above. It starts no containers and stops at
+the first failed stage. To diagnose a failure, rerun the corresponding
+command below. These are the stages in execution order:
 
 ```sh
 make check        # make test, make race, make vet and make tag-compile
@@ -114,17 +117,19 @@ python3 -m unittest discover -s internal/integration/goceph -p test_run.py
 python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
 ```
 
-The separate targets of `make check`:
+To rerun just one part of `make check`:
 
 ```sh
-make test         # CGO_ENABLED=0 go test -mod=readonly ./...
+make test         # CGO_ENABLED=0 go test -mod=readonly ./..., then ./rgw/multisite/ under each bug tag and both
 make race         # CGO_ENABLED=1 go test -mod=readonly -race ./...
 make vet          # CGO_ENABLED=0 go vet -mod=readonly ./...
 make tag-compile  # test-only-code and test-double checks, then compile the tag unions below
-make vulncheck    # govulncheck on every scanned platform and tag set
 ```
 
-Some changes need more:
+Run `make vulncheck` separately for the [vulnerability scan](ci.md#vulnerability-check).
+[Code checks](ci.md#code-checks) describes the hosted jobs.
+
+Some changes need additional checks outside `make pre-push`:
 
 - A public API change: regenerate and approve its catalogue and run
   `go run ./internal/tools/apinaming check` (see
@@ -132,7 +137,7 @@ Some changes need more:
 
 - An image requirement change: compare the library's operation registry with
   the images repository's documented contracts, as
-  [Image requirement checks](../guides/image-requirements.md) describes:
+  [Image requirement checks](../internals/image-requirements.md) describes:
 
   ```sh
   python3 .github/scripts/check_image_requirements.py --images-root ../ceph-testcontainers-images
@@ -140,8 +145,9 @@ Some changes need more:
 - A change under `.github/workflows`: run actionlint as Code checks does:
 
   ```sh
-  go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 \
-    -shellcheck= -pyflakes= -ignore 'property "check_run_id" is not defined'
+  go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
+    -shellcheck= -pyflakes= -ignore 'property "check_run_id" is not defined' \
+    -ignore 'unexpected key "cache-mode" for "(workflow|job)" section'
   ```
 
 - A change to what a fixture does to a cluster or observes: an integration
@@ -158,8 +164,12 @@ because none of them sets `integration` together with a batch tag, and
 `make lint` does not see them either.
 `make tag-compile` cannot check every CI batch's helper dependencies;
 [`plan --verify`](#verify-batch-profiles-before-pushing) compiles every
-required and optional profile, which takes several minutes. See
-[Vulnerability check](ci.md#vulnerability-check) for the `vulncheck` policy.
+required and optional profile, which takes several minutes.
+
+The standard and calibration lint configurations cover the default compatibility branches.
+They exclude both tagged variants, `ceph_bug_79803` and `ceph_bug_74579`.
+The two tags are independent and compose.
+`make tag-compile` compiles each tagged variant separately and together and checks the test-support boundary for each.
 
 ## Build tags
 
@@ -297,12 +307,19 @@ Other optional batches include `native_shuffle`, `cephfs_fuse`,
 `cephfs_fscrypt` and `osd_encrypted_store`. Native experiments report
 `REPRODUCED` or `NOT_REPRODUCED` after their prerequisites and observations
 succeed. See [Experiment result lines](#experiment-result-lines) for how to
-interpret the result. `cephfs_fuse` needs `/dev/fuse`,
+interpret the result.
+
+#### CephFS mount prerequisites
+
+`cephfs_fuse` needs `/dev/fuse`,
 `CAP_SYS_ADMIN` and `apparmor=unconfined`, which a rootful engine whose kernel
 has FUSE allows: a Linux Docker Engine, or Docker Desktop (see
 [Native regressions](ci.md#native-regressions)). `cephfs_fscrypt` needs the same
 privileges and, for its kernel subtest, a host kernel with the ceph filesystem
 type already registered.
+Both batches report the missing requirement and fail without loading modules or skipping.
+
+#### Block I/O faults
 
 `block_io` (`TestBlockIOMainDeviceRecovery` and
 `TestBlockIORecoveryReadDeadline` in `internal/integration`) qualifies
@@ -312,7 +329,9 @@ another contract-1 helper instead. The engine host must already have loop
 devices and device-mapper with the `linear` and `error` targets. A missing
 `delay` target is recorded as not eligible, and fails the batch when
 `CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
-[`fault/blockio` README](../../fault/blockio/README.md).
+[Block I/O faults](../guides/fault-blockio.md).
+
+#### Encrypted OSD store
 
 `osd_encrypted_store` (`TestEncryptedBlockDeviceOSD` in `internal/integration`)
 runs one BlueStore OSD on a linear device-mapper node over a LUKS2 dm-crypt
@@ -343,6 +362,27 @@ CGO_ENABLED=0 go test -tags all,osd_encrypted_store -count=1 -v -timeout=30m \
   -run '^TestEncryptedBlock(DeviceOSD|StoreKeepsACollidingMapping)$' ./internal/integration
 ```
 
+#### Kernel client owner loss
+
+The controller kills a separate owner with SIGKILL during creation, after creation and after SUT hand-off.
+Ryuk removes the victim's helpers, consumers and clusters.
+The test checks that a conflicting allocation is refused and a busy device is retained.
+A later process calls [kernelclient.Recover](../guides/ceph-kernelclient.md#recovery) and verifies each release independently in the engine kernel.
+Live mappings and mounts in both the controller's and the victim's cluster must survive, as must a replacement using a released device number.
+Fresh I/O checks that the surviving clients still work.
+
+#### Fixture process interruption
+
+The child process receives SIGKILL during container creation or after a successful RADOS write and read.
+Other runs end after I/O through a Go test timeout or an unrecovered panic.
+The controller records the child's session and its labeled containers, networks and volumes.
+Ryuk must remove them within two minutes without child cleanup.
+The controller fails on leftovers and removes them by recorded identity only.
+A foreign-session bystander must survive, a fresh fixture must start and the runtime cleanup check must find no leftovers.
+
+This probe covers one Ryuk-enabled engine.
+Workflow cancellation, runner loss, daemon or VM restart and [kernel state](../guides/ceph-kernelclient.md#three-kinds-of-cleanup) require separate evidence.
+
 ### Running tests in parallel
 
 Tests whose first statement is `harness.ParallelWhenEnabled(t)` run concurrently when
@@ -359,7 +399,7 @@ the batch declares. A missing selected role never falls back to essential.
 
 Without role variables a local run uses the internal test aggregate for every role, or
 the aggregate image in `CEPH_TEST_IMAGE`. The internal default is
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`, a release
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all`, a release
 tag: an engine that already has it keeps its local image, so run
 `docker pull` on it to pick up a republished build. Every image variable
 takes whatever reference you give it (a tag, a local image, a digest
@@ -374,10 +414,12 @@ CEPH_TEST_CLIENT_IMAGE=registry.example.com/ceph:client \
 ```
 
 Tentacle 20.2.x is the default. For Squid, set
-`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.5`, the patch CI runs; other patches
+`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.7`, the patch CI runs; other patches
 are covered only as far as
 [Supported releases](../guides/releases-and-images.md#supported-releases)
-says (RGW multisite cannot start on 19.2.6).
+says. For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_74579,ceph_bug_79803`
+for bootstrap and forwarded creates (see
+[Bug compatibility](../guides/bug-compatibility.md#registered-tags)).
 
 `scenario-default` and `scenario` default to `SCENARIO_IMAGE_LAYOUT=all`, which unsets
 the role variables and runs the internal test aggregate even if `CEPH_TEST_IMAGE` is
@@ -393,10 +435,10 @@ running a test:
 
 ```sh
 python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
-  --release 20.2.4 --prepare-only --output-dir artifacts/role-preparation
+  --release 20.2.5 --prepare-only --output-dir artifacts/role-preparation
 ```
 
-Use `--release 21.2.0` for Umbrella or `--release 19.2.5` for Squid, and `--roles essential` (or another list) to
+Use `--release 21.2.1` for Umbrella or `--release 19.2.7` for Squid, and `--roles essential` (or another list) to
 prepare only some roles. The script pulls only missing images, never builds,
 and refuses an existing `--output-dir`. An engine that already has a role
 tag keeps that image: `docker pull` the tag first to run what the registry
@@ -413,7 +455,8 @@ batch with `tag_scenarios.py run` or `optional` instead.
 ### Image compatibility checks
 
 `make image-compatibility` runs nine representative lifecycle, service and
-multicluster tests (the `-run` list in the Makefile) with the selected images.
+multicluster tests with the selected images.
+It compiles the normal suite with `-tags=all` and selects the nine tests with the Makefile’s `-run` expression.
 `make image-matrix` selects one published combination and runs the same tests:
 
 ```sh
@@ -422,7 +465,7 @@ make image-matrix IMAGE_VARIANT=debian IMAGE_LAYOUT=roles IMAGE_PLATFORM=linux/a
 
 `IMAGE_VARIANT` is `official`, `debian` or `ubuntu`; `IMAGE_LAYOUT` is `all`
 or `roles`; `IMAGE_PLATFORM` must be the engine's native architecture. Call
-`run_image_matrix.py` directly with `--release 19.2.5` for Squid. Whether an
+`run_image_matrix.py` directly with `--release 19.2.7` for Squid. Whether an
 image satisfies the role contract is checked by ceph-testcontainers-images,
 not by this suite.
 
@@ -456,8 +499,8 @@ each package starts its own clusters.
 | `test-all` | `-tags=all ./...` | `ALL_TEST_TIMEOUT` (180m) |
 | `integration`, `scenario-default` | `-tags=integration` | `INTEGRATION_TIMEOUT` (20m) |
 | `scenario` | One CI batch through the tag runner | the batch's own budget |
-| `multicluster` | `^TestMultiCluster` | `MULTICLUSTER_TIMEOUT` (60m) |
-| `hostnetwork` | `^TestHostNetwork` | `HOSTNETWORK_TIMEOUT` (40m) |
+| `multicluster` | `-tags=all -run ^TestMultiCluster` | `MULTICLUSTER_TIMEOUT` (60m) |
+| `hostnetwork` | `-tags=all -run ^TestHostNetwork` | `HOSTNETWORK_TIMEOUT` (40m) |
 | `image-compatibility`, `image-matrix` | Representative tests with chosen images | `IMAGE_COMPATIBILITY_TIMEOUT` (40m) |
 | `goceph-linux` | go-ceph consumer check | set by the harness |
 
@@ -485,8 +528,8 @@ with the `integration,goceph` test binary. The harness never builds or pulls
 them and needs host networking:
 
 ```sh
-CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.4-client \
-CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.4-runner \
+CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.5-client \
+CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.5-runner \
 make goceph-linux
 ```
 
@@ -798,7 +841,7 @@ Each case has a tier that decides where it runs (see
     (`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-<release>-all`),
     or the upstream tag (`quay.io/ceph/ceph:v<release>`) of a release that
     has no published aggregate. The default never names a digest
-    ([Image references](../../AGENTS.md#image-references)); the manual and
+    ([image references](module-contracts.md#image-references)); the manual and
     its examples name images by tag too. An image that no longer reproduces
     the defect is one where the defect is resolved. The result comes from the
     symptom and the prerequisites observed on the image that ran, never from
@@ -869,7 +912,7 @@ any prerequisite of its own.
   existing `--directory`, so give every run, such as each release of a
   comparison, its own (for example with a timestamp).
 - **CI triggers.** A required case runs on a pull request only when a file of
-  its directory changes, or with `ci:full`, and Periodic `rotate` can draw
+  its directory changes, or with `ci:full`, and a Periodic sample can draw
   it. Any case's batch runs on a pull request's head with
   `/ci run <batch> [on <release>]` (see
   [Running chosen batches from a comment](ci.md#running-chosen-batches-from-a-comment)).
@@ -906,7 +949,7 @@ for that defect. The manual says what each result means for the case.
 
 ### Messenger coverage manifest
 
-[`messenger_coverage.json`](../../internal/integration/testdata/messenger_coverage.json)
+`messenger_coverage.json`
 maps the environment requirements of a Messenger client to the tests that
 prove them; the
 [Messenger client fixtures guide](../guides/messenger-client-fixtures.md#coverage-manifest)
@@ -923,13 +966,13 @@ a Ceph checkout at the pinned commit:
 
 ```sh
 python3 .github/scripts/messenger_reference.py generate --source ~/ceph \
-  --commit 7f793731f1b39eb4f465e960113d2363c311b964 --release 20.2.4 \
+  --commit ed27c686770872022f4c1de04f6b0ac5d5384ded --release 20.2.5 \
   --output internal/integration/testdata/messenger_reference.json
 ```
 
 The declaration/native-case evidence join, which connects reference
 declarations to validated receipts, is documented in
-[`messenger_evidence.py`](../../.github/scripts/messenger_evidence.py).
+`messenger_evidence.py`.
 
 ### OSD startup policy tests
 
@@ -989,7 +1032,7 @@ this table.
 - A Go timeout prints `panic: test timed out after ...` with the running
   tests. Raise the timeout only after checking that the test was progressing.
 - Ceph reports health and placement changes with a delay. Use the fixture's
-  `Wait...` methods (see [Ceph](../../ceph/README.md)).
+  `Wait...` methods (see [Ceph](../guides/cluster.md)).
 - To check that a run leaked nothing (the checker deletes nothing and assumes
   no other testcontainers-go session on the engine):
 
@@ -1327,15 +1370,13 @@ extension registry on the cluster. Shared helpers live in
 imports a client library (go-ceph, an S3 or Swift SDK) or cgo. A client
 belongs to a separate Go module, such as `internal/integration/goceph/probe`
 or `internal/integration/awssdk/probe`, or to a consumer repository; see
-[Client dependencies](../guides/api-purpose.md#client-dependencies).
+[Client dependencies](../concepts/api-purpose.md#client-dependencies).
 
 `internal/apiinventory` checks that every exported function, type, method,
 constant and variable of a public package has a godoc comment, and that each
-package keeps its usage page, `<pkg>/README.md` (for example
-[ceph/README.md](../../ceph/README.md)). The README describes what the package
-is for, the usual order of use and its concepts and limits; the API itself is
-documented in godoc, which `go doc` and pkg.go.dev show. Document a new export
-in its doc comment in the same change.
+package keeps its usage page, `<pkg>/README.md`.
+See [Writing documentation](documentation.md)
+for what belongs in the usage page and the Go doc for each export.
 
 The same tests check the per-package catalogues in
 `internal/apiinventory/catalogues/<package>/` (`declarations.json`, `members.json`,

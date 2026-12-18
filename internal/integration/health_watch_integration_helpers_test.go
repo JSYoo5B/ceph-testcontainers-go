@@ -27,42 +27,29 @@ const healthWatchPool = "tc-health-watch"
 // can carry application data.
 func awaitHealthWatchEvent(t *testing.T, w *ceph.HealthWatch, fsid string, last *uint64, gaps *int, limit time.Duration, what string, want expect.Health) ceph.HealthWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if event.Health.FSID != fsid {
-				t.Fatalf("%s: event %d reports another FSID", what, event.Sequence)
-			}
-			result, err := want.Evaluate(event.Health)
-			if err != nil {
-				t.Fatalf("%s: event %d: %v", what, event.Sequence, err)
-			}
-			if result.Matched {
-				return event
-			}
-			t.Logf("%s: event %d %s: %v", what, event.Sequence, event.Kind, result)
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.HealthWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.HealthWatchEvent) bool {
+		t.Helper()
+		if event.Payload.FSID != fsid {
+			t.Fatalf("%s: event %d reports another FSID", what, event.Sequence)
 		}
-	}
+		result, err := want.Evaluate(*event.Payload)
+		if err != nil {
+			t.Fatalf("%s: event %d: %v", what, event.Sequence, err)
+		}
+		if result.Matched {
+			return true
+		}
+		t.Logf("%s: event %d %s: %v", what, event.Sequence, event.Kind, result)
+
+		return false
+	})
 }
 
 func healthWatchCodes(event ceph.HealthWatchEvent) []string {
-	codes := make([]string, 0, len(event.Health.Checks))
-	for code, check := range event.Health.Checks {
+	codes := make([]string, 0, len(event.Payload.Checks))
+	for code, check := range event.Payload.Checks {
 		if check.Muted {
 			code += "(muted)"
 		}
@@ -73,15 +60,15 @@ func healthWatchCodes(event ceph.HealthWatchEvent) []string {
 }
 
 func healthWatchMutes(event ceph.HealthWatchEvent) []string {
-	codes := make([]string, len(event.Health.Mutes))
-	for i, mute := range event.Health.Mutes {
+	codes := make([]string, len(event.Payload.Mutes))
+	for i, mute := range event.Payload.Mutes {
 		codes[i] = mute.Code
 	}
 	return codes
 }
 
 func healthWatchMuted(event ceph.HealthWatchEvent, code string) bool {
-	return slices.ContainsFunc(event.Health.Mutes, func(m ceph.HealthMute) bool { return m.Code == code })
+	return slices.ContainsFunc(event.Payload.Mutes, func(m ceph.HealthMute) bool { return m.Code == code })
 }
 
 // testHealthWatch observes OSD_DOWN appear when an owned OSD stops, become
@@ -126,13 +113,13 @@ func testHealthWatch(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	t.Cleanup(func() { _ = w.Stop() })
 	first := <-w.Events()
 	last, gaps := first.Sequence, 0
-	if first.Kind != ceph.WatchBaseline || first.Sequence != 1 || first.Health.FSID != fsid {
+	if first.Kind != ceph.WatchBaseline || first.Sequence != 1 || first.Payload.FSID != fsid {
 		t.Fatalf("baseline = %s %+v", first.Kind, healthWatchCodes(first))
 	}
-	if result, err := (expect.Health{Forbid: []string{"OSD_DOWN"}, NoMutes: []string{"OSD_DOWN"}}).Evaluate(first.Health); err != nil || !result.Matched {
+	if result, err := (expect.Health{Forbid: []string{"OSD_DOWN"}, NoMutes: []string{"OSD_DOWN"}}).Evaluate(*first.Payload); err != nil || !result.Matched {
 		t.Fatalf("baseline already reports OSD_DOWN: %v %v", result, err)
 	}
-	t.Logf("baseline: %s codes=%v, read %v", first.Health.Status, healthWatchCodes(first), first.Finished.Sub(first.Started))
+	t.Logf("baseline: %s codes=%v, read %v", first.Payload.Status, healthWatchCodes(first), first.Finished.Sub(first.Started))
 
 	target := clusteraccess.OSDs(t, cluster)[0]
 	grace := 10 * time.Second
@@ -143,8 +130,8 @@ func testHealthWatch(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	down := awaitHealthWatchEvent(t, w, fsid, &last, &gaps, 3*time.Minute, "down", expect.Health{
 		Require: []expect.HealthCheck{{Code: "OSD_DOWN", Severity: "HEALTH_WARN", Muted: expect.HealthUnmuted, Count: 1}},
 	})
-	if down.Health.Status == "HEALTH_OK" {
-		t.Fatalf("an unmuted warning with status %s", down.Health.Status)
+	if down.Payload.Status == "HEALTH_OK" {
+		t.Fatalf("an unmuted warning with status %s", down.Payload.Status)
 	}
 	t.Logf("down: event %d %s, observed %v after the stop returned", down.Sequence, down.Kind, down.Finished.Sub(stopped))
 
@@ -168,7 +155,7 @@ func testHealthWatch(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	muted := awaitHealthWatchEvent(t, w, fsid, &last, &gaps, time.Minute, "muted", expect.Health{
 		Require: []expect.HealthCheck{{Code: "OSD_DOWN", Muted: expect.HealthMuted}}, Mutes: []string{"OSD_DOWN"},
 	})
-	t.Logf("muted: event %d %s %s codes=%v", muted.Sequence, muted.Kind, muted.Health.Status, healthWatchCodes(muted))
+	t.Logf("muted: event %d %s %s codes=%v", muted.Sequence, muted.Kind, muted.Payload.Status, healthWatchCodes(muted))
 
 	if err := target.Start(ctx); err != nil {
 		t.Fatal(err)

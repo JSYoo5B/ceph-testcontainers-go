@@ -20,34 +20,21 @@ const osdWatchPool = "tc-osd-watch"
 // while an OSD restarts.
 func awaitOSDWatchEvent(t *testing.T, w *ceph.OSDWatch, last *uint64, gaps *int, limit time.Duration, what string, match func(ceph.OSDWatchEvent) bool) ceph.OSDWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if match(event) {
-				return event
-			}
-			t.Logf("%s: event %d %s epoch %d: %+v", what, event.Sequence, event.Kind, event.Epoch, event.States)
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.OSDWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.OSDWatchEvent) bool {
+		t.Helper()
+		if match(event) {
+			return true
 		}
-	}
+		t.Logf("%s: event %d %s epoch %d: %+v", what, event.Sequence, event.Kind, event.Epoch, *event.Payload)
+
+		return false
+	})
 }
 
 func osdWatchState(event ceph.OSDWatchEvent, id int) (ceph.OSDState, bool) {
-	for _, s := range event.States {
+	for _, s := range *event.Payload {
 		if s.ID == id {
 			return s, true
 		}
@@ -92,10 +79,10 @@ func testOSDWatch(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	var last uint64
 	gaps := 0
 	baseline := awaitOSDWatchEvent(t, w, &last, &gaps, time.Second, "baseline", func(e ceph.OSDWatchEvent) bool { return e.Kind == ceph.WatchBaseline })
-	if len(baseline.States) != 3 {
+	if len(*baseline.Payload) != 3 {
 		t.Fatalf("baseline = %+v", baseline)
 	}
-	for _, s := range baseline.States {
+	for _, s := range *baseline.Payload {
 		if !s.Up || !s.In {
 			t.Fatalf("baseline OSD not up and in: %+v", s)
 		}

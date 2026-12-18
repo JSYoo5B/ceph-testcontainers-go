@@ -1,0 +1,67 @@
+{
+  "schema": "ceph-api-naming-members/v2",
+  "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
+  "package": "rbd/krbd",
+  "count": 45,
+  "types": {
+    "rbd/krbd.Btrfs": [
+      "Btrfs.FormatImage field string",
+      "Btrfs.GID field int",
+      "Btrfs.Mode field fs.FileMode",
+      "Btrfs.SizeMiB field int",
+      "Btrfs.Source field *SnapshotSource",
+      "Btrfs.UID field int"
+    ],
+    "rbd/krbd.Config": [
+      "Config.Client field *ceph.ClientConfig",
+      "Config.Cluster field *ceph.Container",
+      "Config.Exclusive field bool",
+      "Config.Filesystem field Filesystem",
+      "Config.HelperNetwork field bool",
+      "Config.Image field string",
+      "Config.Namespace field string",
+      "Config.Pool field string",
+      "Config.ReadOnly field bool",
+      "Config.Snapshot field string",
+      "Config.Timeout field time.Duration"
+    ],
+    "rbd/krbd.Container": [
+      "Container embed testcontainers.Container",
+      "Container.Device field kernelclient.RBDMapping",
+      "Container.Mount field kernelclient.RBDMount",
+      "Container.Prepared field PreparedImage",
+      "Container.RecordID field string"
+    ],
+    "rbd/krbd.Ext4": [
+      "Ext4.FormatImage field string",
+      "Ext4.GID field int",
+      "Ext4.Mode field fs.FileMode",
+      "Ext4.SizeMiB field int",
+      "Ext4.Source field *SnapshotSource",
+      "Ext4.UID field int"
+    ],
+    "rbd/krbd.PreparedImage": [
+      "PreparedImage.ID field string",
+      "PreparedImage.Name field string",
+      "PreparedImage.Namespace field string",
+      "PreparedImage.Parent field *SnapshotSource",
+      "PreparedImage.Pool field string"
+    ],
+    "rbd/krbd.SnapshotSource": [
+      "SnapshotSource.Image field string",
+      "SnapshotSource.ImageID field string",
+      "SnapshotSource.Namespace field string",
+      "SnapshotSource.Pool field string",
+      "SnapshotSource.Snapshot field string",
+      "SnapshotSource.SnapshotID field uint64"
+    ],
+    "rbd/krbd.XFS": [
+      "XFS.FormatImage field string",
+      "XFS.GID field int",
+      "XFS.Mode field fs.FileMode",
+      "XFS.SizeMiB field int",
+      "XFS.Source field *SnapshotSource",
+      "XFS.UID field int"
+    ]
+  }
+}

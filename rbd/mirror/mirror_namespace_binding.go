@@ -15,8 +15,8 @@ import (
 // Namespace is a retained read-only binding of already configured
 // namespace policies to one fixture's original pool, peer and owned cohort.
 // It owns no resources and has no independent daemon or cleanup lifecycle.
-// An actual owner Rebootstrap attempt invalidates this binding permanently;
-// after successful Rebootstrap explicitly BindNamespace again for a new view.
+// An actual owner RebootstrapPeer attempt invalidates this binding permanently;
+// after a successful RebootstrapPeer explicitly BindNamespace again for a new view.
 type Namespace struct {
 	owner *Container
 	scope rbdReceiverScope
@@ -66,9 +66,9 @@ func (scope *rbdReceiverScope) guard(m *Container) error {
 // Binding the default namespace requires an active reciprocal default policy; a
 // default namespace in init-only mode cannot be bound. Configure an extra
 // namespace pair with SourceRBD and DestinationRBD instead of a second Run,
-// then bind it here. A Rebootstrap that reaches the native bootstrap step
+// then bind it here. A RebootstrapPeer call that reaches the native bootstrap step
 // invalidates every earlier view permanently, even when it fails, and Terminate
-// invalidates them too; bind again after a successful Rebootstrap.
+// invalidates them too; bind again after a successful RebootstrapPeer.
 //
 //purpose:construction
 func (m *Container) BindNamespace(ctx context.Context, sourceNamespace, destinationNamespace string) (*Namespace, error) {

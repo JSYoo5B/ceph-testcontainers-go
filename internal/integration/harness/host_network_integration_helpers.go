@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -95,28 +94,5 @@ finally:
 
 func HostNetworkCleanupCluster(t *testing.T, cluster *ceph.Container) {
 	t.Helper()
-	t.Cleanup(func() {
-		ReleaseAfterDiagnostics(t, 3*time.Minute, func(ctx context.Context) {
-			ctrs := diagnosticContainers(t, ctx, cluster)
-			for _, ctr := range ctrs {
-				if ctr == nil {
-					continue
-				}
-				logs, err := ctr.Logs(ctx)
-				if err != nil {
-					continue
-				}
-				data, _ := io.ReadAll(logs)
-				_ = logs.Close()
-				if len(data) > 8000 {
-					data = data[len(data)-8000:]
-				}
-				t.Logf("container %s logs:\n%s", ctr.GetContainerID(), data)
-			}
-		}, func(ctx context.Context) {
-			if err := cluster.Terminate(ctx); err != nil {
-				t.Errorf("terminate host network cluster: %v", err)
-			}
-		})
-	})
+	cleanupCluster(t, cluster, 3*time.Minute)
 }

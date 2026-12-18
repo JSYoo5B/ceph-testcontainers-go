@@ -279,13 +279,12 @@ func (o *OSDContainer) AdminSocket(ctx context.Context, args ...string) ([]byte,
 
 // AdminSocket runs a command on the admin socket of this MON, which its
 // cluster must still own, and returns the command's output. args are the command
-// words, such as "status", "version" or "config", "get", "osd_heartbeat_grace";
+// words, such as "version" or "config", "get", "osd_heartbeat_grace";
 // "help" lists the daemon's commands.
 //
 // The command does not use the Messenger or Cephx: it reaches the daemon
 // through its local socket, so it works while the daemon cannot reach a
-// monitor and reports what the daemon itself has applied, for example the
-// newest OSDMap epoch in an OSD's "status". It runs in the control-plane container,
+// monitor and reports its local state. It runs in the control-plane container,
 // which shares the daemons' run directory, so it works whatever the daemon's
 // own image contains. The daemon must be running; a stopped or removed
 // daemon returns an error. A paused daemon accepts the connection but does not
@@ -307,13 +306,12 @@ func (m *MonitorContainer) AdminSocket(ctx context.Context, args ...string) ([]b
 
 // AdminSocket runs a command on the admin socket of this MGR, which its
 // cluster must still own, and returns the command's output. args are the command
-// words, such as "status", "version" or "config", "get", "osd_heartbeat_grace";
+// words, such as "version" or "config", "get", "osd_heartbeat_grace";
 // "help" lists the daemon's commands.
 //
 // The command does not use the Messenger or Cephx: it reaches the daemon
 // through its local socket, so it works while the daemon cannot reach a
-// monitor and reports what the daemon itself has applied, for example the
-// newest OSDMap epoch in an OSD's "status". It runs in the control-plane container,
+// monitor and reports its local state. It runs in the control-plane container,
 // which shares the daemons' run directory, so it works whatever the daemon's
 // own image contains. The daemon must be running; a stopped or removed
 // daemon returns an error. A paused daemon accepts the connection but does not
@@ -334,8 +332,12 @@ func (m *ManagerContainer) AdminSocket(ctx context.Context, args ...string) ([]b
 }
 
 // RotateKey replaces the Cephx key of this running OSD without a restart,
-// as cephadm's daemon key rotation does. The rotation is described at
-// ManagerContainer.RotateKey; the same steps and failure semantics apply.
+// updating its keyring and handing the pending key to the live daemon.
+// Until the MONs commit the pending key, both keys can authenticate.
+// A failed call may have changed the keys. Retry on the same handle to
+// settle outstanding commands and finish the rotation. If an earlier
+// handoff may still reach the OSD, a retry reuses that key until the
+// container restarts.
 // A handle of an OSD that Remove or Detach removed, or has begun to remove,
 // returns an error.
 //

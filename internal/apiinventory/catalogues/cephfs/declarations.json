@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs",
-  "count": 38,
+  "count": 46,
   "entries": [
     {
       "current": "cephfs.Config",
@@ -59,6 +59,22 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs.Filesystem.MDSCounters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, rank int, group string) (MDSCounterSnapshot, error)",
+      "receiver": "*Filesystem",
+      "proposed": "cephfs.Filesystem.MDSCounters",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.Filesystem.MDSPurgeQueue",
+      "kind": "method",
+      "signature": "func(ctx context.Context, rank int) (*MDSPurgeQueue, error)",
+      "receiver": "*Filesystem",
+      "proposed": "cephfs.Filesystem.MDSPurgeQueue",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs.Filesystem.MDSStatus",
       "kind": "method",
       "signature": "func(ctx context.Context) (*FilesystemStatus, error)",
@@ -91,6 +107,14 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs.Filesystem.PendingSubvolumeDeletions",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (uint64, error)",
+      "receiver": "*Filesystem",
+      "proposed": "cephfs.Filesystem.PendingSubvolumeDeletions",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs.Filesystem.Remove",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -104,6 +128,14 @@
       "signature": "func(ctx context.Context, active, standby int) (returnErr error)",
       "receiver": "*Filesystem",
       "proposed": "cephfs.Filesystem.ScaleMDS",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.Filesystem.SubtreeAuthority",
+      "kind": "method",
+      "signature": "func(ctx context.Context, directory string) (*SubtreeAuthority, error)",
+      "receiver": "*Filesystem",
+      "proposed": "cephfs.Filesystem.SubtreeAuthority",
       "decision": "baseline"
     },
     {
@@ -166,9 +198,21 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs.MDSCounterSnapshot",
+      "kind": "type",
+      "proposed": "cephfs.MDSCounterSnapshot",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs.MDSDaemonStatus",
       "kind": "type",
       "proposed": "cephfs.MDSDaemonStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDSPurgeQueue",
+      "kind": "type",
+      "proposed": "cephfs.MDSPurgeQueue",
       "decision": "baseline"
     },
     {
@@ -259,6 +303,18 @@
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, config Config, opts ...testcontainers.ContainerCustomizer) (*Filesystem, error)",
       "proposed": "cephfs.Start",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.SubtreeAuthority",
+      "kind": "type",
+      "proposed": "cephfs.SubtreeAuthority",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.SubtreeFragment",
+      "kind": "type",
+      "proposed": "cephfs.SubtreeFragment",
       "decision": "baseline"
     },
     {

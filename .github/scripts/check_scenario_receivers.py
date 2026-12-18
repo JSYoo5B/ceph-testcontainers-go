@@ -4,7 +4,8 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
-import re
+
+import go_test_log
 
 
 PARENT = "TestMultiClusterRBDReceiverReadiness"
@@ -12,10 +13,6 @@ NETWORKS = ("bridge", "host")
 SCOPES = ("scope-0", "scope-1", "scope-2", "scope-3", "scope-4")
 SELECTORS = {network: "^" + PARENT + "$/^" + network + "$" for network in NETWORKS}
 PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/rbd"
-# Logs produced while the scenario was in the single integration package.
-UNSPLIT_PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration"
-# Logs produced before the module path took the GitHub owner's casing.
-FORMER_PACKAGE = "github.com/jsyoo5b/ceph-testcontainers-go/internal/integration"
 
 
 def required_leaves(network):
@@ -37,28 +34,10 @@ def validate(log, network, execution="go-test"):
     # Go buffers subtest results and reports their completed tree in preorder:
     # parent, network, then scopes. Completion still precedes package PASS.
     expected_passes = expected_runs
-    runs, passes, failures, skipped, package_passes, package_success = [], [], [], [], [], []
-    package_other = []
-    run_positions, pass_positions = {}, {}
-    lines = log.splitlines()
-    for index, line in enumerate(lines):
-        run = re.fullmatch(r"=== RUN\s+(\S+)", line)
-        if run:
-            runs.append(run[1])
-            run_positions[run[1]] = index
-        result = re.fullmatch(r"\s*--- (PASS|FAIL|SKIP): (\S+) \([0-9.]+s\)", line)
-        if result:
-            {"PASS": passes, "FAIL": failures, "SKIP": skipped}[result[1]].append(result[2])
-            if result[1] == "PASS":
-                pass_positions[result[2]] = index
-        if re.match(r"^FAIL(?:\s|$)|^panic:", line):
-            failures.append("package failure")
-        if line == "PASS":
-            package_passes.append(index)
-        if re.fullmatch(r"ok\s+(?:" + "|".join(map(re.escape, (PACKAGE, UNSPLIT_PACKAGE, FORMER_PACKAGE))) + r")\s+[0-9.]+s", line):
-            package_success.append(index)
-        elif re.match(r"^ok(?:\s|$)", line):
-            package_other.append(index)
+    parsed = go_test_log.Log(log.splitlines())
+    runs, passes, failures, skipped = parsed.runs, parsed.passes, parsed.failures, parsed.skips
+    run_positions, pass_positions = parsed.run_positions, parsed.pass_positions
+    package_passes = parsed.package_passes
     errors = []
     if tuple(runs) != expected_runs:
         errors.append("receiver RUN inventory/order differs from the selected network and five scopes")
@@ -68,12 +47,7 @@ def validate(log, network, execution="go-test"):
         errors.append("receiver log contains failed tests or a package failure")
     if skipped:
         errors.append("receiver log contains skipped tests")
-    if execution == "test-binary":
-        last = max((index for index, line in enumerate(lines) if line.strip()), default=-1)
-        completed = (len(package_passes) == 1 and not package_success and not package_other
-                     and package_passes[0] == last)
-    else:
-        completed = len(package_passes) == 1 and len(package_success) == 1 and package_passes[0] < package_success[0]
+    completed = parsed.completed(PACKAGE, execution)
     if not completed:
         errors.append("receiver log lacks exactly one completed successful Go package")
     if tuple(runs) == expected_runs and tuple(passes) == expected_passes:

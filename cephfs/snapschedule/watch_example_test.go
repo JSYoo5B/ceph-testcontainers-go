@@ -16,7 +16,7 @@ import (
 // snapshots and pruned one, whatever the number of events that took. This
 // example is compiled, not run.
 func ExampleLease_Watch() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {
@@ -70,12 +70,12 @@ func ExampleLease_Watch() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if !event.Status.Active {
+		if !event.Payload.Active {
 			fmt.Println("the module deactivated the schedule")
 			return
 		}
-		if event.Status.Created >= 3 && event.Status.Pruned >= 1 {
-			fmt.Printf("created %d, pruned %d, last at %s\n", event.Status.Created, event.Status.Pruned, event.Status.Last)
+		if event.Payload.Created >= 3 && event.Payload.Pruned >= 1 {
+			fmt.Printf("created %d, pruned %d, last at %s\n", event.Payload.Created, event.Payload.Pruned, event.Payload.Last)
 			return
 		}
 	}

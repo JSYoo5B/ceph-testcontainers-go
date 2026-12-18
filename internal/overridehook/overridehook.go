@@ -35,8 +35,9 @@ const (
 	// registry only records it for overlap and identity: Terminate does not
 	// undo it, the entry ends with the cluster.
 	Blocklist Kind = "Blocklist"
-	// OSDFlag tracks one global OSDMap flag per token. Terminate does not
-	// undo it: the OSDMap ends with the cluster.
+	// OSDFlag tracks global flags by token and individual flags by OSD ID
+	// and token. A global and an individual flag can share the same token.
+	// Terminate leaves both in place. The OSDMap ends with the cluster.
 	OSDFlag Kind = "OSDFlag"
 	// MGRModule tracks the override of one MGR module per module name. The
 	// registry only records it for overlap and identity: Terminate does not
@@ -75,6 +76,8 @@ type hooks interface {
 	OpenDebugTarget(ctx context.Context, c *ceph.Container, daemon string) (any, error)
 	DebugWindows(c *ceph.Container) any
 	CheckDebugGeneration(gen hookreg.DebugGeneration, err error, wantIdentity, daemon string) (changed bool, _ error)
+	IndividualNoOut(ctx context.Context, c *ceph.Container, id int) (string, string, bool, error)
+	SetIndividualNoOut(ctx context.Context, c *ceph.Container, id int, enabled bool) error
 	OSDMapFlags(ctx context.Context, c *ceph.Container) ([]string, error)
 	SetOSDFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool) error
 	ValidMGRModuleName(name string) bool
@@ -388,4 +391,14 @@ func WaitMGRConfigDelivery(ctx context.Context, c *ceph.Container, name, key, va
 // bootstrap fixes every connection mode. It needs no lock.
 func MessengerPolicySettings(c *ceph.Container, policy ceph.MessengerPolicy) ([]ceph.ConfigSetting, error) {
 	return get().MessengerPolicySettings(c, policy)
+}
+
+// IndividualNoOut accesses only the explicit bit under the topology lock.
+func IndividualNoOut(ctx context.Context, c *ceph.Container, id int) (string, string, bool, error) {
+	return get().IndividualNoOut(ctx, c, id)
+}
+
+// SetIndividualNoOut accesses only the explicit bit under the topology lock.
+func SetIndividualNoOut(ctx context.Context, c *ceph.Container, id int, enabled bool) error {
+	return get().SetIndividualNoOut(ctx, c, id, enabled)
 }

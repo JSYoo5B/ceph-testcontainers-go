@@ -112,7 +112,7 @@ Daemons advertise an address of the Docker host, so a process on that host can
 reach all of them.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithHostNetwork(),
 	// ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress("192.0.2.10")), // a remote Linux Docker host
@@ -189,7 +189,7 @@ Docker Desktop does not expose its host networking setting through the engine
 API, so the module tests the actual path instead of reading the setting.
 
 To learn before `Run` whether this path works, call
-[`ceph/preflight`](../../ceph/preflight/README.md) with
+[`ceph/preflight`](ceph-preflight.md) with
 `CapabilityHostNetwork`, the same host address as `Request.HostAddress` and
 the cluster's image at the helper level. It reserves a port on that address
 with `Run`'s reservation, makes it answer with a fixed banner and connects to
@@ -330,7 +330,7 @@ Linux processes. When the setting is off, `Run` fails with
 replication, recovery and heartbeat traffic. Docker selects both subnets.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 if cluster != nil {
 	testcontainers.CleanupContainer(t, cluster)
@@ -356,13 +356,8 @@ _, _ = public, backend
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `WithHostNetwork`, `NetworkConfig.WithHostAddress`,
-  `NetworkConfig.WithSeparateClusterNetwork`, `ConnectionConfig`, `WithClient`,
-  `ClientConfig.WithIdentity`, `CreateClient`, `ErrHostNetworkUnavailable`.
-- [`rgw`](../../rgw/README.md): `S3Endpoint`, `S3SecureEndpoint`, `DaemonEndpoint`.
-- [Running native commands](native-commands.md): client containers and the
-  CLIs available in them.
-- [Contexts, ownership and cleanup](contexts-and-cleanup.md): who terminates
-  client containers.
-- [Testing this repository](../contributing/testing.md): the host-network and
-  Linux go-ceph test suites of this module.
+- [`ceph`](cluster.md): `WithHostNetwork`, `NetworkConfig.WithHostAddress`, `NetworkConfig.WithSeparateClusterNetwork`, `ConnectionConfig`, `WithClient`, `ClientConfig.WithIdentity`, `CreateClient`, `ErrHostNetworkUnavailable`.
+- [Contexts, ownership and cleanup](contexts-and-cleanup.md): who terminates client containers.
+- [`rgw`](rgw.md): `S3Endpoint`, `S3SecureEndpoint`, `DaemonEndpoint`.
+- [Running native commands](native-commands.md): client containers and the CLIs available in them.
+- [Testing this repository](../contributing/testing.md): the host-network and Linux go-ceph test suites of this module.

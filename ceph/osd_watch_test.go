@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
@@ -345,19 +346,23 @@ func TestOSDWatchContextEndDuringQuery(t *testing.T) {
 }
 
 func TestOSDWatchStopDuringBlockedDelivery(t *testing.T) {
-	source := newWatchSource()
-	// One slot holds the unread baseline; the change then waits for space
-	// for up to one interval.
-	w := startTestWatch(t, t.Context(), watch.Settings{Interval: 400 * time.Millisecond, Timeout: time.Second, Buffer: 1}, source)
-	source.setUp(0, false)
-	source.awaitReads(t, 1)
-	time.Sleep(50 * time.Millisecond)
-	if err := w.Stop(); err != nil {
-		t.Fatalf("Stop during delivery = %v", err)
-	}
-	if rest := requireClosed(t, w); len(rest) != 1 || rest[0].Kind != WatchBaseline {
-		t.Fatalf("events = %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newWatchSource()
+		// One slot holds the unread baseline; the change then waits for space
+		// for up to one interval.
+		w := startTestWatch(t, t.Context(), watch.Settings{Interval: 400 * time.Millisecond, Timeout: time.Second, Buffer: 1}, source)
+		source.setUp(0, false)
+		source.awaitReads(t, 1)
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		if err := w.Stop(); err != nil {
+			t.Fatalf("Stop during delivery = %v", err)
+		}
+		if rest := requireClosed(t, w); len(rest) != 1 || rest[0].Kind != WatchBaseline {
+			t.Fatalf("events = %+v", rest)
+		}
+	})
 }
 
 func TestOSDWatchStalledConsumerOverflowsWithAnAttributableCause(t *testing.T) {
@@ -387,7 +392,7 @@ func TestOSDWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 	boom := errors.New("transient")
 	source.update(func(s *watchSource) { s.fail = boom })
 	gap := nextEvent(t, w)
-	if gap.Kind != WatchGap || !errors.Is(gap.Err, boom) || gap.States != nil || gap.Epoch != 0 || gap.Sequence != 2 {
+	if gap.Kind != WatchGap || !errors.Is(gap.Err, boom) || gap.Payload != nil || gap.States != nil || gap.Epoch != 0 || gap.Sequence != 2 {
 		t.Fatalf("gap = %+v", gap)
 	}
 	source.update(func(s *watchSource) { s.fail = nil })
@@ -404,6 +409,9 @@ func TestOSDWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 	changed := nextEvent(t, w)
 	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 || changed.States[0].Up {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []OSDWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.States)
 	}
 	if err := w.Stop(); err != nil {
 		t.Fatal(err)
@@ -551,59 +559,63 @@ func watchDump(epoch int, up1 int) string {
 }
 
 func TestOSDWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	cluster, ctr := newWatchCluster()
-	observer, _ := Observe(cluster)
-	w, err := observer.WatchOSDs(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireUnlocked := func(phase string) {
-		t.Helper()
-		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			if !cluster.mu.TryLock() {
-				t.Fatalf("the watch kept the topology lock %s", phase)
+	synctest.Test(t, func(t *testing.T) {
+		cluster, ctr := newWatchCluster()
+		observer, _ := Observe(cluster)
+		w, err := observer.WatchOSDs(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireUnlocked := func(phase string) {
+			t.Helper()
+			for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if !cluster.mu.TryLock() {
+					t.Fatalf("the watch kept the topology lock %s", phase)
+				}
+				cluster.mu.Unlock()
 			}
-			cluster.mu.Unlock()
 		}
-	}
-	requireUnlocked("between reads")
-	// The unread baseline fills the buffer, so the change waits in delivery:
-	// the consumer can still take the topology lock and query the fixture.
-	ctr.set(observerOSDDumpKey, watchDump(2, 0))
-	for deadline := time.Now().Add(5 * time.Second); len(ctr.commands()) < 2; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no second read")
+		requireUnlocked("between reads")
+		// The unread baseline fills the buffer, so the change waits in delivery:
+		// the consumer can still take the topology lock and query the fixture.
+		ctr.set(observerOSDDumpKey, watchDump(2, 0))
+		for deadline := time.Now().Add(5 * time.Second); len(ctr.commands()) < 2; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("no second read")
+			}
 		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	requireUnlocked("during delivery")
-	if states, err := observer.OSDStates(t.Context()); err != nil || states[1].Up {
-		t.Fatalf("consumer query during the watch = %+v, %v", states, err)
-	}
-	if baseline := nextEvent(t, w); baseline.Kind != WatchBaseline || baseline.Epoch != 1 || !baseline.States[1].Up {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextEvent(t, w); changed.Kind != WatchChanged || changed.Epoch != 2 || changed.States[1].Up {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// A consumer that holds the lock longer than QueryTimeout gets a gap
-	// rather than a blocked watch, and the watch resumes after it.
-	cluster.mu.Lock()
-	gap := nextEvent(t, w)
-	cluster.mu.Unlock()
-	if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextEvent(t, w); event.Kind != WatchResumed; event = nextEvent(t, w) {
-		if event.Kind != WatchGap {
-			t.Fatalf("event after the lock was released = %+v", event)
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireUnlocked("during delivery")
+		if states, err := observer.OSDStates(t.Context()); err != nil || states[1].Up {
+			t.Fatalf("consumer query during the watch = %+v, %v", states, err)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	requireClosed(t, w)
+		if baseline := nextEvent(t, w); baseline.Kind != WatchBaseline || baseline.Epoch != 1 || !baseline.States[1].Up {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextEvent(t, w); changed.Kind != WatchChanged || changed.Epoch != 2 || changed.States[1].Up {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// A consumer that holds the lock longer than QueryTimeout gets a gap
+		// rather than a blocked watch, and the watch resumes after it.
+		cluster.mu.Lock()
+		gap := nextEvent(t, w)
+		cluster.mu.Unlock()
+		if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
+		}
+		for event := nextEvent(t, w); event.Kind != WatchResumed; event = nextEvent(t, w) {
+			if event.Kind != WatchGap {
+				t.Fatalf("event after the lock was released = %+v", event)
+			}
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		requireClosed(t, w)
+	})
 }
 
 func TestOSDWatchResumesAfterUnreadableNativeUUID(t *testing.T) {

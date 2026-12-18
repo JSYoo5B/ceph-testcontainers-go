@@ -11,9 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/volbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -90,7 +92,7 @@ func checkSnapshotSubvolume(ctx context.Context, fs *fsbase.Core, fsID int64, id
 	if err := validateVolumeHandle(fs, identity); err != nil {
 		return err
 	}
-	if identity.Removed {
+	if identity.Removed || identity.retention != nil {
 		return errors.New("snapshot source subvolume has been removed")
 	}
 	info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
@@ -138,6 +140,10 @@ func (subvolume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
 // A create or metadata-read failure can return an unconfirmed descriptor.
 // Use SnapshotInfo to inspect the native name. Remove and Clone require a
 // confirmed identity. Deleting by name could remove another client's snapshot.
+// The identity includes the frozen data path, which only the MGR command fs
+// subvolume snapshot getpath reports (Squid 19.2.4 and later); when the active
+// MGR does not list it, CreateSnapshot returns ceph.ErrUnsupported, with no
+// descriptor, before the snapshot is created.
 //
 //purpose:construction
 func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*Snapshot, error) {
@@ -154,6 +160,9 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 	}
 	defer done()
 	if err := checkSnapshotSubvolume(ctx, fs, fsID, subvolume.identity); err != nil {
+		return nil, err
+	}
+	if err := requireSnapshotPath(ctx, fs.Cluster()); err != nil {
 		return nil, err
 	}
 	names, err := snapshotNames(ctx, fs.Volumes(), subvolume.identity)
@@ -175,12 +184,17 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 	}
 	snapshot.Path = info.Path
 	identity.path, identity.createdAt, identity.dataPool, identity.ready = info.Path, info.CreatedAt, info.DataPool, true
+	if identity.subvolume.ownedSnapshots == nil {
+		identity.subvolume.ownedSnapshots = make(map[string]*snapshotRecord)
+	}
+	identity.subvolume.ownedSnapshots[name] = identity
 	return snapshot, nil
 }
 
 // SnapshotInfo queries native metadata for any existing snapshot of a
 // subvolume in fs. Reading an external snapshot does not grant mutation
-// ownership.
+// ownership. Like CreateSnapshot, it returns ceph.ErrUnsupported when the
+// active MGR does not list fs subvolume snapshot getpath.
 //
 //purpose:observation
 func SnapshotInfo(ctx context.Context, fs *cephfs.Filesystem, subvolumeName, groupName, snapshotName string) (*SnapshotMetadata, error) {
@@ -202,7 +216,31 @@ func lookupSnapshot(ctx context.Context, fs *fsbase.Core, subvolumeName, groupNa
 		return nil, err
 	}
 	defer done()
+	if err := requireSnapshotPath(ctx, fs.Cluster()); err != nil {
+		return nil, err
+	}
 	return snapshotInfo(ctx, fs.Volumes(), subvolumeName, groupName, snapshotName)
+}
+
+// snapshotPathCommand reads a snapshot's frozen data path. The volumes module
+// has it from Squid 19.2.4; no other command of the module reports the path,
+// which includes the incarnation UUID found inside the snapshot.
+var snapshotPathCommand = []string{"fs", "subvolume", "snapshot", "getpath"}
+
+// requireSnapshotPath refuses with ceph.ErrUnsupported, before any change,
+// when the active MGR does not list snapshotPathCommand. The cluster's
+// command list is read once and reused (see mgrcommand.Listed).
+func requireSnapshotPath(ctx context.Context, cluster *ceph.Container) error {
+	listed, err := mgrcommand.Listed(ctx, cluster, snapshotPathCommand...)
+	if err != nil || listed {
+		return err
+	}
+	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Capability: strings.Join(snapshotPathCommand, " "),
+		Err: errors.New("CephFS snapshot identity needs the MGR command fs subvolume snapshot getpath (Squid 19.2.4 and later), which the active MGR does not list")}
+	if facts, err := ceph.FactsOf(cluster); err == nil {
+		unsupported.Version = facts.CephVersion
+	}
+	return unsupported
 }
 
 func decodeSnapshotInfo(data []byte) (*SnapshotMetadata, error) {
@@ -260,14 +298,22 @@ func checkSnapshotIdentity(ctx context.Context, fs *fsbase.Core, fsID int64, ide
 	if identity.removed {
 		return nil, errors.New("subvolume snapshot has been removed")
 	}
-	if err := checkSnapshotSubvolume(ctx, fs, fsID, identity.subvolume); err != nil {
+	if err := identity.checkSource(ctx, fsID); err != nil {
 		return nil, err
 	}
 	info, err := snapshotInfo(ctx, fs.Volumes(), identity.subvolume.Name, identity.subvolume.Group, identity.name)
 	if err != nil {
 		return nil, err
 	}
-	if info.Path != identity.path || info.CreatedAt != identity.createdAt || info.DataPool != identity.dataPool {
+	if v := identity.subvolume; v.retention != nil {
+		got, err := v.frozenIdentity(ctx, info)
+		if err != nil {
+			return nil, err
+		}
+		if got != v.retention.snapshots[identity.name] {
+			return nil, errors.New("retained snapshot replaced")
+		}
+	} else if info.Path != identity.path || info.CreatedAt != identity.createdAt || info.DataPool != identity.dataPool {
 		return nil, errors.New("CephFS snapshot was replaced outside this fixture; refusing mutation")
 	}
 	return info, nil
@@ -290,6 +336,9 @@ func (snapshot *Snapshot) Remove(ctx context.Context) error {
 	}
 	defer done()
 	identity := snapshot.identity
+	if identity.subvolume.retention != nil {
+		return identity.removeRetained(ctx, fsID)
+	}
 	return removal{
 		name: identity.name, removed: &identity.removed, attempted: &identity.removalAttempted,
 		check: func() error { return checkSnapshotSubvolume(ctx, fs, fsID, identity.subvolume) },

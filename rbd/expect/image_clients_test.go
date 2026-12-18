@@ -192,7 +192,11 @@ func TestImageClientsRefusesMalformedObservations(t *testing.T) {
 func TestImageClientsEvaluationKeepsACopyOfTheEvaluatedValues(t *testing.T) {
 	departed := []string{formerAddress}
 	observed := lockedImage()
+	observed.ImageID = "abc123"
 	got, err := ImageClients{Lock: ExclusiveLockHeld, Owner: "client.4102", Departed: departed}.Evaluate(observed)
+	if got.Observed.ImageID != observed.ImageID {
+		t.Errorf("observed image ID = %q, want %q", got.Observed.ImageID, observed.ImageID)
+	}
 	if err != nil || !got.Matched {
 		t.Fatal(got, err)
 	}

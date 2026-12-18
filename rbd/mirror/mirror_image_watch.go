@@ -26,24 +26,30 @@ const imageWatchOperation = "watch RBD mirror image"
 // Sequence starts at 1 with the baseline and increases by one for each event,
 // and no event is dropped, so consecutive numbers mean the consumer saw every
 // event the watch produced. Started and Finished are the local clock around
-// the read, not the time Ceph changed state. Status.LastUpdate is the native
+// the read, not the time Ceph changed state. Payload.LastUpdate is the native
 // text of that read's replay status, not a transition time.
 //
-// Status is the ImageStatus of that read. Every field except Description and
-// LastUpdate is compared: the image identities and modes, primary ownership,
-// both mirroring states, the native replay state, the reporting daemon and
-// instance, and ReplayReady. Description and LastUpdate are kept as
-// diagnostics of the read that produced the event; their changes alone produce
-// no event. On a WatchGap Status is the partial report of the failed read,
-// with ReplayReady false: evidence of what the read got before Err, not a
-// successful observation. Two statuses separated by a gap, or simply by the
-// polling interval, do not establish the transitions in between.
+// Payload is the ImageStatus of a successful read. Every field except
+// Description and LastUpdate is compared: the image identities and modes,
+// primary ownership, both mirroring states, the native replay state, the
+// reporting daemon and instance, and ReplayReady. Description and LastUpdate
+// are kept as diagnostics of the read that produced the event; their changes
+// alone produce no event. On a WatchGap Payload is nil and Err is the
+// failure. Two statuses separated by a gap, or simply by the polling
+// interval, do not establish the transitions in between.
 type ImageWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *ImageStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            ImageStatus
-	Err               error
+	// Status is a separate copy of *Payload. On a WatchGap it is the
+	// partial report of the failed read, with ReplayReady false: evidence of
+	// what the read got before Err, not a successful observation.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Status ImageStatus
+	Err    error
 }
 
 // ImageWatch is a running watch of one mirrored image pair. One goroutine
@@ -104,8 +110,8 @@ func (w *ImageWatch) Stop() error {
 // the wait for the next read, so the consumer may call any fixture operation
 // while the watch runs. Enrollment, a changed native replay state, another
 // owned daemon or native instance reporting the replay, and the loss of the
-// reporting process are changes of Status, not errors. A read whose compared
-// Status equals the previous successful read produces no event. A failed read
+// reporting process are changes of Payload, not errors. A read whose compared
+// Payload equals the previous successful read produces no event. A failed read
 // produces a WatchGap and the watch continues; the next successful read is
 // WatchResumed. These end the watch instead: ctx ending, Stop, a terminated
 // mirror or cluster (ceph.ErrInvalidRequest), a full buffer
@@ -141,7 +147,7 @@ func (m *Container) WatchImage(ctx context.Context, cfg ceph.WatchConfig, imageN
 // respect, and pins as Namespace.WaitReplayReady does the original owner's
 // cohort at the baseline and the source image's mode when first observed: an
 // added, removed or replaced owned daemon, a changed mode, a changed selected
-// policy, and a Rebootstrap attempt or Terminate of the owner end it. A
+// policy, and a RebootstrapPeer attempt or Terminate of the owner end it. A
 // same-container restart of an original daemon is an event. The default
 // WatchConfig.Interval is 5 seconds.
 //
@@ -196,6 +202,9 @@ func startImageWatch(ctx context.Context, settings watch.Settings, open func(con
 		Event: func(m watch.Meta, s ImageStatus, err error) ImageWatchEvent {
 			e := ImageWatchEvent{Status: s, Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})

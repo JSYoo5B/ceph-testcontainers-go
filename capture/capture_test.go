@@ -579,6 +579,12 @@ func TestStopOutcomes(t *testing.T) {
 			func(r Report) bool { return r.Target == TargetGone && r.File.Status == FileValid }, ErrFailed},
 		"cut off": {func(f *fakeBackend) { f.file = f.file[:len(f.file)-5] },
 			func(r Report) bool { return r.File.Status == FileMalformed && r.Retrieved }, ErrFailed},
+		// A helper that ignores the requested snap length writes records
+		// longer than SnapLen: no snaplen in the header, or a larger one.
+		"no header snaplen": {func(f *fakeBackend) { f.file = pcapFile(0, 128, 129) },
+			func(r Report) bool { return r.File.Status == FileMalformed && r.File.Packets == 1 }, ErrFailed},
+		"larger header snaplen": {func(f *fakeBackend) { f.file = pcapFile(262144, 129) },
+			func(r Report) bool { return r.File.Status == FileMalformed && r.File.Packets == 0 }, ErrFailed},
 		"pcapng": {func(f *fakeBackend) { binary.LittleEndian.PutUint32(f.file, 0x0a0d0d0a) },
 			func(r Report) bool { return r.File.Status == FileUnsupported }, ErrFailed},
 		"over bound": {func(f *fakeBackend) {
@@ -780,6 +786,9 @@ func TestSettleIsStopForFinalization(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, ok := value.(Report)
+	if typed, err := session.SettleReport(ctx); err != nil || typed.SchemaVersion != 1 || typed.Output != report.Output {
+		t.Fatalf("typed report: %+v %v", typed, err)
+	}
 	if !ok {
 		t.Fatalf("settled value is %T", value)
 	}

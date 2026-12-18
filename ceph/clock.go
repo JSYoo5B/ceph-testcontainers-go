@@ -34,7 +34,7 @@ const (
 // value arms nothing and starts every daemon unchanged.
 //
 //	clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+//	const image = "quay.io/ceph/ceph:v20.2.5"
 //	c, err := ceph.Run(ctx, image,
 //		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
 //
@@ -198,6 +198,8 @@ func clockHelperRequest(owner string) []testcontainers.ContainerCustomizer {
 	return append(clockimage.Options(), testcontainers.WithLabels(map[string]string{clusterOwnerLabel: owner}))
 }
 
+var errClockHelperRemoval = errors.New("remove clock helper container")
+
 // clockHelperFiles copies the interposer and manifest with the same bounded
 // reads as image preflight, then removes the created helper.
 //
@@ -209,7 +211,7 @@ var clockHelperFiles = func(ctx context.Context, image, owner string) (manifest,
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			if terminateErr := ctr.Terminate(cleanupCtx); terminateErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove clock helper container: %w", terminateErr))
+				err = errors.Join(err, fmt.Errorf("%w: %w", errClockHelperRemoval, terminateErr))
 			}
 		}()
 	}

@@ -298,12 +298,6 @@ func TestCephFSRetainedSnapshotRemovalOnAFullPool(t *testing.T) {
 	report.Retry = command("rm", fs.FilesystemName, retainedName, "--retain-snapshots")
 	if report.Retry.OK {
 		report.RetryInfo = command("info", fs.FilesystemName, retainedName)
-		var state struct {
-			State string `json:"state"`
-		}
-		if report.RetryInfo.OK && json.Unmarshal([]byte(report.RetryInfo.Out), &state) == nil {
-			report.RetryState = state.State
-		}
 		report.RetryGetPath = command("getpath", fs.FilesystemName, retainedName)
 		report.RetrySnapshotGetPath = command("snapshot", "getpath", fs.FilesystemName, retainedName, retainedSnapshot)
 		if report.RetrySnapshotGetPath.OK {
@@ -315,9 +309,9 @@ func TestCephFSRetainedSnapshotRemovalOnAFullPool(t *testing.T) {
 			report.RetrySnapshot = retained.Files["snapshot"]
 		}
 	}
-	t.Logf("CEPHFS_RETAINED_SNAPSHOT_FULL_POOL_RECEIPT volumes interface: getpath %s %q, snapshot getpath %s %q, info %s, retry %s, after the retry info %s state %q, getpath %s, snapshot getpath %s %q, snapshot file %+v",
+	t.Logf("CEPHFS_RETAINED_SNAPSHOT_FULL_POOL_RECEIPT volumes interface: getpath %s %q, snapshot getpath %s %q, info %s, retry %s, after the retry info %s output %q, getpath %s, snapshot getpath %s %q, snapshot file %+v",
 		report.GetPath, strings.TrimSpace(report.GetPath.Out), report.SnapshotGetPath, strings.TrimSpace(report.SnapshotGetPath.Out), info,
-		report.Retry, report.RetryInfo, report.RetryState, report.RetryGetPath, report.RetrySnapshotGetPath, strings.TrimSpace(report.RetrySnapshotGetPath.Out), report.RetrySnapshot)
+		report.Retry, report.RetryInfo, strings.TrimSpace(report.RetryInfo.Out), report.RetryGetPath, report.RetrySnapshotGetPath, strings.TrimSpace(report.RetrySnapshotGetPath.Out), report.RetrySnapshot)
 	symptoms, err := judgeRemoval(report)
 	if err != nil {
 		t.Fatal(err)

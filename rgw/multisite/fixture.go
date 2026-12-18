@@ -77,7 +77,11 @@ func (s realmSpec) zones() []ZoneConfig {
 // for each WithTopology zone, AddZone or AddZonegroup. Bridge mode adds a
 // private HTTP network; host mode uses allocated gateway ports on the Docker
 // host. Source and Destination expose matching ordinary S3 test credentials.
+// Pair fields keep describing the original pair after removal. Use Zones
+// for current membership.
 type Fixture struct {
+	syncBase                                 map[string]any
+	syncOwned                                map[[2]string]*rgwSyncGroupState
 	Source, Destination                      *rgw.Gateway
 	RealmID, SourceZoneID, DestinationZoneID string
 	// realm is how the fixture reaches the realm: the configuration, the
@@ -236,13 +240,13 @@ func WithTopology(config TopologyConfig) Option {
 // user metadata to replicate there.
 //
 // The two-zone setup, and each further WithTopology zone, is bounded by
-// six minutes in addition to ctx. A secondary zone cannot start on Ceph
-// 19.2.6, whose master gateway refuses its realm pull; use 19.2.5 (see the
-// repository's known release issues guide).
+// six minutes in addition to ctx. On Ceph 19.2.6 the master gateway refuses
+// the realm pull of a secondary zone unless the test binary is built with the
+// ceph_bug_79803 tag.
 //
 // Timing.IncrementalSync fixes qualified idle polling for each owned gateway
 // from startup, including subsequently added zones. It is qualified only for
-// Ceph 20.2.4 and preserves the fixture's sync lease duration.
+// Ceph 20.2.4 and 20.2.5 and preserves the fixture's sync lease duration.
 // Timing.SyncLeasePeriod replaces that duration on every release.
 //
 //purpose:construction
@@ -679,6 +683,25 @@ func rgwSetupImage(override, clusterRGWImage string) (string, error) {
 	return image, nil
 }
 
+// A secondary can forward a bucket create to the metadata master. The
+// startup marker affects the daemon's outbound requests for its lifetime,
+// including after a restart. Inbound verification stays at the native default.
+func forwardingSigning(secondary bool) testcontainers.ContainerCustomizer {
+	const marker = "CEPH_RGW_FORWARD_V2"
+	return testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
+		if req.Env[marker] != "" {
+			return errors.New("RGW forwarding signer is selected by the multisite build")
+		}
+		if secondary && forwardV2 {
+			if req.Env == nil {
+				req.Env = make(map[string]string)
+			}
+			req.Env[marker] = "1"
+		}
+		return nil
+	})
+}
+
 // runGateway starts zone's gateway with start, the starter of a reserved host
 // port, or with rgw.Start when start is nil.
 func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Container, bridge *testcontainers.DockerNetwork, alias, zone string, start rgwhook.GatewayStart, opts ...testcontainers.ContainerCustomizer) (*rgw.Gateway, error) {
@@ -691,6 +714,7 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 			return rgw.Start(ctx, cluster, config, opts...)
 		}
 	}
+	opts = append(slices.Clone(opts), forwardingSigning(zone != f.realm.config.SourceZone))
 	gateway, err := start(ctx, rgw.Config{
 		Name: alias, Realm: f.realm.config.Realm, Zonegroup: f.realm.zoneGroupName(zone), Zone: zone,
 		Region: f.realm.zoneGroupName(zone), SkipUserCreation: true,
@@ -736,8 +760,17 @@ func (r *rgwRealmAccess) admin(ctx context.Context, client testcontainers.Contai
 // adminInGroup runs radosgw-admin in client, a setup client that the fixture
 // recorded for its cluster, as gwbase.AdminPrefix does.
 func (r *rgwRealmAccess) adminInGroup(ctx context.Context, client testcontainers.Container, group, zone string, args ...string) ([]byte, error) {
-	data, _, err := gwbase.AdminPrefix(ctx, nil, client, 0, gwbase.AdminArgv(gwbase.Scope{Realm: r.config.Realm, Zonegroup: group, Zone: zone}, args...))
+	data, _, err := gwbase.AdminPrefix(ctx, nil, client, 0, adminArgv(gwbase.AdminArgv(gwbase.Scope{Realm: r.config.Realm, Zonegroup: group, Zone: zone}, args...)))
 	return data, err
+}
+
+// adminArgv is the radosgw-admin command line argv as a fixture CLI client
+// runs it: with remoteSigning after the program name.
+func adminArgv(argv []string) []string {
+	if len(remoteSigning) == 0 || len(argv) == 0 {
+		return argv
+	}
+	return slices.Insert(slices.Clone(argv), 1, remoteSigning...)
 }
 
 func (r *rgwRealmAccess) zoneGroupName(zone string) string {
@@ -784,9 +817,7 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 //
 //purpose:condition
 func (f *Fixture) PullSourcePeriod(ctx context.Context) error {
-	return f.pullPeriod(ctx, func() (testcontainers.Container, string, string, error) {
-		return f.realm.sourceClient, f.realm.config.SourceZone, f.realm.destinationURL, nil
-	})
+	return f.PullPeriod(ctx, f.realm.config.SourceZone, f.realm.config.DestinationZone)
 }
 
 // PullDestinationPeriod imports the source's realm and current committed
@@ -799,9 +830,7 @@ func (f *Fixture) PullSourcePeriod(ctx context.Context) error {
 //
 //purpose:condition
 func (f *Fixture) PullDestinationPeriod(ctx context.Context) error {
-	return f.pullPeriod(ctx, func() (testcontainers.Container, string, string, error) {
-		return f.realm.destinationClient, f.realm.config.DestinationZone, f.realm.sourceURL, nil
-	})
+	return f.PullPeriod(ctx, f.realm.config.DestinationZone, f.realm.config.SourceZone)
 }
 
 // PullPeriod imports the realm and current committed period of the owned

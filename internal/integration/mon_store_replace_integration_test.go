@@ -131,12 +131,23 @@ func monitorStoreReplace(t *testing.T, host bool) {
 	defer func() { t.Logf("MON_STORE_REPLACE_RECEIPT %s", mustMarshal(receipt)) }()
 	for _, old := range monitors {
 		volume := monStoreMount(t, ctx, docker.Client, old)
+		local, err := old.LocalStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		replaced, err := old.Replace(ctx)
 		if err != nil {
 			t.Fatalf("replace mon.%s: %v", old.DaemonName, err)
 		}
 		if replaced.GetContainerID() == old.GetContainerID() || replaced.DaemonName != old.DaemonName {
 			t.Fatalf("mon.%s was not moved to a new container", old.DaemonName)
+		}
+		if _, err := old.LocalStatus(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("stale local status of mon.%s: %v", old.DaemonName, err)
+		}
+		currentLocal, err := replaced.LocalStatus(ctx)
+		if err != nil || currentLocal.Name != local.Name || currentLocal.FSID != local.FSID || currentLocal.Generation == local.Generation || currentLocal.Generation == "" || currentLocal.MonMapEpoch != local.MonMapEpoch || !slices.Equal(currentLocal.Members, local.Members) {
+			t.Fatalf("local status across replacement: %+v -> %+v, %v", local, currentLocal, err)
 		}
 		if got := monStoreMount(t, ctx, docker.Client, replaced); got != volume {
 			t.Fatalf("mon.%s mounts %s after the replacement, not %s", old.DaemonName, got, volume)

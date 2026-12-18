@@ -6,6 +6,9 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
@@ -41,7 +44,7 @@ func newIOTestEngine() *ioTestEngine {
 	return &ioTestEngine{state: container.State{Running: true, Pid: 12, StartedAt: "start"}}
 }
 func ioTestSnapshot() iolimit.Snapshot {
-	return iolimit.Snapshot{Identity: iolimit.Identity{PID: 12, Start: "ticks", Path: "/docker/io-target", Inode: 19}, Device: "8:0", Limits: map[string]string{"rbps": "max", "wbps": "8192", "riops": "max", "wiops": "100"}}
+	return iolimit.Snapshot{Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/io-target", Inode: 19}, Device: "8:0", Limits: map[string]string{"rbps": "max", "wbps": "8192", "riops": "max", "wiops": "100"}}
 }
 func (e *ioTestEngine) backend() ioLimitEngine {
 	return ioLimitEngine{
@@ -118,6 +121,9 @@ func TestIOLimitFencesRestartAndForeignState(t *testing.T) {
 			calls := len(e.requests)
 			if kind == "restart" {
 				e.state.StartedAt = "another-start"
+				if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+					t.Fatalf("status after restart: %v", err)
+				}
 			} else {
 				e.run = func(iolimit.Request) (iolimit.Snapshot, error) {
 					return iolimit.Snapshot{}, errors.New("io.max changed outside the lease")

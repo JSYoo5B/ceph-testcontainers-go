@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs/mirror",
-  "count": 101,
+  "count": 118,
   "types": {
     "cephfs/mirror.Config": [
       "Config.DaemonCount field int",
@@ -79,6 +79,7 @@
       "DirectoryWatchEvent.Err field error",
       "DirectoryWatchEvent.Finished field time.Time",
       "DirectoryWatchEvent.Kind field ceph.WatchEventKind",
+      "DirectoryWatchEvent.Payload field *DirectoryStatus",
       "DirectoryWatchEvent.Sequence field uint64",
       "DirectoryWatchEvent.Started field time.Time",
       "DirectoryWatchEvent.Status field DirectoryStatus"
@@ -93,6 +94,24 @@
       "OriginalProcessStatus.OriginalWatcherRetired field bool",
       "OriginalProcessStatus.Problem field string",
       "OriginalProcessStatus.StartedAt field string"
+    ],
+    "cephfs/mirror.PeerCounters": [
+      "PeerCounters.AverageSyncTime field *ceph.CounterAverage",
+      "PeerCounters.ContainerID field string",
+      "PeerCounters.DaemonName field string",
+      "PeerCounters.DestinationFilesystem field string",
+      "PeerCounters.DestinationSite field string",
+      "PeerCounters.PeerGeneration field uint64",
+      "PeerCounters.PeerID field string",
+      "PeerCounters.SessionAddress field string",
+      "PeerCounters.SnapshotsDeleted field uint64",
+      "PeerCounters.SnapshotsRenamed field uint64",
+      "PeerCounters.SnapshotsSynced field uint64",
+      "PeerCounters.SourceFilesystem field string",
+      "PeerCounters.SourceFilesystemID field int",
+      "PeerCounters.StartedAt field string",
+      "PeerCounters.SyncBytes field uint64",
+      "PeerCounters.SyncFailures field uint64"
     ],
     "cephfs/mirror.PeerRemovalDaemonStatus": [
       "PeerRemovalDaemonStatus.ContainerID field string",

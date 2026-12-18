@@ -248,8 +248,8 @@ func (overrideHooks) ProtectMGRModule(ctx context.Context, c *Container, name st
 		return nil
 	}
 	ownedNeed := slices.ContainsFunc(extensionsWith[serviceModules](c), func(state serviceModules) bool { return state.RequiresMGRModule(name) })
-	if name == "volumes" && (c.settings.requiresMGRModule("volumes") || ownedNeed) {
-		return errors.New("MGR volumes module is required by configured or owned CephFS filesystems")
+	if ownedNeed || (name == "volumes" && c.settings.requiresMGRModule(name)) {
+		return fmt.Errorf("MGR %s module is required by configured or owned CephFS filesystems", name)
 	}
 	data, err := c.conn().ceph(ctx, "fs", "dump", "--format", "json")
 	if err != nil {
@@ -354,4 +354,51 @@ func (overrideHooks) MessengerPolicySettings(c *Container, policy MessengerPolic
 		return nil, invalidRequest("MessengerV2Secure fixes every connection mode in the local configuration")
 	}
 	return settings, nil
+}
+
+// IndividualNoOut compares the explicit bit with the owned registration.
+// The override hook caller holds Container.mu through WithTopology.
+func (overrideHooks) IndividualNoOut(ctx context.Context, c *Container, id int) (string, string, bool, error) {
+	session, err := c.observationSession(ctx, "individual noout")
+	if err != nil {
+		return "", "", false, err
+	}
+	data, err := session.query(ctx, "osd", "dump", "--format", "json")
+	if err != nil {
+		return "", "", false, err
+	}
+	uuid, set, err := decodeIndividualNoOut(data, session.fsid, id, registrationOf(c.fleet.osdHandles.get(id)))
+	return session.fsid, uuid, set, err
+}
+
+func decodeIndividualNoOut(data []byte, fsid string, id int, reg *osdRegistration) (string, bool, error) {
+	report, err := boundedOSDMap(data)
+	if err != nil {
+		return "", false, err
+	}
+	dump, err := report.policy()
+	if err != nil {
+		return "", false, err
+	}
+	state, err := resolveOwnedOSDState(dump, id, reg)
+	if err != nil {
+		return "", false, err
+	}
+	if report.FSID == nil || *report.FSID != fsid {
+		return "", false, errors.New("invalid individual OSD map identity")
+	}
+	for _, row := range report.OSDs {
+		if row.ID != nil && *row.ID == id && row.UUID != nil && *row.UUID == state.UUID && slices.Contains(row.State, "exists") {
+			return state.UUID, slices.Contains(row.State, "noout"), nil
+		}
+	}
+	return "", false, errors.New("missing explicit OSD state")
+}
+
+func (overrideHooks) SetIndividualNoOut(ctx context.Context, c *Container, id int, enabled bool) error {
+	op := "rm-noout"
+	if enabled {
+		op = "add-noout"
+	}
+	return c.overrideCommand(ctx, "osd", op, "osd."+strconv.Itoa(id))
 }

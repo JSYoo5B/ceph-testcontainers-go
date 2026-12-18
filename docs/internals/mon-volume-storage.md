@@ -26,7 +26,7 @@ needed for the data to persist.
 For isolated filesystem exhaustion, `MonitorStorage.WithFilesystemLimit`
 selects a different tmpfs backend with a keeper. It cannot be combined with
 `WithVolume` and does not support retained replacement or offline tools; see
-[bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems).
+[bounded daemon filesystems](../guides/fault-injection.md#exhausting-an-isolated-daemon-filesystem).
 
 Only these choices follow from the ordinary volume model:
 

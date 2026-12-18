@@ -17,6 +17,7 @@ import (
 // NativeCommandUnstoppedError whose Stop stops it.
 func TestRGWGatewayUserCreationStopsItsCommandWhenTheCallerCancels(t *testing.T) {
 	ctr := gwtest.NewAccountContainer(gwtest.NewPlacementContainer())
+	ctr.AllowDefaultUserScope = true
 	hang := clustertest.NewHangingCommand(ctr, func(argv []string) bool {
 		return argv[0] == "radosgw-admin" && slices.Contains(argv, "user") && slices.Contains(argv, "create")
 	})

@@ -1,0 +1,1350 @@
+{
+  "osd": [
+    {
+      "labels": {},
+      "counters": {
+        "op_wip": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Replication operations currently being processed (primary)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client operations",
+          "nick": "ops",
+          "priority": 10,
+          "units": "none"
+        },
+        "op_in_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client operations total write size",
+          "nick": "wr",
+          "priority": 8,
+          "units": "bytes"
+        },
+        "op_out_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client operations total read size",
+          "nick": "rd",
+          "priority": 8,
+          "units": "bytes"
+        },
+        "op_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of client operations (including queue time)",
+          "nick": "l",
+          "priority": 9,
+          "units": "none"
+        },
+        "op_process_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of client operations (excluding queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_prepare_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of client operations (excluding queue time and wait for finished)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_r": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client read operations",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_r_out_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client data read",
+          "nick": "",
+          "priority": 5,
+          "units": "bytes"
+        },
+        "op_r_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of read operation (including queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_r_process_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of read operation (excluding queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_r_prepare_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of read operations (excluding queue time and wait for finished)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_w": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client write operations",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_w_in_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client data written",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_w_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of write operation (including queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_w_process_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of write operation (excluding queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_w_prepare_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of write operations (excluding queue time and wait for finished)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_rw": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client read-modify-write operations",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_rw_in_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client read-modify-write operations write in",
+          "nick": "",
+          "priority": 5,
+          "units": "bytes"
+        },
+        "op_rw_out_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Client read-modify-write operations read out ",
+          "nick": "",
+          "priority": 5,
+          "units": "bytes"
+        },
+        "op_rw_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of read-modify-write operation (including queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_rw_process_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of read-modify-write operation (excluding queue time)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_rw_prepare_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of read-modify-write operations (excluding queue time and wait for finished)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_delayed_unreadable": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Count of ops delayed due to target object being unreadable",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_delayed_degraded": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Count of ops delayed due to target object being degraded",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_before_queue_op_lat": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of IO before calling queue(before really queue into ShardedOpWq)",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "op_before_dequeue_op_lat": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Latency of IO before calling dequeue_op(already dequeued and get PG lock)",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "replica_read": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Count of replica reads received",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "replica_read_redirect_missing": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Count of replica reads redirected to primary due to missing object",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "replica_read_redirect_conflict": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Count of replica reads redirected to primary due to unstable write",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "replica_read_served": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Count of replica reads served",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Suboperations",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_in_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Suboperations total size",
+          "nick": "",
+          "priority": 0,
+          "units": "bytes"
+        },
+        "subop_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Suboperations latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_w": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Replicated writes",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_w_in_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Replicated written data size",
+          "nick": "",
+          "priority": 0,
+          "units": "bytes"
+        },
+        "subop_w_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Replicated writes latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_pull": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Suboperations pull requests",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_pull_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Suboperations pull latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_push": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Suboperations push messages",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "subop_push_in_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Suboperations pushed size",
+          "nick": "",
+          "priority": 0,
+          "units": "bytes"
+        },
+        "subop_push_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Suboperations push latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "pull": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Pull requests sent",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "push": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Push messages sent",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "push_out_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Pushed size",
+          "nick": "",
+          "priority": 0,
+          "units": "bytes"
+        },
+        "recovery_ops": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Started recovery operations",
+          "nick": "rop",
+          "priority": 8,
+          "units": "none"
+        },
+        "recovery_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "recovery bytes",
+          "nick": "rbt",
+          "priority": 8,
+          "units": "none"
+        },
+        "l_osd_recovery_push_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "MOSDPGPush queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_push_reply_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "MOSDPGPushReply queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_pull_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "MOSDPGPull queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_backfill_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "MOSDPGBackfill queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_backfill_remove_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "MOSDPGBackfillDelete queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_scan_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "MOSDPGScan queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "PGRecovery queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "l_osd_recovery_context_queue_latency": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "PGRecoveryContext queue latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "loadavg": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "CPU load",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "cached_crc": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Total number getting crc from crc_cache",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "cached_crc_adjusted": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Total number getting crc from crc_cache with adjusting",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "missed_crc": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Total number of crc cache misses",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "numpg": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Placement groups",
+          "nick": "pgs",
+          "priority": 5,
+          "units": "none"
+        },
+        "numpg_primary": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Placement groups for which this osd is primary",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "numpg_replica": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Placement groups for which this osd is replica",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "numpg_stray": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Placement groups ready to be deleted from this osd",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "numpg_removing": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Placement groups queued for local deletion",
+          "nick": "pgsr",
+          "priority": 5,
+          "units": "none"
+        },
+        "heartbeat_to_peers": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Heartbeat (ping) peers we send to",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "map_messages": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "OSD map messages",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "map_message_epochs": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "OSD map epochs",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "map_message_epoch_dups": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "OSD map duplicates",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "full_map_received": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "number of full OSD map received via MOSDMap",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "inc_map_received": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "number of incremental OSD map received via MOSDMap",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "messages_delayed_for_map": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Operations waiting for OSD map",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_map_cache_hit": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "osdmap cache hit",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_map_cache_miss": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "osdmap cache miss",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_map_cache_miss_low": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "osdmap cache miss below cache lower bound",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_map_cache_miss_low_avg": {
+          "type": 6,
+          "metric_type": "gauge",
+          "value_type": "integer-integer-pair",
+          "description": "osdmap cache miss, avg distance below cache lower bound",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_map_bl_cache_hit": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "OSDMap buffer cache hits",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_map_bl_cache_miss": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "OSDMap buffer cache misses",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "stat_bytes": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "OSD size",
+          "nick": "size",
+          "priority": 5,
+          "units": "bytes"
+        },
+        "stat_bytes_used": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Used space",
+          "nick": "used",
+          "priority": 5,
+          "units": "bytes"
+        },
+        "stat_bytes_avail": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "Available space",
+          "nick": "",
+          "priority": 0,
+          "units": "bytes"
+        },
+        "copyfrom": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Rados \"copy-from\" operations",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_promote": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier promotions",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_flush": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier flushes",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_flush_fail": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Failed tier flushes",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_try_flush": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier flush attempts",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_try_flush_fail": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Failed tier flush attempts",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_evict": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier evictions",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_whiteout": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier whiteouts",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_dirty": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Dirty tier flag set",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_clean": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Dirty tier flag cleaned",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_delay": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier delays (agent waiting)",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_proxy_read": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier proxy reads",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "tier_proxy_write": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tier proxy writes",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "agent_wake": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tiering agent wake up",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "agent_skip": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Objects skipped by agent",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "agent_flush": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tiering agent flushes",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "agent_evict": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Tiering agent evictions",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "object_ctx_cache_hit": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Object context cache hits",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "object_ctx_cache_total": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Object context cache lookups",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "op_cache_hit": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_tier_flush_lat": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Object flush latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_tier_promote_lat": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Object promote latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_tier_r_lat": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "Object proxy read latency",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_pg_info": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "PG updated its info (using any method)",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_pg_fastinfo": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "PG updated its info using fastinfo attr",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "osd_pg_biginfo": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "PG updated its biginfo attr",
+          "nick": "",
+          "priority": 0,
+          "units": "none"
+        },
+        "watch_timeouts": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "Number of watches that timed out or were blocklisted",
+          "nick": "",
+          "priority": 5,
+          "units": "none"
+        },
+        "scrub_omapgetheader_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub omap get header calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_omapgetheader_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub omap get header bytes read",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_omapget_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub omap get calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_omapget_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub omap get bytes read",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_getattr_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool getattr calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_stats_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool stats calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_read_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool read calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_read_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool read bytes read",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_getattr_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub EC getattr calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_stats_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub EC stats calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_read_cnt": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub EC read calls count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_read_bytes": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub EC read bytes read",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "num_scrubs_started_replicated": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "replicated scrubs attempted count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "num_scrubs_past_reservation_replicated": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "replicated scrubs count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "successful_scrubs_replicated": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "successful replicated scrubs count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "successful_scrubs_replicated_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time to complete a successful replicated scrub",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "failed_scrubs_replicated": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "failed replicated scrubs count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "failed_scrubs_replicated_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time to scrub failure replicated",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_io_intersects": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "client write op intersects chunk range",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_io_blocked": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "write op did not preempt the scrub",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_scrub_reservations_completed": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "successfully completed reservation processes",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_successful_reservations_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time to scrub reservation completion",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_reservation_process_aborted": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool reservation was aborted",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_reservation_process_failure": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool reservation failed due to replica denial",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_reservation_process_skipped": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub replicated pool reservation skipped for high priority scrub",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_failed_reservations_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "scrub replicated pool time for scrub reservation to fail",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_replicated_replicas_in_reservation": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "scrub replicated pool number of replicas to reserve",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "num_scrubs_started_ec": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "EC scrubs attempted count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "num_scrubs_past_reservation_ec": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "EC scrubs count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "successful_scrubs_ec": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "successful EC scrubs count",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "successful_scrubs_ec_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time to complete a successful EC scrub",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "failed_scrubs_ec": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "failed scrubs count EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "failed_scrubs_ec_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time to scrub failure ec",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_io_intersects": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "client write op intersects chunk range",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_io_blocked": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "write op did not preempt the scrub",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_reservations_completed": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "successfully completed reservation processes EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_successful_reservations_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time to EC scrub reservation completion",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_reservation_process_aborted": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub reservation was aborted EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_reservation_process_failure": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub reservation failed due to replica denial EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_reservation_process_skipped": {
+          "type": 10,
+          "metric_type": "counter",
+          "value_type": "integer",
+          "description": "scrub reservation skipped for high priority scrub EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_failed_reservations_elapsed": {
+          "type": 5,
+          "metric_type": "gauge",
+          "value_type": "real-integer-pair",
+          "description": "time for scrub reservation to fail EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        },
+        "scrub_ec_replicas_in_reservation": {
+          "type": 2,
+          "metric_type": "gauge",
+          "value_type": "integer",
+          "description": "number of replicas to reserve EC",
+          "nick": "",
+          "priority": 8,
+          "units": "none"
+        }
+      }
+    }
+  ]
+}

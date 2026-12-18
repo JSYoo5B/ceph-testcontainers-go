@@ -1,0 +1,151 @@
+# RBD mirroring
+
+Import `github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror` to connect two
+disposable Ceph clusters with native RBD mirroring, so that a test can check
+how its application behaves with a replicated image: replication readiness,
+failover and failback, split-brain recovery, the loss of a receiver. The
+package starts the setup CLI containers and the `rbd-mirror` receiver daemons
+and observes their readiness; it does not wrap mirroring commands such as
+promote, demote or resync. See
+[API purpose and purpose tags](api-purpose.md).
+
+Import it with an alias, because the CephFS family also uses the package name
+`mirror`:
+
+```golang
+import rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
+```
+
+## Order of use
+
+1. **Start two clusters** (`rbd.Run`, or `ceph.Run` plus `rbd.InitPool`) with
+   the same replicated pool, and create any named namespaces with
+   `rbd.CreateNamespace`.
+2. **Start the mirror** with `rbdmirror.Run(ctx, img, rbdmirror.WithConfig(cfg))`.
+   `img` is the daemon image (the destination's `Images.RBDAux`, or an `all`
+   image); `cfg` names `Source`, `Destination`, `Pool` and optionally the
+   namespaces, `Scope`, `Mode` and the number of daemons. Replication is one
+   way; create a second mirror with the clusters swapped for failback. `Run`
+   returns a `*rbdmirror.Container`: it owns the receiver daemon cohort (none
+   with `NoInitialDaemons`) and the setup clients. Its embedded
+   `testcontainers.Container` is only the initial daemon; use `Daemons` for
+   the cohort.
+3. **Enable images**: `EnableImage` in image scope (snapshot or journal mode);
+   pool scope enrolls journaled images automatically.
+4. **Run the SUT** against the source image, and take mirror snapshots
+   (`SourceRBD(ctx, "mirror", "image", "snapshot", ...)`) as checkpoints in
+   snapshot mode.
+5. **Observe and verify**: `WaitReceiverReady` (daemons discovered the pool and
+   agree on a leader), `WaitReplayReady` / `ImageStatus` (an owned receiver
+   replays the image), then compare the destination data; readiness never
+   proves that a write arrived. `WatchReceivers` and `WatchImage` report the
+   changes of the same observations while a fault runs.
+   [`rbd/expect`](rbd-expect.md) evaluates one captured observation
+   against a stated cohort or replay. `BindNamespace` observes extra namespace
+   pairs.
+   `Daemon.Remove`, `AddDaemon`, `Daemon.InterruptPeerLink` and `RebootstrapPeer`
+   change the receiving side for HA and recovery scenarios.
+6. **Clean up**: register the clusters' cleanup first and the mirror's after,
+   so the mirror is terminated first; terminate a non-nil `*Container` even after
+   an error.
+
+```golang
+facts, err := ceph.FactsOf(destination)
+if err != nil {
+	t.Fatal(err)
+}
+link, err := rbdmirror.Run(ctx, facts.Images.RBDAux, rbdmirror.WithConfig(rbdmirror.Config{
+	Source: source, Destination: destination, Pool: "volumes",
+}))
+testcontainers.CleanupContainer(t, link)
+if err != nil {
+	t.Fatal(err)
+}
+if _, err := link.WaitReceiverReady(ctx); err != nil {
+	t.Fatal(err)
+}
+```
+
+## Watching receivers and image replay
+
+To react to the receiving side while the SUT runs, `link.WatchReceivers(ctx,
+cfg, names...)` polls the same observation as `ReceiverStatus`, and
+`link.WatchImage(ctx, cfg, "volume")` the same as `ImageStatus`; a bound
+`Namespace` has both methods for its scope. Each sends changes on one channel,
+5 seconds apart by default. The baseline pins what `WaitReceiverReady` or
+`WaitReplayReady` pins: the cohort with its original containers, or the
+source and destination image identities. Receive it before you stop a
+receiver or interrupt its peer link. A stopped member, a new native instance
+of the same container, a moved leader and a moved image replay are events; a
+replaced daemon, image or policy and a terminated mirror or cluster end the
+watch. A gap keeps the partial report. Neither watch proves that a write or
+checkpoint arrived: compare the destination data. The lifecycle that every
+Watch shares (baseline, gaps, overflow and `Stop`) is in
+[watching state](contexts-and-cleanup.md#watching-state).
+
+## Journal polling timing
+
+On qualified Ceph 20.2.4 and 20.2.5 journal receivers, opt in at construction:
+
+```golang
+rbdmirror.WithConfig(rbdmirror.Config{
+    Source: source, Destination: destination, Pool: "volumes",
+    Mode: rbdmirror.ModeJournal,
+    Timing: rbdmirror.TimingProfile{JournalPolling: true},
+})
+```
+
+An unqualified daemon release returns an error matching `ceph.ErrUnsupported`.
+The `*ceph.OperationError` identifies the daemon in `Target` and the observed
+release in `Version`. An unreadable version does not establish that the release
+is unsupported.
+
+The profile sets `rbd_mirror_journal_poll_age` to one second as an argument of the
+mirror's owned daemons before replay instances start. Default fixtures keep
+native timing. Snapshot replay is notification-driven and outside the
+profile. A journal player captures its wait interval; a
+central configuration change cannot be assumed to retime an existing player.
+The condition ends when the owned daemon terminates and does not persist in the
+cluster configuration database. The qualification tests record update latency
+for fresh replay instances. They assert receiver configuration and replicated
+bytes; elapsed time is descriptive and carries no performance guarantee.
+A partial mirror returned with an error still
+needs termination.
+
+Initial enrollment, periodic discovery (pool peer refresh and image state
+checks), leader heartbeats, failure detection, scheduled snapshots and replay
+delay remain distinct. Readiness alone does not establish replication of an
+acknowledged write: compare actual destination data. See
+[Fixture daemon timing](daemon-timing.md) for what every
+timing profile shares.
+
+## Concepts and limits
+
+- The mirror owns its setup clients and daemons, not the clusters. `Terminate`
+  leaves the mirroring policies, peers and Cephx users in the clusters.
+- `Run` never silently reconfigures existing state: a different scope, remote
+  namespace or site name is an error. Site names are cluster-wide. Typed
+  methods check the policies captured at setup; do not race them with native
+  changes from other clients.
+- Replication is asynchronous and there is no automatic failover; split-brain
+  recovery discards the losing side. Pool scope supports journal mode only.
+- Both clusters must use the same network mode; `InterruptPeerLink` needs
+  bridge mode. Two clusters plus daemons need noticeably more memory; in a small
+  Docker VM run multi-cluster tests one at a time.
+- Ceph 19 (Squid) cannot map different source and destination namespaces:
+  `Run` fails with `ceph.ErrUnsupported`, which is the contract to assert there.
+  Squid's `rbd mirror pool info` prints no `mirror_uuid` or `remote_namespace`,
+  and its Python `rbd` binding has no `Group.id()` or `get_snap_info()`.
+  The examples select Tentacle 20.2.5 explicitly.
+- Common pitfalls: wait until the source lists the destination as a transmit
+  peer before taking snapshot checkpoints you rely on; retry a non-forced
+  `promote` until a demotion has propagated; name the survivors when waiting
+  for receivers while one is stopped.
+
+## Related guides
+
+- Native `rbd mirror` commands and the setup clients:
+  [Native commands](native-commands.md#rbd-mirror-setup-clients);
+  multi-cluster faults: [Fault injection](fault-injection.md);
+  [Releases and images](releases-and-images.md);
+  [Errors](errors.md#unsupported-features).

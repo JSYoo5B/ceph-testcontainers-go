@@ -69,7 +69,7 @@ func (ctr *scrubbingFixture) Exec(ctx context.Context, args []string, opts ...tc
 }
 
 func scrubReport(state, stamp string) string {
-	return `{"pgid":"7.0","state":"` + state + `","last_deep_scrub_stamp":"2026-10-09T10:01:` + stamp + `.255811+0000"}`
+	return `{"pgid":"7.0","up":[0],"acting":[0],"up_primary":0,"acting_primary":0,"reported_epoch":1,"reported_seq":1,"mapping_epoch":1,"last_epoch_clean":1,"stats_invalid":false,"stat_sum":{"num_objects":0,"num_bytes":0,"num_object_copies":0,"num_objects_degraded":0,"num_objects_misplaced":0,"num_objects_unfound":0},"state":"` + state + `","last_deep_scrub_stamp":"2026-10-09T10:01:` + stamp + `.255811+0000"}`
 }
 
 func TestScrubPGWaitsForANewerNativeStamp(t *testing.T) {

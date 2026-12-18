@@ -71,6 +71,9 @@ func (fs *Filesystem) OverrideMaxFileSize(ctx context.Context, bytes int64) (*Ma
 // the captured one is an outside edit and is refused rather than
 // overwritten; a filesystem recreated under the same name is refused too.
 //
+// An outside edit releases the slot. All handle copies retain the
+// ceph.ErrInvalidRequest refusal.
+//
 //purpose:condition,lifetime
 func (change *MaxFileSizeOverrideHandle) Restore(ctx context.Context) error {
 	if change == nil || change.filesystem == nil || change.state == nil {
@@ -89,7 +92,7 @@ func (change *MaxFileSizeOverrideHandle) Restore(ctx context.Context) error {
 				return err
 			}
 			if current != state.previous && current != state.applied {
-				return fmt.Errorf("CephFS max_file_size changed outside this override: %d", current)
+				return state.Displace(fmt.Errorf("CephFS max_file_size changed outside this override: %d", current))
 			}
 			return writeMaxFileSize(ctx, v, fsID, current, state.previous)
 		},

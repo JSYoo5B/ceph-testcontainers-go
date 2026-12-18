@@ -34,9 +34,15 @@ import (
 // worker threads: enough for functional tests, not for load tests. Rate limits
 // are enforced by each gateway separately. Copies of a Gateway share its
 // identity; Remove accepts only the descriptor that Start or Gateways returned.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type Gateway struct {
 	testcontainers.Container
 	gatewayHandle
+	// DaemonName is a copy of the configured gateway name. Edits do not redirect operations.
+	DaemonName string
+	// Deprecated: As of v1.3.0, use DaemonName. Remove still checks GatewayName and the registered pointer.
 	GatewayName string
 	AccessKey   string
 	SecretKey   string
@@ -224,7 +230,7 @@ func namedDaemonOptions(c *ceph.Container, facts ceph.ClusterFacts, port, tlsPor
 	}
 	endpoint := net.JoinHostPort(facts.PublicAddress, strconv.Itoa(port))
 	// The control-plane executor (essential image) supplies Python for the HTTP
-	// probe; the gateway image needs only the shell and core utilities already
+	// probe. For this probe alone the gateway needs only the shell and core utilities already
 	// used by its bootstrap scripts.
 	opts = append(opts,
 		testcontainers.WithEnv(map[string]string{"CEPH_RGW_ENDPOINT": endpoint}),
@@ -370,7 +376,8 @@ func startHostAttempt(ctx context.Context, c *ceph.Container, facts ceph.Cluster
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		conflict := servicehook.IsPortConflict(cleanupCtx, ctr)
 		cancel()
-		return ctr, port, tlsPort, conflict, fmt.Errorf("start RGW on host port %d: %w", port, err)
+		return ctr, port, tlsPort, conflict, servicehook.StartupContext(ctx, rgwServiceName(config), ctr,
+			fmt.Errorf("start RGW on host port %d: %w", port, err))
 	}
 	return ctr, port, tlsPort, false, nil
 }

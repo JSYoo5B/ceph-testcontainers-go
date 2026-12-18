@@ -12,7 +12,7 @@ import (
 // that names another available active GID advances the test, for example to
 // a check that the SUT reconnects. This example is compiled, not run.
 func ExampleObserver_WatchManagers() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
 	if cluster != nil {
@@ -36,7 +36,7 @@ func ExampleObserver_WatchManagers() {
 	defer func() { _ = watch.Stop() }() // before the cluster's Terminate
 	baseline := <-watch.Events()
 	for _, manager := range managers {
-		if manager.DaemonName == baseline.Status.ActiveName {
+		if manager.DaemonName == baseline.Payload.ActiveName {
 			grace := 10 * time.Second
 			if err := manager.Stop(ctx, &grace); err != nil {
 				panic(err)
@@ -47,8 +47,8 @@ func ExampleObserver_WatchManagers() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if event.Status.Available && event.Status.ActiveGID != baseline.Status.ActiveGID {
-			fmt.Printf("mgr.%s (GID %d) took over from mgr.%s at epoch %d\n", event.Status.ActiveName, event.Status.ActiveGID, baseline.Status.ActiveName, event.Status.Epoch)
+		if event.Payload.Available && event.Payload.ActiveGID != baseline.Payload.ActiveGID {
+			fmt.Printf("mgr.%s (GID %d) took over from mgr.%s at epoch %d\n", event.Payload.ActiveName, event.Payload.ActiveGID, baseline.Payload.ActiveName, event.Payload.Epoch)
 			// ... check that the SUT reconnects ...
 			return
 		}

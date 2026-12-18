@@ -29,20 +29,25 @@ const cloneWatchDefaultInterval = 3 * time.Second
 // the read, not the time Ceph changed state; the native status carries no
 // timestamp.
 //
-// Status is the native clone status of a successful read, nil on a gap. Every
+// Payload is the native clone status of a successful read, nil on a gap. Every
 // field of it is compared, Progress entry by entry, exactly as Ceph reports
 // it; nothing is parsed into a percentage. Source fields are normally absent
 // once the clone is complete. A failed or canceled clone is an outcome in
-// Status (State, FailureErrno and FailureMessage), not an Err: Err is only the
-// failure of a read. Each event has its own Status and Progress map, which the
+// Payload (State, FailureErrno and FailureMessage), not an Err: Err is only the
+// failure of a read. Each event has its own Payload and Progress map, which the
 // consumer may keep or change. Two statuses separated by a gap, or simply by
 // the polling interval, do not establish the transitions in between.
 type CloneWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *CloneStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            *CloneStatus
-	Err               error
+	// Status is the same pointer as Payload.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Status *CloneStatus
+	Err    error
 }
 
 // CloneWatch is a running watch of one owned clone request. One goroutine
@@ -170,6 +175,9 @@ func startCloneWatch(ctx context.Context, settings watch.Settings, name string, 
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			if err == nil {
 				e.Status = copyCloneStatus(s)
+			}
+			if err == nil {
+				e.Payload = e.Status
 			}
 			return e
 		},

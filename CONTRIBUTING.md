@@ -5,26 +5,64 @@ clusters for integration tests of services that use Ceph. This page is the
 short path from a problem or an idea to a change that a reviewer can verify.
 The detailed commands and policies live in the guides it links to.
 
-## Reporting a problem
+## Choose a path
 
-Open a [bug report](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=bug_report.yml).
-The form asks for the module version, the Ceph release and image, the platform,
-the network mode, a minimal reproduction and the expected and actual results.
-Answer "unknown" or "not applicable" when a detail does not apply; do not guess.
-Redact hostnames, private addresses, account paths and credentials from logs
-before pasting them, and keep only the lines that show the problem.
+Start with the [first local check](#first-checks-without-docker) for code changes.
+Use the [contributor guides](docs/contributing/README.md) for detailed procedures.
+
+| Task | Next step | What to verify |
+| --- | --- | --- |
+| Edit documentation | [Choose the page](docs/contributing/documentation.md) and check the [CI path classification](docs/contributing/ci.md#documentation-only-changes). | Review the diff and rendered links, including links into moved sections. A Markdown file can still be test input. |
+| Change a public API | Check [module contracts](docs/contributing/module-contracts.md), [purpose](docs/guides/api-purpose.md) and [naming](docs/contributing/api-naming.md). | For a replacement, follow the [grace period](docs/contributing/releasing.md#deprecation-and-grace-period). [Regenerate and approve](docs/contributing/testing.md#package-layout-and-the-export-inventory) the catalogue separately. |
+| Add an integration test | [Choose the package and tags](docs/contributing/testing.md#writing-a-new-integration-test), then [run the affected batch](docs/contributing/testing.md#one-ci-batch-exactly-as-ci-runs-it). | Compilation checks the build. Confirm that the intended test ran and inspect cleanup. |
+| Diagnose a failed batch | [Find the first failing phase](docs/contributing/ci.md#reading-a-failing-batch) and inspect the [failure archive](docs/contributing/ci.md#failure-archives). | Match the commit and attempt, then check test results and cleanup separately. |
+
+A local run qualifies only the behavior it exercised. For a release, follow
+the [candidate checklist](docs/contributing/releasing.md#candidate-checklist).
+
+## Opening an issue
+
+Every issue has one of three GitHub issue types. Each form on the
+[new issue page](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new/choose)
+sets its type.
+
+| Type | For | Form |
+| --- | --- | --- |
+| `Bug` | A fixture, API, test, CI or documentation problem: behavior that differs from what is expected or documented. | [Bug report](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=bug_report.yml) |
+| `Feature` | A capability the fixtures do not have yet: a new API, option or image role. | [Feature request](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=feature_request.yml) |
+| `Task` | Work that is neither: documentation, refactoring, CI maintenance, an audit. | [Task](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new?template=task.yml) |
+
+The bug report form asks for the module version, the Ceph release and image,
+the platform, the network mode, a minimal reproduction as Go test code or
+commands, and the expected and actual results. Answer "unknown" or "not
+applicable" when a detail does not apply; do not guess. A CI problem names the
+workflow run, attempt and job instead of the platform, and gives the commands
+that reproduce it when there are any. A documentation problem names the page
+and the branch or commit instead of the module version, answers "not
+applicable" for the runtime details, and shows the wrong passage and why it is
+wrong instead of a reproduction. Redact hostnames, private addresses,
+account paths and credentials from logs before pasting them, and keep only the
+lines that show the problem.
 
 A compatibility experiment or a research question about native Ceph behavior
-does not fit the form. Choose "Blank issue" on the
-[new issue page](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/new/choose)
-and describe its trigger, its controls and the releases it compares.
+does not fit a form. Choose "Blank issue" on the new issue page and describe
+its trigger, its controls and the releases it compares. A blank issue has no
+type; the maintainer gives it `Bug` when it investigates a suspected defect
+and `Task` otherwise.
+
+Labels classify the area (`area:*`) and the kind of work (`documentation`,
+`testing`, `research`, ...). There is no bug label for issues: the `Bug` type
+marks them, and `bugfix` marks the pull requests that correct them.
 
 ## Proposing a change
 
 Open or find an issue first for anything beyond a small fix, so the scope and
 the acceptance can be agreed before the work. A pull request follows the
 [pull request template](.github/pull_request_template.md): what changes for a
-consumer of the modules, how it was verified, and what was not.
+consumer of the modules, how it was verified, and what was not. It links the
+issue with `Closes #N` only when the pull request completes it and with
+`Refs #N` otherwise; GitHub closes an issue for any closing keyword next to
+its number, a negated sentence included.
 
 Use the repository default, `develop`, for features, fixes and CI changes, including a fix
 for a line under stabilization. Published-line patches target `support/X.Y`,
@@ -41,16 +79,11 @@ PR and passing checks with zero required approvals. Record the review and
 its disposition against the current head in a PR review comment before
 merging. GitHub does not enforce that comment through the approval count.
 
-Before writing code, read:
+For documentation changes, see [Writing documentation](docs/contributing/documentation.md)
+to choose the right page and check examples and links.
 
-- [AGENTS.md](AGENTS.md): the module conventions every package keeps (one
-  `Run` entry point, configuration through the variadic options) and the
-  purpose a public API must serve.
-- [API naming](docs/contributing/api-naming.md) and
-  [API purpose and purpose tags](docs/guides/api-purpose.md) for a change to
-  the public API.
-- [Bug compatibility tags](docs/contributing/bug-compatibility.md) for a
-  change that depends on a Ceph defect of particular releases.
+Before publishing any change, review the
+[privacy guidance](docs/contributing/module-contracts.md#privacy-review).
 
 ## First checks, without Docker
 
@@ -60,12 +93,13 @@ With Go, make, a C toolchain for the race detector and Python 3 installed:
 make check   # unit tests, race detector, vet and tagged compilation
 ```
 
-This starts no container. Before pushing, run the complete list in
-[Local checks without Docker](docs/contributing/testing.md#local-checks-without-docker),
-which also names the prerequisites: lint (with the `.golangci.yml` tags and
-with `all` alone), the CI tooling tests and the batch profile verification.
-A public API change also regenerates and approves its catalogue, and a
-workflow change runs actionlint; the same section says how.
+Before pushing, run `make pre-push` with the
+[local prerequisites](docs/contributing/testing.md#prerequisites).
+It includes `make check`, both lint passes, the Python suites and batch
+profile verification. See [Local checks without Docker](docs/contributing/testing.md#local-checks-without-docker)
+to rerun one stage or run additional checks for your change. Workflow
+changes still need actionlint. For public API changes, regenerate and
+approve the catalogue separately and run the naming check.
 
 These checks do not show that a fixture works against a real Ceph cluster.
 

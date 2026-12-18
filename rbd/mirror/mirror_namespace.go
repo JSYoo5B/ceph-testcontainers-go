@@ -63,7 +63,7 @@ func (m *Container) PolicyStatus(ctx context.Context) (Policies, error) {
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil {
-		return status, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable or terminated"))
+		return status, unavailableFixture()
 	}
 	if err := m.pair.checkPools(ctx); err != nil {
 		return status, err
@@ -153,19 +153,28 @@ func preflightRBDMirrorPools(ctx context.Context, config Config) (*rbdMirrorPool
 			return nil, err
 		}
 		*site.handle = handle
-		if pool.Type != "replicated" {
-			return nil, errors.New("RBD mirror metadata pool must be replicated")
-		}
-		namespaces, err := rbd.ListNamespaces(ctx, site.cluster, config.Pool)
-		if err != nil {
+		if err := validateMirrorPool(pool.Type, config.Pool, site.namespace, func() ([]string, error) {
+			return rbd.ListNamespaces(ctx, site.cluster, config.Pool)
+		}); err != nil {
 			return nil, err
-		}
-		if site.namespace != "" && !slices.Contains(namespaces, site.namespace) {
-			return nil, fmt.Errorf("RBD mirror namespace %q must already exist in pool %q", site.namespace, config.Pool)
 		}
 		*site.id = pool.ID
 	}
 	return identities, nil
+}
+
+func validateMirrorPool(poolType, pool, namespace string, list func() ([]string, error)) error {
+	if poolType != "replicated" {
+		return servicehook.Invalid(errors.New("RBD mirror metadata pool must be replicated"))
+	}
+	namespaces, err := list()
+	if err != nil {
+		return err
+	}
+	if namespace != "" && !slices.Contains(namespaces, namespace) {
+		return servicehook.Invalid(fmt.Errorf("RBD mirror namespace %q must already exist in pool %q", namespace, pool))
+	}
+	return nil
 }
 
 func (p *rbdMirrorPair) checkPools(ctx context.Context) error {
@@ -549,9 +558,13 @@ type rbdMirrorPolicyStep struct {
 	legacy bool
 }
 
+func mirrorSiteNameConflict() error {
+	return servicehook.Invalid(errors.New("existing cluster-wide RBD mirror site name differs; reconfigure explicitly"))
+}
+
 func planRBDMirrorSite(client testcontainers.Container, namespace, remote, site string, scope Scope, base, selected nativeRBDMirrorPolicy, legacy bool) ([]rbdMirrorPolicyStep, error) {
 	if base.Mode != "disabled" && base.SiteName != site {
-		return nil, servicehook.Invalid(errors.New("existing cluster-wide RBD mirror site name differs; reconfigure explicitly"))
+		return nil, mirrorSiteNameConflict()
 	}
 	steps := []rbdMirrorPolicyStep{}
 	if namespace != "" && base.Mode == "disabled" {
@@ -616,7 +629,7 @@ func (p *rbdMirrorPair) planPolicies(ctx context.Context) ([]rbdMirrorPolicyStep
 			return nil, nil, err
 		}
 		if configuredSite != "" && configuredSite != site.name {
-			return nil, nil, servicehook.Invalid(errors.New("existing cluster-wide RBD mirror site name differs; reconfigure explicitly"))
+			return nil, nil, mirrorSiteNameConflict()
 		}
 		configuredSites[site.name] = configuredSite
 		current, _, err := rbdSetupRead.sitePolicies(ctx, site.client, p.config.Pool, site.namespace, legacy)

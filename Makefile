@@ -1,4 +1,4 @@
-.PHONY: test test-all check race vet lint tag-compile vulncheck mutation integration hostnetwork multicluster
+.PHONY: test test-all check pre-push race vet lint tag-compile vulncheck mutation integration hostnetwork multicluster
 .PHONY: scenario scenario-default scenario-goceph-linux goceph-linux image-compatibility image-matrix
 
 MULTICLUSTER_TIMEOUT ?= 60m
@@ -26,8 +26,12 @@ else
 $(error Unknown SCENARIO_IMAGE_LAYOUT)
 endif
 
+# Exercise the ordinary build, each multisite signer and their combination.
 test:
 	CGO_ENABLED=0 go test -mod=readonly ./...
+	CGO_ENABLED=0 go test -mod=readonly -tags=ceph_bug_79803 ./rgw/multisite/
+	CGO_ENABLED=0 go test -mod=readonly -tags=ceph_bug_74579 ./rgw/multisite/
+	CGO_ENABLED=0 go test -mod=readonly -tags=ceph_bug_74579,ceph_bug_79803 ./rgw/multisite/
 
 # Normal supported runtime tests and host unit tests. SDK consumers and strict
 # native upstream regressions require their additional explicit opt-in tags.
@@ -41,6 +45,16 @@ check:
 	$(MAKE) race
 	$(MAKE) vet
 	$(MAKE) tag-compile
+
+# Keep stages ordered even under make -j. check already runs tag-compile.
+pre-push:
+	$(MAKE) check
+	$(MAKE) lint
+	golangci-lint run --build-tags all ./...
+	python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+	python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
+	python3 -m unittest discover -s internal/integration/goceph -p test_run.py
+	python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
 
 race:
 	CGO_ENABLED=1 go test -mod=readonly -race ./...
@@ -56,6 +70,9 @@ tag-compile:
 	CGO_ENABLED=0 go test -mod=readonly -tags=all -run '^$$' ./...
 	CGO_ENABLED=0 go test -mod=readonly -tags=all,goceph,native_regression,role_images,ci_optional,ci_batch_role_routing,ci_batch_role_mirror_refresh -run '^$$' ./...
 	CGO_ENABLED=0 go test -mod=readonly -tags=all,cephfs_fuse,cephfs_fscrypt,osd_encrypted_store -run '^$$' ./...
+	CGO_ENABLED=0 go test -mod=readonly -tags=all,ceph_bug_79803 -run '^$$' ./...
+	CGO_ENABLED=0 go test -mod=readonly -tags=all,ceph_bug_74579 -run '^$$' ./...
+	CGO_ENABLED=0 go test -mod=readonly -tags=all,ceph_bug_74579,ceph_bug_79803 -run '^$$' ./...
 
 # The Docker targets run the integration test packages one at a time (-p 1):
 # each starts its own clusters, and parallel packages would compete for them.
@@ -85,7 +102,7 @@ scenario-goceph-linux:
 # Module-level representative compatibility for supplied all or role images.
 # Image checker quick/full is independent; this target never builds images.
 image-compatibility:
-	CGO_ENABLED=0 go test -mod=readonly -p 1 -tags=integration,topology,multicluster -count=1 -v -timeout=$(IMAGE_COMPATIBILITY_TIMEOUT) -run '^Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))$$' ./internal/integration/...
+	CGO_ENABLED=0 go test -mod=readonly -p 1 -tags=all -count=1 -v -timeout=$(IMAGE_COMPATIBILITY_TIMEOUT) -run '^Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))$$' ./internal/integration/...
 
 # Select the published image tags of one combination, then run the same Go tests.
 image-matrix:
@@ -97,10 +114,10 @@ goceph-linux:
 	python3 internal/integration/goceph/run.py
 
 hostnetwork:
-	CGO_ENABLED=0 go test -p 1 -tags=integration,hostnetwork -count=1 -v -timeout=$(HOSTNETWORK_TIMEOUT) -run '^TestHostNetwork' ./internal/integration/...
+	CGO_ENABLED=0 go test -p 1 -tags=all -count=1 -v -timeout=$(HOSTNETWORK_TIMEOUT) -run '^TestHostNetwork' ./internal/integration/...
 
 multicluster:
-	CGO_ENABLED=0 go test -p 1 -tags=integration,multicluster -count=1 -v -timeout=$(MULTICLUSTER_TIMEOUT) -run '^TestMultiCluster' ./internal/integration/...
+	CGO_ENABLED=0 go test -p 1 -tags=all -count=1 -v -timeout=$(MULTICLUSTER_TIMEOUT) -run '^TestMultiCluster' ./internal/integration/...
 
 vet:
 	CGO_ENABLED=0 go vet -mod=readonly ./...

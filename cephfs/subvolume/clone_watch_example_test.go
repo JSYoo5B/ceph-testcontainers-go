@@ -16,7 +16,7 @@ import (
 // clone that completed first ends the watch with a complete status instead.
 // This example is compiled, not run.
 func ExampleClone_Watch() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {
@@ -49,7 +49,7 @@ func ExampleClone_Watch() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		switch event.Status.State {
+		switch event.Payload.State {
 		case "pending", "in-progress":
 			if !canceled {
 				// A clone that completes first refuses the cancellation;
@@ -60,7 +60,7 @@ func ExampleClone_Watch() {
 				canceled = true
 			}
 		default:
-			fmt.Printf("clone %s (errno %d) at event %d\n", event.Status.State, event.Status.FailureErrno, event.Sequence)
+			fmt.Printf("clone %s (errno %d) at event %d\n", event.Payload.State, event.Payload.FailureErrno, event.Sequence)
 		}
 	}
 	if err := watch.Stop(); err != nil {

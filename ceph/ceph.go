@@ -121,6 +121,11 @@ type Container struct {
 	monitorKiller func(context.Context, testcontainers.Container) error
 }
 
+// Format prints only a fixed label for every verb, so that a formatted cluster
+// never shows the admin keyring, client keys or other unexported state. The
+// service Container types that embed *Container print the same label.
+func (c *Container) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Ceph cluster") }
+
 // OSDContainer is one storage daemon backed by a sparse BlueStore file by
 // default, or by process memory with OSDStorage.WithObjectStore(OSDMemStore).
 // The file is container-local by default. OSDStorage.WithInMemory and
@@ -128,6 +133,9 @@ type Container struct {
 // shares, and OSDStorage.WithFilesystemLimit gives each OSD its own bounded
 // filesystem.
 // Stop/Start can be used for failure injection; OSDContainer.Remove drains and purges it.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type OSDContainer struct {
 	testcontainers.Container
 	ID         int
@@ -202,10 +210,10 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 		return options{}, invalidRequest("OSDStorage.WithVolume requires classic BlueStore and cannot be combined with OSDStorage.WithInMemory")
 	}
 	if settings.osdCapacity != 0 && (settings.osdMemorySize != 0 || settings.osdVolumeStorage || settings.objectStore() == OSDMemStore) {
-		return options{}, invalidRequest("bounded OSD filesystems require standalone BlueStore storage")
+		return options{}, invalidRequest("OSDStorage.WithFilesystemLimit cannot be combined with WithVolume, WithInMemory or WithObjectStore(OSDMemStore)")
 	}
 	if settings.monitorCapacity != 0 && settings.monitorVolume {
-		return options{}, invalidRequest("bounded MON filesystems cannot be combined with WithVolume")
+		return options{}, invalidRequest("MonitorStorage.WithFilesystemLimit cannot be combined with MonitorStorage.WithVolume")
 	}
 	if err := validateZones(settings); err != nil {
 		return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure ceph zones: %w", err))
@@ -250,14 +258,7 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 // Observer.WaitForClean before client I/O.
 //
 // Contradictory options fail before any Docker resource exists, regardless of
-// their order: a host address without WithHostNetwork; host networking with a
-// separate cluster network or with an address family other than AddressIPv4;
-// a Messenger policy with MessengerV2Secure; AddressIPv4MappedIPv6 with a
-// separate cluster network; one field set by two carriers of the same group;
-// no initial OSDs with initial pools or services; no initial managers with
-// initial filesystems or gateways; a default CRUSH root or an initial pool
-// that the initial layout cannot satisfy; and duplicate pool, filesystem or
-// gateway names, including the pools a filesystem creates. In host mode Run
+// their order. In host mode Run
 // fails with ErrHostNetworkUnavailable when the engine does not run Linux
 // containers, the selected address is not assigned on the Docker host, or the
 // test process cannot reach the first MON.
@@ -280,14 +281,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	ctx, cancel := context.WithTimeout(ctx, settings.startupTimeout)
 	defer cancel()
 	owner := uuid.NewString()
-	clock, err := loadClockInterposer(ctx, settings, owner)
-	if err != nil {
-		return nil, err
-	}
 	c, err := newCluster(ctx, settings, owner)
-	if c != nil {
-		c.clock = clock
-	}
 	if err != nil {
 		return c, err
 	}
@@ -311,7 +305,15 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 // returned cluster owns whatever was created, also with an error, so that
 // Terminate removes it. Run is its only caller.
 func newCluster(ctx context.Context, settings options, owner string) (*Container, error) {
-	var err error
+	clock, err := loadClockInterposer(ctx, settings, owner)
+	c := &Container{settings: settings, clock: clock, startup: newStartupIdentity(owner)}
+	if err != nil {
+		if errors.Is(err, errClockHelperRemoval) {
+			// Terminate retries removal through the cluster owner label.
+			return c, err
+		}
+		return nil, err
+	}
 	var nw *testcontainers.DockerNetwork
 	if settings.hostNetwork {
 		if err := checkHostNetworkEngine(ctx); err != nil {
@@ -320,7 +322,7 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 	} else {
 		nw, err = dockerbridge.NewFamily(ctx, settings.bridgeFamily())
 	}
-	c := &Container{settings: settings, nets: networkState{public: nw}, startup: newStartupIdentity(owner)}
+	c.nets.public = nw
 	if err != nil {
 		if nw == nil {
 			return nil, classifyDocker(ctx, fmt.Errorf("create ceph network: %w", err))
@@ -433,7 +435,11 @@ func (c *Container) waitForInitialDaemons(ctx context.Context) error {
 		s, err := readStatus(ctx, c.conn().ceph)
 		return s.MgrMap.Available, err
 	}); err != nil {
-		return fmt.Errorf("wait for ceph manager: %w", err)
+		// Run has not shared the cluster yet, so the lock is free.
+		c.mu.Lock()
+		target := c.managerStartupTarget(daemonName(0))
+		c.mu.Unlock()
+		return withStartupContext(ctx, "readiness", fmt.Errorf("wait for ceph manager: %w", err), target)
 	}
 	return nil
 }
@@ -531,23 +537,34 @@ func (c *Container) Ceph(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // startService registers partial failures too, so callers can always terminate
-// the cluster after a failed RGW/MDS bootstrap.
+// the cluster after a failed RGW/MDS bootstrap. A failure carries the startup
+// context of the service's container, collected after the lock is released.
 func (c *Container) startService(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	ctr, created, err := c.startServiceLocked(ctx, name, image, opts...)
+	if !created {
+		return ctr, err
+	}
+	return ctr, withStartupContext(ctx, "", err, startupTarget{name, ctr})
+}
+
+// startServiceLocked is startService under the topology lock. created
+// reports that it asked Docker for the container.
+func (c *Container) startServiceLocked(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (_ testcontainers.Container, created bool, _ error) {
 	if err := c.lockTopology(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return nil, errClusterTerminated
+		return nil, false, errClusterTerminated
 	}
 	if strings.TrimSpace(image) == "" {
-		return nil, invalidRequest("image is required for service %s", name)
+		return nil, false, invalidRequest("image is required for service %s", name)
 	}
 	if c.members.roster.hasService(name) {
-		return nil, fmt.Errorf("ceph service %s already started", name)
+		return nil, false, fmt.Errorf("ceph service %s already started", name)
 	}
 	if !c.bootstrap.isComplete() {
-		return nil, errors.New("ceph cluster bootstrap is incomplete")
+		return nil, false, errors.New("ceph cluster bootstrap is incomplete")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
@@ -560,9 +577,9 @@ func (c *Container) startService(ctx context.Context, name, image string, opts .
 		c.members.roster.setService(name, ctr)
 	}
 	if err != nil {
-		return ctr, fmt.Errorf("run ceph %s: %w", name, err)
+		return ctr, true, fmt.Errorf("run ceph %s: %w", name, err)
 	}
-	return ctr, nil
+	return ctr, true, nil
 }
 
 // Terminate removes all owned daemons before removing the isolated network.

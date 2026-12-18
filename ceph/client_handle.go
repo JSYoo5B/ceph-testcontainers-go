@@ -3,7 +3,6 @@ package ceph
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -20,7 +19,7 @@ func (client *ClientConfig) cluster(op string) (*Container, error) {
 }
 
 // WithIdentity attaches a container with only this client's keyring. It
-// rejects a descriptor whose creation is incomplete, that is revoked or that
+// rejects a descriptor whose creation is incomplete, that was removed or that
 // ReplaceKey made stale. Caller owns the attached container and must terminate
 // it before the cluster. The options customize the container's ceph.conf.
 // WithZoneConfig requires Container.WithZone after this option. Omitting it
@@ -46,8 +45,8 @@ func (client *ClientConfig) WithIdentity(opts ...ClientContainerOptions) testcon
 		if c.closed {
 			return errClusterTerminated
 		}
-		if !client.ready || client.revoked || len(client.keyring) == 0 {
-			return errors.New("cephx client must be an active identity")
+		if !client.ready || client.removed || len(client.keyring) == 0 {
+			return invalidRequest("cephx client must be an active identity")
 		}
 		if err := c.authLedger().checkCurrentClient(client); err != nil {
 			return err
@@ -108,7 +107,7 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("at least one service capability is required; use ClientConfig.Remove to remove the identity")
+		return invalidRequest("at least one service capability is required; use ClientConfig.Remove to remove the identity")
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return err
@@ -137,7 +136,7 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 // stale: its ConnectionConfig still returns the old credentials, for tests
 // that check their rejection. Repeating ReplaceKey on it returns the same
 // successor while that successor is current. WithIdentity, Capabilities,
-// UpdateCaps and Delete refuse the stale descriptor; use the successor.
+// UpdateCaps and Remove refuse the stale descriptor; use the successor.
 // Containers that were attached with the old descriptor keep the old
 // keyring.
 //
@@ -226,7 +225,7 @@ func (client *ClientConfig) ReplaceKey(ctx context.Context, opts ...ClientOption
 // the descriptor works only for ConnectionConfig, whose credentials stay
 // valid for after Restore; ClientConfig.WithIdentity, Capabilities,
 // UpdateCaps and ReplaceKey fail, CreateClient refuses its name,
-// and Delete makes the removal permanent.
+// and Remove makes the removal permanent.
 //
 // A fresh connection with the client's key fails at once. A client that
 // authenticated before keeps its sessions until it renews its tickets, within
@@ -303,9 +302,9 @@ func (client *ClientConfig) remove(ctx context.Context, op string) error {
 		return errClusterTerminated
 	}
 	if !client.created {
-		return errors.New("cephx client was not created successfully by this cluster")
+		return invalidRequest("cephx client was not created successfully by this cluster")
 	}
-	if client.revoked {
+	if client.removed {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)

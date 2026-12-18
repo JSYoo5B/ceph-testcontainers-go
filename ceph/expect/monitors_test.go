@@ -205,12 +205,13 @@ func TestMonitorEvaluationBoundsItsSummary(t *testing.T) {
 // A MON watch event carries the quorum status of its read, so an expectation
 // evaluates the event's Status as it evaluates Observer.QuorumStatus.
 func TestMonitorExpectationEvaluatesAWatchEventStatus(t *testing.T) {
-	event := ceph.MonitorWatchEvent{Sequence: 2, Kind: ceph.WatchChanged, Status: quorumStatus(t, expectFSID, []string{"a", "b", "c"}, "a", "b")}
-	got, err := Monitors{FSID: expectFSID, Quorum: []string{"a", "b", "c"}}.Evaluate(event.Status)
+	status := quorumStatus(t, expectFSID, []string{"a", "b", "c"}, "a", "b")
+	event := ceph.MonitorWatchEvent{Sequence: 2, Kind: ceph.WatchChanged, Payload: &status}
+	got, err := Monitors{FSID: expectFSID, Quorum: []string{"a", "b", "c"}}.Evaluate(*event.Payload)
 	if err != nil || got.Matched || len(got.Mismatches) != 1 || got.Mismatches[0].Reason != MonitorMismatchOutOfQuorum || got.Mismatches[0].Name != "c" {
 		t.Fatalf("watch event status evaluation = %+v, %v", got, err)
 	}
-	got, err = Monitors{FSID: expectFSID, QuorumSize: 2}.Evaluate(event.Status)
+	got, err = Monitors{FSID: expectFSID, QuorumSize: 2}.Evaluate(*event.Payload)
 	if err != nil || !got.Matched {
 		t.Fatalf("matching watch event status = %+v, %v", got, err)
 	}

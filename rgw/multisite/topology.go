@@ -245,6 +245,9 @@ func validRGWZoneName(name string) bool {
 
 // Zones returns owned zone descriptors sorted by name, including partial zones
 // returned by a failed AddZone. It does not expose private system credentials.
+// This local snapshot waits for concurrent topology edits to finish.
+// Its slice-only signature cannot report cancellation or distinguish it
+// from an empty inventory.
 //
 //purpose:observation
 func (f *Fixture) Zones() []Zone {
@@ -315,6 +318,9 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 }
 
 // AddZone joins another fresh storage cluster to the existing realm/zonegroup.
+// The result points to the fixture's own record. Do not edit it. Setup fills
+// PeerEndpoint, Gateway and ID in stages. Later reloads can change the
+// endpoint exposed by Gateway. Use Zones for a membership snapshot.
 // It selects the metadata master from the current committed period, verifies
 // every registered zone's identity and endpoint, and refreshes the period in
 // all sites. Existing running gateways restart to load the final period,
@@ -393,6 +399,9 @@ func (f *Fixture) addZone(ctx context.Context, image string, config ZoneConfig, 
 	}
 	states := f.zoneStates()
 	if err := f.waitZonePeriods(ctx, master, states); err != nil {
+		return &state.Zone, err
+	}
+	if err := f.recordTopologyCommit(ctx); err != nil {
 		return &state.Zone, err
 	}
 	if err := f.realm.waitZoneMetadataBootstrap(ctx, master, states); err != nil {

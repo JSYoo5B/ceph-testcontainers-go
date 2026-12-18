@@ -16,7 +16,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
 
 var _ testcontainers.Container = (*Gateway)(nil)
 

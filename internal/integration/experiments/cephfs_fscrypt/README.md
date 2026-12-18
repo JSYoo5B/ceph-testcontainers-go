@@ -64,9 +64,10 @@ option or `client_fscrypt_dummy_encryption` is used.
 - One cluster: 1 MON, 1 MGR, 1 OSD, filesystem `tc-cephfs` with one MDS, all
   CephX keys AES. Image roles `essential`, `client` and `cephfs`, all of one
   release. The kernel client containers run the client role image (Python 3
-  only, no `mount.ceph`); the `ceph-fuse` containers run the official
-  `quay.io/ceph/ceph:v<release>` image, because the role images do not ship
-  `ceph-fuse`.
+  only, no `mount.ceph`); FUSE uses the cluster's client image (including an
+  aggregate) if `/usr/bin/ceph-fuse` is executable there. Exit 1 from
+  `test -x` selects `quay.io/ceph/ceph:v<release>` for the cluster's release.
+  Other probe failures fail the test.
 - The client containers get `CAP_SYS_ADMIN` and `apparmor=unconfined`, and
   the `ceph-fuse` ones `/dev/fuse`. The cluster's daemons and admin container
   keep their defaults.

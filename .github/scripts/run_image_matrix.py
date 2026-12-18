@@ -30,6 +30,7 @@ import sys
 import time
 import uuid
 
+import go_test_log
 import registry_pull
 
 
@@ -43,16 +44,16 @@ ROOT = Path(__file__).resolve().parents[2]
 # RELEASE is the default Ceph version; DEFAULT_IMAGE, its official aggregate
 # tag, matches the internal test aggregate.
 SUPPORTED_RELEASES = (
-    ("20.2.4", "tentacle",
-     "quay.io/ceph/ceph:v20.2.4"),
-    ("21.2.0", "umbrella",
-     "quay.io/ceph/ceph:v21.2.0"),
-    ("19.2.5", "squid",
-     "quay.io/ceph/ceph:v19.2.5"),
+    ("20.2.5", "tentacle",
+     "quay.io/ceph/ceph:v20.2.5"),
+    ("21.2.1", "umbrella",
+     "quay.io/ceph/ceph:v21.2.1"),
+    ("19.2.7", "squid",
+     "quay.io/ceph/ceph:v19.2.7"),
 )
 RELEASES = {release: image for release, _, image in SUPPORTED_RELEASES}
 CODENAMES = {release: codename for release, codename, _ in SUPPORTED_RELEASES}
-RELEASE = "20.2.4"
+RELEASE = "20.2.5"
 OFFICIAL_IMAGE = RELEASES[RELEASE]
 ROLE_ENV = {"essential":"CEPH_TEST_ESSENTIAL_IMAGE", "client":"CEPH_TEST_CLIENT_IMAGE", "cephfs":"CEPH_TEST_CEPHFS_IMAGE", "rbd-aux":"CEPH_TEST_RBD_AUX_IMAGE", "rgw":"CEPH_TEST_RGW_IMAGE"}
 # Optional roles: a batch gets one only by declaring it, and only the listed
@@ -95,8 +96,6 @@ EXPECTED_PACKAGES = (
     "internal/integration/rbd",
     "internal/integration/rgw",
 )
-RUN = re.compile(r"^=== RUN[ \t]+(Test[A-Za-z0-9_]+)(?:[ \t]*)$")
-RESULT = re.compile(r"^[ \t]*--- (PASS|FAIL|SKIP): (Test[^ \t]+) \([0-9]+(?:\.[0-9]+)?s\)[ \t]*$")
 
 
 def parse_arguments(argv=None):
@@ -182,6 +181,7 @@ def source_manifest(root):
     # label as proof of unmodified source. Generated output is never included.
     paths = {root / "Makefile", root / "go.mod", root / "go.sum",
              root / ".github/scripts/run_image_matrix.py",
+             root / ".github/scripts/go_test_log.py",
              root / ".github/scripts/registry_pull.py"}
     for directory in ("ceph", "cephfs", "rgw", "rbd", "internal"):
         paths.update((root / directory).rglob("*.go"))
@@ -201,44 +201,27 @@ def source_manifest(root):
 
 
 def completed_tests(path, module):
-    runs = []
-    results = {}
-    duplicates = []
-    failures = []
-    skips = []
-    package_passes = []
-    package_failure = False
-    package = re.compile(r"^ok[ \t]+(" + "|".join(re.escape(module + "/" + name) for name in EXPECTED_PACKAGES)
-                         + r")[ \t]+[0-9]+(?:\.[0-9]+)?s[ \t]*$")
+    packages = [module + "/" + name for name in EXPECTED_PACKAGES]
     with path.open(encoding="utf-8", errors="replace") as log:
-        for raw in log:
-            line = raw.rstrip("\r\n")
-            started = RUN.fullmatch(line)
-            if started:
-                runs.append(started.group(1))
-            result = RESULT.fullmatch(line)
-            if result:
-                status, name = result.groups()
-                if status == "FAIL":
-                    failures.append(name)
-                if status == "SKIP":
-                    skips.append(name)
-                if "/" not in name:
-                    if name in results:
-                        duplicates.append(name)
-                    results[name] = status
-            passed_package = package.fullmatch(line)
-            if passed_package:
-                package_passes.append(passed_package.group(1)[len(module) + 1:])
-            if re.fullmatch(r"FAIL(?:[ \t]+.*)?", line):
-                package_failure = True
+        parsed = go_test_log.Log(log, recursive_packages=packages)
+    runs = [name for name in parsed.runs if "/" not in name]
+    results, duplicates = {}, []
+    for status, name in parsed.results:
+        if "/" not in name:
+            if name in results:
+                duplicates.append(name)
+            results[name] = status
+    failures, skips = parsed.failures, parsed.skips
+    package_passes = [name.removeprefix(module + "/") for _, name in parsed.packages
+                      if name and name.startswith(module + "/")]
+    package_failure = not parsed.completed_packages(packages)
     expected = set(EXPECTED_TESTS)
     missing = sorted(expected.difference(results))
     unexpected = sorted((set(results) | set(runs)).difference(expected))
     passed = (not missing and not unexpected and not duplicates and not failures and not skips
               and set(runs) == expected and len(runs) == len(expected)
               and all(status == "PASS" for status in results.values())
-              and sorted(package_passes) == sorted(EXPECTED_PACKAGES) and not package_failure)
+              and not package_failure)
     return {"expected": list(EXPECTED_TESTS), "started": runs, "results": results,
             "missing": missing, "unexpected": unexpected, "duplicates": duplicates,
             "failed": failures, "skipped": skips, "package_passes": package_passes,

@@ -353,7 +353,7 @@ func (c *noInitialManagerControl) Exec(_ context.Context, args []string, _ ...tc
 	case "quorum_status --format json":
 		result = c.quorum
 	case "osd dump --format json":
-		data, _ := json.Marshal(map[string]any{"flags": "", "osds": c.osds})
+		data, _ := json.Marshal(map[string]any{"epoch": 1, "flags": "", "osds": c.osds})
 		result = string(data)
 	case "status --format json":
 		result = fmt.Sprintf(`{"mgrmap":{"available":%t},"osdmap":{"num_osds":1,"num_up_osds":1,"num_in_osds":1},"pgmap":{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":8}]}}`, c.available)

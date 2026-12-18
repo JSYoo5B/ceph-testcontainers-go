@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -53,7 +54,8 @@ type Config struct {
 	Source, Destination                     *ceph.Container
 	SourceFilesystem, DestinationFilesystem string
 	DestinationSite                         string
-	Directories                             []string
+	// Directories requires at least one directory even with NoInitialDaemons.
+	Directories []string
 	// DaemonCount defaults to one. Multiple daemons let the native MGR module
 	// distribute directories and reassign them after an instance disappears.
 	DaemonCount int
@@ -81,6 +83,8 @@ type Daemon struct {
 	testcontainers.Container
 	DaemonName          string
 	owner               *Container
+	registeredID        string
+	registeredName      string
 	mu                  sync.Mutex
 	removed             bool
 	originalProcess     *cephFSBoundOriginalProcess
@@ -110,10 +114,12 @@ func (daemon *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Term
 type Container struct {
 	testcontainers.Container
 	// SourceFilesystem and DestinationFilesystem name the mirrored
-	// filesystems on the source and destination clusters.
+	// filesystems on the source and destination clusters. Edits to these copies
+	// do not change or disable the link.
 	SourceFilesystem, DestinationFilesystem string
 	// SourceClientEntity and DestinationClientEntity are the Cephx entities
 	// that the fixture created on each side for the daemons and the peer.
+	// Edits to these copies do not affect operations.
 	SourceClientEntity, DestinationClientEntity string
 	// Directories is a copy of what RegisteredDirectories returns, which
 	// the directory methods replace after each change.
@@ -185,6 +191,8 @@ type cephFSPeerIdentity struct {
 	FilesystemName string `json:"fs_name"`
 }
 
+// TODO(v2): Make the one-second scan interval opt-in. Existing Run calls would still compile but could take longer to discover directories.
+
 // Run configures one-way directory snapshot mirroring between two
 // existing filesystems and starts each initial cephfs-mirror in a separate
 // container. NoInitialDaemons retains setup without launching a daemon. img is
@@ -192,7 +200,7 @@ type cephFSPeerIdentity struct {
 // role requirements, including cephfs-mirror and the ceph CLI used to query its
 // local admin socket, and is refused when it is known to be another role of a
 // cluster. The source cluster's CephFS image is the usual choice: it is the
-// Images.CephFS field of the ClusterFacts that [ceph.FactsOf] returns for the
+// Images.CephFS field of the ClusterFacts that ceph.FactsOf returns for the
 // source's *ceph.Container, once its error is checked. The Config comes
 // from exactly one WithConfig among opts; the other customizers apply to the
 // daemons. The setup commands run with the Ceph CLI in each cluster's control
@@ -554,7 +562,9 @@ func (mirror *Container) RegisteredDirectories() []string {
 
 // Daemons returns the owned daemon inventory sorted by DaemonName, including
 // stopped and partially started processes. The returned slice is a copy.
-// Native assignment convergence is asynchronous.
+// Native assignment convergence is asynchronous. This local snapshot waits
+// for the fixture lock without a context, including during daemon startup.
+// The slice-only result cannot report cancellation.
 //
 //purpose:observation
 func (mirror *Container) Daemons() []*Daemon {
@@ -615,7 +625,12 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 		}
 	}
 	if err != nil {
-		return daemon, fmt.Errorf("run CephFS snapshot mirror daemon %q: %w", daemonName, err)
+		var started testcontainers.Container
+		if container != nil {
+			started = container
+		}
+		return daemon, servicehook.StartupContext(ctx, "cephfs-mirror."+daemonName, started,
+			fmt.Errorf("run CephFS snapshot mirror daemon %q: %w", daemonName, err))
 	}
 	return daemon, nil
 }
@@ -640,7 +655,7 @@ func (mirror *Container) lock(ctx context.Context) error {
 // Called under mirror.mu. Register partial startup results before propagating
 // an error so either Daemon.Remove or Terminate can release them later.
 func (mirror *Container) registerDaemonContainer(container testcontainers.Container, daemonName string) *Daemon {
-	daemon := &Daemon{Container: container, DaemonName: daemonName, owner: mirror}
+	daemon := &Daemon{Container: container, DaemonName: daemonName, owner: mirror, registeredID: container.GetContainerID(), registeredName: daemonName}
 	if mirror.roster.add(daemon) {
 		mirror.Container = daemon
 	}
@@ -666,7 +681,7 @@ func (daemon *Daemon) Remove(ctx context.Context, opts ...testcontainers.Termina
 	}
 	defer mirror.mu.Unlock()
 	if !mirror.roster.has(daemon) {
-		return fmt.Errorf("CephFS mirror does not own daemon %q", daemon.DaemonName)
+		return cephFSRefusal(fmt.Sprintf("CephFS mirror does not own daemon %q", daemon.DaemonName))
 	}
 	if err := daemon.Terminate(ctx, opts...); err != nil {
 		return fmt.Errorf("remove CephFS mirror daemon %q: %w", daemon.DaemonName, err)
@@ -962,10 +977,14 @@ func (mirror *Container) AddDirectory(ctx context.Context, directory string) err
 // The native remove is sent only once every directory that the native policy
 // tracks is mapped or stalled, which includes an earlier removed directory
 // having left the policy; a policy that stays busy for two minutes fails the
-// call before anything is sent. See RebalanceDirectories for why. A remove
+// call before anything is sent. A remove
 // that failed or lost its reply is never sent again: a later call returns a
 // retryable error naming the native state while the policy still tracks the
 // path, even mapped, and succeeds once the path has left it.
+//
+// The native directory policy is read with the MGR command fs snapshot mirror
+// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
+// list it, RemoveDirectory returns ceph.ErrUnsupported before any change.
 //
 //purpose:condition,lifetime
 func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) error {
@@ -996,6 +1015,9 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 		return err
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
+		return err
+	}
+	if err := mirror.requireDirectoryList(ctx, fmt.Sprintf("remove CephFS mirror directory %q", directory)); err != nil {
 		return err
 	}
 	if mirror.directories.releasePending(directory) {
@@ -1055,6 +1077,10 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // directories meanwhile. Failover from a dead daemon to a survivor works
 // without it.
 //
+// The native directory policy is read with the MGR command fs snapshot mirror
+// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
+// list it, RebalanceDirectories returns ceph.ErrUnsupported before any change.
+//
 //purpose:condition
 func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 	if err := mirror.lock(ctx); err != nil {
@@ -1068,6 +1094,9 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		return errors.New("CephFS mirror is not initialized")
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
+		return err
+	}
+	if err := mirror.requireDirectoryList(ctx, "rebalance CephFS mirror directories"); err != nil {
 		return err
 	}
 	if len(mirror.directories.pendingRelease) != 0 {
@@ -1112,19 +1141,8 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		}, pending, 500*time.Millisecond)
 }
 
-// describes reports whether the exported descriptors still name pair: the
-// filesystem names and both client entities. A caller may edit them; an
-// edited descriptor is refused, never used as a native selector.
-func (mirror *Container) describes(pair cephFSMirrorPair) bool {
-	return mirror.SourceFilesystem == pair.sourceFilesystem && mirror.DestinationFilesystem == pair.destinationFilesystem &&
-		mirror.SourceClientEntity == pair.sourceClient && mirror.DestinationClientEntity == pair.destinationClient
-}
-
-// originalDirectoryFilesystemNames requires the names captured at construction
-// before any public descriptor can be used as a native selector.
 func (mirror *Container) originalDirectoryFilesystemNames() bool {
-	return mirror.pair.sourceFilesystem != "" && mirror.pair.destinationFilesystem != "" &&
-		mirror.SourceFilesystem == mirror.pair.sourceFilesystem && mirror.DestinationFilesystem == mirror.pair.destinationFilesystem
+	return mirror.pair.sourceFilesystem != "" && mirror.pair.destinationFilesystem != ""
 }
 
 func (mirror *Container) confirmDirectoryFilesystems(ctx context.Context) error {
@@ -1151,6 +1169,32 @@ func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory s
 		return uncertainRemoval(ctx, mirror, directory)
 	}
 	return mirror.confirmDirectoryFilesystems(ctx)
+}
+
+// directoryListCommand lists the directories of a filesystem's native
+// mirroring policy. The mirroring module has it from Squid 19.2.4; no other
+// command of the module reports the whole policy, including a removed
+// directory that it still tracks until a daemon acknowledges the release.
+var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
+
+// requireDirectoryList refuses operation with ceph.ErrUnsupported, before
+// any change, when the source cluster's active MGR does not list
+// directoryListCommand. The source cluster's command list is read once
+// and reused (see mgrcommand.Listed).
+func (mirror *Container) requireDirectoryList(ctx context.Context, operation string) error {
+	listed, err := mgrcommand.Listed(ctx, mirror.pair.source, directoryListCommand...)
+	if err != nil {
+		return fmt.Errorf("%s: source cluster: %w", operation, err)
+	}
+	if listed {
+		return nil
+	}
+	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "source cluster", Capability: strings.Join(directoryListCommand, " "),
+		Err: errors.New("it reads the native directory policy with the MGR command fs snapshot mirror ls (Squid 19.2.4 and later), which the active MGR does not list")}
+	if facts, err := ceph.FactsOf(mirror.pair.source); err == nil {
+		unsupported.Version = facts.CephVersion
+	}
+	return unsupported
 }
 
 // nativePolicyDirectories lists the directories that the source filesystem's
@@ -1325,7 +1369,8 @@ func (mirror *Container) peerRecords(ctx context.Context) (map[string]cephFSPeer
 	return readPeerList(ctx, mirror.pair, "list CephFS mirror peers")
 }
 
-// RemovePeer unregisters only the peer this mirror bootstrapped. It preserves
+// RemovePeer unregisters only the peer this mirror bootstrapped. It requires
+// the peer UUID so a stale request cannot remove a replacement. It preserves
 // destination data, snapshots and credentials. Daemon changes are asynchronous;
 // policy acknowledgement does not prove native replayer teardown. For a retained
 // strict same-session drain receipt, use BeginPeerRemoval and WaitDrained.
@@ -1353,7 +1398,7 @@ func (mirror *Container) RemovePeer(ctx context.Context, id string) error {
 		return err
 	}
 	if id == "" || id != mirror.peer.id {
-		return errors.New("CephFS mirror does not own this peer")
+		return cephFSRefusal("CephFS mirror does not own this peer")
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
 		return err

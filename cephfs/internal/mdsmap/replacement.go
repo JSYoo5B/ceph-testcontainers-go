@@ -36,8 +36,8 @@ type ReplacementState struct {
 // run in one pass: each filesystem's membership, then the owned filesystem's
 // policy and rank, then the standbys.
 func DecodeReplacement(data []byte, want ReplacementExpectation) (*ReplacementState, error) {
-	var native globalMap
-	if DecodeJSON(data, &native) != nil || native.Filesystems == nil || native.Standbys == nil {
+	native, decodeErr := DecodeGlobal(data)
+	if decodeErr != nil {
 		return nil, errors.New("MDS replacement map is incomplete or malformed")
 	}
 	s := newSeen()

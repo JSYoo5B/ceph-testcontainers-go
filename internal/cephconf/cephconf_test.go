@@ -139,3 +139,10 @@ func TestSectionEdits(t *testing.T) {
 		t.Fatalf("AppendSection = %q", got)
 	}
 }
+
+func TestWithSectionValuesSpacedHeader(t *testing.T) {
+	got := WithSectionValues([]byte("[ client ]\nold = 1\n"), "client", []string{"new = 2"})
+	if string(got) != "[ client ]\nnew = 2\nold = 1\n" {
+		t.Fatalf("got %q", got)
+	}
+}

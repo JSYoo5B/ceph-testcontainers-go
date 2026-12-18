@@ -24,9 +24,15 @@ import (
 // requires a native instance ID other than Baseline.InstanceID, as after a
 // restart of the same container. None of these prove image replay.
 type ReceiverDaemon struct {
-	Name        string
-	Baseline    mirror.ReceiverDaemonStatus
-	Running     bool
+	Name     string
+	Baseline mirror.ReceiverDaemonStatus
+
+	// TODO(v2): Let false skip this check. ReceiverDaemon{Running: false}
+	// would still compile but no longer require the receiving process not to be running.
+
+	// Running is always compared. False requires the receiving process not to be running.
+	Running bool
+
 	NewInstance bool
 }
 

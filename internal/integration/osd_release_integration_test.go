@@ -67,18 +67,14 @@ func osdExternalPurgeRelease(t *testing.T, backing string) {
 		t.Fatal(err)
 	}
 	osdVolumeData(t, ctx, cluster, pool.Name, "seed")
-	if err := original.Release(ctx); err == nil {
-		t.Fatal("Release accepted a registered OSD")
-	}
+	requireRefusal(t, original.Release(ctx), "is still registered")
 	// These commands play the SUT: Release must only acknowledge their result.
 	harness.CephCommand(t, ctx, cluster, "osd", "crush", "reweight", "osd."+id, "0")
 	harness.CephCommand(t, ctx, cluster, "osd", "out", id)
 	if err := harness.ObserveCluster(cluster).WaitForPGClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	harness.CephCommand(t, ctx, cluster, "osd", "safe-to-destroy", id)
-	grace := time.Second
-	if err := original.Stop(ctx, &grace); err != nil {
+	if err := stopOSDForExternalPurge(ctx, id, cluster.Ceph, original.Stop); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.NewTimer(time.Minute)
@@ -105,9 +101,7 @@ func osdExternalPurgeRelease(t *testing.T, backing string) {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	if err := original.Release(ctx); err == nil {
-		t.Fatal("Release accepted a down/out registration")
-	}
+	requireRefusal(t, original.Release(ctx), "is still registered")
 	harness.CephCommand(t, ctx, cluster, "osd", "purge", id, "--yes-i-really-mean-it")
 	if err := original.Release(ctx); err != nil {
 		t.Fatal(err)

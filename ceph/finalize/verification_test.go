@@ -772,6 +772,61 @@ func TestVerificationFindingLimitKeepsUnexpected(t *testing.T) {
 	}
 }
 
+func TestVerificationExpectationOrder(t *testing.T) {
+	logPermit := LogExpectation{Name: "slow", Pattern: "slow request"}
+	logNeed := LogExpectation{Name: "target", Required: true, Daemon: "osd.0", Pattern: "slow request", Event: LogClusterWarning}
+	crashPermit := CrashExpectation{Name: "osds", Process: "ceph-osd"}
+	crashNeed := CrashExpectation{Name: "target-crash", Required: true, Daemon: "osd.0", Process: "ceph-osd", Signature: "failed"}
+	for _, config := range []VerificationConfig{
+		{Logs: []LogExpectation{logPermit, logNeed}},
+		{Crashes: []CrashExpectation{crashPermit, crashNeed}},
+		{Logs: []LogExpectation{{Name: "all", Pattern: ".*"}, logNeed}},
+	} {
+		if _, _, _, err := normalizeVerificationConfig(config); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "target") {
+			t.Fatalf("shadowed requirement in %+v: %v", config, err)
+		}
+	}
+	for _, config := range []VerificationConfig{
+		{Logs: []LogExpectation{{Name: "other", Daemon: "osd.1", Pattern: ".*"}, logNeed}},
+		{Logs: []LogExpectation{{Name: "other", Event: LogFatalSignal, Pattern: ".*"}, logNeed}},
+		{Logs: []LogExpectation{{Name: "exact", Pattern: "^slow request$"}, logNeed}},
+		{Crashes: []CrashExpectation{{Name: "other", Process: "ceph-mon"}, crashNeed}},
+		{Crashes: []CrashExpectation{{Name: "signed", Signature: ".*"}, {Name: "any", Required: true, Daemon: "osd.0"}}},
+	} {
+		if _, _, _, err := normalizeVerificationConfig(config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limited := range []bool{false, true} {
+		config := VerificationConfig{Logs: []LogExpectation{logNeed, logPermit}, Crashes: []CrashExpectation{crashNeed, crashPermit}}
+		if limited {
+			logPermit.MaxCount, crashPermit.MaxCount = 1, 1
+			config.Logs = []LogExpectation{logPermit, logNeed}
+			config.Crashes = []CrashExpectation{crashPermit, crashNeed}
+		}
+		_, logs, crashes, err := normalizeVerificationConfig(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			rules []*verificationRule
+			event verificationEvent
+		}{
+			{logs, verificationEvent{source: "osd.0", event: string(LogClusterWarning), match: "slow request"}},
+			{crashes, verificationEvent{source: "osd.0", event: "crash", process: "ceph-osd", signature: []string{"failed"}}},
+		} {
+			events := []verificationEvent{tc.event}
+			if limited {
+				events = append(events, tc.event)
+			}
+			check := evaluateVerificationCheck(events, tc.rules, nil, 2)
+			if check.Outcome != VerificationClean || check.Permitted != len(events) || check.Findings[len(events)-1].Expectation != tc.rules[len(events)-1].name {
+				t.Fatalf("limited=%t: %+v", limited, check)
+			}
+		}
+	}
+}
+
 func TestVerificationConfigValidation(t *testing.T) {
 	valid := VerificationConfig{
 		Logs:    []LogExpectation{{Name: "l", Pattern: "x", Event: LogClusterWarning, Required: true, MinCount: 2, MaxCount: 3}},

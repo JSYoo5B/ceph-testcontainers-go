@@ -30,8 +30,8 @@ import (
 // RGW pushes bucket notifications to an HTTP endpoint that the test owns. The
 // receiver runs in the WithClient container so it shares the cluster network,
 // or the host network in host mode. While the receiver is down, the persistent
-// topic's queue, read with notification.Queue, holds the known events, and the
-// events leave it once the receiver has logged them.
+// topic's queue, read with notification.Queue, retains the known events across
+// a gateway restart. The receiver log independently confirms delivery.
 func TestRGWBucketNotifications(t *testing.T) {
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		host, name := mode.Host, mode.Name
@@ -74,6 +74,16 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 	}
+	// Run before the cluster cleanup, including after a failed restart or PUT.
+	receiverActive := true
+	t.Cleanup(func() {
+		if !receiverActive {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		stopNotificationReceiver(t, cleanup, client)
+	})
 	port := startNotificationReceiver(t, ctx, client, 0)
 	pushEndpoint := "http://" + receiverHost + ":" + strconv.Itoa(port)
 	t.Logf("RGW_NOTIFY receiver=%s", pushEndpoint)
@@ -131,7 +141,9 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 			t.Fatalf("persistent queue is not empty before its events: %+v", empty)
 		}
 
+		watch := startQueueWatch(t, ctx, gateway, selected, topics["tc-persistent"], 0)
 		stopNotificationReceiver(t, ctx, client)
+		receiverActive = false
 		started := time.Now()
 		for _, key := range queued {
 			harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("queued while down"), nil, http.StatusOK)
@@ -139,9 +151,11 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		if elapsed := time.Since(started); elapsed > 10*time.Second {
 			t.Fatalf("persistent notification blocked the S3 write for %s", elapsed)
 		}
-		pending := waitQueue(t, ctx, gateway, selected, sample, func(s notification.QueueSnapshot) bool {
-			return s.Stats.Entries >= uint64(len(queued)) && len(missingPending(s, queued)) == 0
-		})
+		waitQueueEntries(t, ctx, watch, uint64(len(queued)))
+		pending := observeQueue(t, ctx, gateway, selected, sample)
+		if pending.Stats.Entries < uint64(len(queued)) || len(missingPending(pending, queued)) != 0 {
+			t.Fatalf("missing pending events: %+v", pending)
+		}
 		for _, entry := range pending.Pending {
 			if entry.EventName != "ObjectCreated:Put" || entry.Bucket != strings.TrimPrefix(bucket, "/") || entry.ConfigurationID != "queued" || !strings.HasPrefix(entry.Key, "queued/") {
 				t.Fatalf("pending entry is not one of the selected rule's events: %+v", entry)
@@ -207,14 +221,62 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 			t.Fatal("queue observations changed the bucket notification configuration")
 		}
 
+		// Join the reader before stopping its container. Compare independent
+		// queue samples on either side of the interruption.
+		if err := watch.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		restartNotificationGateway(t, ctx, gateway, &s3)
+		retained := observeQueue(t, ctx, gateway, selected, sample)
+		if retained.Topic != pending.Topic || retained.Stats.Entries != pending.Stats.Entries || len(retained.Pending) != len(pending.Pending) {
+			t.Fatalf("pending notifications changed across gateway restart: before=%+v after=%+v", pending, retained)
+		}
+		for _, entry := range pending.Pending {
+			if !slices.Contains(retained.Pending, entry) {
+				t.Fatalf("gateway restart lost pending entry: %+v", entry)
+			}
+		}
+		t.Logf("RGW_NOTIFY retained arn=%s owner=%s queue=%s keys=%v", retained.Topic.ARN, retained.Topic.Owner, retained.Topic.Queue, queued)
+
+		replay := startQueueWatch(t, ctx, gateway, selected, retained.Topic.ARN, retained.Stats.Entries)
+		const key = "queued/e"
+		harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("after restart"), nil, http.StatusOK)
+		queued = append(queued, key)
+		received = append(received, "ObjectCreated:Put "+key)
+		waitQueueEntries(t, ctx, replay, uint64(len(queued)))
+		after := observeQueue(t, ctx, gateway, selected, sample)
+		if after.Topic != pending.Topic || after.Stats.Entries != uint64(len(queued)) || len(missingPending(after, queued)) != 0 {
+			t.Fatalf("incorrect post-restart backlog: %+v", after)
+		}
+		control := observeQueue(t, ctx, gateway, notification.Topic{Name: "tc-unrelated"}, sample)
+		if control.Topic != unrelated.Topic || control.Stats.Entries != 0 || len(control.Pending) != 0 {
+			t.Fatalf("unrelated queue changed after restart: %+v", control)
+		}
+		if events, err := harness.ReadNotificationEvents(ctx, client); err != nil {
+			t.Fatal(err)
+		} else if err := notificationLogWhileStopped(directEvents, events, received); err != nil {
+			t.Fatal(err)
+		}
+
+		receiverActive = true
 		startNotificationReceiver(t, ctx, client, port)
 		waitNotificationEvents(t, ctx, client, received)
 		// The receiver has logged the events; only now must they leave the
 		// queue. An empty queue alone would not prove the receipt.
-		drained := waitQueue(t, ctx, gateway, selected, sample, func(s notification.QueueSnapshot) bool {
-			return s.Stats.Entries == 0 && len(missingPending(s, queued)) == len(queued)
-		})
-		t.Logf("RGW_NOTIFY drained stats=%+v", drained.Stats)
+		waitQueueEntries(t, ctx, replay, 0)
+		drained := observeQueue(t, ctx, gateway, selected, sample)
+		if drained.Stats.Entries != 0 || len(drained.Pending) != 0 {
+			t.Fatalf("queue still pending: %+v", drained)
+		}
+		events, err := harness.ReadNotificationEvents(ctx, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts, err := notificationDeliveryCounts(received, events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("RGW_NOTIFY drained stats=%+v observed deliveries=%v", drained.Stats, counts)
 	})
 
 	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"?notification", nil, nil, http.StatusOK)
@@ -228,6 +290,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"/out/b", nil, nil, http.StatusNoContent)
 	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"/queued/c", nil, nil, http.StatusNoContent)
 	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"/queued/d", nil, nil, http.StatusNoContent)
+	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"/queued/e", nil, nil, http.StatusNoContent)
 	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket, nil, nil, http.StatusNoContent)
 }
 
@@ -251,18 +314,83 @@ func observeQueue(t *testing.T, ctx context.Context, gateway *rgw.Gateway, topic
 	return snapshot
 }
 
-// waitQueue polls the topic's queue for at most two minutes until ready
-// accepts a snapshot, and returns that snapshot.
-func waitQueue(t *testing.T, ctx context.Context, gateway *rgw.Gateway, topic notification.Topic, sample notification.Sample, ready func(notification.QueueSnapshot) bool) notification.QueueSnapshot {
+func restartNotificationGateway(t *testing.T, ctx context.Context, g *rgw.Gateway, s3 *harness.S3HTTPClient) {
 	t.Helper()
-	seen, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (notification.QueueSnapshot, bool, error) {
-		snapshot, err := notification.Queue(probeCtx, gateway, topic, sample)
-		return snapshot, err == nil && ready(snapshot), err
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	before, err := g.State(ctx)
+	if err != nil || before == nil || !before.Running || before.StartedAt == "" {
+		t.Fatalf("gateway before stop: %+v %v", before, err)
+	}
+	grace := 10 * time.Second
+	if err := g.Stop(ctx, &grace); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := g.State(ctx)
+	if err != nil || stopped == nil || stopped.Running || stopped.StartedAt != before.StartedAt {
+		t.Fatalf("gateway after stop: %+v %v", stopped, err)
+	}
+	if err := g.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, err := g.State(ctx)
+	if err != nil || after == nil || !after.Running || after.StartedAt == "" || after.StartedAt == before.StartedAt {
+		t.Fatalf("gateway after start: %+v %v", after, err)
+	}
+	t.Logf("RGW_NOTIFY gateway stopped and restarted %s -> %s", before.StartedAt, after.StartedAt)
+	endpoint, err := g.S3Endpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3.Endpoint = endpoint
+	seen, err := harness.Observe(ctx, time.Minute, 10*time.Second, time.Second, func(probe context.Context) (int, bool, error) {
+		status, _, err := harness.RGWScenarioRequest(probe, *s3, http.MethodGet, "/")
+		return status, err == nil && status == http.StatusOK, err
 	})
 	if err != nil {
-		t.Fatalf("queue of topic %s not reached: %v; last %+v", topic.Name, err, seen.Value)
+		t.Fatalf("restarted gateway not ready: last HTTP status %d: %v", seen.Value, err)
 	}
-	return seen.Value
+}
+
+func startQueueWatch(t *testing.T, ctx context.Context, gateway *rgw.Gateway, selected notification.Topic, arn string, entries uint64) *notification.QueueWatch {
+	t.Helper()
+	watch, err := notification.WatchTopicQueue(ctx, gateway, ceph.WatchConfig{}, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := watch.Stop(); err != nil {
+			t.Errorf("queue watch: %v", err)
+		}
+	})
+	if e := <-watch.Events(); e.Kind != ceph.WatchBaseline || e.Payload.Topic.ARN != arn || e.Payload.Stats.Entries != entries {
+		t.Fatalf("unexpected queue baseline: %+v", e)
+	}
+	return watch
+}
+
+func waitQueueEntries(t *testing.T, ctx context.Context, w *notification.QueueWatch, want uint64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for %d queued entries: %v", want, ctx.Err())
+		case e, ok := <-w.Events():
+			if !ok {
+				t.Fatalf("watch ended before %d entries: %v", want, w.Stop())
+			}
+			if e.Err != nil {
+				t.Logf("queue gap: %v", e.Err)
+				continue
+			}
+			t.Logf("RGW_NOTIFY watch %d %s %+v", e.Sequence, e.Kind, e.Payload.Stats)
+			if e.Payload.Stats.Entries == want {
+				return
+			}
+		}
+	}
 }
 
 // missingPending returns the keys of want for which the snapshot's sample has
@@ -344,7 +472,15 @@ func stopNotificationReceiver(t *testing.T, ctx context.Context, client testcont
 	t.Helper()
 	// The client's PID 1 does not reap children, so a stopped receiver can
 	// remain a zombie; it no longer holds its socket.
-	harness.ExecOutput(t, ctx, client, "sh", "-c", `pid=$(cat /tmp/tc-receiver.pid); kill "$pid"; while [ -e /proc/$pid ] && [ "$(cut -d' ' -f3 /proc/$pid/stat)" != Z ]; do sleep 0.1; done`)
+	harness.ExecOutput(t, ctx, client, "sh", "-c", `set -e
+pid=$(cat /tmp/tc-receiver.pid)
+kill "$pid"
+while [ -e /proc/$pid ]; do
+    state=$(cut -d' ' -f3 /proc/$pid/stat) || { [ ! -e /proc/$pid ] && break; exit 1; }
+    [ "$state" != Z ] || break
+    sleep 0.1
+done
+rm /tmp/tc-receiver.pid`)
 }
 
 // waitNotificationEvents waits up to two minutes until the receiver in client

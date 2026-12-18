@@ -25,31 +25,8 @@ type MirrorInitialDockerOracle struct {
 
 func MirrorInitialNewDockerOracle(t *testing.T, ctx context.Context) MirrorInitialDockerOracle {
 	t.Helper()
-	client, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := client.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	info, err := client.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || info.Info.ID == "" {
-		t.Fatal("uncached original Docker engine identity unavailable", err)
-	}
-	listed, err := client.Client.ContainerList(ctx, mobycl.ContainerListOptions{All: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := map[string]bool{}
-	for _, item := range listed.Items {
-		if item.ID == "" || before[item.ID] {
-			t.Fatal("invalid original Docker full container inventory")
-		}
-		before[item.ID] = true
-	}
-	return MirrorInitialDockerOracle{Client: client.Client, Engine: info.Info.ID, Before: before}
+	client, engine, before := dockerBaseline(t, ctx)
+	return MirrorInitialDockerOracle{Client: client, Engine: engine, Before: before}
 }
 
 // The uncached engine/list/exact-CID oracle counts new containers of this

@@ -27,10 +27,6 @@ const (
 // (including the default family AddressIPv4 or MessengerDefault) is different
 // from an unspecified one.
 //
-//	network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
-//	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
-//	cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network))
-//
 // Within one value a later call of the same method replaces the earlier one.
 // Run refuses a field that two WithNetworkConfig options both set, even when
 // they agree, so argument order never decides a conflict. Incompatible
@@ -38,7 +34,6 @@ const (
 // family, a host address without WithHostNetwork, a Messenger policy with
 // MessengerV2Secure) are refused before any resource is created. Docker
 // execution policy such as WithHostNetwork stays a separate option function.
-// The composition rules are in docs/contributing/configuration-composition.md.
 type NetworkConfig struct {
 	set             networkField
 	addressFamily   AddressFamily
@@ -81,8 +76,8 @@ type NetworkConfig struct {
 // so convert an address the same way before passing it to a Ceph tool. HTTP
 // endpoints such as RGW's keep their addresses. Docker reuses the address of a
 // removed or stopped container, so identify a daemon by its entry's nonce or
-// its GID, not by address alone. See docs/guides/ceph-configuration.md for
-// dual-stack address order and for cutting one family of a path.
+// its GID, not by address alone. If the first address becomes unreachable,
+// native clients can stall even when the other family still works.
 //
 //purpose:construction
 func (n NetworkConfig) WithAddressFamily(family AddressFamily) NetworkConfig {

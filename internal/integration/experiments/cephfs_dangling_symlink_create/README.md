@@ -41,8 +41,9 @@ on, and not on Squid 19.2.2.
 ## Requirements
 
 - One cluster with one filesystem (`cephfs.Run`) and its client toolkit,
-  whose `python3` has the `cephfs` module of the same release. Image roles
-  `essential`, `client` and `cephfs`, of one release.
+  whose `python3` has the `cephfs` module of the same release. Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables.
 - The client mounts as `client.admin` with its defaults. The kernel client
   and `ceph-fuse` are not used: the kernel resolves the last component
   itself before the filesystem is asked, which hides this path.

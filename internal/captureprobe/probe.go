@@ -5,7 +5,6 @@
 package captureprobe
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -128,21 +128,22 @@ type Report struct {
 // and invalid reports are inconclusive.
 func Parse(result Result) (Report, error) {
 	text := strings.TrimSpace(string(result.Stderr))
-	if result.ExitCode != 0 {
+	raw, exitErr := (supervised.Result{Stdout: result.Stdout, Stderr: result.Stderr, ExitCode: result.ExitCode}).HelperLine("the capture probe")
+	if exitErr != nil {
 		switch {
 		case result.ExitCode < 0 || result.ExitCode >= 128:
 			return Report{}, fmt.Errorf("%w: the capture probe exited with status %d", ceph.ErrNativeFailure, result.ExitCode)
 		case PermissionDenied(text):
-			return Report{}, fmt.Errorf("%w: the capture probe exited with status %d: %s", ErrPermissionDenied, result.ExitCode, text)
+			return Report{}, fmt.Errorf("%w: %w", ErrPermissionDenied, exitErr)
 		case result.ExitCode == 126 || result.ExitCode == 127:
 			return Report{}, fmt.Errorf("%w: the capture probe cannot run python3", ErrImageUnsupported)
 		default:
 			return Report{}, fmt.Errorf("%w: the capture probe exited with status %d", ceph.ErrNativeFailure, result.ExitCode)
 		}
 	}
-	lines := bytes.Split(bytes.TrimSpace(result.Stdout), []byte("\n"))
+
 	var report Report
-	if err := json.Unmarshal(lines[len(lines)-1], &report); err != nil {
+	if err := json.Unmarshal(raw, &report); err != nil {
 		if PermissionDenied(text) {
 			return report, fmt.Errorf("%w: the capture probe exited with status %d: %s", ErrPermissionDenied, result.ExitCode, text)
 		}

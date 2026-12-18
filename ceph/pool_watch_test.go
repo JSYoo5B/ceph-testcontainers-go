@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
@@ -31,6 +32,21 @@ func nextOf[E any](t *testing.T, w watchHandle[E]) E {
 	}
 	var zero E
 	return zero
+}
+
+// requireWatchPayload fails unless a gap has a nil Payload and every other
+// event a Payload equal to the deprecated field it replaces.
+func requireWatchPayload[T any](t *testing.T, kind WatchEventKind, payload *T, deprecated T) {
+	t.Helper()
+	if kind == WatchGap {
+		if payload != nil {
+			t.Fatalf("%s event has payload %+v", kind, *payload)
+		}
+		return
+	}
+	if payload == nil || !reflect.DeepEqual(*payload, deprecated) {
+		t.Fatalf("%s payload = %+v, want %+v", kind, payload, deprecated)
+	}
 }
 
 // closedOf drains the buffered events and fails unless the channel is closed
@@ -318,8 +334,12 @@ func TestPoolPGWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 		t.Fatalf("resumed = %+v (an unchanged state after a gap is still reported)", resumed)
 	}
 	source.setState("7.2", "active+clean+scrubbing")
-	if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
+	changed := nextOf(t, w)
+	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []PoolPGWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.Snapshot)
 	}
 }
 
@@ -485,47 +505,51 @@ func newPGWatchCluster(t *testing.T) (*Container, *observerControl, *Pool) {
 }
 
 func TestPoolPGWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	cluster, ctr, pool := newPGWatchCluster(t)
-	w, err := pool.WatchPGs(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireNoFixtureLock(t, cluster, "between reads")
-	// The unread baseline fills the buffer, so the change waits in delivery:
-	// the consumer can still take the topology lock and query the fixture.
-	degraded := strings.Replace(pgWatchRowClean, `"active+clean"`, `"active+undersized+degraded"`, 1)
-	ctr.set(pgWatchReportKey, pgWatchReports(degraded))
-	awaitCommands(t, ctr, 10)
-	time.Sleep(20 * time.Millisecond)
-	requireNoFixtureLock(t, cluster, "during delivery")
-	if snapshot, err := pool.PGs(t.Context()); err != nil || watchPGOf(&snapshot, "7.1").State != "active+undersized+degraded" {
-		t.Fatalf("consumer query during the watch = %+v, %v", snapshot, err)
-	}
-	baseline := nextOf(t, w)
-	if baseline.Kind != WatchBaseline || !reflect.DeepEqual(pgIDs(baseline.Snapshot), []PGID{"7.0", "7.1"}) || baseline.Snapshot.PGs[1].Stats.Bytes != 4096 {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Snapshot.PGs[1].State != "active+undersized+degraded" {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// A consumer that holds the lock longer than QueryTimeout gets a gap
-	// rather than a blocked watch, and the watch resumes after it.
-	cluster.mu.Lock()
-	gap := nextOf(t, w)
-	cluster.mu.Unlock()
-	if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextOf(t, w); event.Kind != WatchResumed; event = nextOf(t, w) {
-		if event.Kind != WatchGap {
-			t.Fatalf("event after the lock was released = %+v", event)
+	synctest.Test(t, func(t *testing.T) {
+		cluster, ctr, pool := newPGWatchCluster(t)
+		w, err := pool.WatchPGs(t.Context(), WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	closedOf(t, w)
+		t.Cleanup(func() { _ = w.Stop() })
+		requireNoFixtureLock(t, cluster, "between reads")
+		// The unread baseline fills the buffer, so the change waits in delivery:
+		// the consumer can still take the topology lock and query the fixture.
+		degraded := strings.Replace(pgWatchRowClean, `"active+clean"`, `"active+undersized+degraded"`, 1)
+		ctr.set(pgWatchReportKey, pgWatchReports(degraded))
+		awaitCommands(t, ctr, 10)
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireNoFixtureLock(t, cluster, "during delivery")
+		if snapshot, err := pool.PGs(t.Context()); err != nil || watchPGOf(&snapshot, "7.1").State != "active+undersized+degraded" {
+			t.Fatalf("consumer query during the watch = %+v, %v", snapshot, err)
+		}
+		baseline := nextOf(t, w)
+		if baseline.Kind != WatchBaseline || !reflect.DeepEqual(pgIDs(baseline.Snapshot), []PGID{"7.0", "7.1"}) || baseline.Snapshot.PGs[1].Stats.Bytes != 4096 {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Snapshot.PGs[1].State != "active+undersized+degraded" {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// A consumer that holds the lock longer than QueryTimeout gets a gap
+		// rather than a blocked watch, and the watch resumes after it.
+		cluster.mu.Lock()
+		gap := nextOf(t, w)
+		cluster.mu.Unlock()
+		if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
+		}
+		for event := nextOf(t, w); event.Kind != WatchResumed; event = nextOf(t, w) {
+			if event.Kind != WatchGap {
+				t.Fatalf("event after the lock was released = %+v", event)
+			}
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		closedOf(t, w)
+	})
 }
 
 func TestPoolPGWatchEndsOnNativeIdentityReplacement(t *testing.T) {

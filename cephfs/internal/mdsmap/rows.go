@@ -45,8 +45,12 @@ type Row struct {
 	Laggy json.RawMessage `json:"laggy_since"`
 }
 
-// globalMap is the document of `fs dump`.
-type globalMap struct {
+// GlobalMap is the document of `fs dump`.
+type GlobalMap struct {
+	Epoch        uint64 `json:"epoch"`
+	FeatureFlags struct {
+		EnableMultiple bool `json:"enable_multiple"`
+	} `json:"feature_flags"`
 	Standbys    *[]Row             `json:"standbys"`
 	Filesystems *[]filesystemEntry `json:"filesystems"`
 }
@@ -59,6 +63,7 @@ type filesystemEntry struct {
 
 // mapFields is the mdsmap of one filesystem entry.
 type mapFields struct {
+	Epoch    uint64             `json:"epoch"`
 	Name     *string            `json:"fs_name"`
 	Max      *int               `json:"max_mds"`
 	Wanted   *int               `json:"standby_count_wanted"`
@@ -250,4 +255,16 @@ func IdentityPresent(data []byte, entity string) (bool, error) {
 		names[*entry.Entity] = true
 	}
 	return names[entity], nil
+}
+
+// DecodeGlobal requires both filesystems and standbys lists in fs dump.
+// CephFS setup, MDS and watch readers share this rule and check additional
+// topology fields for their own operations. The ceph package's MGR module
+// protection check separately reads only filesystems.
+func DecodeGlobal(data []byte) (GlobalMap, error) {
+	var native GlobalMap
+	if strictjson.Decode(data, &native, strictjson.Options{}) != nil || native.Filesystems == nil || native.Standbys == nil {
+		return GlobalMap{}, errors.New("decode FSMap: invalid document or missing filesystems or standbys")
+	}
+	return native, nil
 }

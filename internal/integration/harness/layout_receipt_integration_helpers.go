@@ -34,7 +34,7 @@ func (l StripedLayout) Valid() error {
 	return nil
 }
 
-// apply writes data at offset into objects, the expected contents of each
+// Apply writes data at offset into objects, the expected contents of each
 // object by number, and returns the numbers of the objects it touched. A
 // part of an object below a write that nothing wrote reads as zeros.
 func (l StripedLayout) Apply(objects map[uint64][]byte, offset uint64, data []byte) []uint64 {
@@ -103,11 +103,11 @@ type LayoutObject struct {
 	Up     []int  `json:"up"`
 	Acting []int  `json:"acting"`
 	// Clones are the snapshot clones that rados listsnaps reports.
-	Clones []radosClone `json:"clones,omitempty"`
+	Clones []RADOSClone `json:"clones,omitempty"`
 }
 
-// radosClone is one line of rados listsnaps.
-type radosClone struct {
+// RADOSClone is one line of rados listsnaps.
+type RADOSClone struct {
 	ID    uint64   `json:"id"`
 	Snaps []uint64 `json:"snaps"`
 	Size  int64    `json:"size"`
@@ -150,7 +150,7 @@ func ReadLayoutObject(t *testing.T, ctx context.Context, cluster *ceph.Container
 	if size != len(want) || object.SHA256 != digestHex(want) {
 		t.Fatalf("object %s holds %d bytes with sha256 %s, want %d bytes with %s", name, size, object.SHA256, len(want), digestHex(want))
 	}
-	if object.Clones, err = ParseRadosListSnaps(ExecOutput(t, ctx, ctr, "rados", "-p", pool, "-N", namespace, "listsnaps", name)); err != nil {
+	if object.Clones, err = ParseRADOSListSnaps(ExecOutput(t, ctx, ctr, "rados", "-p", pool, "-N", namespace, "listsnaps", name)); err != nil {
 		t.Fatalf("listsnaps %s: %v", name, err)
 	}
 	args := []string{"osd", "map", pool, name}
@@ -181,19 +181,19 @@ func ReadLayoutObject(t *testing.T, ctx context.Context, cluster *ceph.Container
 	return object
 }
 
-// ParseRadosListSnaps reads the clone lines of rados listsnaps; the head
+// ParseRADOSListSnaps reads the clone lines of rados listsnaps; the head
 // line has no snapshots and is left out.
 //
 //	rbd_data.1234.0000000000000000:
 //	cloneid	snaps	size	overlap
 //	4	4	4194304	[0~131072,139264~4055040]
 //	head	-	4194304
-func ParseRadosListSnaps(out string) ([]radosClone, error) {
+func ParseRADOSListSnaps(out string) ([]RADOSClone, error) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) < 2 || !strings.HasPrefix(strings.TrimSpace(lines[1]), "cloneid") {
 		return nil, fmt.Errorf("unexpected listsnaps output %q", out)
 	}
-	var clones []radosClone
+	var clones []RADOSClone
 	head := false
 	for _, line := range lines[2:] {
 		fields := strings.Fields(line)
@@ -212,7 +212,7 @@ func ParseRadosListSnaps(out string) ([]radosClone, error) {
 		if err != nil {
 			return nil, fmt.Errorf("listsnaps line %q: %w", line, err)
 		}
-		clone := radosClone{ID: id, Size: size}
+		clone := RADOSClone{ID: id, Size: size}
 		for _, s := range strings.Split(fields[1], ",") {
 			snap, err := strconv.ParseUint(s, 10, 64)
 			if err != nil {
@@ -229,13 +229,13 @@ func ParseRadosListSnaps(out string) ([]radosClone, error) {
 }
 
 // CloneHolding returns the clone that preserves snap.
-func CloneHolding(clones []radosClone, snap uint64) (radosClone, bool) {
+func CloneHolding(clones []RADOSClone, snap uint64) (RADOSClone, bool) {
 	for _, clone := range clones {
 		if slices.Contains(clone.Snaps, snap) {
 			return clone, true
 		}
 	}
-	return radosClone{}, false
+	return RADOSClone{}, false
 }
 
 // LayoutResult returns the JSON that a receipt script printed after RESULT,

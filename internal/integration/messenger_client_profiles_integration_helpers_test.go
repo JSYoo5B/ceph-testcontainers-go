@@ -40,7 +40,19 @@ func profileAuth(t *testing.T, ctx context.Context, image string, base []testcon
 	t.Helper()
 	aes256k := slices.Contains([]ceph.CephxCipher{want.KeyType, want.ServiceCipher, want.PreferredCipher}, ceph.CipherAES256K) ||
 		slices.Contains(want.AllowedCiphers, ceph.CipherAES256K)
-	if !aes256k || imageHasKeyTypes(t, ctx, image) {
+	if !aes256k {
+		return want
+	}
+	supported := imageHasKeyTypes(t, ctx, image)
+	// Report only after the profile has exercised the selected keys. Preserve
+	// the subtest name so one address family cannot stand in for the other.
+	t.Cleanup(func() {
+		if !t.Failed() && !t.Skipped() {
+			parent, subtest, _ := strings.Cut(t.Name(), "/")
+			t.Logf(`{"parent":%q,"subtest":%q,"capability":"ceph-authtool --key-type","supported":%t}`, parent, subtest, supported)
+		}
+	})
+	if supported {
 		return want
 	}
 	started := time.Now()

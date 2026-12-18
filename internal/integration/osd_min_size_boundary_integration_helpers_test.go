@@ -5,7 +5,6 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -158,7 +157,7 @@ func testOSDMinSizeBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	recoveryRun(t, ctx, cluster, client, "write", "seed:20")
-	clean := secondFaultWaitPG(t, ctx, cluster, "clean on three OSDs", func(pg ceph.PGState) bool {
+	clean := waitPG(t, ctx, cluster, "clean on three OSDs", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, noOSD)
 	})
 	pgid, primary := clean.PGID.String(), clean.ActingPrimary
@@ -237,27 +236,8 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	restore("osd in", func(cleanup context.Context) error { return a.SetIn(cleanup, true) })
 
 	// The live writer keeps one connection and one ledger for the whole run.
-	actor := startNative(ctx, cluster, client, secondFaultCommand("actor", 20*time.Minute, "actor", "tc-paths", ledger, stopFile, "2", "600"))
-	actorDone := false
-	t.Cleanup(func() {
-		if actorDone {
-			return
-		}
-		actor.cancel()
-		select {
-		case outcome := <-actor.done:
-			var unstopped *ceph.NativeCommandUnstoppedError
-			if errors.As(outcome.err, &unstopped) {
-				stopCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-				defer stop()
-				if err := unstopped.Stop(stopCtx); err != nil {
-					t.Errorf("stop the live writer: %v", err)
-				}
-			}
-		case <-time.After(time.Minute):
-			t.Error("the live writer did not stop")
-		}
-	})
+	actor := startLiveWriter(ctx, cluster, client, secondFaultCommand("actor", 20*time.Minute, "actor", "tc-paths", ledger, stopFile, "2", "600"))
+	actor.cleanup(t)
 	// The receipt and the ledger are emitted on every outcome, before the
 	// restores above destroy anything. A failed read here is reported, not hidden.
 	t.Cleanup(func() {
@@ -286,7 +266,7 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	// First fault: one acting replica stops and keeps its store. The PG still
 	// acts on min_size OSDs.
 	stopOSD(a)
-	secondFaultWaitPG(t, ctx, cluster, "active on the two remaining replicas", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "active on the two remaining replicas", func(pg ceph.PGState) bool {
 		return strings.HasPrefix(pg.State, "active") && strings.Contains(pg.State, "degraded") && !slices.Contains(pg.Acting, a.ID) && len(pg.Acting) == 2
 	})
 	secondFaultReceipt(t, ctx, cluster, "first-fault", stopped)
@@ -300,40 +280,13 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	if err := a.SetIn(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	secondFaultWaitPG(t, ctx, cluster, "held backfill to the spare", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "held backfill to the spare", func(pg ceph.PGState) bool {
 		return slices.Contains(pg.Up, d.ID) && !slices.Contains(pg.Acting, d.ID) && strings.Contains(pg.State, "backfill")
 	})
-	heldBaseline := func(what string) backfillBaseline {
-		t.Helper()
-		var base backfillBaseline
-		var raw []byte
-		var err error
-		for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(500 * time.Millisecond) {
-			raw, err = pgQueryRaw(ctx, cluster, pgid)
-			if err == nil {
-				var held pgProgress
-				if held, err = parsePGProgress(raw); err == nil {
-					if base, err = backfillHeld(held, d.ID); err == nil {
-						return base
-					}
-				}
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: backfill to osd.%d was never seen held: %v\n%.16384s", what, d.ID, err, raw)
-			}
-		}
-	}
-	held := heldBaseline("before min_size is crossed")
+	held, _, _ := heldBackfill(ctx, cluster, pgid, d.ID, 3*time.Minute, false, t.Fatalf)
 	receipt.Held = &held
 	t.Logf("OSD_MIN_SIZE_HELD baseline=%+v", held)
-	time.Sleep(5 * time.Second)
-	if again, err := pgQueryRaw(ctx, cluster, pgid); err != nil {
-		t.Fatal(err)
-	} else if later, err := parsePGProgress(again); err != nil {
-		t.Fatal(err)
-	} else if verdict, why := backfillProgress(held, later); verdict != progressWait {
-		t.Fatalf("nobackfill is set, but the progress gate says %s: %s", verdict, why)
-	}
+	verifyBackfillHold(t, ctx, cluster, pgid, held)
 
 	// At min_size: the retained writer and an independent client are served.
 	// The watermark is taken now, after the held backfill and its hold check were
@@ -391,12 +344,12 @@ func testOSDMinSizeBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped[b.ID] = false
-	secondFaultWaitPG(t, ctx, cluster, "active on two OSDs again", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "active on two OSDs again", func(pg ceph.PGState) bool {
 		return strings.HasPrefix(pg.State, "active") && slices.Contains(pg.Acting, b.ID) && !slices.Contains(pg.Acting, a.ID) && len(pg.Acting) == 2
 	})
 	secondFaultReceipt(t, ctx, cluster, "min-size-restored", stopped)
 	// Still pending: no object was transferred to the spare at any time.
-	stillHeld := heldBaseline("after min_size is restored")
+	stillHeld, _, _ := heldBackfill(ctx, cluster, pgid, d.ID, 3*time.Minute, false, t.Fatalf)
 	t.Logf("OSD_MIN_SIZE_HELD_AGAIN baseline=%+v", stillHeld)
 
 	// The waiting submission returns on its own. Its outcome is recorded as it
@@ -443,7 +396,7 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	if err := hold.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	secondFaultWaitPG(t, ctx, cluster, "required redundancy restored", func(pg ceph.PGState) bool {
+	waitPG(t, ctx, cluster, "required redundancy restored", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, noOSD) &&
 			pg.Stats.ObjectsDegraded == 0 && pg.Stats.ObjectsMisplaced == 0 && pg.Stats.ObjectsUnfound == 0 && pg.Stats.ObjectCopies == 3*pg.Stats.Objects
 	})
@@ -453,7 +406,7 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	harness.ExecCommand(t, ctx, client, "touch", stopFile)
 	select {
 	case done := <-actor.done:
-		actorDone = true
+		actor.joined = true
 		if done.err != nil || done.result.ExitCode != 0 || !done.result.Complete() {
 			t.Fatalf("live writer shutdown: %v exit %d: %.1024s", done.err, done.result.ExitCode, done.result.Stderr)
 		}

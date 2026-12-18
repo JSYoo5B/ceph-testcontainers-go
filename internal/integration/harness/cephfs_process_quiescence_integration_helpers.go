@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,7 +18,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // Parse the complete result, including unrelated/new identities. Never infer
@@ -61,28 +60,52 @@ type CephFSOriginalProcessPolicy struct {
 	Directory, Client, Site string
 	FSIDs                   [2]string
 	Pools                   [2]int64
+	// DirmapOnly checks the one Directory with fs snapshot mirror dirmap
+	// instead of the whole directory policy, on a source MGR that has no fs
+	// snapshot mirror ls (CapabilityCephFSMirrorDirectoryList). That proves
+	// whether Directory is tracked, not that no other directory is.
+	DirmapOnly bool
+}
+
+type originalFilesystem struct {
+	ID     *int `json:"id"`
+	MDSMap *struct {
+		Name *string `json:"fs_name"`
+		Pool *int64  `json:"metadata_pool"`
+	} `json:"mdsmap"`
+	MirrorInfo *struct {
+		Peers map[string]json.RawMessage `json:"peers"`
+	} `json:"mirror_info"`
+}
+
+func readOriginalFilesystem(ctx context.Context, cluster *ceph.Container, name, side string, want *string) (string, originalFilesystem, error) {
+	var fs originalFilesystem
+	data, err := cluster.Ceph(ctx, "fsid")
+	if want != nil {
+		err = CephFSOriginalFSIDCheck(side, *want, data, err)
+	}
+	if err != nil {
+		return "", fs, err
+	}
+	fsid := strings.TrimSpace(string(data))
+	data, err = cluster.Ceph(ctx, "fs", "get", name, "--format", "json")
+	if err != nil {
+		return "", fs, err
+	}
+	if json.Unmarshal(data, &fs) != nil || fs.MDSMap == nil || fs.MDSMap.Pool == nil || *fs.MDSMap.Pool < 0 {
+		return "", fs, errors.New("independent native metadata pool identity unavailable")
+	}
+	return fsid, fs, nil
 }
 
 func (p *CephFSOriginalProcessPolicy) Capture(ctx context.Context) error {
 	for i, cluster := range []*ceph.Container{p.Source, p.Destination} {
-		data, err := cluster.Ceph(ctx, "fsid")
-		if err != nil {
-			return err
-		}
-		p.FSIDs[i] = strings.TrimSpace(string(data))
 		filesystem := []*cephfs.Filesystem{p.SourceFS, p.DestinationFS}[i]
-		data, err = cluster.Ceph(ctx, "fs", "get", filesystem.FilesystemName, "--format", "json")
+		fsid, fs, err := readOriginalFilesystem(ctx, cluster, filesystem.FilesystemName, "", nil)
 		if err != nil {
 			return err
 		}
-		var fs struct {
-			MDSMap *struct {
-				Pool *int64 `json:"metadata_pool"`
-			} `json:"mdsmap"`
-		}
-		if json.Unmarshal(data, &fs) != nil || fs.MDSMap == nil || fs.MDSMap.Pool == nil || *fs.MDSMap.Pool < 0 {
-			return errors.New("independent native metadata pool identity unavailable")
-		}
+		p.FSIDs[i] = fsid
 		p.Pools[i] = *fs.MDSMap.Pool
 	}
 	if p.FSIDs[0] == "" || p.FSIDs[1] == "" || p.FSIDs[0] == p.FSIDs[1] {
@@ -92,77 +115,14 @@ func (p *CephFSOriginalProcessPolicy) Capture(ctx context.Context) error {
 }
 
 func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) error {
-	var sourcePeers map[string]json.RawMessage
-	for i, cluster := range []*ceph.Container{p.Source, p.Destination} {
-		data, err := cluster.Ceph(ctx, "fsid")
-		if err := CephFSOriginalFSIDCheck([]string{"source", "destination"}[i], p.FSIDs[i], data, err); err != nil {
-			return err
-		}
-		filesystem := []*cephfs.Filesystem{p.SourceFS, p.DestinationFS}[i]
-		id := []int{p.Expected.SourceFilesystemID, p.Expected.DestinationFilesystemID}[i]
-		data, err = cluster.Ceph(ctx, "fs", "get", filesystem.FilesystemName, "--format", "json")
-		if err != nil {
-			return err
-		}
-		var fs struct {
-			ID     *int `json:"id"`
-			MDSMap *struct {
-				Name *string `json:"fs_name"`
-				Pool *int64  `json:"metadata_pool"`
-			} `json:"mdsmap"`
-			MirrorInfo *struct {
-				Peers map[string]json.RawMessage `json:"peers"`
-			} `json:"mirror_info"`
-		}
-		if json.Unmarshal(data, &fs) != nil || fs.ID == nil || *fs.ID != id || fs.MDSMap == nil || fs.MDSMap.Name == nil || *fs.MDSMap.Name != filesystem.FilesystemName || fs.MDSMap.Pool == nil || *fs.MDSMap.Pool != p.Pools[i] {
-			return errors.New("independent native original filesystem/metadata pool changed")
-		}
-		data, err = cluster.Ceph(ctx, "osd", "lspools", "--format", "json")
-		if err != nil {
-			return err
-		}
-		var pools []struct {
-			ID   int64  `json:"poolnum"`
-			Name string `json:"poolname"`
-		}
-		if json.Unmarshal(data, &pools) != nil {
-			return errors.New("independent native pool catalog malformed")
-		}
-		matches := 0
-		for _, pool := range pools {
-			if pool.Name == filesystem.MetadataPool {
-				if pool.ID != p.Pools[i] {
-					return errors.New("independent native original metadata pool name was rebound")
-				}
-				matches++
-			}
-		}
-		if matches != 1 {
-			return errors.New("independent native original metadata pool name unavailable")
-		}
-		if i == 0 {
-			if fs.MirrorInfo == nil || fs.MirrorInfo.Peers == nil {
-				return errors.New("independent source MON mirroring peer policy unavailable")
-			}
-			sourcePeers = fs.MirrorInfo.Peers
-		}
-	}
-	wantPeer := kind != "peer"
-	if err := p.checkPeers(sourcePeers, true, wantPeer); err != nil {
+	if err := p.checkIdentity(ctx, kind != "peer"); err != nil {
 		return err
 	}
-	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "peer_list", p.SourceFS.FilesystemName)
-	if err != nil {
-		return err
+	wantDirectory := kind != "directory"
+	if p.DirmapOnly {
+		return p.checkDirmap(ctx, wantDirectory)
 	}
-	var peers map[string]json.RawMessage
-	if json.Unmarshal(data, &peers) != nil || peers == nil {
-		return errors.New("independent MGR peer policy malformed")
-	}
-	if err := p.checkPeers(peers, false, wantPeer); err != nil {
-		return err
-	}
-	data, err = p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
+	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
 	if err != nil {
 		return err
 	}
@@ -170,9 +130,30 @@ func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) err
 	if json.Unmarshal(data, &directories) != nil || directories == nil {
 		return errors.New("independent MGR directory policy malformed")
 	}
-	wantDirectory := kind != "directory"
 	if len(directories) != map[bool]int{true: 1, false: 0}[wantDirectory] || (wantDirectory && directories[0] != p.Directory) {
 		return errors.New("independent original directory policy differs")
+	}
+	return ctx.Err()
+}
+
+// checkDirmap checks whether the source MGR tracks Directory: a tracked
+// directory answers with its state, an untracked one with ENOENT.
+func (p CephFSOriginalProcessPolicy) checkDirmap(ctx context.Context, tracked bool) error {
+	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", p.SourceFS.FilesystemName, p.Directory)
+	if !tracked {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("independent original directory is still tracked: %w", err)
+		}
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	var mapping struct {
+		State *string `json:"state"`
+	}
+	if json.Unmarshal(data, &mapping) != nil || mapping.State == nil {
+		return errors.New("independent original directory mapping malformed")
 	}
 	return ctx.Err()
 }
@@ -212,18 +193,26 @@ func (p CephFSOriginalProcessPolicy) checkPeers(peers map[string]json.RawMessage
 }
 
 func CephFSOriginalProcessExec(ctx context.Context, client testcontainers.Container, args ...string) ([]byte, error) {
-	code, reader, err := client.Exec(ctx, args, tcexec.Multiplexed())
+	return checkedExec(ctx, client, true, args...)
+}
+
+// CephFSLogOriginalProcessRefusal records that the source cluster's active
+// MGR refused the kind receipt of an original-process fixture before any
+// change, because it lacks CapabilityCephFSMirrorDirectoryList. The
+// quiescence and recovery checkers accept this record, after the initial
+// byte proofs, as the whole history of the selected leaf.
+func CephFSLogOriginalProcessRefusal(t *testing.T, source *ceph.Container, kind string) {
+	t.Helper()
+	log, err := json.Marshal(struct {
+		Case       string `json:"case"`
+		Kind       string `json:"kind"`
+		Capability string `json:"capability"`
+		Version    string `json:"version"`
+	}{t.Name(), kind, string(CapabilityCephFSMirrorDirectoryList), StaticFacts(source).CephVersion})
 	if err != nil {
-		return nil, err
+		t.Fatal("encode original process release refusal", err)
 	}
-	if reader == nil {
-		return nil, errors.New("independent native command returned no output reader")
-	}
-	data, err := io.ReadAll(reader)
-	if err != nil || code != 0 {
-		return nil, errors.Join(err, fmt.Errorf("independent native command exited %d", code))
-	}
-	return data, ctx.Err()
+	t.Logf("CEPHFS_ORIGINAL_PROCESS_REFUSED %s", log)
 }
 
 func CephFSWaitOriginalProcessBytes(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, role, stage string) {
@@ -373,3 +362,63 @@ try:
 finally:
     fs.shutdown()
 `
+
+func (p CephFSOriginalProcessPolicy) checkIdentity(ctx context.Context, wantPeer bool) error {
+	var sourcePeers map[string]json.RawMessage
+	for i, cluster := range []*ceph.Container{p.Source, p.Destination} {
+		filesystem := []*cephfs.Filesystem{p.SourceFS, p.DestinationFS}[i]
+		id := []int{p.Expected.SourceFilesystemID, p.Expected.DestinationFilesystemID}[i]
+		_, fs, err := readOriginalFilesystem(ctx, cluster, filesystem.FilesystemName, []string{"source", "destination"}[i], &p.FSIDs[i])
+		if err != nil {
+			return err
+		}
+		if fs.ID == nil || *fs.ID != id || fs.MDSMap.Name == nil || *fs.MDSMap.Name != filesystem.FilesystemName || *fs.MDSMap.Pool != p.Pools[i] {
+			return errors.New("independent native original filesystem/metadata pool changed")
+		}
+		data, err := cluster.Ceph(ctx, "osd", "lspools", "--format", "json")
+		if err != nil {
+			return err
+		}
+		var pools []struct {
+			ID   int64  `json:"poolnum"`
+			Name string `json:"poolname"`
+		}
+		if json.Unmarshal(data, &pools) != nil {
+			return errors.New("independent native pool catalog malformed")
+		}
+		matches := 0
+		for _, pool := range pools {
+			if pool.Name == filesystem.MetadataPool {
+				if pool.ID != p.Pools[i] {
+					return errors.New("independent native original metadata pool name was rebound")
+				}
+				matches++
+			}
+		}
+		if matches != 1 {
+			return errors.New("independent native original metadata pool name unavailable")
+		}
+		if i == 0 {
+			if fs.MirrorInfo == nil || fs.MirrorInfo.Peers == nil {
+				return errors.New("independent source MON mirroring peer policy unavailable")
+			}
+			sourcePeers = fs.MirrorInfo.Peers
+		}
+	}
+
+	if err := p.checkPeers(sourcePeers, true, wantPeer); err != nil {
+		return err
+	}
+	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "peer_list", p.SourceFS.FilesystemName)
+	if err != nil {
+		return err
+	}
+	var peers map[string]json.RawMessage
+	if json.Unmarshal(data, &peers) != nil || peers == nil {
+		return errors.New("independent MGR peer policy malformed")
+	}
+	if err := p.checkPeers(peers, false, wantPeer); err != nil {
+		return err
+	}
+	return nil
+}

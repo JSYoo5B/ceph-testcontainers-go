@@ -338,10 +338,9 @@ func (l *ImmutableObjectCacheLease) status(ctx context.Context) (ImmutableObject
 // Stop stops the daemon, with SIGTERM and then SIGKILL, and keeps the cache
 // directory and socket file: librbd clients that open an image afterwards
 // fail to register with the cache and read the parents from RADOS. A daemon
-// that already exited needs no stop. Restore operations and new cache path
-// claims in the same client container serialize their filesystem changes.
+// that already exited needs no stop.
 //
-//purpose:condition
+//purpose:construction,condition,lifetime
 func (l *ImmutableObjectCacheLease) Stop(ctx context.Context) error {
 	if err := clusterutil.LockMutex(ctx, &l.mu); err != nil {
 		return err
@@ -389,7 +388,7 @@ func (l *ImmutableObjectCacheLease) stop(ctx context.Context) error {
 // the vacant public path. An occupied path leaves the directory held for retry.
 // A repeated call after success does nothing.
 //
-//purpose:construction,lifetime
+//purpose:construction,condition,lifetime
 func (l *ImmutableObjectCacheLease) Restore(ctx context.Context) error {
 	if l == nil {
 		return nil

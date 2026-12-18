@@ -56,9 +56,9 @@ type Change struct {
 // Err says why the sample was not used: a failed query, or a roster that
 // changed or did not cover the ranks.
 //
-// Sessions are the selected sessions of a coherent sample, sorted by rank,
-// ID and address, one row per session per rank; empty but not nil when no
-// selected session is listed, and nil on a gap. A session is
+// Payload holds the selected sessions of a coherent sample, sorted by rank,
+// ID and address, one row per session per rank; *Payload is empty but not nil
+// when no selected session is listed, and Payload is nil on a gap. A session is
 // identified by its rank, client ID and address (with its nonce): the same
 // client ID on another rank, or with another address after a reconnect, is
 // another session. Rank, ID, Address and State are compared; Caps and the
@@ -72,22 +72,28 @@ type Change struct {
 // not establish why, nor blocklisting, flush completion or data survival;
 // read those independently. Rebaselined lists, sorted, every rank whose
 // holder differs between the two samples, including a rank that became or
-// stopped being active: its sessions are in Sessions but in none of Added,
+// stopped being active: its sessions are in *Payload but in none of Added,
 // Removed or Changed, because the sessions a new daemon lists, after a
 // takeover for example, are its own reconnected view, not a continuation of
-// the previous daemon's list. The baseline has only Sessions. Each event has
+// the previous daemon's list. The baseline has only Payload. Each event has
 // its own slices, which the consumer may keep or change.
 type WatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *[]Session
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
 	MaxMDS            int
 	Before, After     []RankHolder
-	Sessions          []Session
-	Added, Removed    []Session
-	Changed           []Change
-	Rebaselined       []int
-	Err               error
+	// Sessions is a separate slice header that shares the backing array of
+	// *Payload. It is nil on a gap.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Sessions       []Session
+	Added, Removed []Session
+	Changed        []Change
+	Rebaselined    []int
+	Err            error
 }
 
 // Watcher is a running watch of the client sessions of one filesystem. One
@@ -406,6 +412,9 @@ func startWatch(ctx context.Context, settings watch.Settings, name string, read 
 				e.MaxMDS = s.maxMDS
 				e.Sessions, e.Added, e.Removed = append([]Session{}, s.sessions...), slices.Clone(s.added), slices.Clone(s.removed)
 				e.Changed, e.Rebaselined = slices.Clone(s.changed), slices.Clone(s.rebaselined)
+			}
+			if err == nil {
+				e.Payload = &e.Sessions
 			}
 			return e
 		},

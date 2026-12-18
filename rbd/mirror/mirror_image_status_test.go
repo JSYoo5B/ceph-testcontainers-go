@@ -95,6 +95,9 @@ type rbdImageStatusDaemon struct {
 	status              string
 	state               *container.State
 	stateErr, statusErr error
+	// counters answers counter schema and counter dump by subcommand; nil
+	// answers them with status, as every other command.
+	counters map[string]string
 }
 
 func (d *rbdImageStatusDaemon) GetContainerID() string { return d.cid }
@@ -115,6 +118,9 @@ func (d *rbdImageStatusDaemon) State(context.Context) (*container.State, error) 
 func (d *rbdImageStatusDaemon) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, d.Exec)
+	}
+	if n := len(args); d.counters != nil && n > 1 && args[n-2] == "counter" {
+		return 0, rbdImageStatusStream(d.counters[args[n-1]]), nil
 	}
 	return 0, rbdImageStatusStream(d.status), d.statusErr
 }

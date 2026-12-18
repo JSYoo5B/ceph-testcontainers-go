@@ -75,7 +75,7 @@ func (n *coldMDSFixture) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 	case command == "osd pool ls detail --format json":
 		pools := make([]any, 0, len(n.pools))
 		for name, id := range n.pools {
-			pools = append(pools, map[string]any{"pool_id": id, "pool_name": name, "type": 1, "size": 2, "min_size": 1, "pg_num": 8})
+			pools = append(pools, map[string]any{"pool_id": id, "pool_name": name, "type": 1, "size": 2, "min_size": 1, "pg_num": 8, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0})
 		}
 		output = coldMDSTestJSON(pools)
 	case command == "osd crush rule ls --format json":

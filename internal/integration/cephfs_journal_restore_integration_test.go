@@ -185,7 +185,7 @@ func TestCephFSJournalHeaderRestore(t *testing.T) {
 	if len(mds) != 1 {
 		t.Fatalf("%d MDS daemons", len(mds))
 	}
-	if _, err := cluster.Ceph(ctx, "tell", "mds."+mds[0].ID, "flush", "journal"); err != nil {
+	if _, err := cluster.Ceph(ctx, "tell", "mds."+mds[0].DaemonName, "flush", "journal"); err != nil {
 		t.Fatal("flush journal:", err)
 	}
 	offline("export")

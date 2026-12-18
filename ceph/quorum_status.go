@@ -50,6 +50,13 @@ func (s QuorumStatus) withoutMonitor(name string) QuorumStatus {
 	return s
 }
 
+// quorumWithout tests the surviving votes against the original membership.
+// A single MON cannot leave even temporarily.
+func (s QuorumStatus) quorumWithout(name string) (int, bool) {
+	remaining := len(s.withoutMonitor(name).QuorumNames)
+	return remaining, monitorMajority(remaining, len(s.MonMap.Mons))
+}
+
 // hasMajority reports a non-empty monmap whose quorum holds more than half
 // of its members.
 func (s QuorumStatus) hasMajority() bool {

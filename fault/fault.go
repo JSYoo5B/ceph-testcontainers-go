@@ -1,8 +1,8 @@
 // Package fault injects dedicated faults into an existing Ceph fixture.
 // Cluster-bound operations that return a handle use ceph.Run's lifetime and are
-// restored by its Terminate, in this order: network shaping first, endpoint restoration
-// second, then paused containers are resumed, then clock offsets and CPU limits
-// are restored last. Standalone link operations
+// restored by its Terminate, in this order: network shaping, block I/O faults,
+// endpoints, paused containers, clock offsets and finally CPU, I/O and memory
+// limits. Standalone link operations
 // (InterruptLink, ApplyLinkProfile) are restored by their caller before it
 // removes their container or bridge. Keep a non-nil handle returned with an
 // error: its restore stays retryable after an uncertain result.
@@ -11,12 +11,12 @@
 // package match them with errors.Is.
 //
 // A nil cluster is refused by every cluster-bound operation before it takes
-// any lock, with an error matching ceph.ErrInvalidRequest. A refusal returns a
-// nil handle, so every handle type follows one nil-receiver rule: its
+// any lock, with an error matching ceph.ErrInvalidRequest. An overlap can return the earlier
+// handle with ErrPreviousFault. Leave cleanup to its original owner.
+// Other pre-apply refusals return nil. Every handle type follows one nil-receiver rule: its
 // restoring method (Restore, PauseLease.Resume) returns nil, since there is
 // nothing to restore, and its observation methods (Status) return an error
-// matching ceph.ErrInvalidRequest. A deferred restore of a refused operation
-// is therefore safe.
+// matching ceph.ErrInvalidRequest.
 //
 // Policy and admission controls that only change how Ceph admits work, such
 // as full ratios, OSD flags and the session blocklist, live in package
@@ -24,16 +24,29 @@
 // injection is here because it is a purpose-built synthetic fault, although
 // Ceph implements it as a daemon debug switch; scrub, repair and inspection
 // of the damaged PG stay in package ceph.
+//
+// ceph.WithStartupTimeout caps cluster operations including InjectObjectDataError.
 package fault
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 )
+
+// ErrPreviousFault marks an overlap returning the previous caller's handle.
+var ErrPreviousFault = errors.New("overlap returns the previous fault handle")
+
+func overlapError(previous any, err error) error {
+	if previous != nil {
+		return errors.Join(ErrPreviousFault, err)
+	}
+	return err
+}
 
 func lockMutex(ctx context.Context, mu *sync.Mutex) error { return clusterutil.LockMutex(ctx, mu) }
 

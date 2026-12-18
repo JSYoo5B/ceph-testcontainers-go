@@ -85,3 +85,17 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestUnavailableLease(t *testing.T) {
+	for _, l := range []*Lease{nil, {}} {
+		if _, err := l.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+		if _, err := l.Snapshots(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+		if err := l.Restore(t.Context()); (l == nil && err != nil) || (l != nil && !errors.Is(err, ceph.ErrInvalidRequest)) {
+			t.Fatal(err)
+		}
+	}
+}

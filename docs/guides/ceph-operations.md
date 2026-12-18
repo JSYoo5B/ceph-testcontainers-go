@@ -1,11 +1,8 @@
 # Ceph cluster operations
 
-Concepts that span several `ceph` APIs and have no single godoc home. Each API's
-own contract is in its godoc (`go doc github.com/JSYoo5B/ceph-testcontainers-go/ceph`,
-or [pkg.go.dev](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph));
-the [package README](../../ceph/README.md) gives the usual order of use, and
-[Contexts and cleanup](contexts-and-cleanup.md) the shared rules for contexts,
-partial results and restoration handles.
+Choose an operation by the state that must survive it. The [cluster guide](cluster.md)
+covers startup. See [contexts and cleanup](contexts-and-cleanup.md) before
+retrying a change with an uncertain outcome.
 
 ## Removing, detaching and reopening an OSD
 
@@ -27,15 +24,88 @@ launch recipe recorded, or from the image of `OSDOptions.WithImage`; it refuses
 `WithPlacement`. See [OSD storage](../internals/osd-storage.md) for the store
 checks.
 
-`Release` is cleanup after an external purge, not a way to perform one. Keep
-the original handle; an uncertain container or store deletion keeps ownership
-and blocks new registrations until a retry completes. See
-[After the SUT purges an OSD](../../ceph/README.md#after-the-sut-purges-an-osd).
-
 For native recovery tools while the daemon is detached, and for copying and
 restoring one offline OSD store before reopening it, see
 [Offline daemon stores](offline-stores.md). That guide also describes the
 volume-backed MON detach/tool/reopen workflow and its quorum constraints.
+
+### Observing an application drain
+
+When the application controls removal, check the cluster FSID, OSD ID and registration UUID before and after each native decision.
+Discard the result if the registration disappears or changes.
+In [drain trials on Ceph 20.2.5 and 21.2.0](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1353), both commands still answered affirmatively for a purged ID.
+
+| Question | Native check | How to interpret the JSON reply |
+| --- | --- | --- |
+| Can the OSD stop without taking PGs offline? | `ceph osd ok-to-stop <id> -f json` | Check `ok_to_stop` and the affected PGs. A structured refusal can accompany a nonzero exit. |
+| Has Ceph cleared this OSD for destruction? | `ceph osd safe-to-destroy <id> -f json` | Require membership in `safe_to_destroy`. An OSD in `active` can still serve PGs even when the command exits successfully. |
+
+Keep contradictory replies, missing statistics, unavailable quorum and command failures without a valid report inconclusive.
+`WaitForPGClean` can return while the target still appears in `active`.
+Each decision describes only that instant and cannot authorize a later purge.
+
+### Diagnosing a stalled PG
+
+Start with `Pool.PGs` or `Pool.WatchPGs`.
+For one affected PG, bound the time and output of `ceph pg <pgid> query` and reject truncated replies.
+Compare the FSID, numeric pool ID, PG ID, primary, up and acting sets before and after the query.
+Keep report epochs separate from the surrounding map epochs.
+In a [Ceph 20.2.5 evacuation](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1354), the primary reported `WaitUpThru` at epoch 27 with acting set `[2,0]`.
+The next summary still reported `active+clean` at epoch 26 with `[1,2]`.
+
+Read `down_osds_we_would_probe`, `peering_blocked_by` and `peering_blocked_by_detail` independently.
+A down peer alone does not identify a blocker.
+After a timeout or `ENOENT`, refresh the mapping and pool identity before treating a retry as a separate observation.
+
+### Checking a temporary OSD reweight
+
+`Observer.OSDStates` reports the OSDMap override in `OSDState.Weight`.
+CRUSH capacity weights are separate, and `SetIn` controls membership.
+In [reweight trials on Ceph 20.2.5 and 21.2.0](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1355), a request for `0.3` read back as `0.29998779296875` while the selected PG retained its acting set.
+Check placement and client reads independently of the weight.
+
+For a partial override on a disposable cluster, serialize all writers and save the exact original and applied values.
+Avoid values below `1/65536`, which can round down to zero and mark the OSD out.
+After cancellation, use a fresh cleanup deadline to settle the command and read back the result.
+Leave cleanup unresolved if the write is uncertain, the FSID, ID or UUID changed, removal started or another writer changed the weight.
+An out/in cycle can restore the same fractional value, so matching readback alone cannot establish ownership.
+When restoration is safe, write the original value without rounding and verify it again.
+
+### After the application purges an OSD
+
+Use `OSDContainer.Release(ctx)` after the application completes `ceph osd purge`. It observes fresh OSDMap absence, removes the owned container and
+store, and releases the numeric ID for `AddOSD`. It issues no drain, out,
+reweight or purge commands. In contrast, `Remove` performs the drain and purge;
+`Detach` keeps the store and registration for `DetachedOSD.Reopen`.
+
+```go
+// original is an OSD returned by cluster.AddOSD or cluster.OSDs.
+// The application has drained, stopped and purged original's native registration.
+if err := original.Release(ctx); err != nil {
+    return err // retry with a fresh context, or terminate the fixture
+}
+replacement, err := cluster.AddOSD(ctx) // fresh store and UUID
+if err != nil {
+    return err
+}
+_ = replacement
+```
+
+Container-local BlueStore, MemStore, tmpfs (`WithInMemory`) and ordinary
+named-volume (`WithVolume`) stores are supported. Shared-volume cleanup
+removes only the selected OSD directory. Device-backed OSDs are refused before
+mutation; their backing storage belongs to a separate lease. A launch without
+a confirmed container requires cluster teardown to settle partial startup.
+
+A down/out registration, a replacement using the ID, malformed native output
+or a failed query cannot authorize cleanup. Once admitted, Release fences
+tracked native commands and blocks new OSD registration until cleanup finishes.
+Cancellation, container termination failure and an uncertain store-delete
+reply retain ownership; retry `Release`, not `Remove`, or terminate the cluster.
+Each retry rechecks native absence. A successful call is idempotent and never
+acts on a later replacement. Other stale or detached handles are refused.
+Do not race external registration or storage changes with this operation:
+the fixture's topology lock does not serialize external commands.
 
 ## Restarting a bridge MON
 
@@ -107,7 +177,7 @@ Gives an identity created by this cluster a fresh key and keeps its name and
 its exact capabilities. The change is one `ceph auth import` of the identity's
 own keyring with the new key, so the identity never disappears from the MONs.
 The new key has the type of the old one; `ceph.ClientOptions.WithKeyType` selects
-another (see [CreateClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.CreateClient)). The identity needs at least one
+another (see CreateClient). The identity needs at least one
 capability, because Ceph refuses to import an entry without any; an identity
 without capabilities is refused before any change.
 
@@ -121,9 +191,9 @@ stale:
 - The old descriptor's `ConnectionConfig` still returns the old credentials,
   so a test can check that they are rejected.
 - These operations require the current descriptor:
-  [ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity),
-  [ClientConfig.Capabilities](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Capabilities),
-  [ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps) and [ClientConfig.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Remove).
+  ClientConfig.WithIdentity,
+  ClientConfig.Capabilities,
+  ClientConfig.UpdateCaps and ClientConfig.Remove.
   Use the returned descriptor for them.
 - `ClientConfig.ReplaceKey` with the old descriptor again returns the same new
   descriptor without another change, as long as that descriptor is still the
@@ -138,7 +208,7 @@ The old key behaves as follows on the official images:
 
 - A fresh connection with the old key fails at once with `EACCES`.
 - A client that authenticated before keeps its session until it renews its
-  tickets, within `auth_mon_ticket_ttl` ([WithAuth](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithAuth)
+  tickets, within `auth_mon_ticket_ttl` (WithAuth
   `MonTicketTTL`). The MONs then reject the renewal (`_finish_auth -13` in its
   `debug_monc` log).
 - What follows the rejection differs. On Tentacle 20.2.4 the client loses its
@@ -166,13 +236,13 @@ an error, or the old one. When settling itself fails, the outcome stays open:
   outcome. `ClientConfig.ReplaceKey` with the old descriptor returns a usable
   descriptor of the attempted key once the import turns out to have applied,
   and replaces the key anew once it turns out not to have.
-- Until then, [ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity) refuses both
+- Until then, ClientConfig.WithIdentity refuses both
   descriptors.
 
-[ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps) and [ClientConfig.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Remove) are
+ClientConfig.UpdateCaps and ClientConfig.Remove are
 fenced the same way, so none of these operations races a command of another
 one that may still apply. The CephFS subvolume grants of the
-[cephfs/subvolume](../../cephfs/subvolume/README.md) package settle these
+[cephfs/subvolume](cephfs-subvolume.md) package settle these
 commands before they change a client. Their own commands go through the MGR, though, which this settling
 cannot fence, and the module cannot tell when a failed one has ended: the
 volumes module may still create or change the identity later. Do not replace
@@ -197,19 +267,19 @@ While the identity is revoked:
 
 - The descriptor's `ConnectionConfig` keeps returning its credentials, which
   work again after `Restore`.
-- [ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity),
-  [ClientConfig.Capabilities](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Capabilities),
-  [ClientConfig.UpdateCaps](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.UpdateCaps), [ClientConfig.ReplaceKey](#clientconfigreplacekey)
+- ClientConfig.WithIdentity,
+  ClientConfig.Capabilities,
+  ClientConfig.UpdateCaps, [ClientConfig.ReplaceKey](#clientconfigreplacekey)
   and another `ClientConfig.Revoke` refuse the descriptor.
-- [CreateClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.CreateClient) refuses the name.
-- [ClientConfig.Remove](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.Remove) makes the removal permanent, after which
+- CreateClient refuses the name.
+- ClientConfig.Remove makes the removal permanent, after which
   `Restore` fails.
 
 The client behaves as follows on the official images:
 
 - A fresh connection fails at once with `EACCES`.
 - A client that authenticated before keeps its sessions until it renews its
-  tickets, within `auth_mon_ticket_ttl` ([WithAuth](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithAuth)
+  tickets, within `auth_mon_ticket_ttl` (WithAuth
   `MonTicketTTL`). The MONs then reject the renewal, and the client keeps the
   MGR and OSD sessions it already holds.
 - On Tentacle 20.2.4 the client also loses its MON session, and librados does
@@ -290,7 +360,7 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
   next call then deals with it before it changes anything, and fails while it
   cannot:
   - Every `ceph` command runs under the supervisor that
-    [AdminSocket](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.AdminSocket) uses. A command that the supervisor could not
+    AdminSocket uses. A command that the supervisor could not
     confirm as stopped is stopped by the next call.
   - Keyring files are written to a new file in the daemon container and moved
     into place with `mv` through a Docker exec, whose end is confirmed. Docker
@@ -325,15 +395,13 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 `finalize.TerminateOnCleanup` with `finalize.Config.Archive` writes a failure
 archive from `diagnostics.Collect`, `diagnostics.CollectCrashMetadata`,
 verification reports and capture reports, and `Finalization.Verify` checks log
-lines and new crashes against expected events. The phases and their order are
-in the godoc of `finalize.Finalization` and in the
-[finalize](../../ceph/finalize/README.md) package page; this section describes the
-archive layout and the verification model.
+lines and new crashes against expected events. See [post-test checks](ceph-finalize.md) for the order of cleanup phases.
 
 ### The failure archive
 
 A passing test collects and writes nothing. In a failed test, the archive
-runs `diagnostics.Collect` and `diagnostics.CollectCrashMetadata` at the same time, within
+runs `diagnostics.Collect`, `diagnostics.CollectCrashMetadata` and, for registered kernel
+client fixtures, `diagnostics.CollectKernelClients` at the same time, within
 the cooperative `ArchiveTimeout` budget, and writes each report it gets even when the collector
 returned an error, so a failed query or container leaves the rest. It writes
 into a new directory `ceph-<cluster>-<execution ID>`, where the execution ID
@@ -348,10 +416,11 @@ archive budget.
 | --- | --- |
 | `diagnostics.json` | The `diagnostics.Report`, absent when the collector returned none. |
 | `crash-metadata.json` | The `diagnostics.CrashMetadataReport`, absent when the collector returned none. |
+| `kernel-clients.json` | The `diagnostics.KernelClientReport` of the targets registered with `CollectKernelClient`, absent without one or when the collector returned none. |
 | `verification-<n>-<name>.json` | The `finalize.VerificationReport` of each [verification](#verify) whose check ran, in activation order. |
 | `verification-<n>-<name>-logs.jsonl` | With `ArchiveLogs`, every line of that verification's window that its log check read, one JSON object per line (see [Verify](#verify)). |
-| `capture-<n>-<name>.json` | The report of each [settled capture](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#Finalization.Capture) that returned one, numbered by registration order. |
-| `capture-<n>-<name>.pcap` | The raw file of each capture registered with [`CaptureWithFile`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#Finalization.CaptureWithFile), at most 16 files and 64 MiB per finalization. |
+| `capture-<n>-<name>.json` | The report of each settled capture that returned one, numbered by registration order. |
+| `capture-<n>-<name>.pcap` | The raw file of each capture registered with `CaptureWithFile`, at most 16 files and 64 MiB per finalization. |
 | `manifest.json` | Schema version, test, scenario, cluster ID, execution identity, role images, trigger, phase, each check, collector, file write, cleanup, the termination outcome and each tracked debug level window (see below). |
 
 The manifest's execution identity has the Go version and platform, the VCS
@@ -403,7 +472,7 @@ or writing a file are logged and recorded, never retried in a loop, and do
 not stop the later phases. If `ArtifactDir` itself cannot be created, Go
 fails the test, and the cleanups and `Terminate` still run.
 
-`Finalization.TrackDebugLevel` registers an [override.SetDebugLevel](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/override#SetDebugLevel)
+`Finalization.TrackDebugLevel` registers an override.SetDebugLevel
 handle, including the non-nil handle that comes with an apply error. Each call
 is one window in registration order (`debug_windows[].sequence`); windows on the
 same daemon, option and generation are never merged or deduplicated. The
@@ -451,7 +520,7 @@ Limits:
 Opt-in post-test verification of a dedicated cluster: log lines in an
 engine-clock interval and crash identities newly visible since activation,
 each against its own expected events. `Verify` activates it on a
-`Finalization` from [finalize.TerminateOnCleanup](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#TerminateOnCleanup) and adds a check
+`Finalization` from finalize.TerminateOnCleanup and adds a check
 named `verification <name>`, so it runs before the failure archive and the
 cleanups. A verification that is not clean fails the test, and with
 `Archive` its report is archived with the diagnostics before anything is
@@ -518,8 +587,7 @@ its own daemon lines can land between the pieces of the header and split the
 entry over several lines; such an entry is joined again before it is
 classified, on a MON's standard error only, but a line split inside a message is not, since a message can
 quote any text, and a line with a log envelope of its own stays a record of
-its own. The grammar is in the godoc of
-[`finalize.LogEvent`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#LogEvent).
+its own.
 Other releases and outputs (for example journald or syslog)
 are not recognized.
 
@@ -547,10 +615,8 @@ A log expectation never matches a crash, and a crash expectation never a log
 line. Expectations do not repair, restart or archive anything, and they do
 not suppress the test's own checks.
 
-The defaults and limits of
-[`finalize.VerificationConfig`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize#VerificationConfig)
-and the fields of `finalize.VerificationReport`, its sources, checks,
-findings, expectation results and gaps are in their godoc.
+Check `finalize.VerificationReport` for gaps in the selected sources before
+interpreting the findings against `finalize.VerificationConfig`.
 
 Each evaluation adds the cluster secrets returned by its current inventory
 to those known at activation and in earlier evaluations. This includes

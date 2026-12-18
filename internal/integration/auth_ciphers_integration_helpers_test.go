@@ -203,6 +203,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 		if !errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), "ceph-authtool --key-type") || time.Since(started) > 2*time.Minute {
 			t.Fatalf("bootstrap with AES256K keys without --key-type: %v after %s", err, time.Since(started))
 		}
+		t.Logf(`{"parent":%q,"capability":"ceph-authtool --key-type","supported":false}`, t.Name())
 		t.Logf("Ceph %s without --key-type: AES keys, explicit AES clients and fractional ticket lifetimes; AES256K clients and clusters refused before creation", harness.StaticFacts(cluster).CephVersion)
 		return
 	}
@@ -249,5 +250,6 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 			t.Fatalf("%s client on the mixed cluster: %v", cipher, err)
 		}
 	}
+	t.Logf(`{"parent":%q,"capability":"ceph-authtool --key-type","supported":true}`, t.Name())
 	t.Logf("Ceph %s with --key-type: AES-only cluster refuses AES256K clients until mon set allows them; AES256K keys with an AES service cipher accept both key types", harness.StaticFacts(cluster).CephVersion)
 }

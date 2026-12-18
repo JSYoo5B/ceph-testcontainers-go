@@ -12,7 +12,7 @@ import (
 // only after the watch has a known starting state. One event then advances
 // the test while the SUT keeps running. This example is compiled, not run.
 func ExampleObserver_WatchOSDs() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if cluster != nil {
@@ -44,7 +44,7 @@ func ExampleObserver_WatchOSDs() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		for _, s := range event.States {
+		for _, s := range *event.Payload {
 			if s.ID == osds[0].ID && !s.Up {
 				fmt.Printf("osd.%d reported down at epoch %d (baseline %d)\n", s.ID, event.Epoch, baseline.Epoch)
 				return

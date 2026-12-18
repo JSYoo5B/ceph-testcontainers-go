@@ -18,6 +18,7 @@ func TestSharedModelsRefuseUnsupportedVerbs(t *testing.T) {
 
 func testAccountModelRefusesUnsupportedVerb(t *testing.T) {
 	accounts := gwtest.NewAccountContainer(gwtest.NewPlacementContainer())
+	accounts.AllowDefaultUserScope = true
 	accounts.Users["u"] = map[string]any{"user_id": "u", "display_name": "before"}
 	g := gwtest.NewGateway(accounts, nil)
 	u := &gwbase.User{Origin: g.Core, ID: "u", State: &gwbase.UserState{Created: true}}
@@ -49,6 +50,7 @@ func testPlacementModelRefusesUnsupportedVerb(t *testing.T) {
 func TestAccountModelReadsUserNamedLikeAVerb(t *testing.T) {
 	verbs := []string{"create", "rm", "suspend", "enable", "list", "info", "stats", "caps", "quota", "set", "account", "metadata"}
 	accounts := gwtest.NewAccountContainer(gwtest.NewPlacementContainer())
+	accounts.AllowDefaultUserScope = true
 	for _, id := range verbs {
 		accounts.Users[id] = map[string]any{"user_id": id, "display_name": "before", "suspended": 0}
 	}
@@ -73,5 +75,22 @@ func TestAccountModelReadsUserNamedLikeAVerb(t *testing.T) {
 	}
 	if !reflect.DeepEqual(after, before) || accounts.Account != nil {
 		t.Fatalf("user info changed the model: %v", after)
+	}
+}
+
+func TestNativeScopeRequired(t *testing.T) {
+	f := gwtest.NewAccountContainer(gwtest.NewPlacementContainer())
+	f.SeedAccount("a", "name", "")
+	f.Users["u"] = map[string]any{"user_id": "u"}
+	g := gwtest.NewGateway(f, nil)
+	for _, args := range [][]string{{"account", "create", "--account-id", "b"}, {"quota", "set", "--account-id", "a"}, {"user", "info", "--uid", "u"}} {
+		if _, err := g.Core.AdminCommand(t.Context(), args...); err == nil {
+			t.Errorf("accepted unscoped %v", args)
+		}
+	}
+	for _, args := range [][]string{{"account", "create", "--account-id", "a"}, {"user", "create", "--uid", "u"}} {
+		if _, err := g.Core.Command(t.Context(), gwtest.Scope(), args...); err == nil {
+			t.Errorf("accepted duplicate %v", args)
+		}
 	}
 }

@@ -82,6 +82,19 @@ func TestStoppedNotificationLogRetainsPriorEvidence(t *testing.T) {
 	}
 }
 
+func TestNotificationReplayRequiresEveryKey(t *testing.T) {
+	const before, after = "ObjectCreated:Put queued/c", "ObjectCreated:Put queued/e"
+	want := []string{before, after}
+	counts, err := notificationDeliveryCounts(want, []string{after, after, "ObjectRemoved:Delete queued/c"})
+	if err == nil || counts[before] != 0 || counts[after] != 2 {
+		t.Fatalf("lost event masked by duplicates: %v %v", counts, err)
+	}
+	counts, err = notificationDeliveryCounts(want, []string{after, before, after})
+	if err != nil || counts[before] != 1 || counts[after] != 2 {
+		t.Fatalf("redelivery rejected or lost: %v %v", counts, err)
+	}
+}
+
 func TestRGWAdminExitRequiresObservedProcessState(t *testing.T) {
 	for _, tc := range []struct {
 		code        int

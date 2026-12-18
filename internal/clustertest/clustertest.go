@@ -252,18 +252,22 @@ func (f *StateFake) Snapshot() string {
 
 func (f *StateFake) render() {
 	type pool struct {
-		ID      int    `json:"pool_id"`
-		Name    string `json:"pool_name"`
-		Type    int    `json:"type"`
-		Size    int    `json:"size"`
-		MinSize int    `json:"min_size"`
-		PGNum   int    `json:"pg_num"`
-		Rule    int    `json:"crush_rule"`
-		Profile string `json:"erasure_code_profile,omitempty"`
+		ID         int    `json:"pool_id"`
+		Name       string `json:"pool_name"`
+		Type       int    `json:"type"`
+		Size       int    `json:"size"`
+		MinSize    int    `json:"min_size"`
+		PGNum      int    `json:"pg_num"`
+		Rule       int    `json:"crush_rule"`
+		Profile    string `json:"erasure_code_profile"`
+		Flags      string `json:"flags_names"`
+		Autoscale  string `json:"pg_autoscale_mode"`
+		MaxBytes   uint64 `json:"quota_max_bytes"`
+		MaxObjects uint64 `json:"quota_max_objects"`
 	}
 	pools := []pool{}
 	for _, p := range f.Pools {
-		native := pool{ID: p.ID, Name: p.Name, Type: 1, Size: 2, MinSize: 1, PGNum: 8, Rule: p.Rule, Profile: p.Profile}
+		native := pool{ID: p.ID, Name: p.Name, Type: 1, Size: 2, MinSize: 1, PGNum: 8, Autoscale: "off", Rule: p.Rule, Profile: p.Profile}
 		if p.Erasure {
 			native.Type, native.Size, native.MinSize = 3, 3, 3
 		}

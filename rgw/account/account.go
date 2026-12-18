@@ -282,34 +282,23 @@ func setQuota(ctx context.Context, a *gwbase.Account, scope string, quota gwbase
 	if err != nil {
 		return err
 	}
-	if _, err := g.Command(ctx, a.Scope, "quota", "set", "--quota-scope", scope, "--account-id", a.ID, "--max-size", gwbase.QuotaSizeArgument(quota.MaxSizeBytes), "--max-objects", strconv.FormatInt(quota.MaxObjects, 10)); err != nil {
+	snapshot := func(n *gwbase.NativeAccount) gwbase.QuotaSnapshot {
+		q, field := n.Info.AccountQuota, "quota"
+		if scope == "bucket" {
+			q, field = n.Info.BucketQuota, "bucket_quota"
+		}
+		return gwbase.QuotaSnapshot{Limits: q, Policy: gwbase.QuotaPolicy(n.Document, field)}
+	}
+	return gwbase.TransitionQuota(snapshot(before), gwbase.Quota(quota), scope, []string{"--account-id", a.ID}, func(_, _ gwbase.Quota, args ...string) error {
+		_, err := g.Command(ctx, a.Scope, args...)
 		return err
-	}
-	action := "disable"
-	if quota.Enabled {
-		action = "enable"
-	}
-	if _, err := g.Command(ctx, a.Scope, "quota", action, "--quota-scope", scope, "--account-id", a.ID); err != nil {
-		return err
-	}
-	after, err := g.OwnedAccount(ctx, a)
-	if err != nil {
-		return err
-	}
-	actual, field := after.Info.AccountQuota, "quota"
-	if scope == "bucket" {
-		actual, field = after.Info.BucketQuota, "bucket_quota"
-	}
-	if actual != quota {
-		return errors.New("RGW account quota readback differs from requested policy")
-	}
-	oldPolicy, newPolicy := policyWithoutAttrs(before.Document), policyWithoutAttrs(after.Document)
-	delete(oldPolicy, field)
-	delete(newPolicy, field)
-	if !reflect.DeepEqual(oldPolicy, newPolicy) || !reflect.DeepEqual(before.Document["attrs"], after.Document["attrs"]) {
-		return errors.New("RGW unrelated account policy changed during quota update")
-	}
-	return nil
+	}, func() (gwbase.QuotaSnapshot, error) {
+		n, err := g.OwnedAccount(ctx, a)
+		if err != nil {
+			return gwbase.QuotaSnapshot{}, err
+		}
+		return snapshot(n), nil
+	})
 }
 
 // Remove removes only an owned, empty account, without purge-data. Native

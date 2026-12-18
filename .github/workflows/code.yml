@@ -27,7 +27,7 @@ concurrency:
 # saves after downloading every module. Build caches are shared by exact Go
 # version; only default-branch vulnerability checks fill a missing one here.
 jobs:
-  # Decides whether a pull request changes only documentation that no check
+  # Decides whether a pull request changes only documentation that no skippable check
   # reads (see docs/contributing/ci.md). The jobs below stay in every run
   # because their names are required status checks; they skip themselves
   # instead, and a skipped job reports success. Anything but an explicit
@@ -57,7 +57,7 @@ jobs:
   unit:
     name: Unit tests
     needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ github.event_name != 'schedule' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -131,7 +131,7 @@ jobs:
         with:
           version: v2.15.0
           sha256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
-      - name: Lint Go packages with every build tag
+      - name: Lint Go packages with the configured build tags
         uses: golangci/golangci-lint-action@v9
         with:
           install-mode: none
@@ -144,12 +144,14 @@ jobs:
           python3 -m unittest discover -s scripts/desktop -p 'test_*.py' -v
       # Parses every workflow as YAML and resolves reusable-workflow calls,
       # which the regex-based tooling tests above cannot. actionlint does not
-      # know job.check_run_id yet.
+      # know job.check_run_id or the cache-mode key yet; the Unit tests job
+      # checks every cache-mode value (internal/tools/workflowcheck).
       - name: Lint workflow syntax and reusable-workflow calls
         run: >-
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           -shellcheck= -pyflakes=
           -ignore 'property "check_run_id" is not defined'
+          -ignore 'unexpected key "cache-mode" for "(workflow|job)" section'
       - name: Check supplied-image Linux consumer harness without Docker
         run: python3 -m unittest discover -s internal/integration/goceph -p test_run.py -v
 

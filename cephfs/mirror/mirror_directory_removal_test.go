@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -223,7 +224,7 @@ func TestCephFSDirectoryRemovalProductionPreflightNeverMutatesInvalidOwnership(t
 			case "missing-original-fs":
 				m.pair.sourceFilesystemID = 0
 			case "missing-source-auth":
-				m.SourceClientEntity = ""
+				m.pair.sourceClient = ""
 			case "missing-pool":
 				m.pair.metadataPool = ""
 			case "mapping":
@@ -1051,12 +1052,12 @@ func TestCephFSDirectoryMutationsRequireOriginalFilesystems(t *testing.T) {
 		{name: "rebalance", mutate: (*Container).RebalanceDirectories},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, drift := range []string{"descriptor", "filesystem ID", "metadata pool ID", "destination ID"} {
+			for _, drift := range []string{"private source filesystem", "filesystem ID", "metadata pool ID", "destination ID"} {
 				t.Run(drift, func(t *testing.T) {
 					m, source, destination, _, _ := newDirectoryRemovalFixture()
 					switch drift {
-					case "descriptor":
-						m.SourceFilesystem = "other-filesystem"
+					case "private source filesystem":
+						m.pair.sourceFilesystem = ""
 					case "filesystem ID":
 						source.id++
 					case "metadata pool ID":
@@ -1070,8 +1071,8 @@ func TestCephFSDirectoryMutationsRequireOriginalFilesystems(t *testing.T) {
 						t.Fatalf("drift changed native policy or ownership: %v, adds=%d, removes=%d, ownership=%+v",
 							err, source.adds, source.removals, m.directories)
 					}
-					if drift == "descriptor" && len(source.calls) != 0 {
-						t.Fatalf("a public descriptor reached native commands: %v", source.calls)
+					if drift == "private source filesystem" && len(source.calls) != 0 {
+						t.Fatalf("a missing private identity reached native commands: %v", source.calls)
 					}
 				})
 			}
@@ -1090,5 +1091,48 @@ func TestCephFSDirectoryRebalanceRejectsReplacementBeforeDispatch(t *testing.T) 
 	if !errors.Is(err, errCephFSObservationGuard) || source.adds != 0 || source.removals != 0 ||
 		m.directories.releasePending("/owned") || m.directories.generation("/owned") != 1 {
 		t.Fatalf("replacement dispatched or retained a spurious removal: %v, ownership=%+v", err, m.directories)
+	}
+}
+
+// A source MGR whose mirroring module cannot list the directory policy
+// (Squid before 19.2.4) refuses every operation that reads the policy before
+// any native policy command.
+func TestCephFSDirectoryPolicyOperationsRefuseAManagerWithoutDirectoryList(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// mutate reports whether the operation returned a receipt.
+		mutate func(*Container, context.Context) (bool, error)
+	}{
+		{name: "remove", mutate: func(m *Container, ctx context.Context) (bool, error) { return false, m.RemoveDirectory(ctx, "/owned") }},
+		{name: "rebalance", mutate: func(m *Container, ctx context.Context) (bool, error) { return false, m.RebalanceDirectories(ctx) }},
+		{name: "begin-addition", mutate: func(m *Container, ctx context.Context) (bool, error) {
+			r, err := m.beginDirectoryAddition(ctx, "/added", peerRemovalClusterReader)
+			return r != nil, err
+		}},
+		{name: "begin-removal", mutate: func(m *Container, ctx context.Context) (bool, error) {
+			r, err := m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
+			return r != nil, err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, source, _, _, _ := newDirectoryRemovalFixture()
+			m.ops.peerGeneration = 1
+			source.managerCommands = `{"cmd000":{"sig":["fs","snapshot","mirror","dirmap",{"name":"fs_name","type":"CephString"},{"name":"path","type":"CephString"}],"help":""}}`
+			source.calls = nil
+			receipt, err := tc.mutate(m, t.Context())
+			var refusal *ceph.OperationError
+			if receipt || !errors.As(err, &refusal) || refusal.Kind != ceph.ErrUnsupported || refusal.Capability != "fs snapshot mirror ls" ||
+				!strings.Contains(err.Error(), "Squid 19.2.4 and later") {
+				t.Fatalf("refusal = %v, receipt %t", err, receipt)
+			}
+			if source.adds != 0 || source.removals != 0 || !m.directories.owns("/owned") || m.directories.releasePending("/owned") || m.directories.generation("/owned") != 1 {
+				t.Fatalf("a refused operation changed policy or ownership: adds=%d, removes=%d, ownership=%+v", source.adds, source.removals, m.directories)
+			}
+			for _, call := range source.calls {
+				if slices.Contains(call, "mirror") {
+					t.Fatalf("a refused operation reached a mirroring command: %q", call)
+				}
+			}
+		})
 	}
 }

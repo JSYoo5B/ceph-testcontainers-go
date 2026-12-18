@@ -5,7 +5,7 @@ package-scoped API catalogues and the naming convention for public API.
 
 ## Catalogues
 
-The `declarations.json` file of each public package in [internal/apiinventory/catalogues/](../../internal/apiinventory/catalogues)
+The `declarations.json` file of each public package in internal/apiinventory/catalogues/ (`internal/apiinventory/catalogues`)
 is a source-derived catalogue of package-level exports and declared methods on exported receiver
 types in the public packages. Every row names
 the current identifier, kind, proposed identifier and decision. Functions and
@@ -33,6 +33,8 @@ subject to the
 [compatibility policy](releasing.md#deprecation-and-grace-period): the new
 name ships beside the old one, the old one gets a `Deprecated:` notice naming
 the new one, and it is removed only after its grace period.
+Before reusing a released name, apply the [change decision table](releasing.md#choosing-a-change-to-a-released-api) and [redefinition rule](releasing.md#redefining-a-released-name).
+Catalogue approval follows the same process for a redefinition.
 
 The API reference inventory test also checks this catalogue
 against source names and signatures, catches stale proposal keys, and refuses
@@ -139,6 +141,40 @@ discussed.
     `subvolume.CreateSubvolume`). A query whose name would collide with its
     returned type keeps the noun of the native observation, and the type takes
     another noun (`subvolume.Info` returns `*subvolume.Metadata`).
+11. Keep an initialism in one case (`OSD` or `osd`, never `Osd`). A Ceph or
+    kernel term that Ceph writes as one word is one word or one initialism:
+    `FSID`, `PGID`, `FSCID`, `OMAP`, `CRUSH`, `RADOS`, `KRBD`, `UUID`,
+    `OSDMap`, `MonMap`, `MgrMap`, `CephFS` (not `CEPHFS` or `Cephfs`),
+    `Btrfs`, `Ext4`. Two initialisms must not touch, because the boundary
+    between them disappears: put the word that relates them between them,
+    usually a word the sibling names already use (`TestKRBDFilesystemXFS`,
+    not `TestKRBDXFS`). Do not lower-case an initialism to make a boundary
+    (`Xfs`, `Krbd`). A name copied verbatim from a native identifier is
+    exempt (`errnoEOPNOTSUPP`), and a released public name keeps its spelling
+    under the [compatibility policy](releasing.md#deprecation-and-grace-period).
+
+## Condition handles
+
+A condition refused before application normally returns a nil handle.
+Keep a handle returned with an error for cleanup. Two exceptions matter.
+Package `override`, RGW user rate-limit and bucket-quota overrides and
+`rgw.Role.OverridePolicy` return a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+returns the earlier owner's handle. Leave cleanup to that owner.
+A non-nil handle alone cannot establish whether a write ran.
+
+## Expectation booleans
+
+For new optional requirements, false leaves the condition unchecked. Use a
+three-state value like `ceph/expect.HealthMuteState` when callers need to
+require either state or skip the comparison. Document the zero value.
+
+In v1, `ceph/expect` always compares `OSDs.Up`, `OSDs.In` and
+`Managers.Available`, and `rbd/expect` always compares
+`ReceiverDaemon.Running`. Omitting one requires false. For example,
+`OSDs{Select: baseline, In: true}` requires every selected OSD to be down
+and in. In `rbd/expect`, a false `MirrorImage.Replaying` requires only
+that `ReplayReady` be false. A false `Receivers.Ready`,
+`ImageClients.OwnerWatches` or `ImageClients.Unwatched` adds no requirement.
 
 ## Expectation mismatches
 
@@ -158,8 +194,18 @@ this one:
   `internal/expectfmt`, so every evaluation bounds and joins the list the
   same way.
 
-Existing types that differ (`ManagerMismatch`, `MonitorMismatch` and
-`OSDMismatch` with typed fields, the spaced reasons of `HealthMismatch` and
-`PGMismatch`, `expect.HealthCheck`) keep their shape: a new shape would need
-parallel types and a new element type for `Mismatches`, which a deprecation
-cannot carry. Do not copy them.
+Keep these released exceptions in v1. Do not copy them into new APIs.
+
+- In `ceph/expect`, `ManagerMismatch`, `MonitorMismatch` and `OSDMismatch`
+  have typed fields. Some `HealthMismatch` and `PGMismatch` reasons contain
+  spaces. The requirement `HealthCheck` shares the observed type's name.
+- In `cephfs/expect`, `MDSMismatch` carries typed `Want` and `Observed`
+  fields and numeric `WantValue` and `ObservedValue` fields.
+  `MDSMismatchMaxMDS` uses the reason `max_mds`.
+- In `rbd/expect`, `MirrorImageMismatch` and `ImageClientsMismatch` omit
+  the target field.
+- In `rgw/expect`, `UserUsage` evaluates `rgw.UserUsage`.
+  `UserUsageMismatch` and `MultisiteDataSyncMismatch` omit the target field.
+  Refer to service constants directly in new expectations. The package
+  already re-exports `rgw.UsageScopeUser` and `rgw.UsageScopeAccount`
+  as `UsageScopeUser` and `UsageScopeAccount`.

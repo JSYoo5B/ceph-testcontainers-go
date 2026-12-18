@@ -20,14 +20,18 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
+
+func roleLayout(getenv func(string) string) bool {
+	return getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || getenv("SCENARIO_IMAGE_LAYOUT") == "roles"
+}
 
 // IntegrationImage selects a role, or the aggregate image for a local run.
 func IntegrationImage(getenv func(string) string, name string) (string, error) {
 	if image := getenv(name); image != "" {
 		return image, nil
 	}
-	if getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || getenv("SCENARIO_IMAGE_LAYOUT") == "roles" {
+	if roleLayout(getenv) {
 		return "", fmt.Errorf("%s is required by the selected roles; no fallback", name)
 	}
 	if image := getenv("CEPH_TEST_IMAGE"); image != "" {
@@ -97,7 +101,7 @@ func NativeIntegrationImages(t *testing.T) (string, []testcontainers.ContainerCu
 // changes one role, such as MGR, starts from it.
 func IntegrationImageSet(t *testing.T) ceph.ImageSet {
 	t.Helper()
-	if os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE") == "" && os.Getenv("SCENARIO_IMAGE_LAYOUT") != "roles" {
+	if !roleLayout(os.Getenv) {
 		return ceph.ImageSet{All: EssentialImage(t)}
 	}
 	images := ceph.ImageSet{Essential: os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE"), Client: os.Getenv("CEPH_TEST_CLIENT_IMAGE"), CephFS: os.Getenv("CEPH_TEST_CEPHFS_IMAGE"), RBDAux: os.Getenv("CEPH_TEST_RBD_AUX_IMAGE"), RGW: os.Getenv("CEPH_TEST_RGW_IMAGE")}
@@ -161,41 +165,7 @@ func NewSingleImageCluster(t *testing.T, run ClusterRun, image string, opts ...t
 func newServiceCluster(t *testing.T, run ClusterRun, image, clientImage string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
 	t.Helper()
 	cluster, err := run(t.Context(), image, opts...)
-	if cluster != nil {
-		t.Cleanup(func() {
-			ReleaseAfterDiagnostics(t, 2*time.Minute, func(ctx context.Context) {
-				ctrs := diagnosticContainers(t, ctx, cluster)
-				seen := make(map[string]bool)
-				for _, ctr := range ctrs {
-					if ctr == nil {
-						continue
-					}
-					if id := ctr.GetContainerID(); seen[id] {
-						continue
-					} else {
-						seen[id] = true
-					}
-					if state, err := ctr.State(ctx); err == nil && state != nil {
-						t.Logf("container %s state: status=%s exit=%d oom=%t started=%s finished=%s", ctr.GetContainerID(), state.Status, state.ExitCode, state.OOMKilled, state.StartedAt, state.FinishedAt)
-					}
-					logs, err := ctr.Logs(ctx)
-					if err != nil {
-						continue
-					}
-					data, _ := io.ReadAll(logs)
-					_ = logs.Close()
-					if len(data) > 16000 {
-						data = data[len(data)-16000:]
-					}
-					t.Logf("container %s logs:\n%s", ctr.GetContainerID(), data)
-				}
-			}, func(ctx context.Context) {
-				if err := cluster.Terminate(ctx); err != nil {
-					t.Errorf("terminate service cluster: %v", err)
-				}
-			})
-		})
-	}
+	cleanupCluster(t, cluster, 2*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +218,7 @@ func ToolkitContainer(t *testing.T, cluster *ceph.Container) testcontainers.Cont
 // arbitrary application images (for example Vault or a custom go-ceph client).
 func NativeClientImage(t *testing.T, aggregate string) string {
 	t.Helper()
-	if os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE") == "" && os.Getenv("SCENARIO_IMAGE_LAYOUT") != "roles" {
+	if !roleLayout(os.Getenv) {
 		return aggregate
 	}
 	image := os.Getenv("CEPH_TEST_CLIENT_IMAGE")
@@ -260,7 +230,7 @@ func NativeClientImage(t *testing.T, aggregate string) string {
 
 func NativeMirrorImage(t *testing.T, role, aggregate string) string {
 	t.Helper()
-	if os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE") == "" && os.Getenv("SCENARIO_IMAGE_LAYOUT") != "roles" {
+	if !roleLayout(os.Getenv) {
 		return aggregate
 	}
 	variable := "CEPH_TEST_RBD_AUX_IMAGE"
@@ -272,4 +242,51 @@ func NativeMirrorImage(t *testing.T, role, aggregate string) string {
 		t.Fatalf("missing roles %s mirror runtime", role)
 	}
 	return image
+}
+
+func cleanupCluster(t *testing.T, cluster *ceph.Container, bound time.Duration) {
+	t.Helper()
+	if cluster != nil {
+		t.Cleanup(func() {
+			ReleaseAfterDiagnostics(t, bound, func(ctx context.Context) {
+				// The current MONs and MGRs too: after a MON replacement the
+				// first MON is gone, and MGR modules serve mirror commands.
+				ctrs := diagnosticContainers(t, ctx, cluster)
+				seen := make(map[string]bool)
+				for _, ctr := range ctrs {
+					if ctr == nil || seen[ctr.GetContainerID()] {
+						continue
+					}
+					seen[ctr.GetContainerID()] = true
+					logCtx, logCancel := context.WithTimeout(ctx, 5*time.Second)
+					MultiClusterLogContainer(t, logCtx, ctr)
+					logCancel()
+				}
+			}, func(ctx context.Context) {
+				if err := cluster.Terminate(ctx); err != nil {
+					t.Errorf("terminate cluster: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func MultiClusterLogContainer(t *testing.T, ctx context.Context, ctr testcontainers.Container) {
+	t.Helper()
+	if ctr == nil {
+		return
+	}
+	if state, err := ctr.State(ctx); err == nil && state != nil {
+		t.Logf("container %s state: status=%s exit=%d oom=%t started=%s finished=%s", ctr.GetContainerID(), state.Status, state.ExitCode, state.OOMKilled, state.StartedAt, state.FinishedAt)
+	}
+	logs, err := ctr.Logs(ctx)
+	if err != nil {
+		return
+	}
+	data, _ := io.ReadAll(logs)
+	_ = logs.Close()
+	if len(data) > 16000 {
+		data = data[len(data)-16000:]
+	}
+	t.Logf("container %s logs:\n%s", ctr.GetContainerID(), data)
 }

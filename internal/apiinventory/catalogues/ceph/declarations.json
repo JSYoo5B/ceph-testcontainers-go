@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 352,
+  "count": 401,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -52,6 +52,36 @@
       "current": "ceph.BlocklistEntry",
       "kind": "type",
       "proposed": "ceph.BlocklistEntry",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHBucket",
+      "kind": "type",
+      "proposed": "ceph.CRUSHBucket",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHChild",
+      "kind": "type",
+      "proposed": "ceph.CRUSHChild",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHDevice",
+      "kind": "type",
+      "proposed": "ceph.CRUSHDevice",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHHierarchy",
+      "kind": "type",
+      "proposed": "ceph.CRUSHHierarchy",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CRUSHPool",
+      "kind": "type",
+      "proposed": "ceph.CRUSHPool",
       "decision": "baseline"
     },
     {
@@ -106,6 +136,14 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*ClientConfig",
       "proposed": "ceph.ClientConfig.Delete",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ClientConfig.Format",
+      "kind": "method",
+      "signature": "func(f fmt.State, _ rune)",
+      "receiver": "ClientConfig",
+      "proposed": "ceph.ClientConfig.Format",
       "decision": "baseline"
     },
     {
@@ -483,6 +521,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Container.Format",
+      "kind": "method",
+      "signature": "func(f fmt.State, _ rune)",
+      "receiver": "*Container",
+      "proposed": "ceph.Container.Format",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Container.Managers",
       "kind": "method",
       "signature": "func(ctx context.Context) ([]*ManagerContainer, error)",
@@ -576,6 +622,48 @@
       "signature": "func(ctx context.Context) (ZoneLayout, error)",
       "receiver": "*Container",
       "proposed": "ceph.Container.Zones",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterAverage",
+      "kind": "type",
+      "proposed": "ceph.CounterAverage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterAxis",
+      "kind": "type",
+      "proposed": "ceph.CounterAxis",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterHistogram",
+      "kind": "type",
+      "proposed": "ceph.CounterHistogram",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterRow",
+      "kind": "type",
+      "proposed": "ceph.CounterRow",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterSchema",
+      "kind": "type",
+      "proposed": "ceph.CounterSchema",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterSnapshot",
+      "kind": "type",
+      "proposed": "ceph.CounterSnapshot",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.CounterValue",
+      "kind": "type",
+      "proposed": "ceph.CounterValue",
       "decision": "baseline"
     },
     {
@@ -733,6 +821,20 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.EffectiveConfig",
+      "kind": "type",
+      "proposed": "ceph.EffectiveConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.EffectiveConfig.Value",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "EffectiveConfig",
+      "proposed": "ceph.EffectiveConfig.Value",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.EntityAddress",
       "kind": "type",
       "proposed": "ceph.EntityAddress",
@@ -742,6 +844,24 @@
       "current": "ceph.ErasureCodeConfig",
       "kind": "type",
       "proposed": "ceph.ErasureCodeConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterMalformed",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterMalformed",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterMissing",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrCounterUnsupported",
+      "kind": "var",
+      "proposed": "ceph.ErrCounterUnsupported",
       "decision": "baseline"
     },
     {
@@ -787,6 +907,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ErrSampleChanged",
+      "kind": "var",
+      "proposed": "ceph.ErrSampleChanged",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ErrUnsupported",
       "kind": "var",
       "proposed": "ceph.ErrUnsupported",
@@ -796,6 +922,30 @@
       "current": "ceph.ErrWatchOverflow",
       "kind": "var",
       "proposed": "ceph.ErrWatchOverflow",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionOutcomeAllocationRefused",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionOutcomeAllocationRefused",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionOutcomeByteCeiling",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionOutcomeByteCeiling",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionOutcomeUnknown",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionOutcomeUnknown",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ExhaustionOutcomeUnreached",
+      "kind": "const",
+      "proposed": "ceph.ExhaustionOutcomeUnreached",
       "decision": "baseline"
     },
     {
@@ -972,6 +1122,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ManagerContainer.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*ManagerContainer",
+      "proposed": "ceph.ManagerContainer.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ManagerContainer.Image",
       "kind": "method",
       "signature": "func() string",
@@ -1084,6 +1242,18 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MaxStartupLogBytes",
+      "kind": "const",
+      "proposed": "ceph.MaxStartupLogBytes",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MaxStartupTargets",
+      "kind": "const",
+      "proposed": "ceph.MaxStartupTargets",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MessengerCRC",
       "kind": "const",
       "proposed": "ceph.MessengerCRC",
@@ -1152,6 +1322,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorContainer.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorContainer.Detach",
       "kind": "method",
       "signature": "func(ctx context.Context) (*DetachedMonitor, error)",
@@ -1176,6 +1354,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorContainer.LocalStatus",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (MonitorLocalStatus, error)",
+      "receiver": "*MonitorContainer",
+      "proposed": "ceph.MonitorContainer.LocalStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorContainer.Remove",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -1197,6 +1383,12 @@
       "signature": "func(ctx context.Context) (string, error)",
       "receiver": "*MonitorContainer",
       "proposed": "ceph.MonitorContainer.Version",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.MonitorLocalStatus",
+      "kind": "type",
+      "proposed": "ceph.MonitorLocalStatus",
       "decision": "baseline"
     },
     {
@@ -1469,6 +1661,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDCapacity",
+      "kind": "type",
+      "proposed": "ceph.OSDCapacity",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDCheckpoint",
       "kind": "type",
       "proposed": "ceph.OSDCheckpoint",
@@ -1511,6 +1709,22 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDContainer.Capacity",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (OSDCapacity, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Capacity",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDContainer.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Counters",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDContainer.Detach",
       "kind": "method",
       "signature": "func(ctx context.Context) (*DetachedOSD, error)",
@@ -1519,11 +1733,27 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.OSDContainer.EffectiveConfig",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (EffectiveConfig, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.EffectiveConfig",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.OSDContainer.ExhaustFilesystem",
       "kind": "method",
       "signature": "func(ctx context.Context, fill FilesystemFill) (*FilesystemExhaustion, error)",
       "receiver": "*OSDContainer",
       "proposed": "ceph.OSDContainer.ExhaustFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDContainer.Histograms",
+      "kind": "method",
+      "signature": "func(ctx context.Context, group string) (CounterSnapshot, error)",
+      "receiver": "*OSDContainer",
+      "proposed": "ceph.OSDContainer.Histograms",
       "decision": "baseline"
     },
     {
@@ -1815,6 +2045,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ObjectPlacement",
+      "kind": "type",
+      "proposed": "ceph.ObjectPlacement",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ObjectWatcher",
       "kind": "type",
       "proposed": "ceph.ObjectWatcher",
@@ -1839,6 +2075,14 @@
       "signature": "func(ctx context.Context) ([]BlocklistEntry, error)",
       "receiver": "*Observer",
       "proposed": "ceph.Observer.BlocklistEntries",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Observer.CRUSHHierarchy",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (CRUSHHierarchy, error)",
+      "receiver": "*Observer",
+      "proposed": "ceph.Observer.CRUSHHierarchy",
       "decision": "baseline"
     },
     {
@@ -2145,11 +2389,51 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Pool.ObjectPlacement",
+      "kind": "method",
+      "signature": "func(ctx context.Context, namespace, object string) (ObjectPlacement, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.ObjectPlacement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverridePGCount",
+      "kind": "method",
+      "signature": "func(ctx context.Context, count int) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverridePGCount",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Pool.OverridePGPrimary",
       "kind": "method",
       "signature": "func(ctx context.Context, primary PGPrimary) (*PGPrimaryOverrideHandle, error)",
       "receiver": "*Pool",
       "proposed": "ceph.Pool.OverridePGPrimary",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverridePlacement",
+      "kind": "method",
+      "signature": "func(ctx context.Context, placement PoolPlacement) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverridePlacement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverrideQuota",
+      "kind": "method",
+      "signature": "func(ctx context.Context, q PoolQuota) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverrideQuota",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Pool.OverrideReplication",
+      "kind": "method",
+      "signature": "func(ctx context.Context, size, minSize int) (*PoolPolicyOverrideHandle, error)",
+      "receiver": "*Pool",
+      "proposed": "ceph.Pool.OverrideReplication",
       "decision": "baseline"
     },
     {
@@ -2279,6 +2563,20 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.PoolPolicyOverrideHandle",
+      "kind": "type",
+      "proposed": "ceph.PoolPolicyOverrideHandle",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.PoolPolicyOverrideHandle.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*PoolPolicyOverrideHandle",
+      "proposed": "ceph.PoolPolicyOverrideHandle.Restore",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.PoolQuota",
       "kind": "type",
       "proposed": "ceph.PoolQuota",
@@ -2313,6 +2611,40 @@
       "kind": "function",
       "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error)",
       "proposed": "ceph.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupEvidence",
+      "kind": "type",
+      "proposed": "ceph.StartupEvidence",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupFailure",
+      "kind": "type",
+      "proposed": "ceph.StartupFailure",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupFailure.Error",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*StartupFailure",
+      "proposed": "ceph.StartupFailure.Error",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupFailure.Unwrap",
+      "kind": "method",
+      "signature": "func() error",
+      "receiver": "*StartupFailure",
+      "proposed": "ceph.StartupFailure.Unwrap",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.StartupLogLines",
+      "kind": "const",
+      "proposed": "ceph.StartupLogLines",
       "decision": "baseline"
     },
     {

@@ -4,7 +4,7 @@ Small functional fixtures can explicitly skip mClock's automatic capacity
 benchmark without switching schedulers:
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 storage := ceph.OSDStorage{}.
     WithBlockSize(256 << 20).
     WithStartupBenchmark(ceph.OSDBenchmarkSkip)

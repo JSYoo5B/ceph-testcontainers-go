@@ -23,6 +23,7 @@ const (
 	faultOSDFlag
 	faultMGRModule
 	faultBlockIO
+	faultPoolPolicy
 	faultPGPrimary
 	faultMinCompatClient
 	faultCPULimit
@@ -59,7 +60,9 @@ const (
 	faultClock
 	// faultThrottle entries are undone under c.mu: restoring a CPU limit
 	// reads the target's cgroup from inside it, which a frozen container
-	// cannot answer.
+	// cannot answer. I/O and memory helpers run outside the target, but
+	// check its running generation before restoring the cgroup. Resume the
+	// target first so those checks do not refuse a paused container.
 	faultThrottle
 )
 
@@ -119,6 +122,7 @@ var faultKinds = map[faultKind]faultKindSpec{
 	faultMGRModule: {phase: faultTracked, refuse: func(bool) error {
 		return errors.New("restore the existing MGR module override first")
 	}},
+	faultPoolPolicy: {phase: faultTracked, refuse: func(bool) error { return invalidRequest("restore the existing pool policy override first") }},
 	faultPGPrimary: {phase: faultTracked, refuse: func(bool) error {
 		return invalidRequest("restore the existing PG primary override of this PG first")
 	}},
@@ -342,7 +346,7 @@ func (r *faultRegistry) refuseInstanceFaults(ctx context.Context, id int, contai
 		return err
 	}
 	if found {
-		return fmt.Errorf("restore the %s of osd.%d before detaching it", name, id)
+		return invalidRequest("restore the %s of osd.%d before detaching it", name, id)
 	}
 	return nil
 }

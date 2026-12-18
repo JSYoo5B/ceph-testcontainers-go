@@ -24,7 +24,7 @@ const poolPGWatchDefaultInterval = 5 * time.Second
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state.
 //
-// Snapshot is the read as Pool.PGs returns it, with its PGs sorted by PGID
+// Payload is the read as Pool.PGs returns it, with its PGs sorted by PGID
 // (pool, then numeric seed) instead of in reported order. Its FSID and pool ID
 // are those of the baseline, and its OSDMap epochs and per-PG reported epochs
 // and sequences are the native values of that read. The watch compares only
@@ -35,13 +35,19 @@ const poolPGWatchDefaultInterval = 5 * time.Second
 // read. Each event has its own snapshot, which the consumer may keep or
 // change. Two snapshots separated by a gap, or simply by the polling
 // interval, do not establish the transitions in between. On a WatchGap,
-// Snapshot is zero and Err is the failure.
+// Payload is nil and Err is the failure.
 type PoolPGWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *PoolPGSnapshot
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	Snapshot          PoolPGSnapshot
-	Err               error
+	// Snapshot is a separate copy of *Payload that shares its slices. It
+	// is zero on a gap.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Snapshot PoolPGSnapshot
+	Err      error
 }
 
 // PoolPGWatch is a running watch of one pool's reported PGs. One goroutine
@@ -157,6 +163,7 @@ func startPoolPGWatch(ctx context.Context, settings watch.Settings, name string,
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Snapshot = clonePoolPGSnapshot(s)
+				e.Payload = &e.Snapshot
 			}
 			return e
 		},

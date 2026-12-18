@@ -338,7 +338,7 @@ or failed release.
 An OSD can run with a device-mapper node as its BlueStore main device. No
 `ceph` option adds such an OSD; `internal/faulthook.AddBlockDeviceOSD`
 reaches the path, and its callers are the public
-[`fault/blockio`](../../fault/blockio/README.md) backend
+[`fault/blockio`](../guides/fault-blockio.md) backend
 (`Container.AttachOSD`, whose release goes through
 `faulthook.JudgeDeviceChain`) and the block-device fault tests.
 
@@ -425,7 +425,7 @@ in the engine host's kernel until someone removes them by name (`tcblk-*`,
 
 Every table change of the windows above goes through the supervised control
 (`internal/blockio`), shared by the public `fault/blockio` backend and the
-integration probes. See the [public backend contract](../../fault/blockio/README.md)
+integration probes. See the [public backend contract](../guides/fault-blockio.md)
 for ownership, image requirements and cleanup order. A table change
 is three kernel steps: load the new table into the inactive slot, suspend the
 node, and resume it, which swaps the table in. The control keeps a record of

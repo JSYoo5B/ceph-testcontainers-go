@@ -13,7 +13,7 @@ import (
 )
 
 // MDSs states the MDS topology a test expects of one filesystem in one
-// cephfs.Filesystem.MDSStatus observation, or the Status of one
+// cephfs.Filesystem.MDSStatus observation, or the non-nil Payload of one
 // cephfs.MDSWatchEvent. Every field is optional, but an expectation must
 // state at least one condition.
 //
@@ -252,7 +252,7 @@ func (e MDSEvaluation) String() string {
 // standby by neither name nor GID, expects more standbys than its Count, or
 // names one daemon or GID in two places is ceph.ErrInvalidRequest. An
 // observation with a negative filesystem ID, a max_mds below 1 (such as the
-// zero Status of a cephfs.MDSWatchEvent gap), an entry without a
+// zero FilesystemStatus), an entry without a
 // name or GID or in a state its list does not hold, an unowned standby, a
 // repeated active rank, or a name or GID in two entries is a malformed
 // observation, never a mismatch. The result shares no slice with its

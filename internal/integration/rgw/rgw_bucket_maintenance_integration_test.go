@@ -88,9 +88,27 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			// Quota is for this particular bucket, independent of the user's
 			// default bucket policy. Native cache configuration stays unchanged.
 			admin("quota", "set", "--quota-scope", "bucket", "--bucket", limited, "--max-objects", "1", "--max-size", "2097152")
-			admin("quota", "enable", "--quota-scope", "bucket", "--bucket", limited)
+			configured := readBucket(limited)
+			sample, err := user.BucketStats(ctx, limited)
+			if err != nil || sample.Identity.ID != prior.ID || sample.Quota == nil || sample.Quota.Enabled || sample.Quota.MaxObjects != 1 || sample.PlacementRule == nil || sample.NumShards == nil || *sample.NumShards != uint64(prior.Shards) {
+				t.Fatal("configured bucket observation", sample, err)
+			}
+			handle, err := user.OverrideBucketQuota(ctx, sample.Identity, rgw.Quota{Enabled: true, MaxObjects: 1, MaxSizeBytes: 4 << 20})
+			t.Cleanup(func() {
+				cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+				defer done()
+				if err := handle.Restore(cleanup); err != nil {
+					t.Error(err)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
+				t.Fatal("accepted concurrent override")
+			}
 			state := readBucket(limited)
-			if state.ID != prior.ID || !state.Quota.Enabled || state.Quota.MaxObjects != 1 || state.Quota.MaxSize != 2<<20 {
+			if state.ID != prior.ID || !state.Quota.Enabled || state.Quota.MaxObjects != 1 || state.Quota.MaxSize != 4<<20 {
 				t.Fatalf("individual bucket quota: %+v", state)
 			}
 			if readBucket(outside).Quota != otherPrior.Quota {
@@ -125,11 +143,38 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			for _, key := range []string{"unaffected-a", "unaffected-b"} {
 				client.Request(t, ctx, http.MethodPut, "/"+outside+"/"+key, payload, http.StatusOK)
 			}
-			admin("quota", "disable", "--quota-scope", "bucket", "--bucket", limited)
-			if state = readBucket(limited); state.ID != prior.ID || state.Quota.Enabled {
+			deadline = time.Now().Add(time.Minute)
+			for {
+				observed, err := user.BucketStats(ctx, limited)
+				if err != nil || observed.Identity != sample.Identity {
+					t.Fatal("bucket identity changed", err)
+				}
+				main := observed.Usage["rgw.main"]
+				if main.NumObjects != nil && *main.NumObjects == 1 && main.SizeBytes != nil && *main.SizeBytes == uint64(len(payload)) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("bucket usage did not converge")
+				}
+				time.Sleep(time.Second)
+			}
+			if err := handle.Restore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if state = readBucket(limited); state.ID != prior.ID || state.Quota != configured.Quota {
 				t.Fatal("quota did not restore admission")
 			}
-			client.Request(t, ctx, http.MethodPut, "/"+limited+"/after-disable", payload, http.StatusOK)
+			deadline = time.Now().Add(time.Minute)
+			for {
+				code, body, _ := rgwMaintenanceRequest(t, ctx, client, http.MethodPut, "/"+limited+"/after-disable", payload)
+				if code == http.StatusOK {
+					break
+				}
+				if code != http.StatusForbidden || !bytes.Contains(body, []byte("<Code>QuotaExceeded</Code>")) || time.Now().After(deadline) {
+					t.Fatalf("restored write failed: %d", code)
+				}
+				time.Sleep(time.Second)
+			}
 			// Queue -> process -> native status. The test owns a fresh cluster;
 			// process handles its whole queue, which contains only this task.
 			const shards = 17
@@ -137,11 +182,31 @@ func TestRGWBucketMaintenance(t *testing.T) {
 				t.Fatalf("fixture cannot prove shard increase from %d to %d", prior.Shards, shards)
 			}
 			admin("reshard", "add", "--bucket", limited, "--num-shards", strconv.Itoa(shards))
+			observe := func(name string, queued bool, count int) rgw.BucketReshardState {
+				t.Helper()
+				r, err := user.BucketReshard(ctx, name)
+				if err != nil || !r.Stable || !r.QueueComplete || r.Queued != queued || len(r.ShardStates) != count {
+					t.Fatalf("reshard observation %s stable=%t complete=%t queued=%t rows=%d: %v", name, r.Stable, r.QueueComplete, r.Queued, len(r.ShardStates), err)
+				}
+				return r
+			}
+			pending := observe(limited, true, int(prior.Shards))
+			if pending.Before.Identity != sample.Identity {
+				t.Fatal("queued instance changed")
+			}
+			observe(outside, false, int(otherPrior.Shards))
 			queue := admin("reshard", "list")
 			if !bytes.Contains(queue, []byte(limited)) {
 				t.Fatalf("owned bucket missing native queue: %s", queue)
 			}
 			admin("reshard", "process")
+			completed := observe(limited, false, shards)
+			for _, row := range completed.ShardStates {
+				if row != "not-resharding" {
+					t.Fatal("non-idle shard after processing")
+				}
+			}
+			client.Request(t, ctx, http.MethodPut, "/"+limited+"/post-reshard", payload, http.StatusOK)
 			state = readBucket(limited)
 			if state.Shards != shards || state.Quota.Enabled || state.Quota.MaxObjects != 1 {
 				t.Fatalf("reshard did not preserve quota: %+v", state)
@@ -167,7 +232,7 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			for _, site := range []struct {
 				bucket string
 				keys   []string
-			}{{limited, []string{"kept", "after-disable"}}, {outside, []string{"unaffected-a", "unaffected-b"}}} {
+			}{{limited, []string{"kept", "after-disable", "post-reshard"}}, {outside, []string{"unaffected-a", "unaffected-b"}}} {
 				keys := client.ListKeys(t, ctx, "/"+site.bucket)
 				if len(keys) != len(site.keys) {
 					t.Fatalf("reshard listing lost or added entries: %v", keys)
@@ -181,10 +246,78 @@ func TestRGWBucketMaintenance(t *testing.T) {
 				}
 				client.Request(t, ctx, http.MethodDelete, "/"+site.bucket, nil, http.StatusNoContent)
 			}
+			client.Request(t, ctx, http.MethodPut, "/"+limited, nil, http.StatusOK)
+			recreated, err := user.BucketStats(ctx, limited)
+			if err != nil || recreated.Identity.ID == sample.Identity.ID {
+				t.Fatal("missing new bucket instance", err)
+			}
+			replacement, err := user.BucketReshard(ctx, limited)
+			if err != nil || !replacement.Stable || replacement.Before.Identity != recreated.Identity || replacement.Before.Identity.ID == completed.After.Identity.ID {
+				t.Fatal("reshard read did not follow the recreated instance", err)
+			}
+			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
+				t.Fatal("accepted stale identity")
+			}
+			checkTenantBucketQuota(t, ctx, gateway, client, limited, user, recreated)
+			other, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "tc-other-owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.BucketStats(ctx, limited); err == nil {
+				t.Fatal("accepted unrelated owner")
+			}
+			if err := other.Remove(ctx); err != nil {
+				t.Fatal(err)
+			}
+			client.Request(t, ctx, http.MethodDelete, "/"+limited, nil, http.StatusNoContent)
 			if err := user.Remove(ctx); err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("native individual quota denied excess object and preserved sibling bucket; disable restored writes; queued reshard %d→%d completed with all shard statuses idle, four payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
+			t.Logf("native individual quota denied excess object and preserved sibling bucket; Restore reinstated the original policy and writes succeeded; queued reshard %d→%d completed with all shard statuses idle, five payloads/listings/policies preserved, owned S3 cleanup", prior.Shards, shards)
 		})
+	}
+}
+
+// The same S3 name in two tenants must select two distinct policies.
+func checkTenantBucketQuota(t *testing.T, ctx context.Context, gateway *rgw.Gateway, client harness.S3HTTPClient, name string, original *rgw.User, baseline rgw.BucketStats) {
+	t.Helper()
+	u, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "tc-maintenance", Tenant: "team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.AccessKey, client.SecretKey, err = u.CreationKey().Credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Request(t, ctx, http.MethodPut, "/"+name, nil, http.StatusOK)
+	before, err := u.BucketStats(ctx, name)
+	if err != nil || before.Identity.Tenant != "team" || before.Identity.ID == baseline.Identity.ID || before.Quota == nil {
+		t.Fatalf("tenant bucket: %+v, %v", before, err)
+	}
+	h, err := u.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{Enabled: true, MaxObjects: 2, MaxSizeBytes: -1})
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := h.Restore(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := original.BucketStats(ctx, name)
+	if err != nil || unchanged.Identity != baseline.Identity || unchanged.Quota == nil || baseline.Quota == nil || *unchanged.Quota != *baseline.Quota {
+		t.Fatal("default tenant policy changed", err)
+	}
+	if err := h.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := u.BucketStats(ctx, name)
+	if err != nil || restored.Quota == nil || *restored.Quota != *before.Quota {
+		t.Fatal("tenant policy not restored", err)
+	}
+	client.Request(t, ctx, http.MethodDelete, "/"+name, nil, http.StatusNoContent)
+	if err := u.Remove(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

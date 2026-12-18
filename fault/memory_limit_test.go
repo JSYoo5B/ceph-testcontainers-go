@@ -3,10 +3,12 @@ package fault
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"maps"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
@@ -49,7 +51,7 @@ func newMemoryTestEngine() *memoryTestEngine {
 	return &memoryTestEngine{state: container.State{Running: true, Pid: 12, StartedAt: "start"}}
 }
 func memoryTestSnapshot() memorylimit.Snapshot {
-	return memorylimit.Snapshot{Identity: memorylimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
+	return memorylimit.Snapshot{Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
 }
 func (e *memoryTestEngine) backend() memoryLimitEngine {
 	return memoryLimitEngine{
@@ -124,6 +126,9 @@ func TestMemoryLimitFencesRestartAndForeignState(t *testing.T) {
 			calls := len(e.requests)
 			if kind == "restart" {
 				e.state.StartedAt = "another-start"
+				if _, err := lease.Status(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+					t.Fatalf("status after restart: %v", err)
+				}
 			} else {
 				e.run = func(memorylimit.Request) (memorylimit.Snapshot, error) {
 					return memorylimit.Snapshot{}, errors.New("memory.high/max changed outside the lease")
@@ -236,6 +241,15 @@ func TestMemoryLimitAdmissionAndQueuedCancellationSendNothing(t *testing.T) {
 	}
 }
 
+func TestMemoryAlignmentBeforeHelper(t *testing.T) {
+	for _, limit := range []MemoryLimit{{HighBytes: 1000000}, {MaxBytes: 4097}} {
+		lease, err := applyMemoryLimitInCluster(t.Context(), cpuCluster(), pauseTestContainer{id: "control"}, limit, memoryLimitEngine{})
+		if lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("unaligned limit: %v %v", lease, err)
+		}
+	}
+}
+
 func TestMemoryLimitClusterTeardownRetainsFailedRestoration(t *testing.T) {
 	c := cpuCluster()
 	e := newMemoryTestEngine()
@@ -244,7 +258,7 @@ func TestMemoryLimitClusterTeardownRetainsFailedRestoration(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous, err := applyMemoryLimitInCluster(t.Context(), c, pauseTestContainer{id: "control"}, MemoryLimit{MaxBytes: 16777216}, e.backend())
-	if !errors.Is(err, ceph.ErrInvalidRequest) || previous != lease {
+	if !errors.Is(err, ceph.ErrInvalidRequest) || previous != lease || !errors.Is(err, ErrPreviousFault) {
 		t.Fatal("overlap did not retain the original lease", err)
 	}
 	e.helper.err = errors.New("remove failed")

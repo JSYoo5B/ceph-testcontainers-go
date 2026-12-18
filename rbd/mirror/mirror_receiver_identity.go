@@ -34,6 +34,9 @@ type rbdReceiverObservationError struct {
 
 func (e *rbdReceiverObservationError) Error() string { return e.message }
 func (e *rbdReceiverObservationError) Unwrap() error { return e.cause }
+func (e *rbdReceiverObservationError) Is(target error) bool {
+	return e.permanent && target == multicluster.ErrMirrorGuard
+}
 func rbdReceiverGuard(message string) error {
 	return &rbdReceiverObservationError{message: message, permanent: true}
 }
@@ -278,3 +281,11 @@ func rbdReceiverContainerID(value string) bool {
 	}
 	return true
 }
+
+// IsObservationGuard reports whether err contains a permanent RBD or CephFS
+// mirror observation failure, including one joined with a query failure.
+// Stop polling on a guard. A query failure alone is retryable while the
+// context permits. Check cancellation and unrelated errors separately.
+//
+//purpose:observation
+func IsObservationGuard(err error) bool { return errors.Is(err, multicluster.ErrMirrorGuard) }

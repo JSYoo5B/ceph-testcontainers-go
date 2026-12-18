@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs",
-  "count": 44,
+  "count": 66,
   "types": {
     "cephfs.Config": [
       "Config.ActiveMDS field int",
@@ -45,8 +45,15 @@
     ],
     "cephfs.MDS": [
       "MDS embed testcontainers.Container",
+      "MDS.DaemonName field string",
       "MDS.FilesystemName field string",
       "MDS.ID field string"
+    ],
+    "cephfs.MDSCounterSnapshot": [
+      "MDSCounterSnapshot embed ceph.CounterSnapshot",
+      "MDSCounterSnapshot.Active field MDSDaemonStatus",
+      "MDSCounterSnapshot.FilesystemID field int64",
+      "MDSCounterSnapshot.FilesystemName field string"
     ],
     "cephfs.MDSDaemonStatus": [
       "MDSDaemonStatus.GID field uint64 `json:\"gid\"`",
@@ -55,15 +62,38 @@
       "MDSDaemonStatus.Rank field int `json:\"rank\"`",
       "MDSDaemonStatus.State field string `json:\"state\"`"
     ],
+    "cephfs.MDSPurgeQueue": [
+      "MDSPurgeQueue.Daemon field MDSDaemonStatus",
+      "MDSPurgeQueue.Executed field uint64",
+      "MDSPurgeQueue.ExecutedOps field *uint64",
+      "MDSPurgeQueue.Executing field uint64",
+      "MDSPurgeQueue.ExecutingHighWater field *uint64",
+      "MDSPurgeQueue.ExecutingOps field uint64",
+      "MDSPurgeQueue.ExecutingOpsHighWater field *uint64",
+      "MDSPurgeQueue.FilesystemID field int64",
+      "MDSPurgeQueue.ItemsInJournal field uint64"
+    ],
     "cephfs.MDSWatchEvent": [
       "MDSWatchEvent.Epoch field uint64",
       "MDSWatchEvent.Err field error",
       "MDSWatchEvent.Finished field time.Time",
       "MDSWatchEvent.Kind field ceph.WatchEventKind",
       "MDSWatchEvent.MDSMapEpoch field uint64",
+      "MDSWatchEvent.Payload field *FilesystemStatus",
       "MDSWatchEvent.Sequence field uint64",
       "MDSWatchEvent.Started field time.Time",
       "MDSWatchEvent.Status field FilesystemStatus"
+    ],
+    "cephfs.SubtreeAuthority": [
+      "SubtreeAuthority.Boundary field string",
+      "SubtreeAuthority.FilesystemID field int64",
+      "SubtreeAuthority.Fragments field []SubtreeFragment",
+      "SubtreeAuthority.Inode field uint64",
+      "SubtreeAuthority.Path field string"
+    ],
+    "cephfs.SubtreeFragment": [
+      "SubtreeFragment.Daemon field MDSDaemonStatus",
+      "SubtreeFragment.Dirfrag field string"
     ],
     "cephfs.TimingProfile": [
       "TimingProfile.DirectoryPins field bool"

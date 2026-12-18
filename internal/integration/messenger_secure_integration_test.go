@@ -131,7 +131,7 @@ func TestMessengerV2SecureServices(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, mds := range fs.MDSs() {
-				data := harness.TopologyExecOutput(t, ctx, harness.ToolkitContainer(t, cluster), "python3", "-c", secureMessengerDaemonProbe, "mds."+mds.ID, quorum.MonMap.FSID, "", messengerDumpArg(t, ctx, cluster))
+				data := harness.TopologyExecOutput(t, ctx, harness.ToolkitContainer(t, cluster), "python3", "-c", secureMessengerDaemonProbe, "mds."+mds.DaemonName, quorum.MonMap.FSID, "", messengerDumpArg(t, ctx, cluster))
 				t.Logf("MSGR2_NATIVE %s", data)
 			}
 			inspection, err := gateway.Inspect(ctx)

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw/notification",
-  "count": 28,
+  "count": 34,
   "types": {
     "rgw/notification.Metadata": [
       "Metadata.ARN field string",
@@ -30,6 +30,14 @@
       "QueueSnapshot.Sampled field bool",
       "QueueSnapshot.Stats field Stats",
       "QueueSnapshot.Topic field Metadata"
+    ],
+    "rgw/notification.QueueWatchEvent": [
+      "QueueWatchEvent.Err field error",
+      "QueueWatchEvent.Finished field time.Time",
+      "QueueWatchEvent.Kind field ceph.WatchEventKind",
+      "QueueWatchEvent.Payload field *QueueSnapshot",
+      "QueueWatchEvent.Sequence field uint64",
+      "QueueWatchEvent.Started field time.Time"
     ],
     "rgw/notification.Sample": [
       "Sample.MaxBytes field int",

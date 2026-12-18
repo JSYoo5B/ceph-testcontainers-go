@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import re
 
+import go_test_log
+
 
 PARENT = "TestMultiClusterCephFSOriginalProcessQuiescence"
 NETWORKS = ("bridge", "host")
@@ -17,12 +19,6 @@ CASES = {"process-quiescence-" + network + "-" + kind: (network, kind)
 SELECTORS = {case: "^" + PARENT + "$/^" + network + "$/^" + kind + "$"
              for case, (network, kind) in CASES.items()}
 PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/cephfs"
-# Logs produced while the scenario was in the single integration package.
-UNSPLIT_PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration"
-# Logs produced before the module path took the GitHub owner's casing.
-FORMER_PACKAGE = "github.com/jsyoo5b/ceph-testcontainers-go/internal/integration"
-PACKAGES = (PACKAGE, UNSPLIT_PACKAGE, FORMER_PACKAGE)
-PACKAGE_PATTERN = "(?:" + "|".join(map(re.escape, PACKAGES)) + ")"
 STAGES = ("exited", "later-run", "container-removed")
 DIRECTORY = "/daemon-a"
 ORIGINAL_SNAPSHOT = "before-original-process-removal"
@@ -30,6 +26,13 @@ BACKLOG_SNAPSHOT = "after-original-process-quiescence"
 BYTES_MARKER = "CEPHFS_ORIGINAL_PROCESS_BYTES "
 ABSENCE_MARKER = "CEPHFS_ORIGINAL_PROCESS_ABSENCE "
 EVIDENCE_MARKER = "original process evidence="
+# A directory receipt needs the MGR command that lists the directory policy;
+# where the active MGR lacks it (Squid before 19.2.4) the fixture refuses the
+# receipt before any change; the initial byte proofs and that refusal are then
+# the whole leaf. Only those releases may shorten the history: on any other
+# release the full history is required.
+REFUSAL_MARKER = "CEPHFS_ORIGINAL_PROCESS_REFUSED "
+REFUSAL_CAPABILITY = "fs snapshot mirror ls"
 EVIDENCE = re.compile(
     r"original process evidence=(exited|later-run|container-removed) "
     r"receipt=(peer|directory) engine=(\S+) CID=([0-9a-f]{64}) "
@@ -74,11 +77,15 @@ def valid_started_at(value):
         return False
 
 
-def binary_completed(lines, package_passes, packages):
-    """A test binary run directly ends with one PASS line and prints no ok
-    line; its runner proves the exit status and the package binding."""
-    last = max((index for index, line in enumerate(lines) if line.strip()), default=-1)
-    return len(package_passes) == 1 and not packages and package_passes[0] == last
+def refusal_proof(proof, leaf, kind):
+    """Check one decoded release refusal record of the selected leaf."""
+    if not isinstance(proof, dict) or set(proof) != {"case", "kind", "capability", "version"}:
+        raise ValueError("release refusal shape differs")
+    if (proof["case"] != leaf or kind != "directory" or proof["kind"] != kind
+            or proof["capability"] != REFUSAL_CAPABILITY or not isinstance(proof["version"], str)
+            or re.fullmatch(r"19\.2\.[0-3]", proof["version"]) is None):
+        raise ValueError("release refusal identity differs")
+    return proof
 
 
 def validate(log, case, execution="go-test"):
@@ -103,27 +110,15 @@ def validate(log, case, execution="go-test"):
     for stage in STAGES:
         expected_events.extend(("bytes", stage, role) for role in ("source", "destination"))
         expected_events.extend((("absence", stage), ("evidence", stage)))
-    runs, passes, failures, skipped, package_passes, packages = [], [], [], [], [], []
-    run_positions, pass_positions, events, event_positions = {}, {}, [], []
-    bytes_proofs, absence_proofs, evidence_proofs, errors = [], [], [], []
+    parsed = go_test_log.Log(log.splitlines())
+    runs, passes, failures, skipped = parsed.runs, parsed.passes, parsed.failures, parsed.skips
+    run_positions, pass_positions = parsed.run_positions, parsed.pass_positions
+    package_passes = parsed.package_passes
+    events, event_positions = [], []
+    bytes_proofs, absence_proofs, evidence_proofs, refusals, errors = [], [], [], [], []
     filesystems = {}
     lines = log.splitlines()
     for index, line in enumerate(lines):
-        run = re.fullmatch(r"=== RUN\s+(\S+)", line)
-        if run:
-            runs.append(run[1])
-            run_positions[run[1]] = index
-        result = re.fullmatch(r"\s*--- (PASS|FAIL|SKIP): (\S+) \([0-9.]+s\)", line)
-        if result:
-            {"PASS": passes, "FAIL": failures, "SKIP": skipped}[result[1]].append(result[2])
-            if result[1] == "PASS":
-                pass_positions[result[2]] = index
-        if re.match(r"^FAIL(?:\s|$)|^panic:", line):
-            failures.append("package failure")
-        if line == "PASS":
-            package_passes.append(index)
-        if re.match(r"^ok(?:\s|$)", line):
-            packages.append((index, line))
         for marker, rows, fields in (
                 (BYTES_MARKER, bytes_proofs,
                  {"case", "role", "stage", "filesystem", "directory", "snapshot", "bytes", "sha256"}),
@@ -164,6 +159,14 @@ def validate(log, case, execution="go-test"):
                 event_positions.append(index)
             except (ValueError, TypeError, KeyError):
                 errors.append("quiescence native byte/absence proof is malformed or differs")
+        if REFUSAL_MARKER in line:
+            try:
+                refusals.append(refusal_proof(json.loads(line.split(REFUSAL_MARKER, 1)[1], object_pairs_hook=unique_object,
+                                                         parse_constant=invalid_constant), leaf, kind))
+                events.append(("refused",))
+                event_positions.append(index)
+            except (ValueError, TypeError, KeyError):
+                errors.append("quiescence release refusal is malformed or differs")
         if EVIDENCE_MARKER in line:
             match = EVIDENCE.search(line)
             if (match is None or match[2] != kind or not valid_started_at(match[5])
@@ -182,12 +185,7 @@ def validate(log, case, execution="go-test"):
         errors.append("quiescence log contains a failed test or package failure")
     if skipped:
         errors.append("quiescence log contains a skipped test")
-    if execution == "test-binary":
-        package_success = binary_completed(lines, package_passes, packages)
-    else:
-        package_success = (len(package_passes) == len(packages) == 1
-                           and package_passes[0] < packages[0][0]
-                           and re.fullmatch(r"ok\s+" + PACKAGE_PATTERN + r"\s+[0-9.]+s", packages[0][1]) is not None)
+    package_success = parsed.completed(PACKAGE, execution)
     if not package_success:
         errors.append("quiescence log lacks exactly one completed successful Go package")
     if tuple(runs) == expected_tests and tuple(passes) == expected_passes:
@@ -197,7 +195,10 @@ def validate(log, case, execution="go-test"):
         if event_positions and (min(event_positions) <= run_positions[leaf]
                                 or max(event_positions) >= min(pass_positions.values())):
             errors.append("quiescence native proof is outside the selected running fixture")
-    if events != expected_events or len(bytes_proofs) != 8 or len(absence_proofs) != 3 or len(evidence_proofs) != 3:
+    if refusals:
+        if events != expected_events[:2] + [("refused",)]:
+            errors.append("quiescence release refusal is not the whole selected fixture")
+    elif events != expected_events or len(bytes_proofs) != 8 or len(absence_proofs) != 3 or len(evidence_proofs) != 3:
         errors.append("quiescence native proof inventory/order lacks the complete original history")
     if evidence_proofs and len({tuple(proof[key] for key in ("receipt", "engine", "CID", "StartedAt", "GID"))
                                for proof in evidence_proofs}) != 1:
@@ -211,7 +212,7 @@ def validate(log, case, execution="go-test"):
         "counts": {name: {"run": run_counts[name], "pass": pass_counts[name]}
                    for name in sorted(set(expected_tests) | set(runs) | set(passes))},
         "byte_proofs": bytes_proofs, "absence_proofs": absence_proofs,
-        "original_process_evidence": evidence_proofs,
+        "original_process_evidence": evidence_proofs, "release_refusals": refusals,
         "failed_tests": failures, "skipped_tests": skipped,
         "package_success": package_success, "passed": not errors, "errors": errors,
     }

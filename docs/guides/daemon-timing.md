@@ -4,7 +4,9 @@ Timing profiles prepare disposable fixture state. They shorten selected daemon
 waits whose native behavior has been checked, or, for the RGW sync lease
 period, replace a wait the fixture itself shortened; they do not accelerate clocks,
 physical I/O, authentication expiry or failure detection. Every profile is
-opt-in and the ordinary fixture keeps its normal timing.
+opt-in. Separately, [CephFS mirroring](cephfs-mirror.md) always sets a
+one-second directory scan interval on every owned daemon to shorten discovery
+delays, even without a timing profile.
 
 | Scenario | Configuration | Scope |
 | --- | --- | --- |
@@ -28,10 +30,10 @@ For mClock startup I/O and allocation policy, see
 Each package documents its profile beside the operations it shortens: the
 qualified releases and native settings, what the profile leaves at native
 timing, how its condition ends and what a test must still check. See
-[CephFS directory-pin timing](../../cephfs/README.md#directory-pin-timing),
-[RGW incremental sync timing](../../rgw/multisite/README.md#incremental-sync-timing),
-[RGW sync lease period](../../rgw/multisite/README.md#sync-lease-period)
-and [RBD journal polling timing](../../rbd/mirror/README.md#journal-polling-timing).
+[CephFS directory-pin timing](cephfs.md#directory-pin-timing),
+[RGW incremental sync timing](rgw-multisite.md#incremental-sync-timing),
+[RGW sync lease period](rgw-multisite.md#sync-lease-period)
+and [RBD journal polling timing](rbd-mirror.md#journal-polling-timing).
 
 ## Delays that define the assertion
 

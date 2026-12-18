@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/containerd/errdefs"
@@ -67,3 +68,10 @@ for name in selected:
  else:
   print(name)
 `
+
+func requireRefusal(t testing.TB, err error, reason string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("expected refusal containing %q, got %v", reason, err)
+	}
+}

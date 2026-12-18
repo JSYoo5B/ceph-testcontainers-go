@@ -25,7 +25,7 @@ on:
         type: string
       release:
         description: Ceph release of the published role images
-        default: '20.2.4'
+        default: '20.2.5'
         type: string
       changed_since:
         description: Base commit of a pull request; run only the batches whose own test files changed since it. Empty runs every batch
@@ -80,7 +80,7 @@ on:
         default: amd64
         type: string
       save_caches:
-        description: Save a missing module or build cache from Plan. A caller whose checkout is not trusted at the cache scope it saves into, such as an issue_comment run of a pull request head, passes false
+        description: Save a missing module or build cache from Plan. A caller whose checkout is not trusted at the cache scope it saves into, such as an issue_comment run of a pull request head, passes false and caps the call with cache-mode read
         default: true
         type: boolean
 
@@ -246,6 +246,9 @@ jobs:
     needs: plan
     # A changed-file selection can be empty; the plan artifact records why.
     if: needs.plan.outputs.count != '0'
+    # Runtime jobs only restore what Plan saved. A caller that caps the call
+    # at read stays compatible with this job.
+    cache-mode: read
     # The Plan job gave every entry its native architecture; the compile
     # step refuses a runner of another one.
     runs-on: ${{ matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -346,6 +349,25 @@ jobs:
         uses: ./block-io-workflow-source/.github/actions/block-io-kernel
         with:
           prepare_kernel: 'true'
+      # The kernel client batches skip without the RBD bus or the ceph
+      # filesystem type, and CI counts a skip as a failure. The library and
+      # the tests never load a module; only this disposable runner does.
+      # desktop_kernel_clients is not prepared: it checks the preflight
+      # against whatever the engine registers.
+      - name: Check out the kernel client preparation from the workflow commit
+        if: matrix.category == 'optional' && matrix.kernel_clients
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: kernel-client-workflow-source
+          sparse-checkout: .github/actions/kernel-client-modules
+          persist-credentials: false
+      - name: Prepare the kernel clients
+        if: matrix.category == 'optional' && matrix.kernel_clients
+        uses: ./kernel-client-workflow-source/.github/actions/kernel-client-modules
+        with:
+          prepare_kernel: 'true'
+          require_krbd_filesystems: ${{ matrix.batch == 'krbd_filesystem' }}
       - name: Resolve native published Ceph roles
         id: role_images
         if: matrix.requires_ceph

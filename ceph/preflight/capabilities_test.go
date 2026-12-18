@@ -401,6 +401,10 @@ func TestCPUController(t *testing.T) {
 		"files unreadable": {&testContainer{id: "c", cpuErr: cpulimit.Environment("the target's cgroup v2 CPU files are unreadable: cat exited 1: /sys/fs/cgroup/cpu.max")}, StateUnavailable},
 		"limit not shown":  {&testContainer{id: "c", cpu: cpuFiles("0::/", "max 100000")}, StateUnknown},
 		"exec failed":      {&testContainer{id: "c", cpuErr: errors.New("exec on 10.9.8.7")}, StateUnknown},
+		"exec create failed": {&testContainer{id: "c", exec: func(context.Context, []string) (supervised.Report, error) {
+			return supervised.Report{}, errors.New("engine disconnected")
+		}}, StateUnknown},
+		"cat failed": {&testContainer{id: "c", exec: reply("", 1, "")}, StateUnknown},
 		// cpulimit.Read would take cat's exit for unreadable files.
 		"image without cat": {&testContainer{id: "c", exec: reply("", 127, "exec: \"cat\": executable file not found in $PATH"),
 			cpuErr: cpulimit.Environment("the target's cgroup v2 CPU files are unreadable: cat exited 127")}, StateUnknown},
@@ -408,6 +412,15 @@ func TestCPUController(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			report, err := probeChecker(cpuEngineInfo(), &testProbes{starts: []testStart{{ctr: tc.ctr}}}, cephRun()).check(t.Context(), request)
 			requireShareable(t, report, err)
+			if tc.want == StateUnknown {
+				want := ceph.ErrNativeFailure
+				if name == "image without cat" {
+					want = ceph.ErrImageCapability
+				}
+				if !errors.Is(err, want) {
+					t.Fatalf("got %v, want %v", err, want)
+				}
+			}
 			if got := report.Verdict(CapabilityCPULimit); got != tc.want || (err != nil) != (tc.want == StateUnknown) {
 				t.Fatalf("%s, err %v", got, err)
 			}

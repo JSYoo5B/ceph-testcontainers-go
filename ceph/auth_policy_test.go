@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -30,7 +31,7 @@ func TestClientCapsReplaceWithoutChangingKeyOrKeepingOmittedServices(t *testing.
 	}
 }
 
-func TestClientCapsRejectForeignRevokedOrReplacedIdentities(t *testing.T) {
+func TestClientCapsRejectForeignRemovedOrReplacedIdentities(t *testing.T) {
 	ctr := &authFixtureContainer{}
 	cluster := authFixtureCluster(ctr)
 	client, err := cluster.CreateClient(t.Context(), "reader", ClientCaps{Mon: "allow r"})
@@ -42,11 +43,14 @@ func TestClientCapsRejectForeignRevokedOrReplacedIdentities(t *testing.T) {
 	other := authFixtureCluster(&authFixtureContainer{})
 	foreign := *client
 	foreign.owner = other
-	if err := foreign.UpdateCaps(t.Context(), ClientCaps{Mon: "allow r"}); err == nil {
+	if err := foreign.UpdateCaps(t.Context(), ClientCaps{Mon: "allow r"}); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatal("foreign identity edited")
 	}
 	before := len(ctr.calls)
-	if err := client.UpdateCaps(t.Context(), ClientCaps{OSD: "allow *\n"}); err == nil || len(ctr.calls) != before {
+	if err := client.UpdateCaps(t.Context(), ClientCaps{}); !errors.Is(err, ErrInvalidRequest) || len(ctr.calls) != before {
+		t.Fatalf("empty capabilities: %v", err)
+	}
+	if err := client.UpdateCaps(t.Context(), ClientCaps{OSD: "allow *\n"}); !errors.Is(err, ErrInvalidRequest) || len(ctr.calls) != before {
 		t.Fatal("invalid caps reached native command")
 	}
 	ctr.key = "EXTERNAL-KEY"
@@ -58,7 +62,7 @@ func TestClientCapsRejectForeignRevokedOrReplacedIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := client.Capabilities(t.Context()); err == nil {
-		t.Fatal("revoked identity accepted")
+		t.Fatal("removed identity accepted")
 	}
 }
 

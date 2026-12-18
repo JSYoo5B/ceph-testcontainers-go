@@ -13,7 +13,6 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
@@ -34,29 +33,7 @@ func NewMultiClusterPairWithContext(t *testing.T, ctx context.Context, customize
 	clusters := make([]*ceph.Container, 2)
 	for i := range clusters {
 		cluster, err := ceph.Run(ctx, image, opts...)
-		if cluster != nil {
-			t.Cleanup(func() {
-				ReleaseAfterDiagnostics(t, 3*time.Minute, func(ctx context.Context) {
-					// The current MONs and MGRs too: after a MON replacement the
-					// first MON is gone, and MGR modules serve mirror commands.
-					ctrs := diagnosticContainers(t, ctx, cluster)
-					seen := make(map[string]bool)
-					for _, ctr := range ctrs {
-						if ctr == nil || seen[ctr.GetContainerID()] {
-							continue
-						}
-						seen[ctr.GetContainerID()] = true
-						logCtx, logCancel := context.WithTimeout(ctx, 5*time.Second)
-						MultiClusterLogContainer(t, logCtx, ctr)
-						logCancel()
-					}
-				}, func(ctx context.Context) {
-					if err := cluster.Terminate(ctx); err != nil {
-						t.Errorf("terminate multicluster fixture: %v", err)
-					}
-				})
-			})
-		}
+		cleanupCluster(t, cluster, 3*time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,40 +95,9 @@ func CleanupMultiClusterContainer(t *testing.T, ctr testcontainers.Container) {
 	})
 }
 
-func MultiClusterLogContainer(t *testing.T, ctx context.Context, ctr testcontainers.Container) {
-	t.Helper()
-	if ctr == nil {
-		return
-	}
-	if state, err := ctr.State(ctx); err == nil && state != nil {
-		t.Logf("container %s state: status=%s exit=%d oom=%t started=%s finished=%s", ctr.GetContainerID(), state.Status, state.ExitCode, state.OOMKilled, state.StartedAt, state.FinishedAt)
-	}
-	logs, err := ctr.Logs(ctx)
-	if err != nil {
-		return
-	}
-	data, _ := io.ReadAll(logs)
-	_ = logs.Close()
-	if len(data) > 8000 {
-		data = data[len(data)-8000:]
-	}
-	t.Logf("container %s logs:\n%s", ctr.GetContainerID(), data)
-}
-
 func MultiClusterExecOutput(t *testing.T, ctx context.Context, ctr testcontainers.Container, args ...string) []byte {
 	t.Helper()
-	code, reader, err := ctr.Exec(ctx, args, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("%s exited %d: %s", args[0], code, data)
-	}
-	return data
+	return mustExec(t, ctx, ctr, 4*time.Minute, args...)
 }
 
 func MultiClusterReadFile(t *testing.T, ctx context.Context, ctr testcontainers.Container, path string) []byte {

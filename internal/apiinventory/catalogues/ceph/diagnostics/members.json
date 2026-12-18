@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/diagnostics",
-  "count": 90,
+  "count": 161,
   "types": {
     "ceph/diagnostics.Artifact": [
       "Artifact.ContainerID field string `json:\"container_id,omitempty\"`",
@@ -74,6 +74,97 @@
       "CrashRecord.Posted field bool `json:\"posted,omitempty\"`",
       "CrashRecord.Process field string `json:\"process,omitempty\"`",
       "CrashRecord.Timestamp field string `json:\"timestamp,omitempty\"`"
+    ],
+    "ceph/diagnostics.KernelCephFSMount": [
+      "KernelCephFSMount.Hostname field string `json:\"hostname,omitempty\"`",
+      "KernelCephFSMount.MountID field string `json:\"mount_id\"`",
+      "KernelCephFSMount.MountPoint field string `json:\"mount_point\"`",
+      "KernelCephFSMount.ReadOnly field bool `json:\"read_only\"`",
+      "KernelCephFSMount.SessionID field uint64 `json:\"session_id,omitempty\"`",
+      "KernelCephFSMount.SuperblockDevice field string `json:\"superblock_device\"`",
+      "KernelCephFSMount.Type field string `json:\"type\"`"
+    ],
+    "ceph/diagnostics.KernelClientConfig": [
+      "KernelClientConfig.InspectionImage field string",
+      "KernelClientConfig.MaxItems field int",
+      "KernelClientConfig.MaxOutputBytes field int",
+      "KernelClientConfig.OperationTimeout field time.Duration",
+      "KernelClientConfig.RedactValues field []string",
+      "KernelClientConfig.Timeout field time.Duration"
+    ],
+    "ceph/diagnostics.KernelClientEvidence": [
+      "KernelClientEvidence.Boot field string `json:\"boot,omitempty\"`",
+      "KernelClientEvidence.Complete field bool `json:\"complete\"`",
+      "KernelClientEvidence.CurrentCephFSMount field *KernelCephFSMount `json:\"current_cephfs_mount,omitempty\"`",
+      "KernelClientEvidence.CurrentRBDMapping field *kernelclient.RBDMapping `json:\"current_rbd_mapping,omitempty\"`",
+      "KernelClientEvidence.CurrentRBDMount field *KernelRBDMount `json:\"current_rbd_mount,omitempty\"`",
+      "KernelClientEvidence.HelperID field string `json:\"helper_id,omitempty\"`",
+      "KernelClientEvidence.Holders field []KernelHolder `json:\"holders,omitempty\"`",
+      "KernelClientEvidence.Kind field kernelclient.Kind `json:\"kind,omitempty\"`",
+      "KernelClientEvidence.Locks field []rbd.ImageLock `json:\"locks,omitempty\"`",
+      "KernelClientEvidence.Name field string `json:\"name\"`",
+      "KernelClientEvidence.Observations field []KernelObservation `json:\"observations\"`",
+      "KernelClientEvidence.OtherLocks field int `json:\"other_locks,omitempty\"`",
+      "KernelClientEvidence.OtherSessions field int `json:\"other_sessions,omitempty\"`",
+      "KernelClientEvidence.OtherWatchers field int `json:\"other_watchers,omitempty\"`",
+      "KernelClientEvidence.Phase field string `json:\"phase,omitempty\"`",
+      "KernelClientEvidence.RBDMountState field KernelClientState `json:\"rbd_mount_state,omitempty\"`",
+      "KernelClientEvidence.RecordID field string `json:\"record_id,omitempty\"`",
+      "KernelClientEvidence.RecordedCephFSMount field *KernelCephFSMount `json:\"recorded_cephfs_mount,omitempty\"`",
+      "KernelClientEvidence.RecordedRBDMapping field *kernelclient.RBDMapping `json:\"recorded_rbd_mapping,omitempty\"`",
+      "KernelClientEvidence.RecordedRBDMount field *KernelRBDMount `json:\"recorded_rbd_mount,omitempty\"`",
+      "KernelClientEvidence.Request field *kernelclient.Request `json:\"request,omitempty\"`",
+      "KernelClientEvidence.Sessions field []session.Session `json:\"sessions,omitempty\"`",
+      "KernelClientEvidence.State field KernelClientState `json:\"state\"`",
+      "KernelClientEvidence.Verdict field *KernelRecordVerdict `json:\"verdict,omitempty\"`",
+      "KernelClientEvidence.Watchers field []rbd.ImageWatcher `json:\"watchers,omitempty\"`"
+    ],
+    "ceph/diagnostics.KernelClientReport": [
+      "KernelClientReport.ClusterFSID field string `json:\"cluster_fsid,omitempty\"`",
+      "KernelClientReport.Complete field bool `json:\"complete\"`",
+      "KernelClientReport.Engine field KernelEngine `json:\"engine\"`",
+      "KernelClientReport.FinishedAt field time.Time `json:\"finished_at\"`",
+      "KernelClientReport.Observations field []KernelObservation `json:\"observations\"`",
+      "KernelClientReport.SchemaVersion field int `json:\"schema_version\"`",
+      "KernelClientReport.StartedAt field time.Time `json:\"started_at\"`",
+      "KernelClientReport.Targets field []KernelClientEvidence `json:\"targets\"`"
+    ],
+    "ceph/diagnostics.KernelClientTarget": [
+      "KernelClientTarget.CephFSMount field *kernelmount.Container",
+      "KernelClientTarget.Name field string",
+      "KernelClientTarget.RBDMapping field *krbd.Container",
+      "KernelClientTarget.RecordID field string"
+    ],
+    "ceph/diagnostics.KernelEngine": [
+      "KernelEngine.Architecture field string `json:\"architecture,omitempty\"`",
+      "KernelEngine.Boot field string `json:\"boot,omitempty\"`",
+      "KernelEngine.KernelVersion field string `json:\"kernel_version,omitempty\"`",
+      "KernelEngine.ServerVersion field string `json:\"server_version,omitempty\"`"
+    ],
+    "ceph/diagnostics.KernelHolder": [
+      "KernelHolder.Command field string `json:\"command\"`",
+      "KernelHolder.ContainerID field string `json:\"container_id,omitempty\"`",
+      "KernelHolder.MountPointCount field int `json:\"mount_point_count\"`",
+      "KernelHolder.Namespace field string `json:\"namespace\"`",
+      "KernelHolder.PID field int `json:\"pid\"`"
+    ],
+    "ceph/diagnostics.KernelObservation": [
+      "KernelObservation.Error field string `json:\"error,omitempty\"`",
+      "KernelObservation.FinishedAt field time.Time `json:\"finished_at\"`",
+      "KernelObservation.Source field string `json:\"source\"`",
+      "KernelObservation.StartedAt field time.Time `json:\"started_at\"`",
+      "KernelObservation.Status field KernelObservationStatus `json:\"status\"`",
+      "KernelObservation.Truncated field bool `json:\"truncated,omitempty\"`"
+    ],
+    "ceph/diagnostics.KernelRBDMount": [
+      "KernelRBDMount.Device field string `json:\"device\"`",
+      "KernelRBDMount.MountID field string `json:\"mount_id\"`",
+      "KernelRBDMount.Type field string `json:\"type\"`",
+      "KernelRBDMount.UUID field string `json:\"uuid,omitempty\"`"
+    ],
+    "ceph/diagnostics.KernelRecordVerdict": [
+      "KernelRecordVerdict.Detail field string `json:\"detail,omitempty\"`",
+      "KernelRecordVerdict.Outcome field kernelclient.Outcome `json:\"outcome\"`"
     ],
     "ceph/diagnostics.LogConfig": [
       "LogConfig.MaxBytes field int",

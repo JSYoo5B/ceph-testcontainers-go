@@ -11,7 +11,10 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
 
-// Apply publishes only this owned zonegroup policy change, pulls the
+// Apply publishes confirmed zonegroup changes together because native
+// period update includes all stored groups. Verified fixture topology,
+// placement and sync commits advance the baseline. Foreign edits are refused
+// with ceph.ErrInvalidRequest. Apply pulls the
 // resulting period into every owned zone and reloads running gateways. Resolve
 // their S3Endpoint again afterwards: a bridge gateway's mapped port can change.
 // Bucket policy is dynamic and this method only checks its owned native snapshot.
@@ -52,17 +55,18 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 		return err
 	}
 	if !reflect.DeepEqual(syncNativeGroup(policy, g.ID()), g.state.group) {
-		return errors.New("RGW sync group native policy changed before activation")
+		return servicehook.Invalid(errors.New("RGW sync group native policy changed before activation"))
 	}
 	if g.scope.Bucket != "" {
 		return nil
 	}
-	want, err := syncPeriodWithGroup(g.state.period, g.groupID, g.ID(), g.state.group)
+	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
 	}
-	if !syncPeriodPolicyOwned(current, g.state.period, want) {
-		return errors.New("RGW current period changed outside this owned sync group")
+	if !syncPeriodPolicyOwned(current, base, want) {
+		return servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
 	}
 	if err := f.checkStoredZonegroups(ctx, master, want); err != nil {
 		return err
@@ -72,7 +76,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 			return err
 		}
 	}
-	g.state.period = current
+	f.syncBase = current
 	states := f.zoneStates()
 	if err := f.importSyncPeriod(ctx, master, states, current); err != nil {
 		return err
@@ -96,7 +100,7 @@ func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneStat
 			return err
 		}
 		if !reflect.DeepEqual(actual, stored) {
-			return errors.New("RGW stored zonegroup has unrelated pending policy or topology")
+			return servicehook.Invalid(errors.New("RGW stored zonegroup has unrelated pending policy or topology"))
 		}
 	}
 	return nil
@@ -190,4 +194,69 @@ func (f *Fixture) syncStagingPeriod(ctx context.Context, master *rgwZoneState) (
 // fixture's realm.
 func (f *Fixture) zoneScope(zone *rgwZoneState, group string) gwbase.NativeScope {
 	return gwbase.NativeScope{RealmID: f.RealmID, GroupID: f.topology.groupIDs[group], ZoneID: zone.ID}
+}
+
+// Native period update includes every pending group, including removals.
+// Derive the entire expected document from confirmed writes only.
+func (f *Fixture) ownedPeriod(base map[string]any) (map[string]any, error) {
+	want := base
+	for key, state := range f.syncOwned {
+		var err error
+		want, err = syncPeriodWithGroup(want, key[0], key[1], state.group)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return want, nil
+}
+
+// recordTopologyCommit runs after all zones agree on the owned graph.
+// Only zone membership and its short IDs can change in existing groups.
+// Preserve all unrelated fields when comparing the two documents.
+func (f *Fixture) recordTopologyCommit(ctx context.Context) error {
+	if f.syncBase == nil {
+		return nil
+	}
+	master, current, err := f.syncPolicyMaster(ctx)
+	if err != nil {
+		return err
+	}
+	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	want, err := f.ownedPeriod(base)
+	if err != nil {
+		return err
+	}
+	if !samePoliciesAfterTopology(base, current) && !samePoliciesAfterTopology(want, current) {
+		return servicehook.Invalid(errors.New("RGW topology commit changed unrelated policy"))
+	}
+	f.syncBase = current
+	return nil
+}
+
+func samePoliciesAfterTopology(before, after map[string]any) bool {
+	old, next := syncPeriodPolicy(before), syncPeriodPolicy(after)
+	previous := syncPeriodGroups(old)
+	actual := syncPeriodGroups(next)
+	for _, group := range previous {
+		var found map[string]any
+		for _, candidate := range actual {
+			if group["id"] == candidate["id"] {
+				found = candidate
+				break
+			}
+		}
+		if found == nil {
+			return false
+		}
+		group["zones"] = found["zones"]
+		if !reflect.DeepEqual(group, found) {
+			return false
+		}
+	}
+	for _, doc := range []map[string]any{old, next} {
+		pm := doc["period_map"].(map[string]any)
+		delete(pm, "zonegroups")
+		delete(pm, "short_zone_ids")
+	}
+	return reflect.DeepEqual(old, next)
 }

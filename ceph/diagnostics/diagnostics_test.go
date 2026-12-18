@@ -662,7 +662,7 @@ func TestDiagnosticLogArtifactWithIncompleteFrame(t *testing.T) {
 	}{
 		{"end cut", "line a-known-opa", "line [REDACTED]", 64, []string{secret}},
 		{"both ends", "old-known-opaque-value safe a-known-opa", "[REDACTED] safe [REDACTED]", len("known-opaque-value safe a-known-opa"), []string{secret}},
-		{"middle of one value", "old a-known-opa", "EDACTED]", len("nown-opa"), []string{secret}},
+		{"middle of one value", "old a-known-opaq", "REDACTED]", len("nown-opaq"), []string{secret}},
 		{"overlapping fragments", "old 123456789abc", "[REDACTED]", 12, []string{"prefix12345678", "6789abc-suffix"}},
 		{"overlapping whole match", "old 123456789abc", "[REDACTED]", 12, []string{"prefix1234", "3456789a", "9abc-suffix"}},
 	} {

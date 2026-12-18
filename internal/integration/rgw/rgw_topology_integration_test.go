@@ -42,7 +42,7 @@ func TestRGWTopology(t *testing.T) {
 				}
 			})
 			initial := clusteraccess.Gateways(t, cluster)
-			if len(initial) != 1 || initial[0].GatewayName != "gateway-a" {
+			if len(initial) != 1 || initial[0].DaemonName != "gateway-a" {
 				t.Fatal("Run did not expose its initially configured gateway")
 			}
 			first := initial[0]
@@ -51,7 +51,7 @@ func TestRGWTopology(t *testing.T) {
 				t.Fatal(err)
 			}
 			gateways := clusteraccess.Gateways(t, cluster)
-			if len(gateways) != 2 || gateways[0] != first || gateways[1] != second || first.GatewayName != "gateway-a" || second.GatewayName != "gateway-b" || first.GetContainerID() == second.GetContainerID() || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
+			if len(gateways) != 2 || gateways[0] != first || gateways[1] != second || first.DaemonName != "gateway-a" || second.DaemonName != "gateway-b" || first.GetContainerID() == second.GetContainerID() || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
 				t.Fatal("fixture did not own two separately named gateways")
 			}
 			if second.AccessKey != "" || second.SecretKey != "" {

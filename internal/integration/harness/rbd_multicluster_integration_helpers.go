@@ -17,7 +17,6 @@ import (
 	rbdexpect "github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // Receiver readiness and native bytes/checkpoints are separate assertions.
@@ -79,52 +78,84 @@ func RBDMultiClusterWriteRange(t *testing.T, ctx context.Context, client testcon
 
 func RBDMultiClusterWaitMirror(t *testing.T, parent context.Context, client testcontainers.Container, image string, expected []byte) {
 	t.Helper()
+	waitReplica(t, parent, client, replicaSpec{image: image, logStatus: true}, expected)
+}
+
+type replicaSpec struct {
+	image                       string
+	logStatus                   bool
+	fsid, pool, namespace, name string
+}
+
+func waitReplica(t *testing.T, parent context.Context, client testcontainers.Container, spec replicaSpec, expected []byte) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	var last string
+	const path = "/tmp/rbd-replica-expected"
+	bound := 20 * time.Second
+	if spec.pool != "" {
+		bound = 35 * time.Second
+		if err := client.CopyToContainer(ctx, expected, path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for {
-		attempt, stop := context.WithTimeout(ctx, 20*time.Second)
-		_, _, _ = RBDMultiClusterExec(attempt, client, "rm", "-f", "/tmp/rbd-mirror-result")
-		code, out, err := RBDMultiClusterExec(attempt, client, "rbd", "export", image, "/tmp/rbd-mirror-result", "--no-progress")
-		if err == nil && code == 0 {
-			reader, readErr := client.CopyFileFromContainer(attempt, "/tmp/rbd-mirror-result")
-			if readErr == nil {
-				actual, readErr := io.ReadAll(reader)
-				_ = reader.Close()
-				if readErr == nil && bytes.Equal(actual, expected) {
-					status := RBDOutput(t, attempt, client, "mirror", "image", "status", image, "--format", "json")
-					t.Logf("destination mirror reached expected sha256=%x; status=%s", sha256.Sum256(expected), status)
-					stop()
-					return
-				}
-				last = fmt.Sprintf("destination data not yet replicated: read error=%v bytes=%d sha256=%x", readErr, len(actual), sha256.Sum256(actual))
+		attempt, stop := context.WithTimeout(ctx, bound)
+		var err error
+		if spec.pool != "" {
+			code, out, runErr := RBDMultiClusterExec(attempt, client, "python3", "-c", RBDJournalIOScript, "read", spec.fsid, spec.pool, spec.namespace, spec.name, "0", path)
+			if code != 0 || runErr != nil {
+				err = fmt.Errorf("read exit=%d error=%v output=%s", code, runErr, out)
 			} else {
-				last = readErr.Error()
+				t.Logf("native replica evidence: %s", out)
 			}
 		} else {
-			last = fmt.Sprintf("export exit=%d error=%v output=%s", code, err, out)
+			err = compareReplicaExport(attempt, client, spec.image, expected)
+		}
+		if err == nil && spec.logStatus {
+			t.Logf("destination status=%s", RBDOutput(t, attempt, client, "mirror", "image", "status", spec.image, "--format", "json"))
 		}
 		stop()
+		if err == nil {
+			t.Logf("verified %s: %d bytes sha256=%x", spec.image, len(expected), sha256.Sum256(expected))
+			return
+		}
 		select {
 		case <-ctx.Done():
 			statusCtx, statusCancel := context.WithTimeout(parent, 10*time.Second)
-			_, status, _ := RBDMultiClusterExec(statusCtx, client, "rbd", "mirror", "image", "status", image, "--format", "json")
+			_, status, _ := RBDMultiClusterExec(statusCtx, client, "rbd", "mirror", "image", "status", spec.image, "--format", "json")
 			statusCancel()
-			t.Fatalf("wait for %s mirror: %v; %s; status=%s", image, ctx.Err(), last, status)
-		case <-ticker.C:
+			t.Fatalf("wait for %s mirror: %v; %v; status=%s", spec.image, ctx.Err(), err, status)
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
 
-func RBDMultiClusterExec(ctx context.Context, ctr testcontainers.Container, args ...string) (int, []byte, error) {
-	code, reader, err := ctr.Exec(ctx, args, tcexec.Multiplexed())
-	if err != nil {
-		return code, nil, err
+func compareReplicaExport(ctx context.Context, client testcontainers.Container, image string, expected []byte) error {
+	const path = "/tmp/rbd-mirror-result"
+	if _, err := checkedExec(ctx, client, true, "rm", "-f", path); err != nil {
+		return err
 	}
-	data, err := io.ReadAll(reader)
-	return code, data, err
+	if _, err := checkedExec(ctx, client, true, "rbd", "export", image, path, "--no-progress"); err != nil {
+		return err
+	}
+	reader, err := client.CopyFileFromContainer(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Close() }()
+	actual, err := io.ReadAll(reader)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(actual, expected) {
+		return fmt.Errorf("received %d bytes sha256=%x", len(actual), sha256.Sum256(actual))
+	}
+	return nil
+}
+
+func RBDMultiClusterExec(ctx context.Context, ctr testcontainers.Container, args ...string) (int, []byte, error) {
+	return execContainer(ctx, ctr, 4*time.Minute, true, args...)
 }
 
 // logRBDMirrorImageState records both sites' native view of an image that

@@ -48,6 +48,9 @@ REHEARSAL = "rehearsal/promotion"
 # its rehearsal. publication_branch also recognizes protected support lines.
 BRANCHES = ("main", REHEARSAL)
 CANDIDATE = "release-candidate-receipt"
+# The coverage report that the Releases job uploads for the receipts.
+COVERAGE = "release-coverage"
+COVERAGE_FILE = COVERAGE + ".json"
 REUSE = "promotion-reuse-receipt"
 # The files of the two artifacts: a receipt and the evidence it accounts for.
 RECEIPT_FILE = {CANDIDATE: CANDIDATE + ".json", REUSE: REUSE + ".json"}
@@ -62,6 +65,7 @@ PLAN_JOB = "Plan"
 REUSE_JOB = "Promotion reuse"
 RETRY_STEP = "Retry the failed tests once"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
+DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 
 
 def publication_branch(branch):
@@ -89,8 +93,47 @@ def gate(branch):
 
 
 def artifact_name(kind, attempt):
-    """One receipt per run attempt: a re-run writes its own."""
+    """One receipt or coverage report per run attempt: a re-run writes its
+    own."""
     return kind + "-" + str(attempt)
+
+
+def run_coverage(api, download, run_id, attempt, head_sha, producer, digest):
+    """The coverage report that this run's Releases job uploaded, as
+    (report, problems); the report is None unless problems is empty.
+
+    A re-run of failed jobs keeps a successful Releases job of an earlier
+    attempt with its outputs, the matrix that the run executes among them,
+    and its artifact, which is named after the attempt that ran it, not
+    after the re-run. producer and digest are that job's outputs: the
+    attempt that ran it and the digest of the coverage it computed. The
+    report must be the only live artifact of that name among this run's
+    artifacts, belong to this run and its head, prove its coverage and
+    have that digest."""
+    if not (isinstance(producer, int) and isinstance(attempt, int) and 1 <= producer <= attempt):
+        return None, ["the Releases job names no attempt of this run as its own"]
+    if not (isinstance(digest, str) and DIGEST.match(digest)):
+        return None, ["the Releases job reported no coverage digest"]
+    name = artifact_name(COVERAGE, producer)
+    found = [artifact for artifact in api("actions/runs/{}/artifacts?name={}&per_page=100".format(run_id, name),
+                                          pages="artifacts")
+             if artifact.get("name") == name and not artifact.get("expired")]
+    if len(found) != 1:
+        return None, ["run {} has {} live {} artifacts, not one".format(run_id, len(found), name)]
+    origin = found[0].get("workflow_run") or {}
+    if origin.get("id") != run_id:
+        return None, [name + " is an artifact of another run"]
+    if origin.get("head_sha") != head_sha:
+        return None, [name + " is an artifact of another head"]
+    files = download(found[0])
+    if set(files) != {COVERAGE_FILE}:
+        return None, [name + " does not hold exactly " + COVERAGE_FILE]
+    report = json.loads(files[COVERAGE_FILE])
+    if not isinstance(report, dict) or report.get("passed") is not True:
+        return None, [name + " does not prove the required coverage"]
+    if (report.get("coverage") or {}).get("digest") != digest:
+        return None, [name + " does not hold the coverage that the Releases job computed"]
+    return report, []
 
 
 def retried(jobs):
@@ -424,12 +467,13 @@ def fetch_archive(artifact):
 
 def download_files(artifact):
     """The files of an artifact as {name: bytes}, through the authenticated
-    CLI. A receipt artifact holds a receipt and at most its evidence file."""
+    CLI. A receipt artifact holds a receipt and at most its evidence file, a
+    coverage artifact its report."""
     result = subprocess.run(["gh", "api", artifact["archive_download_url"]], check=True, capture_output=True)
     with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
         names = archive.namelist()
         if not names or len(names) > 2:
-            raise ValueError("artifact " + artifact["name"] + " does not hold a receipt and its evidence")
+            raise ValueError("artifact " + artifact["name"] + " holds no file or more than two")
         return {name: archive.read(name) for name in names}
 
 
@@ -462,20 +506,35 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("record", "verify"):
         command = commands.add_parser(name)
-        command.add_argument("--coverage", required=True, type=Path,
-                             help="The report of tag_scenarios.py releases for the checked-out tree")
+        command.add_argument("--coverage-attempt", required=True, type=int,
+                             help="The run attempt whose Releases job ran: needs.releases.outputs.coverage_attempt")
+        command.add_argument("--coverage-digest", required=True,
+                             help="The coverage digest of that job: needs.releases.outputs.coverage_digest")
         command.add_argument("--output", required=True, type=Path,
                              help="Directory for the receipt and its evidence file")
     commands.choices["record"].add_argument("--rows", type=Path,
                                             help="Directory of the run's tag-scenario artifacts, already "
                                                  "downloaded; without it they are fetched from the run")
     args = parser.parse_args(argv)
-    report = json.loads(args.coverage.read_text())
     repository, run_id = os.environ["GITHUB_REPOSITORY"], int(os.environ["GITHUB_RUN_ID"])
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     args.output.mkdir(parents=True, exist_ok=True)
+
+    def coverage(head_sha):
+        try:
+            return run_coverage(git_flow.api, download_files, run_id, attempt, head_sha, args.coverage_attempt,
+                                args.coverage_digest)
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError,
+                zipfile.BadZipFile) as error:
+            return None, ["the coverage could not be read: " + str(error).strip()[:300]]
+
     if args.command == "record":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+        report, problems = coverage(event["head"]["sha"])
+        for problem in problems:
+            print("::error::No candidate record without the run's coverage: " + problem)
+        if problems:
+            return 1
         jobs = attempt_jobs(git_flow.api, run_id, attempt)
         content = encode_evidence(collect_evidence(args.rows) if args.rows
                                   else fetch_evidence(git_flow.api, fetch_archive, run_id))
@@ -494,8 +553,15 @@ def main(argv=None):
         for problem in problems:
             print("::error::The candidate record will not qualify a reuse: " + problem)
         return 1 if problems else 0
-    receipt, reasons, evidence = decide(git_flow.api, download_files, repository, os.environ["GITHUB_REF_NAME"],
-                                        os.environ["GITHUB_SHA"], report["coverage"]["digest"])
+    branch, sha = os.environ["GITHUB_REF_NAME"], os.environ["GITHUB_SHA"]
+    report, problems = coverage(sha)
+    if problems:
+        # Without this push's own coverage there is nothing to compare.
+        reasons, evidence = ["the coverage of this push is unusable: " + problem for problem in problems], None
+        receipt = reuse_receipt(repository, branch, sha, {}, {}, {}, None, reasons)
+    else:
+        receipt, reasons, evidence = decide(git_flow.api, download_files, repository, branch, sha,
+                                            report["coverage"]["digest"])
     (args.output / RECEIPT_FILE[REUSE]).write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     if evidence is not None:
         # The publication keeps its own copy of what qualified it.

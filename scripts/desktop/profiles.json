@@ -115,7 +115,7 @@
         "cephfs-kernel"
       ],
       "kernel_parameters": {},
-      "basis": "single-cluster. The kernel subtest of the cephfs_fscrypt experiment needs the ceph filesystem type; no fixture maps an image through krbd."
+      "basis": "single-cluster. The kernel subtest of the cephfs_fscrypt experiment needs the ceph filesystem type; cephfs/kernelmount mounts CephFS and rbd/krbd maps images through krbd."
     }
   }
 }

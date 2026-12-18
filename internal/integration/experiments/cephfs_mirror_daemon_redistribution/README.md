@@ -103,7 +103,7 @@ step 3.
 
 - **REPRODUCED:** after the replacement registered, a valid distribution
   still assigns all four directories to the survivor at the end of the
-  three-minute window. The MGR log may provide up to three diagnostic lines
+  six-minute window. The MGR log may provide up to three diagnostic lines
   with `'DirectoryState' object is not subscriptable`.
 - **NOT_REPRODUCED:** the MGR assigned directories to both daemons during
   the window, and the next snapshots arrived with exact bytes.
@@ -119,7 +119,7 @@ step 3.
   native map disagrees with the mirror's status, or the next snapshots do
   not arrive.
 
-Native results, Linux amd64 host, one run per image and variant:
+Results measured with a three-minute observation window, Linux amd64 host, one run per image and variant:
 
 - Tentacle 20.2.4 aggregate `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` (the default image when recorded): `REPRODUCED` on bridge (357 s) and host (351 s). The
   replacement registered, the distribution stayed at 4 directories on the
@@ -162,7 +162,7 @@ temporary adjustments were discarded after the run.
 
 The Ceph main fix retains the 300-second throttle. A comparison against a
 build containing that fix needs to observe redistribution after the
-throttle expires. The current three-minute window can end earlier.
+throttle expires. The final no-spread sample starts at least one minute after that interval.
 
 ## Cleanup and limits
 

@@ -17,6 +17,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
@@ -126,7 +127,8 @@ var cephFSObservationReads = []struct {
 // cephFSMutationKind names the state-changing command args runs, or returns
 // "" for a read. A command run under the fixture's process supervisor is
 // classified by the command it supervises, and the supervisor's canceler,
-// which only stops such a command, changes no cluster state. ceph and rados
+// which only stops such a command, changes no cluster state, nor does the
+// read of the MGR command list. ceph and rados
 // commands are classified by their command words with flags removed; any
 // other program (a shell, an interpreter) can change anything, so it counts
 // as a mutation of its own kind.
@@ -140,7 +142,9 @@ func cephFSMutationKind(args []string) string {
 			return cephFSMutationKind(args[6:])
 		case args[0] == "sh" && args[2] == harness.ShellScript && len(args) > 7:
 			return cephFSMutationKind(args[7:])
-		case args[0] == "python3" && args[2] == supervised.CancelScript,
+		// The MGR command list read sends get_command_descriptions only.
+		case args[0] == "python3" && args[2] == mgrcommand.Script && len(args) == 4 && args[3] == mgrcommand.DescriptionsCommand,
+			args[0] == "python3" && args[2] == supervised.CancelScript,
 			args[0] == "sh" && args[2] == harness.ShellCancelScript:
 			return ""
 		}

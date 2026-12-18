@@ -1,6 +1,6 @@
 {
   "schema": "ceph-messenger-evidence/v2",
-  "ceph_commit": "7f793731f1b39eb4f465e960113d2363c311b964",
+  "ceph_commit": "ed27c686770872022f4c1de04f6b0ac5d5384ded",
   "bindings": [
     {
       "id": "targeted-command/native-identities",

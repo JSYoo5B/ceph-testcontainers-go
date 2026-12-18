@@ -14,7 +14,7 @@ import (
 // are not printed: they can contain application data. This example is
 // compiled, not run.
 func ExampleObserver_WatchHealth() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	if cluster != nil {
@@ -36,7 +36,7 @@ func ExampleObserver_WatchHealth() {
 		panic(err)
 	}
 	defer func() { _ = watch.Stop() }() // before the cluster's Terminate
-	if baseline := <-watch.Events(); len(baseline.Health.Checks) != 0 {
+	if baseline := <-watch.Events(); len(baseline.Payload.Checks) != 0 {
 		panic("the cluster is not healthy before the fault")
 	}
 	grace := 10 * time.Second
@@ -48,7 +48,7 @@ func ExampleObserver_WatchHealth() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if check, ok := event.Health.Checks["OSD_DOWN"]; ok && !check.Muted {
+		if check, ok := event.Payload.Checks["OSD_DOWN"]; ok && !check.Muted {
 			fmt.Printf("OSD_DOWN %s with count %d (event %d)\n", check.Severity, check.Count, event.Sequence)
 			return
 		}

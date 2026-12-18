@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -18,13 +17,12 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
-
-const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
 
 type debugOverheadArm struct {
 	Trial             int                         `json:"trial"`
@@ -51,19 +49,9 @@ func runDebugOverhead(t *testing.T, option string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	image := os.Getenv("CEPH_TEST_IMAGE")
-	if image == "" {
-		image = testImage
-	}
-	images := ceph.ImageSet{All: image}
-	if os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || os.Getenv("SCENARIO_IMAGE_LAYOUT") == "roles" {
-		images = ceph.ImageSet{Essential: os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE"), Client: os.Getenv("CEPH_TEST_CLIENT_IMAGE")}
-		if images.Essential == "" || images.Client == "" {
-			t.Fatal("debug measurement requires explicit essential and client role images")
-		}
-		image = images.Essential
-	}
-	opts := []testcontainers.ContainerCustomizer{ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip))}
+	image, opts := harness.NativeIntegrationImages(t)
+	harness.NativeClientImage(t, image)
+	opts = append(opts, ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)))
 	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))...)
 	var finalization *finalize.Finalization
 	if cluster != nil {

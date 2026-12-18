@@ -1,0 +1,30 @@
+name: Feature request
+description: A capability the fixtures do not have yet, such as a new API, option or image role.
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The modules are a test tool for services that use Ceph. A feature either builds state a test needs, independently of the service under test, or lets the test check the resulting state afterwards (see docs/guides/api-purpose.md). Service operations and conveniences that only repeat a native command are out of scope.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: The test that needs this, the state it has to build or check, and why the current APIs or native commands do not do it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: The checks that show the feature is done, including the native evidence it needs (see "What done means for a feature" in docs/contributing/testing.md).
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Releases and context
+      description: Ceph releases, image roles, network modes or related issues that matter, or "not applicable".
+    validations:
+      required: false

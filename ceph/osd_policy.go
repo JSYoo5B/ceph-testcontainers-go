@@ -2,7 +2,6 @@ package ceph
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -65,21 +64,19 @@ func (om osdMap) policyDump(ctx context.Context) (osdPolicySnapshot, error) {
 
 // decodeOSDPolicyDump decodes the flags and OSDs of the output of osd dump.
 func decodeOSDPolicyDump(data []byte) (osdPolicySnapshot, error) {
-	result := osdPolicySnapshot{osds: make(map[int]OSDState)}
-	var dump struct {
-		Epoch uint64  `json:"epoch"`
-		Flags *string `json:"flags"`
-		OSDs  []struct {
-			ID     *int   `json:"osd"`
-			UUID   string `json:"uuid"`
-			Up, In *int
-			Weight *float64 `json:"weight"`
-		} `json:"osds"`
+	dump, err := decodeOSDMap(data)
+	if err != nil {
+		return osdPolicySnapshot{}, err
 	}
-	if err := json.Unmarshal(data, &dump); err != nil || dump.Flags == nil || dump.OSDs == nil {
+	return dump.policy()
+}
+
+func (dump nativeOSDMap) policy() (osdPolicySnapshot, error) {
+	result := osdPolicySnapshot{osds: make(map[int]OSDState)}
+	if dump.Flags == nil || dump.OSDs == nil {
 		return result, errors.New("decode native OSDMap state")
 	}
-	result.epoch = dump.Epoch
+	result.epoch = uint64(*dump.Epoch)
 	if *dump.Flags != "" {
 		result.flags = strings.Split(*dump.Flags, ",")
 		for _, flag := range result.flags {
@@ -99,7 +96,10 @@ func decodeOSDPolicyDump(data []byte) (osdPolicySnapshot, error) {
 		if _, exists := result.osds[*osd.ID]; exists {
 			return result, errors.New("duplicate native OSDMap OSD ID")
 		}
-		result.osds[*osd.ID] = OSDState{ID: *osd.ID, UUID: osd.UUID, Up: *osd.Up == 1, In: *osd.In == 1, Weight: *osd.Weight}
+		if osd.UUID == nil || *osd.UUID == "" {
+			return result, errors.New("missing native OSDMap OSD UUID")
+		}
+		result.osds[*osd.ID] = OSDState{ID: *osd.ID, UUID: *osd.UUID, Up: *osd.Up == 1, In: *osd.In == 1, Weight: *osd.Weight}
 	}
 	return result, nil
 }

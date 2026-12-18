@@ -22,7 +22,7 @@ class MessengerEvidenceTests(unittest.TestCase):
         self.reference, _, self.bindings = m.catalogue(self.root)
         self.case = "TestTargetedCommandRecipe"
         self.fsid = "72b93a09-2a5b-4665-99a6-1047d3b81ec9"
-        self.expected = {"release": "20.2.4", "platform": "linux/amd64", "images": ["sha256:" + "0" * 64]}
+        self.expected = {"release": "20.2.5", "platform": "linux/amd64", "images": ["sha256:" + "0" * 64]}
         self.parent = {
             "fsid": self.fsid, "osdmap_epoch": 9, "pgid": "1.0", "acting": [0, 1],
             "pg": {"pgid": "1.0", "acting": [0, 1], "epoch": 9},
@@ -35,7 +35,7 @@ class MessengerEvidenceTests(unittest.TestCase):
         self.receipt = {"schema": "ceph-messenger-case/v1", "binding": "targeted-command/native-identities", "case": self.case,
                         "run_id": "32d3096e-df69-4d30-859f-c2fd97b76c04", "generation": self.fsid, "cleanup": "passed",
                         "sources": m.source_digests(self.root),
-                        "cohort": dict(self.expected, ceph_version="ceph version 20.2.4 (" + self.reference["ceph_commit"] + ") tentacle (stable)", go_version="go1.26.9")}
+                        "cohort": dict(self.expected, ceph_version="ceph version 20.2.5 (" + self.reference["ceph_commit"] + ") tentacle (stable)", go_version="go1.26.9")}
 
     def event(self, action, test=None, **extra):
         result = {"Action": action, "Package": m.PACKAGE}
@@ -218,7 +218,7 @@ class MessengerEvidenceTests(unittest.TestCase):
         self.reject()
 
     def test_wrong_native_build(self):
-        self.receipt["cohort"]["ceph_version"] = "ceph version 20.2.4 (other)"; self.reject()
+        self.receipt["cohort"]["ceph_version"] = "ceph version 20.2.5 (other)"; self.reject()
 
     def test_wrong_binding(self):
         self.receipt["binding"] = "unregistered"; self.reject()

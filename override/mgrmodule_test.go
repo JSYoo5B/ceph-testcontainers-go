@@ -486,7 +486,7 @@ func TestMGRModuleRestoreRefusesStaleAndUntrackedHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := &MGRModuleHandle{owner: c, name: "mirroring", state: &mgrModuleState{applied: true, token: first.state.token}}
+	stale := &MGRModuleHandle{owner: c, name: "mirroring", state: &mgrModuleState{applied: true, lifecycle: lifecycle{token: first.state.token}}}
 	if err := first.Restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}

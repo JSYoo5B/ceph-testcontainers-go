@@ -6,6 +6,7 @@ package rbd_group_image_namespace_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -32,12 +33,16 @@ func TestRBDGroupImageNamespace(t *testing.T) {
 		if len(fields) != 3 {
 			continue
 		}
-		operation, verdict, symptoms := fields[0], fields[1], fields[2]
+		operation, verdict, raw := fields[0], fields[1], fields[2]
 		if (operation != "add" && operation != "remove") || (verdict != "REPRODUCED" && verdict != "NOT_REPRODUCED") || outcomes[operation] {
 			t.Fatalf("invalid membership result %q", line)
 		}
 		outcomes[operation] = true
-		t.Logf("EXPERIMENT_RESULT case=rbd_group_image_namespace/%s result=%s image=%s symptoms=%s", operation, verdict, image, symptoms)
+		var symptoms []string
+		if err := json.Unmarshal([]byte(raw), &symptoms); err != nil || symptoms == nil || (verdict == "REPRODUCED") != (len(symptoms) > 0) {
+			t.Fatalf("invalid symptoms in %q", line)
+		}
+		t.Logf("EXPERIMENT_RESULT case=rbd_group_image_namespace/%s result=%s image=%s symptoms=%q", operation, verdict, image, symptoms)
 	}
 	if len(outcomes) != 2 {
 		t.Fatalf("incomplete membership outcomes: %v", outcomes)
@@ -120,7 +125,7 @@ print("after add:", after_add)
 if after_add == (named_member, []):
     print("add|NOT_REPRODUCED|[]")
 elif after_add == ([], default_member):
-    print("add|REPRODUCED|[added to the default group]")
+    print('add|REPRODUCED|["added to the default group"]')
 else:
     raise ValueError(("unexpected add membership", after_add))
 
@@ -135,7 +140,7 @@ print("after remove:", after_remove)
 if after_remove == ([], default_member):
     print("remove|NOT_REPRODUCED|[]")
 elif after_remove == (named_member, []):
-    print("remove|REPRODUCED|[removed from the default group]")
+    print('remove|REPRODUCED|["removed from the default group"]')
 else:
     raise ValueError(("unexpected remove membership", after_remove))
 `

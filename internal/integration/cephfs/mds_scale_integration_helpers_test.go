@@ -61,7 +61,7 @@ func testCephFSMDSScaleTopology(t *testing.T, replay bool) {
 		for _, previous := range before {
 			if !slices.ContainsFunc(after, func(current *cephfs.MDS) bool { return current.GetContainerID() == previous.GetContainerID() }) {
 				if _, err := previous.State(ctx); !errdefs.IsNotFound(err) {
-					t.Fatalf("retired mds.%s container still exists or inspection is uncertain: %v", previous.ID, err)
+					t.Fatalf("retired mds.%s container still exists or inspection is uncertain: %v", previous.DaemonName, err)
 				}
 			}
 		}
@@ -92,7 +92,7 @@ func cephFSMDSScaleCounts(t *testing.T, ctx context.Context, fs *cephfs.Filesyst
 	for _, daemon := range fs.MDSs() {
 		state, err := daemon.State(ctx)
 		if err != nil || state == nil || !state.Running {
-			t.Fatalf("owned mds.%s is not actually running: state=%+v error=%v", daemon.ID, state, err)
+			t.Fatalf("owned mds.%s is not actually running: state=%+v error=%v", daemon.DaemonName, state, err)
 		}
 	}
 }

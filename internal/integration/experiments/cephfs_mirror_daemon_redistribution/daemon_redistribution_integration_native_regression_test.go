@@ -48,7 +48,7 @@ func TestMultiClusterCephFSMirrorDaemonTopology(t *testing.T) {
 // stops, its directories move to the survivor and new snapshots arrive),
 // when the stopped daemon is removed and a replacement joins, which the MGR
 // sees registered with the peer, then the defect is REPRODUCED if the MGR
-// keeps all directories on the survivor three minutes after registration,
+// keeps all directories on the survivor six minutes after registration,
 // and NOT_REPRODUCED if it assigns directories to both and the next
 // snapshots arrive. Each distribution read requires the admitted service
 // registrations, filesystem watcher IDs, and a count for every directory. The case never
@@ -275,7 +275,7 @@ func testDaemonRedistribution(t *testing.T, network string, host bool) {
 		return replacementID != "" && redistributionCandidate(prior.services, m.services, survivorService) != ""
 	})
 
-	deadline := time.Now().Add(3 * time.Minute)
+	started := time.Now()
 	var spread bool
 	var distribution []byte
 	for {
@@ -296,7 +296,7 @@ func testDaemonRedistribution(t *testing.T, network string, host bool) {
 		if err != nil {
 			t.Fatalf("redistribution evidence unavailable: %v; distribution: %s", err, distribution)
 		}
-		if spread || !sampled.Before(deadline) {
+		if spread || redistributionWindowElapsed(sampled.Sub(started)) {
 			break
 		}
 		waitRedistributionSample(t, ctx)

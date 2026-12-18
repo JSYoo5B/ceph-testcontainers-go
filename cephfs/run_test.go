@@ -8,7 +8,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 )
 
-const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
 
 // The service default joins the composition that Run validates before it
 // creates any network or container, so a cluster without OSDs is refused.

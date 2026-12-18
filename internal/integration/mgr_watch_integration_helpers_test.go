@@ -20,40 +20,27 @@ import (
 // a closed watch or after limit. Gaps are counted, not fatal.
 func awaitManagerWatchEvent(t *testing.T, w *ceph.ManagerWatch, last *uint64, gaps *int, limit time.Duration, what string, match func(ceph.ManagerWatchEvent) bool) ceph.ManagerWatchEvent {
 	t.Helper()
-	timeout := time.After(limit)
-	for {
-		select {
-		case event, ok := <-w.Events():
-			if !ok {
-				t.Fatalf("%s: watch ended: %v", what, w.Stop())
-			}
-			if event.Sequence != *last+1 {
-				t.Fatalf("%s: event %d follows %d", what, event.Sequence, *last)
-			}
-			*last = event.Sequence
-			if event.Kind == ceph.WatchGap {
-				*gaps++
-				t.Logf("%s: gap at event %d after %v: %v", what, event.Sequence, event.Finished.Sub(event.Started), event.Err)
-				continue
-			}
-			if match(event) {
-				return event
-			}
-			t.Logf("%s: event %d %s epoch %d: %+v services %v", what, event.Sequence, event.Kind, event.Status.Epoch, event.Status, event.Services)
-		case <-timeout:
-			t.Fatalf("%s: no matching event within %v", what, limit)
+	return awaitWatchEvent(t, w, last, gaps, limit, what, func(event ceph.ManagerWatchEvent) (uint64, bool, time.Duration, error) {
+		return event.Sequence, event.Kind == ceph.WatchGap, event.Finished.Sub(event.Started), event.Err
+	}, func(event ceph.ManagerWatchEvent) bool {
+		t.Helper()
+		if match(event) {
+			return true
 		}
-	}
+		t.Logf("%s: event %d %s epoch %d: %+v services %v", what, event.Sequence, event.Kind, event.Payload.Epoch, *event.Payload, event.Services)
+
+		return false
+	})
 }
 
 // managerWatchSettled accepts a map whose available active manager
 // advertises the Prometheus service while one standby is registered.
 func managerWatchSettled(e ceph.ManagerWatchEvent) bool {
-	return e.Status.Available && e.Status.ActiveGID != 0 && len(e.Status.Standbys) == 1 && e.Services["prometheus"] != ""
+	return e.Payload.Available && e.Payload.ActiveGID != 0 && len(e.Payload.Standbys) == 1 && e.Services["prometheus"] != ""
 }
 
 func managerWatchStandbyGID(event ceph.ManagerWatchEvent, name string) (uint64, bool) {
-	for _, standby := range event.Status.Standbys {
+	for _, standby := range event.Payload.Standbys {
 		if standby.Name == name {
 			return standby.GID, true
 		}
@@ -154,7 +141,7 @@ func testManagerWatch(t *testing.T) {
 	var last uint64
 	gaps := 0
 	baseline := awaitManagerWatchEvent(t, w, &last, &gaps, time.Second, "baseline", func(e ceph.ManagerWatchEvent) bool { return e.Kind == ceph.WatchBaseline })
-	t.Logf("baseline: epoch %d: %+v services %v, read %v", baseline.Status.Epoch, baseline.Status, baseline.Services, baseline.Finished.Sub(baseline.Started))
+	t.Logf("baseline: epoch %d: %+v services %v, read %v", baseline.Payload.Epoch, *baseline.Payload, baseline.Services, baseline.Finished.Sub(baseline.Started))
 	// Enabling a module can make the active manager respawn and register
 	// again, so the active manager to stop is the one that advertises the
 	// service while the other one stands by.
@@ -162,7 +149,7 @@ func testManagerWatch(t *testing.T) {
 	if !managerWatchSettled(baseline) {
 		advertised = awaitManagerWatchEvent(t, w, &last, &gaps, 3*time.Minute, "service of an active manager with a standby", managerWatchSettled)
 	}
-	first := advertised.Status
+	first := *advertised.Payload
 	standby := first.Standbys[0].Name
 	if first.ActiveName == standby || addresses[first.ActiveName] == "" || addresses[standby] == "" {
 		t.Fatalf("the MGRMap names managers the fixture does not own: %+v", first)
@@ -171,7 +158,7 @@ func testManagerWatch(t *testing.T) {
 		t.Fatalf("mgr.%s advertises %s, want %s", first.ActiveName, host, addresses[first.ActiveName])
 	}
 	managerWatchScrape(t, ctx, client, advertised.Services["prometheus"])
-	t.Logf("settled: active mgr.%s GID %d, standby mgr.%s GID %d, prometheus at %s from epoch %d", first.ActiveName, first.ActiveGID, standby, first.Standbys[0].GID, advertised.Services["prometheus"], advertised.Status.Epoch)
+	t.Logf("settled: active mgr.%s GID %d, standby mgr.%s GID %d, prometheus at %s from epoch %d", first.ActiveName, first.ActiveGID, standby, first.Standbys[0].GID, advertised.Services["prometheus"], advertised.Payload.Epoch)
 
 	// Two typed reads bracket the failover: each carries the epoch of its own
 	// map, so the later read is ordered after the earlier one.
@@ -194,24 +181,24 @@ func testManagerWatch(t *testing.T) {
 	})
 	stoppedAt := time.Now()
 	promoted := awaitManagerWatchEvent(t, w, &last, &gaps, 3*time.Minute, "promotion of the standby", func(e ceph.ManagerWatchEvent) bool {
-		return e.Status.ActiveName == standby && e.Status.ActiveGID != 0
+		return e.Payload.ActiveName == standby && e.Payload.ActiveGID != 0
 	})
-	if promoted.Status.ActiveGID == first.ActiveGID || promoted.Status.Epoch <= advertised.Status.Epoch {
+	if promoted.Payload.ActiveGID == first.ActiveGID || promoted.Payload.Epoch <= advertised.Payload.Epoch {
 		t.Fatalf("promotion event = %+v", promoted)
 	}
 	afterPromotion, err := observer.ManagerStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterPromotion.Epoch <= beforeStop.Epoch || afterPromotion.Epoch < promoted.Status.Epoch || afterPromotion.ActiveGID == beforeStop.ActiveGID || afterPromotion.ActiveName != standby {
-		t.Fatalf("ManagerStatus across the failover: before %+v, after %+v, promotion event epoch %d", beforeStop, afterPromotion, promoted.Status.Epoch)
+	if afterPromotion.Epoch <= beforeStop.Epoch || afterPromotion.Epoch < promoted.Payload.Epoch || afterPromotion.ActiveGID == beforeStop.ActiveGID || afterPromotion.ActiveName != standby {
+		t.Fatalf("ManagerStatus across the failover: before %+v, after %+v, promotion event epoch %d", beforeStop, afterPromotion, promoted.Payload.Epoch)
 	}
 	t.Logf("ManagerStatus across the failover: epoch %d mgr.%s GID %d -> epoch %d mgr.%s GID %d", beforeStop.Epoch, beforeStop.ActiveName, beforeStop.ActiveGID, afterPromotion.Epoch, afterPromotion.ActiveName, afterPromotion.ActiveGID)
-	t.Logf("promotion: event %d %s epoch %d, mgr.%s GID %d available %t, observed %v after the stop returned", promoted.Sequence, promoted.Kind, promoted.Status.Epoch, standby, promoted.Status.ActiveGID, promoted.Status.Available, promoted.Finished.Sub(stoppedAt))
+	t.Logf("promotion: event %d %s epoch %d, mgr.%s GID %d available %t, observed %v after the stop returned", promoted.Sequence, promoted.Kind, promoted.Payload.Epoch, standby, promoted.Payload.ActiveGID, promoted.Payload.Available, promoted.Finished.Sub(stoppedAt))
 	moved := promoted
-	if !moved.Status.Available || moved.Services["prometheus"] == "" {
+	if !moved.Payload.Available || moved.Services["prometheus"] == "" {
 		moved = awaitManagerWatchEvent(t, w, &last, &gaps, 2*time.Minute, "service of the promoted manager", func(e ceph.ManagerWatchEvent) bool {
-			return e.Status.ActiveGID == promoted.Status.ActiveGID && e.Status.Available && e.Services["prometheus"] != ""
+			return e.Payload.ActiveGID == promoted.Payload.ActiveGID && e.Payload.Available && e.Services["prometheus"] != ""
 		})
 	}
 	// The event advances the test: the SUT reconnects to the URL that the
@@ -220,7 +207,7 @@ func testManagerWatch(t *testing.T) {
 		t.Fatalf("promoted mgr.%s advertises %s, want %s", standby, host, addresses[standby])
 	}
 	managerWatchScrape(t, ctx, client, moved.Services["prometheus"])
-	t.Logf("service moved: event %d epoch %d, prometheus at %s", moved.Sequence, moved.Status.Epoch, moved.Services["prometheus"])
+	t.Logf("service moved: event %d epoch %d, prometheus at %s", moved.Sequence, moved.Payload.Epoch, moved.Services["prometheus"])
 
 	if err := stopped.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -231,10 +218,10 @@ func testManagerWatch(t *testing.T) {
 		_, ok := managerWatchStandbyGID(e, first.ActiveName)
 		return ok
 	})
-	if gid, _ := managerWatchStandbyGID(returned, first.ActiveName); gid == first.ActiveGID || returned.Status.ActiveGID != promoted.Status.ActiveGID {
+	if gid, _ := managerWatchStandbyGID(returned, first.ActiveName); gid == first.ActiveGID || returned.Payload.ActiveGID != promoted.Payload.ActiveGID {
 		t.Fatalf("restarted standby event = %+v (the same name registers with a new GID)", returned)
 	}
-	t.Logf("standby again: event %d epoch %d, mgr.%s with a new GID, observed %v after the start returned", returned.Sequence, returned.Status.Epoch, first.ActiveName, returned.Finished.Sub(startedAt))
+	t.Logf("standby again: event %d epoch %d, mgr.%s with a new GID, observed %v after the start returned", returned.Sequence, returned.Payload.Epoch, first.ActiveName, returned.Finished.Sub(startedAt))
 
 	if err := w.Stop(); err != nil {
 		t.Fatalf("Stop = %v", err)

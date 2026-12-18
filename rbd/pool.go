@@ -67,7 +67,9 @@ func initPool(ctx context.Context, c *ceph.Container, poolName string) error {
 	}
 	// Some Ceph CLI versions return success even when librbd pool_init fails.
 	// Verify both the MON application tag and the native initialization object.
-	if _, err := inspectPool(ctx, c, poolName, true); err != nil {
+	// The request was admitted above, so a pool that still fails admission
+	// is a native failure of a valid request, not a refused request.
+	if _, err := admitPool(ctx, c, poolName, true, initFailed); err != nil {
 		return fmt.Errorf("verify RBD pool initialization: %w", err)
 	}
 	return nil
@@ -202,24 +204,52 @@ func controlReady(ctx context.Context, c *ceph.Container) error {
 	return nil
 }
 
-// inspectPool runs while c.mu serializes this fixture's policy mutations.
+// inspectPool runs while c.mu serializes this fixture's policy mutations. A
+// pool that fails admission is a refused request.
 func inspectPool(ctx context.Context, c *ceph.Container, poolName string, initialized bool) (int64, error) {
+	return admitPool(ctx, c, poolName, initialized, servicehook.Invalid)
+}
+
+// initFailed classifies a pool that fails admission after rbd pool init
+// reported success.
+func initFailed(err error) error {
+	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Err: err}
+}
+
+// admitPool reads the pool from the OSDMap and classifies an admission
+// failure with refuse.
+func admitPool(ctx context.Context, c *ceph.Container, poolName string, initialized bool, refuse func(error) error) (int64, error) {
 	data, err := c.Ceph(ctx, "osd", "dump", "--format", "json")
 	if err != nil {
 		return 0, fmt.Errorf("inspect RBD metadata pool: %w", err)
 	}
 	var dump struct {
-		Pools []struct {
-			ID           *int64                     `json:"pool"`
-			Name         string                     `json:"pool_name"`
-			Type         int                        `json:"type"`
-			Applications map[string]json.RawMessage `json:"application_metadata"`
-		} `json:"pools"`
+		Pools []metadataPool `json:"pools"`
 	}
 	if err := json.Unmarshal(data, &dump); err != nil || dump.Pools == nil {
 		return 0, errors.New("decode RBD metadata pool map: invalid OSDMap")
 	}
-	for _, pool := range dump.Pools {
+	id, err := admitMetadataPool(dump.Pools, poolName, initialized)
+	if err != nil {
+		return 0, refuse(err)
+	}
+	if initialized {
+		if _, err := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "stat", "rbd_trash"); err != nil {
+			return 0, fmt.Errorf("verify RBD initialization object in pool %q: %w", poolName, err)
+		}
+	}
+	return id, nil
+}
+
+type metadataPool struct {
+	ID           *int64                     `json:"pool"`
+	Name         string                     `json:"pool_name"`
+	Type         int                        `json:"type"`
+	Applications map[string]json.RawMessage `json:"application_metadata"`
+}
+
+func admitMetadataPool(pools []metadataPool, poolName string, initialized bool) (int64, error) {
+	for _, pool := range pools {
 		if pool.Name != poolName {
 			continue
 		}
@@ -228,16 +258,11 @@ func inspectPool(ctx context.Context, c *ceph.Container, poolName string, initia
 		}
 		for app := range pool.Applications {
 			if app != "rbd" {
-				return 0, servicehook.Invalid(fmt.Errorf("pool %q is registered to application %q; RBD initialization refused", poolName, app))
+				return 0, fmt.Errorf("pool %q is registered to application %q; RBD initialization refused", poolName, app)
 			}
 		}
-		if initialized {
-			if _, ok := pool.Applications["rbd"]; !ok {
-				return 0, fmt.Errorf("pool %q is not initialized for RBD", poolName)
-			}
-			if _, err := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "stat", "rbd_trash"); err != nil {
-				return 0, fmt.Errorf("verify RBD initialization object in pool %q: %w", poolName, err)
-			}
+		if _, ok := pool.Applications["rbd"]; initialized && !ok {
+			return 0, fmt.Errorf("pool %q is not initialized for RBD", poolName)
 		}
 		return *pool.ID, nil
 	}

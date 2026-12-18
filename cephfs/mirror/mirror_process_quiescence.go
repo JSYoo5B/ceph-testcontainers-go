@@ -253,6 +253,10 @@ type ProcessQuiescenceStatus struct {
 }
 
 // OriginalProcessStatus retains one original run and watcher.
+// Evidence is unobserved before a usable read, original-running for the
+// captured task or state-pending during an inconclusive transition.
+// A later-run (new start), exited (confirmed exit) or container-removed
+// (confirmed absence) proves task termination. Watcher retirement is separate.
 // New runs and unrelated watchers never replace these receipt identities.
 type OriginalProcessStatus struct {
 	EngineID, ContainerID, StartedAt, InstanceID                 string
@@ -315,7 +319,8 @@ func (r *DirectoryRemoval) acknowledge() {
 	r.processQuiescenceAcknowledged = true
 }
 
-// ProcessQuiescence does not mutate completed or relax existing overlap gates.
+// ProcessQuiescence checks peer policy absence and whether the original tasks ended and their watchers retired.
+// It does not mutate completed or relax existing overlap gates.
 //
 //purpose:observation
 func (r *PeerRemoval) ProcessQuiescence(ctx context.Context) (ProcessQuiescenceStatus, error) {
@@ -325,7 +330,8 @@ func (r *PeerRemoval) ProcessQuiescence(ctx context.Context) (ProcessQuiescenceS
 	return observeCephFSReceiptProcessQuiescence(ctx, r)
 }
 
-// ProcessQuiescence retains the peer tuple and original path generation.
+// ProcessQuiescence checks path policy absence and whether the original tasks ended and their watchers retired.
+// It retains the peer tuple and original path generation.
 // Path policy absence is the existing exact native mirror ls observation.
 //
 //purpose:observation

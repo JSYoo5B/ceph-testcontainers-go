@@ -14,7 +14,7 @@ import (
 // then advances the test while the SUT keeps its mount. This example is
 // compiled, not run.
 func ExampleFilesystem_WatchMDSs() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image, cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1}))
 	if cluster != nil {
@@ -30,7 +30,7 @@ func ExampleFilesystem_WatchMDSs() {
 	}
 	defer func() { _ = watch.Stop() }() // before the cluster's Terminate
 	baseline := <-watch.Events()
-	active := baseline.Status.Active[0]
+	active := baseline.Payload.Active[0]
 	for _, daemon := range fs.MDSs() {
 		if daemon.ID == active.Name {
 			kill := time.Duration(0)
@@ -44,7 +44,7 @@ func ExampleFilesystem_WatchMDSs() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		for _, rank := range event.Status.Active {
+		for _, rank := range event.Payload.Active {
 			if rank.Rank == 0 && rank.Owned && rank.Name != active.Name {
 				fmt.Printf("mds.%s took rank 0 from mds.%s at FSMap epoch %d (baseline %d)\n", rank.Name, active.Name, event.Epoch, baseline.Epoch)
 				return

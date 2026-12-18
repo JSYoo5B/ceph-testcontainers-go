@@ -3,9 +3,11 @@ package memorylimit
 import (
 	"encoding/json"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"os/exec"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 )
 
 func TestMemoryCompareAndValueRejections(t *testing.T) {
@@ -51,7 +53,7 @@ func TestMemoryParseSeparatesRefusalFromUnknown(t *testing.T) {
 }
 
 func TestMemoryParseRejectsIncompleteNativeEvidence(t *testing.T) {
-	good := Snapshot{Identity: Identity{PID: 1, Start: "1", Path: "/docker/target", Inode: 2}, Limits: map[string]string{"memory.high": "max", "memory.max": "1024"}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}}
+	good := Snapshot{Identity: cgrouplimit.Identity{PID: 1, Start: "1", Path: "/docker/target", Inode: 2}, Limits: map[string]string{"memory.high": "max", "memory.max": "1024"}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}}
 	data, _ := json.Marshal(good)
 	if _, err := Parse(data); err != nil {
 		t.Fatal(err)

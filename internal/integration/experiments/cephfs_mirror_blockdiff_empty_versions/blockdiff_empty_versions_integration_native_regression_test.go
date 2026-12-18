@@ -234,7 +234,7 @@ func TestCephFSMirrorBlockdiffAcrossEmptyObjectVersions(t *testing.T) {
 	}
 	// requests returns how many blockdiff requests the source MDS served.
 	requests := func() (uint64, error) {
-		out, err := source.Ceph(ctx, "tell", "mds."+mds.ID, "perf", "dump", "mds_server")
+		out, err := source.Ceph(ctx, "tell", "mds."+mds.DaemonName, "perf", "dump", "mds_server")
 		if err != nil {
 			return 0, err
 		}
@@ -259,8 +259,8 @@ func TestCephFSMirrorBlockdiffAcrossEmptyObjectVersions(t *testing.T) {
 		if err != nil {
 			return process, err
 		}
-		if len(status.Active) != 1 || status.Active[0].Name != mds.ID || status.Active[0].GID == 0 {
-			return process, fmt.Errorf("the active MDS daemons are %+v, want only %s with a GID", status.Active, mds.ID)
+		if len(status.Active) != 1 || status.Active[0].Name != mds.DaemonName || status.Active[0].GID == 0 {
+			return process, fmt.Errorf("the active MDS daemons are %+v, want only %s with a GID", status.Active, mds.DaemonName)
 		}
 		process.GID = status.Active[0].GID
 		return process, nil

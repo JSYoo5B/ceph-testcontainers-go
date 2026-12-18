@@ -2,9 +2,8 @@
 
 This guide maps the conditions a Ceph client has to survive (slow daemons,
 failovers, fenced sessions, full clusters, damaged replicas) to the APIs that
-create them in a disposable cluster, and lists the traps of each. The function
-contracts are on the package pages: [`fault`](../../fault/README.md),
-[`override`](../../override/README.md) and [`ceph`](../../ceph/README.md).
+create them in a disposable cluster, and lists the traps of each. For the steps to apply them, see [`fault`](fault.md),
+[`override`](override.md) and [`ceph`](cluster.md).
 
 Every technique works with the official Ceph image and needs no privileged
 container, with the following exceptions. Packet shaping below Ceph is an opt-in
@@ -36,7 +35,8 @@ Clock offsets copy a file out of the clock helper, such as
 | A daemon drops or delays messages from one kind of peer | `override.SetConfig` with `ms_blackhole_*` or `ms_inject_delay_*` | The daemon stays up and keeps talking to the MON | Yes | `ConfigHandle.Restore` |
 | An OSD runs a client's write after the client gave up | `override.SetConfig` with `osd_debug_inject_dispatch_delay_*` | The call ends with ETIMEDOUT; the OSD runs the write later, or discards it if the client disconnected | Yes | `ConfigHandle.Restore` |
 | One client session is fenced | `override.AddBlocklist` | The OSDs reject that session | Yes | `BlocklistHandle.Restore` |
-| A failed OSD stays up or in | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
+| Failed OSDs stay up or in across the cluster | `override.SetOSDFlag` (`nodown`, `noout`, ...) | Global map flags hold the OSD state | Yes | `OSDFlagHandle.Restore` |
+| One stopped OSD stays in | `override.SetIndividualOSDNoOut` (`noout`) | Suppresses automatic out marking for that OSD | Yes | `OSDFlagHandle.Restore` |
 | The cluster reports nearfull, backfillfull or full | `override.SetFullRatios` | `OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL` | Yes | `FullRatiosHandle.Restore` |
 | One OSD or MON filesystem runs out of bytes | `WithFilesystemLimit`, then the daemon's `ExhaustFilesystem` | Native ENOSPC; daemon failure and recovery need separate observations | Yes | `FilesystemExhaustion.Release`, then explicit daemon recovery |
 | A chosen OSD serves one PG, so a fault hits the serving target | `Pool.OverridePGPrimary`, then `OSDContainer.Stop` or `fault.Pause` of that OSD | The PG's acting primary is the chosen OSD; once that OSD is down, a survivor serves the PG | Yes | `PGPrimaryOverrideHandle.Restore` |
@@ -58,9 +58,18 @@ use `cleanupCtx` for a context that outlives the test's own context.
 Not supported at all: firewall rules, TCP resets, socket destruction, and any
 packet fault on host networks. The receiving side is shaped with
 `NetworkProfile.Direction` (`fault.Inbound`), and packets are recorded with
-[`capture`](../../capture/README.md). Without the netem helper, the alternatives are `InterruptNetwork`,
+[`capture`](capture.md). Without the netem helper, the alternatives are `InterruptNetwork`,
 a separate cluster network (`NetworkConfig.WithSeparateClusterNetwork` with
 `ceph.ClusterNetworkPlane`) and the [messenger options](#dropping-or-delaying-messages).
+
+## Choosing the OSD that serves an object
+
+A fault on one OSD affects an object only when that OSD serves the object's PG.
+`Pool.ObjectPlacement(ctx, namespace, object)` asks Ceph where the object maps; pass `""` for the default namespace.
+It reports the PG, the up and acting sets and their primaries at the returned OSDMap epoch, so pick the acting primary or a replica from it before injecting the fault.
+Ceph maps an object that was never written, so the mapping says nothing about stored data: check the bytes through the application client.
+The map can change at any time, so read the placement again after a change to the pool or the cluster.
+To make a chosen OSD of the acting set serve the PG, use `Pool.OverridePGPrimary` from the table above.
 
 ## Stopping and starting daemons
 
@@ -79,7 +88,7 @@ kept.
 
 ## Freezing a container
 
-[`fault.Pause`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#Pause) freezes every process of a
+`fault.Pause` freezes every process of a
 container like `docker pause`. Sockets stay open, so peers see silence instead
 of a closed connection.
 
@@ -127,7 +136,7 @@ What Ceph does with the frozen container:
 
 ## Limiting a container's CPU
 
-[`fault.ApplyCPULimit`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyCPULimit)
+`fault.ApplyCPULimit`
 lowers the CFS bandwidth of a running daemon or `WithClient` container, as
 `docker update --cpus` does, without restarting it. The process keeps its
 identity, memory and connections; it only gets less CPU time, so it answers
@@ -184,7 +193,7 @@ Refusals, all before any update is sent:
   settings. These are `ceph.ErrEnvironmentUnavailable`.
 
 To learn before the cluster starts whether the selected engine meets these
-prerequisites, use [`ceph/preflight`](../../ceph/preflight/README.md) with
+prerequisites, use [`ceph/preflight`](ceph-preflight.md) with
 `CapabilityCPULimit`: it applies the engine rules above to the engine
 information and reads the same files in a CPU-limited container.
 
@@ -202,7 +211,7 @@ its settings back. Restore before stopping, restarting or pausing the target.
 `fault.ApplyMemoryLimit` sets `memory.high` (`MemoryLimit.HighBytes`) for
 reclaim/throttling, `memory.max` (`MaxBytes`) for a hard ceiling, or both.
 Zero leaves a control unchanged; selected values must be positive,
-page-aligned and below the current baseline. The target must be a running
+multiples of 4096 bytes and below the current baseline. The target must be a running
 container owned by the cluster. Limits cover every process in that container.
 
 The helper uses the target image's Python 3 and sleep, runs privileged as
@@ -224,12 +233,12 @@ context. `Restore` puts back exact finite or unlimited baselines and removes
 the helper; it refuses foreign selected values or a restarted generation.
 Restore before restarting the daemon. It does not restart the daemon or
 recover lost data. Cluster teardown also restores outstanding leases.
-See [Live memory pressure and hard ceilings](../../fault/README.md#live-memory-pressure-and-hard-ceilings)
+See [Live memory pressure and hard ceilings](fault.md#live-memory-pressure-and-hard-ceilings)
 for the qualified engine configurations and their limits.
 
 ## Offsetting a MON's wall clock
 
-[`fault.ApplyClockOffset`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyClockOffset)
+`fault.ApplyClockOffset`
 moves the wall clock of one running MON process by a whole number of
 seconds, so that a test can watch the cluster and its SUT meet a MON whose
 clock is wrong: `MON_CLOCK_SKEW`, the timecheck, and the timing of leases and
@@ -243,7 +252,7 @@ never selected implicitly; `ceph.DaemonOptions.WithClockInstrumentation` arms
 one MON that `AddMonitor` adds:
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)),
@@ -329,7 +338,7 @@ Only MONs accept the instrumentation; `AddManager` refuses
 
 ## Interrupting a network endpoint
 
-[`fault.InterruptNetwork`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#InterruptNetwork) disconnects
+`fault.InterruptNetwork` disconnects
 one container from one cluster bridge without stopping it. `Restore`
 reconnects the same IP addresses and aliases, so the address Ceph advertised
 stays valid. Bridge mode only.
@@ -352,6 +361,13 @@ Typical uses:
   quorum, and the cut MONs rejoin after `Restore`.
 - `PublicNetworkPlane` on a `WithClient` container: the client loses the whole
   cluster.
+- `PublicNetworkPlane` on a `cephfs/kernelmount` or `rbd/krbd` fixture made
+  with `Config.HelperNetwork`: that one kernel client loses the cluster while
+  the engine's other kernel clients keep it. Without `HelperNetwork` the
+  kernel client lives in the engine daemon's network namespace and the fault
+  does not reach it; see
+  [CephFS kernel mounts](cephfs-kernelmount.md#network-of-the-kernel-client)
+  and [Kernel RBD mappings](rbd-krbd.md#network-of-the-kernel-client).
 - `ClusterNetworkPlane` on an OSD: it keeps its public listener while
   replication and heartbeats fail. With three or more OSDs on separate hosts,
   the MON marks it down after `osd_heartbeat_grace` and the OSD exits with
@@ -376,7 +392,7 @@ Traps:
 
 ## Delaying packets below Ceph
 
-[`fault.ApplyNetworkProfile`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyNetworkProfile) applies
+`fault.ApplyNetworkProfile` applies
 the kernel's netem qdisc to the packets one container sends on one cluster
 bridge. Ceph does not know about it: sessions stay up and peers see answers
 late, while the container's other bridge and other daemons are unaffected.
@@ -386,7 +402,7 @@ image such as `fault.NetemHelperImage`, which
 [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md)
 publishes for `linux/amd64` and `linux/arm64`. The helper runs in the target's
 network namespace with `NET_ADMIN`; the target keeps its own image and
-capabilities. [`ceph/preflight`](../../ceph/preflight/README.md) runs the
+capabilities. [`ceph/preflight`](ceph-preflight.md) runs the
 operation's netem preflight before the cluster starts:
 `CapabilityNetworkNetem` for any profile, and `CapabilityNetworkRate`,
 `CapabilityNetworkPacketFaults` or `CapabilityNetworkPeers` for a profile
@@ -418,7 +434,7 @@ without a network. Missing support wraps `fault.ErrNetemImageUnsupported`
 (`ceph.ErrImageCapability`), `fault.ErrNetemPermissionDenied` or
 `fault.ErrNetemKernelUnsupported` (`ceph.ErrEnvironmentUnavailable`); there is
 no fallback. The full table is in the
-[`fault` reference](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#ApplyNetworkProfile), and the
+`fault` reference, and the
 classification in [Classified errors](errors.md#image-capabilities-and-optional-extensions).
 Rootless engines, Podman and Docker Desktop's Enhanced Container Isolation may
 refuse `NET_ADMIN` or the namespace join.
@@ -471,7 +487,7 @@ cut, err := fault.ApplyNetworkProfile(ctx, cluster, mds, fault.NetworkProfile{
 Requests to the target still arrive, so a write may have run although its reply
 was lost: read the outcome back with another client before treating the
 operation as failed. Get peer addresses from a client's `ContainerIP` or from
-[`DaemonAddresses`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#DaemonAddresses). For an MDS path cut,
+`DaemonAddresses`. For an MDS path cut,
 see [MDS sessions](messenger-client-fixtures.md#mds-sessions).
 
 ### Direction and phase
@@ -629,9 +645,9 @@ serving local clients.
 
 | API | Endpoint removed | Kept |
 | --- | --- | --- |
-| [`rbdmirror.Daemon.InterruptPeerLink`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror#Daemon.InterruptPeerLink) | The `rbd-mirror` daemon's endpoint on the source cluster's public bridge | Its destination endpoint, leader election, peer and image policies |
-| [`cephfsmirror.Daemon.InterruptPeerLink`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror#Daemon.InterruptPeerLink) | The `cephfs-mirror` daemon's endpoint on the destination cluster's public bridge | Source filesystem, MGR registration, directory and peer policies |
-| [`multisite.Fixture.InterruptZoneLink`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite#Fixture.InterruptZoneLink) | The gateway's endpoint on the multisite HTTP bridge | The local S3 endpoint, realm and period |
+| `rbdmirror.Daemon.InterruptPeerLink` | The `rbd-mirror` daemon's endpoint on the source cluster's public bridge | Its destination endpoint, leader election, peer and image policies |
+| `cephfsmirror.Daemon.InterruptPeerLink` | The `cephfs-mirror` daemon's endpoint on the destination cluster's public bridge | Source filesystem, MGR registration, directory and peer policies |
+| `multisite.Fixture.InterruptZoneLink` | The gateway's endpoint on the multisite HTTP bridge | The local S3 endpoint, realm and period |
 
 The handles have the `InterruptNetwork` contract, and each fixture restores
 them in its own cleanup. Host-network fixtures are refused. A restored
@@ -640,11 +656,11 @@ endpoint does not mean the backlog is replicated: wait with `WaitReplayReady`,
 
 To cut one direction instead of a whole endpoint, use `ApplyNetworkProfile`
 with a `Peer` and a `Direction`, or for RGW
-[`multisite.Fixture.ApplyZoneLinkProfile`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite#Fixture.ApplyZoneLinkProfile),
+`multisite.Fixture.ApplyZoneLinkProfile`,
 which shapes only the packets one zone's gateway sends to another zone's
 gateway. The peer zone then stops receiving changes while it still pulls its
 own. For a cut of more than about 15 seconds, start the realm with a longer
-[sync lease period](../../rgw/multisite/README.md#sync-lease-period).
+[sync lease period](rgw-multisite.md#sync-lease-period).
 
 ## A routed boundary between logical zones
 
@@ -661,7 +677,7 @@ describes the topology, that check, the expected Ceph behaviour and the
 limits; start there for a test of a service across zones. Whether the engine
 starts the routers with their forwarding sysctls and grants the route agents
 `NET_ADMIN` can be observed before the cluster starts with
-[`ceph/preflight`](../../ceph/preflight/README.md) and
+[`ceph/preflight`](ceph-preflight.md) and
 `CapabilityZoneBoundary`.
 
 The zones share each bridge's subnet. Docker 28 and later drop, in the
@@ -671,7 +687,7 @@ Ceph's addresses.
 
 ## Delaying or failing an OSD's device
 
-[`fault/blockio`](../../fault/blockio/README.md) owns a disposable OSD main
+[`fault/blockio`](fault-blockio.md) owns a disposable OSD main
 device: a sparse backing file, a loop device and a device-mapper mapping
 held by a privileged keeper container from an explicitly selected helper
 image: `blockio.HelperImage`, the published one, or another image that meets
@@ -682,10 +698,9 @@ adds an OSD on that device to a cluster started without initial OSDs, and
 `Container.Restore` replaces with the linear one. The Docker host must
 already expose loop and device-mapper controls and register the targets; the
 fixture loads no kernel module. Restoring the table does not restart an OSD
-that an EIO fault aborted. The README gives the cleanup order and the native
-recipe. To learn before the cluster starts whether the selected engine has
+that an EIO fault aborted. Follow the [block I/O cleanup sequence](fault-blockio.md). To learn before the cluster starts whether the selected engine has
 these prerequisites, and to keep that answer with the test output, use
-[`ceph/preflight`](../../ceph/preflight/README.md) with
+[`ceph/preflight`](ceph-preflight.md) with
 `CapabilityBlockIODelay` or `CapabilityBlockIOEIO`.
 
 ## Dropping or delaying messages
@@ -823,11 +838,18 @@ in a fixed order and with each step's effective value journaled, composes
 settings: each has its own values and its own effect to prove, and the
 composition below already keeps everything a primitive would.
 
-The [runtime fault composition example](../../internal/integration/osd_runtime_fault_composition_integration_test.go)
-shows the complete apply and restore paths. For a blackhole fault, it enables
-debug logging first so the first dropped message is visible, then sets the
-option on the OSD. It stops before issuing the set if reading the container
-generation or the effective prior value fails.
+For a blackhole fault, set `debug_ms` to `10/10` first so the first dropped message is visible, then enable `ms_blackhole_client`.
+Restore the blackhole setting before the debug level.
+
+For a copy fault, raise `osd_op_history_size` to 1000 as a journaled step before the baseline copy.
+Cluster traffic can otherwise push the `copy-get` entries out of the default 20-operation history.
+Copy an object smaller than the default chunk, then lower `osd_copyfrom_max_chunk` below the object size and repeat the copy.
+Verify the smaller chunks and the copied bytes before enabling `osd_debug_inject_copyfrom_error`.
+Restore the injector first, then the chunk size.
+Repeat the copy and verify the bytes and original chunk size before restoring `osd_op_history_size` to its prior value.
+
+Use `osd.AdminSocket(ctx, "config", "get", option)` for each non-debug read and `osd.AdminSocket(ctx, "config", "set", option, value)` for the write.
+Stop before writing if either the container generation or the prior value is unavailable.
 
 Each step of such a composition:
 
@@ -850,10 +872,10 @@ after: with `ms_blackhole_client` on an OSD a client write times out (110) and
 the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 `osd_copyfrom_max_chunk` shows as `copy-get max <chunk>` operations in
 `dump_historic_ops` and a byte-identical copy; `osd_debug_inject_copyfrom_error`
-fails `rados cp`. `TestOSDRuntimeFaultComposition` in
-`internal/integration/osd_runtime_fault_composition_integration_test.go` runs
-both recipes, including a restarted OSD that the composition refuses to
-restore. An MDS has no `AdminSocket` method: run `ceph --admin-daemon
+fails `rados cp`.
+The integration test in `osd_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
+
+An MDS has no `AdminSocket` method: run `ceph --admin-daemon
 /var/run/ceph/ceph-mds.<name>.asok` in the MDS container through
 `Container.RunNativeCommand`, and pin its incarnation with the `id` (GID) of
 its admin socket `status`, which changes when it respawns.
@@ -874,7 +896,7 @@ its admin socket `status`, which changes when it respawns.
 
 ## Fencing a client session
 
-[`override.AddBlocklist`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/override#AddBlocklist) blocklists one
+`override.AddBlocklist` blocklists one
 exact session, so the OSDs reject it.
 
 ```golang
@@ -893,7 +915,7 @@ recovers is up to the client library, so most tests reconnect.
 
 ## Holding OSD map flags
 
-[`override.SetOSDFlag`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/override#SetOSDFlag) sets or clears one
+`override.SetOSDFlag` sets or clears one
 global flag (a `ceph.OSDFlag` constant) and restores its previous state.
 
 ```golang
@@ -911,13 +933,28 @@ if err != nil {
 | Placement change or recovery stays incomplete | `nobackfill` and `norecover` together (`nobackfill` alone does not stop log-based recovery of small PGs) |
 | No background scrub interferes | `noscrub`, `nodeep-scrub` (they also keep `DeepScrubPG` from finishing) |
 
-`noout` suppresses only automatic out marking; `OSDContainer.SetIn(ctx, false)`
-still marks the OSD out. Per-OSD, CRUSH-node and device-class flags (such as
-`osd add-noout osd.1`) are set with `cluster.Ceph` and undone by you.
+`noout` suppresses only automatic out marking. `OSDContainer.SetIn(ctx, false)`
+still marks the OSD out. To protect one owned OSD, call
+`override.SetIndividualOSDNoOut(ctx, cluster, osd.ID)`
+and restore the returned handle after the test. Avoid changing that bit
+with `cluster.Ceph` while the handle is active. For other per-OSD flags,
+CRUSH-node flags and device-class flags, use `cluster.Ceph` and undo the
+changes yourself.
 
 ## Making the cluster full
 
-[`override.SetFullRatios`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/override#SetFullRatios) lowers the
+Use `OSDContainer.Capacity(ctx)` to inspect the latest `osd df` report for one owned OSD.
+It covers all pools on that OSD. Use `Pool.Usage` for pool accounting and `Observer.FullRatios` for the policy thresholds.
+A sparse BlueStore block file can reach its logical capacity while the backing filesystem still has space.
+Check the filesystem independently when diagnosing host storage exhaustion.
+
+Ceph reports whole KiB. The byte fields retain that granularity, and a nil counter means the report omitted it.
+An out OSD or a reported total of zero makes `Capacity` return an error. Ceph can fill space fields with zeros before statistics arrive.
+Check for a positive total before interpreting zero available bytes as a full device.
+Wait for asynchronous reports before comparing samples from the same FSID, ID and UUID.
+Allocation, replication and background work can change the counters by a different amount than the client wrote.
+
+`override.SetFullRatios` lowers the
 nearfull, backfillfull and full thresholds, so a cluster with little data
 reports the full states without filling a device.
 
@@ -984,7 +1021,7 @@ store, and it differs from the full-ratio policy and BlueStore allocator
 exhaustion above.
 
 Retain the returned `FilesystemExhaustion`, including on error. Only
-`Status().Outcome == "byte-ceiling"` establishes a write that returned
+`Status().Outcome == ceph.ExhaustionOutcomeByteCeiling` establishes a write that returned
 ENOSPC with no available bytes and free inodes. Budget exhaustion, OOM,
 inode exhaustion or an incomplete result does not establish that condition.
 `Release` removes the owned filler after its writer has stopped; retry
@@ -994,13 +1031,32 @@ or restore quorum. Perform recovery explicitly and check the SUT's data.
 These tmpfs ceilings reserve no RAM and may encounter memory pressure before
 ENOSPC; budget total store and process memory against the engine. Ordinary
 volume-backed offline tools/checkpoints, shared OSD in-memory storage and
-MemStore cannot be combined with this backend. See
-[Independently bounded daemon filesystems](../../ceph/README.md#independently-bounded-daemon-filesystems)
-for allocation limits, keeper lifetime and cleanup.
+MemStore cannot be combined with this backend.
+
+The limit applies to each daemon, including later additions. It is independent
+of the sparse BlueStore block size. The engine must support local tmpfs volumes
+and the essential image must include Python 3. Each keeper runs without network
+access. The backend needs no host mount, privileged container or module
+loading. Rootless or managed engines may refuse local tmpfs volumes. The
+filesystem limits do not bound daemon RSS or reserve physical memory. A
+tmpfs can swap. Use ordinary volumes for retained replacement and offline tools. Losing a keeper or restarting the engine can lose data. The fixture
+refuses further operations after the keeper generation changes.
+
+Set a timeout of at most two minutes and a byte budget no greater than the
+filesystem ceiling plus 64 KiB. Check the allocation result, descriptor closure
+and block and inode counts before drawing conclusions. A second fill requires
+release of the first. Release fences delayed writes and removes only the
+identified filler after the writer gives up its lock. A failed status query
+leaves the outcome unknown. Verify daemon identity as well as acknowledged
+data after recovery. Cluster teardown removes the filesystems only after
+confirming that their users are gone.
+See FilesystemFill
+and FilesystemExhaustion
+for the request and cleanup contracts.
 
 ## Damaging a replica
 
-[`fault.InjectObjectDataError`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/fault#InjectObjectDataError)
+`fault.InjectObjectDataError`
 makes one replica of one object unreadable for scrub and recovery through
 Ceph's `injectdataerr`. No disk is touched and no OSD stops.
 
@@ -1056,14 +1112,14 @@ Traps:
 
 ## Removing an OSD or marking it out
 
-[`OSDContainer.Remove`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.Remove) drains, stops,
+`OSDContainer.Remove` drains, stops,
 purges and removes an OSD. At least one other owned, container-backed OSD
 with a matching native registration must remain outside removal or detach.
 If the drain times out because the remaining OSDs cannot hold the data, add
 capacity or adjust pool replication and retry `Remove`. Once a purge has been
 issued, finish cleanup before calling `AddOSD`.
 
-[`OSDContainer.SetIn`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.SetIn)`(ctx, false)`
+`OSDContainer.SetIn``(ctx, false)`
 marks an OSD out while it keeps running. During that time wait with
 `WaitForPGClean`; `WaitForClean` cannot pass while an owned OSD is out. For
 an abrupt loss, `Stop` the OSD instead.
@@ -1074,8 +1130,8 @@ Neither wait looks at an individual OSD:
 
 | Wait | OSD condition | PG condition |
 | --- | --- | --- |
-| [`WaitForClean`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Observer.WaitForClean) | The cluster status counts as many OSDs in total, up and in as the fixture owned at the start of the wait. These are three cluster-wide numbers; no OSD ID or UUID is read. | At least one PG, all exactly `active+clean`. |
-| [`WaitForPGClean`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Observer.WaitForPGClean) | None. | At least one PG, all exactly `active+clean`. |
+| `WaitForClean` | The cluster status counts as many OSDs in total, up and in as the fixture owned at the start of the wait. These are three cluster-wide numbers; no OSD ID or UUID is read. | At least one PG, all exactly `active+clean`. |
+| `WaitForPGClean` | None. | At least one PG, all exactly `active+clean`. |
 
 Both also need an available MGR. Choose by what the test has to establish:
 
@@ -1095,7 +1151,7 @@ Both also need an available MGR. Choose by what the test has to establish:
   have recovered without it.
 - **The OSD the test stopped is the one that returned.** Equal counts do not
   identify an OSD. Read
-  [`OSDStates`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Observer.OSDStates)
+  `OSDStates`
   and compare the entry of that OSD. `expect.OSDs` selected from a baseline
   taken before the fault pins the native UUID, so an ID that a replacement
   re-registered does not pass:
@@ -1124,12 +1180,12 @@ Both also need an available MGR. Choose by what the test has to establish:
 
   To check the stopped OSD alone, select only its baseline entry and leave
   `Exact` unset. The evaluation is one observation and does not poll; see
-  [OSD membership](../../ceph/expect/README.md#osd-membership) in the `expect`
+  [OSD membership](ceph-expect.md#osd-membership) in the `expect`
   package.
 
 ## Making an MDS read-only
 
-[`cephfs.MDS.ForceReadOnly`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/cephfs#MDS.ForceReadOnly)
+`cephfs.MDS.ForceReadOnly`
 sends `force_readonly` to the current GID of an owned MDS that holds the only
 active rank of its filesystem. The daemon keeps its rank and its sessions; a new client reads
 existing files, and its writes and other metadata mutations fail with EROFS
@@ -1150,7 +1206,7 @@ existing files, and its writes and other metadata mutations fail with EROFS
 The MDS evicts a silent client after `session_timeout` (60 s) or
 `session_autoclose` (300 s). These are MDS map settings, so `override.SetConfig`
 cannot change them;
-[`session.OverrideTimeouts`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session#OverrideTimeouts)
+`session.OverrideTimeouts`
 shortens them for one filesystem, to no less than 30 s.
 
 ```golang
@@ -1190,7 +1246,7 @@ if err != nil {
 
 ## Handing over an RBD exclusive lock
 
-[`rbd.ImageClients`](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rbd#ImageClients) reads an image's
+`rbd.ImageClients` reads an image's
 watchers and locks. With `fault.Pause` and `override.AddBlocklist` it
 reproduces an unresponsive client that holds the exclusive lock.
 
@@ -1224,9 +1280,15 @@ if err != nil {
   an unfenced old owner asks for the lock back, gets it, and its write
   succeeds.
 - Watchers and locks are two separate reads, so poll for a stable answer
-  during a handover. `expect.ImageClients` in
-  [`rbd/expect`](../../rbd/expect/README.md) evaluates one read against the
+  during a handover. The name is resolved once, to `ImageID`, and both
+  lists are read from that ID's header object; a failed lock read returns
+  the ID and the watchers with its error. `expect.ImageClients` in
+  [`rbd/expect`](rbd-expect.md) evaluates one read against the
   expected owner, its watch and departed watchers, and names each difference.
+- A kernel RBD client (`rbd/krbd`) needs no pause: fence its session,
+  break its stale lock and unmap it before `fence.Restore`, as
+  [Handing writes over to a replacement](rbd-krbd.md#handing-writes-over-to-a-replacement)
+  describes.
 
 ## Observing the effect
 
@@ -1236,6 +1298,7 @@ if err != nil {
 | `OSDStates`, `OSDFlags` | Up/in state and weight of owned OSDs, global flags |
 | `Pool.PGs` | PG states, up/acting sets and primaries |
 | `QuorumStatus`, `ManagerStatus` | MON quorum and the active MGR |
+| `MonitorContainer.LocalStatus` | One MON's local view during an election or loss of quorum. Check peers and client outcomes before inferring an outage. |
 | `cephfs.Filesystem.MDSStatus`, `session.List` | Rank ownership, standbys and client sessions |
 | `BlocklistEntries`, `ObjectWatchers`, `rbd.ImageClients` | Fencing, watches and locks |
 
@@ -1244,17 +1307,14 @@ them under a deadline instead of asserting once.
 
 ## Related APIs
 
-- [`fault`](../../fault/README.md): `Pause`, `ApplyCPULimit`, `ApplyIOLimit`, `ApplyMemoryLimit`, `InterruptNetwork`, `ApplyNetworkProfile`, `ApplyZoneProfile`, `InjectObjectDataError`.
-- [`fault/blockio`](../../fault/blockio/README.md): delay and EIO faults on an owned OSD device.
-- [Regional zones](regional-zones.md): `ceph.WithZoneConfig`, `Container.Zones`, `Container.WithZone`.
-- [`override`](../../override/README.md): `SetConfig`, `SetMessengerPolicy`, `AddBlocklist`, `SetFullRatios`, `SetOSDFlag`.
-- [`ceph`](../../ceph/README.md): scrub helpers, `OSDContainer.Remove`, `OSDContainer.Release`,
-  `OSDContainer.SetIn`, bounded filesystems and `ExhaustFilesystem`.
-- [`rbd`](../../rbd/README.md), [`rbd/mirror`](../../rbd/mirror/README.md),
-  [`cephfs`](../../cephfs/README.md), [`cephfs/mirror`](../../cephfs/mirror/README.md),
-  [`rgw/multisite`](../../rgw/multisite/README.md).
-- [Host network and native clients](host-network.md): which faults work in host mode.
+- [`ceph`](cluster.md): scrub helpers, `OSDContainer.Remove`, `OSDContainer.Release`, `OSDContainer.SetIn`, bounded filesystems and `ExhaustFilesystem`.
 - [Contexts, ownership and cleanup](contexts-and-cleanup.md): handles returned with errors.
+- [`fault`](fault.md): `Pause`, `ApplyCPULimit`, `ApplyIOLimit`, `ApplyMemoryLimit`, `InterruptNetwork`, `ApplyNetworkProfile`, `ApplyZoneProfile`, `InjectObjectDataError`.
+- [`fault/blockio`](fault-blockio.md): delay and EIO faults on an owned OSD device.
+- [Host network and native clients](host-network.md): which faults work in host mode.
+- [`override`](override.md): `SetConfig`, `SetMessengerPolicy`, `AddBlocklist`, `SetFullRatios`, `SetOSDFlag`.
+- [`rbd`](rbd.md), [`rbd/mirror`](rbd-mirror.md), [`cephfs`](cephfs.md), [`cephfs/mirror`](cephfs-mirror.md), [`rgw/multisite`](rgw-multisite.md).
+- [Regional zones](regional-zones.md): `ceph.WithZoneConfig`, `Container.Zones`, `Container.WithZone`.
 - [Running native commands](native-commands.md): anything without a typed API.
 
 ## Limiting an OSD's I/O

@@ -23,69 +23,13 @@ import (
 
 // invalidCallSites is the number of non-test call sites of
 // servicehook.Invalid in each package, measured by AST; a package has no bare
-// invalid function left.
-//
-// Counts cover the retained standalone service callers. The 65 call sites of
-// the former cephfs package are now split across cephfs and the packages it
-// was decomposed into. The 64 call sites of the former rgw package are split
-// across rgw and its packages in the same way, with one more in rgw: the
-// refusal of a root user's account from another cluster or gateway scope.
-// S3 key handles add two refusals in rgw and three in rgw/internal/gwbase.
-// rgw has eight more for the input, ownership, replaced-target and
-// outside-edit refusals of its rate-limit overrides, and thirteen more for the
-// input, existing-role, tracked-name, ownership, replaced-role and
-// outside-edit refusals of its roles. The watches add their configuration,
-// unstarted-Stop and ending-read refusals: one more in cephfs for its MDS
-// watch, which share mdsWatchInvalid; one more in cephfs for the MDS
-// read-only fault, whose input, ownership, target and recreated-filesystem
-// refusals share mdsReadOnlyInvalid; three more in cephfs/subvolume for its
-// clone watch; five more in rbd/mirror for its receiver and image watches
-// (an invalid configuration, Stop of an unstarted watch, a terminated mirror,
-// a terminated cluster and a receiver cohort without a daemon); and five more
-// in cephfs/mirror for the refused config, path, fixture and unstarted Stop
-// of its directory watch and for cephFSRefusal, the one refusal of a nil or
-// terminated mirror or a terminated cluster that ends a watch or a wait and
-// that every public method of the mirror shares.
-// cephfs/quiesce and cephfs/snapschedule have four more each for their
-// watches: the unstarted handle, the refused config, Stop of an unstarted
-// watch and the ownership loss that ends one.
-// cephfs/session has nine more: the refused admission of a filesystem that
-// is no longer the cluster's active owned one, and the input, held-override,
-// unavailable-handle, untracked, replaced-filesystem and outside-edit
-// refusals of its required client features override, and five more for its
-// session watch: the nil filesystem, the refused config, a zero client ID,
-// Stop of an unstarted watch and the ownership loss that ends one. Session
-// admission also classifies a filesystem with no constructed cluster. RBD
-// classifies a cache client socket path that exceeds the librbd address limit
-// and a cache path or public socket claimed by a competing setup. RGW
-// placement refuses an unavailable gateway generation before restart and a
-// committed period outside the expected lineage. Subvolume and group removal
-// share one refusal for a directory with an outstanding pin override. RBD
-// namespace removal classifies its refusal of a foreign, unconfirmed or nil
-// namespace, which Namespace.Remove and RemoveNamespace share.
-// The CephFS admissions classify their refusals in fsbase: Admit classifies a
-// nil core, a refused handle and an identity refusal, and the shared override
-// restore its unavailable-handle, already-active, untracked and
-// replaced-filesystem refusals, so the session overrides keep only their own
-// input and outside-edit refusals there. cephfs classifies the unavailable
-// MDS handle and the owner and identity refusals of the status read that
-// MDSStatus, its watch and the read-only fault share, and a subvolume pin
-// handle classifies its unavailable restore. The RGW typed operations admit
-// through gwbase.Admit and AdmitCreation, which classify a gateway without a
-// cluster, and ValidateAdmin classifies a replaced container handle; users
-// and accounts share gwbase.CheckQuotaLimits for their quota limits, the
-// generation-checked gateway restart classifies a gateway that is not
-// running, and an inactive user or account, an unowned root account, an
-// account-owned user quota, an unconfirmed placement and a placement user
-// default's class and empty tag list are classified where they are refused.
-// Of the watch refusals counted above, the refused configuration and Stop of
-// an unstarted watch are classified once in servicehook.WatchSettings and
-// WatchNotStarted, so the service packages no longer call Invalid for them.
+// invalid function left. The map is the one record of the counts: a change
+// that adds or removes a classified refusal updates its package's value.
 var invalidCallSites = map[string]int{
-	"rbd": 31, "cephfs": 31, "rgw": 49,
-	"cephfs/subvolume": 32, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 9,
-	"cephfs/session": 9, "cephfs/snapschedule": 14,
-	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 5, "rgw/internal/gwbase": 21,
+	"rbd": 34, "cephfs": 36, "rgw": 63,
+	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 10,
+	"cephfs/session": 8, "cephfs/snapschedule": 14,
+	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,
 	"rbd/mirror": 31, "cephfs/mirror": 15,
 }
 

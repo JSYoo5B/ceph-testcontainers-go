@@ -1,0 +1,521 @@
+package krbd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+)
+
+// probeHelper returns a completed child command inside a successful
+// supervisor reply. Cleanup finds no mapping for this partial fixture.
+type probeHelper struct {
+	testcontainers.Container
+	probe supervised.Result
+	calls []string
+}
+
+func (h *probeHelper) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if !clustertest.Supervised(args) || len(args) < 8 {
+		return 1, nil, errors.New("expected a supervised command")
+	}
+	cmd := args[6:]
+	switch {
+	case slices.Equal(cmd, []string{"cat", "/proc/filesystems"}):
+		h.calls = append(h.calls, "probe")
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope(h.probe.Stdout, h.probe.Stderr, h.probe.ExitCode, false, false)), nil
+	case len(cmd) == 7 && cmd[4] == "observe" && cmd[5] == "record":
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope(h.probe.Stdout, nil, 0, false, false)), nil
+	case len(cmd) == 7 && cmd[4] == "unmap" && cmd[5] == "record":
+		h.calls = append(h.calls, "unmap")
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope([]byte(`{"status":"ok","outcome":"released"}`), nil, 0, false, false)), nil
+	default:
+		h.calls = append(h.calls, cmd[0])
+		return 1, nil, errors.New("unexpected helper command")
+	}
+}
+
+func (h *probeHelper) Terminate(context.Context, ...testcontainers.TerminateOption) error {
+	h.calls = append(h.calls, "terminate")
+	return nil
+}
+
+func TestExt4Registered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		exit   int
+		stdout string
+		want   error
+	}{
+		"registered":            {0, "\text4\n", nil},
+		"absent":                {0, "", ceph.ErrEnvironmentUnavailable},
+		"failed with ext4":      {1, "\text4\n", ceph.ErrNativeFailure},
+		"failed without output": {1, "", ceph.ErrNativeFailure},
+	} {
+		t.Run(name, func(t *testing.T) {
+			helper := &probeHelper{probe: supervised.Result{ExitCode: tc.exit, Stdout: []byte(tc.stdout)}}
+			c := &Container{Container: helper}
+			if err := c.checkRegistration(t.Context(), "ext4", false); !errors.Is(err, tc.want) {
+				t.Fatalf("ext4 probe returned %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
+	for mode, fs := range map[string]*Ext4{
+		"create": {SizeMiB: 64, FormatImage: "formatter"},
+		"clone":  {Source: &SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}},
+	} {
+		for output, stdout := range map[string]string{"partial": "\text4\n", "empty": ""} {
+			t.Run(mode+"/"+output, func(t *testing.T) {
+				helper := &probeHelper{probe: supervised.Result{ExitCode: 1, Stdout: []byte(stdout), Stderr: []byte("read failed")}}
+				c := &Container{Container: helper, RecordID: "record", config: Config{Pool: "pool", Image: "dest", Filesystem: fs},
+					runRBD: func(args []string) (supervised.Result, error) {
+						helper.calls = append(helper.calls, strings.Join(args, " "))
+						return supervised.Result{}, errors.New("unexpected RBD command")
+					},
+				}
+				err := c.prepareImage(t.Context())
+				var failure *ceph.NativeFailure
+				if !errors.As(err, &failure) || failure.Program != "cat" || failure.ExitCode != 1 || failure.Reason != "read failed" {
+					t.Errorf("missing probe failure: %v", err)
+				}
+				if c.owned.started {
+					t.Error("claimed an image after a failed probe")
+				}
+				if err := c.Terminate(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(helper.calls, []string{"probe", "unmap", "terminate"}) {
+					t.Errorf("helper and RBD commands: %v", helper.calls)
+				}
+			})
+		}
+	}
+}
+
+func TestValidate(t *testing.T) {
+	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
+	base := Config{Cluster: cluster, Client: client, Pool: "krbd", Image: "subject"}
+	config, err := validate("img", base)
+	if err != nil || config.Timeout != defaultTimeout {
+		t.Fatalf("valid config: %+v, %v", config, err)
+	}
+	for name, mutate := range map[string]func(*Config){
+		"no cluster":         func(c *Config) { c.Cluster = nil },
+		"no client":          func(c *Config) { c.Client = nil },
+		"no pool":            func(c *Config) { c.Pool = "" },
+		"image path":         func(c *Config) { c.Image = "a/b" },
+		"bad namespace":      func(c *Config) { c.Namespace = "a/b" },
+		"writable snapshot":  func(c *Config) { c.Snapshot = "s" },
+		"exclusive readonly": func(c *Config) { c.Exclusive, c.ReadOnly = true, true },
+		"negative timeout":   func(c *Config) { c.Timeout = -1 },
+	} {
+		c := base
+		mutate(&c)
+		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := validate("", base); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("no image: %v", err)
+	}
+	snapshot := base
+	snapshot.Snapshot, snapshot.ReadOnly = "s", true
+	if _, err := validate("img", snapshot); err != nil {
+		t.Errorf("read-only snapshot: %v", err)
+	}
+}
+
+func TestRunNeedsOneConfig(t *testing.T) {
+	if _, err := Run(t.Context(), "img"); err == nil {
+		t.Fatal("Run without WithConfig succeeded")
+	}
+	if _, err := Run(t.Context(), "img", WithConfig(Config{}), WithConfig(Config{})); err == nil {
+		t.Fatal("Run with two WithConfig succeeded")
+	}
+}
+
+func TestMapFailure(t *testing.T) {
+	unsupported := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 6, "error": "rbd: sysfs write failed\nrbd: map failed: (6) No such device or address"}`)}
+	if err := mapFailure(unsupported); !errors.Is(err, ceph.ErrUnsupported) {
+		t.Errorf("unsupported features: %v", err)
+	}
+	other := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 1, "error": "rbd: map failed: (1) Operation not permitted"}`)}
+	if err := mapFailure(other); !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "nothing was mapped") {
+		t.Errorf("other failure: %v", err)
+	}
+	// rbd device map exits with the low byte of ENOTSUPP (524) and prints it
+	// in full; only a non-AES key makes that a missing kernel cipher.
+	keyType := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 12, "key_type": 2, "error": "rbd: sysfs write failed\nrbd: map failed: (524) Unknown error 524"}`)}
+	var classified *ceph.OperationError
+	if err := mapFailure(keyType); !errors.Is(err, ceph.ErrEnvironmentUnavailable) || !errors.As(err, &classified) || classified.Capability != "Cephx key type" {
+		t.Errorf("aes256k key refused: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"aes key":           `{"code": 12, "key_type": 1, "error": "rbd: map failed: (524) Unknown error 524"}`,
+		"no key type":       `{"code": 12, "error": "rbd: map failed: (524) Unknown error 524"}`,
+		"ENOMEM":            `{"code": 12, "key_type": 2, "error": "rbd: map failed: (12) Cannot allocate memory"}`,
+		"EACCES":            `{"code": 13, "key_type": 2, "error": "rbd: map failed: (13) Permission denied"}`,
+		"not the last line": `{"code": 12, "key_type": 2, "error": "rbd: map failed: (524) Unknown error 524\nrbd: other"}`,
+	} {
+		err := mapFailure(kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(raw)})
+		if !errors.Is(err, ceph.ErrNativeFailure) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTerminateNil(t *testing.T) {
+	var c *Container
+	if err := c.Terminate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateFilesystem(t *testing.T) {
+	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
+	fresh := func() *Ext4 {
+		return &Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750}
+	}
+	clone := func() *Ext4 {
+		return &Ext4{Source: &SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}}
+	}
+	base := Config{Cluster: cluster, Client: client, Pool: "krbd", Image: "volume"}
+	for name, f := range map[string]*Ext4{"fresh": fresh(), "clone": clone()} {
+		c := base
+		c.Filesystem = f
+		if _, err := validate("img", c); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, mutate := range map[string]func(*Config){
+		"snapshot":              func(c *Config) { c.Filesystem = fresh(); c.Snapshot = "s" },
+		"read-only":             func(c *Config) { c.Filesystem = fresh(); c.ReadOnly = true },
+		"no size":               func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).SizeMiB = 0 },
+		"no formatter":          func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).FormatImage = "" },
+		"mode with type bits":   func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).Mode = 0o750 | 1<<31 },
+		"negative owner":        func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).UID = -1 },
+		"clone with size":       func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).SizeMiB = 64 },
+		"clone with formatter":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).FormatImage = "debian" },
+		"clone with owner":      func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).UID = 1000 },
+		"clone without snap":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Snapshot = "" },
+		"clone with bad image":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Image = "a/b" },
+		"clone without pool":    func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Pool = "" },
+		"clone with bad space":  func(c *Config) { c.Filesystem = clone(); c.Filesystem.(*Ext4).Source.Namespace = "a/b" },
+		"bad destination image": func(c *Config) { c.Filesystem = fresh(); c.Image = "a@b" },
+	} {
+		c := base
+		mutate(&c)
+		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestFilesystemHandOffNeedsMount refuses the hand-offs, the remount and the
+// observation of a fixture that holds no confirmed filesystem mount, and the
+// raw device hand-off of a filesystem fixture.
+func TestFilesystemHandOffNeedsMount(t *testing.T) {
+	unmounted := &Container{confirmed: true, config: Config{Filesystem: &Ext4{}}}
+	req := &testcontainers.GenericContainerRequest{}
+	if err := unmounted.WithMount("/data")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("WithMount without a mount: %v", err)
+	}
+	if err := unmounted.WithDevice("/dev/xvdb")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("WithDevice of a filesystem fixture: %v", err)
+	}
+	if err := unmounted.Remount(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("Remount without a mount: %v", err)
+	}
+	if _, _, err := unmounted.ObserveMount(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("ObserveMount without a mount: %v", err)
+	}
+	mounted := &Container{confirmed: true, mounted: true, Mount: kernelclient.RBDMount{MountPoint: "/run/ctg-kernel-clients/mounts/x"},
+		config: Config{Filesystem: &Ext4{}}}
+	if err := mounted.WithMount("data")(req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("relative target: %v", err)
+	}
+	if err := mounted.WithMount("/data")(req); err != nil || req.HostConfigModifier == nil {
+		t.Fatalf("WithMount of a mounted fixture: %v", err)
+	}
+	host := &container.HostConfig{}
+	req.HostConfigModifier(host)
+	if len(host.Mounts) != 1 || host.Mounts[0].Source != mounted.Mount.MountPoint || host.Mounts[0].Target != "/data" || host.Mounts[0].ReadOnly {
+		t.Fatalf("the hand-off is %+v", host.Mounts)
+	}
+}
+
+func TestCreateFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		result supervised.Result
+		kind   error
+	}{
+		"unprotected":   {supervised.Result{ExitCode: 22, Stderr: []byte("rbd: clone error: (22) Invalid argument\n2026 -1 librbd: parent snapshot must be protected")}, ceph.ErrInvalidRequest},
+		"missing":       {supervised.Result{ExitCode: 2, Stderr: []byte("rbd: error opening pool: (2) No such file or directory")}, ceph.ErrInvalidRequest},
+		"other failure": {supervised.Result{ExitCode: 5, Stderr: []byte("rbd: create error: (5) Input/output error")}, ceph.ErrNativeFailure},
+	} {
+		if err := createFailure("op", "clone", tc.result); !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), "partial image under the reserved name") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestClaim claims an image under the reserved name only with the parent
+// that the fixture's own create or clone gives it, and reports any other
+// image as retained without claiming it.
+func TestClaim(t *testing.T) {
+	type parent = struct {
+		Pool      string `json:"pool"`
+		Namespace string `json:"pool_namespace"`
+		Image     string `json:"image"`
+		ID        string `json:"id"`
+		Snapshot  string `json:"snapshot"`
+		Trash     bool   `json:"trash"`
+	}
+	source := &SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base", ImageID: "aa", SnapshotID: 4}
+	for name, tc := range map[string]struct {
+		source *SnapshotSource
+		found  *imageInfo
+		claim  bool
+	}{
+		"created":              {nil, &imageInfo{ID: "c1"}, true},
+		"created as clone":     {nil, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, false},
+		"clone":                {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "base"}}, true},
+		"clone without parent": {source, &imageInfo{ID: "c1"}, false},
+		"clone of another":     {source, &imageInfo{ID: "c1", Parent: &parent{ID: "bb", Snapshot: "base"}}, false},
+		"clone of snapshot":    {source, &imageInfo{ID: "c1", Parent: &parent{ID: "aa", Snapshot: "other"}}, false},
+	} {
+		c := &Container{owned: ownedImage{started: true, uncertain: true, succeeded: true, reserved: "ctg-fs-x"}, Prepared: PreparedImage{Pool: "krbd", Parent: tc.source}}
+		err := c.claim("op", tc.found)
+		claimed := err == nil && !c.owned.uncertain && c.Prepared.ID == "c1"
+		retainedErr := errors.Is(err, kernelclient.ErrUnresolved) && c.owned.uncertain && c.Prepared.ID == "" && !c.owned.removed
+		if claimed != tc.claim || (!tc.claim && !retainedErr) {
+			t.Errorf("%s: %v, owned %+v, prepared %+v", name, err, c.owned, c.Prepared)
+		}
+	}
+}
+
+// TestTerminateKeepsUnresolvedOutcome returns the unresolved outcome of the
+// Terminate that removed the helper again on every later call.
+func TestTerminateKeepsUnresolvedOutcome(t *testing.T) {
+	retainedErr := retained("op", "the image %s stays", "x")
+	c := &Container{helperOff: true, terminal: retainedErr}
+	for range 2 {
+		if err := c.Terminate(t.Context()); !errors.Is(err, kernelclient.ErrUnresolved) {
+			t.Fatalf("a later Terminate returned %v", err)
+		}
+	}
+	if err := (&Container{helperOff: true}).Terminate(t.Context()); err != nil {
+		t.Fatalf("a released fixture's later Terminate returned %v", err)
+	}
+}
+
+// TestTrashMoveFailure retries only an EBUSY refusal, which librbd returns
+// before it moves anything, and reports every other failed trash move as
+// retained with no known outcome, since librbd can fail after it added the
+// trash entry.
+func TestTrashMoveFailure(t *testing.T) {
+	busy := supervised.Result{ExitCode: ebusy, Stderr: []byte("rbd: error: image still has watchers")}
+	for name, tc := range map[string]struct {
+		moved   supervised.Result
+		expired bool
+		retry   bool
+		known   bool
+		kind    error
+	}{
+		"busy":         {busy, false, true, true, nil},
+		"busy expired": {busy, true, false, true, ceph.ErrNativeFailure},
+		"io error":     {supervised.Result{ExitCode: 5, Stderr: []byte("rbd: deferred delete error: (5) Input/output error")}, false, false, false, kernelclient.ErrUnresolved},
+		"stale":        {supervised.Result{ExitCode: 116, Stderr: []byte("rbd: deferred delete error: (116) Stale file handle")}, true, false, false, kernelclient.ErrUnresolved},
+	} {
+		retry, known, err := trashMoveFailure("op", "krbd/img", "c1", tc.moved, tc.expired)
+		if retry != tc.retry || known != tc.known || (tc.kind == nil) != (err == nil) || (tc.kind != nil && !errors.Is(err, tc.kind)) {
+			t.Errorf("%s: retry %v known %v err %v", name, retry, known, err)
+		}
+		if !tc.known && (err == nil || !strings.Contains(err.Error(), "no known outcome")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// failingHelper is a helper container whose removal fails a given number of
+// times.
+type failingHelper struct {
+	testcontainers.Container
+	failures int
+}
+
+func (h *failingHelper) Terminate(context.Context, ...testcontainers.TerminateOption) error {
+	if h.failures > 0 {
+		h.failures--
+		return errors.New("helper removal failed")
+	}
+	return nil
+}
+
+// TestTerminateKeepsUnknownTrashMove keeps a trash move with no known
+// outcome reported, and changes the image no further, when the helper's
+// removal fails and Terminate runs again: the failed move may have left the
+// owned ID in the trash, which a later removal would otherwise remove by ID.
+func TestTerminateKeepsUnknownTrashMove(t *testing.T) {
+	var calls [][]string
+	inTrash := false
+	c := &Container{
+		Container: &failingHelper{failures: 1},
+		released:  true,
+		owned:     ownedImage{started: true, reserved: "ctg-fs-x"},
+		Prepared:  PreparedImage{Pool: "krbd", ID: "c1"},
+		runRBD: func(args []string) (supervised.Result, error) {
+			calls = append(calls, args)
+			switch args[0] + " " + args[1] {
+			case "trash ls":
+				if inTrash {
+					return supervised.Result{Stdout: []byte(`[{"id":"c1","name":"fs"}]`)}, nil
+				}
+				return supervised.Result{Stdout: []byte(`[]`)}, nil
+			case "info --format":
+				return supervised.Result{Stdout: []byte(`{"id":"c1","name":"fs"}`)}, nil
+			case "trash mv":
+				// The move failed after it added the trash entry.
+				inTrash = true
+				return supervised.Result{ExitCode: 5, Stderr: []byte("rbd: deferred delete error: (5) Input/output error")}, nil
+			}
+			return supervised.Result{ExitCode: 1}, nil
+		},
+	}
+	if err := c.Terminate(t.Context()); !errors.Is(err, kernelclient.ErrUnresolved) || !strings.Contains(err.Error(), "helper removal failed") {
+		t.Fatalf("the first Terminate returned %v", err)
+	}
+	first := len(calls)
+	for range 2 {
+		if err := c.Terminate(t.Context()); !errors.Is(err, kernelclient.ErrUnresolved) || !strings.Contains(err.Error(), "no known outcome") {
+			t.Fatalf("a later Terminate returned %v", err)
+		}
+	}
+	if len(calls) != first {
+		t.Fatalf("a later Terminate ran rbd %q", calls[first:])
+	}
+	if !c.helperOff || c.owned.removed {
+		t.Fatalf("helper removed %v, image removed %v", c.helperOff, c.owned.removed)
+	}
+}
+
+func TestFilesystemCarrier(t *testing.T) {
+	type wrapped struct{ Filesystem }
+	for _, value := range []Filesystem{(*Ext4)(nil), wrapped{Ext4{SizeMiB: 64, FormatImage: "formatter"}}} {
+		if err := validateFilesystem(WithConfig(Config{Filesystem: value}).config); err == nil {
+			t.Fatalf("accepted %T", value)
+		}
+	}
+	for _, pointer := range []bool{false, true} {
+		s := SnapshotSource{Pool: "pool", Image: "original", Snapshot: "snap", ImageID: "abc", SnapshotID: 7}
+		f := Ext4{Source: &s}
+		var v Filesystem = f
+		if pointer {
+			v = &f
+		}
+		option := WithConfig(Config{Filesystem: v})
+		s.Image, s.ImageID, s.SnapshotID = "other", "xyz", 8
+		f.Source = nil
+		got := option.config.Filesystem.(Ext4)
+		if got.Source == nil || got.Source.Image != "original" || got.Source.ImageID != "abc" || got.Source.SnapshotID != 7 {
+			t.Fatalf("caller redirected source: %+v", got.Source)
+		}
+	}
+}
+
+func TestXFSPlan(t *testing.T) {
+	src := SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}
+	option := WithConfig(Config{Filesystem: &XFS{Source: &src}})
+	src.Image = "changed"
+	plan, err := filesystemOf(option.config.Filesystem)
+	if err != nil || plan.kind != "xfs" || plan.Source.Image != "seed" || plan.validate() != nil {
+		t.Fatalf("clone %+v: %v", plan, err)
+	}
+	fresh := XFS{SizeMiB: 512, FormatImage: "formatter"}
+	plan, err = filesystemOf(fresh)
+	if err != nil || plan.validate() != nil || plan.formatCommand("id", plan.SizeMiB) != `set -e
+mkdir /tmp/krbd-id
+cd /tmp/krbd-id
+mkfs.xfs -q -K -m uuid=id -d file=1,name=volume,size=512m </dev/null
+dd if=volume of=/dev/xvdb bs=1M conv=sparse,fsync` {
+		t.Fatalf("formatter %+v: %v", plan, err)
+	}
+	for _, fs := range []Filesystem{(*XFS)(nil), XFS{}, XFS{Source: &src, Mode: 0755}, XFS{Source: &src, FormatImage: "formatter"}, XFS{Source: &src, SizeMiB: 512}} {
+		if validateFilesystem(Config{Filesystem: fs}) == nil {
+			t.Fatalf("accepted %+v", fs)
+		}
+	}
+}
+
+func TestObserveLostMapping(t *testing.T) {
+	for _, state := range []string{"absent", "replaced"} {
+		h := &probeHelper{probe: supervised.Result{Stdout: []byte(`{"status":"ok","state":"` + state + `"}`)}}
+		c := &Container{Container: h, RecordID: "record", confirmed: true}
+		if _, err := c.Observe(t.Context()); !errors.Is(err, ErrMappingLost) || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), state) {
+			t.Fatalf("%s: %v", state, err)
+		}
+	}
+	if _, err := (&Container{}).Observe(t.Context()); errors.Is(err, ErrMappingLost) || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+}
+
+// TestObserveUnreadableRecord returns the owner's refusal of a record that
+// cannot be read, not a lost mapping: the mapping may still exist.
+func TestObserveUnreadableRecord(t *testing.T) {
+	h := &probeHelper{probe: supervised.Result{Stdout: []byte(`{"status":"refused","kind":"environment","message":"the owner record cannot be read"}`)}}
+	c := &Container{Container: h, RecordID: "record", confirmed: true}
+	if _, err := c.Observe(t.Context()); err == nil || errors.Is(err, ErrMappingLost) || !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+		t.Fatalf("an unreadable record: %v", err)
+	}
+}
+func TestFormatterStartError(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.New("registry unavailable"), errors.New("cannot connect to Docker")} {
+		if err := formatterStartError(t.Context(), cause); errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, cause) {
+			t.Fatal(err)
+		}
+	}
+	missing := errors.New(`OCI runtime create failed: exec: "sleep": executable file not found in $PATH`)
+	if err := formatterStartError(t.Context(), missing); !errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, missing) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := formatterStartError(ctx, missing); !errors.Is(err, context.Canceled) || errors.Is(err, ceph.ErrImageCapability) {
+		t.Fatal(err)
+	}
+}
+
+func TestBtrfsPlan(t *testing.T) {
+	src := SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}
+	option := WithConfig(Config{Filesystem: &Btrfs{Source: &src}})
+	src.Image = "changed"
+	plan, err := filesystemOf(option.config.Filesystem)
+	if err != nil || plan.kind != "btrfs" || plan.Source.Image != "seed" || plan.validate() != nil {
+		t.Fatalf("clone %+v: %v", plan, err)
+	}
+	fresh := Btrfs{SizeMiB: 512, FormatImage: "formatter"}
+	plan, err = filesystemOf(fresh)
+	if err != nil || plan.validate() != nil || plan.formatCommand("id", plan.SizeMiB) != "mkfs.btrfs -q -K -U id /dev/xvdb </dev/null 2>&1" {
+		t.Fatalf("formatter %+v: %v", plan, err)
+	}
+	for _, fs := range []Filesystem{(*Btrfs)(nil), Btrfs{}, Btrfs{Source: &src, Mode: 0755}, Btrfs{Source: &src, FormatImage: "formatter"}, Btrfs{Source: &src, SizeMiB: 512}} {
+		if validateFilesystem(Config{Filesystem: fs}) == nil {
+			t.Fatalf("accepted %+v", fs)
+		}
+	}
+}

@@ -23,7 +23,7 @@ var faultRegistryMethods = map[string][]string{
 	"held":              {"append"},
 	"undo":              {"r.held", "mu.Unlock", "entry.undo(ctx)", "mu.Lock", "entry.undo(ctx)", "append", "fmt.Errorf", "make"},
 	// The two checks that need only the registry; the caller holds Container.mu.
-	"refuseInstanceFaults": {"r.openInstanceFault", "fmt.Errorf"},
+	"refuseInstanceFaults": {"r.openInstanceFault", "invalidRequest"},
 	"poolDeleteOverride":   {"configOverrideKey"},
 }
 
@@ -89,23 +89,25 @@ func TestFaultRegistryMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 //	"hook"   its doc comment says the caller holds the lock or the cluster is
 //	         not shared
 var faultRegistryCallers = map[string]stateCaller{
-	"Container.terminate":             {"takes", []string{"undo"}},
-	"Container.detachOSD":             {"takes", []string{"refuseInstanceFaults"}},
-	"Container.deletePool":            {"hook", []string{"poolDeleteOverride", "reserve", "settle"}},
-	"faultHooks.Reserve":              {"hook", []string{"reserve"}},
-	"faultHooks.Settle":               {"hook", []string{"settle"}},
-	"faultHooks.Release":              {"hook", []string{"release"}},
-	"unitAccess.UnitFaults":           {"hook", []string{"handles"}},
-	"overrideHooks.Reserve":           {"hook", []string{"reserve"}},
-	"overrideHooks.Settle":            {"hook", []string{"settle"}},
-	"overrideHooks.Release":           {"hook", []string{"release"}},
-	"overrideHooks.Tracks":            {"hook", []string{"tracks"}},
-	"unitAccess.UnitHeld":             {"hook", []string{"handles"}},
-	"Pool.applyPGPrimaryLocked":       {"holds", []string{"reserve", "settle"}},
-	"PGPrimaryOverrideHandle.Restore": {"takes", []string{"release", "tracks"}},
-	"Container.minCompatLease":        {"holds", []string{"handles"}},
-	"Container.raiseMinCompat":        {"holds", []string{"reserve", "settle"}},
-	"Container.leaveMinCompatLease":   {"holds", []string{"release"}},
+	"Container.terminate":              {"takes", []string{"undo"}},
+	"Container.detachOSD":              {"takes", []string{"refuseInstanceFaults"}},
+	"Container.deletePool":             {"hook", []string{"poolDeleteOverride", "reserve", "settle"}},
+	"faultHooks.Reserve":               {"hook", []string{"reserve"}},
+	"faultHooks.Settle":                {"hook", []string{"settle"}},
+	"faultHooks.Release":               {"hook", []string{"release"}},
+	"unitAccess.UnitFaults":            {"hook", []string{"handles"}},
+	"overrideHooks.Reserve":            {"hook", []string{"reserve"}},
+	"overrideHooks.Settle":             {"hook", []string{"settle"}},
+	"overrideHooks.Release":            {"hook", []string{"release"}},
+	"overrideHooks.Tracks":             {"hook", []string{"tracks"}},
+	"unitAccess.UnitHeld":              {"hook", []string{"handles"}},
+	"Pool.overridePolicyLocked":        {"holds", []string{"release", "reserve", "settle"}},
+	"PoolPolicyOverrideHandle.Restore": {"takes", []string{"release", "tracks"}},
+	"Pool.applyPGPrimaryLocked":        {"holds", []string{"reserve", "settle"}},
+	"PGPrimaryOverrideHandle.Restore":  {"takes", []string{"release", "tracks"}},
+	"Container.minCompatLease":         {"holds", []string{"handles"}},
+	"Container.raiseMinCompat":         {"holds", []string{"reserve", "settle"}},
+	"Container.leaveMinCompatLease":    {"holds", []string{"release"}},
 
 	"Container.restorePoolDeletePermission": {"hook", []string{"poolDeleteOverride", "release"}},
 }

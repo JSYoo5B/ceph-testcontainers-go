@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 )
 
 // SchemaVersion is the Report.SchemaVersion of this package's reports. It
@@ -80,6 +82,20 @@ const (
 	// default paths: an atomic RENAME_NOREPLACE on the container filesystem
 	// at the cache path and at the socket directory.
 	CapabilityImmutableObjectCache Capability = "immutable-object-cache"
+	// CapabilityKernelRBD is a kernel RBD mapping (rbd device map with the
+	// noudev option) from a privileged client container that binds the
+	// engine's /dev: the engine kernel's registered rbd driver and its
+	// control file, a devtmpfs where the kernel creates the device node, and
+	// CAP_SYS_ADMIN in the initial user namespace. It does not establish
+	// that a map succeeds, that an image's features suit krbd or that Ceph
+	// authentication works. Request.Filesystem adds the preparation checks.
+	CapabilityKernelRBD Capability = "kernel.rbd"
+	// CapabilityKernelCephFS is a CephFS kernel mount (mount(2) of type ceph)
+	// from a privileged client container: the engine kernel's registered
+	// ceph filesystem type and CAP_SYS_ADMIN in the initial user namespace.
+	// It does not establish that a mount succeeds or that Ceph
+	// authentication works.
+	CapabilityKernelCephFS Capability = "kernel.cephfs"
 )
 
 // capabilities are the capabilities of a Request other than
@@ -88,7 +104,7 @@ var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
 	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityPacketCapture,
-	CapabilityIPv6, CapabilityImmutableObjectCache,
+	CapabilityIPv6, CapabilityImmutableObjectCache, CapabilityKernelRBD, CapabilityKernelCephFS,
 }
 
 // Level selects how far Observe looks.
@@ -126,9 +142,10 @@ type Images struct {
 	Capture string
 	// Ceph is the caller-selected Ceph image of the fixture, such as an aggregate or a
 	// role image that carries python3, for CapabilityCPULimit, CapabilityIOLimit,
-	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6 and
-	// CapabilityImmutableObjectCache, whose operations run in a Ceph
-	// container.
+	// CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6,
+	// CapabilityImmutableObjectCache, CapabilityKernelRBD and
+	// CapabilityKernelCephFS, whose operations run in a Ceph container. For
+	// the kernel clients it is the client image that maps or mounts.
 	Ceph string
 }
 
@@ -147,7 +164,8 @@ func imageField(capability Capability) string {
 		return "Zone"
 	case CapabilityPacketCapture:
 		return "Capture"
-	case CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache:
+	case CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityIPv6, CapabilityImmutableObjectCache,
+		CapabilityKernelRBD, CapabilityKernelCephFS:
 		return "Ceph"
 	}
 	return ""
@@ -174,6 +192,10 @@ type Request struct {
 	Level        Level
 	Images       Images
 	HostAddress  string
+	// Filesystem selects the same preparation as krbd.Config.Filesystem for
+	// CapabilityKernelRBD. Nil checks raw mapping alone. A fresh volume adds
+	// filesystem registration and formatter lookup, a clone only registration.
+	Filesystem krbd.Filesystem
 }
 
 // State is the conclusion of one check or one capability.
@@ -204,9 +226,9 @@ const (
 	KindEnvironment Kind = "environment"
 	// KindImage is a missing image prerequisite, which an operation reports
 	// as ceph.ErrImageCapability. ObserveImages judges its requested image
-	// contracts; Observe retains its released block I/O image gate and its
-	// other capabilities judge the engine only. An image that cannot run
-	// those engine probes leaves their checks StateUnknown.
+	// contracts. Observe checks the block I/O image and the formatter of
+	// a fresh kernel RBD volume. An image that cannot run an engine probe
+	// leaves that check StateUnknown.
 	KindImage Kind = "image"
 )
 
@@ -315,6 +337,45 @@ const (
 	// CheckKeyImmutableObjectCacheSocketDirectory is RENAME_NOREPLACE in the
 	// directory of the default socket.
 	CheckKeyImmutableObjectCacheSocketDirectory CheckKey = "immutable-object-cache.socket-directory"
+
+	// CheckKeyKernelRBDHelperStart is the start of the helper with the
+	// privileged configuration of a mapping's client container, which binds
+	// the engine's /dev.
+	CheckKeyKernelRBDHelperStart CheckKey = "kernel.rbd.helper-start"
+	// CheckKeyKernelRBDDriver is the rbd driver that the engine kernel
+	// registers, as a module or built in: its bus in sysfs. A fixture that
+	// cannot confirm it fails with a kernelclient.GateError whose Key is
+	// kernelclient.GateRBDDriver, this check's key; so do the other kernel
+	// prerequisite checks below with their kernelclient.GateKey.
+	CheckKeyKernelRBDDriver CheckKey = CheckKey(kernelclient.GateRBDDriver)
+	// CheckKeyKernelRBDControl is write access to the bus control file that
+	// rbd device map writes. The probe checks it and never writes it. Its
+	// fixture key is kernelclient.GateRBDControl.
+	CheckKeyKernelRBDControl CheckKey = CheckKey(kernelclient.GateRBDControl)
+	// CheckKeyKernelRBDDevices is a devtmpfs at the helper's /dev, where
+	// the kernel creates the device node of a mapping without udev. Its
+	// fixture key is kernelclient.GateRBDDevices.
+	CheckKeyKernelRBDDevices CheckKey = CheckKey(kernelclient.GateRBDDevices)
+	// CheckKeyKernelRBDPrivileges is the helper's effective CAP_SYS_ADMIN
+	// in the initial user namespace. Its fixture key is
+	// kernelclient.GateRBDPrivileges.
+	CheckKeyKernelRBDPrivileges CheckKey = CheckKey(kernelclient.GateRBDPrivileges)
+	// CheckKeyKernelRBDFilesystem checks the selected filesystem registration.
+	CheckKeyKernelRBDFilesystem CheckKey = "kernel.rbd.filesystem"
+	// CheckKeyKernelRBDFormatter checks the fresh volume formatter image for its mkfs tool.
+	CheckKeyKernelRBDFormatter CheckKey = "kernel.rbd.formatter"
+
+	// CheckKeyKernelCephFSHelperStart is the start of the helper with the
+	// privileged configuration of a mount's client container.
+	CheckKeyKernelCephFSHelperStart CheckKey = "kernel.cephfs.helper-start"
+	// CheckKeyKernelCephFSFilesystem is the ceph filesystem type that the
+	// engine kernel registers, as a module or built in. Its fixture key is
+	// kernelclient.GateCephFSFilesystem.
+	CheckKeyKernelCephFSFilesystem CheckKey = CheckKey(kernelclient.GateCephFSFilesystem)
+	// CheckKeyKernelCephFSPrivileges is the helper's effective CAP_SYS_ADMIN
+	// in the initial user namespace. Its fixture key is
+	// kernelclient.GateCephFSPrivileges.
+	CheckKeyKernelCephFSPrivileges CheckKey = CheckKey(kernelclient.GateCephFSPrivileges)
 )
 
 // Source names the observation that concluded a check.
@@ -498,6 +559,10 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if err := validate(&request, hooks); err != nil {
 		return nil, err
 	}
+	fs, err := filesystemRequirements(request)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	report := &Report{
@@ -507,6 +572,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 		Process:       Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH},
 	}
 	report.Checks = plan(request.Capabilities)
+	fs.plan(report)
 	var errs []error
 	engine, info, err := c.inspect(ctx, report)
 	if engine != nil {
@@ -518,7 +584,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if info {
 		errs = append(errs, inspectLevel(report, request)...)
 		if request.Level == LevelHelper {
-			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report)...)
+			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report, fs)...)
 		}
 	}
 	notRun(report)

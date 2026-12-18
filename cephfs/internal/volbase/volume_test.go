@@ -151,8 +151,9 @@ func receiver(fn *ast.FuncDecl) string {
 // and BeginObservation) admits, through fsbase.Core.AdmitActive, which owns
 // the predicate and the lifetime, and admit takes, releases or unlocks no lock
 // itself; nothing reads the exported descriptor or calls Admit directly; no
-// production code installs or captures a native identity; and only the pin
-// restoration reads under the setup gate without an admission.
+// production code installs or captures a native identity; and only pin and
+// file quota restoration read completion state under the setup gate before
+// admission. Both require admission to inspect or change native state.
 func TestSubvolumeAdmissionHasOneOwnerAndKeepsItsPredicateLocal(t *testing.T) {
 	sites := map[string][]string{}
 	var begin *ast.FuncDecl
@@ -182,8 +183,10 @@ func TestSubvolumeAdmissionHasOneOwnerAndKeepsItsPredicateLocal(t *testing.T) {
 	}
 	want := map[string][]string{
 		"AdmitActive":   {"admit"},
-		"WithSetupGate": {"PinOverrideHandle.Restore"},
+		"WithSetupGate": {"FileQuotaOverrideHandle.Restore", "PinOverrideHandle.Restore"},
 	}
+	// The source files come from a map. Keep the exact set and multiplicity.
+	slices.Sort(sites["WithSetupGate"])
 	if !reflect.DeepEqual(sites, want) {
 		t.Errorf("shared admission sites changed: %v, want %v", sites, want)
 	}

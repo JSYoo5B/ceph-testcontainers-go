@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -126,22 +127,18 @@ func osdUp(ctx context.Context, cluster *ceph.Container) (string, uint32, map[in
 	if err != nil {
 		return "", 0, nil, err
 	}
-	var dump struct {
-		FSID  string `json:"fsid"`
-		Epoch uint32 `json:"epoch"`
-		OSDs  []struct {
-			ID int `json:"osd"`
-			Up int `json:"up"`
-		} `json:"osds"`
+	dump, err := parseOSDMap(out)
+	if err != nil {
+		return "", 0, nil, err
 	}
-	if err := json.Unmarshal(out, &dump); err != nil {
-		return "", 0, nil, fmt.Errorf("osd dump: %w", err)
+	if dump.FSID == "" || dump.Epoch < 0 || dump.Epoch > math.MaxUint32 {
+		return "", 0, nil, fmt.Errorf("invalid osd dump identity or epoch")
 	}
 	up := map[int]bool{}
 	for _, osd := range dump.OSDs {
-		up[osd.ID] = osd.Up == 1
+		up[osd.OSD] = osd.Up == 1
 	}
-	return dump.FSID, dump.Epoch, up, nil
+	return dump.FSID, uint32(dump.Epoch), up, nil
 }
 
 // runOSDReplicationPeerPathCut cuts only the primary's packets to its

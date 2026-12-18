@@ -503,21 +503,26 @@ func gone(t *testing.T, pid int, what string) {
 
 // nativeWaiter publishes its PID and a descendant's PID below pids/name and
 // waits; only a kill or its 20 second bound ends it.
-const nativeWaiter = `import os,subprocess,sys,time
+// Skip site initialization and fork directly so both PIDs are published
+// within the short child budget even on a busy test host.
+const nativeWaiter = `import os,sys,time
 pids,name=sys.argv[1],sys.argv[2]
 def publish(role,pid):
  path=os.path.join(pids,name+'.'+role)
  with open(path+'.tmp','w') as f: f.write(str(pid))
  os.rename(path+'.tmp',path)
-child=subprocess.Popen([sys.executable,'-c','import time\nd=time.monotonic()+20\nwhile time.monotonic()<d: time.sleep(0.05)'])
-publish('descendant',child.pid)
+child=os.fork()
+if child==0:
+ time.sleep(20)
+ os._exit(0)
+publish('descendant',child)
 publish('command',os.getpid())
 deadline=time.monotonic()+20
 while time.monotonic()<deadline: time.sleep(0.01)
 `
 
 func waiterCommand(target *nativeTarget, name string, timeout time.Duration) NativeCommand {
-	return NativeCommand{Argv: []string{"python3", "-c", nativeWaiter, target.pids(), name}, Timeout: timeout,
+	return NativeCommand{Argv: []string{"python3", "-S", "-c", nativeWaiter, target.pids(), name}, Timeout: timeout,
 		MaxStdout: 4096, MaxStderr: 4096, Label: "waiter " + name}
 }
 
@@ -1188,5 +1193,42 @@ func TestNativeCommandLostReceiptAfterTheCommandRan(t *testing.T) {
 				t.Fatal("the call kept its invocation")
 			}
 		})
+	}
+}
+
+// roleExitTarget returns a supervisor exit and counts the real cancel protocol calls.
+type roleExitTarget struct {
+	testcontainers.Container
+	code, stops int
+}
+
+func (f *roleExitTarget) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if len(args) > 3 && args[2] == supervised.CancelScript && strings.HasPrefix(args[3], supervised.MarkerDir+"/") {
+		f.stops++
+		return 0, nil, nil
+	}
+	return f.code, bytes.NewReader(nil), nil
+}
+
+// A signal that killed the supervisor (137) is no category: the command may
+// still have run, so the error is the supervisor's exit with its code, after
+// one confirmed stop. The launch failures are classified without a stop.
+func TestOwnedRoleSupervisorSettlement(t *testing.T) {
+	for _, owner := range []*Container{nil, {}} {
+		for _, tc := range []struct {
+			code, stops int
+			kind        error
+		}{{137, 1, nil}, {supervised.LaunchFailedExit, 0, ErrImageCapability}, {supervised.LaunchUnavailableExit, 0, ErrEnvironmentUnavailable}, {127, 0, ErrImageCapability}} {
+			target := &roleExitTarget{code: tc.code}
+			_, err := (serviceHooks{}).RunOwnedRoleCommand(t.Context(), owner, target, "role", 5, 1024, "missing")
+			var pending *NativeCommandUnstoppedError
+			if err == nil || errors.As(err, &pending) || target.stops != tc.stops || tc.kind != nil && !errors.Is(err, tc.kind) {
+				t.Fatalf("code %d stops %d err %v", tc.code, target.stops, err)
+			}
+			var exit *supervised.ExitError
+			if tc.kind == nil && (classified(err) || !errors.As(err, &exit) || exit.Code != tc.code) {
+				t.Fatalf("code %d: want the unclassified supervisor exit, got %v", tc.code, err)
+			}
+		}
 	}
 }

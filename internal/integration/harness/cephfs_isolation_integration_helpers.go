@@ -3,7 +3,6 @@
 package harness
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -36,12 +35,7 @@ func CephFSIsolationJSON(t *testing.T, ctx context.Context, client testcontainer
 	if err != nil || code != 0 {
 		t.Fatalf("native probe %v: exit=%d error=%v output=%s", args, code, err, out)
 	}
-	var last []byte
-	for _, line := range bytes.Split(out, []byte("\n")) {
-		if line = bytes.TrimSpace(line); bytes.HasPrefix(line, []byte("{")) {
-			last = line
-		}
-	}
+	last := []byte(LastJSONLine(string(out)))
 	result := map[string]any{}
 	if err := json.Unmarshal(last, &result); err != nil {
 		t.Fatalf("probe output %s: %v", out, err)

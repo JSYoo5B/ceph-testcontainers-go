@@ -50,8 +50,8 @@ func (c *Container) startInitialOSDs(ctx context.Context) error {
 	for i, launch := range launches {
 		ids[i] = launch.osd.ID
 	}
-	if err := (osdMap{c.conn()}).waitUp(ctx, ids); err != nil {
-		return err
+	if pending, err := (osdMap{c.conn()}).waitUpPending(ctx, ids); err != nil {
+		return withStartupContext(ctx, "readiness", err, osdStartupTargets(launches, pending)...)
 	}
 	for _, launch := range launches {
 		if err := (osdMap{c.conn()}).assignDeviceClass(ctx, launch.osd); err != nil {
@@ -95,7 +95,7 @@ func (c *Container) finishInitialManagers(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	if err := (daemonMaps{c.conn()}).waitManagerRegistered(ctx, daemonName(0)); err != nil {
-		return err
+		return withStartupContext(ctx, "readiness", err, c.managerStartupTarget(daemonName(0)))
 	}
 	for i := 1; i < c.settings.managers; i++ {
 		name := daemonName(i)
@@ -103,8 +103,18 @@ func (c *Container) finishInitialManagers(ctx context.Context) error {
 			return err
 		}
 		if err := (daemonMaps{c.conn()}).waitManagerRegistered(ctx, name); err != nil {
-			return err
+			return withStartupContext(ctx, "readiness", err, c.managerStartupTarget(name))
 		}
 	}
 	return nil
+}
+
+// managerStartupTarget is the startup target of the owned MGR name. The
+// caller holds c.mu.
+func (c *Container) managerStartupTarget(name string) startupTarget {
+	target := startupTarget{name: "mgr." + name}
+	if mgr := c.members.roster.manager(name); mgr != nil {
+		target.container = mgr.Container
+	}
+	return target
 }

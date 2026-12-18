@@ -90,7 +90,7 @@ func (f *fakeSnapSchedule) apply(args []string) (int, string) {
 	case command == "fs dump --format json":
 		return 0, fmt.Sprintf(`{"filesystems":[{"id":%d,"mdsmap":{"fs_name":"tc","max_mds":1,"metadata_pool":1,"data_pools":[2],"info":{}}}],"standbys":[]}`, f.fsID)
 	case command == "osd pool ls detail --format json":
-		return 0, `[{"pool_id":1,"pool_name":"metadata","type":1,"size":2,"min_size":1,"pg_num":8},{"pool_id":2,"pool_name":"data","type":1,"size":2,"min_size":1,"pg_num":8}]`
+		return 0, `[{"pool_id":1,"pool_name":"metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`
 	case command == "mgr module ls --format json":
 		return 0, `{"always_on_modules": [], "enabled_modules": ["snap_schedule"], "disabled_modules": []}`
 	case command == "mgr dump --format json":

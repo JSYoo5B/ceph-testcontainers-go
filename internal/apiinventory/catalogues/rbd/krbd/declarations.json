@@ -1,0 +1,138 @@
+{
+  "schema": "ceph-api-naming/v2",
+  "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
+  "package": "rbd/krbd",
+  "count": 19,
+  "entries": [
+    {
+      "current": "rbd/krbd.Btrfs",
+      "kind": "type",
+      "proposed": "rbd/krbd.Btrfs",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Config",
+      "kind": "type",
+      "proposed": "rbd/krbd.Config",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container",
+      "kind": "type",
+      "proposed": "rbd/krbd.Container",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container.Observe",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*kernelclient.RBDMapping, error)",
+      "receiver": "*Container",
+      "proposed": "rbd/krbd.Container.Observe",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container.ObserveMount",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*kernelclient.RBDMount, []kernelclient.Holder, error)",
+      "receiver": "*Container",
+      "proposed": "rbd/krbd.Container.ObserveMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container.Remount",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*Container",
+      "proposed": "rbd/krbd.Container.Remount",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container.Terminate",
+      "kind": "method",
+      "signature": "func(ctx context.Context, opts ...testcontainers.TerminateOption) error",
+      "receiver": "*Container",
+      "proposed": "rbd/krbd.Container.Terminate",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container.WithDevice",
+      "kind": "method",
+      "signature": "func(path string) testcontainers.CustomizeRequestOption",
+      "receiver": "*Container",
+      "proposed": "rbd/krbd.Container.WithDevice",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Container.WithMount",
+      "kind": "method",
+      "signature": "func(target string) testcontainers.CustomizeRequestOption",
+      "receiver": "*Container",
+      "proposed": "rbd/krbd.Container.WithMount",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.ErrMappingLost",
+      "kind": "var",
+      "proposed": "rbd/krbd.ErrMappingLost",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Ext4",
+      "kind": "type",
+      "proposed": "rbd/krbd.Ext4",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Filesystem",
+      "kind": "type",
+      "proposed": "rbd/krbd.Filesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Option",
+      "kind": "type",
+      "proposed": "rbd/krbd.Option",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Option.Customize",
+      "kind": "method",
+      "signature": "func(*testcontainers.GenericContainerRequest) error",
+      "receiver": "Option",
+      "proposed": "rbd/krbd.Option.Customize",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.PreparedImage",
+      "kind": "type",
+      "proposed": "rbd/krbd.PreparedImage",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.Run",
+      "kind": "function",
+      "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error)",
+      "proposed": "rbd/krbd.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.SnapshotSource",
+      "kind": "type",
+      "proposed": "rbd/krbd.SnapshotSource",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.WithConfig",
+      "kind": "function",
+      "signature": "func(config Config) Option",
+      "proposed": "rbd/krbd.WithConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.XFS",
+      "kind": "type",
+      "proposed": "rbd/krbd.XFS",
+      "decision": "baseline"
+    }
+  ]
+}

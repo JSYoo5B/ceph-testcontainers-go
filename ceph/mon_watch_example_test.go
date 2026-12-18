@@ -15,7 +15,7 @@ import (
 // MON out of the quorum but still in the monmap advances the test. This
 // example is compiled, not run.
 func ExampleObserver_WatchMonitors() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)))
 	if cluster != nil {
@@ -48,13 +48,13 @@ func ExampleObserver_WatchMonitors() {
 		if event.Kind == ceph.WatchGap {
 			continue // an election in progress, not an empty quorum
 		}
-		evaluation, err := expect.Monitors{Quorum: []string{stopped.DaemonName}}.Evaluate(event.Status)
+		evaluation, err := expect.Monitors{Quorum: []string{stopped.DaemonName}}.Evaluate(*event.Payload)
 		if err != nil {
 			panic(err)
 		}
 		// The MON is still a member and is out of the quorum.
 		if slices.ContainsFunc(evaluation.Mismatches, func(m expect.MonitorMismatch) bool { return m.Reason == expect.MonitorMismatchOutOfQuorum }) {
-			fmt.Printf("mon.%s left quorum %v at election epoch %d (baseline %d)\n", stopped.DaemonName, event.Status.QuorumNames, event.Status.ElectionEpoch, baseline.Status.ElectionEpoch)
+			fmt.Printf("mon.%s left quorum %v at election epoch %d (baseline %d)\n", stopped.DaemonName, event.Payload.QuorumNames, event.Payload.ElectionEpoch, baseline.Payload.ElectionEpoch)
 			return
 		}
 	}

@@ -130,7 +130,7 @@ var startupIdentityCallers = map[string]stateCaller{
 	"monitorGenerations":      {"fact", []string{"ownedLabel"}},
 	"startManager":            {"fact", []string{"ownedLabel"}},
 	"probeManagerRelease":     {"fact", []string{"ownedLabel"}},
-	"startService":            {"fact", []string{"ownedLabel"}},
+	"startServiceLocked":      {"fact", []string{"ownedLabel"}},
 	"terminate":               {"fact", []string{"ownerID", "removeLabeledContainers"}},
 }
 

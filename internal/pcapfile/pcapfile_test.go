@@ -177,7 +177,7 @@ func TestRecordBoundRefusesOversizedDeclaredLength(t *testing.T) {
 	data = binary.LittleEndian.AppendUint32(data, 0xfffffff0)
 	data = binary.LittleEndian.AppendUint32(data, 0xfffffff0)
 	report := check(t, data, Limits{MaxRecordBytes: 1024})
-	if report.Status != Malformed || !strings.Contains(report.Reason, "exceeds the 1024-byte record bound") || report.BytesRead != int64(len(data)) {
+	if report.Status != RecordLimitExceeded || !strings.Contains(report.Reason, "exceeds the 1024-byte record bound") || report.BytesRead != int64(len(data)) {
 		t.Fatalf("report %+v", report)
 	}
 }
@@ -237,7 +237,7 @@ func FuzzValidate(f *testing.F) {
 			t.Fatal(err)
 		}
 		switch report.Status {
-		case Valid, Malformed, Unsupported, LimitExceeded:
+		case Valid, Malformed, Unsupported, LimitExceeded, RecordLimitExceeded:
 		default:
 			t.Fatalf("no verdict: %+v", report)
 		}
@@ -374,5 +374,18 @@ func TestReadErrorAtExactStructureBoundary(t *testing.T) {
 				t.Fatalf("report %+v err %v", report, err)
 			}
 		})
+	}
+}
+
+func TestRecordBoundAfterStructuralChecks(t *testing.T) {
+	for _, tc := range []struct {
+		snap, original uint32
+		want           Status
+	}{{8, 6, RecordLimitExceeded}, {5, 6, Malformed}, {8, 5, Malformed}} {
+		c := newCapture(binary.LittleEndian, magicMicro)
+		c.snaplen = tc.snap
+		if got := check(t, c.add([]byte("abcdef"), tc.original).bytes(), Limits{MaxRecordBytes: 4}); got.Status != tc.want {
+			t.Fatalf("%+v: %+v", tc, got)
+		}
 	}
 }

@@ -16,7 +16,7 @@ import (
 // the test; it proves election only, not that any image replays. This example
 // is compiled, not run.
 func ExampleContainer_WatchReceivers() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	source, err := rbd.Run(ctx, image)
 	if source != nil {
@@ -63,7 +63,7 @@ func ExampleContainer_WatchReceivers() {
 		if event.Kind == ceph.WatchGap {
 			continue
 		}
-		if leader := event.Status.LeaderDaemonName; leader != "" && leader != ready.LeaderDaemonName {
+		if leader := event.Payload.LeaderDaemonName; leader != "" && leader != ready.LeaderDaemonName {
 			fmt.Printf("%s took over from %s (event %d)\n", leader, ready.LeaderDaemonName, event.Sequence)
 			return
 		}

@@ -3,18 +3,14 @@
 package integration_test
 
 import (
-	"errors"
 	"fmt"
-	"math"
 	"net/netip"
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
@@ -144,49 +140,9 @@ func zoneSortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// zoneRouteLookup is what ip route get reports for one destination: the
-// gateway (invalid for an on-link destination), the device and the source.
-type zoneRouteLookup struct {
-	Dest, Via, Src netip.Addr
-	Dev            string
-}
-
-// parseRouteGet reads the first line of `ip route get <dest>`.
-func parseRouteGet(out string) (zoneRouteLookup, error) {
-	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return zoneRouteLookup{}, errors.New("ip route get printed nothing")
-	}
-	var lookup zoneRouteLookup
-	dest, err := netip.ParseAddr(fields[0])
-	if err != nil {
-		return zoneRouteLookup{}, fmt.Errorf("ip route get line %q: %w", line, err)
-	}
-	lookup.Dest = dest
-	for i := 1; i+1 < len(fields); i++ {
-		switch fields[i] {
-		case "via":
-			if lookup.Via, err = netip.ParseAddr(fields[i+1]); err != nil {
-				return zoneRouteLookup{}, fmt.Errorf("ip route get line %q: %w", line, err)
-			}
-		case "src":
-			if lookup.Src, err = netip.ParseAddr(fields[i+1]); err != nil {
-				return zoneRouteLookup{}, fmt.Errorf("ip route get line %q: %w", line, err)
-			}
-		case "dev":
-			lookup.Dev = fields[i+1]
-		}
-	}
-	if lookup.Dev == "" {
-		return zoneRouteLookup{}, fmt.Errorf("ip route get line %q names no device", line)
-	}
-	return lookup, nil
-}
-
 // checkRouteLookup compares a lookup with the expected path: through via, or
 // on-link when via is invalid, on dev and from src.
-func checkRouteLookup(got zoneRouteLookup, dest, via, src netip.Addr, dev string) error {
+func checkRouteLookup(got harness.ZoneLookup, dest, via, src netip.Addr, dev string) error {
 	switch {
 	case got.Dest != dest:
 		return fmt.Errorf("lookup is for %s, not %s", got.Dest, dest)
@@ -249,66 +205,6 @@ func interfaceWithAddress(out string, addr netip.Addr) (string, error) {
 }
 
 type zoneRTT = harness.ZoneRTT
-
-func zoneComplete(s zoneRTT) error {
-	if s.Requested == 0 || s.OK != s.Requested {
-		return fmt.Errorf("%d of %d probes completed", s.OK, s.Requested)
-	}
-	return nil
-}
-
-// checkZoneControl says whether a path kept its baseline round trip: every
-// probe completed and the median moved by no more than three times the
-// baseline's p10-p90 spread, or 1 ms when the baseline is tighter.
-func checkZoneControl(base, observed zoneRTT) error {
-	if err := zoneComplete(base); err != nil {
-		return fmt.Errorf("baseline: %w", err)
-	}
-	if err := zoneComplete(observed); err != nil {
-		return err
-	}
-	bound := max(1.0, 3*(base.P90-base.P10))
-	if moved := math.Abs(observed.Median - base.Median); moved > bound {
-		return fmt.Errorf("median moved %.3f ms from the baseline %.3f ms, more than %.3f ms", moved, base.Median, bound)
-	}
-	return nil
-}
-
-// checkZoneShaped says whether a cross-zone path gained the configured
-// outbound plus return delay once: every probe completed and the median grew
-// by at least added less 1 ms, and by less than added plus a quarter of it, or
-// plus 5 ms when that is more. A packet shaped twice, or a path that bypasses
-// the boundary, falls outside.
-func checkZoneShaped(base, observed zoneRTT, added time.Duration) error {
-	if err := zoneComplete(base); err != nil {
-		return fmt.Errorf("baseline: %w", err)
-	}
-	if err := zoneComplete(observed); err != nil {
-		return err
-	}
-	want := float64(added) / float64(time.Millisecond)
-	low, high := want-1, want+max(5, want/4)
-	if grew := observed.Median - base.Median; grew < low || grew > high {
-		return fmt.Errorf("median grew %.3f ms over the baseline %.3f ms, want %.0f ms (%.3f to %.3f)", grew, base.Median, want, low, high)
-	}
-	return nil
-}
-
-// entityAddrPort returns the address and port of the first entry of vector
-// with protocol typ ("v2" or "v1").
-func entityAddrPort(vector []ceph.EntityAddress, typ string) (netip.AddrPort, error) {
-	for _, entry := range vector {
-		if entry.Type != typ {
-			continue
-		}
-		addr, err := netip.ParseAddrPort(entry.Addr)
-		if err != nil {
-			return netip.AddrPort{}, fmt.Errorf("entity address %q: %w", entry.Addr, err)
-		}
-		return addr, nil
-	}
-	return netip.AddrPort{}, fmt.Errorf("no %s entry in %+v", typ, vector)
-}
 
 // actingZones groups an acting set by the zone of each OSD. An OSD whose zone
 // is unknown is an error, because the expectation would not be interpretable.

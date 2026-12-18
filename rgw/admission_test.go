@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
@@ -35,9 +36,10 @@ func TestTypedOperationsStartTheirAdminBudgetAfterTheLock(t *testing.T) {
 	const budget, held = 3 * time.Second, 2 * time.Second
 	// The user operations run on the native user model, the key operations
 	// on the key model; each operation gets fresh state.
-	userModel := func() (*Gateway, *User, testcontainers.Container) {
+	userModel := func(t *testing.T) (*Gateway, *User, testcontainers.Container) {
 		base := gwtest.NewPlacementContainer()
 		f := gwtest.NewAccountContainer(base)
+		f.AllowDefaultUserScope = true
 		owner := testCluster(base, testhelper.TestConfig{StartupTimeout: budget}, map[string]testcontainers.Container{"rgw": f})
 		g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
 		user, err := g.CreateUser(t.Context(), UserConfig{ID: "budget"})
@@ -46,7 +48,7 @@ func TestTypedOperationsStartTheirAdminBudgetAfterTheLock(t *testing.T) {
 		}
 		return g, user, f
 	}
-	keyModel := func() (*Gateway, *User, testcontainers.Container) {
+	keyModel := func(t *testing.T) (*Gateway, *User, testcontainers.Container) {
 		ctr := &keyTestContainer{faults: map[string]keyFault{}}
 		owner := testCluster(nil, testhelper.TestConfig{StartupTimeout: budget}, map[string]testcontainers.Container{rgwServiceName(Config{Name: "default"}): ctr})
 		g := registerTestGateway(testGateway(owner, ctr, Config{Name: "default"}))
@@ -57,7 +59,7 @@ func TestTypedOperationsStartTheirAdminBudgetAfterTheLock(t *testing.T) {
 		return g, user, ctr
 	}
 	operations := map[string]struct {
-		model func() (*Gateway, *User, testcontainers.Container)
+		model func(t *testing.T) (*Gateway, *User, testcontainers.Container)
 		run   func(context.Context, *Gateway, *User) error
 	}{
 		"CreateUser": {userModel, func(ctx context.Context, g *Gateway, _ *User) error {
@@ -82,23 +84,37 @@ func TestTypedOperationsStartTheirAdminBudgetAfterTheLock(t *testing.T) {
 	}
 	for name, operation := range operations {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			g, user, ctr := operation.model()
-			recorder := &budgetRecorder{Container: ctr}
-			replaceGatewayContainer(g, recorder)
-			mutex := testhelper.TestState(g.base().Cluster()).Mutex
-			mutex.Lock()
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				_ = operation.run(t.Context(), g, user)
-			}()
-			time.Sleep(held)
-			mutex.Unlock()
-			<-done
-			if !recorder.seen || recorder.first < budget-time.Second/2 {
-				t.Fatalf("the first command had %v of its %v admin budget after a %v lock wait (ran %v)", recorder.first, budget, held, recorder.seen)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				g, user, ctr := operation.model(t)
+				recorder := &budgetRecorder{Container: ctr}
+				replaceGatewayContainer(g, recorder)
+				mutex := testhelper.TestState(g.base().Cluster()).Mutex
+				mutex.Lock()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = operation.run(t.Context(), g, user)
+				}()
+				// Admission retries the busy mutex on a timer. Let it park
+				// before charging the lock wait to the bubble clock.
+				synctest.Wait()
+				select {
+				case <-done:
+					mutex.Unlock()
+					t.Fatal("operation finished while topology was locked")
+				default:
+				}
+				<-time.After(held)
+				mutex.Unlock()
+				select {
+				case <-done:
+				case <-time.After(time.Minute):
+					t.Fatal("operation did not return after unlock")
+				}
+				if !recorder.seen || recorder.first < budget-time.Second/2 {
+					t.Fatalf("the first command had %v of its %v admin budget after a %v lock wait (ran %v)", recorder.first, budget, held, recorder.seen)
+				}
+			})
 		})
 	}
 }

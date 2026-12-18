@@ -19,7 +19,7 @@ import (
 //purpose:evidence
 func Redact(ctx context.Context, cluster *ceph.Container, data []byte, values ...string) ([]byte, error) {
 	if cluster == nil {
-		return nil, errors.New("the Ceph cluster is nil")
+		return nil, invalid(errors.New("the Ceph cluster is nil"))
 	}
 	inv, err := evidencehook.Inventory(ctx, cluster)
 	if err != nil {

@@ -53,7 +53,7 @@ func TestRBDJournalTimingProfile(t *testing.T) {
 	if link == nil || len(link.Daemons()) == 0 {
 		t.Fatalf("journal timing fixture retained no owned daemon: fixture=%v err=%v", link != nil, err)
 	}
-	if version := harness.NativeBinaryRelease(t, ctx, link.Daemons()[0].Container, "rbd-mirror"); version != "20.2.4" {
+	if version := harness.NativeBinaryRelease(t, ctx, link.Daemons()[0].Container, "rbd-mirror"); version != "20.2.4" && version != "20.2.5" {
 		if err == nil || !strings.Contains(err.Error(), "qualified only") || !strings.Contains(err.Error(), "(observed "+version+")") {
 			t.Fatalf("unqualified release did not return a qualification refusal with owned partial fixture: rbd-mirror=%s err=%v", version, err)
 		}

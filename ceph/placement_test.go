@@ -34,7 +34,7 @@ func TestCustomDefaultRootConfiguresNumericRuleAndCopiesClientConfig(t *testing.
 	if err := cluster.configureDefaultCRUSHRoot(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(ctr.Calls[0], []string{"osd", "crush", "add-bucket", "storage", "root"}) || !slices.Equal(ctr.Calls[1], replicatedCRUSHRuleCommand(PoolConfig{CRUSHRoot: "storage", FailureDomain: "osd"}, "tc-default-placement")) || !slices.Equal(ctr.Calls[3], []string{"config", "set", "global", "osd_pool_default_crush_rule", "4"}) {
+	if !slices.Equal(ctr.Calls[0], []string{"osd", "crush", "add-bucket", "storage", "root"}) || !slices.Equal(ctr.Calls[1], replicatedCRUSHRuleCommand(PoolPlacement{CRUSHRoot: "storage", FailureDomain: "osd"}, "tc-default-placement")) || !slices.Equal(ctr.Calls[3], []string{"config", "set", "global", "osd_pool_default_crush_rule", "4"}) {
 		t.Fatalf("custom default did not use the actual numeric CRUSH rule: %v", ctr.Calls)
 	}
 	if ctr.path != "/etc/ceph/ceph.conf" || ctr.mode != 0o644 || !bytes.Contains(ctr.copied, []byte("[global]\nosd pool default crush rule = 4")) || !bytes.Equal(cluster.bootstrap.config, ctr.copied) {

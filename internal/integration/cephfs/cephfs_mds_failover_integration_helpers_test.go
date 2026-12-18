@@ -46,7 +46,7 @@ func (m *cephFSStandbyFailover) failToStandby(t *testing.T, ctx context.Context)
 	old := m.MDS
 	var daemon *cephfs.MDS
 	for _, member := range m.FS.MDSs() {
-		if member.ID == old.Name {
+		if member.DaemonName == old.Name {
 			daemon = member
 		}
 	}
@@ -178,7 +178,7 @@ func testCephFSFlockAcrossMDSFailover(t *testing.T) {
 		t.Fatalf("the replacement's first session sample did not rebaseline rank 0: %+v", rebaselined)
 	}
 	for client := range sessions {
-		if !slices.Contains(sessionIDs(rebaselined.Sessions), client) {
+		if !slices.Contains(sessionIDs(*rebaselined.Payload), client) {
 			t.Fatalf("client.%d is missing from the replacement's first session sample: %+v", client, rebaselined)
 		}
 	}

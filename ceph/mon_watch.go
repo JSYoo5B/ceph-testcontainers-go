@@ -24,39 +24,46 @@ const monitorWatchDefaultInterval = time.Second
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state.
 //
-// Status is the quorum status of that read, as Observer.QuorumStatus returns
-// it, so expect.Monitors evaluates an event directly. Membership and quorum
+// Payload is the quorum status of that read, as Observer.QuorumStatus returns
+// it, so expect.Monitors evaluates *Payload directly. Membership and quorum
 // participation are separate facts: a stopped MON stays a member and leaves
 // the quorum. The leader, the quorum and the monmap members with their
 // advertised addresses are compared; an epoch change that leaves them equal
 // produces no event. Each event has its own slices, which the consumer may
 // keep or change. Two events separated by a gap, or simply by the polling
-// interval, do not establish the transitions in between.
+// interval, do not establish the transitions in between. A gap has a nil
+// Payload and a non-nil Err.
 type MonitorWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *QuorumStatus
 	Sequence          uint64
 	Kind              WatchEventKind
 	Started, Finished time.Time
-	Status            QuorumStatus
-	// MonMapEpoch is Status.MonMapEpoch.
+	// Status is a separate copy of *Payload that shares its slices. It is
+	// zero on a gap.
 	//
-	// Deprecated: As of v1.1.0, use Status.MonMapEpoch.
+	// Deprecated: As of v1.3.0, use Payload.
+	Status QuorumStatus
+	// MonMapEpoch is Payload.MonMapEpoch.
+	//
+	// Deprecated: As of v1.1.0, use Payload.MonMapEpoch.
 	MonMapEpoch uint64
-	// ElectionEpoch is Status.ElectionEpoch.
+	// ElectionEpoch is Payload.ElectionEpoch.
 	//
-	// Deprecated: As of v1.1.0, use Status.ElectionEpoch.
+	// Deprecated: As of v1.1.0, use Payload.ElectionEpoch.
 	ElectionEpoch uint64
-	// Leader is Status.Leader.
+	// Leader is Payload.Leader.
 	//
-	// Deprecated: As of v1.1.0, use Status.Leader.
+	// Deprecated: As of v1.1.0, use Payload.Leader.
 	Leader string
 	// Members are the monmap members, sorted by name, each with the public
 	// address vector the monmap advertises in native order.
 	//
-	// Deprecated: As of v1.1.0, use Status.MonMap.Mons.
+	// Deprecated: As of v1.1.0, use Payload.MonMap.Mons.
 	Members []DaemonAddress
 	// Quorum are the names of the members in quorum, sorted.
 	//
-	// Deprecated: As of v1.1.0, use Status.QuorumNames.
+	// Deprecated: As of v1.1.0, use Payload.QuorumNames.
 	Quorum []string
 	Err    error
 }
@@ -187,6 +194,9 @@ func startMonitorWatch(ctx context.Context, settings watch.Settings, original or
 				e.Status = cloneQuorumStatus(s.status)
 				e.MonMapEpoch, e.ElectionEpoch, e.Leader = s.monMapEpoch, s.electionEpoch, s.leader
 				e.Members, e.Quorum = cloneDaemonAddresses(s.monmap), slices.Clone(s.quorum)
+			}
+			if err == nil {
+				e.Payload = &e.Status
 			}
 			return e
 		},

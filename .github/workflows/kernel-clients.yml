@@ -1,0 +1,40 @@
+name: Kernel client qualification
+
+# The kernel client batches on the current release, each on a disposable
+# GitHub-hosted runner whose kernel the runtime template prepares with rbd
+# and ceph. Dispatch it on a branch to qualify a change of that preparation
+# before it reaches the default branch, which /ci run reads.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      batches: ${{ steps.plan.outputs.batches }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        run: echo "batches=$(python3 .github/scripts/tag_scenarios.py kernel-clients)" >> "$GITHUB_OUTPUT"
+  batches:
+    needs: plan
+    name: Kernel clients / ${{ matrix.batch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
+    uses: ./.github/workflows/tagged-runtime.yml
+    with:
+      category: optional
+      optional_batch: ${{ matrix.batch }}
+      check_name: Kernel client qualification

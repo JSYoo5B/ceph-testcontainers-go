@@ -52,7 +52,11 @@ func waitSyncEvent(t *testing.T, w *multisite.SyncWatch, what string, bound time
 			if !ok {
 				t.Fatalf("zone watch ended before %s: %v", what, w.Stop())
 			}
-			t.Logf("zone watch event %d %s ready=%t metadata=%+v data=%+v err=%v", e.Sequence, e.Kind, e.Ready, e.Status.Metadata, e.Status.DataSources, e.Err)
+			if e.Payload == nil {
+				t.Logf("watch gap: %v", e.Err)
+				continue
+			}
+			t.Logf("zone watch event %d %s ready=%t metadata=%+v data=%+v err=%v", e.Sequence, e.Kind, e.Ready, e.Payload.Metadata, e.Payload.DataSources, e.Err)
 			if accept(e) {
 				return e
 			}
@@ -72,7 +76,11 @@ func waitBucketEvent(t *testing.T, w *multisite.BucketSyncWatch, what string, bo
 			if !ok {
 				t.Fatalf("bucket watch ended before %s: %v", what, w.Stop())
 			}
-			t.Logf("bucket watch event %d %s state=%s caught_up=%t shards=%d behind=%d source=%s dest=%s err=%v", e.Sequence, e.Kind, e.Status.State, e.Status.CaughtUp, e.Status.Shards, e.Status.BehindShards, e.Status.SourceBucket.ID, e.Status.DestinationBucket.ID, e.Err)
+			if e.Payload == nil {
+				t.Logf("watch gap: %v", e.Err)
+				continue
+			}
+			t.Logf("bucket watch event %d %s state=%s caught_up=%t shards=%d behind=%d source=%s dest=%s err=%v", e.Sequence, e.Kind, e.Payload.State, e.Payload.CaughtUp, e.Payload.Shards, e.Payload.BehindShards, e.Payload.SourceBucket.ID, e.Payload.DestinationBucket.ID, e.Err)
 			if accept(e) {
 				return e
 			}
@@ -156,7 +164,7 @@ func testRGWSyncWatch(t *testing.T) {
 		t.Fatalf("zone baseline %+v", baseline)
 	}
 	bucketBaseline := waitBucketEvent(t, checkpoint, "baseline", time.Second, func(e multisite.BucketSyncWatchEvent) bool { return true })
-	if bucketBaseline.Kind != ceph.WatchBaseline || !bucketBaseline.Status.CaughtUp {
+	if bucketBaseline.Kind != ceph.WatchBaseline || !bucketBaseline.Payload.CaughtUp {
 		t.Fatalf("bucket baseline %+v", bucketBaseline)
 	}
 
@@ -183,9 +191,9 @@ func testRGWSyncWatch(t *testing.T) {
 		return matched
 	})
 	bucketLag := waitBucketEvent(t, checkpoint, "bucket lag", 4*time.Minute, func(e multisite.BucketSyncWatchEvent) bool {
-		return e.Err == nil && !e.Status.CaughtUp && e.Status.BehindShards > 0
+		return e.Err == nil && !e.Payload.CaughtUp && e.Payload.BehindShards > 0
 	})
-	t.Logf("SYNC_WATCH_LAG zone_event=%d behind_shards=%d bucket_event=%d bucket_behind_shards=%d", lag.Sequence, lagging.Stream.BehindShards, bucketLag.Sequence, bucketLag.Status.BehindShards)
+	t.Logf("SYNC_WATCH_LAG zone_event=%d behind_shards=%d bucket_event=%d bucket_behind_shards=%d", lag.Sequence, lagging.Stream.BehindShards, bucketLag.Sequence, bucketLag.Payload.BehindShards)
 
 	if err := link.Destination.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -193,10 +201,10 @@ func testRGWSyncWatch(t *testing.T) {
 	refreshSyncWatchEndpoints(t, ctx, link, &sourceS3, &destinationS3)
 	ready := waitSyncEvent(t, zone, "catch-up", 8*time.Minute, func(e multisite.SyncWatchEvent) bool { return e.Ready })
 	caught := waitBucketEvent(t, checkpoint, "bucket catch-up", 8*time.Minute, func(e multisite.BucketSyncWatchEvent) bool {
-		return e.Err == nil && e.Status.CaughtUp
+		return e.Err == nil && e.Payload.CaughtUp
 	})
-	if caught.Status.SourceBucket != bucketBaseline.Status.SourceBucket || caught.Status.DestinationBucket != bucketBaseline.Status.DestinationBucket || ready.Status.PeriodID != baseline.Status.PeriodID {
-		t.Fatalf("the watches changed identity: %+v %+v", caught.Status, ready.Status)
+	if caught.Payload.SourceBucket != bucketBaseline.Payload.SourceBucket || caught.Payload.DestinationBucket != bucketBaseline.Payload.DestinationBucket || ready.Payload.PeriodID != baseline.Payload.PeriodID {
+		t.Fatalf("the watches changed identity: %+v %+v", *caught.Payload, *ready.Payload)
 	}
 	for i := range syncWatchObjects {
 		harness.WaitOwnedSyncObject(t, ctx, destinationS3, fmt.Sprintf("/%s/held-%02d", syncWatchBucket, i), http.StatusOK, syncWatchPayload(i))
@@ -223,7 +231,7 @@ func testRGWSyncWatch(t *testing.T) {
 				ended = true
 				break
 			}
-			if err := checkBucketRecreationEvent(bucketBaseline.Status, e); err != nil {
+			if err := checkBucketRecreationEvent(*bucketBaseline.Payload, e); err != nil {
 				t.Fatal(err)
 			}
 			t.Logf("bucket watch event %d %s err=%v", e.Sequence, e.Kind, e.Err)
@@ -246,11 +254,11 @@ func syncWatchDataLag(e multisite.SyncWatchEvent) (bool, expect.MultisiteDataSyn
 	if e.Err != nil || e.Ready {
 		return false, expect.MultisiteDataSyncEvaluation{}, nil
 	}
-	evaluation, err := (expect.MultisiteDataSync{Zone: "destination", Source: "source", State: expect.MultisiteDataSyncBehind}).Evaluate(e.Status)
+	evaluation, err := (expect.MultisiteDataSync{Zone: "destination", Source: "source", State: expect.MultisiteDataSyncBehind}).Evaluate(*e.Payload)
 	if err != nil {
 		return false, evaluation, err
 	}
-	return evaluation.Matched && len(e.Status.DataSources) == 1, evaluation, nil
+	return evaluation.Matched && len(e.Payload.DataSources) == 1, evaluation, nil
 }
 
 // checkBucketRecreationEvent checks one bucket watch event drained after the
@@ -264,9 +272,9 @@ func checkBucketRecreationEvent(baseline multisite.BucketSyncStatus, e multisite
 		return nil
 	case e.Kind != ceph.WatchChanged:
 		return fmt.Errorf("the recreated bucket read as an observation: %+v", e)
-	case e.Status.SourceBucket != baseline.SourceBucket || e.Status.DestinationBucket != baseline.DestinationBucket:
+	case e.Payload.SourceBucket != baseline.SourceBucket || e.Payload.DestinationBucket != baseline.DestinationBucket:
 		return fmt.Errorf("bucket watch event %d reports source %+v destination %+v, not the baseline source %+v destination %+v",
-			e.Sequence, e.Status.SourceBucket, e.Status.DestinationBucket, baseline.SourceBucket, baseline.DestinationBucket)
+			e.Sequence, e.Payload.SourceBucket, e.Payload.DestinationBucket, baseline.SourceBucket, baseline.DestinationBucket)
 	}
 	return nil
 }

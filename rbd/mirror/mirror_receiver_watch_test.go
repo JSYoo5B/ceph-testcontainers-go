@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -516,56 +517,60 @@ func requireRBDWatchUnlocked(t *testing.T, m *Container, phase string) {
 }
 
 func TestRBDReceiverWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	h := newReceiverHarness(t, "", "", 2)
-	w, err := h.m.WatchReceivers(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireRBDWatchUnlocked(t, h.m, "between reads")
-	// The unread baseline fills the buffer, so the change waits in delivery:
-	// the consumer can still take every gate and query the fixture.
-	var calls int
-	h.change(func() { h.elect(t, []string{"100", "101"}, 1); calls = h.daemons[0].statusCalls })
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newReceiverHarness(t, "", "", 2)
+		w, err := h.m.WatchReceivers(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireRBDWatchUnlocked(t, h.m, "between reads")
+		// The unread baseline fills the buffer, so the change waits in delivery:
+		// the consumer can still take every gate and query the fixture.
+		var calls int
+		h.change(func() { h.elect(t, []string{"100", "101"}, 1); calls = h.daemons[0].statusCalls })
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			h.m.mu.Lock()
+			read := h.daemons[0].statusCalls >= calls+2
+			h.m.mu.Unlock()
+			if read {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no second read")
+			}
+		}
+		// The fake answered the changed read. With the baseline still
+		// filling the buffer, let delivery park without advancing its timer.
+		synctest.Wait()
+		requireRBDWatchUnlocked(t, h.m, "during delivery")
+		if status, err := h.m.ReceiverStatus(t.Context()); err != nil || status.LeaderDaemonName != "b" {
+			t.Fatalf("consumer query during the watch = %+v, %v", status, err)
+		}
+		if baseline := nextReceiverEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.LeaderDaemonName != "a" {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextReceiverEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.LeaderDaemonName != "b" {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// A consumer that holds the owner gate longer than QueryTimeout gets a
+		// gap rather than a blocked watch, and the watch resumes after it.
 		h.m.mu.Lock()
-		read := h.daemons[0].statusCalls >= calls+2
+		gap := nextReceiverEvent(t, w)
 		h.m.mu.Unlock()
-		if read {
-			break
+		if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no second read")
+		for event := nextReceiverEvent(t, w); event.Kind != ceph.WatchResumed; event = nextReceiverEvent(t, w) {
+			if event.Kind != ceph.WatchGap {
+				t.Fatalf("event after the gate was released = %+v", event)
+			}
 		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	requireRBDWatchUnlocked(t, h.m, "during delivery")
-	if status, err := h.m.ReceiverStatus(t.Context()); err != nil || status.LeaderDaemonName != "b" {
-		t.Fatalf("consumer query during the watch = %+v, %v", status, err)
-	}
-	if baseline := nextReceiverEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.LeaderDaemonName != "a" {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextReceiverEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.LeaderDaemonName != "b" {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// A consumer that holds the owner gate longer than QueryTimeout gets a
-	// gap rather than a blocked watch, and the watch resumes after it.
-	h.m.mu.Lock()
-	gap := nextReceiverEvent(t, w)
-	h.m.mu.Unlock()
-	if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextReceiverEvent(t, w); event.Kind != ceph.WatchResumed; event = nextReceiverEvent(t, w) {
-		if event.Kind != ceph.WatchGap {
-			t.Fatalf("event after the gate was released = %+v", event)
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	drainReceiverWatch(t, w)
+		drainReceiverWatch(t, w)
+	})
 }
 
 func TestRBDReceiverWatchStopIsSafeConcurrently(t *testing.T) {

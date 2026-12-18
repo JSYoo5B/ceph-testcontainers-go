@@ -153,6 +153,11 @@ func overrideTimeouts(ctx context.Context, fs *fsbase.Core, requested Limits) (*
 // idempotent across handle copies. A value that is neither the applied nor the
 // captured one is an outside edit and is refused rather than overwritten.
 //
+// After an outside edit of one limit, Restore writes the captured value back
+// to the other limit when it still holds the applied value, then releases
+// the slot. All handle copies retain the ceph.ErrInvalidRequest refusal. A
+// failed write-back keeps the slot, so Restore can be retried.
+//
 //purpose:condition,lifetime
 func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 	if change == nil || change.filesystem == nil || change.state == nil {
@@ -169,11 +174,23 @@ func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if !ownedSessionValue(current.Timeout, state.previous.Timeout, state.applied.Timeout) ||
-				!ownedSessionValue(current.Autoclose, state.previous.Autoclose, state.applied.Autoclose) {
-				return fmt.Errorf("CephFS session timeouts changed outside this override: %+v", current)
+			if ownedSessionValue(current.Timeout, state.previous.Timeout, state.applied.Timeout) &&
+				ownedSessionValue(current.Autoclose, state.previous.Autoclose, state.applied.Autoclose) {
+				return writeLimits(ctx, fs.Volumes(), fsID, current, state.previous)
 			}
-			return writeLimits(ctx, fs.Volumes(), fsID, current, state.previous)
+			back := current
+			if current.Timeout == state.applied.Timeout {
+				back.Timeout = state.previous.Timeout
+			}
+			if current.Autoclose == state.applied.Autoclose {
+				back.Autoclose = state.previous.Autoclose
+			}
+			if back != current {
+				if err := writeLimits(ctx, fs.Volumes(), fsID, current, back); err != nil {
+					return err
+				}
+			}
+			return state.Displace(fmt.Errorf("CephFS session timeouts changed outside this override: %+v", current))
 		},
 		Forget: func() { delete(overrides().timeouts, fs) },
 	})
@@ -186,15 +203,21 @@ func ownedSessionValue(value, previous, applied time.Duration) bool {
 
 // List lists the client sessions of fs from every active rank, including the
 // fixture's own short-lived libcephfs probes. Filter by Hostname or EntityID
-// to find a particular client. It reads native state only.
+// to find a particular client. It reads native state only. The active ranks
+// must belong to the filesystem's FSMap ID, and each rank's daemon is asked
+// by its GID. When a rank's read fails, the sessions of the ranks read before
+// it are returned with the error.
 //
 //purpose:observation
 func List(ctx context.Context, fs *cephfs.Filesystem) ([]Session, error) {
 	return list(ctx, coreOf(fs))
 }
 
+// list reads the active ranks of the admitted filesystem's FSMap ID and asks
+// each rank's daemon by its GID, so that no read resolves the filesystem's
+// name again.
 func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
-	ctx, _, done, err := begin(ctx, fs)
+	ctx, fsID, done, err := begin(ctx, fs)
 	if err != nil {
 		return nil, err
 	}
@@ -203,20 +226,33 @@ func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ranks.FilesystemID != fsID {
+		return nil, fmt.Errorf("the FSMap reports FSMap ID %d for CephFS %q instead of %d: the filesystem was recreated under the same name", ranks.FilesystemID, fs.Name(), fsID)
+	}
 	var sessions []Session
 	for _, mds := range ranks.Active {
-		ranked, err := rankSessions(ctx, fs, mds.Rank)
+		if mds.GID == 0 {
+			return sessions, fmt.Errorf("CephFS %q rank %d has no daemon GID", fs.Name(), mds.Rank)
+		}
+		ranked, err := readSessions(ctx, fs, "mds."+strconv.FormatUint(mds.GID, 10), mds.Rank)
 		if err != nil {
-			return nil, err
+			return sessions, err
 		}
 		sessions = append(sessions, ranked...)
 	}
 	return sessions, nil
 }
 
-// rankSessions reads the session list of one active rank of fs.
+// rankSessions reads the session list of one active rank of fs by its
+// name and rank; a Watch sample brackets it with two rank reads.
 func rankSessions(ctx context.Context, fs *fsbase.Core, rank int) ([]Session, error) {
-	data, err := fs.Cluster().Ceph(ctx, "tell", "mds."+fs.Name()+":"+strconv.Itoa(rank), "session", "ls", "--format", "json")
+	return readSessions(ctx, fs, "mds."+fs.Name()+":"+strconv.Itoa(rank), rank)
+}
+
+// readSessions reads the session list of the MDS daemon target, which holds
+// rank of fs.
+func readSessions(ctx context.Context, fs *fsbase.Core, target string, rank int) ([]Session, error) {
+	data, err := fs.Cluster().Ceph(ctx, "tell", target, "session", "ls", "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("list sessions of CephFS %q rank %d: %w", fs.Name(), rank, err)
 	}

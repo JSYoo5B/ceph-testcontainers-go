@@ -34,11 +34,55 @@ its caller context and starting the bootstrap timeout. Bootstrap, readiness
 waits and topology operations are bounded by the
 cluster's startup timeout, 3 minutes by default. Change it with
 `ceph.WithStartupTimeout(d)`. The shorter of the startup timeout and your
-context deadline applies to each operation. This covers, for example,
-bootstrap, `AddOSD`, `OSDContainer.Remove`, `WaitForClean`, `WaitForPGClean`,
-`WaitForQuorum`, `Pool.WaitForPGCount`, `DeepScrubPG`, `RepairPG`,
-`cephfs.Filesystem.WaitReady`, `subvolume.Clone.Wait` and the typed RGW
-user, account and placement helpers. Native escape hatches whose duration you
+context deadline applies to each bounded step. The limit follows the cluster
+that owns the step, including when another API calls it as part of a larger
+operation. The cap applies to the following steps, including the same steps
+inside watches and higher-level helpers. It does not limit the lifetime of a
+watch. Unless the operation includes lock acquisition in its budget, the
+caller context controls that wait.
+
+- Cluster `Run` bootstrap, service and auxiliary client startup, host port
+  reservations, daemon readiness, `AddMonitor`, `AddManager`, `AddOSD`,
+  their handle `Remove` operations, `RefreshMonitorConfig` and
+  `RefreshClientMonitorConfig`. The latter also has its own refresh limit.
+- Monitor and OSD `Detach`, `Reopen` and `OpenOfflineTool`, monitor `Replace`
+  and `LocalStatus`, OSD `Release`, `SetIn`, `EffectiveConfig`, `Capacity`,
+  `DetachedOSD.Checkpoint` and checkpoint `Restore` and `Close`. The cap also
+  applies to daemon `AdminSocket` commands and manager and OSD `RotateKey`.
+- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
+  `Delete`, and revocation handle `Restore`.
+- `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
+  `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
+- `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
+  `SetQuota`, `SetReplication`, the corresponding pool policy overrides,
+  `OverridePGPrimary` and the handles' `Restore` operations. The read-only
+  `Pool.Status` uses the caller context alone.
+- Observer reads through the topology gate with the cluster budget are
+  `Pools`, `Configuration`, `BlocklistEntries`, `MGRModules`, `OSDFlags`,
+  `OSDStates`, `ManagerServices`, `PGInconsistencies`, `ObjectWatchers`
+  and `CRUSHHierarchy`.
+- CephFS setup and removal, `Filesystem.WaitReady`, `Filesystem.ScaleMDS`
+  (including first daemon admission), `MDS.AddReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
+  admitted through the shared setup gate (including subvolume, snapshot
+  and clone operations such as `subvolume.Clone.Wait`) use the owning cluster limit after admission.
+  Setup gate acquisition itself uses the caller context.
+- RGW gateway startup, readiness, removal and typed user, account and placement operations
+  use the cluster limit, as do `Gateway.ReplaceTLS`, `Gateway.OverrideTLS`,
+  `TLSOverrideHandle.Restore` and TLS listener readiness.
+- Override operations using the shared apply and restore protocol include
+  both application and handle `Restore`. The entry points are `override.SetConfig`,
+  `SetFullRatios`, `SetMessengerPolicy`, `SetOSDFlag`, `SetIndividualOSDNoOut`,
+  `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
+  a further five-second cap.
+- RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
+  `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
+  `rbd.ImageClients`, including pool setup for mirroring.
+- Fault injection through `fault.InjectObjectDataError` uses the cluster limit.
+- Dashboard setup and restoration use it in `dashboard.Start`,
+  `Dashboard.Restore`, `Dashboard.Endpoint`, `Dashboard.HostEndpoint`,
+  `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.
+
+Native escape hatches whose duration you
 choose, such as `Container.Ceph`, `rgw.Gateway.Admin` and
 `multisite.Fixture.ZoneAdmin`, are bounded by your context alone.
 
@@ -47,6 +91,9 @@ shorten:
 
 | Operation | Bound |
 | --- | --- |
+| RBD mirror daemon readiness | 1 minute |
+| CephFS mirror daemon readiness | 2 minutes |
+| Both mirror `Daemon.Counters` calls | 30 seconds for the read after waiting for the fixture gate under the caller context |
 | `rbdmirror.Container.WaitReplayReady`, `WaitReceiverReady` | 4 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
 | `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |
@@ -200,9 +247,11 @@ Watch takes a `ceph.WatchConfig` and has the same lifecycle:
 | `quiesce.Set.Watch` | native state, version, timeout and expiration of one quiesce set, until a terminal state | FSMap ID, the set ID, its members and the version `Start` confirmed | 1s |
 | `snapschedule.Lease.Watch` | active state, created and pruned counts, first and last snapshot times and retention of one schedule | FSMap ID and the schedule's native start and creation time | 5s |
 | `session.Watch` | admission, native state and removal of the selected client sessions, from samples bracketed by two reads of the active-rank holders | FSMap ID | 2s |
+| `rbd.WatchImageClients` | image header watchers and advisory and managed locks | FSID, pool ID, namespace and format 2 image ID | 3s |
 | `mirror.Container.WatchReceivers` and `Namespace.WatchReceivers` (RBD) | receiver membership, instances and leader agreement | the receiver cohort, peer and policies | 5s |
 | `mirror.Container.WatchImage` and `Namespace.WatchImage` (RBD) | replay state and receiver assignment of one image pair | source image ID, global ID and the destination once enrolled | 5s |
 | `mirror.Container.WatchDirectory` (CephFS) | assignment, sync state and last synced snapshot of one directory | filesystems, peer and the directory policy | 5s |
+| `notification.WatchTopicQueue` (RGW) | committed entries, reservations and queue bytes | gateway scope, tenant, topic name, ARN, reported owner and queue name | 2s |
 | `multisite.Fixture.WatchSync` (RGW) | metadata sync and the selected sources' data sync of one zone | realm, zonegroup and zone IDs and the committed period | 5s |
 | `multisite.SyncGroup.WatchBucketSync` (RGW) | the bucket checkpoint of one pipe between two zones | the group's policy, both bucket instances and the committed period | 5s |
 | `multisite.SyncGroup.WatchBucketPolicy` (RGW) | period, policy and bucket metadata import of one bucket policy, or of its removal, into one zone, until imported | the committed period, the group's policy, the zone and the referenced bucket instances | 2s |
@@ -225,7 +274,7 @@ for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
 		continue // a failed read: event.Err says why
 	}
-	if slices.ContainsFunc(event.States, func(s ceph.OSDState) bool { return s.ID == osd.ID && !s.Up }) {
+	if slices.ContainsFunc(*event.Payload, func(s ceph.OSDState) bool { return s.ID == osd.ID && !s.Up }) {
 		break // the MON reported it down at event.Epoch
 	}
 }
@@ -329,6 +378,7 @@ terminated". `ceph.FactsOf` and the descriptor getters still answer.
 | Resource | How to clean it up |
 | --- | --- |
 | Containers attached with `WithClient` or `ClientConfig.WithIdentity` | Terminate them before the cluster. The cluster's networks cannot be removed while they are attached. |
+| Kernel mounts and RBD mappings | Remove consumers, then call the fixture's `Terminate` while the client and cluster are available. Kernel state can outlive the helper and the test process. |
 | `rbdmirror.Container`, `cephfsmirror.Container`, `multisite.Fixture` | `Terminate` before both clusters. They own their daemons, setup clients, the multisite HTTP network and the network attachments they added. Ceph-side peers, auth entities, realms and policies stay in the clusters. |
 | Handles from the package function `fault.InterruptLink` | `Restore` them; no fixture tracks them. |
 | Copies from `ConnectionConfig` and `ClientConfig.ConnectionConfig`, and files you write from them | Delete them; they contain credentials. |
@@ -344,7 +394,7 @@ call it before checking the error: a non-nil cluster returned with an error
 still needs to be terminated.
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 source, err := ceph.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, source)
 if err != nil {
@@ -378,7 +428,7 @@ if err != nil {
 it up with `t.Cleanup`:
 
 ```golang
-const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const image = "quay.io/ceph/ceph:v20.2.5"
 site, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 }))
@@ -396,6 +446,61 @@ if err != nil {
 }
 ```
 
+#### A SUT using a kernel client
+
+Register one teardown callback before startup. Independent `t.Cleanup`
+callbacks still run after an error, so they could remove the cluster while
+a consumer holds the mount. Keep the remaining steps with the fixture owner.
+Do not also register `CleanupContainer` for these resources. In this
+fragment, `retain` is a caller-supplied handoff to a longer-lived owner.
+
+```golang
+type terminate func(context.Context, ...testcontainers.TerminateOption) error
+var pending []terminate
+teardown := func(steps []terminate) ([]terminate, error) {
+	for len(steps) > 0 {
+		last := len(steps) - 1
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := steps[last](ctx)
+		cancel()
+		if err != nil {
+			return steps, err // failed step last, dependencies before it
+		}
+		steps = steps[:last]
+	}
+	return nil, nil
+}
+t.Cleanup(func() {
+	remaining, err := teardown(pending)
+	if err != nil {
+		t.Errorf("teardown stopped with %d steps pending: %v", len(remaining), err)
+		retain(err, remaining, teardown)
+	}
+})
+```
+
+Append each non-nil handle's method **before checking its startup error**:
+
+1. Start with `pending = append(pending, cluster.Terminate)`, then append
+   the client container's `Terminate` when you start it.
+2. Append the fixture's `Terminate` after `krbd.Run` or `kernelmount.Run`.
+   Save the `RecordID` and any known native identity.
+   On failure, collect evidence for the partial handle before cleanup and skip the SUT.
+3. Start the SUT with [`mapping.WithDevice("/dev/xvdb")`](rbd-krbd.md) for a raw
+   device or `WithMount("/data")` for a [krbd filesystem](rbd-krbd.md)
+   or [CephFS mount](cephfs-kernelmount.md). Append the consumer's `Terminate`.
+4. Register [scoped diagnostics](ceph-diagnostics.md#kernel-client-evidence)
+   as a separate `t.Cleanup` last, before reporting a SUT startup failure.
+   On failure, use a fresh bounded context to call
+   `diagnostics.CollectKernelClients` with the fixture as the target.
+   Keep partial reports even when collection fails.
+
+Cleanup now collects evidence with the SUT present, removes the SUT, releases
+the mount and any underlying mapping, then removes the client and cluster.
+If the consumer or fixture cannot be released, leave the client and cluster
+running. The owner keeps the original error, handles and remaining steps.
+Choose how to resume based on [kernel client release](#kernel-client-release).
+
 ### Use fresh contexts in cleanup
 
 `t.Context()` is cancelled just before cleanup functions run. Do not capture it
@@ -406,7 +511,7 @@ the multisite example above. The same applies to deferred `Restore` and
 `Resume` calls in the examples of these guides, written as `cleanupCtx`.
 
 If the test process dies, testcontainers' Ryuk reaper removes the labeled
-containers, networks and volumes, unless Ryuk is disabled.
+containers, networks and volumes, unless Ryuk is disabled. Helper removal does not confirm kernel release.
 
 ### Collect diagnostics before cleanup
 
@@ -432,6 +537,11 @@ t.Cleanup(func() {
 })
 ```
 
+A failed start already returns a bounded context of the failed daemons,
+their state and a redacted log tail, without registration; see
+[Startup failure context](errors.md#startup-failure-context). Collect
+diagnostics when you need more than that.
+
 A report is returned together with an error when some observations failed;
 keep it. See [Running native commands](native-commands.md#diagnostics) for the
 options. `diagnostics.CollectCrashMetadata` works the same way for the crash
@@ -439,7 +549,7 @@ reports that daemons wrote; it also reads containers that have stopped.
 
 To run post-test checks, write both reports into a failure archive and remove
 caller-owned clients before `Terminate` on one ordered path, register
-[`finalize.TerminateOnCleanup`](../../ceph/finalize/README.md) right after
+[`finalize.TerminateOnCleanup`](ceph-finalize.md) right after
 `ceph.Run` instead of `testcontainers.CleanupContainer`. Each of its phases
 uses a fresh context bounded by its own timeout in `finalize.Config`.
 
@@ -480,23 +590,33 @@ result:
 
 | Call | Non-nil result on error | What to do |
 | --- | --- | --- |
-| `Run` (all service `Run`s) | Partially created cluster | `Terminate` it (`CleanupContainer` does) |
+| `krbd.Run`, `kernelmount.Run` | Partial mapping or mount fixture | Keep the handle for `Terminate`. After owner loss, [inspect its record](#kernel-client-release). |
+| `ceph.Run`, `rbd.Run`, `cephfs.Run`, `rgw.Run` | Partially created cluster | `Terminate` it (`CleanupContainer` does) |
 | `AddMonitor`, `AddManager`, `AddOSD`, `rgw.Start`, `cephfs.Start` | Partial daemon or service, owned by the cluster | Inspect it, or let `Terminate` remove it |
 | `CreatePool` | Pool whose creation was attempted | Inspect it or discard the cluster; data is never deleted automatically |
 | `rgw.Gateway.CreateRole` | Role whose creation or permission policies failed or are unknown | Use `Role.Remove` when native readback matches the owned role. For mismatching identity or policy state that cannot be reconciled, discard the cluster. |
 | `CreateClient` | Attempted identity | Inspect auth state or discard the cluster; do not retry with broader caps |
 | `ClientConfig.ReplaceKey` | Descriptor for the attempted key, possibly still unusable | Preserve it and the original descriptor; settle the identity before use/retry (see [ClientConfig.ReplaceKey](ceph-operations.md#clientconfigreplacekey)) |
-| `override.SetConfig`, `override.SetMessengerPolicy`, `ClientConfig.Revoke`, `override.SetOSDFlag`, `override.SetMGRModule`, `override.SetFullRatios`, `override.AddBlocklist`, `session.OverrideTimeouts`, `session.OverrideRefusal`, `session.OverrideRequiredFeatures`, `cephfs.Filesystem.OverrideMaxFileSize`, `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin`, `rgw.User.OverrideRateLimit`, `Pool.OverridePGPrimary` | Override handle | `Restore`, or discard the cluster |
+| `override.SetConfig`, `override.SetMessengerPolicy`, `ClientConfig.Revoke`, `override.SetOSDFlag`, `override.SetIndividualOSDNoOut`, `override.SetMGRModule`, `override.SetFullRatios`, `override.AddBlocklist`, `session.OverrideTimeouts`, `session.OverrideRefusal`, `session.OverrideRequiredFeatures`, `cephfs.Filesystem.OverrideMaxFileSize`, `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin`, `rgw.User.OverrideRateLimit`, `Pool.OverridePGPrimary` | Override handle | `Restore`, or discard the cluster |
 | `fault.Pause` | Pause handle | `Resume` |
 | `quiesce.Start` | Quiesce set handle (the set may exist and hold I/O paused) | `Release`, or let its `Expiration` pass before terminating the cluster |
 | `RunNativeCommand`, `AdminSocket`, `rgw.Gateway.Admin`, `multisite.Fixture.ZoneAdmin`, `rbdmirror.Container.SourceRBD` and `DestinationRBD`, the `rbd` backup functions | `*ceph.NativeCommandUnstoppedError` (found with `errors.As`) | `Stop`, after resuming a paused container |
 | `InterruptNetwork`, `InterruptPeerLink`, `InterruptZoneLink` | Interruption handle | `Restore` |
 | `ApplyNetworkProfile`, `ApplyLinkProfile`, `ApplyZoneLinkProfile` | Delay lease (the change may have reached the kernel) | `Restore` |
 | `rbdmirror.Run`, `cephfsmirror.Run`, `multisite.Run` | Partial fixture | `Terminate` it |
+| `dashboard.Start` | Dashboard, after a failure that follows its first change | `Restore` undoes what `Start` changed |
+| `blockio.Run` | Partial block I/O container (keeper and backing) | `Terminate` it, registered before the cluster's cleanup |
 | `AddDaemon` on a mirror | Partial daemon | `Daemon.Remove` or the fixture's `Terminate` |
 | `multisite.Fixture.AddZone`, `AddZonegroup` | Partial zone or zonegroup | `Terminate` the fixture; do not add the same name again |
 
 ## Override handles
+
+A condition refused before application normally returns a nil handle.
+Keep a handle returned with an error for cleanup. Two exceptions matter.
+Package `override`, RGW user rate-limit and bucket-quota overrides and
+`rgw.Role.OverridePolicy` return a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+returns the earlier owner's handle. Leave cleanup to that owner.
+A non-nil handle alone cannot establish whether a write ran.
 
 The override calls below change fixture state and return a handle that can put it
 back. Some wrap several native settings:
@@ -506,6 +626,7 @@ back. Some wrap several native settings:
 | `override.SetConfig` | One central configuration entry (section, optional mask, name) |
 | `override.SetMessengerPolicy` | The selected MON/MGR/OSD client-facing mode entries; established connections keep their modes |
 | `ClientConfig.Revoke` | Removes one owned client identity; `Restore` puts back its exact key and capabilities |
+| `override.SetIndividualOSDNoOut` | Explicit `noout` on one owned OSD. Restoration checks the original FSID, ID and UUID. |
 | `override.SetOSDFlag` | One global OSD map flag; a refused call still returns a handle whose `Restore` does nothing |
 | `override.SetMGRModule` | Whether one MGR module is enabled; a refused call still returns a handle whose `Restore` does nothing |
 | `override.SetFullRatios` | The nearfull, backfillfull and full ratios; a refused call still returns a handle whose `Restore` does nothing |
@@ -515,7 +636,12 @@ back. Some wrap several native settings:
 | `session.OverrideRequiredFeatures` | Adds named features to a filesystem's `required_client_features`; a feature already required is recorded and owned by nobody, and `Restore` removes only the added bits |
 | `cephfs.Filesystem.OverrideMaxFileSize` | A filesystem's `max_file_size` |
 | `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin` | One pin policy field of a subvolume or group |
-| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or of one bucket it owns; a refused call still returns a handle whose `Restore` does nothing |
+| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. An outside edit leaves the slot held until the prior or an applied policy is back and `Restore` succeeds, or the cluster is discarded. |
+| `rgw.User.OverrideBucketRateLimit` | The rate-limit policy of the bucket instance that `User.BucketStats` observed. Refusals, ownership and outside edits follow `rgw.User.OverrideRateLimit`. |
+| `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. A call that fails before its first write returns a nil handle and reserves nothing. After an outside edit, `Restore` writes the original value back to each other owned value that still holds the applied one, where that write alone is valid for the pool and, for a raised size, for the eligible domains of its current rule, then releases the slot; every copy keeps the same `ErrInvalidRequest` refusal. A failed write keeps the slot. |
+| `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. A refused call returns no handle. An outside replacement releases the override, and every copy keeps the same `ErrInvalidRequest` refusal. |
+| `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. An outside edit releases the override, and every copy keeps the same `ErrInvalidRequest` refusal. |
+| `rgw.Role.OverridePolicy` | One inline permission policy of a role the fixture created. A refusal returns a harmless handle. `Role.Remove` is refused until `Restore` settles the change. An outside edit releases the role, and every copy keeps the same `ErrInvalidRequest` refusal. |
 | `Pool.OverridePGPrimary` | The pg-upmap-primary entry of one PG of a replicated pool, and `require_min_compat_client` when the caller lets it raise the level; a refused call returns no handle |
 
 They share these rules:
@@ -569,6 +695,10 @@ Handle-specific details:
 - `override.FullRatiosHandle.Restore` accepts only the last tuple it applied, or
   either side of one uncertain command. The native CLI changes one ratio per
   command, so apply and restore are not atomic.
+- An outside edit to the maximum file size releases the override slot.
+  An outside edit to one session limit first writes the original value back to the other limit when it still holds the applied value, then releases the slot.
+  An outside removal of an owned required feature releases the slot only when no other owned feature is still required; otherwise the handle keeps its slot and ownership, and `Restore` removes every owned feature once the removed one is required again.
+  After a release every copy keeps the same `ceph.ErrInvalidRequest` refusal, even after a new override starts.
 - `session.TimeoutsOverrideHandle.Restore` refuses a filesystem that was recreated
   under the same name.
 - `session.RequiredFeaturesOverrideHandle` owns each bit it added, not the
@@ -606,8 +736,8 @@ daemon or undo data loss. For offline attachments and checkpoints, retry
 
 ## Partial failures and retries
 
-Operations made of several native steps can fail in the middle. None of them
-rolls back automatically. Each one keeps enough state to retry or to clean up:
+Operations made of several native steps can fail in the middle. Check what
+remains before retrying or cleaning up:
 
 | Operation | After an error |
 | --- | --- |
@@ -633,7 +763,46 @@ General rules:
   fixture never adopts a resource it cannot prove it created.
 - Do not run native commands that edit the same resources while a fixture
   operation runs. Ceph offers no compare-and-swap for most of these changes.
-- When in doubt, discard the cluster. It is disposable by design.
+- Release caller-owned resources before discarding a disposable cluster.
+
+### Kernel client release
+
+**Live owner.** If `Terminate` fails, preserve the record ID and native
+identity. Use `errors.As` to find a `*kernelclient.UnresolvedError` and save
+each resource's `Holders` while the helper is available. A `retained` mount
+or device is still in use. Close open files and remove consumer binds you
+control, then call `remaining, err = teardown(remaining)` to retry the
+same live handle with a fresh deadline.
+
+**Owner gone.** Use [`kernelclient.Inspect`](ceph-kernelclient.md#outcomes)
+on the same engine and match the saved record. Check the whole inventory
+before `kernelclient.Recover`, which acts on all eligible records.
+It can release an identified orphan. For `retained`, release the holders
+first. An `ambiguous` match gives no authority to unmount or unmap.
+The helper can be gone even when the record remains.
+For `pending` or `ErrBusy`, let the kernel command settle and inspect again.
+
+Verify the saved mount is absent from mount tables and any mapping is
+absent from the RBD bus independently. Recovery leaves Ceph objects alone.
+A raw mapping uses your existing image. For a filesystem, normal `Terminate`
+also removes the fixture-created image or clone by ID. After owner loss,
+clean up any such image yourself only after confirming its identity and
+kernel release. Keep a clone's source snapshot and image until the clone
+is gone.
+
+**Terminal fixture error.** After removing its helper, `krbd.Container.Terminate`
+and `kernelmount.Container.Terminate` repeat the saved error on every later
+call: an ambiguous mapping or an unresolved image, or an ambiguous mount.
+The repeated error is not a new observation and proves no release. Only after the
+independent checks above confirm release and any owned image is reconciled,
+retire exactly that failed fixture step and continue with its dependencies:
+
+```golang
+// The owner has reconciled the fixture at the end of remaining.
+remaining, err = teardown(remaining[:len(remaining)-1])
+```
+
+If any check is inconclusive, keep the full remaining list for recovery.
 
 ## Sharing one cluster across tests
 
@@ -645,7 +814,7 @@ var shared *ceph.Container
 
 func TestMain(m *testing.M) {
 
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if err != nil {
@@ -693,20 +862,11 @@ func TestSomething(t *testing.T) {
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `Run`, `Terminate`, `WithStartupTimeout`,
-  `RunNativeCommand`, context-aware getters.
-- [`diagnostics`](../../ceph/diagnostics/README.md): `Collect`,
-  `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
-  `Redact`.
-- [`finalize`](../../ceph/finalize/README.md): `TerminateOnCleanup` and the
-  `Finalization` checks, cleanups and failure archive.
-- [`override`](../../override/README.md): the override calls and their
-  restoration handles.
-- [`rbd`](../../rbd/README.md), [`cephfs`](../../cephfs/README.md), [`rgw`](../../rgw/README.md): service
-  and multicluster fixtures and their `Terminate`.
-- [Fault injection](fault-injection.md): pauses, interruptions and overrides
-  in practice.
-- [Running native commands](native-commands.md): inspecting state after a
-  partial failure.
-- [Classified errors](errors.md): telling refused requests, missing features,
-  image tools, engine limits and native failures apart.
+- [`ceph`](cluster.md): `Run`, `Terminate`, `WithStartupTimeout`, `RunNativeCommand`, context-aware getters.
+- [Classified errors](errors.md): telling refused requests, missing features, image tools, engine limits and native failures apart.
+- [`diagnostics`](ceph-diagnostics.md): `Collect`, `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`, `Redact`.
+- [Fault injection](fault-injection.md): pauses, interruptions and overrides in practice.
+- [`finalize`](ceph-finalize.md): `TerminateOnCleanup` and the `Finalization` checks, cleanups and failure archive.
+- [`override`](override.md): the override calls and their restoration handles.
+- [`rbd`](rbd.md), [`cephfs`](cephfs.md), [`rgw`](rgw.md): service and multicluster fixtures and their `Terminate`.
+- [Running native commands](native-commands.md): inspecting state after a partial failure.

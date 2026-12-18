@@ -199,5 +199,5 @@ func checkScopedWatchImage(pinned, observed rbdmirror.ImageStatus) error {
 
 func scopedImageObservedStop(e rbdmirror.ImageWatchEvent, stoppedAt time.Time) bool {
 	return (e.Kind == ceph.WatchChanged || e.Kind == ceph.WatchResumed) &&
-		!e.Started.Before(stoppedAt) && !e.Status.ReplayReady
+		!e.Started.Before(stoppedAt) && !e.Payload.ReplayReady
 }

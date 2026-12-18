@@ -69,6 +69,11 @@ func TestS3FixtureSigningCanonicalizesLiteralAndEncodedTenantSeparator(t *testin
 			t.Fatalf("tenant canonical URI=%q, want %q; do not double-encode the separator", actual, canonical)
 		}
 		client.Sign(request, nil, instant)
+		basic := request.Header.Get("Authorization")
+		harness.S3FeatureSign(request, client, nil, instant, "s3")
+		if request.Header.Get("Authorization") != basic {
+			t.Fatal("signers disagree on tenant separator")
+		}
 		if request.Header.Get("X-Amz-Date") != "20261003T233000Z" {
 			t.Fatal("tenant signature did not use the fixed UTC instant")
 		}

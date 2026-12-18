@@ -1,10 +1,10 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "rbd",
-  "declarations_sha256": "7eb45b3e1b067bc6a83f19673e499135e05706c1e6a10ae6657b75357d766c0e",
-  "members_sha256": "40983aaa867b85c72752f14408596a10c87bb66d3ec23842247d22c538676f79",
-  "declarations": 32,
-  "members": 19,
+  "declarations_sha256": "e2fd03bf8dcb10efa5b64ec4ac85c99605049f3aaf273f2397f91665618d02a3",
+  "members_sha256": "db8affaed59ed38430010399ee05dd13f0abd47bb52acb7246b3024554e64565",
+  "declarations": 37,
+  "members": 26,
   "review": "api-naming.md",
   "page": "rbd/README.md"
 }

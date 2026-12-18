@@ -46,8 +46,8 @@ on:
       release:
         description: Ceph release of the arm64 role images
         type: choice
-        options: ['20.2.4', '21.2.0', '19.2.5']
-        default: '20.2.4'
+        options: ['20.2.5', '21.2.1', '19.2.7']
+        default: '20.2.5'
 
 permissions:
   contents: read
@@ -57,13 +57,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The scheduled, pull request or dispatched commit. Its Plan may save a
+  # missing module or build cache into the run's own cache scope.
   scenarios:
     name: Scenarios
+    if: github.event_name != 'workflow_dispatch' || inputs.ref == '' || inputs.ref == github.sha
     uses: ./.github/workflows/tagged-runtime.yml
     with:
       category: architecture
       goarch: arm64
       check_name: ARM64
-      release: ${{ inputs.release || '20.2.4' }}
-      ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}
-      save_caches: ${{ inputs.ref == '' || inputs.ref == github.sha }}
+      release: ${{ inputs.release || '20.2.5' }}
+  # A dispatch that names another commit runs that commit's code with a
+  # cache token that can restore but never save (docs/contributing/ci.md,
+  # "Cache access").
+  selected-scenarios:
+    name: Scenarios
+    if: github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref != github.sha
+    cache-mode: read
+    uses: ./.github/workflows/tagged-runtime.yml
+    with:
+      category: architecture
+      goarch: arm64
+      check_name: ARM64
+      release: ${{ inputs.release || '20.2.5' }}
+      ref: ${{ inputs.ref }}
+      save_caches: false

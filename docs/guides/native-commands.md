@@ -17,10 +17,10 @@ or uses cgo.
 | A daemon's admin socket command | `AdminSocket`, `ceph tell`, or `ceph --admin-daemon` | Control container or daemon container |
 | A read-only snapshot for failure analysis | `diagnostics.Collect(ctx, cluster, config)` | Docker API and the control container |
 
-The API contracts are in [`ceph`](../../ceph/README.md),
-[RunNativeCommand](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.RunNativeCommand),
-[ControlContainer](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.ControlContainer) and
-[ClientContainer](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.ClientContainer). This guide adds the
+The API contracts are in [`ceph`](cluster.md),
+RunNativeCommand,
+ControlContainer and
+ClientContainer. This guide adds the
 details and traps that matter when you use them.
 
 ## The ceph CLI
@@ -122,7 +122,7 @@ These commands do not give usable JSON:
 its own native queries. Use it for oracle and probe commands whose run time
 and output must be bounded and whose process must not outlive a canceled
 call. The fields and error categories are listed in
-[RunNativeCommand](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.RunNativeCommand).
+RunNativeCommand.
 
 ```golang
 result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
@@ -414,8 +414,8 @@ with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
 | Need | Use |
 | --- | --- |
 | Inspect stored central configuration | `Observer.Configuration(ctx)` |
-| Change a stored central entry for a test and restore it | [override.SetConfig](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/override#SetConfig) |
-| Options that must exist at bootstrap | [WithConfigFile](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#WithConfigFile) |
+| Change a stored central entry for a test and restore it | override.SetConfig |
+| Options that must exist at bootstrap | WithConfigFile |
 | A daemon's effective value | `cluster.Ceph(ctx, "config", "show", "osd.0", name)` |
 
 - `override.SetConfig` writes a central entry with a `Section` and optional
@@ -444,9 +444,9 @@ with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
 `WithClient` attaches your container to the cluster network with `ceph.conf`
 and the admin keyring. `ClientConfig.WithIdentity` copies only a restricted
 identity's keyring, at `client.KeyringPath()`. See
-[WithClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.WithClient),
-[ClientConfig.WithIdentity](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#ClientConfig.WithIdentity) and
-[CreateClient](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#Container.CreateClient).
+WithClient,
+ClientConfig.WithIdentity and
+CreateClient.
 
 ```golang
 reader, err := cluster.CreateClient(ctx, "reader", ceph.ClientCaps{
@@ -487,11 +487,67 @@ returns `ceph.conf` and the admin keyring. Daemons must be reachable from the
 process, which normally requires `ceph.WithHostNetwork()`; see
 [Host network and native clients](host-network.md).
 
+## Daemon counters
+
+Use a counter when the client result alone leaves a question about where
+work happened. Take one sample before the operation and one after it.
+Check the client result independently. Background work and other clients
+can contribute to a daemon-wide increase.
+
+On Squid 19.2.7, Tentacle 20.2.5 and Umbrella 21.2.0 the native commands
+are `counter schema` and `counter dump`. They include labeled instances
+that `perf dump` omits. The methods select one group locally and match
+schema and dump by the entire label set. A group can appear only after
+the corresponding service, peer or image starts.
+
+| Handle | Access path | Example group and interpretation |
+| --- | --- | --- |
+| MonitorContainer, ManagerContainer, OSDContainer | Counters via the shared admin socket | `cct.total_workers` is a worker count gauge |
+| Filesystem | MDSCounters via tell to the active GID | `mds_server.req_readdir_latency` counts directory reads and sums seconds |
+| Gateway | Counters via the gateway's private socket | `rgw.req` counts requests at that gateway |
+| CephFS mirror Daemon | Counters via the daemon socket | `cephfs_mirror_peers` has one row per peer binding. PeerCounters checks the session and UUID |
+| RBD mirror Daemon | Counters via the receiver socket | `rbd_mirror_journal_image` or `rbd_mirror_snapshot_image` belongs to an assigned replayer. ImageCounters checks that assignment |
+
+For example, after checking the error from `fs.MDSCounters(ctx, 0, "mds_server")`
+and verifying a single unlabeled row, read
+`sample.Rows[0].Values["req_readdir_latency"].Average`. Check that the
+average exists. Its Count is the native avgcount and Sum retains the
+native decimal number. An observed zero count has no meaningful mean.
+Read the field's Schema for native type, units and description. A nil
+metadata pointer means unreported. Native units of "none" can still
+describe a time in seconds or a number of events.
+
+A missing map key is an absent field. Use errors.Is with ErrCounterMissing
+for an absent group, ErrCounterMalformed for invalid data and
+ErrSampleChanged for a detected change during sampling.
+A daemon that restarts or stops during the read is such a change.
+A daemon that is not running when the read starts is refused with ErrInvalidRequest and does not match ErrSampleChanged.
+OSDContainer.EffectiveConfig reports both cases with the same errors. Command failures
+propagate as errors. Reads have a 30-second collection budget and respect
+shorter caller deadlines. Each command samples independently.
+
+Compare the daemon, ContainerID, StartedAt, group and labels. For MDS,
+also compare filesystem ID, rank and GID. Start over after a replacement,
+reassignment, reset or decrease in a cumulative value. Native counters
+can reset while the process survives. A reset followed by enough work,
+or a change and return between reads, can go undetected.
+
+### OSD histograms
+
+On the same releases, `osd.Histograms(ctx, "osd")` pairs
+`perf histogram schema` with `perf histogram dump`. Each field's
+Histogram.Values[i][j] counts observations in bucket i of Axes[0] and
+bucket j of Axes[1]. Keep axis order, minimum, quantum, scale and bucket
+count together. Check the axis names for units. The counts are cumulative
+and do not give exact percentiles. A group without distributions returns
+ErrCounterUnsupported. Ordinary MON and MGR worker gauges do not provide
+these distributions.
+
 ## Daemon admin sockets
 
 For MON, MGR and OSD daemons, use the `AdminSocket` method of
 `MonitorContainer`, `ManagerContainer` and `OSDContainer` (see
-[AdminSocket](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.AdminSocket)). It reaches the socket of any
+AdminSocket). It reaches the socket of any
 owned daemon whatever its image, without the Messenger or Cephx:
 
 ```golang
@@ -549,7 +605,7 @@ Prefer the typed observers when they cover your case:
 No admin socket command prints a daemon's own key or its rotating service
 secrets.
 
-- **The daemon's key.** After [RotateKey](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph#OSDContainer.RotateKey) of
+- **The daemon's key.** After RotateKey of
   `OSDContainer` or `ManagerContainer`, `auth get-key` on the MONs returns the
   new key, and a restart of the daemon proves it authenticates with its
   keyring files.
@@ -750,11 +806,13 @@ Commands that RGW tests commonly need:
 stats, err := gateway.Admin(ctx, "bucket", "stats", "--bucket", "reports")
 _, err = gateway.Admin(ctx, "lc", "process", "--bucket", "logs")
 _, err = gateway.Admin(ctx, "reshard", "add", "--bucket", "big", "--num-shards", "17")
-_, err = gateway.Admin(ctx, "quota", "set", "--quota-scope", "bucket", "--bucket", "big", "--max-objects", "100")
 _, err = gateway.Admin(ctx, "caps", "add", "--uid", user.ID(), "--caps", "usage=write")
 _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "--policy-name", "deny", "--policy-doc", deny)
 ```
 
+- For a temporary limit on one bucket, use `User.BucketStats` and
+  `User.OverrideBucketQuota`. A successful raw quota command alone does not
+  establish that the bucket exists.
 - To see a failure's native text, run the same `radosgw-admin` command with
   `gateway.Exec`; the container has the cluster configuration and admin keyring
   at the default paths. Do not rely on RGW tools in the control container: it
@@ -762,7 +820,7 @@ _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "-
   split role images (`ImageSet`). The default aggregate image happens to have
   it, but that is not part of the fixture's contract.
 - For the persistent queue of a bucket notification topic, prefer
-  `notification.Queue` of [`rgw/notification`](../../rgw/notification/README.md)
+  `notification.Queue` of [`rgw/notification`](rgw-notification.md)
   to `topic stats` and `topic dump` through Admin: it checks the topic's tenant,
   name and ARN, bounds the sample and leaves out push endpoints and their
   arguments, which can carry credentials.
@@ -791,10 +849,10 @@ runs.
 
 ## Diagnostics
 
-[diagnostics.Collect](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics#Collect) gathers a
+diagnostics.Collect gathers a
 bounded, read-only, JSON-serializable snapshot with a fixed set of Ceph
 queries, also from partially bootstrapped or terminated clusters, and
-[diagnostics.CollectCrashMetadata](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics#CollectCrashMetadata) adds the
+diagnostics.CollectCrashMetadata adds the
 daemons' crash reports.
 
 - Call it with a fresh context; a canceled test context cannot collect.
@@ -816,6 +874,7 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 | Native change | Conflicts with | Prefer |
 | --- | --- | --- |
 | `config set`/`config rm` on a key held by an `override.SetConfig` handle | That handle's `Restore` | `override.SetConfig` |
+| `osd add-noout`/`osd rm-noout` on one owned OSD | `override.OSDFlagHandle.Restore` | `override.SetIndividualOSDNoOut` |
 | `osd set`/`osd unset` of a global flag | `override.SetOSDFlag` | `override.SetOSDFlag` |
 | `osd set-nearfull-ratio`, `set-backfillfull-ratio`, `set-full-ratio` | `override.SetFullRatios` | `override.SetFullRatios` |
 | `mgr module enable`/`disable` | `override.SetMGRModule`; disabling `volumes` or `mirroring` breaks CephFS fixtures | `override.SetMGRModule` |
@@ -835,31 +894,22 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 | `radosgw-admin role`, `role-policy` or `role-trust-policy` changes to a role that `CreateRole` created | `Role.Remove`, which refuses a replaced or edited role and leaves it as it is | `Gateway.CreateRole`, `Role.Remove`; put the role back as created before `Remove` |
 | `radosgw-admin ratelimit set`/`enable`/`disable` on a user or bucket scope held by a rate-limit handle | `User.OverrideRateLimit`, whose `Restore` refuses an outside edit | `User.OverrideRateLimit` |
 | `radosgw-admin period`/`zone`/`zonegroup` edits in a multisite fixture | `AddZone`, `RemoveZone`, `SyncGroup.Apply` | Typed topology calls, one at a time |
-| `rbd mirror pool enable`/`peer` changes on a mirrored pool | `rbdmirror.Container` operations, which compare captured policies | `rbdmirror.Container` methods, `Rebootstrap` |
+| `rbd mirror pool enable`/`peer` changes on a mirrored pool | `rbdmirror.Container` operations, which compare captured policies | `rbdmirror.Container` methods, `RebootstrapPeer` |
 | Messenger mode and bind options with `MessengerV2Secure` | The fixed bootstrap policy; `override.SetConfig` refuses them | Choose `NetworkConfig.WithMessengerMode` at `Run` |
 | `docker stop`, `docker pause`, `docker network disconnect` on owned containers | Pause and interruption tracking, `Terminate` order | `Stop`/`Start`, `fault.Pause`, `InterruptNetwork` |
 
 Resources you create natively (pools, images, users, buckets, CRUSH rules)
 are not owned by the fixture: typed removal helpers refuse them, and they
 disappear with the cluster. For changes you want undone within a test, prefer
-the [`override`](../../override/README.md) helpers (`override.SetConfig`,
+the [`override`](override.md) helpers (`override.SetConfig`,
 `override.SetOSDFlag` and the others), which record the original state and
 refuse to overwrite outside edits.
 
 ## Related APIs
 
-- [`ceph`](../../ceph/README.md): `Ceph`, `RunNativeCommand`,
-  `ControlContainer`, `ClientContainer`, `WithClient`, `CreateClient`,
-  `ConnectionConfig`.
-- [`diagnostics`](../../ceph/diagnostics/README.md): `Collect`,
-  `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`,
-  `Redact`.
-- [`finalize`](../../ceph/finalize/README.md): `TerminateOnCleanup`, which writes
-  both reports into a failure archive.
-- [`override`](../../override/README.md): `SetConfig` and the other restorable
-  changes.
-- [`rbd/mirror`](../../rbd/mirror/README.md), [`cephfs/mirror`](../../cephfs/mirror/README.md),
-  [`rgw`](../../rgw/README.md) and [`rgw/multisite`](../../rgw/multisite/README.md):
-  the setup clients and typed observers above.
-- [Contexts, ownership and cleanup](contexts-and-cleanup.md): `Restore`
-  semantics and partial failures.
+- [`ceph`](cluster.md): `Ceph`, `RunNativeCommand`, `ControlContainer`, `ClientContainer`, `WithClient`, `CreateClient`, `ConnectionConfig`.
+- [Contexts, ownership and cleanup](contexts-and-cleanup.md): `Restore` semantics and partial failures.
+- [`diagnostics`](ceph-diagnostics.md): `Collect`, `CollectCrashMetadata`, `CollectProcessLog`, `CollectManagerRefusals`, `Redact`.
+- [`finalize`](ceph-finalize.md): `TerminateOnCleanup`, which writes both reports into a failure archive.
+- [`override`](override.md): `SetConfig` and the other restorable changes.
+- [`rbd/mirror`](rbd-mirror.md), [`cephfs/mirror`](cephfs-mirror.md), [`rgw`](rgw.md) and [`rgw/multisite`](rgw-multisite.md): the setup clients and typed observers above.

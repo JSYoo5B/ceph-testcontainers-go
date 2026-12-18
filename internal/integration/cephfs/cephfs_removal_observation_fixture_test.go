@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -109,6 +110,7 @@ func TestCephFSMutationKindSeparatesReadsFromWrites(t *testing.T) {
 		cephCLI("fs", "get", "a", "--format", "json"),
 		cephCLI("fsid"),
 		cephCLI("quorum_status", "--format", "json"),
+		{"python3", "-c", mgrcommand.Script, mgrcommand.DescriptionsCommand},
 		{"rados", "--pool", "meta", "listwatchers", "cephfs_mirror"},
 		append([]string{"python3", "-c", supervised.Script, "0", "0", "30"}, cephCLI("fs", "snapshot", "mirror", "peer_list", "a")...),
 		{"python3", "-c", supervised.CancelScript, "marker", "5"},

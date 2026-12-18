@@ -35,7 +35,7 @@ func ExampleOSDs_Evaluate() {
 // mismatch, so a timeout reports both instead of an empty "not ready".
 // This example is compiled, not run.
 func ExampleOSDs_Evaluate_polling() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if cluster != nil {
@@ -60,18 +60,20 @@ func ExampleOSDs_Evaluate_polling() {
 	var queryErr error
 	for {
 		states, err := observer.OSDStates(ctx)
-		if err == nil {
-			last, err = want.Evaluate(states)
-		}
-		if err == nil && last.Matched {
-			return
-		}
 		if err != nil {
 			queryErr = err
+		} else {
+			last, err = want.Evaluate(states)
+			if err != nil {
+				panic(err)
+			}
+			if last.Matched {
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():
-			panic(fmt.Sprintf("OSDs not restored: last %v, last error %v", last, queryErr))
+			panic(fmt.Sprintf("OSDs not restored: last %v, last query error %v", last, queryErr))
 		case <-time.After(time.Second):
 		}
 	}

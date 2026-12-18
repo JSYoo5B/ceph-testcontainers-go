@@ -45,8 +45,9 @@ file is written to between the snapshots.
 
 - One cluster with one filesystem (`harness.CEPHFSRun`) and its client
   container, whose `python3-cephfs` provides `LibCephFS.opensnapdiff`.
-  Image roles `essential`, `client` and `cephfs`, all of one release, or one
-  aggregate image (`CEPH_TEST_IMAGE`). Bridge networking.
+  Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables. Bridge networking.
 - The default directory hash (rjenkins) and unfragmented directories, as a
   new filesystem has them.
 - The case's steps share a 15-minute deadline that starts before cluster

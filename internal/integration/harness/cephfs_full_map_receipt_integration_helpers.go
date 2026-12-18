@@ -85,7 +85,7 @@ func NewRetainedClientReceipt(client, inode uint64, pool int64) *RetainedClientR
 	return &RetainedClientReceipt{Client: client, Inode: inode, DataPool: pool}
 }
 
-// phase records that a phase completed.
+// Phase records that a phase completed.
 func (r *RetainedClientReceipt) Phase(name string) { r.Phases = append(r.Phases, name) }
 
 // RecordUnpromptedStatus records the raw status read before the poke.
@@ -235,7 +235,7 @@ func sameRetainedStatus(a, b retainedMapSample) bool {
 	return a.ID == b.ID && a.OSDEpoch == b.OSDEpoch && a.Barrier == b.Barrier && a.Blocklisted == b.Blocklisted
 }
 
-// line is the receipt as one log line. It is emitted before the full ratios
+// Line is the receipt as one log line. It is emitted before the full ratios
 // are restored, so a restore that follows cannot be mistaken for the state
 // that failed.
 func (r *RetainedClientReceipt) Line() string {

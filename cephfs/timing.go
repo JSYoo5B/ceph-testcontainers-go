@@ -18,14 +18,17 @@ import (
 // nothing. It does not speed up clocks, I/O, failure detection or lease expiry.
 type TimingProfile struct {
 	// DirectoryPins reduces MDS upkeep ticks from five seconds to one for
-	// directory-pin setup on Ceph 19.2.5 and 20.2.4. At least two healthy,
-	// owned active ranks are required. Other MDS upkeep also runs more often;
-	// do not use it to qualify session expiry, reconnect or failover behavior.
+	// directory-pin setup on Ceph 19.2.5, 19.2.7, 20.2.4 and 20.2.5. At least
+	// two healthy, owned active ranks are required. Other MDS upkeep also runs
+	// more often; do not use it to qualify session expiry, reconnect or
+	// failover behavior.
 	DirectoryPins bool
 }
 
 // OverrideTiming applies profile to this filesystem's current owned active
-// MDSs. DirectoryPins requires their effective mds_tick_interval to be five
+// MDSs. An unqualified release returns ceph.ErrUnsupported with the MDS
+// target and observed Version in a *ceph.OperationError.
+// DirectoryPins requires their effective mds_tick_interval to be five
 // seconds and sets a separate central entry for each selected daemon to one.
 // Every tracked MDS, including a standby, must retain confirmed ownership;
 // an edited or partially started tracked daemon makes the profile unavailable.
@@ -144,8 +147,11 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 	var version struct {
 		Version string `json:"version"`
 	}
-	if err := json.Unmarshal(data, &version); err != nil || (version.Version != "19.2.5" && version.Version != "20.2.4") {
-		return fmt.Errorf("directory-pin timing is not qualified for %s's native version", target)
+	if err := json.Unmarshal(data, &version); err != nil || version.Version == "" {
+		return fmt.Errorf("could not identify the native version of %s", target)
+	}
+	if !directoryPinTimingRelease(version.Version) {
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: target, Version: version.Version, Op: "qualify directory-pin timing"}
 	}
 	value, err := readTimingInterval(ctx, cluster, target)
 	if err != nil {
@@ -155,6 +161,16 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 		return fmt.Errorf("directory-pin timing requires %s's effective mds_tick_interval to be five seconds", target)
 	}
 	return nil
+}
+
+// directoryPinTimingRelease reports whether the directory-pin profile is
+// qualified for an MDS of release.
+func directoryPinTimingRelease(release string) bool {
+	switch release {
+	case "19.2.5", "19.2.7", "20.2.4", "20.2.5":
+		return true
+	}
+	return false
 }
 
 func readTimingInterval(ctx context.Context, cluster *ceph.Container, target string) (float64, error) {

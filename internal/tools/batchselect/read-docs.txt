@@ -1,0 +1,4 @@
+docs/guides/messenger-client-fixtures.md
+docs/guides/bug-compatibility.md
+docs/contributing/api-naming.md
+docs/contributing/configuration-composition.md

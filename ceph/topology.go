@@ -24,6 +24,9 @@ type daemonMaps struct {
 
 // MonitorContainer is an owned quorum member. Stop/Start preserves its store;
 // MonitorContainer.Remove explicitly removes membership and deletes the container.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type MonitorContainer struct {
 	testcontainers.Container
 	DaemonName string
@@ -47,9 +50,9 @@ func (c *Container) ensureControlPlane(ctx context.Context) error {
 			testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"}))},
 			c.runDir.mounts()...)...)
 		if ctr == nil {
-			return nil, err
+			return nil, withStartupContext(ctx, "", err, startupTarget{name: "control"})
 		}
-		return ctr, err
+		return ctr, withStartupContext(ctx, "", err, startupTarget{"control", ctr})
 	})
 }
 
@@ -120,10 +123,10 @@ func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonO
 		return nil, errClusterTerminated
 	}
 	if (name == "a" && !c.monitorTopology().firstMonitorTerminated()) || c.members.roster.monitor(name) != nil {
-		return nil, fmt.Errorf("monitor %s is already owned", name)
+		return nil, invalidRequest("monitor %s is already owned", name)
 	}
 	if name == "a" {
-		return nil, errors.New("primary monitor name a cannot be reused")
+		return nil, invalidRequest("primary monitor name a cannot be reused")
 	}
 	if err := c.checkClockArming(daemon); err != nil {
 		return nil, err
@@ -146,13 +149,13 @@ func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonO
 	}
 	join := monitorJoin{name: name, config: config, key: key, monmap: monmap}
 	if err := c.startJoiningMonitor(ctx, mon, join); err != nil {
-		return mon, err
+		return mon, withStartupContext(ctx, "", err, startupTarget{"mon." + name, mon.Container})
 	}
 	if err := clusterutil.Poll(ctx, func() (bool, error) {
 		status, err := daemonMaps{c.conn()}.quorum(ctx)
 		return slices.Contains(status.QuorumNames, name), err
 	}); err != nil {
-		return mon, fmt.Errorf("join monitor %s to quorum: %w", name, err)
+		return mon, withStartupContext(ctx, "readiness", fmt.Errorf("join monitor %s to quorum: %w", name, err), startupTarget{"mon." + name, mon.Container})
 	}
 	return mon, c.monitorTopology().refreshMonitorConfig(ctx)
 }
@@ -187,7 +190,7 @@ func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, 
 		return nil, nil, fmt.Errorf("inspect monitor membership: %w", err)
 	}
 	if status.hasMonitor(name) {
-		return nil, nil, fmt.Errorf("monitor %s is already registered", name)
+		return nil, nil, invalidRequest("monitor %s is already registered", name)
 	}
 	return c.monitorReplacementMaterial(ctx)
 }
@@ -314,9 +317,8 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	}
 	member := status.hasMonitor(name)
 	if member {
-		remaining := len(status.withoutMonitor(name).QuorumNames)
-		if len(status.MonMap.Mons) <= 1 || !monitorMajority(remaining, len(status.MonMap.Mons)) {
-			return errors.New("removing this monitor would lose quorum; add a replacement first")
+		if _, safe := status.quorumWithout(name); !safe {
+			return invalidRequest("removing this monitor would lose quorum; add a replacement first")
 		}
 	}
 	if t.fenceNative != nil && mon.Container != nil {
@@ -403,15 +405,12 @@ func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
 	if c == nil {
 		return errors.New("ceph cluster is unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
 	return c.monitorTopology().refreshMonitorConfig(ctx)
 }
 

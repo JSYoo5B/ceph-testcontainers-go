@@ -28,9 +28,13 @@ type Config struct {
 // State describes one native set. Version changes on native state transitions
 // or edits. Members are native file: paths, not mutable handle fields.
 type State struct {
-	ID                  string
-	Version             uint64
-	State               string
+	ID      string
+	Version uint64
+	State   string
+	// TODO(v2): Change Timeout and Expiration to time.Duration. Comparisons
+	// with untyped constants would still compile but compare nanoseconds.
+
+	// Timeout and Expiration are native durations in seconds.
 	Timeout, Expiration float64
 	Members             []string
 }
@@ -173,7 +177,7 @@ func quiesceNativeSeconds(duration time.Duration) float64 {
 //purpose:observation
 func (q *Set) Status(ctx context.Context) (*State, error) {
 	if q == nil || q.filesystem == nil || q.state == nil {
-		return nil, errors.New("quiesce handle is unavailable")
+		return nil, fsbase.OverrideUnavailable("quiesce handle")
 	}
 	return q.status(ctx, volbase.Begin)
 }
@@ -223,7 +227,7 @@ func (e ownershipError) Error() string { return string(e) }
 //purpose:condition,lifetime
 func (q *Set) Release(ctx context.Context) error {
 	if q == nil || q.filesystem == nil || q.state == nil {
-		return errors.New("quiesce handle is unavailable")
+		return fsbase.OverrideUnavailable("quiesce handle")
 	}
 	fs := q.filesystem
 	ctx, done, err := q.admit(ctx, volbase.Begin)

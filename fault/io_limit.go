@@ -61,7 +61,8 @@ type IOLimitLease struct {
 // It resolves the store's engine-side backing device, including a named
 // volume or overlay upper directory, and maps a partition to its parent
 // disk as the kernel I/O controller requires. Memory-backed stores and
-// unresolved devices are refused. The engine must provide cgroup v2 io.max
+// unresolved devices are refused. A MemStore OSD returns ceph.ErrInvalidRequest.
+// The engine must provide cgroup v2 io.max
 // and allow a root privileged helper with host PID and cgroup namespaces.
 // The helper uses the OSD's image, which must provide Python 3 and sleep;
 // it has no network or Docker socket and never changes ancestor cgroups.
@@ -71,6 +72,9 @@ type IOLimitLease struct {
 // or replacing the OSD. A successful application proves effective settings,
 // not workload attribution or a particular SUT response; Status exposes
 // the native counters a test can compare around its workload.
+//
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
 //
 //purpose:condition
 func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (lease *IOLimitLease, err error) {
@@ -92,7 +96,7 @@ func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer
 		token, previous, err := faulthook.Reserve(ctx, c, faulthook.IOLimit, osd.GetContainerID())
 		if err != nil {
 			lease, _ = previous.(*IOLimitLease)
-			return err
+			return overlapError(previous, err)
 		}
 		lease, err = applyIOLimit(ctx, osd.Container, path, limit, nativeIOLimitEngine())
 		held := faulthook.Held{}
@@ -207,7 +211,8 @@ func (lease *IOLimitLease) Restore(ctx context.Context) error {
 }
 
 // Status reads io.max, the device's io.stat and cgroup io.pressure from the
-// admitted running generation. It is available while the lease owns its
+// admitted running generation. A restart returns ceph.ErrInvalidRequest.
+// Status is available while the lease owns its
 // helper; after successful Restore the helper is gone and Status refuses.
 // Counters are cumulative, and I/O pressure alone does not attribute a stall
 // to this limit. Compare a bounded workload with a restored control.

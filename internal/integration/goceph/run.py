@@ -17,9 +17,6 @@ import time
 import uuid
 
 
-SOURCE_IMAGE = "quay.io/ceph/ceph:v20.2.4"
-
-
 GO_CEPH = "github.com/ceph/go-ceph"
 
 
@@ -128,8 +125,9 @@ def main(argv=None):
         + "-" + uuid.uuid4().hex[:8])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    session = uuid.uuid4().hex
     summary = {"started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-               "source_image": os.environ.get("CEPH_TEST_IMAGE") or SOURCE_IMAGE,
+               "source_image": None, "source_images": None, "session_id": session,
                "client_image_reference": args.client_image, "runner_image_reference": args.runner_image,
                "expected_go_ceph": go_ceph, "expected_native_build_tag": "tentacle",
                "image_builds": 0, "commands": [], "passed": False}
@@ -170,11 +168,12 @@ def main(argv=None):
                 raise RuntimeError(target + " image must be an existing Linux image with an immutable image ID")
             summary[target + "_image"] = inspected
             images[target] = inspected["Id"]
-        env = {"DOCKER_HOST": "unix:///var/run/docker.sock",
+        env = {"TESTCONTAINERS_SESSION_ID": session,
+               "DOCKER_HOST": "unix:///var/run/docker.sock",
                "TESTCONTAINERS_HOST_OVERRIDE": "127.0.0.1",
                "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE": "/var/run/docker.sock",
                "CEPH_TEST_GOCEPH_CLIENT_IMAGE": images["client"], "CEPH_TEST_GOCEPH_VERSION": go_ceph}
-        for name in ("CEPH_TEST_IMAGE", "CEPH_TEST_ESSENTIAL_IMAGE", "CEPH_TEST_CLIENT_IMAGE", "CEPH_TEST_CEPHFS_IMAGE", "CEPH_TEST_RBD_AUX_IMAGE", "CEPH_TEST_RGW_IMAGE"):
+        for name in ("SCENARIO_IMAGE_LAYOUT", "CEPH_TEST_IMAGE", "CEPH_TEST_ESSENTIAL_IMAGE", "CEPH_TEST_CLIENT_IMAGE", "CEPH_TEST_CEPHFS_IMAGE", "CEPH_TEST_RBD_AUX_IMAGE", "CEPH_TEST_RGW_IMAGE"):
             if os.environ.get(name):
                 env[name] = os.environ[name]
         cidfile = output / "runner.cid"
@@ -196,8 +195,17 @@ def main(argv=None):
         logpath = output / "integration.log"
         summary.setdefault("execution", execution_evidence(
             logpath.read_text() if logpath.exists() else "", args.test_run))
-        ids = set(re.findall(r"Container (?:created|started|stopped|terminated): ([a-f0-9]{12,64})",
-                             logpath.read_text() if logpath.exists() else ""))
+        clients = re.findall(r"GOCEPH_CLIENT id=([a-f0-9]{64}) essential=(\S+) client=(\S+) cephfs=(\S+)$",
+                             logpath.read_text() if logpath.exists() else "", re.M)
+        ids = {client[0] for client in clients}
+        sources = {client[1:] for client in clients}
+        if len(sources) == 1:
+            essential, client, cephfs = sources.pop()
+            summary["source_image"] = essential
+            summary["source_images"] = {"essential": essential, "client": client, "cephfs": cephfs}
+        elif summary["passed"]:
+            summary["passed"] = False
+            summary["error"] = "missing or inconsistent go-ceph client evidence"
         cidfile = output / "runner.cid"
         if cidfile.exists():
             ids.add(cidfile.read_text().strip())
@@ -207,13 +215,13 @@ def main(argv=None):
             # shutdown to finish before interpreting containers as leaks.
             deadline = time.monotonic() + 30
             while True:
-                live = capture(["ps", "-aq"]).splitlines()
-                remaining = [value for value in live
-                             if any(value.startswith(owned) or owned.startswith(value) for owned in ids)]
+                remaining = set(capture(["ps", "-aq", "--no-trunc", "--filter",
+                                         "label=org.testcontainers.sessionId=" + session]).splitlines())
+                remaining.update(ids.intersection(capture(["ps", "-aq", "--no-trunc"]).splitlines()))
                 if not remaining or time.monotonic() >= deadline:
                     break
                 time.sleep(1)
-            summary["remaining_owned_container_ids"] = remaining
+            summary["remaining_owned_container_ids"] = sorted(remaining)
             if summary["remaining_owned_container_ids"]:
                 summary["passed"] = False
         except (OSError, subprocess.CalledProcessError) as error:

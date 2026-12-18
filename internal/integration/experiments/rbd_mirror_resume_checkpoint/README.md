@@ -157,12 +157,11 @@ tags. One run each.
 | Squid 19.2.5, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all` | `REPRODUCED`: object 11 old, 63 new | 11 | 1 | 149 s |
 | Umbrella 21.2.0, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-all` | `REPRODUCED`: object 13 old, 63 new | 13; checkpoint 11 passed over as lagging | 1 | 146 s |
 
-An earlier revision of the test killed the receiver as soon as the
-checkpoint reached 8, without the read before the kill. On 20.2.4 its first
-two attempts missed the window (checkpoint 8 while object 8 already held the
+The test reads the checkpoint object before the kill. A kill as soon as the
+checkpoint reaches 8, without that read, missed the window in the first two
+of three attempts on 20.2.4 (checkpoint 8 while object 8 already held the
 new bytes; both completed copies read back exactly), and the third
-reproduced at checkpoint 11 (287 s). That is why the test now reads the
-checkpoint object before the kill.
+reproduced at checkpoint 11 (287 s).
 
 ## Cleanup and limits
 

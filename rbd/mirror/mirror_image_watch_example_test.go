@@ -16,7 +16,7 @@ import (
 // test. The event does not attest that a write arrived: compare the
 // destination data afterwards. This example is compiled, not run.
 func ExampleContainer_WatchImage() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	source, err := rbd.Run(ctx, image)
 	if source != nil {
@@ -52,7 +52,7 @@ func ExampleContainer_WatchImage() {
 	defer func() { _ = watch.Stop() }() // before the mirror's Terminate
 	baseline := <-watch.Events()
 	for _, daemon := range link.Daemons() {
-		if daemon.DaemonName == baseline.Status.DaemonName {
+		if daemon.DaemonName == baseline.Payload.DaemonName {
 			grace := 2 * time.Second
 			if err := daemon.Stop(ctx, &grace); err != nil {
 				panic(err)
@@ -61,8 +61,8 @@ func ExampleContainer_WatchImage() {
 	}
 	// ... the SUT keeps writing to the source image ...
 	for event := range watch.Events() {
-		if event.Kind != ceph.WatchGap && event.Status.ReplayReady && event.Status.DaemonName != baseline.Status.DaemonName {
-			fmt.Printf("%s replays volume after %s stopped (event %d)\n", event.Status.DaemonName, baseline.Status.DaemonName, event.Sequence)
+		if event.Kind != ceph.WatchGap && event.Payload.ReplayReady && event.Payload.DaemonName != baseline.Payload.DaemonName {
+			fmt.Printf("%s replays volume after %s stopped (event %d)\n", event.Payload.DaemonName, baseline.Payload.DaemonName, event.Sequence)
 			return
 		}
 	}

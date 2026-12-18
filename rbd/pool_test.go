@@ -61,8 +61,8 @@ func TestRBDPoolPreflightRejectsUnsafeMetadata(t *testing.T) {
 			case "invalid map":
 				control.mapOverride = `{"pools":null}`
 			}
-			if err := initPool(t.Context(), rbdTestCluster(control), "images"); err == nil {
-				t.Fatal("unsafe metadata pool accepted")
+			if err := initPool(t.Context(), rbdTestCluster(control), "images"); err == nil || errors.Is(err, ceph.ErrInvalidRequest) != (scenario != "invalid map") {
+				t.Fatalf("metadata admission: %v", err)
 			}
 			if !slices.Equal(control.calls, []string{"ceph osd dump --format json"}) {
 				t.Fatalf("unsafe metadata executed mutations: %v", control.calls)
@@ -89,6 +89,11 @@ func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
 			err := initPool(t.Context(), cluster, "images")
 			if (err == nil) != (scenario == "success") {
 				t.Fatalf("native init verification incorrect: %v", err)
+			}
+			// A pool left untagged after rbd pool init reported success is a
+			// native failure of an admitted request, not a refused request.
+			if scenario == "false CLI success" && (!errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest)) {
+				t.Fatalf("false CLI success classified as %v", err)
 			}
 			if err == nil {
 				if err := initPool(t.Context(), cluster, "images"); err != nil {
@@ -223,11 +228,11 @@ func TestRBDNamespaceRejectsUninitializedAndMalformedListing(t *testing.T) {
 				control.listOverride = `[{"name":"blue"},{"name":"blue"}]`
 			}
 			cluster := rbdTestCluster(control)
-			if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil {
-				t.Fatal("invalid namespace precondition accepted")
+			if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil || scenario == "no application" && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("namespace precondition: %v", err)
 			}
-			if ns, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil || ns != nil {
-				t.Fatal("invalid namespace precondition mutated Ceph")
+			if ns, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil || ns != nil || scenario == "no application" && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("namespace creation: %v", err)
 			}
 		})
 	}
@@ -266,6 +271,10 @@ type rbdTestControl struct {
 	ignoreInit, skipTrash     bool
 	fail                      string
 	mapOverride, listOverride string
+	// watchers is the listwatchers output of the image's header.
+	watchers            string
+	imageInfo, lockInfo string
+	missingImage        bool
 }
 
 func newRBDTestControl() *rbdTestControl {
@@ -325,12 +334,22 @@ func (control *rbdTestControl) Exec(_ context.Context, args []string, _ ...tcexe
 			} else {
 				delete(control.namespaces, "blue")
 			}
-		case "rbd status --pool images --image disk --format json":
-			output = `{"watchers":[]}`
+		case "rados --pool images listwatchers rbd_header.abc":
+			output = control.watchers
 		case "rbd info --pool images --image disk --format json":
-			output = `{"format":2,"id":"abc"}`
+			switch {
+			case control.missingImage:
+				output, code = "rbd: error opening image disk: (2) No such file or directory", 2
+			case control.imageInfo != "":
+				output = control.imageInfo
+			default:
+				output = `{"format":2,"id":"abc"}`
+			}
 		case "rados --pool images --format json lock info rbd_header.abc rbd_lock":
 			output = `{"name":"rbd_lock","type":"none","tag":"","lockers":[]}`
+			if control.lockInfo != "" {
+				output = control.lockInfo
+			}
 		default:
 			output, code = fmt.Sprintf("unexpected test command: %s", call), 1
 		}

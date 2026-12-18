@@ -98,7 +98,7 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	}
 	select {
 	case baseline := <-watch.Events():
-		if baseline.Kind != ceph.WatchBaseline || !baseline.Ready || len(baseline.Status.DataSources) != 0 {
+		if baseline.Kind != ceph.WatchBaseline || !baseline.Ready || len(baseline.Payload.DataSources) != 0 {
 			t.Fatalf("metadata-only watch baseline with data peer cut: %+v", baseline)
 		}
 	case <-watchCtx.Done():

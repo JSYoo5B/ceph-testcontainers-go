@@ -14,6 +14,9 @@ import (
 )
 
 // ManagerContainer is an owned active or standby manager.
+// Use Remove for managed removal. The embedded Terminate deletes only
+// the Docker container. It leaves fixture inventory and native membership
+// behind, and subsequent Stop or Start can fail on the missing container.
 type ManagerContainer struct {
 	testcontainers.Container
 	DaemonName  string
@@ -76,7 +79,7 @@ func (c *Container) AddManager(ctx context.Context, name string, opts ...DaemonO
 		return mgr, err
 	}
 	if err := (daemonMaps{c.conn()}).waitManagerRegistered(ctx, name); err != nil {
-		return mgr, err
+		return mgr, withStartupContext(ctx, "readiness", err, startupTarget{"mgr." + name, mgr.Container})
 	}
 	if err := c.checkDualStackAddresses(ctx); err != nil {
 		return mgr, err
@@ -97,7 +100,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 	image, daemonImage := launch.image, launch.image
 	mgr := t.roster.manager(name)
 	if mgr != nil && (!mgr.authPending || mgr.Container != nil) {
-		return nil, fmt.Errorf("manager %s is already owned", name)
+		return nil, invalidRequest("manager %s is already owned", name)
 	}
 	if mgr != nil && mgr.image != image {
 		return mgr, invalid(fmt.Errorf("manager %s retry must keep its original image", name))
@@ -128,7 +131,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 		return mgr, err
 	}
 	if _, registered := managerMapGID(status, name); registered {
-		return mgr, fmt.Errorf("manager %s is already registered", name)
+		return mgr, invalidRequest("manager %s is already registered", name)
 	}
 	if launch.release != "" {
 		if daemonImage, err = t.probeManagerRelease(ctx, launch); err != nil {
@@ -162,7 +165,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 	if name == "a" {
 		t.roster.recordInitialManager(mgr.Container)
 	}
-	return mgr, err
+	return mgr, withStartupContext(ctx, "", err, startupTarget{"mgr." + name, mgr.Container})
 }
 
 // managerProbeRemovalTimeout bounds the removal of a MGR image release probe.

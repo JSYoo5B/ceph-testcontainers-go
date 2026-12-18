@@ -28,8 +28,8 @@ func contractReport() removalReport {
 		Live:     fileSeen{Size: retainedPayloadBytes, SHA256: live},
 		Snapshot: fileSeen{Size: retainedPayloadBytes, SHA256: snapshot},
 		GetPath:  cephOutcome{OK: true, Out: testLivePath + "\n"}, SnapshotGetPath: cephOutcome{OK: true, Out: testSnapshotPath + "\n"},
-		Retry:     cephOutcome{OK: true},
-		RetryInfo: cephOutcome{OK: true}, RetryState: "snapshot-retained",
+		Retry:                cephOutcome{OK: true},
+		RetryInfo:            cephOutcome{OK: true, Out: `{"state":"snapshot-retained"}`},
 		RetryGetPath:         cephOutcome{Errno: "ENOENT", Reason: "subvolume is removed and has only snapshots retained"},
 		RetrySnapshotGetPath: cephOutcome{OK: true, Out: testSnapshotPath},
 		RetrySnapshot:        fileSeen{Size: retainedPayloadBytes, SHA256: snapshot},
@@ -64,9 +64,9 @@ func TestJudgeRemoval(t *testing.T) {
 		{name: "snapshot file changed", change: func(r *removalReport) { r.Snapshot.SHA256 = r.LiveSHA },
 			want: []string{"the snapshot file changed"}},
 		{name: "retry leaves the subvolume complete", change: func(r *removalReport) {
-			r.RetryState, r.RetryGetPath = "complete", cephOutcome{OK: true, Out: testLivePath}
+			r.RetryInfo.Out, r.RetryGetPath = `{"state":"complete"}`, cephOutcome{OK: true, Out: testLivePath}
 		}, want: []string{"after the retry the subvolume is not snapshot-retained", "after the retry getpath still returns a live incarnation"}},
-		{name: "retry leaves the subvolume without a path", change: func(r *removalReport) { r.RetryInfo, r.RetryState = missing, "" },
+		{name: "retry leaves the subvolume without a path", change: func(r *removalReport) { r.RetryInfo = missing },
 			want: []string{"after the retry info failed: ENOENT"}},
 		{name: "retry loses the snapshot", change: func(r *removalReport) { r.RetrySnapshotGetPath = missing },
 			want: []string{"after the retry snapshot getpath failed: ENOENT"}},
@@ -96,7 +96,9 @@ func TestJudgeRemoval(t *testing.T) {
 		{name: "retry denied on a gone incarnation", change: func(r *removalReport) {
 			r.Live, r.GetPath, r.SnapshotGetPath, r.Retry = fileSeen{Errno: int(syscall.ENOENT)}, missing, missing, denied
 		}, fault: "another fault: the retried removal failed with EACCES"},
-		{name: "info after the retry denied", change: func(r *removalReport) { r.RetryInfo, r.RetryState = denied, "" },
+		{name: "invalid retry info", change: func(r *removalReport) { r.RetryInfo.Out = "warning" }, fault: "unavailable observation: unreadable state"},
+		{name: "missing retry state", change: func(r *removalReport) { r.RetryInfo.Out = "{}" }, fault: "unavailable observation: unreadable state"},
+		{name: "info after the retry denied", change: func(r *removalReport) { r.RetryInfo = denied },
 			fault: "another fault: info after the retry failed with EACCES"},
 		{name: "getpath after the retry denied", change: func(r *removalReport) { r.RetryGetPath = denied },
 			fault: "another fault: getpath after the retry failed with EACCES"},

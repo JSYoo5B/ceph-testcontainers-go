@@ -1,0 +1,205 @@
+{
+  "name": "b",
+  "rank": 1,
+  "state": "peon",
+  "election_epoch": 12,
+  "uptime": 39013,
+  "quorum": [
+    0,
+    1,
+    2
+  ],
+  "quorum_age": 27,
+  "features": {
+    "required_con": "2451647607914708996",
+    "required_mon": [
+      "kraken",
+      "luminous",
+      "mimic",
+      "osdmap-prune",
+      "nautilus",
+      "octopus",
+      "pacific",
+      "elector-pinging",
+      "quincy",
+      "reef",
+      "squid",
+      "tentacle",
+      "cephx_auth_aes256k",
+      "nvmeof_beacon_diff"
+    ],
+    "quorum_con": "4541880224203014143",
+    "quorum_mon": [
+      "kraken",
+      "luminous",
+      "mimic",
+      "osdmap-prune",
+      "nautilus",
+      "octopus",
+      "pacific",
+      "elector-pinging",
+      "quincy",
+      "reef",
+      "squid",
+      "tentacle",
+      "cephx_auth_aes256k",
+      "nvmeof_beacon_diff"
+    ]
+  },
+  "outside_quorum": [],
+  "extra_probe_peers": [
+    {
+      "addrvec": [
+        {
+          "type": "v2",
+          "addr": "192.0.2.5:3300",
+          "nonce": 0
+        },
+        {
+          "type": "v1",
+          "addr": "192.0.2.5:6789",
+          "nonce": 0
+        }
+      ]
+    }
+  ],
+  "sync_provider": [],
+  "monmap": {
+    "epoch": 3,
+    "auth_epoch": 0,
+    "auth_service_cipher": {
+      "name": "aes256k",
+      "value": 2
+    },
+    "auth_allowed_ciphers": [
+      {
+        "name": "aes256k",
+        "value": 2
+      }
+    ],
+    "auth_preferred_cipher": {
+      "name": "aes256k",
+      "value": 2
+    },
+    "fsid": "9b9b782d-a094-4b2a-b883-87ea6ea6c5f8",
+    "modified": "2026-12-15T18:29:53.562790Z",
+    "created": "2026-12-15T18:29:44.910137Z",
+    "min_mon_release": 20,
+    "min_mon_release_name": "tentacle",
+    "election_strategy": 1,
+    "disallowed_leaders": "",
+    "stretch_mode": false,
+    "tiebreaker_mon": "",
+    "removed_ranks": "",
+    "features": {
+      "persistent": [
+        "kraken",
+        "luminous",
+        "mimic",
+        "osdmap-prune",
+        "nautilus",
+        "octopus",
+        "pacific",
+        "elector-pinging",
+        "quincy",
+        "reef",
+        "squid",
+        "tentacle",
+        "cephx_auth_aes256k",
+        "nvmeof_beacon_diff"
+      ],
+      "optional": []
+    },
+    "mons": [
+      {
+        "rank": 0,
+        "name": "a",
+        "public_addrs": {
+          "addrvec": [
+            {
+              "type": "v2",
+              "addr": "192.0.2.2:3300",
+              "nonce": 0
+            },
+            {
+              "type": "v1",
+              "addr": "192.0.2.2:6789",
+              "nonce": 0
+            }
+          ]
+        },
+        "addr": "192.0.2.2:6789/0",
+        "public_addr": "192.0.2.2:6789/0",
+        "priority": 0,
+        "weight": 0,
+        "time_added": "2026-12-15T18:29:44:910153+0000",
+        "crush_location": []
+      },
+      {
+        "rank": 1,
+        "name": "b",
+        "public_addrs": {
+          "addrvec": [
+            {
+              "type": "v2",
+              "addr": "192.0.2.4:3300",
+              "nonce": 0
+            },
+            {
+              "type": "v1",
+              "addr": "192.0.2.4:6789",
+              "nonce": 0
+            }
+          ]
+        },
+        "addr": "192.0.2.4:6789/0",
+        "public_addr": "192.0.2.4:6789/0",
+        "priority": 0,
+        "weight": 0,
+        "time_added": "2026-12-15T18:29:47:130069+0000",
+        "crush_location": []
+      },
+      {
+        "rank": 2,
+        "name": "c",
+        "public_addrs": {
+          "addrvec": [
+            {
+              "type": "v2",
+              "addr": "192.0.2.5:3300",
+              "nonce": 0
+            },
+            {
+              "type": "v1",
+              "addr": "192.0.2.5:6789",
+              "nonce": 0
+            }
+          ]
+        },
+        "addr": "192.0.2.5:6789/0",
+        "public_addr": "192.0.2.5:6789/0",
+        "priority": 0,
+        "weight": 0,
+        "time_added": "2026-12-15T18:29:53:562788+0000",
+        "crush_location": []
+      }
+    ]
+  },
+  "feature_map": {
+    "mon": [
+      {
+        "features": "0x3f07fffffffdffff",
+        "release": "squid",
+        "num": 1
+      }
+    ],
+    "client": [
+      {
+        "features": "0x3f07fffffffdffff",
+        "release": "squid",
+        "num": 1
+      }
+    ]
+  },
+  "stretch_mode": false
+}

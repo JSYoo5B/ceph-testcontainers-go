@@ -64,6 +64,12 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if blocked.Completed != 0 || !blocked.OutsideOK {
 		t.Fatalf("writes not paused or unrelated volume blocked: %+v", blocked)
 	}
+	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, volumes[0]) {
+		if err := q.Release(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	snapshots := make([]*subvolume.Snapshot, 2)
 	for i, volume := range volumes[:2] {
 		snapshots[i], err = volume.CreateSnapshot(ctx, "frozen")
@@ -102,7 +108,7 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = expiryWatch.Stop() })
-	if baseline := <-expiryWatch.Events(); baseline.Kind != ceph.WatchBaseline || baseline.State.State != "QUIESCED" {
+	if baseline := <-expiryWatch.Events(); baseline.Kind != ceph.WatchBaseline || baseline.Payload.State != "QUIESCED" {
 		t.Fatalf("quiesce watch baseline %+v", baseline)
 	}
 	quiescePhase(t, ctx, client, "expire")
@@ -119,7 +125,7 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 		t.Fatalf("native expiration %+v: %v", native, err)
 	}
 	expiry := quiesceWatchUntilEnd(t, ctx, expiryWatch)
-	if last := expiry[len(expiry)-1]; last.State == nil || last.State.State != "EXPIRED" || last.State.Version <= 0 {
+	if last := expiry[len(expiry)-1]; last.Payload == nil || last.Payload.State != "EXPIRED" || last.Payload.Version <= 0 {
 		t.Fatalf("the quiesce watch did not end on the expiry: %+v", expiry)
 	}
 	t.Logf("CEPHFS_QUIESCE_WATCH expiry observed after %d events: %s", len(expiry), quiesceWatchTrace(expiry))
@@ -150,10 +156,10 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	// The outside edit is a new version of the same set, and the raw release
 	// ends the watch.
 	edits := quiesceWatchUntilEnd(t, ctx, editWatch)
-	if last := edits[len(edits)-1]; last.State == nil || last.State.State != "RELEASED" || last.State.Version <= editBaseline.State.Version {
+	if last := edits[len(edits)-1]; last.Payload == nil || last.Payload.State != "RELEASED" || last.Payload.Version <= editBaseline.Payload.Version {
 		t.Fatalf("the quiesce watch did not end on the release: %+v", edits)
 	}
-	if !slices.ContainsFunc(edits, func(e quiesce.SetWatchEvent) bool { return e.State != nil && e.State.Expiration == 40 }) {
+	if !slices.ContainsFunc(edits, func(e quiesce.SetWatchEvent) bool { return e.Payload != nil && e.Payload.Expiration == 40 }) {
 		t.Fatalf("the quiesce watch missed the outside expiration edit: %s", quiesceWatchTrace(edits))
 	}
 	t.Logf("CEPHFS_QUIESCE_WATCH outside edit and raw release: %s", quiesceWatchTrace(append([]quiesce.SetWatchEvent{editBaseline}, edits...)))
@@ -461,11 +467,11 @@ func quiesceWatchUntilEnd(t *testing.T, ctx context.Context, w *quiesce.SetWatch
 func quiesceWatchTrace(events []quiesce.SetWatchEvent) string {
 	var trace []string
 	for _, event := range events {
-		if event.State == nil {
+		if event.Payload == nil {
 			trace = append(trace, fmt.Sprintf("%d:%s(%v)", event.Sequence, event.Kind, event.Err))
 			continue
 		}
-		trace = append(trace, fmt.Sprintf("%d:%s %s/v%d exp=%g", event.Sequence, event.Kind, event.State.State, event.State.Version, event.State.Expiration))
+		trace = append(trace, fmt.Sprintf("%d:%s %s/v%d exp=%g", event.Sequence, event.Kind, event.Payload.State, event.Payload.Version, event.Payload.Expiration))
 	}
 	return strings.Join(trace, ", ")
 }

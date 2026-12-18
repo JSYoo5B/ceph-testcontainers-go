@@ -47,8 +47,10 @@ const (
 // background job no process group of its own without a terminal, so a
 // command that starts processes of its own may leave them behind.
 //
-// Both waits discard the shell's own standard error: bash, the sh of the
-// official image, reports a job that a signal ended there.
+// The parent shell can report a signaled job even between commands. Save
+// stderr on fd 3 for the command and trailer, and silence the parent before
+// starting either job. Close the saved descriptor in both jobs so the
+// watcher and its sleep cannot keep the exec stream open.
 //
 // Its trailer is a separating newline, ShellEndPrefix, the command's exit
 // status and an explicit deadline flag, bound to the invocation marker. RunShell removes exactly that trailer
@@ -61,7 +63,8 @@ if ! (set -C; echo "run $instance" > "$marker") 2>/dev/null; then
     rm -f "$marker"
     exit 0
 fi
-"$@" &
+exec 3>&2 2>/dev/null
+"$@" 2>&3 3>&- &
 pid=$!
 (
     waited=0
@@ -82,16 +85,16 @@ pid=$!
         done
         kill -KILL "$pid" 2>/dev/null
     fi
-) </dev/null >/dev/null 2>&1 &
+) </dev/null >/dev/null 2>&1 3>&- &
 watcher=$!
-wait "$pid" 2>/dev/null
+wait "$pid"
 code=$?
-kill "$watcher" 2>/dev/null
-wait "$watcher" 2>/dev/null
+kill "$watcher"
+wait "$watcher"
 stopped=0
 [ -e "$marker.deadline" ] && stopped=1
 rm -f "$marker.deadline" "$marker"
-printf '\n` + ShellEndPrefix + `%s %s %s\n' "$marker" "$code" "$stopped" >&2
+printf '\n` + ShellEndPrefix + `%s %s %s\n' "$marker" "$code" "$stopped" >&3
 exit "$code"
 `
 

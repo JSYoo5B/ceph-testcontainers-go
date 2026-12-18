@@ -28,6 +28,7 @@ func testDaemonAdminSocket(t *testing.T, opts ...testcontainers.ContainerCustomi
 	defer cancel()
 	cluster, _ := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1))}, opts...)...)
 
+	checkDaemonCounters(t, ctx, cluster)
 	for _, daemon := range []string{"mon.a", "mgr.a", "osd.0"} {
 		out, err := harness.AdminSocket(ctx, cluster, daemon, "version")
 		var version struct {
@@ -374,4 +375,78 @@ func adminSocketProcesses(t *testing.T, ctx context.Context, cluster *ceph.Conta
 		t.Fatalf("scan control processes: exit %d, %q, %v", code, out, err)
 	}
 	return scan
+}
+
+func checkDaemonCounters(t *testing.T, ctx context.Context, c *ceph.Container) {
+	t.Helper()
+	osd := osdHandle(t, ctx, c, 0)
+	for name, read := range map[string]func(context.Context, string) (ceph.CounterSnapshot, error){
+		"mon.a": harness.MonitorHandle(t, ctx, c, "a").Counters,
+		"mgr.a": harness.ManagerHandle(t, ctx, c, "a").Counters,
+		"osd.0": osd.Counters,
+	} {
+		sample, err := read(ctx, "cct")
+		if err != nil || sample.Daemon != name || len(sample.Rows) != 1 {
+			t.Fatalf("%s counters: %v %+v", name, err, sample)
+		}
+		raw, err := harness.AdminSocket(ctx, c, name, "perf", "dump", "cct")
+		var native map[string]map[string]uint64
+		if err != nil || json.Unmarshal(raw, &native) != nil || len(native["cct"]) == 0 {
+			t.Fatalf("%s perf: %v %.200s", name, err, raw)
+		}
+		for field := range native["cct"] {
+			value := sample.Rows[0].Values[field]
+			if value.Integer == nil || value.Schema.Type == nil {
+				t.Fatalf("%s missing cct.%s", name, field)
+			}
+		}
+		t.Logf("%s cct worker gauges match native fields", name)
+	}
+	for _, op := range []string{"schema", "dump"} {
+		raw, err := harness.AdminSocket(ctx, c, "mon.a", "perf", "histogram", op)
+		var groups map[string]map[string]json.RawMessage
+		if err != nil || json.Unmarshal(raw, &groups) != nil || groups == nil || len(groups["mon"]) != 0 {
+			t.Fatalf("unexpected MON histogram %s: %v %.200s", op, err, raw)
+		}
+	}
+	hist, err := osd.Histograms(ctx, "osd")
+	if err != nil || len(hist.Rows) != 1 {
+		t.Fatalf("OSD histograms: %v", err)
+	}
+	raw, err := osd.AdminSocket(ctx, "perf", "histogram", "dump")
+	// The native wire keys, decoded independently of the fixture's types.
+	var native map[string]map[string]struct {
+		Axes []struct {
+			Name      string `json:"name"`
+			Min       int64  `json:"min"`
+			QuantSize int64  `json:"quant_size"`
+			Buckets   int    `json:"buckets"`
+			Scale     string `json:"scale_type"`
+		} `json:"axes"`
+		Values [][]uint64 `json:"values"`
+	}
+	if err != nil || json.Unmarshal(raw, &native) != nil || len(native["osd"]) == 0 {
+		t.Fatalf("native histogram: %v %.200s", err, raw)
+	}
+	for field, want := range native["osd"] {
+		got := hist.Rows[0].Values[field].Histogram
+		var axes []ceph.CounterAxis
+		for _, a := range want.Axes {
+			axes = append(axes, ceph.CounterAxis{Name: a.Name, Min: a.Min, QuantSize: a.QuantSize, Buckets: a.Buckets, Scale: a.Scale})
+		}
+		if got == nil || !slices.Equal(got.Axes, axes) || len(got.Values) != len(want.Values) {
+			t.Fatalf("histogram axes differ for %s: fixture %+v, native %+v", field, got, axes)
+		}
+		for i, row := range got.Values {
+			if len(row) != len(want.Values[i]) {
+				t.Fatalf("histogram width differs for %s", field)
+			}
+			for j, count := range row {
+				if count > want.Values[i][j] {
+					t.Fatalf("histogram %s decreased at %d,%d", field, i, j)
+				}
+			}
+		}
+	}
+	t.Logf("osd.0 verified %d native histograms", len(native["osd"]))
 }

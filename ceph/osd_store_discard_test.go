@@ -111,7 +111,7 @@ func TestOSDRemovalKeepsOwnershipWhileStoreDiscardIsPending(t *testing.T) {
 			if err := osd.Remove(t.Context()); err == nil || cluster.fleet.osdHandles.get(3) != osd || !osd.purged {
 				t.Fatalf("pending discard lost its purged descriptor: %v", err)
 			}
-			if _, err := cluster.AddOSD(t.Context()); err == nil || !strings.Contains(err.Error(), "finish removing osd.3") {
+			if _, err := cluster.AddOSD(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "finish removing osd.3") {
 				t.Fatalf("pending discard admitted another registration: %v", err)
 			}
 			if err := osd.Remove(t.Context()); err == nil || cluster.fleet.osdHandles.get(3) != osd || helper.discards != 1 {

@@ -37,7 +37,7 @@ func TestNamespaceWatchRequiresPrimaryAndFreshStoppedSample(t *testing.T) {
 		{"stopped", ceph.WatchChanged, time.Second, 2 * time.Second, false, true},
 		{"resumed stopped", ceph.WatchResumed, time.Second, 2 * time.Second, false, true},
 	} {
-		event := rbdmirror.ImageWatchEvent{Kind: tc.kind, Started: boundary.Add(tc.started), Finished: boundary.Add(tc.finished), Status: rbdmirror.ImageStatus{ReplayReady: tc.ready}}
+		event := rbdmirror.ImageWatchEvent{Kind: tc.kind, Started: boundary.Add(tc.started), Finished: boundary.Add(tc.finished), Payload: &rbdmirror.ImageStatus{ReplayReady: tc.ready}}
 		if got := scopedImageObservedStop(event, boundary); got != tc.ok {
 			t.Fatalf("%s: got %t, want %t", tc.name, got, tc.ok)
 		}

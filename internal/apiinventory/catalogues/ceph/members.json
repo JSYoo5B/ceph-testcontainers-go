@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 350,
+  "count": 451,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -16,6 +16,39 @@
       "BlocklistEntry.Address field string",
       "BlocklistEntry.Range field bool",
       "BlocklistEntry.Until field time.Time"
+    ],
+    "ceph.CRUSHBucket": [
+      "CRUSHBucket.Children field []CRUSHChild",
+      "CRUSHBucket.Class field string",
+      "CRUSHBucket.ID field int",
+      "CRUSHBucket.Name field string",
+      "CRUSHBucket.Type field string",
+      "CRUSHBucket.Weight field float64"
+    ],
+    "ceph.CRUSHChild": [
+      "CRUSHChild.ID field int",
+      "CRUSHChild.Weight field float64"
+    ],
+    "ceph.CRUSHDevice": [
+      "CRUSHDevice.Class field string",
+      "CRUSHDevice.ID field int",
+      "CRUSHDevice.Name field string",
+      "CRUSHDevice.Reweight field float64",
+      "CRUSHDevice.UUID field string"
+    ],
+    "ceph.CRUSHHierarchy": [
+      "CRUSHHierarchy.Buckets field []CRUSHBucket",
+      "CRUSHHierarchy.Devices field []CRUSHDevice",
+      "CRUSHHierarchy.Epoch field uint32",
+      "CRUSHHierarchy.FSID field string",
+      "CRUSHHierarchy.Pools field []CRUSHPool"
+    ],
+    "ceph.CRUSHPool": [
+      "CRUSHPool.ID field int64",
+      "CRUSHPool.Name field string",
+      "CRUSHPool.Placement field *PoolPlacement",
+      "CRUSHPool.RuleID field int",
+      "CRUSHPool.RuleName field string"
     ],
     "ceph.ClientCaps": [
       "ClientCaps.MDS field string",
@@ -72,6 +105,46 @@
     "ceph.Container": [
       "Container embed testcontainers.Container"
     ],
+    "ceph.CounterAverage": [
+      "CounterAverage.Count field uint64",
+      "CounterAverage.Sum field json.Number"
+    ],
+    "ceph.CounterAxis": [
+      "CounterAxis.Buckets field int",
+      "CounterAxis.Min field int64",
+      "CounterAxis.Name field string",
+      "CounterAxis.QuantSize field int64",
+      "CounterAxis.Scale field string"
+    ],
+    "ceph.CounterHistogram": [
+      "CounterHistogram.Axes field []CounterAxis",
+      "CounterHistogram.Values field [][]uint64"
+    ],
+    "ceph.CounterRow": [
+      "CounterRow.Labels field map[string]string",
+      "CounterRow.Values field map[string]CounterValue"
+    ],
+    "ceph.CounterSchema": [
+      "CounterSchema.Description field *string",
+      "CounterSchema.MetricType field *string",
+      "CounterSchema.Type field *uint64",
+      "CounterSchema.Units field *string",
+      "CounterSchema.ValueType field *string"
+    ],
+    "ceph.CounterSnapshot": [
+      "CounterSnapshot.ContainerID field string",
+      "CounterSnapshot.Daemon field string",
+      "CounterSnapshot.Group field string",
+      "CounterSnapshot.Rows field []CounterRow",
+      "CounterSnapshot.StartedAt field string"
+    ],
+    "ceph.CounterValue": [
+      "CounterValue.Average field *CounterAverage",
+      "CounterValue.Histogram field *CounterHistogram",
+      "CounterValue.Integer field *uint64",
+      "CounterValue.Real field *float64",
+      "CounterValue.Schema field CounterSchema"
+    ],
     "ceph.DaemonAddress": [
       "DaemonAddress.Addrs field []EntityAddress",
       "DaemonAddress.Name field string"
@@ -85,6 +158,12 @@
       "DaemonAddresses.OSDMapEpoch field int",
       "DaemonAddresses.OSDs field []OSDAddress",
       "DaemonAddresses.StandbyManagers field []string"
+    ],
+    "ceph.EffectiveConfig": [
+      "EffectiveConfig.ContainerID field string",
+      "EffectiveConfig.Daemon field string",
+      "EffectiveConfig.Name field string",
+      "EffectiveConfig.StartedAt field string"
     ],
     "ceph.EntityAddress": [
       "EntityAddress.Addr field string",
@@ -151,6 +230,7 @@
       "HealthWatchEvent.Finished field time.Time",
       "HealthWatchEvent.Health field HealthSnapshot",
       "HealthWatchEvent.Kind field WatchEventKind",
+      "HealthWatchEvent.Payload field *HealthSnapshot",
       "HealthWatchEvent.Sequence field uint64",
       "HealthWatchEvent.Started field time.Time"
     ],
@@ -209,6 +289,7 @@
       "ManagerWatchEvent.Err field error",
       "ManagerWatchEvent.Finished field time.Time",
       "ManagerWatchEvent.Kind field WatchEventKind",
+      "ManagerWatchEvent.Payload field *ManagerStatus",
       "ManagerWatchEvent.Sequence field uint64",
       "ManagerWatchEvent.Services field map[string]string",
       "ManagerWatchEvent.Started field time.Time",
@@ -229,6 +310,16 @@
       "MonitorContainer embed testcontainers.Container",
       "MonitorContainer.DaemonName field string"
     ],
+    "ceph.MonitorLocalStatus": [
+      "MonitorLocalStatus.ElectionEpoch field uint64",
+      "MonitorLocalStatus.FSID field string",
+      "MonitorLocalStatus.Generation field string",
+      "MonitorLocalStatus.Members field []string",
+      "MonitorLocalStatus.MonMapEpoch field uint64",
+      "MonitorLocalStatus.Name field string",
+      "MonitorLocalStatus.QuorumNames field []string",
+      "MonitorLocalStatus.State field string"
+    ],
     "ceph.MonitorWatchEvent": [
       "MonitorWatchEvent.ElectionEpoch field uint64",
       "MonitorWatchEvent.Err field error",
@@ -237,6 +328,7 @@
       "MonitorWatchEvent.Leader field string",
       "MonitorWatchEvent.Members field []DaemonAddress",
       "MonitorWatchEvent.MonMapEpoch field uint64",
+      "MonitorWatchEvent.Payload field *QuorumStatus",
       "MonitorWatchEvent.Quorum field []string",
       "MonitorWatchEvent.Sequence field uint64",
       "MonitorWatchEvent.Started field time.Time",
@@ -277,6 +369,19 @@
       "OSDAddress.Public field []EntityAddress",
       "OSDAddress.Up field bool"
     ],
+    "ceph.OSDCapacity": [
+      "OSDCapacity.AvailableBytes field *uint64",
+      "OSDCapacity.DataBytes field *uint64",
+      "OSDCapacity.FSID field string",
+      "OSDCapacity.ID field int",
+      "OSDCapacity.MetadataBytes field *uint64",
+      "OSDCapacity.OMAPBytes field *uint64",
+      "OSDCapacity.PGs field *uint64",
+      "OSDCapacity.TotalBytes field *uint64",
+      "OSDCapacity.UUID field string",
+      "OSDCapacity.UsedBytes field *uint64",
+      "OSDCapacity.UtilizationPercent field *float64"
+    ],
     "ceph.OSDConfig": [
       "OSDConfig.DeviceClass field string",
       "OSDConfig.Host field string",
@@ -300,9 +405,24 @@
       "OSDWatchEvent.Err field error",
       "OSDWatchEvent.Finished field time.Time",
       "OSDWatchEvent.Kind field WatchEventKind",
+      "OSDWatchEvent.Payload field *[]OSDState",
       "OSDWatchEvent.Sequence field uint64",
       "OSDWatchEvent.Started field time.Time",
       "OSDWatchEvent.States field []OSDState"
+    ],
+    "ceph.ObjectPlacement": [
+      "ObjectPlacement.Acting field []int",
+      "ObjectPlacement.ActingPrimary field int",
+      "ObjectPlacement.FSID field string",
+      "ObjectPlacement.Namespace field string",
+      "ObjectPlacement.OSDMapEpoch field uint32",
+      "ObjectPlacement.Object field string",
+      "ObjectPlacement.PGID field PGID",
+      "ObjectPlacement.PoolID field int64",
+      "ObjectPlacement.PoolName field string",
+      "ObjectPlacement.RawPGID field PGID",
+      "ObjectPlacement.Up field []int",
+      "ObjectPlacement.UpPrimary field int"
     ],
     "ceph.ObjectWatcher": [
       "ObjectWatcher.Address field string",
@@ -375,6 +495,7 @@
       "PoolPGWatchEvent.Err field error",
       "PoolPGWatchEvent.Finished field time.Time",
       "PoolPGWatchEvent.Kind field WatchEventKind",
+      "PoolPGWatchEvent.Payload field *PoolPGSnapshot",
       "PoolPGWatchEvent.Sequence field uint64",
       "PoolPGWatchEvent.Snapshot field PoolPGSnapshot",
       "PoolPGWatchEvent.Started field time.Time"
@@ -391,6 +512,7 @@
     "ceph.PoolState": [
       "PoolState.AutoscaleMode field string",
       "PoolState.CRUSHRule field int",
+      "PoolState.CRUSHRuleID field int",
       "PoolState.ErasureCodeProfile field string",
       "PoolState.Flags field string",
       "PoolState.ID field int64",
@@ -432,6 +554,21 @@
       "QuorumStatus.MonMap.Mons[].PublicAddrs.Addrvec[].Type field string `json:\"type\"`",
       "QuorumStatus.MonMapEpoch field uint64 `json:\"-\"`",
       "QuorumStatus.QuorumNames field []string `json:\"quorum_names\"`"
+    ],
+    "ceph.StartupEvidence": [
+      "StartupEvidence.ContainerID field string",
+      "StartupEvidence.ExitCode field int",
+      "StartupEvidence.Logs field string",
+      "StartupEvidence.LogsTruncated field bool",
+      "StartupEvidence.OOMKilled field bool",
+      "StartupEvidence.Status field string",
+      "StartupEvidence.Target field string",
+      "StartupEvidence.Unavailable field string"
+    ],
+    "ceph.StartupFailure": [
+      "StartupFailure.Err field error",
+      "StartupFailure.Phase field string",
+      "StartupFailure.Targets field []StartupEvidence"
     ],
     "ceph.Status": [
       "Status.FSID field string `json:\"fsid\"`",

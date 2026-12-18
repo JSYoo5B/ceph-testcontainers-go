@@ -77,8 +77,8 @@ type DirectoryRemovalDaemonStatus struct {
 // positive path witness and every owned daemon's original normal live process,
 // filesystem watcher and exact peer command before removing native policy.
 // RemoveDirectory keeps its policy-request-only behavior for other topologies.
-// This first version requires the same process/session throughout observation;
-// stopping, restarting or removing the cohort can prevent a release proof.
+// Observation requires the same process and session throughout.
+// Stopping, restarting or removing the cohort can prevent a release proof.
 // External policy, filesystem and direct container writers must not race it.
 //
 // A remove that was sent and whose reply was lost is never sent again, whether
@@ -97,7 +97,17 @@ type DirectoryRemovalDaemonStatus struct {
 // policy is gone and every original daemon reports released in its original
 // process and session; it does not prove that worker threads exited, the remote
 // lock was released, a checkpoint completed or destination metadata is
-// unchanged. See the package documentation for an interrupted removal.
+// unchanged.
+//
+// If the original processes are lost, the removal stays pending. To unblock
+// the fixture, configure OriginalProcessClientFactory and verify each daemon's
+// ProcessObserverBindingStatus before starting removal. After an interruption,
+// remove every owned daemon with Daemon.Remove and call the receipt's
+// AcknowledgeProcessQuiescence. This does not establish Released.
+//
+// The native directory policy is read with the MGR command fs snapshot mirror
+// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
+// list it, BeginDirectoryRemoval returns ceph.ErrUnsupported before any change.
 //
 //purpose:condition,lifetime
 func (mirror *Container) BeginDirectoryRemoval(ctx context.Context, directory string) (*DirectoryRemoval, error) {
@@ -132,6 +142,9 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	}
 	if len(mirror.roster.daemons) == 0 {
 		return nil, cephFSObserveGuard("strict CephFS directory removal requires a live owned daemon cohort")
+	}
+	if err := mirror.requireDirectoryList(ctx, "begin CephFS directory removal"); err != nil {
+		return nil, err
 	}
 	scope, err := mirror.captureOriginalScope(ctx, "CephFS directory removal", mirror.peer.id, readClusters)
 	if err != nil {
@@ -469,7 +482,8 @@ func (r *DirectoryRemoval) statusWithAdmission(ctx context.Context, admitted *bo
 	return result, observed
 }
 
-// WaitReleased drops fixture/member locks after each bounded observation and
+// WaitReleased waits for path policy removal and release by the original daemon cohort.
+// It drops fixture/member locks after each bounded observation and
 // between polls. Deadline/cancel returns the last partial report, Released=false,
 // preserving both the caller cause and last native observation error.
 //

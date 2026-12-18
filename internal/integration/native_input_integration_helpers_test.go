@@ -167,16 +167,20 @@ func testNativeCommandInputCancellation(t *testing.T) {
 	go func() {
 		defer close(called)
 		_, callErr = cluster.RunNativeCommand(runCtx, client, ceph.NativeCommand{
-			Argv:    []string{"sh", "-c", "echo $$ > /tmp/native-input-sleeper.pid; exec sleep 300"},
+			Argv:    []string{"sh", "-c", "echo $$ $PPID > /tmp/native-input-sleeper.pid; exec sleep 300"},
 			Timeout: 5 * time.Minute, MaxStdout: 4096, MaxStderr: 4096, Label: "native input sleeper",
 			Input: input, MaxInput: ceph.MaxNativeCommandInput,
 		})
 	}()
 	joinNativeInputAtCleanup(t, ctx, stop, input, &callErr, called)
-	var pid string
+	var pid, supervisorPID string
 	for deadline := time.Now().Add(time.Minute); pid == ""; {
 		if code, out, err := harness.SessionExec(ctx, client, "cat", "/tmp/native-input-sleeper.pid"); err == nil && code == 0 {
-			pid = strings.TrimSpace(out)
+			if fields := strings.Fields(out); len(fields) == 2 {
+				pid, supervisorPID = fields[0], fields[1]
+			} else if time.Now().After(deadline) {
+				t.Fatal("missing sleeper or supervisor PID")
+			}
 		} else if time.Now().After(deadline) {
 			t.Fatal("the sleeper did not start")
 		} else {
@@ -236,6 +240,18 @@ func testNativeCommandInputCancellation(t *testing.T) {
 	}
 	if code, _, err := harness.SessionExec(ctx, client, "python3", "-c", requireProcessAbsent, pid); err != nil || code != 0 {
 		t.Fatalf("the canceled command %s still runs: %d, %v", pid, code, err)
+	}
+	// The cancel acknowledgement follows the child reap but can precede
+	// the supervisor exiting. Bound the wait for that final exit.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		code, out, err := harness.SessionExec(ctx, client, "python3", "-c", requireProcessAbsent, supervisorPID)
+		if err == nil && code == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("supervisor %s did not exit: %d %q %v", supervisorPID, code, out, err)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	t.Logf("NATIVE_INPUT canceled sleeper pid=%s is gone and the writer returned closed input (reached MaxInput first: %t)", pid, limited)
 	checkNoSupervisedLeftovers(t, ctx, client)

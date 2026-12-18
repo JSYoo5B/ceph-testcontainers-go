@@ -61,8 +61,21 @@ type NetworkInterruption struct {
 // reporter is not enough (mon_osd_min_down_reporters is 2) and the OSD stays
 // up.
 //
+// An overlap with an incomplete fault returns its earlier handle and an
+// error matching ErrPreviousFault. Only the original owner should undo it.
+//
 //purpose:condition
 func InterruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, plane ceph.NetworkPlane) (link *NetworkInterruption, err error) {
+	return interruptNetwork(ctx, c, ctr, plane, connectLinkClient)
+}
+
+// interruptNetwork is InterruptNetwork with the connection that the endpoint
+// interruption owns. Only that Docker connection is replaceable in unit tests;
+// admission, locks and the fault registry use the cluster's actual
+// implementation.
+//
+//testdouble:dependency-port
+func interruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, plane ceph.NetworkPlane, connect func(context.Context) (networkLinkClient, error)) (link *NetworkInterruption, err error) {
 	if err := requireCluster(c, "network interruption"); err != nil {
 		return nil, err
 	}
@@ -93,10 +106,10 @@ func InterruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers
 		token, previous, reserveErr := faulthook.Reserve(ctx, c, faulthook.NetworkInterruption, name+"/"+ctr.GetContainerID())
 		if reserveErr != nil {
 			link, _ = previous.(*NetworkInterruption)
-			return reserveErr
+			return overlapError(previous, reserveErr)
 		}
 		var applyErr error
-		link, applyErr = InterruptLink(ctx, ctr, name)
+		link, applyErr = interruptLink(ctx, ctr, name, connect)
 		held := faulthook.Held{}
 		if link != nil {
 			held = faulthook.Held{Network: name, Handle: link, Undo: link.Restore, Complete: link.isComplete}
@@ -115,11 +128,17 @@ func InterruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers
 //
 //purpose:condition
 func InterruptLink(ctx context.Context, ctr testcontainers.Container, name string) (*NetworkInterruption, error) {
+	return interruptLink(ctx, ctr, name, connectLinkClient)
+}
+
+// interruptLink is InterruptLink with connect, which opens the Docker client
+// that the interruption owns until its restoration completes.
+func interruptLink(ctx context.Context, ctr testcontainers.Container, name string, connect func(context.Context) (networkLinkClient, error)) (*NetworkInterruption, error) {
 	if ctr == nil || ctr.GetContainerID() == "" || name == "" || name == "host" || name == "none" || name == "bridge" {
 		return nil, nshelper.InvalidRequest("network interruption requires a container and a named bridge")
 	}
 	id := ctr.GetContainerID()
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	docker, err := connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +160,16 @@ func InterruptLink(ctx context.Context, ctr testcontainers.Container, name strin
 		return link, fmt.Errorf("disconnect Ceph network endpoint: %w", err)
 	}
 	return link, nil
+}
+
+// connectLinkClient opens the Docker client that one endpoint interruption
+// owns until its restoration completes.
+func connectLinkClient(ctx context.Context) (networkLinkClient, error) {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return docker, nil
 }
 
 func newNetworkInterruption(docker networkLinkClient, id, network string, endpoint *dockernetwork.EndpointSettings) *NetworkInterruption {

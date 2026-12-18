@@ -42,7 +42,9 @@ The defect is reproduced on every release it ran on.
 
 - One cluster with one filesystem (`cephfs.Run`) that allows snapshots, and
   its client toolkit, whose `python3` has the `cephfs` module of the same
-  release. Image roles `essential`, `client` and `cephfs`, of one release.
+  release. Every container uses the package's single aggregate `image`.
+  Select another tag with `-ldflags -X` as shown below. The case ignores
+  batch image variables.
 - The listing clients mount as `client.admin`, write their own log with
   `debug_client` 15 to a file in the client container's `/tmp` (about
   100 MB per listing) and remove it after reading it.

@@ -17,6 +17,20 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
+type kernelMountReport struct {
+	Errno    *int   `json:"errno"`
+	Monitors int    `json:"monitors"`
+	KeyType  *int   `json:"key_type"`
+	Error    string `json:"error"`
+}
+
+func (r kernelMountReport) validate() error {
+	if r.KeyType == nil || r.Errno == nil {
+		return fmt.Errorf("kernel mount probe missing key_type or errno: %s", r.Error)
+	}
+	return nil
+}
+
 // Client paths of the case. Each mounts CephFS in a client container that
 // the test starts and owns.
 const (

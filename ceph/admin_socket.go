@@ -125,11 +125,11 @@ func (c *Container) adminSocket(ctx context.Context, handle daemonHandle, args .
 	kind, id := handle.daemonRef()
 	daemon := kind + "." + id
 	if len(args) == 0 {
-		return nil, errors.New("admin socket command is empty")
+		return nil, invalidRequest("admin socket command is empty")
 	}
 	for _, arg := range args {
 		if arg == "" || strings.ContainsRune(arg, 0) {
-			return nil, errors.New("admin socket command words must be non-empty and contain no NUL")
+			return nil, invalidRequest("admin socket command words must be non-empty and contain no NUL")
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
@@ -185,7 +185,7 @@ func (c *Container) admitAdminSocketLocked(ctx context.Context, handle daemonHan
 	case !owned:
 		return nil, invalid(fmt.Errorf("daemon %s is not owned by this cluster, or this handle is stale", daemon))
 	case !shared:
-		return nil, errors.New("this cluster has no shared run directory for admin sockets")
+		return nil, invalidRequest("this cluster has no shared run directory for admin sockets")
 	}
 	control, err := c.conn().controlContainer(ctx)
 	if err != nil {

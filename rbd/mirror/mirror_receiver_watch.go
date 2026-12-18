@@ -31,22 +31,29 @@ const receiverWatchOperation = "watch RBD receivers"
 // the read, not the time a daemon changed state; rbd-mirror reports no
 // election epoch, so an event has none.
 //
-// Status is the ReceiverStatus of that read, compared as a whole: scope and
+// Payload is the ReceiverStatus of a successful read, compared as a whole: scope and
 // pinned identities, each expected daemon's process, native instance, pool
 // state, namespace discovery and leader view, the reported leader, the native
 // members, ForeignInstances and DaemonProblems. Lists are sorted; Daemons and
-// DaemonProblems are keyed by daemon name. On a WatchGap Status is the partial
-// report of the failed read, with Ready false: evidence of what the read got
-// before Err, not a successful observation. Each event has its own lists and
+// DaemonProblems are keyed by daemon name. On a WatchGap Payload is nil and
+// Err is the failure. Each event has its own lists and
 // maps, which the consumer may keep or change. Two statuses separated by a
 // gap, or simply by the polling interval, do not establish the elections in
 // between.
 type ReceiverWatchEvent struct {
+	// Payload is the observed value. A gap has a nil payload.
+	Payload           *ReceiverStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	Status            ReceiverStatus
-	Err               error
+	// Status is a separate copy of *Payload that shares its lists and maps.
+	// On a WatchGap it is the partial report of the failed read, with Ready
+	// false: evidence of what the read got before Err, not a successful
+	// observation.
+	//
+	// Deprecated: As of v1.3.0, use Payload.
+	Status ReceiverStatus
+	Err    error
 }
 
 // ReceiverWatch is a running watch of an owned receiver cohort. One goroutine
@@ -106,14 +113,14 @@ func (w *ReceiverWatch) Stop() error {
 // sent or during the wait for the next read, so the consumer may call any
 // fixture operation while the watch runs. A stopped, restarted or undiscovered
 // member, a new native instance of the same container, a moved leader,
-// ForeignInstances and leader disagreement are changes of Status, not errors.
-// A read whose Status equals the previous successful read produces no event.
+// ForeignInstances and leader disagreement are changes of Payload, not errors.
+// A read whose Payload equals the previous successful read produces no event.
 // A failed read produces a WatchGap and the watch continues; the next
 // successful read is WatchResumed. These end the watch instead: ctx ending,
 // Stop, a terminated mirror or cluster (ceph.ErrInvalidRequest), a full buffer
 // (ceph.ErrWatchOverflow), and every refusal that also ends WaitReceiverReady:
 // a removed or added daemon of an all-owned cohort, a replaced container,
-// handle or client, a changed cluster, pool, policy or peer (Rebootstrap
+// handle or client, a changed cluster, pool, policy or peer (RebootstrapPeer
 // included), and a malformed native report. Those errors carry no native
 // output.
 //
@@ -140,7 +147,7 @@ func (m *Container) WatchReceivers(ctx context.Context, cfg ceph.WatchConfig, ex
 // original owner's exact owned cohort, the same observation as
 // ReceiverStatus. It behaves as Container.WatchReceivers in every other respect,
 // with the bound scope and its selected policies pinned as well; a
-// Rebootstrap attempt or Terminate of the owner ends it. The default
+// RebootstrapPeer attempt or Terminate of the owner ends it. The default
 // WatchConfig.Interval is 5 seconds.
 //
 //purpose:observation
@@ -197,6 +204,9 @@ func startReceiverWatch(ctx context.Context, settings watch.Settings, open func(
 		Event: func(m watch.Meta, s ReceiverStatus, err error) ReceiverWatchEvent {
 			e := ReceiverWatchEvent{Status: cloneReceiverStatus(s), Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
+			if err == nil {
+				e.Payload = &e.Status
+			}
 			return e
 		},
 	})

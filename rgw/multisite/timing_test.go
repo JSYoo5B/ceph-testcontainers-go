@@ -94,6 +94,8 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 		wantErr       bool
 	}{
 		{name: "qualified", version: "ceph version 20.2.4 (build) tentacle (stable)", args: good},
+		{name: "qualified later patch", version: "ceph version 20.2.5 (build) tentacle (stable)", args: good},
+		{name: "unqualified earlier patch", version: "ceph version 20.2.3 (build) tentacle (stable)", args: good, wantErr: true},
 		{name: "unreadable", version: "ceph version not-a-release (build)", args: good, wantErr: true},
 		{name: "unqualified", version: "ceph version 19.2.5 (build) squid (stable)", args: good, wantErr: true},
 		{name: "missing", version: "ceph version 20.2.4 (build)", args: good[:4], wantErr: true},
@@ -105,13 +107,14 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctr := &timingGateway{version: test.version, arguments: strings.Join(test.args, "\x00") + "\x00"}
-			err := (TimingProfile{IncrementalSync: true}).verifyGateway(t.Context(), &rgw.Gateway{Container: ctr})
+			err := (TimingProfile{IncrementalSync: true}).verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, DaemonName: "west"})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("verify: %v", err)
 			}
-			if test.name == "unqualified" {
-				if errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), "19.2.5") || !strings.Contains(err.Error(), "qualified only") {
-					t.Fatalf("unqualified profile lost version or claimed native incapability: %v", err)
+			if strings.HasPrefix(test.name, "unqualified") {
+				var op *ceph.OperationError
+				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Target != "rgw.west" || op.Version != strings.Fields(test.version)[2] || !strings.Contains(err.Error(), "(observed "+strings.Fields(test.version)[2]+")") || !strings.Contains(err.Error(), "qualified only") {
+					t.Fatalf("unqualified profile lost its unsupported category or release evidence: %v", err)
 				}
 			} else if errors.Is(err, ceph.ErrUnsupported) {
 				t.Fatalf("non-version error classified unsupported: %v", err)
@@ -259,7 +262,7 @@ func TestTimingProfileVerifiesTheSyncLeaseOfTheOwnedProcess(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctr := &timingGateway{version: "ceph version 20.2.4 (build) tentacle (stable)", arguments: strings.Join(test.args, "\x00") + "\x00"}
-			err := test.profile.verifyGateway(t.Context(), &rgw.Gateway{Container: ctr})
+			err := test.profile.verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, DaemonName: "west"})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("verify: %v", err)
 			}

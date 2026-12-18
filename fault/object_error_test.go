@@ -24,7 +24,7 @@ const (
 
 func injectFixture() *clustertest.CannedCommandContainer {
 	return &clustertest.CannedCommandContainer{Output: map[string]string{
-		"osd pool ls detail --format json": `[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3}]`,
+		"osd pool ls detail --format json": `[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
 		mapCommand:                         `{"epoch":14,"pool":"fixture","pool_id":7,"objname":"victim","pgid":"7.0","up":[1,0],"up_primary":1,"acting":[1,0],"acting_primary":1}`,
 	}}
 }

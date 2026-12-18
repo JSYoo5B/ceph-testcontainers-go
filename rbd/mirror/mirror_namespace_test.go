@@ -457,7 +457,7 @@ func (c *rbdNamespacePolicyFixture) Exec(ctx context.Context, args []string, opt
 			return 0, nil, errors.New("lost native mutation reply")
 		}
 	case slices.Equal(args, []string{"ceph", "--connect-timeout", "5", "osd", "pool", "ls", "detail", "--format", "json"}):
-		data = fmt.Appendf(nil, `[{"pool_id":%d,"pool_name":"images","type":1,"size":2,"min_size":1,"pg_num":8}]`, c.poolID)
+		data = fmt.Appendf(nil, `[{"pool_id":%d,"pool_name":"images","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`, c.poolID)
 	default:
 		return 0, nil, fmt.Errorf("unexpected command %v", args)
 	}
@@ -505,4 +505,27 @@ func TestRBDMirrorNamespaceNamesFollowTheRBDResourceRule(t *testing.T) {
 // testMirrorUUID is a canonical, non-nil mirror UUID that stands for name.
 func testMirrorUUID(name string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String()
+}
+
+func TestMirrorPoolAdmission(t *testing.T) {
+	list := func() ([]string, error) { return []string{"present"}, nil }
+	err := validateMirrorPool("erasure", "images", "", func() ([]string, error) {
+		t.Fatal("queried namespaces on an erasure-coded metadata pool")
+		return nil, nil
+	})
+	if !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("metadata pool: %v", err)
+	}
+	if err := validateMirrorPool("replicated", "images", "missing", list); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("missing namespace: %v", err)
+	}
+	for _, ns := range []string{"", "present"} {
+		if err := validateMirrorPool("replicated", "images", ns, list); err != nil {
+			t.Fatalf("namespace %q: %v", ns, err)
+		}
+	}
+	readErr := errors.New("namespace read failed")
+	if err := validateMirrorPool("replicated", "images", "missing", func() ([]string, error) { return nil, readErr }); err != readErr {
+		t.Fatalf("namespace read: %v", err)
+	}
 }

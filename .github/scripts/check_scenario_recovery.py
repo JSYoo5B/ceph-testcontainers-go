@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 import check_scenario_quiescence as original
+import go_test_log
 
 
 PARENT = "TestMultiClusterCephFSOriginalProcessQuiescenceRecovery"
@@ -20,7 +21,11 @@ LOST_MARKER = "CEPHFS_PROCESS_QUIESCENCE_LOST_REPLY "
 ACK_MARKER = "CEPHFS_PROCESS_QUIESCENCE_ACK "
 REPLAY_MARKER = "CEPHFS_PROCESS_QUIESCENCE_NO_REMOVE_REPLAY "
 RECOVERED_MARKER = "CEPHFS_PROCESS_QUIESCENCE_RECOVERED "
+REFUSAL_MARKER = original.REFUSAL_MARKER
 MARKERS = (BYTES_MARKER, ABSENCE_MARKER, LOST_MARKER, ACK_MARKER, REPLAY_MARKER, RECOVERED_MARKER)
+# Every record of a leaf: its recovery history, or its initial bytes and a
+# release refusal.
+PROOF_MARKERS = MARKERS + (REFUSAL_MARKER,)
 SNAPSHOTS = {"initial": original.ORIGINAL_SNAPSHOT,
              **{stage: original.ORIGINAL_SNAPSHOT for stage in original.STAGES},
              "recovered-backlog": original.BACKLOG_SNAPSHOT,
@@ -98,27 +103,16 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
     network, kind = CASES[case]
     tests = [PARENT, PARENT + "/" + network, leaf]
     expected_passes = tests if pass_order == "preorder" else list(reversed(tests))
-    runs, passes, failures, skipped, events, positions, errors = [], [], [], [], [], [], []
-    run_positions, pass_positions, package_passes, packages = {}, {}, [], []
-    proofs = {marker: [] for marker in MARKERS}
+    parsed = go_test_log.Log(log.splitlines())
+    runs, passes, failures, skipped = parsed.runs, parsed.passes, parsed.failures, parsed.skips
+    run_positions, pass_positions = parsed.run_positions, parsed.pass_positions
+    package_passes = parsed.package_passes
+    events, positions, errors = [], [], []
+    proofs = {marker: [] for marker in PROOF_MARKERS}
     filesystems, binding, observation_identity = {}, None, None
     lines = log.splitlines()
     for index, line in enumerate(lines):
-        run = re.fullmatch(r"=== RUN\s+(\S+)", line)
-        if run:
-            runs.append(run[1]); run_positions[run[1]] = index
-        result = re.fullmatch(r"\s*--- (PASS|FAIL|SKIP): (\S+) \([0-9.]+s\)", line)
-        if result:
-            {"PASS": passes, "FAIL": failures, "SKIP": skipped}[result[1]].append(result[2])
-            if result[1] == "PASS":
-                pass_positions[result[2]] = index
-        if re.match(r"^FAIL(?:\s|$)|^panic:", line):
-            failures.append("package failure")
-        if line == "PASS":
-            package_passes.append(index)
-        if re.match(r"^ok(?:\s|$)", line):
-            packages.append((index, line))
-        present = [marker for marker in MARKERS if marker in line]
+        present = [marker for marker in PROOF_MARKERS if marker in line]
         if not present:
             continue
         if len(present) != 1:
@@ -200,6 +194,9 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
                     binding = current
                 require(binding == current, "ACK changed retained original process binding")
                 event = (marker, stage)
+            elif marker == REFUSAL_MARKER:
+                original.refusal_proof(proof, leaf, kind)
+                event = (marker,)
             elif marker == REPLAY_MARKER:
                 exact_fields(proof, ("case", "stage", "kind", "original_removals"))
                 require(proof["stage"] in REPLAY_STAGES and proof["kind"] == kind
@@ -234,13 +231,7 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
         errors.append("recovery RUN/PASS inventory/order differs from the selected leaf")
     if failures or skipped:
         errors.append("recovery log contains a failed/skipped test or package failure")
-    if execution == "test-binary":
-        package_success = original.binary_completed(lines, package_passes, packages)
-    else:
-        package_success = (len(package_passes) == len(packages) == 1
-                           and package_passes[0] < packages[0][0]
-                           and re.fullmatch(r"ok\s+" + original.PACKAGE_PATTERN + r"\s+[0-9.]+s",
-                                            packages[0][1]) is not None)
+    package_success = parsed.completed(original.PACKAGE, execution)
     if not package_success:
         errors.append("recovery lacks exactly one completed successful Go package")
     if runs == tests and passes == expected_passes:
@@ -249,7 +240,10 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
             errors.append("recovery tests did not finish after RUN and before package completion")
         if positions and (min(positions) <= run_positions[leaf] or max(positions) >= min(pass_positions.values())):
             errors.append("recovery native proof is outside the selected running fixture")
-    if events != expected_events():
+    if proofs[REFUSAL_MARKER]:
+        if events != expected_events()[:2] + [(REFUSAL_MARKER,)]:
+            errors.append("recovery release refusal is not the whole selected fixture")
+    elif events != expected_events():
         errors.append("recovery lacks the complete ordered byte/absence/ACK/replacement history")
     return {"schema": "ceph-cephfs-recovery-coverage/v1", "parent": PARENT, "case": case,
             "network": network, "receipt_kind": kind, "selector": SELECTORS[case],
@@ -257,7 +251,8 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
             "observed_passes": passes, "byte_proofs": proofs[BYTES_MARKER],
             "absence_proofs": proofs[ABSENCE_MARKER], "lost_reply_proofs": proofs[LOST_MARKER],
             "acknowledgments": proofs[ACK_MARKER], "no_remove_replay_proofs": proofs[REPLAY_MARKER],
-            "recovered_proofs": proofs[RECOVERED_MARKER], "failed_tests": failures,
+            "recovered_proofs": proofs[RECOVERED_MARKER], "release_refusals": proofs[REFUSAL_MARKER],
+            "failed_tests": failures,
             "skipped_tests": skipped, "package_success": package_success,
             "passed": not errors, "errors": errors}
 
@@ -281,7 +276,7 @@ def validate_json(raw, case):
                              parse_constant=original.invalid_constant)
             require(isinstance(row, dict) and {"Time", "Action", "Package"} <= set(row)
                     and set(row) <= {"Time", "Action", "Package", "Test", "Elapsed", "Output", "OutputType"}
-                    and row["Package"] in original.PACKAGES
+                    and row["Package"] == original.PACKAGE
                     and isinstance(row["Time"], str) and original.valid_started_at(row["Time"]),
                     "JSON event identity/shape differs")
             action = row["Action"]
@@ -293,17 +288,17 @@ def validate_json(raw, case):
                         and ("OutputType" not in row or isinstance(row["OutputType"], str)),
                         "JSON Output shape differs")
                 text = row["Output"]
-                if any(marker in text for marker in MARKERS):
+                if any(marker in text for marker in PROOF_MARKERS):
                     require(test == leaf, "JSON native proof belongs to another test")
                     proof_positions.append(index)
                 for body in text.splitlines():
-                    run = re.fullmatch(r"=== RUN\s+(\S+)", body)
-                    passed = re.fullmatch(r"\s*--- PASS: (\S+) \([0-9.]+s\)", body)
+                    run = go_test_log.RUN_LINE.fullmatch(body)
+                    passed = go_test_log.RESULT_LINE.fullmatch(body)
                     if run:
                         require(test == run[1], "JSON RUN Output test attribution differs")
                         output_runs.setdefault(test, []).append(index)
-                    if passed:
-                        require(test == passed[1], "JSON PASS Output test attribution differs")
+                    if passed and passed[1] == "PASS":
+                        require(test == passed[2], "JSON PASS Output test attribution differs")
                         output_passes.setdefault(test, []).append(index)
                     if body == "PASS":
                         require(test is None, "JSON package PASS Output has a test identity")

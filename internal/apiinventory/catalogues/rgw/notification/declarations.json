@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/notification",
-  "count": 11,
+  "count": 16,
   "entries": [
     {
       "current": "rgw/notification.DefaultSampleBytes",
@@ -54,6 +54,34 @@
       "decision": "baseline"
     },
     {
+      "current": "rgw/notification.QueueWatch",
+      "kind": "type",
+      "proposed": "rgw/notification.QueueWatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/notification.QueueWatch.Events",
+      "kind": "method",
+      "signature": "func() \u003c-chan QueueWatchEvent",
+      "receiver": "*QueueWatch",
+      "proposed": "rgw/notification.QueueWatch.Events",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/notification.QueueWatch.Stop",
+      "kind": "method",
+      "signature": "func() error",
+      "receiver": "*QueueWatch",
+      "proposed": "rgw/notification.QueueWatch.Stop",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/notification.QueueWatchEvent",
+      "kind": "type",
+      "proposed": "rgw/notification.QueueWatchEvent",
+      "decision": "baseline"
+    },
+    {
       "current": "rgw/notification.Sample",
       "kind": "type",
       "proposed": "rgw/notification.Sample",
@@ -69,6 +97,13 @@
       "current": "rgw/notification.Topic",
       "kind": "type",
       "proposed": "rgw/notification.Topic",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/notification.WatchTopicQueue",
+      "kind": "function",
+      "signature": "func(ctx context.Context, g *rgw.Gateway, cfg ceph.WatchConfig, topic Topic) (*QueueWatch, error)",
+      "proposed": "rgw/notification.WatchTopicQueue",
       "decision": "baseline"
     }
   ]

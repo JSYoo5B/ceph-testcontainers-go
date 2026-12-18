@@ -124,7 +124,7 @@ With the prerequisites and both subject reads established, the test prints one
 plaintext from the upload. Both responses must have the expected HTTP
 status, body length and, for the ranged read, `Content-Range`;
 `symptoms` lists each such read with its status, Content-Range, length and
-the object offset of the first wrong byte (or a transport failure).
+the object offset of the first wrong byte.
 `NOT_REPRODUCED`: both reads of the transitioned SSE-C object are exact.
 A failed upload, unavailable placement, a transition that did not happen or
 a failed control fails the test and prints no result: that is a missing

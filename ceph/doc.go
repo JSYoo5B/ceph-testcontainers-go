@@ -79,8 +79,8 @@
 //     restores it.
 //   - Temporary changes (package override, package fault and
 //     ClientConfig.Revoke) return restoration handles, except the one-shot
-//     fault.InjectObjectDataError; keep a non-nil handle even with an error. Their shared contract is in
-//     docs/guides/contexts-and-cleanup.md.
+//     fault.InjectObjectDataError. Keep a non-nil handle even with an error.
+//     Use a fresh bounded context for cleanup.
 //
 // The module is a fixture for the integration tests of applications that use
 // Ceph.

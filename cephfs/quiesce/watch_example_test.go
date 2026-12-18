@@ -14,7 +14,7 @@ import (
 // Check the baseline before copying and monitor the set between copy steps.
 // Release verifies consistency even when no change was observed.
 func ExampleSet_Watch() {
-	const image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+	const image = "quay.io/ceph/ceph:v20.2.5"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {
@@ -51,8 +51,8 @@ func ExampleSet_Watch() {
 	}
 	defer func() { _ = watch.Stop() }() // before the set's Release
 	baseline := <-watch.Events()
-	if baseline.State.State != "QUIESCED" {
-		fmt.Println("checkpoint abandoned: the set is", baseline.State.State)
+	if baseline.Payload.State != "QUIESCED" {
+		fmt.Println("checkpoint abandoned: the set is", baseline.Payload.State)
 		return
 	}
 	// ... the SUT copies a checkpoint chunk ...
@@ -67,8 +67,8 @@ func ExampleSet_Watch() {
 			fmt.Println("checkpoint abandoned: observation lost", event.Err)
 			return
 		}
-		if event.State.State != "QUIESCED" {
-			fmt.Println("checkpoint abandoned: the set is", event.State.State)
+		if event.Payload.State != "QUIESCED" {
+			fmt.Println("checkpoint abandoned: the set is", event.Payload.State)
 			return
 		}
 	default:

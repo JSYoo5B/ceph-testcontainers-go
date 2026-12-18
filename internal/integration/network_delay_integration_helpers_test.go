@@ -64,6 +64,8 @@ c=rados.Rados(conffile="/etc/ceph/ceph.conf")
 c.connect(timeout=30)
 try:
  io=c.open_ioctx(pool)
+ for name in names: io.read(name,1<<20)
+ open("/tmp/delay.ready","w").close()
  while not os.path.exists("/tmp/delay.stop"):
   for name in names:
    start=time.monotonic(); io.read(name,1<<20)
@@ -233,9 +235,9 @@ func runNetworkDelay(t *testing.T) {
 		if err := client.CopyToContainer(ctx, []byte(delayHeldScript), "/tmp/delay_held.py", 0o644); err != nil {
 			t.Fatal(err)
 		}
-		delayExec(t, ctx, client, "sh", "-c", `rm -f /tmp/delay.stop; python3 /tmp/delay_held.py "$@" > /tmp/delay.log 2> /tmp/delay.err &`, "sh", delayPool, slow, fast)
+		delayExec(t, ctx, client, "sh", "-c", `set -e; rm -f /tmp/delay.stop /tmp/delay.ready; python3 /tmp/delay_held.py "$@" > /tmp/delay.log 2> /tmp/delay.err &`, "sh", delayPool, slow, fast)
 		defer delayExec(t, context.WithoutCancel(ctx), client, "touch", "/tmp/delay.stop")
-		time.Sleep(3 * time.Second)
+		harness.WaitClientFile(t, ctx, client, "/tmp/delay.ready", "/tmp/delay.err")
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
 		if err != nil {
 			if lease != nil {
