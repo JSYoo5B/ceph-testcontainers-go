@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -50,14 +51,31 @@ func TestImageCountersSelection(t *testing.T) {
 }
 
 func TestImageCountersRejectUnownedReceiver(t *testing.T) {
-	link, _, _, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
-	daemon := link.Daemons()[0]
-	daemon.ClientName = "foreign"
-	if _, err := daemon.Counters(t.Context(), "rbd_mirror_snapshot_image"); err == nil {
-		t.Fatal("accepted foreign daemon")
+	const group = "rbd_mirror_snapshot_image"
+	const row = `{"labels":{"pool":"images","namespace":"","image":"volume"},"counters":`
+	counters := map[string]string{
+		"schema": `{"` + group + `":[` + row + `{"snapshots":{"type":10},"sync_bytes":{"type":10},"sync_time":{"type":5}}}]}`,
+		"dump":   `{"` + group + `":[` + row + `{"snapshots":3,"sync_bytes":4096,"sync_time":{"avgcount":3,"sum":0.5}}}]}`,
 	}
-	if _, err := link.ImageCounters(t.Context(), "volume"); err == nil {
-		t.Fatal("accepted foreign replayer")
+	// The control serves counter output, so the reads succeed and a refusal
+	// below can come only from the ownership guard.
+	link, _, _, fake := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
+	fake.counters = counters
+	daemon := link.Daemons()[0]
+	daemon.owner = link
+	if snapshot, err := daemon.Counters(t.Context(), group); err != nil || len(snapshot.Rows) != 1 || snapshot.ContainerID != fake.cid {
+		t.Fatalf("owned daemon: %+v %v", snapshot, err)
+	}
+	if sample, err := link.ImageCounters(t.Context(), "volume"); err != nil || sample.Snapshots == nil || *sample.Snapshots != 3 {
+		t.Fatalf("owned replayer: %+v %v", sample, err)
+	}
+	daemon.ClientName = "foreign"
+	const guard = "RBD original owned receiver handle or identity is unavailable or substituted"
+	if _, err := daemon.Counters(t.Context(), group); !IsObservationGuard(err) || !strings.Contains(err.Error(), guard) {
+		t.Fatalf("accepted foreign daemon: %v", err)
+	}
+	if _, err := link.ImageCounters(t.Context(), "volume"); !IsObservationGuard(err) || !strings.Contains(err.Error(), guard) {
+		t.Fatalf("accepted foreign replayer: %v", err)
 	}
 }
 
