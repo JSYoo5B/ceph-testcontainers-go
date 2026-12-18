@@ -315,7 +315,9 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}
 	case failed.KeyType != keyTypeAES && failed.Errno == errnoENOTSUPP:
 		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "Cephx key type",
-			Err: fmt.Errorf("%w; the client key is of type %d, not aes: a kernel client without that cipher refuses it; use a client created with ClientOptions.WithKeyType(ceph.CipherAES)", refused, failed.KeyType)}
+			Err: fmt.Errorf("%w; the client key is of type %d, not aes: a kernel client without that cipher refuses it; "+
+				"use an aes key from a cluster with AuthConfig{KeyType: ceph.CipherAES}, or from ClientOptions.WithKeyType(ceph.CipherAES) "+
+				"where the cluster's AllowedCiphers include aes", refused, failed.KeyType)}
 	}
 	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel CephFS client", Err: refused}
 }
