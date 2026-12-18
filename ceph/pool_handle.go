@@ -413,11 +413,10 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 	return placementBracket{session.fsid, before, after, beforeEpoch, afterEpoch}, nil
 }
 
-// SetPGCount applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetPGCount requests a new PG count for this pool with autoscaling off or
-// warn. It records both native pg_num and pgp_num targets; the active manager
+// warn. It applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
+// It records both native pg_num and pgp_num targets; the active manager
 // then splits or merges PGs in steps, and merges wait for clean PGs. Success
 // means the targets were accepted, not that PGs have changed. Use
 // WaitForPGCount for the count and Observer.WaitForClean for the resulting
@@ -505,10 +504,9 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 	})
 }
 
-// SetPlacement applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetPlacement moves a replicated pool to a simple osd/host/rack/zone CRUSH rule.
+// It applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
 // The size and min_size are unchanged and the new placement needs enough owned
 // eligible domains in the native CRUSH map. It reuses the pool's CreatePool
 // rule or an earlier rule from this method when its native steps match;
@@ -602,10 +600,9 @@ func (admitted admittedPool) writePlacement(plan placementPlan) error {
 	return nil
 }
 
-// SetQuota applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetQuota replaces both limits, including zero values that remove a limit.
+// It applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
 // Commands are sequential and may partially succeed; inspect Status after an
 // error. Existing data is never removed. External pool edits must not race
 // this operation; native pool IDs are checked before each mutation.
@@ -647,11 +644,10 @@ func (admitted admittedPool) setQuota(quota PoolQuota) error {
 	return nil
 }
 
-// SetReplication applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetReplication changes a replicated pool's size/min_size without changing
-// data, PG count or placement. It requires enough owned placement domains in
+// data, PG count or placement. It applies to any pool, including one created
+// outside the fixture. The fixture does not undo this change.
+// It requires enough owned placement domains in
 // the native CRUSH rule. EC shard counts cannot be changed by this method.
 // WaitForClean waits for resulting recovery. On partial failure, inspect
 // Status; no rollback or data deletion is attempted. External pool/CRUSH
