@@ -83,7 +83,8 @@ import (
 // WatchNotStarted, so the service packages no longer call Invalid for them.
 // MDSPurgeQueue classifies a negative rank and the absence of an active
 // daemon at the requested rank. MDSCounters refuses an unowned or inactive
-// rank and Gateway.Counters refuses a gateway without a cluster.
+// rank, a daemon that is not an owned MDS and an edited descriptor, and
+// Gateway.Counters refuses a gateway without a cluster.
 // Bucket reads and overrides classify four more refusals for names,
 // instance changes, mismatched scope or owner, and conflicting quotas.
 // Role overrides classify invalid input, unavailable targets, missing or
@@ -91,7 +92,7 @@ import (
 // Subvolume retention, file quota admission and restore, and live
 // removal with outstanding changes add eight more shared refusals.
 var invalidCallSites = map[string]int{
-	"rbd": 35, "cephfs": 34, "rgw": 62,
+	"rbd": 35, "cephfs": 36, "rgw": 62,
 	"cephfs/subvolume": 40, "cephfs/quiesce": 6, "cephfs/internal/fsbase": 10,
 	"cephfs/session": 8, "cephfs/snapschedule": 14,
 	"rgw/account": 10, "rgw/placement": 23, "rgw/notification": 6, "rgw/internal/gwbase": 21,
