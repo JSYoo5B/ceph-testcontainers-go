@@ -130,6 +130,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/diagnostics.KernelCephFSMount",
+      "kind": "type",
+      "proposed": "ceph/diagnostics.KernelCephFSMount",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/diagnostics.KernelClientAbsent",
       "kind": "const",
       "proposed": "ceph/diagnostics.KernelClientAbsent",
@@ -241,12 +247,6 @@
       "current": "ceph/diagnostics.KernelHolder",
       "kind": "type",
       "proposed": "ceph/diagnostics.KernelHolder",
-      "decision": "baseline"
-    },
-    {
-      "current": "ceph/diagnostics.KernelMount",
-      "kind": "type",
-      "proposed": "ceph/diagnostics.KernelMount",
       "decision": "baseline"
     },
     {

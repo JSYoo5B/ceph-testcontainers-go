@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/notification",
-  "count": 17,
+  "count": 16,
   "entries": [
     {
       "current": "rgw/notification.DefaultSampleBytes",
@@ -97,13 +97,6 @@
       "current": "rgw/notification.Topic",
       "kind": "type",
       "proposed": "rgw/notification.Topic",
-      "decision": "baseline"
-    },
-    {
-      "current": "rgw/notification.WatchQueue",
-      "kind": "function",
-      "signature": "func(ctx context.Context, g *rgw.Gateway, topic Topic, cfg ceph.WatchConfig) (*QueueWatch, error)",
-      "proposed": "rgw/notification.WatchQueue",
       "decision": "baseline"
     },
     {

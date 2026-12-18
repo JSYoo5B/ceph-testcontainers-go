@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/kernelclient",
-  "count": 30,
+  "count": 40,
   "entries": [
     {
       "current": "ceph/kernelclient.CephFSMount",
@@ -23,6 +23,18 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/kernelclient.GateCephFSFilesystem",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateCephFSFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateCephFSPrivileges",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateCephFSPrivileges",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/kernelclient.GateError",
       "kind": "type",
       "proposed": "ceph/kernelclient.GateError",
@@ -34,6 +46,54 @@
       "signature": "func() string",
       "receiver": "*GateError",
       "proposed": "ceph/kernelclient.GateError.Error",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateKey",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.GateKey",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateRBDControl",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateRBDControl",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateRBDDevices",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateRBDDevices",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateRBDDriver",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateRBDDriver",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateRBDPrivileges",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateRBDPrivileges",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateState",
+      "kind": "type",
+      "proposed": "ceph/kernelclient.GateState",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateUnavailable",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateUnavailable",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/kernelclient.GateUnknown",
+      "kind": "const",
+      "proposed": "ceph/kernelclient.GateUnknown",
       "decision": "baseline"
     },
     {

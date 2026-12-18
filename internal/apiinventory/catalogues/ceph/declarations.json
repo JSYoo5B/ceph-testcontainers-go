@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 400,
+  "count": 401,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -521,6 +521,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Container.Format",
+      "kind": "method",
+      "signature": "func(f fmt.State, _ rune)",
+      "receiver": "*Container",
+      "proposed": "ceph.Container.Format",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Container.Managers",
       "kind": "method",
       "signature": "func(ctx context.Context) ([]*ManagerContainer, error)",
@@ -839,12 +847,6 @@
       "decision": "baseline"
     },
     {
-      "current": "ceph.ErrCounterChanged",
-      "kind": "var",
-      "proposed": "ceph.ErrCounterChanged",
-      "decision": "baseline"
-    },
-    {
       "current": "ceph.ErrCounterMalformed",
       "kind": "var",
       "proposed": "ceph.ErrCounterMalformed",
@@ -905,6 +907,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ErrSampleChanged",
+      "kind": "var",
+      "proposed": "ceph.ErrSampleChanged",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ErrUnsupported",
       "kind": "var",
       "proposed": "ceph.ErrUnsupported",
@@ -917,27 +925,27 @@
       "decision": "baseline"
     },
     {
-      "current": "ceph.ExhaustionAllocationRefused",
+      "current": "ceph.ExhaustionOutcomeAllocationRefused",
       "kind": "const",
-      "proposed": "ceph.ExhaustionAllocationRefused",
+      "proposed": "ceph.ExhaustionOutcomeAllocationRefused",
       "decision": "baseline"
     },
     {
-      "current": "ceph.ExhaustionByteCeiling",
+      "current": "ceph.ExhaustionOutcomeByteCeiling",
       "kind": "const",
-      "proposed": "ceph.ExhaustionByteCeiling",
+      "proposed": "ceph.ExhaustionOutcomeByteCeiling",
       "decision": "baseline"
     },
     {
-      "current": "ceph.ExhaustionUnknown",
+      "current": "ceph.ExhaustionOutcomeUnknown",
       "kind": "const",
-      "proposed": "ceph.ExhaustionUnknown",
+      "proposed": "ceph.ExhaustionOutcomeUnknown",
       "decision": "baseline"
     },
     {
-      "current": "ceph.ExhaustionUnreached",
+      "current": "ceph.ExhaustionOutcomeUnreached",
       "kind": "const",
-      "proposed": "ceph.ExhaustionUnreached",
+      "proposed": "ceph.ExhaustionOutcomeUnreached",
       "decision": "baseline"
     },
     {
@@ -2383,7 +2391,7 @@
     {
       "current": "ceph.Pool.ObjectPlacement",
       "kind": "method",
-      "signature": "func(ctx context.Context, object, namespace string) (ObjectPlacement, error)",
+      "signature": "func(ctx context.Context, namespace, object string) (ObjectPlacement, error)",
       "receiver": "*Pool",
       "proposed": "ceph.Pool.ObjectPlacement",
       "decision": "baseline"
