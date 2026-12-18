@@ -1021,7 +1021,7 @@ store, and it differs from the full-ratio policy and BlueStore allocator
 exhaustion above.
 
 Retain the returned `FilesystemExhaustion`, including on error. Only
-`Status().Outcome == "byte-ceiling"` establishes a write that returned
+`Status().Outcome == ceph.ExhaustionOutcomeByteCeiling` establishes a write that returned
 ENOSPC with no available bytes and free inodes. Budget exhaustion, OOM,
 inode exhaustion or an incomplete result does not establish that condition.
 `Release` removes the owned filler after its writer has stopped; retry
