@@ -569,12 +569,21 @@ On arm64 the 499-shard loop also ended a few commands with SIGSEGV or SIGBUS
 (three in 21,860 on Umbrella and five in 21,562 on Tentacle), in the handler
 of a shard's reply (`rgwrados::shard_io`) where a backtrace was printed.
 About 1,187,000 commands on amd64, with either shard count, ended none this
-way.
+way. One amd64 command has: on Tentacle 20.2.5, a single `bucket stats` of a
+bucket with the default 11 shards ended with SIGSEGV in thread
+`io_context_pool` in CI. Resolved against the debug symbols of the same build,
+the signal came from the completion of a shard's header read, where
+`librados::detail::AsyncHandler` clears the cancellation slot of the shard
+(`rgwrados::shard_io::detail::ReadHandler`) before the handler runs. Every
+reply that the command's recent events retained had succeeded. Whether the
+arm64 signals, which have no resolved frame, are the same defect is not
+established.
 
 Both releases read the shards with an implementation that Squid does not
 contain. The module does not repeat the command.
 
-- Affected: Tentacle 20.2.4 and Umbrella 21.2.0.
+- Affected: Tentacle 20.2.4 and Umbrella 21.2.0. The fatal signal was also
+  recorded on Tentacle 20.2.5 on amd64; the wait was not looked for there.
 - Not affected: Squid 19.2.5 in 23,014 commands on arm64; it was not run on
   amd64.
 - Guidance: give each `Gateway.Admin` call a context with its own deadline,
@@ -591,7 +600,9 @@ contain. The module does not repeat the command.
   the command was stopped.
 - Evidence: native research in
   [#909](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/909) and
-  [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469); no
+  [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469), and
+  the 20.2.5 signal in
+  [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493); no
   case manual.
 
 ### `radosgw-admin role list` beyond 100 roles
@@ -737,7 +748,7 @@ the current-version `Expiration` (or no header).
 
 ## RGW multisite
 
-### A bucket create forwarded to the metadata master on Squid 19.2.2
+### A bucket create forwarded to the metadata master on Squid 19.2.0 to 19.2.2
 
 A gateway that is not the realm's metadata master forwards an S3 bucket
 create to the master without the request body. It keeps the client's
@@ -747,15 +758,19 @@ the client receives `503 ServiceUnavailable`. A create that sets a
 `LocationConstraint` for the zonegroup of the zone it was sent to, which
 needs a body, cannot succeed.
 
-- Affected: Squid 19.2.2.
-- Not affected: Squid 19.2.7.
+- Affected: Squid 19.2.1 and 19.2.2. Squid 19.2.0 forwards the create through
+  the same code.
+- Not affected: Squid 19.2.3 and 19.2.7.
 - Guidance: a test that creates a bucket in a non-master zonegroup of an
   [`rgw/multisite`](rgw-multisite.md) realm, through that
-  zonegroup's gateway, needs a release that is not affected. On 19.2.2 there
-  is no request that makes such a bucket.
+  zonegroup's gateway, needs a release that is not affected. On an affected
+  release there is no request that makes such a bucket.
 - Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
-  `eu` bucket create on 19.2.2 and passes on 19.2.7. With `debug_rgw` 20 the
-  master logs `empty payload checksum mismatch` for the forwarded `PUT`.
+  `eu` bucket create on 19.2.1 and 19.2.2 and passes on 19.2.3 and 19.2.7.
+  With `debug_rgw` 20 the 19.2.2 master logs `empty payload checksum mismatch`
+  for the forwarded `PUT`; on 19.2.1 the master answers the forwarded `PUT`
+  with the same `400`. The release tags show the empty forwarded body in
+  19.2.0 to 19.2.2 and the body kept from 19.2.3 on. 19.2.0 has not been run.
 
 ### A bucket's object lock rule in other zones
 
