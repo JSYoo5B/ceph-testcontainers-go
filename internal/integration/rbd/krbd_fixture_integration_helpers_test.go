@@ -387,10 +387,10 @@ func testKRBDRefusals(t *testing.T, opts ...testcontainers.ContainerCustomizer) 
 				t.Fatalf("got %v, want %v", err, tc.kind)
 			}
 			t.Logf("KRBD_REFUSAL %s: %v", name, err)
-			for _, image := range []string{"journaled", "missing"} {
-				if krbdWatchedAny(t, ctx, cluster, image) {
-					t.Fatalf("a refused mapping left a watcher on %s", image)
-				}
+			// The missing image was never created, so it has no watchers to
+			// read.
+			if krbdWatchedAny(t, ctx, cluster, "journaled") {
+				t.Fatal("a refused mapping left a watcher on journaled")
 			}
 		})
 	}
@@ -409,11 +409,14 @@ func testKRBDRefusals(t *testing.T, opts ...testcontainers.ContainerCustomizer) 
 	}
 }
 
+// krbdWatchedAny reports whether the existing image has any watcher. It
+// fails the test when the watchers cannot be read, because a failed read
+// shows nothing about them.
 func krbdWatchedAny(t *testing.T, ctx context.Context, cluster *ceph.Container, image string) bool {
 	t.Helper()
 	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
 	if err != nil {
-		return false
+		t.Fatalf("read the watchers of %s: %v", image, err)
 	}
 	return len(status.Watchers) > 0
 }
