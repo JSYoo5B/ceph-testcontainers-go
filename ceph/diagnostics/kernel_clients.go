@@ -43,19 +43,19 @@ type KernelClientConfig struct {
 }
 
 // KernelClientTarget explicitly selects one kernel client resource for
-// CollectKernelClients. Set exactly one of Mapping (a kernel RBD mapping
-// fixture), Mount (a CephFS kernel mount fixture) and RecordID (the owner
-// record of a fixture whose handle the test no longer has, which only the
-// inspection of KernelClientConfig.InspectionImage reports). Name labels the
-// target in the report, at most 128 bytes without control characters; empty
-// selects the record ID. A target that selects nothing, several resources or
+// CollectKernelClients. Set exactly one of RBDMapping (a kernel RBD mapping
+// fixture), CephFSMount (a CephFS kernel mount fixture) and RecordID (the
+// owner record of a fixture whose handle the test no longer has, which only
+// the inspection of KernelClientConfig.InspectionImage reports). Name labels
+// the target in the report, at most 128 bytes without control characters;
+// empty selects the record ID. A target that selects nothing, several resources or
 // a record that another target already selected is reported as such, with
 // nothing collected for it.
 type KernelClientTarget struct {
-	Name     string
-	Mapping  *krbd.Container
-	Mount    *kernelmount.Container
-	RecordID string
+	Name        string
+	RBDMapping  *krbd.Container
+	CephFSMount *kernelmount.Container
+	RecordID    string
 }
 
 // KernelClientState is what the engine kernel showed of a target's resource
@@ -128,6 +128,40 @@ const (
 // cluster. Truncated marks a list cut at MaxItems, or a text cut or left out
 // at MaxOutputBytes: free text is cut, a value that identifies a native
 // resource is omitted whole, and the target or report observation names it.
+//
+// Source names what was read. The report's observations come in this order:
+//
+//   - cluster-secrets: the cluster's inventory of the secrets that redaction
+//     masks. A failed read leaves the report incomplete.
+//   - engine: the Docker engine's kernel version, architecture and server
+//     version.
+//   - cluster-fsid: the cluster's FSID.
+//   - inspection: the verdicts of kernelclient.Inspect, only with
+//     InspectionImage.
+//   - report: a gap note on the report's own fields.
+//
+// A target's observations come in this order:
+//
+//   - target: the refusal of a target that selects nothing or several
+//     resources, has an invalid name or record ID, or names a record that
+//     another target selected. A refused target has no other observation
+//     but a gap note.
+//   - helper: the Docker state of the fixture's helper, only for a target
+//     with a fixture handle.
+//   - owner-record: the owner record and the engine kernel's view of it,
+//     through the helper's owner command, only for a target with a fixture
+//     handle.
+//   - inspection: the inspection's verdict on the record, only when it is
+//     missing or failed, names another kind, or its holder list was cut.
+//   - rbd-clients for a mapping, the watchers and locks of its image, or
+//     mds-sessions for a CephFS mount, the MDS sessions of its filesystem.
+//   - target: a gap note on the target's fields.
+//
+// A gap note is an observation with Status KernelObserved whose Error names
+// the fields that were cut at MaxOutputBytes or omitted, whole, for their
+// length or because they hold a redacted value. It is Truncated unless it
+// names only redacted values. It records no failed read, so find failures by
+// Status, not by a non-empty Error.
 type KernelObservation struct {
 	Source     string                  `json:"source"`
 	Status     KernelObservationStatus `json:"status"`
@@ -147,30 +181,30 @@ type KernelEngine struct {
 	Boot          string `json:"boot,omitempty"`
 }
 
-// KernelMount is the allowlisted identity of a CephFS kernel mount: the
+// KernelCephFSMount is the allowlisted identity of a CephFS kernel mount: the
 // mount type, its point in the engine daemon's mount namespace (under the
 // fixtures' own directory), its mount ID and superblock device, its access
 // mode, and the host name and MDS session ID the fixture recorded. The mount
 // source and options are not kept.
-type KernelMount struct {
-	MountPoint       string `json:"point"`
+type KernelCephFSMount struct {
+	MountPoint       string `json:"mount_point"`
 	MountID          string `json:"mount_id"`
-	SuperblockDevice string `json:"dev"`
-	Type             string `json:"fstype"`
+	SuperblockDevice string `json:"superblock_device"`
+	Type             string `json:"type"`
 	ReadOnly         bool   `json:"read_only"`
 	Hostname         string `json:"hostname,omitempty"`
 	SessionID        uint64 `json:"session_id,omitempty"`
 }
 
 // KernelHolder is another mount namespace with a mount of a kernel
-// mount's superblock: its process, container and number of mount points. The
-// paths are not kept.
+// mount's superblock: its process, container and MountPointCount, the
+// number of its mount points. The paths are not kept.
 type KernelHolder struct {
-	Namespace   string `json:"namespace"`
-	PID         int    `json:"pid"`
-	Command     string `json:"command"`
-	ContainerID string `json:"container,omitempty"`
-	MountPoints int    `json:"mount_points"`
+	Namespace       string `json:"namespace"`
+	PID             int    `json:"pid"`
+	Command         string `json:"command"`
+	ContainerID     string `json:"container_id,omitempty"`
+	MountPointCount int    `json:"mount_point_count"`
 }
 
 // KernelRecordVerdict is the judgement of kernelclient.Inspect on a target's
@@ -185,59 +219,60 @@ type KernelRecordVerdict struct {
 // a UUID because mountinfo cannot verify a superblock UUID.
 type KernelRBDMount struct {
 	MountID string `json:"mount_id"`
-	Device  string `json:"dev"`
-	Type    string `json:"fstype"`
+	Device  string `json:"device"`
+	Type    string `json:"type"`
 	UUID    string `json:"uuid,omitempty"`
 }
 
 // KernelClientEvidence is what CollectKernelClients found for one target.
 //
-// Request, Phase and Boot come from the owner record. RecordedMapping and
-// RecordedMount are the identity the fixture confirmed; CurrentMapping and
-// CurrentMount are what the engine kernel shows now at the recorded device or
-// mount point, which is another resource when State is
-// KernelClientReplaced. Watchers and Locks are those of the mapping's kernel
-// client on its image, and Sessions the MDS sessions that report the mount's
-// host name; the other clients are only counted. Verdict is set when the
-// inspection read the record.
+// Request, Phase and Boot come from the owner record. RecordedRBDMapping and
+// RecordedCephFSMount are the identity the fixture confirmed;
+// CurrentRBDMapping and CurrentCephFSMount are what the engine kernel shows
+// now at the recorded device or mount point, which is another resource when
+// State is KernelClientReplaced. Watchers and Locks are those of the
+// mapping's kernel client on its image, and Sessions the MDS sessions that
+// report the mount's host name; the other clients are only counted. Verdict
+// is set when the inspection read the record.
 //
 // Complete means that every observation of the target read its source
 // without truncation; it says nothing about the health of the cluster, the
 // durability of the application's data or whether a release succeeded.
 type KernelClientEvidence struct {
-	Name            string                   `json:"name"`
-	Kind            kernelclient.Kind        `json:"kind,omitempty"`
-	RecordID        string                   `json:"record_id,omitempty"`
-	HelperID        string                   `json:"helper_id,omitempty"`
-	State           KernelClientState        `json:"state"`
-	Phase           string                   `json:"phase,omitempty"`
-	Boot            string                   `json:"boot,omitempty"`
-	Request         *kernelclient.Request    `json:"request,omitempty"`
-	RecordedMapping *kernelclient.RBDMapping `json:"recorded_mapping,omitempty"`
-	CurrentMapping  *kernelclient.RBDMapping `json:"current_mapping,omitempty"`
+	Name               string                   `json:"name"`
+	Kind               kernelclient.Kind        `json:"kind,omitempty"`
+	RecordID           string                   `json:"record_id,omitempty"`
+	HelperID           string                   `json:"helper_id,omitempty"`
+	State              KernelClientState        `json:"state"`
+	Phase              string                   `json:"phase,omitempty"`
+	Boot               string                   `json:"boot,omitempty"`
+	Request            *kernelclient.Request    `json:"request,omitempty"`
+	RecordedRBDMapping *kernelclient.RBDMapping `json:"recorded_rbd_mapping,omitempty"`
+	CurrentRBDMapping  *kernelclient.RBDMapping `json:"current_rbd_mapping,omitempty"`
 	// RBDMountState describes the filesystem separately from the mapping's
 	// State. A record alone supplies no current mountinfo. Holders lists
 	// other mount counts by namespace for either kind of filesystem.
-	RBDMountState    KernelClientState    `json:"rbd_mount_state,omitempty"`
-	RecordedRBDMount *KernelRBDMount      `json:"recorded_rbd_mount,omitempty"`
-	CurrentRBDMount  *KernelRBDMount      `json:"current_rbd_mount,omitempty"`
-	RecordedMount    *KernelMount         `json:"recorded_mount,omitempty"`
-	CurrentMount     *KernelMount         `json:"current_mount,omitempty"`
-	Holders          []KernelHolder       `json:"holders,omitempty"`
-	Watchers         []rbd.ImageWatcher   `json:"watchers,omitempty"`
-	Locks            []rbd.ImageLock      `json:"locks,omitempty"`
-	OtherWatchers    int                  `json:"other_watchers,omitempty"`
-	OtherLocks       int                  `json:"other_locks,omitempty"`
-	Sessions         []session.Session    `json:"sessions,omitempty"`
-	OtherSessions    int                  `json:"other_sessions,omitempty"`
-	Verdict          *KernelRecordVerdict `json:"verdict,omitempty"`
-	Observations     []KernelObservation  `json:"observations"`
-	Complete         bool                 `json:"complete"`
+	RBDMountState       KernelClientState    `json:"rbd_mount_state,omitempty"`
+	RecordedRBDMount    *KernelRBDMount      `json:"recorded_rbd_mount,omitempty"`
+	CurrentRBDMount     *KernelRBDMount      `json:"current_rbd_mount,omitempty"`
+	RecordedCephFSMount *KernelCephFSMount   `json:"recorded_cephfs_mount,omitempty"`
+	CurrentCephFSMount  *KernelCephFSMount   `json:"current_cephfs_mount,omitempty"`
+	Holders             []KernelHolder       `json:"holders,omitempty"`
+	Watchers            []rbd.ImageWatcher   `json:"watchers,omitempty"`
+	Locks               []rbd.ImageLock      `json:"locks,omitempty"`
+	OtherWatchers       int                  `json:"other_watchers,omitempty"`
+	OtherLocks          int                  `json:"other_locks,omitempty"`
+	Sessions            []session.Session    `json:"sessions,omitempty"`
+	OtherSessions       int                  `json:"other_sessions,omitempty"`
+	Verdict             *KernelRecordVerdict `json:"verdict,omitempty"`
+	Observations        []KernelObservation  `json:"observations"`
+	Complete            bool                 `json:"complete"`
 }
 
 // KernelClientReport is an independent, JSON-serializable report of the
-// selected kernel client resources. Observations are those of the engine, the
-// cluster's FSID and the inspection; each target has its own. Complete means
+// selected kernel client resources. Observations are those of the cluster's
+// secrets, the engine, the cluster's FSID and the inspection, with a gap note
+// (see KernelObservation); each target has its own. Complete means
 // that every observation succeeded without truncation, not that a resource
 // is healthy, that the application's data is durable or that a cleanup
 // succeeded.
@@ -257,10 +292,11 @@ type KernelClientReport struct {
 // to keep before it releases them. Only the targets are reported: no other
 // mapping, mount or record of the engine, and no other client.
 //
-// It reads, in this order: the Docker engine's kernel version and
-// architecture, the cluster's FSID and, with InspectionImage, the verdict of
-// kernelclient.Inspect on every owner record of the engine, of which only the
-// targets' are kept. Then, target by target in the given order: the Docker
+// It reads, in this order: the cluster's secrets for redaction, the Docker
+// engine's kernel version and architecture, the cluster's FSID and, with
+// InspectionImage, the verdict of kernelclient.Inspect on every owner record
+// of the engine, of which only the targets' are kept. Then, target by target
+// in the given order: the Docker
 // state of the fixture's helper, the owner record and the kernel's view of
 // it through the helper's owner command (as the fixture's Observe does, under
 // the engine lock), and the server's view: the image's watchers and locks

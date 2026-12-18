@@ -599,7 +599,7 @@ t.Log("mon_host =", addresses)
 
 For RBD and CephFS mirror links between clusters, call the link's
 `RefreshMonitorConfig(ctx)` (packages `rbd/mirror` and `cephfs/mirror`). For an
-RBD link, call `Rebootstrap` afterwards so that the destination peer gets the
+RBD link, call `RebootstrapPeer` afterwards so that the destination peer gets the
 new source `mon_host`. See [RBD Mirror](rbd-mirror.md) and [CephFS Mirror](cephfs-mirror.md).
 
 ## Run from role images and check the release

@@ -27,8 +27,8 @@ func ExampleCollectKernelClients() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	report, err := diagnostics.CollectKernelClients(ctx, cluster, []diagnostics.KernelClientTarget{
-		{Name: "volume", Mapping: mapping},
-		{Name: "tree", Mount: mounted},
+		{Name: "volume", RBDMapping: mapping},
+		{Name: "tree", CephFSMount: mounted},
 	}, diagnostics.KernelClientConfig{})
 	if report != nil {
 		for _, target := range report.Targets {

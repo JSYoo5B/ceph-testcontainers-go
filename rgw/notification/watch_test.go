@@ -55,18 +55,18 @@ func TestWatchQueueStatsOnly(t *testing.T) {
 			if e.Sequence != uint64(i+1) || e.Kind != want.kind {
 				t.Fatalf("event %d: %+v", i, e)
 			}
-			assertNoPrivate(t, e, e.Err, e.Topic)
+			assertNoPrivate(t, e, e.Err, e.Payload)
 			if e.Kind == ceph.WatchGap {
-				if !errors.Is(e.Err, errMalformedStats) || e.Stats != nil || e.Topic != nil {
+				if !errors.Is(e.Err, errMalformedStats) || e.Payload != nil {
 					t.Fatalf("gap: %+v", e)
 				}
 				continue
 			}
-			if e.Err != nil || e.Stats == nil || *e.Stats != want.stats || e.Topic == nil || e.Topic.Owner != "tenant$tc-notify" {
-				t.Fatalf("sample: %+v, %v", e, e.Stats)
+			if e.Err != nil || e.Payload == nil || e.Payload.Stats != want.stats || e.Payload.Topic.Owner != "tenant$tc-notify" {
+				t.Fatalf("sample: %+v, %+v", e, e.Payload)
 			}
-			e.Topic.Owner = "changed"
-			e.Stats.Entries = 77
+			e.Payload.Topic.Owner = "changed"
+			e.Payload.Stats.Entries = 77
 		}
 		if err := w.Stop(); err != nil {
 			t.Fatal(err)
@@ -129,7 +129,7 @@ func TestWatchQueueIdentityLoss(t *testing.T) {
 
 func TestWatchQueueLifecycle(t *testing.T) {
 	topic := Topic{Name: watchedTopic}
-	if w, err := WatchQueue(t.Context(), nil, topic, ceph.WatchConfig{}); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+	if w, err := WatchTopicQueue(t.Context(), nil, ceph.WatchConfig{}, topic); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal(w, err)
 	}
 	g, f := newFixture(nil)

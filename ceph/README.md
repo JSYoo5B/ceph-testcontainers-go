@@ -70,9 +70,10 @@ your application runs. Before teardown you can [collect diagnostics](diagnostics
 or [run final checks](finalize/README.md).
 
 To select an OSD for a fault, ask the pool for the
-[object placement](object_placement_example_test.go) at the current OSDMap
-epoch. Pass the object name and namespace separately. A mapping exists even
-before a write, so use the application client to check the stored bytes.
+[object placement](../docs/guides/fault-injection.md#choosing-the-osd-that-serves-an-object)
+at the current OSDMap epoch. Pass the namespace and the object name separately.
+A mapping exists even before a write, so use the application client to check
+the stored bytes.
 
 ## Connecting a client
 

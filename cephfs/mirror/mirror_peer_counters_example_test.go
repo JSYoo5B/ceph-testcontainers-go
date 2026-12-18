@@ -21,7 +21,7 @@ func ExampleDaemon_PeerCounters() {
 		if err != nil {
 			return err
 		}
-		if before.ContainerID != after.ContainerID || before.Process != after.Process ||
+		if before.ContainerID != after.ContainerID || before.StartedAt != after.StartedAt ||
 			before.SessionAddress != after.SessionAddress || before.PeerGeneration != after.PeerGeneration ||
 			after.SyncFailures < before.SyncFailures || after.SnapshotsSynced < before.SnapshotsSynced {
 			return fmt.Errorf("peer counters need a new baseline")

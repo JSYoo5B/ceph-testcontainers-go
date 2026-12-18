@@ -121,6 +121,11 @@ type Container struct {
 	monitorKiller func(context.Context, testcontainers.Container) error
 }
 
+// Format prints only a fixed label for every verb, so that a formatted cluster
+// never shows the admin keyring, client keys or other unexported state. The
+// service Container types that embed *Container print the same label.
+func (c *Container) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Ceph cluster") }
+
 // OSDContainer is one storage daemon backed by a sparse BlueStore file by
 // default, or by process memory with OSDStorage.WithObjectStore(OSDMemStore).
 // The file is container-local by default. OSDStorage.WithInMemory and

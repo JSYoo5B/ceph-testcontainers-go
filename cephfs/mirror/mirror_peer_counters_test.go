@@ -65,7 +65,7 @@ func TestPeerCounterSessionChange(t *testing.T) {
 	var pair cephFSMirrorPair
 	// A different watcher invalidates the entire sample before row selection.
 	_, err := pair.peerCounters("old", "new", nil)
-	if !errors.Is(err, ceph.ErrCounterChanged) || !errors.Is(err, errCephFSObservationGuard) {
+	if !errors.Is(err, ceph.ErrSampleChanged) || !errors.Is(err, errCephFSObservationGuard) {
 		t.Fatalf("session change: %v", err)
 	}
 }

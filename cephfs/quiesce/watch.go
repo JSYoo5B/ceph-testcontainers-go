@@ -30,11 +30,11 @@ const setWatchDefaultInterval = time.Second
 // the read, not the time the set changed; the native query carries no
 // transition time.
 //
-// State is the native set of a successful read, nil on a gap. Its State,
+// Payload is the native set of a successful read, nil on a gap. Its State,
 // Version, Timeout and Expiration are compared exactly as Ceph reports them;
 // Members is fixed by the watch and equal in every event. An expired, timed
-// out, canceled, failed or released set is an outcome in State, not an Err:
-// Err is only the failure of a read. Each event has its own State and Members
+// out, canceled, failed or released set is an outcome in Payload.State, not an Err:
+// Err is only the failure of a read. Each event has its own Payload and Members
 // slice, which the consumer may keep or change. Two states separated by a gap,
 // or simply by the polling interval, do not establish the transitions in
 // between.
@@ -44,6 +44,8 @@ type SetWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
+	// State is the same pointer as Payload.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	State *State
 	Err   error

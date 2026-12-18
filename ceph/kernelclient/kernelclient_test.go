@@ -30,7 +30,7 @@ func TestRefusalKinds(t *testing.T) {
 		if kind == "conflict" {
 			var unresolved *UnresolvedError
 			if !errors.As(err, &unresolved) || len(unresolved.Resources) != 1 || unresolved.Resources[0].Outcome != OutcomeOrphaned ||
-				unresolved.Resources[0].RBD == nil || unresolved.Resources[0].RBD.ClientID != "client1" {
+				unresolved.Resources[0].RBDMapping == nil || unresolved.Resources[0].RBDMapping.ClientID != "client1" {
 				t.Errorf("conflict: %#v", err)
 			}
 		}
@@ -59,7 +59,7 @@ func TestDecodeCephFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := inventory.Resources[0]
-	if inventory.Boot != "b" || r.Outcome != OutcomeRetained || r.CephFS == nil || r.CephFS.SuperblockDevice != "0:105" || r.RBD != nil || r.Holders[0].ContainerID != "abc" {
+	if inventory.Boot != "b" || r.Outcome != OutcomeRetained || r.CephFSMount == nil || r.CephFSMount.SuperblockDevice != "0:105" || r.RBDMapping != nil || r.Holders[0].ContainerID != "abc" {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -81,10 +81,10 @@ func TestDecodeRBDFilesystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := inventory.Resources[0]
-	if r.RBD == nil || r.RBD.Major != 252 || r.Mount == nil || r.Mount.Device != "252:16" || r.Mount.Type != "ext4" || r.Mount.UUID != "u" || r.CephFS != nil {
+	if r.RBDMapping == nil || r.RBDMapping.Major != 252 || r.RBDMount == nil || r.RBDMount.Device != "252:16" || r.RBDMount.Type != "ext4" || r.RBDMount.UUID != "u" || r.CephFSMount != nil {
 		t.Fatalf("%+v", r)
 	}
-	if plain := inventory.Resources[1]; plain.Mount != nil || plain.RBD == nil {
+	if plain := inventory.Resources[1]; plain.RBDMount != nil || plain.RBDMapping == nil {
 		t.Fatalf("a mapping without a filesystem: %+v", plain)
 	}
 }
@@ -111,7 +111,9 @@ func TestUnresolvedErrorGroupsHoldersByRecord(t *testing.T) {
 }
 
 func TestInventoryJSON(t *testing.T) {
-	inv, err := decode(kernelowner.Reply{Raw: []byte(`{"boot":"b","resources":[{"kind":"krbd","outcome":"owned","spec":{"fsid":"cluster","user":"client"},"native":{"id":"3","pool_ns":"ns","name":"image"},"mount":{"point":"/data"}},{"kind":"cephfs","native":{"mount_id":"4"}}]}`)})
+	inv, err := decode(kernelowner.Reply{Raw: []byte(`{"boot":"b","resources":[{"kind":"krbd","outcome":"owned","mount_phase":"confirmed","spec":{"fsid":"cluster","user":"client"},` +
+		`"native":{"id":"3","pool_ns":"ns","name":"image","current_snap":"-","size":64},"mount":{"point":"/data","dev":"252:0","fstype":"ext4"},` +
+		`"holders":[{"pid":7,"container":"abc","points":["/x"]}]},{"kind":"cephfs","native":{"mount_id":"4","point":"/m","dev":"0:5","fstype":"ceph"}}]}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,9 +121,40 @@ func TestInventoryJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"Boot":"b"`, `"Resources":[`, `"outcome":"owned"`, `"spec":{"fsid":"cluster","user":"client"`, `"rbd":{"id":"3"`, `"pool_ns":"ns"`, `"name":"image"`, `"mount":{"point":"/data"`, `"cephfs":{"point":"","mount_id":"4"`} {
+	for _, key := range []string{`"boot":"b"`, `"resources":[`, `"outcome":"owned"`, `"request":{"cluster_fsid":"cluster","client":"client"`,
+		`"rbd_mapping":{"device":"3"`, `"namespace":"ns","image":"image"`, `"snapshot":"-"`, `"size_bytes":64`,
+		`"rbd_mount":{"mount_point":"/data","mount_id":"","device":"252:0","type":"ext4"`, `"rbd_mount_phase":"confirmed"`,
+		`"holders":[{"namespace":"","pid":7,"command":"","container_id":"abc","mount_points":["/x"]}]`,
+		`"cephfs_mount":{"mount_point":"/m","mount_id":"4","superblock_device":"0:5","type":"ceph"`} {
 		if !strings.Contains(string(data), key) {
 			t.Errorf("missing %s in %s", key, data)
 		}
+	}
+	for _, wire := range []string{`"spec"`, `"user"`, `"fsid"`, `"pool_ns"`, `"current_snap"`, `"points"`, `"fstype"`, `"Boot"`, `"Resources"`} {
+		if strings.Contains(string(data), wire) {
+			t.Errorf("the owner key %s leaks into %s", wire, data)
+		}
+	}
+}
+
+// TestUndecodableIdentityIsInaccessible makes a resource whose native or
+// mount identity is present and does not decode inaccessible, rather than a
+// resource without an identity under the outcome the owner reported.
+func TestUndecodableIdentityIsInaccessible(t *testing.T) {
+	inv, err := decode(kernelowner.Reply{Raw: []byte(`{"boot":"b","resources":[` +
+		`{"id":"a","kind":"krbd","outcome":"orphaned","native":{"id":"3","major":"252"}},` +
+		`{"id":"b","kind":"krbd","outcome":"released","native":{"id":"4"},"mount":{"point":7}},` +
+		`{"id":"c","kind":"cephfs","outcome":"orphaned","native":["point"]},` +
+		`{"id":"d","kind":"krbd","outcome":"released","native":{},"mount":null}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range inv.Resources[:3] {
+		if r.Outcome != OutcomeInaccessible || !strings.Contains(r.Detail, "does not decode") || !r.Outcome.Unresolved() {
+			t.Errorf("%s: %s (%s)", r.ID, r.Outcome, r.Detail)
+		}
+	}
+	if r := inv.Resources[3]; r.Outcome != OutcomeReleased || r.RBDMapping != nil || r.RBDMount != nil {
+		t.Errorf("an empty identity: %+v", r)
 	}
 }

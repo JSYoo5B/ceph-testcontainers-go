@@ -89,7 +89,7 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 		t.Fatalf("central cache setting: %q %v", stored, err)
 	}
 	sample, err := osds[0].EffectiveConfig(ctx, local)
-	if err != nil || sample.Daemon != who || sample.Generation == "" || sample.Name != local || sample.Value() != "134217728" {
+	if err != nil || sample.Daemon != who || sample.StartedAt == "" || sample.Name != local || sample.Value() != "134217728" {
 		t.Fatalf("shadowed cache setting: %+v %v", sample, err)
 	}
 	restore(shadowed)
@@ -102,7 +102,7 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 		for {
 			data, err := cluster.Ceph(ctx, "config", "show", fmt.Sprintf("osd.%d", osd.ID), option)
 			sample, readErr := osd.EffectiveConfig(ctx, option)
-			if readErr != nil || sample.Daemon != fmt.Sprintf("osd.%d", osd.ID) || sample.Name != option || sample.Generation == "" {
+			if readErr != nil || sample.Daemon != fmt.Sprintf("osd.%d", osd.ID) || sample.Name != option || sample.StartedAt == "" {
 				t.Fatalf("local config get on osd.%d: %+v %v", osd.ID, sample, readErr)
 			}
 			if err == nil && equalSeconds(string(data), value) && equalSeconds(sample.Value(), value) {
@@ -179,8 +179,8 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	restarted, err := osds[0].EffectiveConfig(ctx, local)
-	if err != nil || restarted.Daemon != sample.Daemon || restarted.Generation == "" ||
-		restarted.Generation == sample.Generation || restarted.Value() != sample.Value() {
+	if err != nil || restarted.Daemon != sample.Daemon || restarted.StartedAt == "" ||
+		restarted.StartedAt == sample.StartedAt || restarted.Value() != sample.Value() {
 		t.Fatalf("OSD config across restart: %+v -> %+v, %v", sample, restarted, err)
 	}
 	// Observe actual native object I/O after all policy changes/restorations.

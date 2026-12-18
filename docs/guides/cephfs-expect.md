@@ -20,8 +20,8 @@ retries and assertion failures stay with the test.
 
 ## MDS ranks and standbys
 
-`expect.MDSs` states what one `fs.MDSStatus` read, or the `Status` of one
-`WatchMDSs` event, must report:
+`expect.MDSs` states what one `fs.MDSStatus` read, or the non-nil `Payload`
+of one `WatchMDSs` event, must report:
 
 - `Ranks`: ranks that must be up:active, each with an optional holder `Name`
   and `GID` and a `NotGID` that the holder must no longer have. A takeover is

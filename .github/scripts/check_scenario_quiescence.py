@@ -1,13 +1,14 @@
 """Require one complete CephFS original-process fixture in its own Go log."""
 
 import argparse
-import go_test_log
 from collections import Counter
 import datetime
 import hashlib
 import json
 from pathlib import Path
 import re
+
+import go_test_log
 
 
 PARENT = "TestMultiClusterCephFSOriginalProcessQuiescence"

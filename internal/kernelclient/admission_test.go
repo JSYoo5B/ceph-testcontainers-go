@@ -99,8 +99,8 @@ func TestAdmit(t *testing.T) {
 			"nonzero with valid output":     {valid, 0, 7, "probe exited 7", nil},
 			"nonzero with malformed output": {"{", 0, 7, "probe exited 7", nil},
 			"malformed":                     {"{", 0, 0, "invalid kernel client probe output", nil},
-			"unavailable":                   {report(Unavailable, CauseNoSysAdmin), 0, 0, "privileges is unavailable (no-sys-admin)" + refusal, ceph.ErrEnvironmentUnavailable},
-			"unknown":                       {report(Unknown, CauseUnreadable), 0, 0, "privileges is unknown (unreadable)" + refusal, ceph.ErrNativeFailure},
+			"unavailable":                   {report(Unavailable, CauseNoSysAdmin), 0, 0, string(client.Public(GatePrivileges)) + " is unavailable (no-sys-admin)" + refusal, ceph.ErrEnvironmentUnavailable},
+			"unknown":                       {report(Unknown, CauseUnreadable), 0, 0, string(client.Public(GatePrivileges)) + " is unknown (unreadable)" + refusal, ceph.ErrNativeFailure},
 			"missing python":                {"", 127, 0, fixture.label, ceph.ErrImageCapability},
 		} {
 			t.Run(string(client)+"/"+name, func(t *testing.T) {
@@ -119,7 +119,8 @@ func TestAdmit(t *testing.T) {
 					if name == "unknown" {
 						expectedCause = CauseUnreadable
 					}
-					if !ok || op.Capability != "privileges" || !found || gate.Key != op.Capability || gate.State != name || gate.Cause != string(expectedCause) {
+					wantKey := map[Client]kernelclient.GateKey{RBD: kernelclient.GateRBDPrivileges, CephFS: kernelclient.GateCephFSPrivileges}[client]
+					if !ok || !found || gate.Key != wantKey || op.Capability != string(wantKey) || string(gate.State) != name || gate.Cause != string(expectedCause) {
 						t.Fatalf("missing gate: %v", err)
 					}
 				}

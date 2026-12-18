@@ -28,13 +28,13 @@ const leaseWatchDefaultInterval = 5 * time.Second
 // and no event is dropped, so consecutive numbers mean the consumer saw every
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time the module took or pruned a snapshot; First and Last
-// in Status are the module's own times.
+// in Payload are the module's own times.
 //
-// Status is the schedule's state of a successful read, nil on a gap. Active,
+// Payload is the schedule's state of a successful read, nil on a gap. Active,
 // Created, Pruned, First, Last and Retention are compared; Raw travels with
 // the event but causes none by itself. A deactivated schedule is an outcome
-// in Status, not an Err: Err is only the failure of a read. Each event has
-// its own Status, Retention map and Raw, which the consumer may keep or
+// in Payload, not an Err: Err is only the failure of a read. Each event has
+// its own Payload, Retention map and Raw, which the consumer may keep or
 // change.
 //
 // The counters and times are the module's aggregate progress, not a history
@@ -47,6 +47,8 @@ type LeaseWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
+	// Status is the same pointer as Payload.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	Status *Status
 	Err    error

@@ -58,17 +58,18 @@ use the [finalize](ceph-finalize.md) package instead.
 ## Kernel client evidence
 
 `CollectKernelClients` reports only the targets a test names, each a
-`KernelClientTarget` with exactly one of a `krbd.Container`, a
-`kernelmount.Container` or, for a fixture whose handle is gone, the
-`RecordID` of its owner record (see
+`KernelClientTarget` with exactly one of `RBDMapping` (a `krbd.Container`),
+`CephFSMount` (a `kernelmount.Container`) or, for a fixture whose handle is
+gone, the `RecordID` of its owner record (see
 [Kernel client ownership](ceph-kernelclient.md)). Collect before the
 fixtures' `Terminate`, after the consumers have done their I/O.
 A retained mount or mapping keeps its helper for a retry.
 An ambiguous release can leave a record after the helper is gone.
 See [Kernel client release](contexts-and-cleanup.md#kernel-client-release).
 
-The collection reads, in this order: the Docker engine's kernel version and
-architecture, the cluster's FSID and, with `KernelClientConfig.InspectionImage`,
+The collection reads, in this order: the cluster's secret inventory that
+redaction masks, the Docker engine's kernel version and architecture, the
+cluster's FSID and, with `KernelClientConfig.InspectionImage`,
 the `kernelclient.Inspect` verdict of the targets' owner records (it starts
 one short-lived helper). Then, target by target: the Docker state of the
 fixture's helper, the owner record and the kernel's view of it through that
@@ -76,7 +77,9 @@ helper (as `Observe` does, under the engine lock), and the server's view, the
 mapped image's watchers and locks of the mapping's kernel client
 (`rbd.ImageClients`) or the MDS sessions that report the mount's host name
 (`session.List`). Each observation has its own status and time; they are not
-an atomic snapshot.
+an atomic snapshot. A gap note, last for the report and for each target, is an
+`observed` observation whose `Error` names the fields cut or omitted; it is no
+failed read. `KernelObservation` lists every source.
 
 - The server's view is read only for a resource tied to the cluster: the
   record or the fixture names the cluster's FSID, which the collection read,
@@ -110,7 +113,7 @@ an atomic snapshot.
   `RecordID` and `InspectionImage`, a confirmed mount has recorded
   identity and a recovery verdict but its current mount state is
   `unknown`. A failed live read also leaves that state `unknown`.
-  `RecordedMount` and `CurrentMount` describe CephFS only.
+  `RecordedCephFSMount` and `CurrentCephFSMount` describe CephFS only.
 - Collection maps, mounts, unmaps, unmounts, retires and recovers nothing,
   and does no I/O on the device or the mount. Other mappings, mounts, records
   and clients are not reported; other watchers, locks and sessions are only

@@ -167,14 +167,14 @@ func TestUnreadableRBDAttributeKeepsRecord(t *testing.T) {
 	requireKept(t, e, orphaned)
 }
 
-const otherFsid = "0b75ba8c-fed5-4473-9d33-2f4a4a1b2c3d"
+const otherFSID = "0b75ba8c-fed5-4473-9d33-2f4a4a1b2c3d"
 
 // TestCandidateRequiresClusterIdentity leaves an unconfirmed mount record
 // ambiguous when the mount at its point has the intent's names but another
 // cluster's FSID, and when two mounts are stacked there.
 func TestCandidateRequiresClusterIdentity(t *testing.T) {
 	for name, table := range map[string]string{
-		"other cluster": mountLine("60", "0:60", cephfsMounted, otherFsid),
+		"other cluster": mountLine("60", "0:60", cephfsMounted, otherFSID),
 		"stacked":       mountLine("60", "0:60", cephfsMounted, fsid) + mountLine("61", "0:61", cephfsMounted, fsid),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -209,7 +209,7 @@ func TestDisplacedMount(t *testing.T) {
 	e := newEngine(t)
 	engineMounts := e.dockerd(t)
 	e.cephfsRecord(t, cephfsMounted, "confirmed")
-	write(t, engineMounts, mountLine("50", "0:50", cephfsMounted, fsid)+mountLine("60", "0:60", cephfsMounted, otherFsid))
+	write(t, engineMounts, mountLine("50", "0:50", cephfsMounted, fsid)+mountLine("60", "0:60", cephfsMounted, otherFSID))
 	if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "ambiguous" {
 		t.Errorf("covered: inspect %v", got)
 	}
@@ -219,8 +219,8 @@ func TestDisplacedMount(t *testing.T) {
 	requireKept(t, e, cephfsMounted)
 
 	for name, table := range map[string]string{
-		"replaced":  mountLine("60", "0:60", cephfsMounted, otherFsid),
-		"reused id": mountLine("50", "0:50", cephfsMounted, otherFsid),
+		"replaced":  mountLine("60", "0:60", cephfsMounted, otherFSID),
+		"reused id": mountLine("50", "0:50", cephfsMounted, otherFSID),
 	} {
 		write(t, engineMounts, table)
 		if got := verdicts(t, e.run(t, "inspect", "5"))[cephfsMounted]; got["outcome"] != "released" {
@@ -235,7 +235,7 @@ func TestDisplacedMount(t *testing.T) {
 func TestMovedMount(t *testing.T) {
 	for name, table := range map[string]string{
 		"point empty": mountAt("50", "0:50", "/srv/moved", fsid),
-		"point taken": mountAt("50", "0:50", "/srv/moved", fsid) + mountLine("60", "0:60", cephfsMounted, otherFsid),
+		"point taken": mountAt("50", "0:50", "/srv/moved", fsid) + mountLine("60", "0:60", cephfsMounted, otherFSID),
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEngine(t)
@@ -349,7 +349,7 @@ func (e engine) obsoleteRecord(t *testing.T, id, dev, cluster string) {
 // record's mount exists now.
 func TestRecycledDeviceOfObsoleteRecord(t *testing.T) {
 	const obsolete = "00000000-0000-4000-8000-000000000013"
-	for name, cluster := range map[string]string{"other cluster": otherFsid, "same cluster": fsid} {
+	for name, cluster := range map[string]string{"other cluster": otherFSID, "same cluster": fsid} {
 		t.Run(name, func(t *testing.T) {
 			e := newEngine(t)
 			write(t, e.dockerd(t), mountAt("60", "0:50", "/srv/moved", fsid))
@@ -376,7 +376,7 @@ func TestRecycledDeviceOfObsoleteRecord(t *testing.T) {
 func TestRecycledMappingIdentity(t *testing.T) {
 	const intent = "00000000-0000-4000-8000-000000000014"
 	foreign := mapping("1", "subject", "client4204")
-	foreign["cluster_fsid"] = otherFsid
+	foreign["cluster_fsid"] = otherFSID
 	for name, setup := range map[string]func(e engine){
 		"another record": func(e engine) {
 			e.record(t, orphaned, "confirmed", boot, foreign)

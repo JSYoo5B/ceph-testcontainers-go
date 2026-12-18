@@ -46,8 +46,8 @@ func TestKRBDFilesystemCloneRefusals(t *testing.T) { testKRBDFilesystemCloneRefu
 
 func TestKRBDFilesystemLiveGrowth(t *testing.T) { testKRBDFilesystemLiveGrowth(t) }
 
-// TestKRBDXFS exercises only engines that already register XFS.
-func TestKRBDXFS(t *testing.T) {
+// TestKRBDFilesystemXFS exercises only engines that already register XFS.
+func TestKRBDFilesystemXFS(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	probe := startContainer(t, ctx, fsConsumerImage)
@@ -59,7 +59,7 @@ func TestKRBDXFS(t *testing.T) {
 	}
 	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*\n"})
 	version := startContainer(t, ctx, tools)
-	t.Logf("KRBD_XFS %s", fsMust(t, ctx, version, "uname -r && mkfs.xfs -V && xfs_growfs -V"))
+	t.Logf("KRBD_FS_XFS_VERSION %s", fsMust(t, ctx, version, "uname -r && mkfs.xfs -V && xfs_growfs -V"))
 	fresh := krbd.XFS{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
@@ -75,8 +75,8 @@ func TestKRBDXFS(t *testing.T) {
 	}
 }
 
-// TestKRBDBtrfs exercises only engines that already register Btrfs.
-func TestKRBDBtrfs(t *testing.T) {
+// TestKRBDFilesystemBtrfs exercises only engines that already register Btrfs.
+func TestKRBDFilesystemBtrfs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	probe := startContainer(t, ctx, fsConsumerImage)
@@ -88,7 +88,7 @@ func TestKRBDBtrfs(t *testing.T) {
 	}
 	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends btrfs-progs && rm -rf /var/lib/apt/lists/*\n"})
 	version := startContainer(t, ctx, tools)
-	t.Logf("KRBD_Btrfs %s", fsMust(t, ctx, version, "uname -r && mkfs.btrfs -V && btrfs version"))
+	t.Logf("KRBD_FS_BTRFS_VERSION %s", fsMust(t, ctx, version, "uname -r && mkfs.btrfs -V && btrfs version"))
 	fresh := krbd.Btrfs{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {

@@ -331,14 +331,17 @@ if err != nil {
 	t.Fatal(err)
 }
 defer watch.Stop()
-baseline := <-watch.Events()
+baseline := (<-watch.Events()).Payload // a failed baseline starts no watch
 if _, err := cluster.Ceph(ctx, "mgr", "fail"); err != nil {
 	t.Fatal(err)
 }
 var promoted ceph.ManagerWatchEvent
 for event := range watch.Events() {
+	if event.Kind == ceph.WatchGap {
+		continue // a failed read has a nil Payload
+	}
 	url := event.Services["prometheus"]
-	if event.Status.Available && event.Status.ActiveGID != baseline.Status.ActiveGID && url != "" && url != endpoint {
+	if event.Payload.Available && event.Payload.ActiveGID != baseline.ActiveGID && url != "" && url != endpoint {
 		promoted = event
 		break
 	}

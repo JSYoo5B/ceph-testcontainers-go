@@ -139,7 +139,7 @@ func setConfig(ctx context.Context, c *ceph.Container, setting ceph.ConfigSettin
 
 // setConfigLocked runs the apply with the cluster mutex held.
 func setConfigLocked(ctx context.Context, c *ceph.Container, setting ceph.ConfigSetting) (*ConfigHandle, error) {
-	return applyLocked(ctx, c, overridehook.Config, overridehook.ConfigKey(setting),
+	return applyLocked(ctx, c, protocol{kind: overridehook.Config}, overridehook.ConfigKey(setting),
 		func(err error) (*ConfigHandle, error) { return notAppliedConfig(setting, err) }, func(ctx context.Context, token overridehook.Token) (*ConfigHandle, func() error, error) {
 			entries, err := overridehook.ConfigEntries(ctx, c)
 			if err != nil {
@@ -210,11 +210,11 @@ func (change *ConfigHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return l.restore(ctx, change.owner, overridehook.Config, "configuration", change.restoreLocked)
+	return l.restore(ctx, change.owner, protocol{kind: overridehook.Config}, "configuration", change.restoreLocked)
 }
 
 func (change *ConfigHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return change.state.lifecycle.restoreLocked(ctx, c, "configuration", overridehook.Config, func(ctx context.Context) error {
+	return change.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.Config}, "configuration", func(ctx context.Context) error {
 		if err := change.restoreMGRDelivery(ctx, c); err != nil {
 			return err
 		}

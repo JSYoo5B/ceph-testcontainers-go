@@ -1052,11 +1052,11 @@ func TestCephFSDirectoryMutationsRequireOriginalFilesystems(t *testing.T) {
 		{name: "rebalance", mutate: (*Container).RebalanceDirectories},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, drift := range []string{"descriptor", "filesystem ID", "metadata pool ID", "destination ID"} {
+			for _, drift := range []string{"private source filesystem", "filesystem ID", "metadata pool ID", "destination ID"} {
 				t.Run(drift, func(t *testing.T) {
 					m, source, destination, _, _ := newDirectoryRemovalFixture()
 					switch drift {
-					case "descriptor":
+					case "private source filesystem":
 						m.pair.sourceFilesystem = ""
 					case "filesystem ID":
 						source.id++
@@ -1071,7 +1071,7 @@ func TestCephFSDirectoryMutationsRequireOriginalFilesystems(t *testing.T) {
 						t.Fatalf("drift changed native policy or ownership: %v, adds=%d, removes=%d, ownership=%+v",
 							err, source.adds, source.removals, m.directories)
 					}
-					if drift == "descriptor" && len(source.calls) != 0 {
+					if drift == "private source filesystem" && len(source.calls) != 0 {
 						t.Fatalf("a missing private identity reached native commands: %v", source.calls)
 					}
 				})

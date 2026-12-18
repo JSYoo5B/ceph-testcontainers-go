@@ -20,7 +20,7 @@ const clientWatchOperation = "watch RBD image clients"
 
 // ImageClientsWatchEvent reports one complete observation or one gap.
 // Sequence starts at one. Started and Finished bracket the local read.
-// Only a gap has a nil Status and a non-nil Err. Each successful event
+// Only a gap has a nil Payload and a non-nil Err. Each successful event
 // owns its slices, which the consumer may keep or change.
 type ImageClientsWatchEvent struct {
 	// Payload is the observed value. A gap has a nil payload.
@@ -28,9 +28,7 @@ type ImageClientsWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.3.0, use Payload.
-	Status *ImageClientStatus
-	Err    error
+	Err               error
 }
 
 // ImageClientsWatch observes the clients of one format 2 image.
@@ -74,17 +72,8 @@ func (w *ImageClientsWatch) Stop() error {
 // or fall between polls. An owner address can match several watches and
 // does not establish write access. The watch never locks or fences clients.
 //
-// Deprecated: As of v1.3.0, use WatchClients.
-//
 //purpose:observation
-func WatchImageClients(ctx context.Context, c *ceph.Container, pool, namespace, image string, cfg ceph.WatchConfig) (*ImageClientsWatch, error) {
-	return WatchClients(ctx, c, cfg, pool, namespace, image)
-}
-
-// WatchClients observes the same target as WatchImageClients with the watch configuration immediately after the parent.
-//
-//purpose:observation
-func WatchClients(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, pool, namespace, image string) (*ImageClientsWatch, error) {
+func WatchImageClients(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, pool, namespace, image string) (*ImageClientsWatch, error) {
 	if c == nil {
 		return nil, errNilCluster
 	}
@@ -114,10 +103,7 @@ func WatchClients(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, 
 			e := ImageClientsWatchEvent{Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			if err == nil {
-				e.Status = &ImageClientStatus{ImageID: s.ImageID, Watchers: slices.Clone(s.Watchers), Locks: slices.Clone(s.Locks)}
-			}
-			if err == nil {
-				e.Payload = e.Status
+				e.Payload = &ImageClientStatus{ImageID: s.ImageID, Watchers: slices.Clone(s.Watchers), Locks: slices.Clone(s.Locks)}
 			}
 			return e
 		},

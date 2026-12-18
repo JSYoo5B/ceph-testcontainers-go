@@ -108,7 +108,7 @@ func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag,
 	if target != nil {
 		key = "osd." + strconv.Itoa(target.id) + "/" + key
 	}
-	return applyLocked(ctx, c, overridehook.OSDFlag, key,
+	return applyLocked(ctx, c, protocol{kind: overridehook.OSDFlag}, key,
 		func(err error) (*OSDFlagHandle, error) { return notAppliedOSDFlag(flag, err) }, func(ctx context.Context, token overridehook.Token) (*OSDFlagHandle, func() error, error) {
 			current, err := target.read(ctx, c, flag)
 			if err != nil {
@@ -158,11 +158,11 @@ func (change *OSDFlagHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return l.restore(ctx, change.owner, overridehook.OSDFlag, "OSD flag", change.restoreLocked)
+	return l.restore(ctx, change.owner, protocol{kind: overridehook.OSDFlag}, "OSD flag", change.restoreLocked)
 }
 
 func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return change.state.lifecycle.restoreLocked(ctx, c, "OSD flag", overridehook.OSDFlag, func(ctx context.Context) error {
+	return change.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.OSDFlag}, "OSD flag", func(ctx context.Context) error {
 		target := change.state.target
 		current, err := target.read(ctx, c, change.flag)
 		if err != nil {
@@ -190,34 +190,22 @@ func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Containe
 	})
 }
 
-// SetIndividualOSDNoOut leases the explicit noout bit on one owned OSD.
-// It follows SetOSDFlag's refusal and cleanup rules. Restore verifies the
-// cluster and OSD identity. Serialize external edits and replacements.
+// SetIndividualOSDNoOut sets the explicit noout bit on one owned OSD. An
+// existing bit is leased without writing. Global and inherited effects do
+// not count as an explicit bit. The handle follows SetOSDFlag's refusal,
+// uncertainty and cleanup rules; a nil cluster or a negative ID is refused
+// with ceph.ErrInvalidRequest and Op "override.SetIndividualOSDNoOut".
+// Restore checks the original FSID, ID and UUID before changing the bit.
+// Serialize external edits and OSD replacements with both the call and
+// Restore. The monitor accepts a numeric ID without an expected UUID or
+// generation.
 //
 //purpose:condition
 func SetIndividualOSDNoOut(ctx context.Context, c *ceph.Container, id int) (*OSDFlagHandle, error) {
-	return setIndividualOSDFlag(ctx, c, id, ceph.OSDFlagNoOut)
-}
-
-// SetIndividualOSDFlag sets the explicit noout bit on one owned OSD.
-// Only ceph.OSDFlagNoOut is supported. An existing bit is leased without
-// writing. Global and inherited effects do not count as an explicit bit.
-// The handle follows SetOSDFlag's refusal, uncertainty and cleanup rules.
-// Restore checks the original FSID, ID and UUID before changing the bit.
-// Serialize external edits and replacements with both operations. The
-// monitor accepts a numeric ID without an expected UUID or generation.
-//
-// Deprecated: As of v1.3.0, use SetIndividualOSDNoOut.
-//
-//purpose:condition
-func SetIndividualOSDFlag(ctx context.Context, c *ceph.Container, id int, flag ceph.OSDFlag) (*OSDFlagHandle, error) {
-	return setIndividualOSDFlag(ctx, c, id, flag)
-}
-func setIndividualOSDFlag(ctx context.Context, c *ceph.Container, id int, flag ceph.OSDFlag) (*OSDFlagHandle, error) {
-	if c == nil || id < 0 || flag != ceph.OSDFlagNoOut {
-		return notAppliedOSDFlag(flag, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "override.SetIndividualOSDFlag", Err: errors.New("expected a cluster, an owned OSD ID and noout")})
+	if c == nil || id < 0 {
+		return notAppliedOSDFlag(ceph.OSDFlagNoOut, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "override.SetIndividualOSDNoOut", Err: errors.New("expected a cluster and an owned OSD ID")})
 	}
-	return applyFlag(ctx, c, flag, true, &individualOSD{id: id})
+	return applyFlag(ctx, c, ceph.OSDFlagNoOut, true, &individualOSD{id: id})
 }
 
 type individualOSD struct {

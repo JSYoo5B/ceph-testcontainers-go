@@ -1,7 +1,6 @@
 """Require one complete CephFS process-recovery fixture in its own Go log."""
 
 import argparse
-import go_test_log
 import hashlib
 import json
 import math
@@ -9,6 +8,7 @@ from pathlib import Path
 import re
 
 import check_scenario_quiescence as original
+import go_test_log
 
 
 PARENT = "TestMultiClusterCephFSOriginalProcessQuiescenceRecovery"

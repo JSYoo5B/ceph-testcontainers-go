@@ -37,7 +37,6 @@ type Scope struct {
 
 // Row is one daemon row of the map, with its laggy mark.
 type Row struct {
-	Owned bool            `json:"owned"`
 	Name  *string         `json:"name"`
 	GID   *uint64         `json:"gid"`
 	Rank  *int            `json:"rank"`

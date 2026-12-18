@@ -21,8 +21,15 @@ type OverrideRecord struct {
 
 // Displace records a confirmed outside edit while the setup gate is held.
 func (r *OverrideRecord) Displace(err error) error {
-	r.displaced = servicehook.Invalid(err)
+	r.displaced = OutsideEdit(err)
 	return r.displaced
+}
+
+// OutsideEdit classifies the refusal of a confirmed outside edit, as
+// ceph.ErrInvalidRequest. Displace records it; an override that keeps its
+// slot after the edit returns it without recording it.
+func OutsideEdit(err error) error {
+	return servicehook.Invalid(err)
 }
 
 // Override is one per-filesystem MDSMap override as its Restore drives it.

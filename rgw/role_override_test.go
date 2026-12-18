@@ -2,6 +2,7 @@ package rgw
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,5 +128,54 @@ func TestRoleOverrideRestoreAfterRoleDisappears(t *testing.T) {
 	}
 	if ctr.mutations() != before {
 		t.Fatal("cleanup wrote to an absent role")
+	}
+}
+
+// A displaced Restore releases the reservation: Remove and a new override
+// are admitted again, and every copy keeps the same refusal.
+func TestRoleOverrideDisplacementReleasesTheRole(t *testing.T) {
+	for _, edit := range []string{"deleted", "rewritten"} {
+		t.Run(edit, func(t *testing.T) {
+			ctx := t.Context()
+			g, ctr := newRoleTestGateway()
+			role, err := g.CreateRole(ctx, testRoleConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := role.OverridePolicy(ctx, RolePolicy{"read", testList})
+			if err != nil {
+				t.Fatal(err)
+			}
+			native := ctr.roles["reader"]
+			read := slices.IndexFunc(native.policies, func(p [2]string) bool { return p[0] == "read" })
+			switch edit {
+			case "deleted":
+				native.policies = slices.Delete(native.policies, read, read+1)
+			case "rewritten":
+				native.policies[read][1] = "outside"
+			}
+			before := ctr.mutations()
+			refusal := h.Restore(ctx)
+			if !errors.Is(refusal, ceph.ErrInvalidRequest) || ctr.mutations() != before {
+				t.Fatalf("Restore after an outside edit: %v", refusal)
+			}
+			copied := *h
+			if err := copied.Restore(ctx); err != refusal {
+				t.Fatalf("copy after displacement: %v", err)
+			}
+			if edit == "rewritten" {
+				native.policies[read][1] = testRead
+				next, err := role.OverridePolicy(ctx, RolePolicy{"read", testList})
+				if err != nil {
+					t.Fatalf("override after displacement: %v", err)
+				}
+				if err := next.Restore(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := role.Remove(ctx); err != nil {
+				t.Fatalf("Remove after displacement: %v", err)
+			}
+		})
 	}
 }

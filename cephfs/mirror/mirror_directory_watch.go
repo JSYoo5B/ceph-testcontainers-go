@@ -27,18 +27,17 @@ const directoryWatchOperation = "watch CephFS mirror directory"
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state; Ceph reports no transition time.
 //
-// Status is the DirectoryStatus of that read. On a WatchBaseline, WatchChanged
-// or WatchResumed event Err is nil and Status is what DirectoryStatus returned
+// Payload is the DirectoryStatus of that read. On a WatchBaseline, WatchChanged
+// or WatchResumed event Err is nil and Payload is what DirectoryStatus returned
 // without an error or with its partial error, which the watch keeps as a
 // successful read: a non-empty DaemonProblems names the owned members that
 // could not be observed, and when the directory's assignment points at one of
 // them DaemonName is empty and Ready false. A WatchChanged event differs from
 // the previous successful read in a compared field: every field except the
 // diagnostic text of FailureReason and DaemonProblems. The exact source
-// snapshot ID and name, counters and set of unavailable daemons all count. On a WatchGap event Err is the read error and Status holds
-// only what that read established before it failed, with Ready false; it is
-// never compared and proves nothing about the directory. Each event has its
-// own Status, snapshots and map, which the consumer may keep or change. Two
+// snapshot ID and name, counters and set of unavailable daemons all count. On
+// a WatchGap event Err is the read error and Payload is nil. Each event has
+// its own Payload, snapshots and map, which the consumer may keep or change. Two
 // events separated by a gap, or simply by the polling interval, do not
 // establish the transitions in between.
 type DirectoryWatchEvent struct {
@@ -47,6 +46,11 @@ type DirectoryWatchEvent struct {
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
+	// Status is a separate copy of *Payload that shares its snapshots and
+	// map. On a WatchGap it holds only what that read established before it
+	// failed, with Ready false; it is never compared and proves nothing about
+	// the directory.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	Status DirectoryStatus
 	Err    error

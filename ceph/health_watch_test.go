@@ -216,8 +216,12 @@ func TestHealthWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 		t.Fatalf("resumed = %+v (an unchanged state after a gap is still reported)", resumed)
 	}
 	source.update(func(h *HealthSnapshot) { delete(h.Checks, "OSD_DOWN") })
-	if changed := nextOf(t, w); changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
+	changed := nextOf(t, w)
+	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []HealthWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.Health)
 	}
 }
 

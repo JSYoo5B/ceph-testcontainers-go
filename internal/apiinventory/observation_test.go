@@ -32,7 +32,7 @@ func TestObservationConventions(t *testing.T) {
 			t.Errorf("%T lacks a nullable Payload", event)
 		}
 	}
-	for _, watch := range []any{rbd.WatchClients, notification.WatchTopicQueue} {
+	for _, watch := range []any{rbd.WatchImageClients, notification.WatchTopicQueue} {
 		if reflect.TypeOf(watch).In(2) != reflect.TypeFor[ceph.WatchConfig]() {
 			t.Errorf("%T must take cfg after the parent", watch)
 		}

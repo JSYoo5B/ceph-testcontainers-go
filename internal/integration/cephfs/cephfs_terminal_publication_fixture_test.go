@@ -27,7 +27,9 @@ type terminalPublicationContainer struct {
 	reads int
 }
 
-// SessionExec reads the raw Docker stream before decoding the publication.
+// publicationFrame returns body as one frame of a multiplexed Docker exec
+// stream: the 8-byte stdcopy header for stream, then body. SessionExec
+// demultiplexes that raw stream before the publication is decoded.
 func publicationFrame(stream stdcopy.StdType, body string) io.Reader {
 	header := [8]byte{byte(stream)}
 	binary.BigEndian.PutUint32(header[4:], uint32(len(body)))

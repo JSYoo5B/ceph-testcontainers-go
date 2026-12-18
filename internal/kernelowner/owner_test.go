@@ -233,6 +233,27 @@ func TestLockHolderMakesPending(t *testing.T) {
 	}
 }
 
+// TestObserveRefusesUnreadableRecord refuses to observe a record that
+// cannot be read or parsed, and a filesystem record that contradicts its
+// kind, while the recorded mapping still exists: neither is reported as an
+// absent mapping or mount.
+func TestObserveRefusesUnreadableRecord(t *testing.T) {
+	for name, content := range map[string]string{
+		"corrupt":      `{"id": "` + orphaned,
+		"inconsistent": `{"version": 1, "id": "` + orphaned + `", "kind": "cephfs", "phase": "confirmed", "fs": {}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			e.device(t, mapping("1", "subject", "client4204"))
+			write(t, filepath.Join(e.root, "state/records", orphaned+".json"), content)
+			reply := e.run(t, "observe", orphaned, "5")
+			if reply["status"] != "refused" || reply["kind"] != "environment" || reply["state"] != nil || !strings.Contains(reply["message"].(string), "cannot be read") {
+				t.Fatalf("observe of an unreadable record: %v", reply)
+			}
+		})
+	}
+}
+
 // TestRefusesInvalidRecordID rejects a record ID that is not a UUID before
 // it names a path.
 func TestRefusesInvalidRecordID(t *testing.T) {

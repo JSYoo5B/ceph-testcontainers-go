@@ -1,11 +1,11 @@
 """Require the complete receiver network fixture in a retained Go test log."""
 
 import argparse
-import go_test_log
 from collections import Counter
 import json
 from pathlib import Path
-import re
+
+import go_test_log
 
 
 PARENT = "TestMultiClusterRBDReceiverReadiness"

@@ -231,8 +231,10 @@ func TestOverrideRequiredFeaturesRefusesInvalidOrUnsupportedRequestsBeforeChange
 }
 
 // An owned feature that was removed outside the handle is refused without a
-// command, and the slot is released; a filesystem recreated under the same
-// name is left alone.
+// command. While another owned feature is still required the handle keeps
+// its slot and removes every owned feature once the removed one is back;
+// otherwise the slot is released. A filesystem recreated under the same name
+// is left alone.
 func TestRequiredFeaturesRestoreRefusesOutsideEditsAndARecreatedFilesystem(t *testing.T) {
 	fs, ctr := featuresFilesystem(t)
 	change, err := overrideRequiredFeatures(t.Context(), fs.Core, []string{"metric_collect", "alternate_name"})
@@ -246,11 +248,33 @@ func TestRequiredFeaturesRestoreRefusesOutsideEditsAndARecreatedFilesystem(t *te
 	if got := ctr.featureMutations(); len(got) != 2 || ctr.required[15] != "alternate_name" {
 		t.Fatalf("a refused restore changed %q, required %v", got, ctr.required)
 	}
+	if _, err := overrideRequiredFeatures(t.Context(), fs.Core, []string{"op_getvxattr"}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("an override while alternate_name is still owned: %v", err)
+	}
+	ctr.required[14] = "metric_collect"
+	if err := change.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctr.featureMutations(); len(got) != 4 || ctr.required[14] != "" || ctr.required[15] != "" {
+		t.Fatalf("restore after the feature came back: %q, required %v", got, ctr.required)
+	}
+
+	fs, ctr = featuresFilesystem(t)
+	change, err = overrideRequiredFeatures(t.Context(), fs.Core, []string{"metric_collect", "alternate_name"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(ctr.required, 14)
+	delete(ctr.required, 15)
+	refusal := change.Restore(t.Context())
+	if !errors.Is(refusal, ceph.ErrInvalidRequest) || len(ctr.featureMutations()) != 2 {
+		t.Fatalf("Restore after outside removals: %v", refusal)
+	}
 	old := *change
 	if _, err := overrideRequiredFeatures(t.Context(), fs.Core, []string{"metric_collect"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := old.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if err := old.Restore(t.Context()); err != refusal {
 		t.Fatal(err)
 	}
 

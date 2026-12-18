@@ -21,5 +21,9 @@
 // finalize writes the reports into its failure archive.
 //
 // The error categories are those of package ceph: invalid limits are refused
-// with an error that matches ceph.ErrInvalidRequest.
+// with an error that matches ceph.ErrInvalidRequest, without a report. A nil
+// cluster matches ceph.ErrInvalidRequest as well, but Collect and
+// CollectCrashMetadata still return a report with that error: Collect's holds
+// one inventory artifact that names the refusal, and CollectCrashMetadata's no
+// container. CollectKernelClients returns no report for a nil cluster.
 package diagnostics

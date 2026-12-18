@@ -35,7 +35,7 @@ func ExampleFinalization_CollectKernelClient() {
 		if mapping != nil {
 			// The cleanups run in reverse order: the SUT goes first.
 			finalization.Cleanup("terminate the mapping", func(ctx context.Context) error { return mapping.Terminate(ctx) })
-			finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", Mapping: mapping})
+			finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", RBDMapping: mapping})
 		}
 		if err != nil {
 			t.Fatal(err)

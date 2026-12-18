@@ -51,7 +51,7 @@ func TestEffectiveConfig(t *testing.T) {
 		t.Fatalf("canceled: %v", err)
 	}
 	got, err := osd.EffectiveConfig(t.Context(), "key")
-	if err != nil || !dispatched || got.Daemon != "osd.0" || got.Name != "key" || got.Generation != "instance@first" || got.Value() != "secret" {
+	if err != nil || !dispatched || got.Daemon != "osd.0" || got.Name != "key" || got.ContainerID != "instance" || got.StartedAt != "first" || got.Value() != "secret" {
 		t.Fatalf("local read: %+v %v", got, err)
 	}
 	data, err := json.Marshal(got)
@@ -64,24 +64,38 @@ func TestEffectiveConfig(t *testing.T) {
 	}
 	ctl.fail = false
 	for _, test := range []struct {
-		name   string
-		change func()
+		name    string
+		change  func()
+		changed bool
 	}{
-		{"restart", func() { daemon.state.StartedAt = "second" }},
-		{"pause", func() { daemon.state.Paused = true }},
-		{"stop", func() { daemon.state.Running = false }},
-		{"no start", func() { daemon.state.StartedAt = "" }},
-		{"replace", func() { c.fleet.osdHandles.replace(map[int]*OSDContainer{0: {ID: 0, owner: c, Container: daemon}}) }},
+		{"restart", func() { daemon.state.StartedAt = "second" }, true},
+		{"pause", func() { daemon.state.Paused = true }, true},
+		{"stop", func() { daemon.state.Running = false }, true},
+		{"no start", func() { daemon.state.StartedAt = "" }, true},
+		{"replace", func() { c.fleet.osdHandles.replace(map[int]*OSDContainer{0: {ID: 0, owner: c, Container: daemon}}) }, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c.fleet.osdHandles.replace(map[int]*OSDContainer{0: osd})
 			daemon.state = container.State{Running: true, StartedAt: "first"}
 			dispatched = false
 			ctl.during = func() { dispatched = true; test.change() }
-			if got, err := osd.EffectiveConfig(t.Context(), "key"); err == nil || !dispatched || got.Value() != "" || strings.Contains(err.Error(), "secret") {
+			got, err := osd.EffectiveConfig(t.Context(), "key")
+			if err == nil || !dispatched || got.Value() != "" || strings.Contains(err.Error(), "secret") {
 				t.Fatalf("untrusted result: %+v %v", got, err)
 			}
+			if test.changed != errors.Is(err, ErrSampleChanged) {
+				t.Fatalf("change sentinel: %v", err)
+			}
 		})
+	}
+	// A daemon that is not running when the read starts is refused as
+	// Counters refuses it, not reported as a change.
+	c.fleet.osdHandles.replace(map[int]*OSDContainer{0: osd})
+	daemon.state = container.State{StartedAt: "first"}
+	dispatched = false
+	ctl.during = func() { dispatched = true }
+	if _, err := osd.EffectiveConfig(t.Context(), "key"); !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrSampleChanged) || dispatched {
+		t.Fatalf("stopped daemon: dispatched %t, %v", dispatched, err)
 	}
 }
 

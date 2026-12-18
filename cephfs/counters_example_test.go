@@ -70,7 +70,7 @@ fs.closedir(directory)
 if names != [b"expected"]:
     raise RuntimeError(names)`)
 	after, m := read()
-	if before.FilesystemID != after.FilesystemID || before.Active != after.Active || before.ContainerID != after.ContainerID || before.Process != after.Process || m < n {
+	if before.FilesystemID != after.FilesystemID || before.Active != after.Active || before.ContainerID != after.ContainerID || before.StartedAt != after.StartedAt || m < n {
 		panic("new baseline required")
 	}
 	// Other clients may also have read directories during this interval.

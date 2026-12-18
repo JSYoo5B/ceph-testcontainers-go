@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
@@ -101,9 +99,9 @@ func testKernelClientDiagnostics(t *testing.T, opts ...testcontainers.ContainerC
 	reader := kernelDiagStart(t, ctx, "sleep infinity", mounted.WithMount("/data"))
 	// The payload is the test's own: written and read back through the
 	// consumer, never by the collection.
-	payload := kernelDiagExec(t, ctx, consumer, `set -e; yes kdiag | head -c 1048576 > /tmp/p
+	payload := harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; yes kdiag | head -c 1048576 > /tmp/p
 dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/data/payload bs=1048576 conv=fsync 2>/dev/null; sha256sum /tmp/p | cut -d' ' -f1`)
-	deviceNumbers := kernelDiagExec(t, ctx, consumer, "stat -c '%t %T' /dev/xvdb")
+	deviceNumbers := harness.ExecOutput(t, ctx, consumer, "sh", "-c", "stat -c '%t %T' /dev/xvdb")
 
 	// A target whose fixture was terminated: its helper and record are gone.
 	retired := kernelDiagMap(t, ctx, cluster, identity, "retired")
@@ -114,7 +112,7 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 	// it behind its fixture's back and maps the next image, which takes the
 	// lowest free device ID.
 	displaced := kernelDiagMap(t, ctx, cluster, identity, "displaced")
-	kernelDiagExec(t, ctx, displaced, fmt.Sprintf("echo %s > /sys/bus/rbd/remove_single_major", displaced.Device.Device))
+	harness.ExecOutput(t, ctx, displaced, "sh", "-c", fmt.Sprintf("echo %s > /sys/bus/rbd/remove_single_major", displaced.Device.Device))
 	intruder := kernelDiagMap(t, ctx, cluster, identity, "intruder")
 	if intruder.Device.Device != displaced.Device.Device {
 		t.Fatalf("the intruder got device %s, not the freed %s", intruder.Device.Device, displaced.Device.Device)
@@ -130,11 +128,11 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 
 	before := kernelDiagObservations(t, ctx, cluster, volume, bystander, mounted)
 	targets := []diagnostics.KernelClientTarget{
-		{Name: "volume-" + kernelDiagSecret, Mapping: volume},
-		{Name: "tree", Mount: mounted},
-		{Name: "retired", Mapping: retired},
-		{Name: "stopped", Mapping: stopped},
-		{Name: "displaced", Mapping: displaced},
+		{Name: "volume-" + kernelDiagSecret, RBDMapping: volume},
+		{Name: "tree", CephFSMount: mounted},
+		{Name: "retired", RBDMapping: retired},
+		{Name: "stopped", RBDMapping: stopped},
+		{Name: "displaced", RBDMapping: displaced},
 	}
 	report, err := diagnostics.CollectKernelClients(ctx, cluster, targets, diagnostics.KernelClientConfig{RedactValues: []string{kernelDiagSecret}})
 	kernelDiagLog(t, "standalone", report, err)
@@ -152,15 +150,15 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 			t.Fatalf("a target whose helper is gone or stopped: %+v", gone)
 		}
 	}
-	if d := report.Targets[4]; d.State != diagnostics.KernelClientReplaced || d.CurrentMapping == nil || d.CurrentMapping.Image != "intruder" ||
-		d.RecordedMapping == nil || d.RecordedMapping.Image != "displaced" || len(d.Watchers) != 0 {
+	if d := report.Targets[4]; d.State != diagnostics.KernelClientReplaced || d.CurrentRBDMapping == nil || d.CurrentRBDMapping.Image != "intruder" ||
+		d.RecordedRBDMapping == nil || d.RecordedRBDMapping.Image != "displaced" || len(d.Watchers) != 0 {
 		t.Fatalf("the replaced device: %+v", d)
 	}
 	kernelDiagPrivacy(t, report, err, key[1], bystander)
 	if after := kernelDiagObservations(t, ctx, cluster, volume, bystander, mounted); !reflect.DeepEqual(before, after) {
 		t.Fatalf("the collection changed the resources:\nbefore %+v\nafter  %+v", before, after)
 	}
-	if got := kernelDiagExec(t, ctx, consumer, `set -e; a=$(head -c 1048576 /dev/xvdb | sha256sum | cut -d' ' -f1); b=$(sha256sum < /data/payload | cut -d' ' -f1); echo "$a $b"`); got != payload+" "+payload {
+	if got := harness.ExecOutput(t, ctx, consumer, "sh", "-c", `set -e; a=$(head -c 1048576 /dev/xvdb | sha256sum | cut -d' ' -f1); b=$(sha256sum < /data/payload | cut -d' ' -f1); echo "$a $b"`); got != payload+" "+payload {
 		t.Fatalf("payload read back %q, wrote %s", got, payload)
 	}
 
@@ -170,14 +168,14 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 	inspected, err := diagnostics.CollectKernelClients(ctx, cluster, []diagnostics.KernelClientTarget{
 		{Name: "stopped-record", RecordID: stopped.RecordID},
 		{Name: "retired-record", RecordID: retired.RecordID},
-		{Name: "volume", Mapping: volume},
+		{Name: "volume", RBDMapping: volume},
 	}, diagnostics.KernelClientConfig{InspectionImage: clientImage})
 	kernelDiagLog(t, "inspection", inspected, err)
 	if err != nil || !inspected.Complete || inspected.Engine.Boot == "" {
 		t.Fatalf("inspection: %v", err)
 	}
 	if s := inspected.Targets[0]; s.State != diagnostics.KernelClientUnknown || s.Verdict == nil || s.Verdict.Outcome != kernelclient.OutcomeOrphaned ||
-		s.RecordedMapping == nil || s.RecordedMapping.Image != "stopped" || len(s.Watchers) != 1 {
+		s.RecordedRBDMapping == nil || s.RecordedRBDMapping.Image != "stopped" || len(s.Watchers) != 1 {
 		t.Fatalf("the stopped fixture's record: %+v", s)
 	}
 	if r := inspected.Targets[1]; r.State != diagnostics.KernelClientUnrecorded || r.Verdict != nil {
@@ -194,7 +192,7 @@ dd if=/tmp/p of=/dev/xvdb bs=1048576 conv=fsync 2>/dev/null; dd if=/tmp/p of=/da
 	if !errors.Is(err, context.Canceled) || report == nil || len(report.Targets) != 2 || report.Targets[0].State != diagnostics.KernelClientUnknown {
 		t.Fatalf("cancelled collection: %v %+v", err, report)
 	}
-	report, _ = diagnostics.CollectKernelClients(ctx, cluster, []diagnostics.KernelClientTarget{{Name: "tree", Mount: mounted}, {Name: "retired", Mapping: retired}},
+	report, _ = diagnostics.CollectKernelClients(ctx, cluster, []diagnostics.KernelClientTarget{{Name: "tree", CephFSMount: mounted}, {Name: "retired", RBDMapping: retired}},
 		diagnostics.KernelClientConfig{MaxItems: 1, MaxOutputBytes: 24})
 	if len(report.Targets[0].Holders) != 1 || !report.Targets[0].Observations[1].Truncated || report.Targets[0].State != diagnostics.KernelClientPresent ||
 		!report.Targets[1].Observations[0].Truncated {
@@ -243,13 +241,13 @@ func kernelDiagArchive(t *testing.T, cluster *ceph.Container, admin testcontaine
 		t.Fatal(err)
 	}
 	finalization.Cleanup("terminate the admin client", func(ctx context.Context) error { return admin.Terminate(ctx) })
-	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", Mapping: volume})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", RBDMapping: volume})
 	finalization.Cleanup("terminate the mapping", func(ctx context.Context) error { return volume.Terminate(ctx) })
-	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "tree", Mount: mounted})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "tree", CephFSMount: mounted})
 	finalization.Cleanup("terminate the mount", func(ctx context.Context) error { return harness.TerminateCephFS(t, ctx, mounted) })
-	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "retired", Mapping: retired})
-	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "held-files", Mapping: files.held})
-	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "missing-files", Mapping: files.missing})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "retired", RBDMapping: retired})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "held-files", RBDMapping: files.held})
+	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "missing-files", RBDMapping: files.missing})
 	finalization.CollectKernelClient(diagnostics.KernelClientTarget{Name: "lost-owner", RecordID: files.lost.RecordID})
 	finalization.Cleanup("release RBD filesystems", func(ctx context.Context) error {
 		kernelDiagRestart(t, files.lost)
@@ -369,7 +367,7 @@ func (tb *kernelDiagFailedTB) finalize() {
 
 func kernelDiagCheckMapping(t *testing.T, e diagnostics.KernelClientEvidence, volume *krbd.Container, deviceNumbers string) {
 	t.Helper()
-	current := e.CurrentMapping
+	current := e.CurrentRBDMapping
 	if e.State != diagnostics.KernelClientPresent || !e.Complete || current == nil || e.RecordID != volume.RecordID || e.Request == nil ||
 		e.Request.Image != "volume" || current.ImageID != volume.Device.ImageID || current.ClientID != volume.Device.ClientID ||
 		current.SizeBytes != 64<<20 || current.Snapshot != "-" {
@@ -386,7 +384,7 @@ func kernelDiagCheckMapping(t *testing.T, e diagnostics.KernelClientEvidence, vo
 
 func kernelDiagCheckMount(t *testing.T, e diagnostics.KernelClientEvidence, mounted *kernelmount.Container, consumers ...testcontainers.Container) {
 	t.Helper()
-	current := e.CurrentMount
+	current := e.CurrentCephFSMount
 	if e.State != diagnostics.KernelClientPresent || !e.Complete || current == nil || current.SuperblockDevice != mounted.Mount.SuperblockDevice ||
 		current.Type != "ceph" || current.ReadOnly || e.Request == nil || e.Request.Filesystem != kernelDiagFS || e.Request.Root != "/" {
 		t.Fatalf("the mount: %+v", e)
@@ -493,7 +491,7 @@ func kernelDiagVolume(t *testing.T, ctx context.Context, cluster *ceph.Container
 		})
 	}
 	if err != nil {
-		if harness.KernelGateUnavailable(err, "rbd.bus") {
+		if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
 			t.Skip("the engine kernel has no RBD driver registered:", err)
 		}
 		t.Fatal(err)
@@ -515,7 +513,7 @@ func kernelDiagMount(t *testing.T, ctx context.Context, cluster *ceph.Container,
 		})
 	}
 	if err != nil {
-		if harness.KernelGateUnavailable(err, "cephfs.filesystem") {
+		if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 			t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 		}
 		t.Fatal(err)
@@ -533,22 +531,6 @@ func kernelDiagStart(t *testing.T, ctx context.Context, script string, opts ...t
 		t.Fatal(err)
 	}
 	return c
-}
-
-func kernelDiagExec(t *testing.T, ctx context.Context, ctr testcontainers.Container, script string) string {
-	t.Helper()
-	code, r, err := ctr.Exec(ctx, []string{"sh", "-c", script}, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, out)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // kernelDiagRestart starts a stopped helper again and waits until it holds
@@ -583,14 +565,14 @@ func kernelDiagFiles(t *testing.T, ctx context.Context, cluster *ceph.Container,
 	f.reader = kernelDiagStart(t, ctx, "sleep infinity", f.held.WithMount("/private-files"))
 	// The consumer sees its own bind ID. Its block device and type must
 	// match the engine mount, whose ID we check in dockerd's namespace.
-	got := kernelDiagExec(t, ctx, f.reader, `set -e; echo payload >/private-files/check; awk '$5=="/private-files"{print $3, $(NF-2)}' /proc/self/mountinfo`)
+	got := harness.ExecOutput(t, ctx, f.reader, "sh", "-c", `set -e; echo payload >/private-files/check; awk '$5=="/private-files"{print $3, $(NF-2)}' /proc/self/mountinfo`)
 	if got != f.held.Mount.Device+" ext4" {
 		t.Fatalf("consumer mount = %q", got)
 	}
 	for _, v := range []*krbd.Container{f.held, f.missing, f.lost} {
 		// Simulate an external unmount only for the selected missing case.
 		// Keep the record intact so the collector must read the kernel.
-		kernelDiagExec(t, ctx, v, fmt.Sprintf(`python3 -I - <<'PY'
+		harness.ExecOutput(t, ctx, v, "sh", "-c", fmt.Sprintf(`python3 -I - <<'PY'
 import ctypes, os, pathlib
 point, mid, dev, source = %q, %q, %q, %q
 if point != %q: raise ValueError("unexpected fixture mount point")
@@ -634,14 +616,14 @@ func (f kernelDiagFilesystems) check(t *testing.T, r diagnostics.KernelClientRep
 	for i, v := range []*krbd.Container{f.held, f.missing, f.lost} {
 		e := r.Targets[i+3]
 		m := e.RecordedRBDMount
-		if e.RecordID != v.RecordID || m == nil || m.Type != "ext4" || m.UUID == "" || m.UUID != v.Mount.UUID || m.MountID != v.Mount.MountID || m.Device != v.Mount.Device || e.RecordedMount != nil {
+		if e.RecordID != v.RecordID || m == nil || m.Type != "ext4" || m.UUID == "" || m.UUID != v.Mount.UUID || m.MountID != v.Mount.MountID || m.Device != v.Mount.Device || e.RecordedCephFSMount != nil {
 			t.Fatalf("recorded filesystem: %+v", e)
 		}
 	}
 	if held.State != diagnostics.KernelClientPresent || held.RBDMountState != diagnostics.KernelClientPresent || held.CurrentRBDMount == nil ||
 		held.CurrentRBDMount.MountID != f.held.Mount.MountID || held.CurrentRBDMount.Device != f.held.Mount.Device ||
 		!slices.ContainsFunc(held.Holders, func(h diagnostics.KernelHolder) bool {
-			return h.ContainerID == f.reader.GetContainerID() && h.MountPoints == 1
+			return h.ContainerID == f.reader.GetContainerID() && h.MountPointCount == 1
 		}) {
 		t.Fatalf("held filesystem: %+v", held)
 	}

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 450,
+  "count": 451,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -110,33 +110,33 @@
       "CounterAverage.Sum field json.Number"
     ],
     "ceph.CounterAxis": [
-      "CounterAxis.Buckets field int `json:\"buckets\"`",
-      "CounterAxis.Min field int64 `json:\"min\"`",
-      "CounterAxis.Name field string `json:\"name\"`",
-      "CounterAxis.QuantSize field int64 `json:\"quant_size\"`",
-      "CounterAxis.Scale field string `json:\"scale_type\"`"
+      "CounterAxis.Buckets field int",
+      "CounterAxis.Min field int64",
+      "CounterAxis.Name field string",
+      "CounterAxis.QuantSize field int64",
+      "CounterAxis.Scale field string"
     ],
     "ceph.CounterHistogram": [
-      "CounterHistogram.Axes field []CounterAxis `json:\"axes\"`",
-      "CounterHistogram.Values field [][]uint64 `json:\"values\"`"
+      "CounterHistogram.Axes field []CounterAxis",
+      "CounterHistogram.Values field [][]uint64"
     ],
     "ceph.CounterRow": [
       "CounterRow.Labels field map[string]string",
       "CounterRow.Values field map[string]CounterValue"
     ],
     "ceph.CounterSchema": [
-      "CounterSchema.Description field *string `json:\"description\"`",
-      "CounterSchema.MetricType field *string `json:\"metric_type\"`",
-      "CounterSchema.Type field *uint64 `json:\"type\"`",
-      "CounterSchema.Units field *string `json:\"units\"`",
-      "CounterSchema.ValueType field *string `json:\"value_type\"`"
+      "CounterSchema.Description field *string",
+      "CounterSchema.MetricType field *string",
+      "CounterSchema.Type field *uint64",
+      "CounterSchema.Units field *string",
+      "CounterSchema.ValueType field *string"
     ],
     "ceph.CounterSnapshot": [
       "CounterSnapshot.ContainerID field string",
       "CounterSnapshot.Daemon field string",
       "CounterSnapshot.Group field string",
-      "CounterSnapshot.Process field string",
-      "CounterSnapshot.Rows field []CounterRow"
+      "CounterSnapshot.Rows field []CounterRow",
+      "CounterSnapshot.StartedAt field string"
     ],
     "ceph.CounterValue": [
       "CounterValue.Average field *CounterAverage",
@@ -160,9 +160,10 @@
       "DaemonAddresses.StandbyManagers field []string"
     ],
     "ceph.EffectiveConfig": [
+      "EffectiveConfig.ContainerID field string",
       "EffectiveConfig.Daemon field string",
-      "EffectiveConfig.Generation field string",
-      "EffectiveConfig.Name field string"
+      "EffectiveConfig.Name field string",
+      "EffectiveConfig.StartedAt field string"
     ],
     "ceph.EntityAddress": [
       "EntityAddress.Addr field string",

@@ -1,8 +1,8 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "ceph/diagnostics",
-  "declarations_sha256": "3d5df42b0205cfcf888dd33c3c013d427d8edbeaea651a907fe4f2d877af1b18",
-  "members_sha256": "29660f13a59e7b8187846c6c9d385857eed5c1598f2b03736eb6bc64f3b2f8b0",
+  "declarations_sha256": "9829aab11d8ec8e913863766b6cc235503191b5843b0c36298e091693a61788e",
+  "members_sha256": "9ca218ba7da74a69dd6a202be4dd4d1b4f6cd2e50c509db2c5b74ad50558bf5e",
   "declarations": 62,
   "members": 161,
   "review": "api-naming.md",

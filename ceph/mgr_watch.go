@@ -26,7 +26,7 @@ const managerWatchDefaultInterval = 3 * time.Second
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state.
 //
-// Status is the MGRMap's epoch, active manager, its availability and the
+// Payload is the MGRMap's epoch, active manager, its availability and the
 // registered standbys, as ManagerStatus reports them, with Standbys sorted by name and
 // GID. An empty ActiveName with Available false is a successful observation
 // of a map without an active manager, not a failed read. Services are the
@@ -35,11 +35,12 @@ const managerWatchDefaultInterval = 3 * time.Second
 // separate query. An advertised URL does not prove that its listener accepts
 // requests.
 //
-// Status, except its epoch, and Services are compared field by field; the
+// Payload, except its epoch, and Services are compared field by field; the
 // same name with another GID is a change, and an epoch change that leaves
 // them equal produces no event. Each event has its own slice and map, which the consumer may keep or
 // change. Two events separated by a gap, or simply by the polling interval, do
-// not establish the transitions in between.
+// not establish the transitions in between. A gap has a nil Payload, nil
+// Services and a non-nil Err.
 type ManagerWatchEvent struct {
 	// Payload is the observed value. A gap has a nil payload.
 	Payload           *ManagerStatus
@@ -48,8 +49,11 @@ type ManagerWatchEvent struct {
 	Started, Finished time.Time
 	// Epoch is the native MGRMap epoch of the read.
 	//
-	// Deprecated: As of v1.1.0, use Status.Epoch, which holds the same value.
+	// Deprecated: As of v1.1.0, use Payload.Epoch, which holds the same value.
 	Epoch uint64
+	// Status is a separate copy of *Payload that shares its Standbys slice.
+	// It is zero on a gap.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	Status   ManagerStatus
 	Services map[string]string

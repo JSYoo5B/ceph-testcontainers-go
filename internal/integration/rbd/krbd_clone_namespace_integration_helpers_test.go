@@ -54,7 +54,7 @@ func testKRBDFilesystemCloneNamespace(t *testing.T) {
 			t.Fatalf("invalid seed snapshot %s@base: id=%d protected=%t", spec, id, protected)
 		}
 		return krbd.SnapshotSource{Pool: fsPool, Namespace: namespace, Image: "seed", Snapshot: "base",
-			ImageID: rbdID(t, ctx, admin, spec), SnapshotID: id}, payload
+			ImageID: imageID(t, ctx, admin, fsPool, spec), SnapshotID: id}, payload
 	}
 	control, otherBytes := seed("", "seed")
 	source, seedBytes := seed("source", "source/seed")
@@ -62,7 +62,7 @@ func testKRBDFilesystemCloneNamespace(t *testing.T) {
 		t.Fatal("default and named seed images must have distinct identities and contents")
 	}
 	harness.ExecOutput(t, ctx, admin, "rbd", "create", fsPool+"/child", "--size", "64")
-	bystanderID := rbdID(t, ctx, admin, "child")
+	bystanderID := imageID(t, ctx, admin, fsPool, "child")
 	bystander := requireKRBD(t, ctx, cluster, fsConfig(cluster, client, "child", nil))
 	if bystander.Device.ImageID != bystanderID || bystander.Device.Namespace != "" {
 		t.Fatalf("wrong bystander: %+v", bystander.Device)

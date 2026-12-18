@@ -56,7 +56,7 @@ defer w.Stop()
 sameSession := func(s session.Session) bool {
 	return s.ID == holder.ID && s.Rank == holder.Rank && s.Address == holder.Address
 }
-if !slices.ContainsFunc((<-w.Events()).Sessions, sameSession) {
+if !slices.ContainsFunc(*(<-w.Events()).Payload, sameSession) {
 	t.Fatal("target session absent from baseline")
 }
 // ... freeze the client with fault.Pause ...

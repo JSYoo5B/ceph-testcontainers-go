@@ -19,8 +19,19 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// The prototype populates the seed offline. No writer has the device open
-// when we snapshot it, and no journal replay is needed to obtain the file.
+// checkTreeClones snapshots a seed of kind (xfs or btrfs) and mounts two
+// writable clones of it, a and b, side by side. The prototype populates the
+// seed offline. No writer has the device open when we snapshot it, and no
+// journal replay is needed to obtain the file.
+//
+// reverse maps and mounts b before a. For Btrfs the order decides which
+// clone mounts first with the shared on-disk UUID and which is mounted
+// while its sibling is, where the kernel can give it a temporary
+// RuntimeFSID, and a is the clone whose owner is lost and recovered.
+// TestKRBDFilesystemBtrfs reverses in host-network mode only, so its two
+// network modes start the recovered clone both ways. XFS mounts every clone
+// with nouuid, so the order does not change how a clone mounts, and
+// TestKRBDFilesystemXFS keeps one order.
 func checkTreeClones(t *testing.T, tools, kind string, reverse bool, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
@@ -74,7 +85,7 @@ sync`)
 	if !protected || snap == 0 || id == "" {
 		t.Fatal("missing seed identity")
 	}
-	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: rbdID(t, ctx, admin, seed), SnapshotID: snap}
+	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: imageID(t, ctx, admin, fsPool, seed), SnapshotID: snap}
 	digest := namespaceDigest(t, ctx, admin, seed+"@base")
 	from := func(source *krbd.SnapshotSource) krbd.Filesystem {
 		if kind == "btrfs" {
@@ -211,7 +222,7 @@ sync`)
 		}
 		if kind == "btrfs" && i == 0 {
 			checkOrphanMount(t, ctx, cluster, m)
-			if rbdID(t, ctx, admin, "trees/"+m.Prepared.Name) != m.Prepared.ID {
+			if imageID(t, ctx, admin, fsPool, "trees/"+m.Prepared.Name) != m.Prepared.ID {
 				t.Fatal("orphan image replaced")
 			}
 			harness.ExecOutput(t, ctx, admin, "rbd", "rm", fsPool+"/trees/"+m.Prepared.Name)
@@ -345,7 +356,7 @@ func checkTreeGrowth(t *testing.T, f krbd.Filesystem, tools string, sizeMiB int,
 	}
 	current.Options = mount.Options
 	grown := waitMappingSize(t, ctx, volume, newSize)
-	if *current != mount || grown.ImageID != rbdID(t, ctx, admin, "grow") || mount.Type != kind {
+	if *current != mount || grown.ImageID != imageID(t, ctx, admin, fsPool, "grow") || mount.Type != kind {
 		t.Fatalf("unexpected mount %+v, mapping %+v", current, grown)
 	}
 	t.Logf("member geometry %d -> %d capacity %+v -> %+v mount %+v image %s", before, after, small, large, mount, grown.ImageID)

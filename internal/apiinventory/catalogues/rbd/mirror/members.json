@@ -36,11 +36,11 @@
       "ImageCounters.LastSyncBytes field *uint64",
       "ImageCounters.LastSyncTime field *float64",
       "ImageCounters.LocalTimestamp field *float64",
-      "ImageCounters.Process field string",
       "ImageCounters.RemoteTimestamp field *float64",
       "ImageCounters.ReplayBytes field *uint64",
       "ImageCounters.ReplayLatency field *ceph.CounterAverage",
       "ImageCounters.Snapshots field *uint64",
+      "ImageCounters.StartedAt field string",
       "ImageCounters.SyncBytes field *uint64",
       "ImageCounters.SyncTime field *ceph.CounterAverage"
     ],

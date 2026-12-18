@@ -21,12 +21,13 @@ const osdWatchDefaultInterval = 2 * time.Second
 // and no event is dropped, so consecutive numbers mean the consumer saw every
 // event the watch produced. Started and Finished are the local clock around
 // the read, not the time Ceph changed state. Epoch is the native OSDMap epoch
-// of that read; an epoch change that leaves States equal produces no event.
+// of that read; an epoch change that leaves *Payload equal produces no event.
 //
-// States are the watched OSDs, sorted by ID, compared field by field (ID,
+// Payload holds the watched OSDs, sorted by ID, compared field by field (ID,
 // UUID, Up, In, Weight). Each event has its own slice, which the consumer may
-// keep or change. Two States separated by a gap, or simply by the polling
-// interval, do not establish the transitions in between.
+// keep or change. Two payloads separated by a gap, or simply by the polling
+// interval, do not establish the transitions in between. A gap has a nil
+// Payload, a zero Epoch and a non-nil Err.
 type OSDWatchEvent struct {
 	// Payload is the observed value. A gap has a nil payload.
 	Payload           *[]OSDState
@@ -37,6 +38,9 @@ type OSDWatchEvent struct {
 
 	// Epoch widens the native unsigned 32-bit epoch to uint64.
 	Epoch uint64
+	// States is a separate slice header that shares the backing array of
+	// *Payload. It is nil on a gap.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	States []OSDState
 	Err    error
@@ -153,8 +157,6 @@ func startOSDWatch(ctx context.Context, settings watch.Settings, read osdSampleR
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Epoch, e.States = s.epoch, slices.Clone(s.states)
-			}
-			if err == nil {
 				e.Payload = &e.States
 			}
 			return e

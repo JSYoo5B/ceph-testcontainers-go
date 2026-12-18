@@ -128,4 +128,4 @@ handle from the fixture to select another resource.
 New watch functions take the configuration immediately after the receiver or
 parent. Use Payload for the observed value. A gap has a nil Payload and
 an error. Retain the last observation separately if a comparison must span
-a gap. WatchClients and WatchTopicQueue use this argument order.
+a gap. WatchImageClients and WatchTopicQueue use this argument order.

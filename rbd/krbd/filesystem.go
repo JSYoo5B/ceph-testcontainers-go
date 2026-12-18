@@ -739,8 +739,11 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 	if err != nil {
 		return err
 	}
-	// The main process opens the device right after it starts.
-	held, _, err := execFormatter(ctx, ctr, "for i in $(seq 100); do [ \"$(readlink /proc/1/fd/3)\" = "+formatDevice+" ] && exit 0; sleep 0.1; done; exit 1",
+	// The main process opens the device right after it starts. The wait
+	// needs only the shell's own test and arithmetic, and the sleep that
+	// the formatter's entrypoint already requires: -ef compares the device
+	// node that the main process holds with the formatter's device node.
+	held, _, err := execFormatter(ctx, ctr, "i=0; while [ \"$i\" -lt 100 ]; do [ /proc/1/fd/3 -ef "+formatDevice+" ] && exit 0; sleep 0.1; i=$((i+1)); done; exit 1",
 		time.Minute)
 	if err != nil {
 		return kernelowner.Classify(ctx, op, err)
@@ -803,13 +806,13 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 		return fmt.Errorf("%s: %s", op, reply.Message)
 	}
 	var mounted struct {
-		Native     kernelclient.RBDMount `json:"native"`
-		OwnerError string                `json:"owner_error"`
+		Native     kernelowner.RBDMount `json:"native"`
+		OwnerError string               `json:"owner_error"`
 	}
 	if err := reply.Decode(&mounted); err != nil {
 		return fmt.Errorf("%s: decode the mount: %w", op, err)
 	}
-	c.Mount, c.mounted = mounted.Native, true
+	c.Mount, c.mounted = kernelclient.RBDMount(mounted.Native), true
 	if mounted.OwnerError != "" {
 		return nativeFailure(op, "the filesystem is mounted, but its root directory's owner and mode were not set: %s", mounted.OwnerError)
 	}
@@ -868,18 +871,14 @@ func (c *Container) Remount(ctx context.Context) error {
 	if reply.Status != kernelowner.StatusOK {
 		return kernelowner.Refusal(op, reply)
 	}
-	var result struct {
-		Outcome kernelclient.Outcome  `json:"outcome"`
-		Detail  string                `json:"detail"`
-		Holders []kernelclient.Holder `json:"holders"`
-	}
+	var result kernelowner.Verdict
 	if err := reply.Decode(&result); err != nil {
 		return err
 	}
-	if result.Outcome != kernelclient.OutcomeReleased {
+	if kernelclient.Outcome(result.Outcome) != kernelclient.OutcomeReleased {
 		mounted, device := c.Mount, c.Device
 		return &kernelclient.UnresolvedError{Op: op, Resources: []kernelclient.Resource{{ID: c.RecordID, Kind: kernelclient.KindRBDMapping,
-			Outcome: result.Outcome, Detail: result.Detail, RBD: &device, Mount: &mounted, Holders: result.Holders}}}
+			Outcome: kernelclient.Outcome(result.Outcome), Detail: result.Detail, RBDMapping: &device, RBDMount: &mounted, Holders: holders(result.Holders)}}}
 	}
 	c.mounted = false
 	return c.mount(ctx, map[string]any{"uuid": c.Mount.UUID})
@@ -906,13 +905,7 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 	if reply.Status != kernelowner.StatusOK {
 		return nil, nil, kernelowner.Refusal(op, reply)
 	}
-	var observed struct {
-		FS *struct {
-			State   string                 `json:"state"`
-			Current *kernelclient.RBDMount `json:"current"`
-			Holders []kernelclient.Holder  `json:"holders"`
-		} `json:"fs"`
-	}
+	var observed kernelowner.Observation
 	if err := reply.Decode(&observed); err != nil {
 		return nil, nil, err
 	}
@@ -920,11 +913,11 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 		return nil, nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the owner record holds no confirmed filesystem mount")}
 	}
 	if observed.FS.State != "present" || observed.FS.Current == nil {
-		return nil, observed.FS.Holders, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.FS.State)}
+		return nil, holders(observed.FS.Holders), &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.FS.State)}
 	}
-	current := *observed.FS.Current
+	current := kernelclient.RBDMount(*observed.FS.Current)
 	current.MountPoint, current.UUID = c.Mount.MountPoint, c.Mount.UUID
-	return &current, observed.FS.Holders, nil
+	return &current, holders(observed.FS.Holders), nil
 }
 
 // removeImage removes the image that Run created, by its ID, after its

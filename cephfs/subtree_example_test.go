@@ -23,7 +23,10 @@ func ExampleFilesystem_SubtreeAuthority() {
 	if err != nil {
 		panic(err)
 	}
+	// Inode belongs to Path. The fragments belong to the boundary, which is
+	// Path itself or the ancestor that covers it.
+	fmt.Printf("%s (inode %x) is covered by boundary %s\n", sample.Path, sample.Inode, sample.Boundary)
 	for _, frag := range sample.Fragments {
-		fmt.Printf("%s covers inode %x: %s on rank %d gid %d\n", sample.Boundary, sample.Inode, frag.Dirfrag, frag.Daemon.Rank, frag.Daemon.GID)
+		fmt.Printf("boundary %s fragment %s: rank %d gid %d\n", sample.Boundary, frag.Dirfrag, frag.Daemon.Rank, frag.Daemon.GID)
 	}
 }

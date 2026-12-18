@@ -106,6 +106,11 @@ type Report struct {
 // private key masks the visible key material up to its END delimiter or
 // from its BEGIN delimiter.
 //
+// Invalid limits are refused with an error that matches
+// ceph.ErrInvalidRequest and no report. A nil cluster is refused with an
+// error that matches ceph.ErrInvalidRequest too, but with an incomplete report
+// whose only artifact, of kind inventory, names the refusal.
+//
 //purpose:evidence
 func Collect(ctx context.Context, cluster *ceph.Container, config Config) (*Report, error) {
 	config, err := normalizeDiagnosticsConfig(config)

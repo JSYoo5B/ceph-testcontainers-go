@@ -176,7 +176,7 @@ done`, baseline))
 	if same != mount {
 		t.Fatalf("the mount is %+v after the growth, Run confirmed %+v", *mounted, mount)
 	}
-	if grown.ImageID != rbdID(t, ctx, admin, "volume") || grown.ImageID != volume.Prepared.ID {
+	if grown.ImageID != imageID(t, ctx, admin, fsPool, "volume") || grown.ImageID != volume.Prepared.ID {
 		t.Fatalf("the image was replaced: the mapping has image ID %s, the fixture created %s", grown.ImageID, volume.Prepared.ID)
 	}
 	t.Logf("KRBD_FS_GROWTH record=%s image=%s device=%s %d:%d client=%s uuid=%s mount=%s options=%q->%q size=%d->%d superblock=%d->%d statfs=%+v->%+v rounds=%d/%d/%d/%d baseline=%s grown=%d:%s",

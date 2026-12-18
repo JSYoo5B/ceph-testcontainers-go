@@ -4,12 +4,9 @@ package rbd_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +19,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // krbdConsumerImage is the ordinary consumer: it has no Ceph tool,
@@ -73,7 +69,7 @@ func startKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, confi
 			}
 		})
 	}
-	if harness.KernelGateUnavailable(err, "rbd.bus") {
+	if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
 		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
 	}
 	if err != nil {
@@ -95,21 +91,6 @@ func startKRBDConsumer(t *testing.T, ctx context.Context, mapping *krbd.Containe
 	return consumer
 }
 
-// consumerRun runs a shell command in the consumer and returns its exit code
-// and output.
-func consumerRun(t *testing.T, ctx context.Context, consumer testcontainers.Container, script string) (int, string) {
-	t.Helper()
-	code, r, err := consumer.Exec(ctx, []string{"sh", "-c", script}, tcexec.Multiplexed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read the output of %q: %v", script, err)
-	}
-	return code, strings.TrimSpace(string(out))
-}
-
 // krbdPayloadScript writes the bounded known payload of seed at the payload
 // offset of /dev/xvdb, flushes the device and prints the payload's sha256.
 func krbdPayloadScript(seed string) string {
@@ -127,19 +108,8 @@ func librbdDigest(t *testing.T, ctx context.Context, admin testcontainers.Contai
 		spec, (krbdOffsetMiB<<20)+1, krbdLengthMiB<<20))
 }
 
-func imageID(t *testing.T, ctx context.Context, admin testcontainers.Container, image string) string {
-	t.Helper()
-	var info struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(harness.ExecOutput(t, ctx, admin, "rbd", "info", krbdPool+"/"+image, "--format", "json")), &info); err != nil || info.ID == "" {
-		t.Fatalf("rbd info %s: %v", image, err)
-	}
-	return info.ID
-}
-
 // checkKRBDIdentity requires the native identity of a fresh mapping of image.
-func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, m *krbd.Container, image, snapshot string, readOnly bool) {
+func checkKRBDIdentity(t *testing.T, ctx context.Context, admin testcontainers.Container, m *krbd.Container, image, snapshot string, readOnly bool) {
 	t.Helper()
 	namespace, name, named := strings.Cut(image, "/")
 	if !named {
@@ -154,7 +124,7 @@ func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Containe
 	switch {
 	case d.ClusterFSID != fsid || d.Pool != krbdPool || d.Namespace != namespace || d.Image != name || d.Snapshot != wantSnap:
 		t.Fatalf("mapping %+v does not name cluster %s, %s/%s@%s", d, fsid, krbdPool, image, wantSnap)
-	case d.ImageID != imageID(t, ctx, admin, image):
+	case d.ImageID != imageID(t, ctx, admin, krbdPool, image):
 		t.Fatalf("mapping %+v has another image ID", d)
 	case !strings.HasPrefix(d.ClientID, "client") || d.Major <= 0 || d.Path != "/dev/rbd"+d.Device:
 		t.Fatalf("mapping %+v has no client ID, block device or path", d)
@@ -170,17 +140,13 @@ func checkKRBDIdentity(t *testing.T, ctx context.Context, cluster *ceph.Containe
 	if *observed != d {
 		t.Fatalf("observed %+v, Run confirmed %+v", *observed, d)
 	}
-	_ = cluster
 }
 
 // krbdWatched reports whether the image's watchers include clientID.
 func krbdWatched(t *testing.T, ctx context.Context, cluster *ceph.Container, image, clientID string) bool {
 	t.Helper()
-	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return slices.ContainsFunc(status.Watchers, func(w rbd.ImageWatcher) bool { return fmt.Sprintf("client%d", w.ClientID) == clientID })
+	w, _ := harness.KernelClientWatcher(t, ctx, cluster, krbdPool, image, clientID)
+	return w != nil
 }
 
 // testKRBDFixture maps two images independently, hands the subject to an
@@ -206,8 +172,8 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	subjectConfig.Image, bystanderConfig.Image = "subject", "bystander"
 	bystander := startKRBD(t, ctx, cluster, bystanderConfig)
 	subject := startKRBD(t, ctx, cluster, subjectConfig)
-	checkKRBDIdentity(t, ctx, cluster, admin, subject, "subject", "", false)
-	checkKRBDIdentity(t, ctx, cluster, admin, bystander, "bystander", "", false)
+	checkKRBDIdentity(t, ctx, admin, subject, "subject", "", false)
+	checkKRBDIdentity(t, ctx, admin, bystander, "bystander", "", false)
 	if subject.Device.ClientID == bystander.Device.ClientID || subject.Device.Device == bystander.Device.Device {
 		t.Fatalf("independent mappings share a client or device: %+v %+v", subject.Device, bystander.Device)
 	}
@@ -218,7 +184,7 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	}
 
 	consumer := startKRBDConsumer(t, ctx, subject)
-	code, written := consumerRun(t, ctx, consumer, krbdPayloadScript("ctg-krbd-subject"))
+	code, written := runScript(t, ctx, consumer, krbdPayloadScript("ctg-krbd-subject"))
 	if code != 0 {
 		t.Fatalf("the consumer's write exited %d: %s", code, written)
 	}
@@ -230,12 +196,12 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	snapConfig := subjectConfig
 	snapConfig.Snapshot, snapConfig.ReadOnly = "frozen", true
 	frozen := startKRBD(t, ctx, cluster, snapConfig)
-	checkKRBDIdentity(t, ctx, cluster, admin, frozen, "subject", "frozen", true)
+	checkKRBDIdentity(t, ctx, admin, frozen, "subject", "frozen", true)
 	reader := startKRBDConsumer(t, ctx, frozen)
-	if code, read := consumerRun(t, ctx, reader, krbdReadScript); code != 0 || read != written {
+	if code, read := runScript(t, ctx, reader, krbdReadScript); code != 0 || read != written {
 		t.Fatalf("the snapshot reads %s (exit %d), want %s", read, code, written)
 	}
-	if code, out := consumerRun(t, ctx, reader, `dd if=/dev/zero of=/dev/xvdb bs=4096 count=1 conv=fsync`); code == 0 {
+	if code, out := runScript(t, ctx, reader, `dd if=/dev/zero of=/dev/xvdb bs=4096 count=1 conv=fsync`); code == 0 {
 		t.Fatalf("a write to the read-only snapshot mapping succeeded: %s", out)
 	}
 	if err := reader.Terminate(ctx); err != nil {
@@ -278,7 +244,7 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 		t.Fatal("the bystander's watcher went with the subject")
 	}
 	other := startKRBDConsumer(t, ctx, bystander)
-	code, kept := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-bystander"))
+	code, kept := runScript(t, ctx, other, krbdPayloadScript("ctg-krbd-bystander"))
 	if code != 0 || librbdDigest(t, ctx, admin, krbdPool+"/bystander") != kept {
 		t.Fatalf("the bystander's I/O after the subject's removal: exit %d, %s", code, kept)
 	}
@@ -301,7 +267,7 @@ dd if=/dev/zero of=/tmp/seed bs=1048576 count="$1" 2>/dev/null
 printf '%s' "$2" | dd of=/tmp/seed bs=1048576 seek="$3" conv=notrunc 2>/dev/null
 rbd import /tmp/seed "$2"`, "sh", strconv.Itoa(krbdImageMiB), krbdPool+"/"+name, strconv.Itoa(krbdOffsetMiB))
 	}
-	controlID, namedID := imageID(t, ctx, admin, "disk"), imageID(t, ctx, admin, "blue/disk")
+	controlID, namedID := imageID(t, ctx, admin, krbdPool, "disk"), imageID(t, ctx, admin, krbdPool, "blue/disk")
 	controlBytes := librbdDigest(t, ctx, admin, krbdPool+"/disk")
 	namedBytes := librbdDigest(t, ctx, admin, krbdPool+"/blue/disk")
 	if controlID == namedID || controlBytes == namedBytes {
@@ -309,22 +275,22 @@ rbd import /tmp/seed "$2"`, "sh", strconv.Itoa(krbdImageMiB), krbdPool+"/"+name,
 	}
 	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "disk"}
 	control := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, control, "disk", "", false)
+	checkKRBDIdentity(t, ctx, admin, control, "disk", "", false)
 	reader := startKRBDConsumer(t, ctx, control)
-	if code, got := consumerRun(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes || got == namedBytes || control.Device.ImageID == namedID {
+	if code, got := runScript(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes || got == namedBytes || control.Device.ImageID == namedID {
 		t.Fatalf("default mapping did not distinguish the named image: %+v, read %q (exit %d)", control.Device, got, code)
 	}
 	config.Namespace = "blue"
 	named := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, named, "blue/disk", "", false)
+	checkKRBDIdentity(t, ctx, admin, named, "blue/disk", "", false)
 	if client, err := engineRBDClient(ctx, named.Device.Device); err != nil || client != named.Device.ClientID {
 		t.Fatalf("live named mapping: client=%q, err=%v", client, err)
 	}
 	consumer := startKRBDConsumer(t, ctx, named)
-	if code, got := consumerRun(t, ctx, consumer, krbdReadScript); code != 0 || got != namedBytes || named.Device.ImageID != namedID {
+	if code, got := runScript(t, ctx, consumer, krbdReadScript); code != 0 || got != namedBytes || named.Device.ImageID != namedID {
 		t.Fatalf("named mapping %+v read %q (exit %d), want %s", named.Device, got, code, namedBytes)
 	}
-	code, written := consumerRun(t, ctx, consumer, krbdPayloadScript("blue"))
+	code, written := runScript(t, ctx, consumer, krbdPayloadScript("blue"))
 	if code != 0 || written == namedBytes || written == controlBytes {
 		t.Fatalf("write to blue/disk exited %d: %s", code, written)
 	}
@@ -337,8 +303,8 @@ rbd import /tmp/seed "$2"`, "sh", strconv.Itoa(krbdImageMiB), krbdPool+"/"+name,
 	if client, err := engineRBDClient(ctx, named.Device.Device); err != nil || client == named.Device.ClientID {
 		t.Fatalf("named mapping release: client=%q, err=%v", client, err)
 	}
-	checkKRBDIdentity(t, ctx, cluster, admin, control, "disk", "", false)
-	if code, got := consumerRun(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes {
+	checkKRBDIdentity(t, ctx, admin, control, "disk", "", false)
+	if code, got := runScript(t, ctx, reader, krbdReadScript); code != 0 || got != controlBytes {
 		t.Fatalf("default device after release: exit %d, read %q, want %s", code, got, controlBytes)
 	}
 	if librbdDigest(t, ctx, admin, krbdPool+"/blue/disk") != written || librbdDigest(t, ctx, admin, krbdPool+"/disk") != controlBytes {
@@ -387,10 +353,10 @@ func testKRBDRefusals(t *testing.T, opts ...testcontainers.ContainerCustomizer) 
 				t.Fatalf("got %v, want %v", err, tc.kind)
 			}
 			t.Logf("KRBD_REFUSAL %s: %v", name, err)
-			for _, image := range []string{"journaled", "missing"} {
-				if krbdWatchedAny(t, ctx, cluster, image) {
-					t.Fatalf("a refused mapping left a watcher on %s", image)
-				}
+			// The missing image was never created, so it has no watchers to
+			// read.
+			if krbdWatchedAny(t, ctx, cluster, "journaled") {
+				t.Fatal("a refused mapping left a watcher on journaled")
 			}
 		})
 	}
@@ -409,11 +375,14 @@ func testKRBDRefusals(t *testing.T, opts ...testcontainers.ContainerCustomizer) 
 	}
 }
 
+// krbdWatchedAny reports whether the existing image has any watcher. It
+// fails the test when the watchers cannot be read, because a failed read
+// shows nothing about them.
 func krbdWatchedAny(t *testing.T, ctx context.Context, cluster *ceph.Container, image string) bool {
 	t.Helper()
 	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
 	if err != nil {
-		return false
+		t.Fatalf("read the watchers of %s: %v", image, err)
 	}
 	return len(status.Watchers) > 0
 }
@@ -431,7 +400,7 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 	cluster, admin, identity := krbdCluster(t, ctx, []string{"subject"}, opts...)
 	config := krbd.Config{Cluster: cluster, Client: identity, Pool: krbdPool, Image: "subject"}
 	subject := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, subject, "subject", "", false)
+	checkKRBDIdentity(t, ctx, admin, subject, "subject", "", false)
 
 	harness.RemoveKernelRBDDevice(t, ctx, subject.Device.Device)
 	if _, err := subject.Observe(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
@@ -439,7 +408,7 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 	}
 
 	replacement := startKRBD(t, ctx, cluster, config)
-	checkKRBDIdentity(t, ctx, cluster, admin, replacement, "subject", "", false)
+	checkKRBDIdentity(t, ctx, admin, replacement, "subject", "", false)
 	reused, old := replacement.Device, subject.Device
 	if reused.Device != old.Device || reused.Path != old.Path || reused.Major != old.Major || reused.Minor != old.Minor {
 		t.Fatalf("the kernel did not reuse the device: replacement %+v, subject %+v", reused, old)
@@ -475,7 +444,7 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 		t.Fatalf("the replacement's watcher %s went with the subject's Terminate", reused.ClientID)
 	}
 	consumer := startKRBDConsumer(t, ctx, replacement)
-	code, written := consumerRun(t, ctx, consumer, krbdPayloadScript("ctg-krbd-replacement"))
+	code, written := runScript(t, ctx, consumer, krbdPayloadScript("ctg-krbd-replacement"))
 	if code != 0 {
 		t.Fatalf("the consumer's write to the replacement exited %d: %s", code, written)
 	}
@@ -494,21 +463,11 @@ func testKRBDDeviceReuse(t *testing.T, opts ...testcontainers.ContainerCustomize
 // clientID.
 func krbdWatcherHost(t *testing.T, ctx context.Context, cluster *ceph.Container, image, clientID string) netip.Addr {
 	t.Helper()
-	status, err := rbd.ImageClients(ctx, cluster, krbdPool, "", image)
+	addr, err := harness.EntityAddressHost(krbdWatcherAddress(t, ctx, cluster, image, clientID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range status.Watchers {
-		if fmt.Sprintf("client%d", w.ClientID) == clientID {
-			addr, err := harness.EntityAddressHost(w.Address)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return addr
-		}
-	}
-	t.Fatalf("no watcher of %s has the kernel client ID %s: %+v", image, clientID, status.Watchers)
-	return netip.Addr{}
+	return addr
 }
 
 // testKRBDHelperNetwork maps the subject from its helper's network
@@ -543,13 +502,13 @@ func testKRBDHelperNetwork(t *testing.T) {
 
 	target := startKRBDConsumer(t, ctx, subject)
 	other := startKRBDConsumer(t, ctx, bystander)
-	if code, out := consumerRun(t, ctx, target, krbdPayloadScript("ctg-krbd-baseline")); code != 0 {
+	if code, out := runScript(t, ctx, target, krbdPayloadScript("ctg-krbd-baseline")); code != 0 {
 		t.Fatalf("the subject's baseline write exited %d: %s", code, out)
 	}
-	if code, out := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-bystander")); code != 0 {
+	if code, out := runScript(t, ctx, other, krbdPayloadScript("ctg-krbd-bystander")); code != 0 {
 		t.Fatalf("the bystander's baseline write exited %d: %s", code, out)
 	}
-	code, expected := consumerRun(t, ctx, target, fmt.Sprintf(`yes ctg-krbd-stalled | head -c %d > /tmp/stalled; sha256sum /tmp/stalled | cut -d' ' -f1`, krbdLengthMiB<<20))
+	code, expected := runScript(t, ctx, target, fmt.Sprintf(`yes ctg-krbd-stalled | head -c %d > /tmp/stalled; sha256sum /tmp/stalled | cut -d' ' -f1`, krbdLengthMiB<<20))
 	if code != 0 {
 		t.Fatalf("prepare the stalled payload: %s", expected)
 	}
@@ -600,7 +559,7 @@ func testKRBDHelperNetwork(t *testing.T) {
 	harness.WaitMonPorts(t, ctx, subject.Container, 30*time.Second, "none during the cut", func(ports []uint16) bool { return len(ports) == 0 })
 	t.Logf("KRBD_NETWORK_RECONNECT_UNDER_CUT mon_port_before=%d %q", monBefore[0], hunt)
 	started := time.Now()
-	code, during := consumerRun(t, ctx, other, krbdPayloadScript("ctg-krbd-during")+fmt.Sprintf(` && dd if=/dev/xvdb of=/dev/null bs=1048576 skip=%d count=%d iflag=direct 2>/dev/null`, krbdOffsetMiB, krbdLengthMiB))
+	code, during := runScript(t, ctx, other, krbdPayloadScript("ctg-krbd-during")+fmt.Sprintf(` && dd if=/dev/xvdb of=/dev/null bs=1048576 skip=%d count=%d iflag=direct 2>/dev/null`, krbdOffsetMiB, krbdLengthMiB))
 	if code != 0 {
 		t.Fatalf("the bystander's I/O during the interruption exited %d: %s", code, during)
 	}
@@ -633,7 +592,7 @@ func testKRBDHelperNetwork(t *testing.T) {
 	if read := librbdDigest(t, ctx, admin, krbdPool+"/bystander"); read != during {
 		t.Fatalf("librbd reads %s of the bystander's write during the interruption, want %s", read, during)
 	}
-	if code, out := consumerRun(t, ctx, target, krbdPayloadScript("ctg-krbd-after")); code != 0 {
+	if code, out := runScript(t, ctx, target, krbdPayloadScript("ctg-krbd-after")); code != 0 {
 		t.Fatalf("the subject's write after the restore exited %d: %s", code, out)
 	}
 	observed, err := subject.Observe(ctx)

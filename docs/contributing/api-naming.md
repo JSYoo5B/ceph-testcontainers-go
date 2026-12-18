@@ -141,13 +141,24 @@ discussed.
     `subvolume.CreateSubvolume`). A query whose name would collide with its
     returned type keeps the noun of the native observation, and the type takes
     another noun (`subvolume.Info` returns `*subvolume.Metadata`).
+11. Keep an initialism in one case (`OSD` or `osd`, never `Osd`). A Ceph or
+    kernel term that Ceph writes as one word is one word or one initialism:
+    `FSID`, `PGID`, `FSCID`, `OMAP`, `CRUSH`, `RADOS`, `KRBD`, `UUID`,
+    `OSDMap`, `MonMap`, `MgrMap`, `CephFS` (not `CEPHFS` or `Cephfs`),
+    `Btrfs`, `Ext4`. Two initialisms must not touch, because the boundary
+    between them disappears: put the word that relates them between them,
+    usually a word the sibling names already use (`TestKRBDFilesystemXFS`,
+    not `TestKRBDXFS`). Do not lower-case an initialism to make a boundary
+    (`Xfs`, `Krbd`). A name copied verbatim from a native identifier is
+    exempt (`errnoEOPNOTSUPP`), and a released public name keeps its spelling
+    under the [compatibility policy](releasing.md#deprecation-and-grace-period).
 
 ## Condition handles
 
 A condition refused before application normally returns a nil handle.
 Keep a handle returned with an error for cleanup. Two exceptions matter.
-Package `override` and RGW user rate-limit and bucket-quota overrides return
-a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+Package `override`, RGW user rate-limit and bucket-quota overrides and
+`rgw.Role.OverridePolicy` return a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
 returns the earlier owner's handle. Leave cleanup to that owner.
 A non-nil handle alone cannot establish whether a write ran.
 

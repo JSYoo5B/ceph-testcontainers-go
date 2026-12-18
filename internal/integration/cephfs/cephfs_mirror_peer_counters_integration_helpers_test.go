@@ -22,7 +22,7 @@ func readCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.D
 	}
 	if got.PeerID != expected.PeerID || got.SourceFilesystemID != expected.SourceFilesystemID || got.SourceFilesystem != expected.SourceFilesystem ||
 		got.DestinationFilesystem != expected.DestinationFilesystem || got.DestinationSite != "destination" || got.ContainerID != d.GetContainerID() ||
-		got.Process == "" || got.SessionAddress == "" || got.PeerGeneration == 0 {
+		got.StartedAt == "" || got.SessionAddress == "" || got.PeerGeneration == 0 {
 		t.Fatalf("wrong peer binding: %+v", got)
 	}
 	const group = "cephfs_mirror_peers"
@@ -56,7 +56,7 @@ func readCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.D
 	}
 	snapshot, err := d.Counters(ctx, group)
 	if err != nil || snapshot.ContainerID != got.ContainerID ||
-		snapshot.Process != got.Process || len(snapshot.Rows) != 1 || snapshot.Rows[0].Labels["source_fscid"] != l["source_fscid"] {
+		snapshot.StartedAt != got.StartedAt || len(snapshot.Rows) != 1 || snapshot.Rows[0].Labels["source_fscid"] != l["source_fscid"] {
 		t.Fatalf("peer snapshot %+v: %v", snapshot, err)
 	}
 	t.Logf("peer %s synced=%d failures=%d bytes=%d average=%+v", got.PeerID, got.SnapshotsSynced, got.SyncFailures, got.SyncBytes, *got.AverageSyncTime)
@@ -65,7 +65,7 @@ func readCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.D
 
 func checkCephFSPeerProgress(t *testing.T, before, after cephfsmirror.PeerCounters) {
 	t.Helper()
-	if before.Process != after.Process || before.ContainerID != after.ContainerID || before.SessionAddress != after.SessionAddress || before.PeerGeneration != after.PeerGeneration || after.SnapshotsSynced != before.SnapshotsSynced+1 || after.SyncBytes <= before.SyncBytes ||
+	if before.StartedAt != after.StartedAt || before.ContainerID != after.ContainerID || before.SessionAddress != after.SessionAddress || before.PeerGeneration != after.PeerGeneration || after.SnapshotsSynced != before.SnapshotsSynced+1 || after.SyncBytes <= before.SyncBytes ||
 		after.SyncFailures < before.SyncFailures || after.AverageSyncTime.Count != before.AverageSyncTime.Count+1 {
 		t.Fatalf("expected one more snapshot in a continuous peer session: before %+v, after %+v", before, after)
 	}

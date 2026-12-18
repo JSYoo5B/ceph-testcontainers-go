@@ -88,7 +88,7 @@ func runMultiClusterRBDJournalMirrorFailback(t *testing.T, opts ...testcontainer
 	harness.RBDJournalWaitBytes(t, ctx, destinationClient, destinationStatus.FSID, pool, name, backlog)
 
 	recovered := rbdImageWork(t, ctx, forward, name, nil)
-	if recovered.Process == baseline.Process && recovered.ContainerID == baseline.ContainerID || *recovered.Entries == 0 || *recovered.ReplayBytes == 0 {
+	if recovered.StartedAt == baseline.StartedAt && recovered.ContainerID == baseline.ContainerID || *recovered.Entries == 0 || *recovered.ReplayBytes == 0 {
 		t.Fatal("expected a fresh receiver with replayed backlog")
 	}
 	reverse := harness.RBDJournalRunLink(t, ctx, destination, source, pool, "destination", "source")

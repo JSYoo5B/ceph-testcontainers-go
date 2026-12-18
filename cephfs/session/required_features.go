@@ -216,8 +216,12 @@ func (change *RequiredFeaturesOverrideHandle) Steps() []RequirementStep {
 // without a precondition, so an outside remove and re-add of an owned feature
 // between two reads cannot be told apart from no edit.
 //
-// An outside edit releases the slot. All handle copies retain the
-// ceph.ErrInvalidRequest refusal.
+// The refusal of an outside edit releases the slot only when no other owned
+// feature is still required; all handle copies then retain the
+// ceph.ErrInvalidRequest refusal. While another owned feature is still
+// required, the handle keeps its slot and its ownership, so Restore, called
+// again once the removed feature is required again, removes every owned
+// feature.
 //
 //purpose:condition,lifetime
 func (change *RequiredFeaturesOverrideHandle) Restore(ctx context.Context) error {
@@ -238,7 +242,8 @@ func (change *RequiredFeaturesOverrideHandle) Restore(ctx context.Context) error
 
 // removeOwnedFeatures refuses an owned feature that was removed outside the
 // override and then removes the features the override added, in reverse
-// order.
+// order. The refusal displaces the override only when no other owned feature
+// is still required, so that no owned feature is left without an owner.
 func removeOwnedFeatures(ctx context.Context, v fsbase.VolumeCommands, fsID int64, state *featuresState) error {
 	current, err := readRequired(ctx, v, fsID)
 	if err != nil {
@@ -246,7 +251,11 @@ func removeOwnedFeatures(ctx context.Context, v fsbase.VolumeCommands, fsID int6
 	}
 	for _, owned := range state.owned {
 		if _, ok := current[owned.feature.Bit]; !ok && owned.confirmed && !owned.removalSent {
-			return state.Displace(fmt.Errorf("CephFS required client feature %s was removed outside this override", owned.feature.Name))
+			refusal := fmt.Errorf("CephFS required client feature %s was removed outside this override", owned.feature.Name)
+			if slices.ContainsFunc(state.owned, func(other *ownedFeature) bool { _, ok := current[other.feature.Bit]; return ok }) {
+				return fsbase.OutsideEdit(refusal)
+			}
+			return state.Displace(refusal)
 		}
 	}
 	for i := len(state.owned) - 1; i >= 0; i-- {

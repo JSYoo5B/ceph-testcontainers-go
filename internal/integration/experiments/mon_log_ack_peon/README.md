@@ -119,12 +119,12 @@ networking, one run per aggregate from `ghcr.io/jsyoo5b/ceph-testcontainers-imag
 | `official-20.2.4-all` | `REPRODUCED`. The leader acknowledged both controls. On the peon, mon.b discarded the MLogAck for osd.1 under tid 29 and sequence 4 remained unacknowledged. | 103.92 s |
 | `official-19.2.2-all` | `NOT_REPRODUCED`. All three OSDs received acknowledgements through sequence 4, including osd.1 through mon.c. | 47.16 s |
 
-Historical results with the original oracle (Linux amd64, Docker, aggregate
-images, one run each). The discarded-route counts served as diagnostics:
+Results of runs that also counted the discarded routed MLogAcks (Linux
+amd64, Docker, one run each):
 
 | Image | Result | Time |
 | --- | --- | --- |
-| Tentacle 20.2.4, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` (the default image when recorded) | `REPRODUCED`: osd.0 and osd.2 on peons never acknowledged; peons discarded 39 and 12 routed MLogAcks | 104 s |
+| Tentacle 20.2.4, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` | `REPRODUCED`: osd.0 and osd.2 on peons never acknowledged; peons discarded 39 and 12 routed MLogAcks | 104 s |
 | Umbrella 21.2.0, `quay.io/ceph/ceph:v21.2.0` | `REPRODUCED`: osd.2 on a peon never acknowledged | 104 s |
 | Squid 19.2.2, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all` | `NOT_REPRODUCED` | 46 s |
 

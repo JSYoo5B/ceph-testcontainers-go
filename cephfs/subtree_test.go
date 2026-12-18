@@ -82,3 +82,29 @@ func TestSubtreeRefusesUnqualifiedPath(t *testing.T) {
 		}
 	}
 }
+
+func TestSubtreeRefusesAnUnownedRank(t *testing.T) {
+	owned := MDSDaemonStatus{Name: "a", Rank: 0, GID: 41, State: "up:active", Owned: true}
+	foreign := MDSDaemonStatus{Name: "b", Rank: 1, GID: 42, State: "up:active"}
+	if daemons, err := subtreeRanks(&FilesystemStatus{MaxMDS: 1, Active: []MDSDaemonStatus{owned}}); err != nil || len(daemons) != 1 || daemons[0] != owned {
+		t.Fatalf("owned rank: %+v %v", daemons, err)
+	}
+	for name, status := range map[string]FilesystemStatus{
+		"unowned rank":       {MaxMDS: 2, Active: []MDSDaemonStatus{owned, foreign}},
+		"incomplete members": {MaxMDS: 2, Active: []MDSDaemonStatus{owned}},
+	} {
+		if _, err := subtreeRanks(&status); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	fs, ctr, _, _ := readOnlyFixture(t)
+	ctr.active[0].Name = "foreign"
+	if got, err := fs.SubtreeAuthority(t.Context(), "/data"); got != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("unowned rank: %+v, %v", got, err)
+	}
+	for _, call := range ctr.Calls {
+		if strings.Contains(strings.Join(call, " "), "subtrees") {
+			t.Fatalf("read subtrees of an unowned rank: %q", call)
+		}
+	}
+}

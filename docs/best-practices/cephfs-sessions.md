@@ -132,7 +132,7 @@ Notes:
 - `session.List` reports a client once per rank and includes the fixture's
   own short-lived libcephfs probes. Match your client by `Session.ID`;
   `Session.Address` has the form blocklist entries use.
-- `session.Watch(ctx, fs, ceph.WatchConfig{}, id)` reports the selected
+- `session.Watch(ctx, fs, ceph.WatchConfig{}, target.ID)` reports the selected
   sessions as they appear, change state or disappear. Receive its baseline
   before the pause. A removal means only that the MDS no longer lists the
   session; read the blocklist separately.

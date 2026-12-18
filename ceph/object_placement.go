@@ -14,7 +14,7 @@ type ObjectPlacement struct {
 	FSID              string
 	PoolID            int64
 	PoolName          string
-	Object, Namespace string
+	Namespace, Object string
 	// Native OSDMap epochs are unsigned 32-bit values.
 	OSDMapEpoch              uint32
 	PGID, RawPGID            PGID
@@ -22,12 +22,9 @@ type ObjectPlacement struct {
 	UpPrimary, ActingPrimary int
 }
 
-// TODO(v2): Put namespace before object. Existing calls with two strings
-// would compile and silently map a different object.
-
-// ObjectPlacement takes object before namespace. It asks Ceph where object maps at the returned epoch. Pass
-// "" for the default namespace. Use valid UTF-8 names without NUL or
-// a leading dash. The native reply echoes namespace/object as one string,
+// ObjectPlacement asks Ceph where object in namespace maps at the returned
+// epoch. Pass "" for the default namespace. Use valid UTF-8 names without
+// NUL or a leading dash. The native reply echoes namespace/object as one string,
 // so the original arguments are retained separately.
 //
 // The map can change immediately. Even an unwritten object maps to a PG.
@@ -35,7 +32,7 @@ type ObjectPlacement struct {
 // PGs, avoid concurrent external changes to the pool or cluster identity.
 //
 //purpose:observation
-func (p *Pool) ObjectPlacement(ctx context.Context, object, namespace string) (ObjectPlacement, error) {
+func (p *Pool) ObjectPlacement(ctx context.Context, namespace, object string) (ObjectPlacement, error) {
 	c, err := p.cluster("Pool.ObjectPlacement")
 	if err != nil {
 		return ObjectPlacement{}, err
@@ -46,10 +43,10 @@ func (p *Pool) ObjectPlacement(ctx context.Context, object, namespace string) (O
 	if err := validateExistingPoolName(p.Name); err != nil {
 		return ObjectPlacement{}, err
 	}
-	if err := validateRADOSArgument("object", object, false, radosJSON); err != nil {
+	if err := validateRADOSArgument("namespace", namespace, true, radosJSON); err != nil {
 		return ObjectPlacement{}, err
 	}
-	if err := validateRADOSArgument("namespace", namespace, true, radosJSON); err != nil {
+	if err := validateRADOSArgument("object", object, false, radosJSON); err != nil {
 		return ObjectPlacement{}, err
 	}
 	var result ObjectPlacement
@@ -62,7 +59,7 @@ func (p *Pool) ObjectPlacement(ctx context.Context, object, namespace string) (O
 		if err != nil {
 			return err
 		}
-		result, err = decodeObjectPlacement(data, pool, object, namespace)
+		result, err = decodeObjectPlacement(data, pool, namespace, object)
 		if err != nil || ctx.Err() != nil {
 			return session.decodeFailed(ctx, err)
 		}
@@ -75,7 +72,7 @@ func (p *Pool) ObjectPlacement(ctx context.Context, object, namespace string) (O
 	return result, nil
 }
 
-func decodeObjectPlacement(data []byte, pool PoolState, object, namespace string) (ObjectPlacement, error) {
+func decodeObjectPlacement(data []byte, pool PoolState, namespace, object string) (ObjectPlacement, error) {
 	var native struct {
 		Epoch         *uint32  `json:"epoch"`
 		Pool          *string  `json:"pool"`
@@ -101,7 +98,7 @@ func decodeObjectPlacement(data []byte, pool PoolState, object, namespace string
 		return ObjectPlacement{}, failure
 	}
 	result := ObjectPlacement{
-		PoolID: pool.ID, PoolName: pool.Name, Object: object, Namespace: namespace,
+		PoolID: pool.ID, PoolName: pool.Name, Namespace: namespace, Object: object,
 		OSDMapEpoch: *native.Epoch, PGID: PGID(*native.PG),
 		UpPrimary: int(*native.UpPrimary), ActingPrimary: int(*native.ActingPrimary),
 	}

@@ -13,6 +13,31 @@ type nativeCounterRow struct {
 	Counters map[string]json.RawMessage `json:"counters"`
 }
 
+// nativeCounterSchema is the wire form of one counter's schema entry.
+type nativeCounterSchema struct {
+	Type        *uint64 `json:"type"`
+	MetricType  *string `json:"metric_type"`
+	ValueType   *string `json:"value_type"`
+	Units       *string `json:"units"`
+	Description *string `json:"description"`
+}
+
+// nativeCounterHistogram is the wire form of one perf histogram.
+type nativeCounterHistogram struct {
+	Axes   []nativeCounterAxis `json:"axes"`
+	Values [][]uint64          `json:"values"`
+}
+
+// nativeCounterAxis is the wire form of one histogram axis. Min is a
+// pointer so that an absent minimum is refused.
+type nativeCounterAxis struct {
+	Name      string `json:"name"`
+	Min       *int64 `json:"min"`
+	QuantSize int64  `json:"quant_size"`
+	Buckets   int    `json:"buckets"`
+	Scale     string `json:"scale_type"`
+}
+
 func counterRows(data []byte, group string, hist bool) ([]nativeCounterRow, error) {
 	var groups map[string]json.RawMessage
 	if err := strictjson.Decode(data, &groups, strictjson.Options{}); err != nil || groups == nil {
@@ -55,7 +80,7 @@ func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow,
 		return nil, fmt.Errorf("dump: %w", err)
 	}
 	if len(samples) != len(descriptors) {
-		return nil, ErrCounterChanged
+		return nil, ErrSampleChanged
 	}
 	if len(samples) == 0 {
 		if hist {
@@ -77,7 +102,7 @@ func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow,
 		key, _ := json.Marshal(sample.Labels)
 		d, ok := byLabel[string(key)]
 		if !ok {
-			return nil, ErrCounterChanged
+			return nil, ErrSampleChanged
 		}
 		delete(byLabel, string(key))
 		if len(d.Counters) != len(sample.Counters) {
@@ -99,9 +124,11 @@ func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow,
 func decodeCounter(schema, data []byte, hist bool) (CounterValue, error) {
 	var v CounterValue
 	opts := strictjson.Options{RejectNull: true}
-	if strictjson.Decode(schema, &v.Schema, opts) != nil || len(schema) == 0 || schema[0] != '{' {
+	var wire nativeCounterSchema
+	if strictjson.Decode(schema, &wire, opts) != nil || len(schema) == 0 || schema[0] != '{' {
 		return v, ErrCounterMalformed
 	}
+	v.Schema = CounterSchema(wire)
 	kind := ""
 	if v.Schema.ValueType != nil {
 		kind = *v.Schema.ValueType
@@ -168,22 +195,16 @@ func decodeCounter(schema, data []byte, hist bool) (CounterValue, error) {
 }
 
 func decodeHistogram(data []byte) (*CounterHistogram, error) {
-	var h CounterHistogram
-	if strictjson.Decode(data, &h, strictjson.Options{RejectNull: true}) != nil || len(h.Axes) != 2 {
+	var wire nativeCounterHistogram
+	if strictjson.Decode(data, &wire, strictjson.Options{RejectNull: true}) != nil || len(wire.Axes) != 2 {
 		return nil, ErrCounterMalformed
 	}
-	var shape struct {
-		Axes []struct {
-			Min *int64 `json:"min"`
-		} `json:"axes"`
-	}
-	if json.Unmarshal(data, &shape) != nil {
-		return nil, ErrCounterMalformed
-	}
-	for i, a := range h.Axes {
-		if a.Name == "" || shape.Axes[i].Min == nil || a.Buckets <= 0 || a.QuantSize <= 0 || (a.Scale != "linear" && a.Scale != "log2") {
+	h := CounterHistogram{Values: wire.Values}
+	for _, a := range wire.Axes {
+		if a.Name == "" || a.Min == nil || a.Buckets <= 0 || a.QuantSize <= 0 || (a.Scale != "linear" && a.Scale != "log2") {
 			return nil, ErrCounterMalformed
 		}
+		h.Axes = append(h.Axes, CounterAxis{Name: a.Name, Min: *a.Min, QuantSize: a.QuantSize, Buckets: a.Buckets, Scale: a.Scale})
 	}
 	if len(h.Values) != h.Axes[0].Buckets {
 		return nil, ErrCounterMalformed

@@ -16,20 +16,18 @@ import (
 const watchOperation = "watch RGW notification queue"
 
 // QueueWatchEvent reports one sample or gap. Sequence starts at one.
-// Started and Finished bracket the local read. Stats and Topic are nil
-// on a gap, when Err describes the failed read. Each successful event
-// owns its copies. Delivery policy changes alone do not trigger events.
+// Started and Finished bracket the local read. Payload holds the topic
+// metadata and queue statistics of the read, without a pending sample.
+// Payload is nil on a gap, when Err describes the failed read. Each
+// successful event owns its copy. Delivery policy changes alone do not
+// trigger events.
 type QueueWatchEvent struct {
 	// Payload is the observed value. A gap has a nil payload.
 	Payload           *QueueSnapshot
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
-	// Deprecated: As of v1.3.0, use Payload.
-	Topic *Metadata
-	// Deprecated: As of v1.3.0, use Payload.Stats.
-	Stats *Stats
-	Err   error
+	Err               error
 }
 
 // QueueWatch polls one persistent topic until stopped or its identity is lost.
@@ -61,7 +59,7 @@ func (w *QueueWatch) Stop() error {
 	return w.stream.Stop()
 }
 
-// WatchQueue reads a baseline synchronously and polls every two seconds
+// WatchTopicQueue reads a baseline synchronously and polls every two seconds
 // by default. A failed baseline starts nothing. Each read uses Queue's
 // gateway admission and topic checks without a topic dump. Use Queue
 // separately for a bounded event sample.
@@ -73,15 +71,6 @@ func (w *QueueWatch) Stop() error {
 // Recreation with identical identity between reads is undetectable.
 // Samples can miss transitions. Verify delivery at the receiver even
 // when the queue drains. Call Stop before cleaning up the gateway.
-//
-// Deprecated: As of v1.3.0, use WatchTopicQueue.
-//
-//purpose:observation
-func WatchQueue(ctx context.Context, g *rgw.Gateway, topic Topic, cfg ceph.WatchConfig) (*QueueWatch, error) {
-	return WatchTopicQueue(ctx, g, cfg, topic)
-}
-
-// WatchTopicQueue observes the same target as WatchQueue with the watch configuration immediately after the parent.
 //
 //purpose:observation
 func WatchTopicQueue(ctx context.Context, g *rgw.Gateway, cfg ceph.WatchConfig, topic Topic) (*QueueWatch, error) {
@@ -113,10 +102,6 @@ func watchQueue(ctx context.Context, g *gwbase.Core, topic Topic, cfg ceph.Watch
 		Event: func(m watch.Meta, s QueueSnapshot, err error) QueueWatchEvent {
 			e := QueueWatchEvent{Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
-			if err == nil {
-				e.Stats = &s.Stats
-				e.Topic = &s.Topic
-			}
 			if err == nil {
 				e.Payload = &s
 			}

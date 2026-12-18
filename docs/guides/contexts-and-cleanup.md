@@ -72,7 +72,7 @@ caller context controls that wait.
 - Override operations using the shared apply and restore protocol include
   both application and handle `Restore`. The entry points are `override.SetConfig`,
   `SetFullRatios`, `SetMessengerPolicy`, `SetOSDFlag`, `SetIndividualOSDNoOut`,
-  `SetIndividualOSDFlag`, `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
+  `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
   a further five-second cap.
 - RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
   `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
@@ -247,7 +247,7 @@ Watch takes a `ceph.WatchConfig` and has the same lifecycle:
 | `quiesce.Set.Watch` | native state, version, timeout and expiration of one quiesce set, until a terminal state | FSMap ID, the set ID, its members and the version `Start` confirmed | 1s |
 | `snapschedule.Lease.Watch` | active state, created and pruned counts, first and last snapshot times and retention of one schedule | FSMap ID and the schedule's native start and creation time | 5s |
 | `session.Watch` | admission, native state and removal of the selected client sessions, from samples bracketed by two reads of the active-rank holders | FSMap ID | 2s |
-| `rbd.WatchClients` | image header watchers and advisory and managed locks | FSID, pool ID, namespace and format 2 image ID | 3s |
+| `rbd.WatchImageClients` | image header watchers and advisory and managed locks | FSID, pool ID, namespace and format 2 image ID | 3s |
 | `mirror.Container.WatchReceivers` and `Namespace.WatchReceivers` (RBD) | receiver membership, instances and leader agreement | the receiver cohort, peer and policies | 5s |
 | `mirror.Container.WatchImage` and `Namespace.WatchImage` (RBD) | replay state and receiver assignment of one image pair | source image ID, global ID and the destination once enrolled | 5s |
 | `mirror.Container.WatchDirectory` (CephFS) | assignment, sync state and last synced snapshot of one directory | filesystems, peer and the directory policy | 5s |
@@ -604,6 +604,8 @@ result:
 | `InterruptNetwork`, `InterruptPeerLink`, `InterruptZoneLink` | Interruption handle | `Restore` |
 | `ApplyNetworkProfile`, `ApplyLinkProfile`, `ApplyZoneLinkProfile` | Delay lease (the change may have reached the kernel) | `Restore` |
 | `rbdmirror.Run`, `cephfsmirror.Run`, `multisite.Run` | Partial fixture | `Terminate` it |
+| `dashboard.Start` | Dashboard, after a failure that follows its first change | `Restore` undoes what `Start` changed |
+| `blockio.Run` | Partial block I/O container (keeper and backing) | `Terminate` it, registered before the cluster's cleanup |
 | `AddDaemon` on a mirror | Partial daemon | `Daemon.Remove` or the fixture's `Terminate` |
 | `multisite.Fixture.AddZone`, `AddZonegroup` | Partial zone or zonegroup | `Terminate` the fixture; do not add the same name again |
 
@@ -611,8 +613,8 @@ result:
 
 A condition refused before application normally returns a nil handle.
 Keep a handle returned with an error for cleanup. Two exceptions matter.
-Package `override` and RGW user rate-limit and bucket-quota overrides return
-a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
+Package `override`, RGW user rate-limit and bucket-quota overrides and
+`rgw.Role.OverridePolicy` return a harmless handle even on refusal. An overlap matching `fault.ErrPreviousFault`
 returns the earlier owner's handle. Leave cleanup to that owner.
 A non-nil handle alone cannot establish whether a write ran.
 
@@ -634,10 +636,12 @@ back. Some wrap several native settings:
 | `session.OverrideRequiredFeatures` | Adds named features to a filesystem's `required_client_features`; a feature already required is recorded and owned by nobody, and `Restore` removes only the added bits |
 | `cephfs.Filesystem.OverrideMaxFileSize` | A filesystem's `max_file_size` |
 | `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin` | One pin policy field of a subvolume or group |
-| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. |
-| `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. |
-| `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. |
-| `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. |
+| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. An outside edit leaves the slot held until the prior or an applied policy is back and `Restore` succeeds, or the cluster is discarded. |
+| `rgw.User.OverrideBucketRateLimit` | The rate-limit policy of the bucket instance that `User.BucketStats` observed. Refusals, ownership and outside edits follow `rgw.User.OverrideRateLimit`. |
+| `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. A call that fails before its first write returns a nil handle and reserves nothing. After an outside edit, `Restore` writes the original value back to each other owned value that still holds the applied one, where that write alone is valid for the pool and, for a raised size, for the eligible domains of its current rule, then releases the slot; every copy keeps the same `ErrInvalidRequest` refusal. A failed write keeps the slot. |
+| `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. A refused call returns no handle. An outside replacement releases the override, and every copy keeps the same `ErrInvalidRequest` refusal. |
+| `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. An outside edit releases the override, and every copy keeps the same `ErrInvalidRequest` refusal. |
+| `rgw.Role.OverridePolicy` | One inline permission policy of a role the fixture created. A refusal returns a harmless handle. `Role.Remove` is refused until `Restore` settles the change. An outside edit releases the role, and every copy keeps the same `ErrInvalidRequest` refusal. |
 | `Pool.OverridePGPrimary` | The pg-upmap-primary entry of one PG of a replicated pool, and `require_min_compat_client` when the caller lets it raise the level; a refused call returns no handle |
 
 They share these rules:
@@ -691,9 +695,10 @@ Handle-specific details:
 - `override.FullRatiosHandle.Restore` accepts only the last tuple it applied, or
   either side of one uncertain command. The native CLI changes one ratio per
   command, so apply and restore are not atomic.
-- An outside edit to session limits, required features or the maximum file
-  size releases the override slot. Every copy keeps the same
-  `ceph.ErrInvalidRequest` refusal, even after a new override starts.
+- An outside edit to the maximum file size releases the override slot.
+  An outside edit to one session limit first writes the original value back to the other limit when it still holds the applied value, then releases the slot.
+  An outside removal of an owned required feature releases the slot only when no other owned feature is still required; otherwise the handle keeps its slot and ownership, and `Restore` removes every owned feature once the removed one is required again.
+  After a release every copy keeps the same `ceph.ErrInvalidRequest` refusal, even after a new override starts.
 - `session.TimeoutsOverrideHandle.Restore` refuses a filesystem that was recreated
   under the same name.
 - `session.RequiredFeaturesOverrideHandle` owns each bit it added, not the
@@ -786,9 +791,9 @@ kernel release. Keep a clone's source snapshot and image until the clone
 is gone.
 
 **Terminal fixture error.** After removing its helper, `krbd.Container.Terminate`
-repeats the saved error for an ambiguous mapping or an unresolved image.
-After an ambiguous unmount, `kernelmount.Container.Terminate` can instead return nil.
-Neither result proves release. Keep the original error. Only after the
+and `kernelmount.Container.Terminate` repeat the saved error on every later
+call: an ambiguous mapping or an unresolved image, or an ambiguous mount.
+The repeated error is not a new observation and proves no release. Only after the
 independent checks above confirm release and any owned image is reconciled,
 retire exactly that failed fixture step and continue with its dependencies:
 

@@ -399,8 +399,9 @@ never installs packages at run time. This has visible consequences:
 - No `tc`, `ip`, `iptables` or `nft` in the Ceph containers. Network faults
   of the baseline are whole-endpoint Docker operations or Ceph messenger
   options (see [Fault injection](fault-injection.md)).
-- No kernel RBD mapping or kernel/FUSE CephFS mounts: clients use librbd and
-  libcephfs in user space.
+- No kernel RBD mapping or kernel/FUSE CephFS mounts by default: clients use
+  librbd and libcephfs in user space. A kernel mapping or mount is the opt-in
+  [`rbd/krbd`](rbd-krbd.md) or [`cephfs/kernelmount`](cephfs-kernelmount.md).
 - No privileged containers, host disks or LVM: OSDs default to sparse
   BlueStore files; MemStore and memory-backed BlueStore are opt-in alternatives.
 - The default cluster can run without the Dashboard, cephadm, ceph-volume,

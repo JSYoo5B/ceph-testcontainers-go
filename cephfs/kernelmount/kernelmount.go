@@ -113,6 +113,10 @@ type Container struct {
 	confirmed bool
 	released  bool
 	helperOff bool
+	// terminal is the unresolved outcome, an ambiguous mount, that the
+	// Terminate which removed the helper reported. Every later Terminate
+	// reports it again.
+	terminal error
 }
 
 // Run mounts the configured directory with the kernel CephFS client of the
@@ -139,10 +143,11 @@ type Container struct {
 // mount and network namespaces (the helper's network namespace with
 // Config.HelperNetwork) at kernelowner's mount point, and confirms the mount
 // there. Errors and the fixture never carry the key. A refused mount
-// is classified: a missing Root is ceph.ErrInvalidRequest, an authentication
-// the kernel client does not support (such as an aes256k key on a kernel
-// without it) or a rejected recovery option ceph.ErrEnvironmentUnavailable,
-// any other refusal ceph.ErrNativeFailure. Run checks the effective policy
+// is classified: a missing Root is ceph.ErrInvalidRequest, a key type the
+// kernel client cannot decode (an aes256k key on a kernel without it, which
+// the kernel refuses with ENOTSUPP) or a rejected recovery option
+// ceph.ErrEnvironmentUnavailable, any other refusal, such as a denied grant
+// (EACCES) whatever the key type, ceph.ErrNativeFailure. Run checks the effective policy
 // and records the original MDS session ID and address by host name.
 //
 // When the outcome of the mount is not established, Run keeps the record
@@ -150,8 +155,10 @@ type Container struct {
 // with an error.
 //
 // A failed prerequisite wraps *kernelclient.GateError with Key (such as
-// "cephfs.filesystem"), State and Cause. An unavailable gate is
-// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+// kernelclient.GateCephFSFilesystem, the key of the ceph/preflight check of the same
+// prerequisite), State and Cause. An unavailable gate
+// (kernelclient.GateUnavailable) is ceph.ErrEnvironmentUnavailable. Unknown
+// evidence (kernelclient.GateUnknown) is ceph.ErrNativeFailure.
 //
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
@@ -206,7 +213,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err := probe.CephFS.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}
-	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
+	spec := kernelowner.Spec{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly,
 		Filesystem: core.Name(), Root: config.Root, Hostname: "ctg-kmount-" + record[:8],
 		RecoverSession: config.RecoverSession, HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
@@ -229,13 +236,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, fmt.Errorf("%s: %s", operation, reply.Message)
 	}
 	var mounted struct {
-		Native kernelclient.CephFSMount `json:"native"`
+		Native kernelowner.CephFSMount `json:"native"`
 	}
 	if err := reply.Decode(&mounted); err != nil {
 		return c, fmt.Errorf("%s: decode the mount: %w", operation, err)
 	}
 	c.mu.Lock()
-	c.Mount, c.confirmed = mounted.Native, true
+	c.Mount, c.confirmed = kernelclient.CephFSMount(mounted.Native), true
 	c.mu.Unlock()
 	if !policyMatches(config.RecoverSession, c.Mount.Options) {
 		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "recover_session", Err: errors.New("mount options do not confirm the requested recovery policy")}
@@ -284,13 +291,12 @@ func validate(img string, config Config) (Config, error) {
 
 // Linux errno values of the engine kernel, which need not be the host's.
 const (
-	errnoENOENT       = 2
-	errnoEACCES       = 13
-	errnoEINVAL       = 22
-	errnoEOPNOTSUPP   = 95
-	errnoEKEYREJECTED = 129
+	errnoENOENT     = 2
+	errnoEINVAL     = 22
+	errnoEOPNOTSUPP = 95
 	// errnoENOTSUPP is the kernel-internal ENOTSUPP, which reaches mount(2)
-	// when libceph cannot parse a key of an unknown type.
+	// when libceph cannot parse a key of an unknown type. It is the only
+	// errno recorded for a key type that the engine kernel lacks.
 	errnoENOTSUPP = 524
 )
 
@@ -307,7 +313,7 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "recover_session", Err: refused}
 	case failed.Errno == errnoENOENT:
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("%w; Root does not exist", refused)}
-	case failed.KeyType != keyTypeAES && slices.Contains([]int{errnoEINVAL, errnoEACCES, errnoEKEYREJECTED, errnoEOPNOTSUPP, errnoENOTSUPP}, failed.Errno):
+	case failed.KeyType != keyTypeAES && failed.Errno == errnoENOTSUPP:
 		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Capability: "Cephx key type",
 			Err: fmt.Errorf("%w; the client key is of type %d, not aes: a kernel client without that cipher refuses it; use a client created with ClientOptions.WithKeyType(ceph.CipherAES)", refused, failed.KeyType)}
 	}
@@ -360,7 +366,8 @@ func (c *Container) locateSession(ctx context.Context) error {
 // Observe reads the mount again from the engine daemon's mount namespace,
 // with every other mount of its superblock, such as a consumer's bind of
 // it. It fails with ceph.ErrInvalidRequest when the mount is gone, was moved
-// from its point or is under another mount there. Its session fields
+// from its point or is under another mount there. An owner record that
+// cannot be read is ceph.ErrEnvironmentUnavailable. Its session fields
 // describe the original connection. Use CurrentSession after eviction.
 //
 //purpose:observation,native
@@ -378,21 +385,21 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []k
 	if reply.Status != kernelowner.StatusOK {
 		return nil, nil, kernelowner.Refusal(op, reply)
 	}
-	var observed struct {
-		State   string                    `json:"state"`
-		Current *kernelclient.CephFSMount `json:"current"`
-		Holders []kernelclient.Holder     `json:"holders"`
-	}
+	var observed kernelowner.Observation
 	if err := reply.Decode(&observed); err != nil {
 		return nil, nil, err
 	}
-	if observed.State != "present" || observed.Current == nil {
-		return nil, observed.Holders, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.State)}
+	mounted, err := kernelowner.Identity[kernelowner.CephFSMount](observed.Current)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: decode the current mount: %w", op, err)
 	}
-	current := *observed.Current
+	if observed.State != "present" || mounted == nil {
+		return nil, holders(observed.Holders), &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.State)}
+	}
+	current := kernelclient.CephFSMount(*mounted)
 	current.Hostname, current.SessionID = c.Mount.Hostname, c.Mount.SessionID
 	current.SessionAddress = c.Mount.SessionAddress
-	return &current, observed.Holders, nil
+	return &current, holders(observed.Holders), nil
 }
 
 // WithMount hands the mounted directory to a separately started consumer
@@ -430,6 +437,9 @@ func (c *Container) WithMount(target string) testcontainers.CustomizeRequestOpti
 // creation was never confirmed is not unmounted: Terminate removes the helper
 // and returns such an error. Call it while the cluster still runs.
 //
+// A Terminate that removed the helper while it reported an ambiguous mount
+// returns that error again on every later call: the outcome stays reported.
+//
 //purpose:lifetime
 func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if c == nil {
@@ -438,7 +448,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.helperOff {
-		return nil
+		return c.terminal
 	}
 	var releaseErr error
 	if !c.released && c.Container != nil {
@@ -460,7 +470,7 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if err := c.Container.Terminate(ctx, opts...); err != nil {
 		return errors.Join(releaseErr, err)
 	}
-	c.helperOff = true
+	c.helperOff, c.terminal = true, releaseErr
 	return releaseErr
 }
 
@@ -473,17 +483,18 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 	if reply.Status != kernelowner.StatusOK {
 		return kernelclient.Resource{}, kernelowner.Refusal(op, reply)
 	}
-	var result struct {
-		Outcome kernelclient.Outcome  `json:"outcome"`
-		Detail  string                `json:"detail"`
-		Holders []kernelclient.Holder `json:"holders"`
-	}
+	var result kernelowner.Verdict
 	if err := reply.Decode(&result); err != nil {
 		return kernelclient.Resource{}, err
 	}
 	mounted := c.Mount
-	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindCephFSMount, Outcome: result.Outcome, Detail: result.Detail,
-		CephFS: &mounted, Holders: result.Holders}, nil
+	return kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindCephFSMount, Outcome: kernelclient.Outcome(result.Outcome), Detail: result.Detail,
+		CephFSMount: &mounted, Holders: holders(result.Holders)}, nil
+}
+
+// holders converts the holders that owner.py reported.
+func holders(in []kernelowner.Holder) []kernelclient.Holder {
+	return kernelowner.Each(in, func(h kernelowner.Holder) kernelclient.Holder { return kernelclient.Holder(h) })
 }
 
 func policyMatches(request, options string) bool {

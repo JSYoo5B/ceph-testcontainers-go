@@ -101,7 +101,7 @@ var faultRegistryCallers = map[string]stateCaller{
 	"overrideHooks.Release":            {"hook", []string{"release"}},
 	"overrideHooks.Tracks":             {"hook", []string{"tracks"}},
 	"unitAccess.UnitHeld":              {"hook", []string{"handles"}},
-	"Pool.overridePolicyLocked":        {"holds", []string{"reserve", "settle"}},
+	"Pool.overridePolicyLocked":        {"holds", []string{"release", "reserve", "settle"}},
 	"PoolPolicyOverrideHandle.Restore": {"takes", []string{"release", "tracks"}},
 	"Pool.applyPGPrimaryLocked":        {"holds", []string{"reserve", "settle"}},
 	"PGPrimaryOverrideHandle.Restore":  {"takes", []string{"release", "tracks"}},

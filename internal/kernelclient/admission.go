@@ -59,8 +59,8 @@ func (client Client) Admit(ctx context.Context, operation string, helper testcon
 			if gate.State == Unavailable {
 				kind = ceph.ErrEnvironmentUnavailable
 			}
-			failure := &kernelclient.GateError{Key: string(gate.Key), State: string(gate.State), Cause: string(gate.Cause)}
-			return &ceph.OperationError{Kind: kind, Op: operation, Capability: failure.Key, Err: fmt.Errorf("%w; nothing was %s and no module was requested", failure, action)}
+			failure := &kernelclient.GateError{Key: client.Public(gate.Key), State: kernelclient.GateState(gate.State), Cause: string(gate.Cause)}
+			return &ceph.OperationError{Kind: kind, Op: operation, Capability: string(failure.Key), Err: fmt.Errorf("%w; nothing was %s and no module was requested", failure, action)}
 		}
 	}
 	return nil

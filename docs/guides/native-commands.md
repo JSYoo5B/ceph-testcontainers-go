@@ -519,11 +519,14 @@ describe a time in seconds or a number of events.
 
 A missing map key is an absent field. Use errors.Is with ErrCounterMissing
 for an absent group, ErrCounterMalformed for invalid data and
-ErrCounterChanged for a detected change during sampling. Command failures
+ErrSampleChanged for a detected change during sampling.
+A daemon that restarts or stops during the read is such a change.
+A daemon that is not running when the read starts is refused with ErrInvalidRequest and does not match ErrSampleChanged.
+OSDContainer.EffectiveConfig reports both cases with the same errors. Command failures
 propagate as errors. Reads have a 30-second collection budget and respect
 shorter caller deadlines. Each command samples independently.
 
-Compare the daemon, ContainerID, Process, group and labels. For MDS,
+Compare the daemon, ContainerID, StartedAt, group and labels. For MDS,
 also compare filesystem ID, rank and GID. Start over after a replacement,
 reassignment, reset or decrease in a cumulative value. Native counters
 can reset while the process survives. A reset followed by enough work,
@@ -891,7 +894,7 @@ compare-and-swap for most of these changes, some conflicts go undetected.
 | `radosgw-admin role`, `role-policy` or `role-trust-policy` changes to a role that `CreateRole` created | `Role.Remove`, which refuses a replaced or edited role and leaves it as it is | `Gateway.CreateRole`, `Role.Remove`; put the role back as created before `Remove` |
 | `radosgw-admin ratelimit set`/`enable`/`disable` on a user or bucket scope held by a rate-limit handle | `User.OverrideRateLimit`, whose `Restore` refuses an outside edit | `User.OverrideRateLimit` |
 | `radosgw-admin period`/`zone`/`zonegroup` edits in a multisite fixture | `AddZone`, `RemoveZone`, `SyncGroup.Apply` | Typed topology calls, one at a time |
-| `rbd mirror pool enable`/`peer` changes on a mirrored pool | `rbdmirror.Container` operations, which compare captured policies | `rbdmirror.Container` methods, `Rebootstrap` |
+| `rbd mirror pool enable`/`peer` changes on a mirrored pool | `rbdmirror.Container` operations, which compare captured policies | `rbdmirror.Container` methods, `RebootstrapPeer` |
 | Messenger mode and bind options with `MessengerV2Secure` | The fixed bootstrap policy; `override.SetConfig` refuses them | Choose `NetworkConfig.WithMessengerMode` at `Run` |
 | `docker stop`, `docker pause`, `docker network disconnect` on owned containers | Pause and interruption tracking, `Terminate` order | `Stop`/`Start`, `fault.Pause`, `InterruptNetwork` |
 

@@ -83,7 +83,7 @@ func startKernelMountWithCleanup(t *testing.T, ctx context.Context, cluster *cep
 			}
 		})
 	}
-	if harness.KernelGateUnavailable(err, "cephfs.filesystem") {
+	if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 		t.Skip("the engine kernel has no ceph filesystem type registered; nothing was mounted or loaded:", err)
 	}
 	if err != nil {
@@ -148,20 +148,11 @@ func checkKernelMountIdentity(t *testing.T, ctx context.Context, admin testconta
 	if len(harness.WithoutInheritedCopies(holders, mount.MountPoint)) != 0 {
 		t.Fatalf("a fresh mount has holders: %+v", holders)
 	}
-	sessions, err := cephfssession.List(ctx, fs)
-	if err != nil {
-		t.Fatal(err)
+	session := sessionOfHost(t, ctx, fs, mount.Hostname)
+	if session.ID != mount.SessionID || session.EntityID != user || session.Root != root || session.State != "open" {
+		t.Fatalf("the session of host name %s is %+v, want the open session %d of %s at %s", mount.Hostname, session, mount.SessionID, user, root)
 	}
-	var found []cephfssession.Session
-	for _, s := range sessions {
-		if s.Hostname == mount.Hostname {
-			found = append(found, s)
-		}
-	}
-	if len(found) != 1 || found[0].ID != mount.SessionID || found[0].EntityID != user || found[0].Root != root || found[0].State != "open" {
-		t.Fatalf("sessions of host name %s: %+v, want the one open session %d of %s at %s", mount.Hostname, found, mount.SessionID, user, root)
-	}
-	return found[0]
+	return session
 }
 
 func sessionOpen(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, id uint64) bool {
@@ -250,7 +241,7 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 	if err := harness.TerminateCephFS(t, ctx, subject); err != nil {
 		t.Fatal(err)
 	}
-	waitForSessionGone(t, ctx, fs, subjectSession.ID)
+	waitSessionClosed(t, ctx, fs, subjectSession.ID, time.Minute)
 	if !sessionOpen(t, ctx, fs, bystanderSession.ID) {
 		t.Fatalf("the bystander's session %d closed with the subject's", bystanderSession.ID)
 	}
@@ -344,7 +335,7 @@ func testCephFSKernelMountKeyType(t *testing.T) {
 	switch {
 	case err == nil:
 		t.Logf("CEPHFS_KERNEL_KEY_TYPE the engine kernel mounted with the default key type: %+v", m.Mount)
-	case harness.KernelGateUnavailable(err, "cephfs.filesystem"):
+	case harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem):
 		t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 	case errors.Is(err, ceph.ErrEnvironmentUnavailable) && errors.As(err, &classified) && classified.Capability == "Cephx key type":
 		t.Logf("CEPHFS_KERNEL_KEY_TYPE refused and classified: %v", err)
@@ -510,7 +501,16 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	helperImage := harness.StaticFacts(cluster).Images.Client
 	config := kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: volume.Path}
 	bystander := startKernelMount(t, ctx, cluster, config)
-	covered := startKernelMount(t, ctx, cluster, config)
+	// Terminate keeps the ambiguous outcome of the covered mount after
+	// Recover released it; only that saved error is accepted afterwards.
+	var coveredRecovered error
+	covered := startKernelMountWithCleanup(t, ctx, cluster, config, func(ctx context.Context, m *kernelmount.Container) error {
+		err := harness.TerminateCephFS(t, ctx, m)
+		if err != nil && err == coveredRecovered {
+			return nil
+		}
+		return err
+	})
 	replaced := startKernelMount(t, ctx, cluster, config)
 	engine := startEngineMounts(t, ctx, helperImage)
 	bystanderSession := checkKernelMountIdentity(t, ctx, admin, fs, bystander, volume.Path, grant.AuthID)
@@ -560,6 +560,7 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 		t.Fatalf("Observe of a covered mount returned %v", err)
 	}
 	err := covered.Terminate(ctx)
+	unresolvedCovered := err
 	var unresolved *kernelclient.UnresolvedError
 	if !errors.As(err, &unresolved) || len(unresolved.Resources) != 1 || unresolved.Resources[0].Outcome != kernelclient.OutcomeAmbiguous {
 		t.Fatalf("Terminate of a covered mount returned %v, want an ambiguous outcome", err)
@@ -603,6 +604,10 @@ func testCephFSKernelMountDisplaced(t *testing.T) {
 	if r := kernelMountResource(inventory, covered.RecordID); r == nil || r.Outcome != kernelclient.OutcomeReleased || r.Action != "release" {
 		t.Fatalf("Recover did not release the uncovered orphan: %+v", r)
 	}
+	if again := covered.Terminate(ctx); again != unresolvedCovered {
+		t.Fatalf("Terminate after Recover returned %v, want the saved ambiguous outcome %v", again, unresolvedCovered)
+	}
+	coveredRecovered = unresolvedCovered
 	if state := engine.state(t, ctx, point); len(state.Here) != 0 || slices.Contains(state.Ceph, covered.Mount.SuperblockDevice) || state.Exists {
 		t.Fatalf("the recovered mount or its empty point is left: %+v", state)
 	}
@@ -811,26 +816,8 @@ func testCephFSKernelMountHelperNetwork(t *testing.T) {
 	if err := harness.TerminateCephFS(t, ctx, subject); err != nil {
 		t.Fatal(err)
 	}
-	waitForSessionGone(t, ctx, fs, after.ID)
+	waitSessionClosed(t, ctx, fs, after.ID, time.Minute)
 	if _, _, err := bystander.Observe(ctx); err != nil {
 		t.Fatalf("the bystander's mount after the subject's removal: %v", err)
-	}
-}
-
-func waitForSessionGone(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, id uint64) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	for {
-		if ctx.Err() != nil {
-			t.Fatalf("MDS session %d still listed after unmount: %v", id, ctx.Err())
-		}
-		if !sessionOpen(t, ctx, fs, id) && ctx.Err() == nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(2 * time.Second):
-		}
 	}
 }

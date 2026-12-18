@@ -237,8 +237,12 @@ func TestManagerWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 		t.Fatalf("resumed = %+v (an unchanged map after a gap is still reported)", resumed)
 	}
 	source.update(func(s *mgrWatchSource) { s.sample.status.Standbys = nil })
-	if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 || len(changed.Status.Standbys) != 0 {
+	changed := daemonWatchNext(t, w)
+	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 || len(changed.Status.Standbys) != 0 {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []ManagerWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.Status)
 	}
 }
 

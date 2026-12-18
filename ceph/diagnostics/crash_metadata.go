@@ -164,6 +164,11 @@ func normalizeCrashMetadataConfig(config CrashMetadataConfig) (CrashMetadataConf
 // as here, exits 1 after writing its report. It is not called automatically
 // outside the failure archive of finalize.TerminateOnCleanup.
 //
+// Invalid limits are refused with an error that matches
+// ceph.ErrInvalidRequest and no report. A nil cluster is refused with an
+// error that matches ceph.ErrInvalidRequest too, but with an incomplete report
+// that holds no container.
+//
 //purpose:evidence
 func CollectCrashMetadata(ctx context.Context, cluster *ceph.Container, config CrashMetadataConfig) (*CrashMetadataReport, error) {
 	config, err := normalizeCrashMetadataConfig(config)

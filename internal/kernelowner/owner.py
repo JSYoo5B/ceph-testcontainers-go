@@ -2,8 +2,15 @@
 
 The script runs in a privileged helper container with the host PID namespace,
 the engine's /dev and the state directory /run/ctg-kernel-clients/state bound
-at /ctg/state. Every command prints one JSON object and exits 0; the object's status
-says what happened. It never prints a key, a secret mount option or file data.
+at /ctg/state. A command that ends as designed prints one JSON object and
+exits 0; the object's status says what happened, and unreadable kernel client
+state is refused with kind "environment". Two exits print no JSON: lease
+exits 3 when another process holds the lease, and an unexpected error, such
+as a missing ceph.conf or keyring, a malformed key or a failed namespace
+switch, exits nonzero with a traceback. Such an error can come after the
+record was saved or the kernel was asked, so the caller treats output
+without a JSON status as a failed command, never as a refusal. The script
+never prints a key, a secret mount option or file data.
 
 A record is the ownership of one mapping or mount. It is written under the
 engine lock before the kernel is asked for anything (phase intent) and
@@ -1521,6 +1528,10 @@ def main(argv):
         record = load(check_id(args[0]))
         if record is None:
             emit(status="ok", state="absent")
+        if record.get("invalid"):
+            # An unreadable record says nothing about the kernel: its mapping
+            # or mount may still exist.
+            refuse("environment", "the owner record cannot be read")
         if record.get("kind") == "krbd":
             state, current = rbd_state(record)
             mounted = None

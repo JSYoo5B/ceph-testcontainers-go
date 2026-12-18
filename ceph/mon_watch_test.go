@@ -301,8 +301,12 @@ func TestMonitorWatchUnreachableQuorumIsAGapThenResumed(t *testing.T) {
 		t.Fatalf("resumed = %+v (an unchanged quorum after a gap is still reported)", resumed)
 	}
 	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "c"} })
-	if changed := daemonWatchNext(t, w); changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
+	changed := daemonWatchNext(t, w)
+	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
 		t.Fatalf("changed = %+v", changed)
+	}
+	for _, e := range []MonitorWatchEvent{baseline, gap, resumed, changed} {
+		requireWatchPayload(t, e.Kind, e.Payload, e.Status)
 	}
 	if err := w.Stop(); err != nil {
 		t.Fatal(err)
@@ -595,8 +599,8 @@ func TestMonitorWatchHoldsNoLockAndReadsWhileTheConsumerHoldsOne(t *testing.T) {
 		// filling the buffer, let delivery park without advancing its timer.
 		synctest.Wait()
 		requireUnlocked("during delivery")
-		if services, err := observer.ManagerServices(t.Context()); err != nil || len(services) != 0 {
-			t.Fatalf("consumer query during the watch = %v, %v", services, err)
+		if status, err := observer.QuorumStatus(t.Context()); err != nil || !slices.Equal(status.QuorumNames, []string{"a", "b"}) || status.Leader != "a" {
+			t.Fatalf("consumer quorum query during the watch = %+v, %v", status, err)
 		}
 		if baseline := daemonWatchNext(t, w); baseline.Kind != WatchBaseline || len(baseline.Quorum) != 3 || baseline.MonMapEpoch != 1 {
 			t.Fatalf("baseline = %+v", baseline)

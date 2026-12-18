@@ -179,8 +179,10 @@ type Container struct {
 // A partial failure can leave an image whose ownership is uncertain.
 //
 // A failed prerequisite wraps *kernelclient.GateError with Key (such as
-// "rbd.bus"), State and Cause. An unavailable gate is
-// ceph.ErrEnvironmentUnavailable. Unknown evidence is ceph.ErrNativeFailure.
+// kernelclient.GateRBDDriver, the key of the ceph/preflight check of the same
+// prerequisite), State and Cause. An unavailable gate
+// (kernelclient.GateUnavailable) is ceph.ErrEnvironmentUnavailable. Unknown
+// evidence (kernelclient.GateUnknown) is ceph.ErrNativeFailure.
 //
 //purpose:construction,native
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
@@ -235,7 +237,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
 			Err: fmt.Errorf("image %s now has ID %s, not the ID %s of the image Run created: it was replaced, and nothing was mapped", config.Image, imageID, c.Prepared.ID)}
 	}
-	spec := kernelclient.Request{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly, Pool: config.Pool,
+	spec := kernelowner.Spec{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly, Pool: config.Pool,
 		Namespace: config.Namespace, Image: config.Image, Snapshot: config.Snapshot, ImageID: imageID, Exclusive: config.Exclusive,
 		HelperNetwork: config.HelperNetwork}
 	encoded, err := json.Marshal(spec)
@@ -258,13 +260,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return c, fmt.Errorf("%s: %s", operation, reply.Message)
 	}
 	var mapped struct {
-		Native kernelclient.RBDMapping `json:"native"`
+		Native kernelowner.Mapping `json:"native"`
 	}
 	if err := reply.Decode(&mapped); err != nil {
 		return c, fmt.Errorf("%s: decode the mapping: %w", operation, err)
 	}
 	c.mu.Lock()
-	c.Device, c.confirmed = mapped.Native, true
+	c.Device, c.confirmed = kernelclient.RBDMapping(mapped.Native), true
 	c.mu.Unlock()
 	if mapped.Native.ImageID != imageID {
 		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
@@ -414,7 +416,9 @@ func seconds(d time.Duration) string { return kernelowner.Seconds(d) }
 var ErrMappingLost = fmt.Errorf("confirmed kernel RBD mapping lost: %w", ceph.ErrInvalidRequest)
 
 // Observe reads the mapping again from the engine kernel. It returns an
-// error matching ErrMappingLost when the mapping is absent or replaced.
+// error matching ErrMappingLost when the mapping is absent or replaced. An
+// owner record that cannot be read is ceph.ErrEnvironmentUnavailable, not a
+// lost mapping: the mapping may still exist.
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, error) {
@@ -430,21 +434,23 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, erro
 	if reply.Status != kernelowner.StatusOK {
 		return nil, kernelowner.Refusal("observe kernel RBD mapping", reply)
 	}
-	var observed struct {
-		State   string                   `json:"state"`
-		Current *kernelclient.RBDMapping `json:"current"`
-	}
+	var observed kernelowner.Observation
 	if err := reply.Decode(&observed); err != nil {
 		return nil, err
+	}
+	current, err := kernelowner.Identity[kernelowner.Mapping](observed.Current)
+	if err != nil {
+		return nil, fmt.Errorf("observe kernel RBD mapping: decode the current mapping: %w", err)
 	}
 	if observed.State == "absent" || observed.State == "replaced" {
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: fmt.Errorf("the mapping of device %s is %s: %w", c.Device.Device, observed.State, ErrMappingLost)}
 	}
-	if observed.State != "present" || observed.Current == nil {
+	if observed.State != "present" || current == nil {
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping",
 			Err: fmt.Errorf("the mapping of device %s is %s", c.Device.Device, observed.State)}
 	}
-	return observed.Current, nil
+	mapping := kernelclient.RBDMapping(*current)
+	return &mapping, nil
 }
 
 // WithDevice hands the mapped block device to a separately started
@@ -566,21 +572,22 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 	if reply.Status != kernelowner.StatusOK {
 		return kernelclient.Resource{}, kernelowner.Refusal("unmap kernel RBD device", reply)
 	}
-	var result struct {
-		Outcome    kernelclient.Outcome      `json:"outcome"`
-		Detail     string                    `json:"detail"`
-		Candidates []kernelclient.RBDMapping `json:"candidates"`
-		Holders    []kernelclient.Holder     `json:"holders"`
-	}
+	var result kernelowner.Verdict
 	if err := reply.Decode(&result); err != nil {
 		return kernelclient.Resource{}, err
 	}
 	device := c.Device
-	resource := kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindRBDMapping, Outcome: result.Outcome, Detail: result.Detail,
-		RBD: &device, Candidates: result.Candidates, Holders: result.Holders}
+	resource := kernelclient.Resource{ID: c.RecordID, Kind: kernelclient.KindRBDMapping, Outcome: kernelclient.Outcome(result.Outcome), Detail: result.Detail,
+		RBDMapping: &device, Candidates: kernelowner.Each(result.Candidates, func(m kernelowner.Mapping) kernelclient.RBDMapping { return kernelclient.RBDMapping(m) }),
+		Holders: holders(result.Holders)}
 	if c.mounted {
 		mount := c.Mount
-		resource.Mount = &mount
+		resource.RBDMount = &mount
 	}
 	return resource, nil
+}
+
+// holders converts the holders that owner.py reported.
+func holders(in []kernelowner.Holder) []kernelclient.Holder {
+	return kernelowner.Each(in, func(h kernelowner.Holder) kernelclient.Holder { return kernelclient.Holder(h) })
 }

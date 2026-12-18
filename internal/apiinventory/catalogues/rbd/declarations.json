@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd",
-  "count": 38,
+  "count": 37,
   "entries": [
     {
       "current": "rbd.Container",
@@ -248,16 +248,9 @@
       "decision": "baseline"
     },
     {
-      "current": "rbd.WatchClients",
-      "kind": "function",
-      "signature": "func(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, pool, namespace, image string) (*ImageClientsWatch, error)",
-      "proposed": "rbd.WatchClients",
-      "decision": "baseline"
-    },
-    {
       "current": "rbd.WatchImageClients",
       "kind": "function",
-      "signature": "func(ctx context.Context, c *ceph.Container, pool, namespace, image string, cfg ceph.WatchConfig) (*ImageClientsWatch, error)",
+      "signature": "func(ctx context.Context, c *ceph.Container, cfg ceph.WatchConfig, pool, namespace, image string) (*ImageClientsWatch, error)",
       "proposed": "rbd.WatchImageClients",
       "decision": "baseline"
     },

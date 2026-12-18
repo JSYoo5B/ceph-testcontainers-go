@@ -413,11 +413,10 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 	return placementBracket{session.fsid, before, after, beforeEpoch, afterEpoch}, nil
 }
 
-// SetPGCount applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetPGCount requests a new PG count for this pool with autoscaling off or
-// warn. It records both native pg_num and pgp_num targets; the active manager
+// warn. It applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
+// It records both native pg_num and pgp_num targets; the active manager
 // then splits or merges PGs in steps, and merges wait for clean PGs. Success
 // means the targets were accepted, not that PGs have changed. Use
 // WaitForPGCount for the count and Observer.WaitForClean for the resulting
@@ -443,9 +442,9 @@ func (admitted admittedPool) setPGCount(pgNum int) error {
 		return fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name)
 	}
 	// pg_num first: native pgp_num targets cannot exceed the pg_num target.
-	for _, setting := range []string{"pg_num", "pgp_num"} {
+	for i, setting := range []string{"pg_num", "pgp_num"} {
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-			return err
+			return unwrittenIf(err, i > 0)
 		}
 		if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, setting, strconv.Itoa(pgNum)); err != nil {
 			return fmt.Errorf("set pool %q %s target (earlier settings may have changed): %w", name, setting, err)
@@ -505,10 +504,9 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 	})
 }
 
-// SetPlacement applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetPlacement moves a replicated pool to a simple osd/host/rack/zone CRUSH rule.
+// It applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
 // The size and min_size are unchanged and the new placement needs enough owned
 // eligible domains in the native CRUSH map. It reuses the pool's CreatePool
 // rule or an earlier rule from this method when its native steps match;
@@ -533,53 +531,78 @@ func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error 
 		return err
 	}
 	defer admitted.release()
-	return admitted.setPlacement(desired, nil)
+	return admitted.setPlacement(desired)
 }
 
 // setPlacement uses the admitted pool state. The caller holds Container.mu.
-func (admitted admittedPool) setPlacement(desired PoolPlacement, selected *string) error {
+func (admitted admittedPool) setPlacement(desired PoolPlacement) error {
+	plan, err := admitted.planPlacement(desired)
+	if err != nil {
+		return err
+	}
+	return admitted.writePlacement(plan)
+}
+
+// placementPlan is the rule that a placement change selects. An empty rule
+// means the pool already uses the desired placement.
+type placementPlan struct {
+	desired PoolPlacement
+	rule    string
+	exists  bool
+}
+
+// planPlacement runs the read-only checks of a placement change: the pool
+// type, the current rule, the owned domain count and the rule to select. The
+// caller holds Container.mu.
+func (admitted admittedPool) planPlacement(desired PoolPlacement) (placementPlan, error) {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
-		return errors.New("placement changes require a replicated pool")
+		return placementPlan{}, errors.New("placement changes require a replicated pool")
 	}
-	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRule); err == nil && current == desired {
-		return nil
+	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRuleID); err == nil && current == desired {
+		return placementPlan{desired: desired}, nil
 	}
 	domains, err := c.nativePoolDomains(ctx, desired)
 	if err != nil {
-		return err
+		return placementPlan{}, err
 	}
 	if domains < pool.Size {
-		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains)
+		return placementPlan{}, fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains)
 	}
 	rule, exists, err := poolCatalog{c.conn()}.placementRule(ctx, name, desired)
 	if err != nil {
-		return err
+		return placementPlan{}, err
+	}
+	return placementPlan{desired: desired, rule: rule, exists: exists}, nil
+}
+
+// writePlacement creates the planned rule if needed and selects it. The
+// caller holds Container.mu.
+func (admitted admittedPool) writePlacement(plan placementPlan) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
+	if plan.rule == "" {
+		return nil
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-		return err
+		return unwrittenIf(err, false)
 	}
-	if !exists {
-		if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(desired, rule)...); err != nil {
+	if !plan.exists {
+		if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(plan.desired, plan.rule)...); err != nil {
 			return fmt.Errorf("create placement rule for pool %q: %w", name, err)
 		}
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-		return err
+		return unwrittenIf(err, !plan.exists)
 	}
-	if selected != nil {
-		*selected = rule
-	}
-	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", rule); err != nil {
-		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, rule, err)
+	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", plan.rule); err != nil {
+		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, plan.rule, err)
 	}
 	return nil
 }
 
-// SetQuota applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetQuota replaces both limits, including zero values that remove a limit.
+// It applies to any pool, including one created outside the fixture.
+// The fixture does not undo this change.
 // Commands are sequential and may partially succeed; inspect Status after an
 // error. Existing data is never removed. External pool edits must not race
 // this operation; native pool IDs are checked before each mutation.
@@ -601,6 +624,7 @@ func (p *Pool) SetQuota(ctx context.Context, quota PoolQuota) error {
 // setQuota uses the admitted pool state. The caller holds Container.mu.
 func (admitted admittedPool) setQuota(quota PoolQuota) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
+	wrote := false
 	for _, setting := range []struct {
 		name             string
 		current, desired uint64
@@ -612,8 +636,9 @@ func (admitted admittedPool) setQuota(quota PoolQuota) error {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-			return err
+			return unwrittenIf(err, wrote)
 		}
+		wrote = true
 		if _, err := c.conn().ceph(ctx, "osd", "pool", "set-quota", name, setting.name, strconv.FormatUint(setting.desired, 10)); err != nil {
 			return fmt.Errorf("set pool %q %s quota (earlier settings may have changed): %w", name, setting.name, err)
 		}
@@ -621,11 +646,10 @@ func (admitted admittedPool) setQuota(quota PoolQuota) error {
 	return nil
 }
 
-// SetReplication applies to any pool, including one created outside the fixture.
-// The fixture does not undo this change.
-//
 // SetReplication changes a replicated pool's size/min_size without changing
-// data, PG count or placement. It requires enough owned placement domains in
+// data, PG count or placement. It applies to any pool, including one created
+// outside the fixture. The fixture does not undo this change.
+// It requires enough owned placement domains in
 // the native CRUSH rule. EC shard counts cannot be changed by this method.
 // WaitForClean waits for resulting recovery. On partial failure, inspect
 // Status; no rollback or data deletion is attempted. External pool/CRUSH
@@ -658,22 +682,32 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 // checkReplicationDomains counts eligible domains under the current rule.
 // The caller holds Container.mu.
 func (admitted admittedPool) checkReplicationDomains(replicas int) error {
-	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
-	if pool.Type != "replicated" {
+	if admitted.state.Type != "replicated" {
 		return errors.New("replication policy requires a replicated pool")
 	}
-	placement, err := poolCatalog{c.conn()}.rulePlacement(ctx, pool.CRUSHRule)
-	if err != nil {
-		return err
-	}
-	domains, err := c.nativePoolDomains(ctx, placement)
+	placement, domains, err := admitted.replicationDomains()
 	if err != nil {
 		return err
 	}
 	if domains < replicas {
-		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", name, replicas, placement.FailureDomain, domains)
+		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", admitted.state.Name, replicas, placement.FailureDomain, domains)
 	}
 	return nil
+}
+
+// replicationDomains reads the placement of the pool's current rule and
+// counts its eligible owned domains. The caller holds Container.mu.
+func (admitted admittedPool) replicationDomains() (PoolPlacement, int, error) {
+	c, ctx, pool := admitted.c, admitted.ctx, admitted.state
+	placement, err := poolCatalog{c.conn()}.rulePlacement(ctx, pool.CRUSHRuleID)
+	if err != nil {
+		return PoolPlacement{}, 0, err
+	}
+	domains, err := c.nativePoolDomains(ctx, placement)
+	if err != nil {
+		return PoolPlacement{}, 0, err
+	}
+	return placement, domains, nil
 }
 
 // writeReplication applies a policy checked under the same topology lock.
@@ -689,13 +723,15 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 	if minSize < pool.MinSize {
 		settings[0], settings[1] = settings[1], settings[0]
 	}
+	wrote := false
 	for _, setting := range settings {
 		if setting.current == setting.desired {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
-			return err
+			return unwrittenIf(err, wrote)
 		}
+		wrote = true
 		args := []string{"osd", "pool", "set", name, setting.name, strconv.Itoa(setting.desired)}
 		if setting.name == "size" && setting.desired == 1 {
 			args = append(args, "--yes-i-really-mean-it")

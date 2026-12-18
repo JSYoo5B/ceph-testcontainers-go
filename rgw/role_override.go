@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
@@ -17,6 +18,9 @@ type rolePolicyChange struct {
 	role        *roleState
 	original    *rolePolicy
 	replacement string
+	// displaced is the refusal of a confirmed outside edit, set once when
+	// Restore released the reservation for it.
+	displaced atomic.Pointer[error]
 }
 
 // OverridePolicy replaces one inline policy created by the fixture. It
@@ -48,7 +52,7 @@ func (r *Role) OverridePolicy(ctx context.Context, policy RolePolicy) (*RolePoli
 		return h, err
 	}
 	defer a.Done()
-	c := &rolePolicyChange{s, s.policies[i], policy.Document}
+	c := &rolePolicyChange{role: s, original: s.policies[i], replacement: policy.Document}
 	native, err := readRole(a.Ctx, a.Gateway, s.name)
 	if err != nil {
 		return h, err
@@ -107,7 +111,10 @@ func (c *rolePolicyChange) put(ctx context.Context, g *gwbase.Core, restore bool
 // Restore stops an unsettled command and reads the role again. It writes
 // only over the exact replacement on the original role. An intact baseline or
 // confirmed absence of the role releases the reservation without writing.
-// Retry with a fresh context on failure.
+// Any other role state is an outside edit: Restore refuses it with
+// ceph.ErrInvalidRequest and releases the reservation, so Remove and new
+// overrides are admitted again, and every copy returns the same refusal.
+// Retry other failures with a fresh context.
 // Cancellation and gateway removal do not restore a policy.
 //
 //purpose:condition,lifetime
@@ -116,12 +123,18 @@ func (h *RolePolicyOverrideHandle) Restore(ctx context.Context) error {
 		return nil
 	}
 	c := h.change
+	if refusal := c.displaced.Load(); refusal != nil {
+		return *refusal
+	}
 	s := c.role
 	cluster := s.origin.Cluster()
 	if err := gwbase.LockCluster(ctx, cluster); err != nil {
 		return err
 	}
 	defer servicehook.Unlock(cluster)
+	if refusal := c.displaced.Load(); refusal != nil {
+		return *refusal
+	}
 	if s.override != c {
 		return nil
 	}
@@ -144,7 +157,10 @@ func (h *RolePolicyOverrideHandle) Restore(ctx context.Context) error {
 		s.override = nil
 		return nil
 	}
+	// verify refuses with ceph.ErrInvalidRequest.
 	if err := c.verify(native, true); err != nil {
+		c.displaced.Store(&err)
+		s.override = nil
 		return err
 	}
 	return c.put(a.Ctx, a.Gateway, true)

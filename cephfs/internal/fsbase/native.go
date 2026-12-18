@@ -311,5 +311,5 @@ func fieldValue[T any](v *T) (zero T) {
 	return zero
 }
 func daemonInfo(row mdsmap.Row) MDSInfo {
-	return MDSInfo{Name: fieldValue(row.Name), Rank: fieldValue(row.Rank), GID: fieldValue(row.GID), State: fieldValue(row.State), JoinFSCID: fieldValue(row.Join), Owned: row.Owned}
+	return MDSInfo{Name: fieldValue(row.Name), Rank: fieldValue(row.Rank), GID: fieldValue(row.GID), State: fieldValue(row.State), JoinFSCID: fieldValue(row.Join)}
 }

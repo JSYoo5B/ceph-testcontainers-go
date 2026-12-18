@@ -8,9 +8,11 @@
 // AWS_SECRET_ACCESS_KEY, so no key appears on a command line. It performs one
 // operation (create-bucket, put or get) and prints one JSON line: whether RGW
 // accepted the credentials, the SHA-256 of the object it read or wrote, and
-// the version of the S3 SDK module it was built with. It exits nonzero only
-// when the operation failed for another reason than refused credentials or an
-// untrusted certificate; its messages never include the keys.
+// the version of the S3 SDK module it was built with. It exits nonzero when
+// the operation failed for another reason than refused credentials or an
+// untrusted certificate. With the temporary credentials of -role-arn, only
+// AccessDenied counts as refused, so an invalid temporary key or signature
+// also exits nonzero. Its messages never include the keys.
 //
 // With -ca-file, an https endpoint is trusted only through the PEM
 // certificates in that file, as an application configured with a private CA
@@ -23,7 +25,10 @@
 // credentials and the assumed-role ARN; when it did, it performs the
 // operation with the temporary credentials and their session token, which it
 // never prints.
-// With -hold, each input line triggers another GET with the same session.
+//
+// With -hold, the probe performs a GET for each line it reads from its
+// standard input, with the same client and session, and prints one JSON line
+// for each; the reported operation is get whatever -operation names.
 package main
 
 import (
@@ -155,6 +160,7 @@ func main() {
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 	})
 	if *hold {
+		out.Operation = "get"
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			request(ctx, client, out, "get", bucket, object, data)

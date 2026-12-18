@@ -47,7 +47,7 @@ func ExampleContainer_ImageCounters() {
 			return fmt.Errorf("journal image changed")
 		}
 		// The new process starts its own totals. Never subtract the old count.
-		if before.ContainerID == after.ContainerID && before.Process == after.Process {
+		if before.ContainerID == after.ContainerID && before.StartedAt == after.StartedAt {
 			return fmt.Errorf("receiver restart not observed")
 		}
 		fmt.Println("entries on restarted receiver", *after.Entries)

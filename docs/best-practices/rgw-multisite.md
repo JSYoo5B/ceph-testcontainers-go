@@ -321,7 +321,7 @@ defer func() {
 }()
 // Receive the baseline before the fault starts.
 if baseline := <-watch.Events(); baseline.Kind != ceph.WatchBaseline || !baseline.Ready {
-	t.Fatalf("west is not caught up with east before the fault: %+v", baseline.Status)
+	t.Fatalf("west is not caught up with east before the fault: %+v", baseline.Payload)
 }
 
 lease, err := ms.ApplyZoneLinkProfile(ctx, "west", "east", fault.NetworkProfile{

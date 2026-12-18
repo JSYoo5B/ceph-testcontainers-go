@@ -14,16 +14,16 @@ const scopedMapping = `{"epoch":20,"pool":"fixture","pool_id":7,"objname":"scope
 
 func TestObjectPlacementSelectors(t *testing.T) {
 	for _, tc := range []struct {
-		object, namespace string
+		namespace, object string
 		args              []string
 	}{
-		{"held", "scope", []string{"held", "scope"}},
-		{"scope/held", "", []string{"scope/held"}},
+		{"scope", "held", []string{"held", "scope"}},
+		{"", "scope/held", []string{"scope/held"}},
 	} {
 		cluster, ctr := newPoolPGFixture()
 		ctr.outputs[2] = scopedMapping
-		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), tc.object, tc.namespace)
-		want := ObjectPlacement{FSID: poolPGFixtureFSID, PoolID: 7, PoolName: "fixture", Object: tc.object, Namespace: tc.namespace, OSDMapEpoch: 20, PGID: "7.4", RawPGID: "7.a84b718c", Up: []int{1, 2147483647, 2147483647, 2}, UpPrimary: 2, Acting: []int{}, ActingPrimary: -1}
+		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), tc.namespace, tc.object)
+		want := ObjectPlacement{FSID: poolPGFixtureFSID, PoolID: 7, PoolName: "fixture", Namespace: tc.namespace, Object: tc.object, OSDMapEpoch: 20, PGID: "7.4", RawPGID: "7.a84b718c", Up: []int{1, 2147483647, 2147483647, 2}, UpPrimary: 2, Acting: []int{}, ActingPrimary: -1}
 		args := append([]string{"osd", "map", "fixture"}, tc.args...)
 		if err != nil || !reflect.DeepEqual(got, want) || len(ctr.calls) != 5 || !slices.Equal(ctr.calls[2][3:], append(args, "--format", "json")) {
 			t.Fatalf("mapping %+v, error %v, calls %v", got, err, ctr.calls)
@@ -39,7 +39,7 @@ func TestObjectPlacementRefusesInconsistentEvidence(t *testing.T) {
 	} {
 		cluster, ctr := newPoolPGFixture()
 		ctr.outputs[2] = strings.Replace(scopedMapping, change[0], change[1], 1)
-		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), "held", "scope")
+		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), "scope", "held")
 		if err == nil || strings.Contains(err.Error(), "private") || !reflect.DeepEqual(got, ObjectPlacement{}) {
 			t.Fatalf("change %v: got %+v, %v", change, got, err)
 		}
@@ -67,7 +67,7 @@ func TestObjectPlacementIdentityAndCancellation(t *testing.T) {
 				return nil
 			}
 		}
-		got, err := pool.ObjectPlacement(ctx, "held", "scope")
+		got, err := pool.ObjectPlacement(ctx, "scope", "held")
 		cancel()
 		if err == nil || !reflect.DeepEqual(got, ObjectPlacement{}) || phase == "late" && !errors.Is(err, context.Canceled) || phase == "before" && len(ctr.calls) != 2 {
 			t.Fatalf("%s: got %+v, %v, calls %v", phase, got, err, ctr.calls)
@@ -78,7 +78,7 @@ func TestObjectPlacementIdentityAndCancellation(t *testing.T) {
 func TestObjectPlacementRejectsInvalidArguments(t *testing.T) {
 	cluster, ctr := newPoolPGFixture()
 	pool := poolHandle(t, t.Context(), cluster, "fixture")
-	for _, args := range [][2]string{{"", ""}, {"--help", ""}, {"a", "-f"}, {"a", "a\x00b"}, {"\xff", ""}} {
+	for _, args := range [][2]string{{"", ""}, {"", "--help"}, {"-f", "a"}, {"a\x00b", "a"}, {"", "\xff"}} {
 		if _, err := pool.ObjectPlacement(t.Context(), args[0], args[1]); err == nil || len(ctr.calls) != 0 {
 			t.Fatalf("%q: %v, calls %v", args, err, ctr.calls)
 		}
@@ -93,7 +93,7 @@ func TestPlacementKeepsJSONNameAcceptance(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctr.outputs[2] = strings.Replace(scopedMapping, `"scope/held"`, string(encoded), 1)
-		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), name, "")
+		got, err := poolHandle(t, t.Context(), cluster, "fixture").ObjectPlacement(t.Context(), "", name)
 		if err != nil || got.Object != name {
 			t.Fatalf("placement rejected a released name: %v", err)
 		}
