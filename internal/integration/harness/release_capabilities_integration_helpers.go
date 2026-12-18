@@ -124,9 +124,9 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityCephFSPausePurging: {
 		ID: CapabilityCephFSPausePurging,
-		// The setting is refused where the module lacks the option; the
-		// expectation comes from the release, so a refusal on a release
-		// that has it fails instead of passing as a missing capability.
+		// Only setting the option reveals it. The expectation comes from
+		// the release, so a refusal on a release that has it fails instead
+		// of passing as a missing capability.
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		FirstPatch: map[int]int{19: 5},
 	},

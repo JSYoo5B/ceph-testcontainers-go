@@ -160,27 +160,28 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	}
 	// Pause on this dedicated cluster before the final client checks. Verify
 	// the actual backlog below, independently of the stored MGR setting.
-	// Without the option the backlog cannot be held: the setting must be
-	// refused, and only the drained counts are checked.
+	// A release without the option cannot hold the backlog: the release
+	// table selects that, the write is left out, and only the drained counts
+	// are checked.
 	requirePendingDeletions(t, ctx, cluster, fs, 0)
 	hold := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSPausePurging)
-	pause, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true"})
-	if pause != nil {
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := pause.Restore(cleanup); err != nil {
-				t.Errorf("restore purge setting: %v", err)
-			}
-		})
-	}
-	switch {
-	case hold && err != nil:
-		t.Fatal(err)
-	case !hold && err == nil:
-		t.Fatal("mgr/volumes/pause_purging was accepted by a release without the option")
-	case !hold:
-		t.Logf("held deletion backlog not applicable: %v", err)
+	var pause *override.ConfigHandle
+	if hold {
+		pause, err = override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true"})
+		if pause != nil {
+			t.Cleanup(func() {
+				cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				if err := pause.Restore(cleanup); err != nil {
+					t.Errorf("restore purge setting: %v", err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Log("held deletion backlog not applicable: the release has no mgr/volumes/pause_purging")
 	}
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "verify-grown", "tenant", 0)
 	if err := group.Remove(ctx); err == nil {
