@@ -128,6 +128,40 @@ const (
 // cluster. Truncated marks a list cut at MaxItems, or a text cut or left out
 // at MaxOutputBytes: free text is cut, a value that identifies a native
 // resource is omitted whole, and the target or report observation names it.
+//
+// Source names what was read. The report's observations come in this order:
+//
+//   - cluster-secrets: the cluster's inventory of the secrets that redaction
+//     masks. A failed read leaves the report incomplete.
+//   - engine: the Docker engine's kernel version, architecture and server
+//     version.
+//   - cluster-fsid: the cluster's FSID.
+//   - inspection: the verdicts of kernelclient.Inspect, only with
+//     InspectionImage.
+//   - report: a gap note on the report's own fields.
+//
+// A target's observations come in this order:
+//
+//   - target: the refusal of a target that selects nothing or several
+//     resources, has an invalid name or record ID, or names a record that
+//     another target selected. A refused target has no other observation
+//     but a gap note.
+//   - helper: the Docker state of the fixture's helper, only for a target
+//     with a fixture handle.
+//   - owner-record: the owner record and the engine kernel's view of it,
+//     through the helper's owner command, only for a target with a fixture
+//     handle.
+//   - inspection: the inspection's verdict on the record, only when it is
+//     missing or failed, names another kind, or its holder list was cut.
+//   - rbd-clients for a mapping, the watchers and locks of its image, or
+//     mds-sessions for a CephFS mount, the MDS sessions of its filesystem.
+//   - target: a gap note on the target's fields.
+//
+// A gap note is an observation with Status KernelObserved whose Error names
+// the fields that were cut at MaxOutputBytes or omitted, whole, for their
+// length or because they hold a redacted value. It is Truncated unless it
+// names only redacted values. It records no failed read, so find failures by
+// Status, not by a non-empty Error.
 type KernelObservation struct {
 	Source     string                  `json:"source"`
 	Status     KernelObservationStatus `json:"status"`
@@ -236,8 +270,9 @@ type KernelClientEvidence struct {
 }
 
 // KernelClientReport is an independent, JSON-serializable report of the
-// selected kernel client resources. Observations are those of the engine, the
-// cluster's FSID and the inspection; each target has its own. Complete means
+// selected kernel client resources. Observations are those of the cluster's
+// secrets, the engine, the cluster's FSID and the inspection, with a gap note
+// (see KernelObservation); each target has its own. Complete means
 // that every observation succeeded without truncation, not that a resource
 // is healthy, that the application's data is durable or that a cleanup
 // succeeded.
@@ -257,10 +292,11 @@ type KernelClientReport struct {
 // to keep before it releases them. Only the targets are reported: no other
 // mapping, mount or record of the engine, and no other client.
 //
-// It reads, in this order: the Docker engine's kernel version and
-// architecture, the cluster's FSID and, with InspectionImage, the verdict of
-// kernelclient.Inspect on every owner record of the engine, of which only the
-// targets' are kept. Then, target by target in the given order: the Docker
+// It reads, in this order: the cluster's secrets for redaction, the Docker
+// engine's kernel version and architecture, the cluster's FSID and, with
+// InspectionImage, the verdict of kernelclient.Inspect on every owner record
+// of the engine, of which only the targets' are kept. Then, target by target
+// in the given order: the Docker
 // state of the fixture's helper, the owner record and the kernel's view of
 // it through the helper's owner command (as the fixture's Observe does, under
 // the engine lock), and the server's view: the image's watchers and locks
