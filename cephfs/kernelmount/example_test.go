@@ -113,8 +113,9 @@ func release(c testcontainers.Container) bool {
 	return true
 }
 
-// tenantCluster starts a CephFS cluster whose keys an older kernel client
-// can decode and returns its filesystem and client image.
+// tenantCluster starts a CephFS cluster with AES keys, which a kernel client
+// without aes256k support can decode, and returns its filesystem and client
+// image.
 func tenantCluster(ctx context.Context) (*cephfs.Container, *cephfs.Filesystem, string) {
 	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	if err != nil {
