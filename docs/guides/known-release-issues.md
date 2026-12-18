@@ -579,8 +579,16 @@ reply that the command's recent events retained had succeeded. Whether the
 arm64 signals, which have no resolved frame, are the same defect is not
 established.
 
-Both releases read the shards with an implementation that Squid does not
-contain. The module does not repeat the command.
+The Ceph source of these releases has a race that accounts for the wait and the signal.
+Without a coroutine of the caller, as in `radosgw-admin`, `cls_bucket_head` delivers the replies on a strand but sends the reads from the calling thread outside that strand.
+Until that thread first waits, it adds shards to the list of outstanding reads while replies on librados threads remove them, and nothing orders the two.
+A lost update of the list's element count can make the thread wait with nothing outstanding and shards left to send, and a reply can arrive before the thread has registered to be woken; either way the command never returns.
+A lost link can end the reads while one is still in flight, and its reply then clears the cancellation slot of a shard that was already freed, which is where the 20.2.5 signal was raised.
+A standalone program that runs this code of Tentacle 20.2.5 with simulated replies shows the race and all three outcomes; no Ceph build was instrumented.
+The same code is in Tentacle 20.2.4 and 20.2.5 and in Umbrella 21.2.0, and the other `radosgw-admin` index operations that address every shard start their reads or writes the same way; only `bucket stats` has been seen failing this way.
+
+Tentacle and Umbrella read the shards with an implementation that Squid does
+not contain. The module does not repeat the command.
 
 - Affected: Tentacle 20.2.4 and Umbrella 21.2.0. The fatal signal was also
   recorded on Tentacle 20.2.5 on amd64; the wait was not looked for there.
