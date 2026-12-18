@@ -268,8 +268,10 @@ behaviours natively.
   `MonitorStorage.WithFilesystemLimit` instead prepare isolated tmpfs stores
   that `ExhaustFilesystem` can fill to ENOSPC; they never fill the engine
   disk. See [bounded daemon filesystems](fault-injection.md#exhausting-an-isolated-daemon-filesystem).
-- Kernel RBD mapping and kernel or FUSE CephFS mounts are not part of the module.
-  Test data paths with user-space clients (librados, librbd, libcephfs, S3).
+- The default fixture uses user-space clients (librados, librbd, libcephfs, S3)
+  and no FUSE CephFS mount. Kernel RBD mappings and kernel CephFS mounts are
+  the opt-in [`rbd/krbd`](rbd-krbd.md) and
+  [`cephfs/kernelmount`](cephfs-kernelmount.md).
 - The module prepares and observes server-side conditions. It is not an
   operations SDK and does not wrap data APIs.
 - IPv4 is the default. NetworkConfig.WithAddressFamily selects IPv6,

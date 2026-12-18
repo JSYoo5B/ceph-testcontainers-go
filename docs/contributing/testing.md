@@ -120,7 +120,7 @@ python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-pl
 To rerun just one part of `make check`:
 
 ```sh
-make test         # CGO_ENABLED=0 go test -mod=readonly ./...
+make test         # CGO_ENABLED=0 go test -mod=readonly ./..., then ./rgw/multisite/ under each bug tag and both
 make race         # CGO_ENABLED=1 go test -mod=readonly -race ./...
 make vet          # CGO_ENABLED=0 go vet -mod=readonly ./...
 make tag-compile  # test-only-code and test-double checks, then compile the tag unions below
@@ -167,8 +167,9 @@ because none of them sets `integration` together with a batch tag, and
 required and optional profile, which takes several minutes.
 
 The standard and calibration lint configurations cover the default compatibility branches.
-They exclude the mutually exclusive `ceph_bug_79803` and `ceph_bug_74579` alternatives.
-`make tag-compile` compiles both alternatives separately and together and checks the test-support boundary for each.
+They exclude both tagged variants, `ceph_bug_79803` and `ceph_bug_74579`.
+The two tags are independent and compose.
+`make tag-compile` compiles each tagged variant separately and together and checks the test-support boundary for each.
 
 ## Build tags
 

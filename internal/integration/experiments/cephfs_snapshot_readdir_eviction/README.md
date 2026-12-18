@@ -133,11 +133,7 @@ Standalone runs, Linux amd64 host, bridge networking, one run per image:
   entries, 372 snapshot names and 2615 live names, and 7 of its 8 readdir
   requests did not name the snapshot.
 
-The following historical comparison predates the standalone case.
-It used the earlier batch configuration. Those role tags cannot be
-injected as a set into the current test.
-
-The historical comparison ran on the 20.2.4 role images (`official-20.2.4-essential`, `official-20.2.4-client`, `official-20.2.4-cephfs`), the
+The release comparison ran on the 20.2.4 role images (`official-20.2.4-essential`, `official-20.2.4-client`, `official-20.2.4-cephfs`), the
 19.2.5 role images (`official-19.2.5-essential`, `official-19.2.5-client`, `official-19.2.5-cephfs`), the 21.2.0 role images
 (`official-21.2.0-essential`, `official-21.2.0-client`, `official-21.2.0-cephfs`) and the upstream aggregates of 20.2.5
 (`quay.io/ceph/ceph:v20.2.5`) and 19.2.2 (`quay.io/ceph/ceph:v19.2.2`), each with the client module of its own release.

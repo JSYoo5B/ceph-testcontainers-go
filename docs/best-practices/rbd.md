@@ -226,9 +226,10 @@ The client feature under test decides what the fixture must provide:
 | Backup to another cluster | `rbd.ExportBackup` / `ExportIncremental` on one cluster, `RestoreBackup` / `RestoreIncremental` on the other. See the backup example. |
 
 The images, the Python bindings and the native libraries live in Linux
-containers; build and run go-ceph applications on Linux. Kernel RBD, `rbd-nbd`
-and `/dev/mapper` are not available: the containers run unprivileged with no
-host block devices.
+containers; build and run go-ceph applications on Linux. The fixture's
+containers run unprivileged with no host block devices, so `rbd-nbd` and
+`/dev/mapper` are not available in them. A kernel RBD mapping is the opt-in
+[`rbd/krbd`](../guides/rbd-krbd.md).
 
 ## Hand over an exclusive lock from an unresponsive client
 

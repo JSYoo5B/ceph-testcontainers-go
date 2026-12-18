@@ -119,7 +119,7 @@ step 3.
   native map disagrees with the mirror's status, or the next snapshots do
   not arrive.
 
-Historical results with the three-minute window, Linux amd64 host, one run per image and variant:
+Results measured with a three-minute observation window, Linux amd64 host, one run per image and variant:
 
 - Tentacle 20.2.4 aggregate `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` (the default image when recorded): `REPRODUCED` on bridge (357 s) and host (351 s). The
   replacement registered, the distribution stayed at 4 directories on the
@@ -162,7 +162,7 @@ temporary adjustments were discarded after the run.
 
 The Ceph main fix retains the 300-second throttle. A comparison against a
 build containing that fix needs to observe redistribution after the
-throttle expires. The final no-spread sample now starts at least one minute after that interval.
+throttle expires. The final no-spread sample starts at least one minute after that interval.
 
 ## Cleanup and limits
 

@@ -604,6 +604,8 @@ result:
 | `InterruptNetwork`, `InterruptPeerLink`, `InterruptZoneLink` | Interruption handle | `Restore` |
 | `ApplyNetworkProfile`, `ApplyLinkProfile`, `ApplyZoneLinkProfile` | Delay lease (the change may have reached the kernel) | `Restore` |
 | `rbdmirror.Run`, `cephfsmirror.Run`, `multisite.Run` | Partial fixture | `Terminate` it |
+| `dashboard.Start` | Dashboard, after a failure that follows its first change | `Restore` undoes what `Start` changed |
+| `blockio.Run` | Partial block I/O container (keeper and backing) | `Terminate` it, registered before the cluster's cleanup |
 | `AddDaemon` on a mirror | Partial daemon | `Daemon.Remove` or the fixture's `Terminate` |
 | `multisite.Fixture.AddZone`, `AddZonegroup` | Partial zone or zonegroup | `Terminate` the fixture; do not add the same name again |
 
