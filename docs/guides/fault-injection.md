@@ -62,6 +62,15 @@ packet fault on host networks. The receiving side is shaped with
 a separate cluster network (`NetworkConfig.WithSeparateClusterNetwork` with
 `ceph.ClusterNetworkPlane`) and the [messenger options](#dropping-or-delaying-messages).
 
+## Choosing the OSD that serves an object
+
+A fault on one OSD affects an object only when that OSD serves the object's PG.
+`Pool.ObjectPlacement(ctx, namespace, object)` asks Ceph where the object maps; pass `""` for the default namespace.
+It reports the PG, the up and acting sets and their primaries at the returned OSDMap epoch, so pick the acting primary or a replica from it before injecting the fault.
+Ceph maps an object that was never written, so the mapping says nothing about stored data: check the bytes through the application client.
+The map can change at any time, so read the placement again after a change to the pool or the cluster.
+To make a chosen OSD of the acting set serve the PG, use `Pool.OverridePGPrimary` from the table above.
+
 ## Stopping and starting daemons
 
 `Stop` and `Start` on a daemon handle end and restart the process; peers see
