@@ -280,7 +280,7 @@ UUID checks. Use image and parent IDs, the kernel mapping and mount identity
 to distinguish the two copies. Matching UUIDs alone cannot identify a clone
 or authorize recovery.
 
-Run `TestKRBDXFS` in the optional `krbd_filesystem` batch to exercise
+Run `TestKRBDFilesystemXFS` in the optional `krbd_filesystem` batch to exercise
 fresh volumes, concurrent clones, [live growth](#live-growth) and recovery
 after owner loss.
 
@@ -480,7 +480,7 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   ext4 may change its superblock options as it grows (such as
   `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
   take them as the mount's identity. Shrinking is not covered.
-- **Btrfs.** `TestKRBDBtrfs` grows the image from 512 MiB to 1 GiB.
+- **Btrfs.** `TestKRBDFilesystemBtrfs` grows the image from 512 MiB to 1 GiB.
   The manager compares the flushed `dev_item.total_bytes` from `btrfs inspect-internal dump-super` before and after
   `btrfs filesystem resize max /data`. At the intermediate checkpoint
   the larger block device still has the old member size. The file-only
