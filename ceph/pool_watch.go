@@ -160,8 +160,6 @@ func startPoolPGWatch(ctx context.Context, settings watch.Settings, name string,
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Snapshot = clonePoolPGSnapshot(s)
-			}
-			if err == nil {
 				e.Payload = &e.Snapshot
 			}
 			return e

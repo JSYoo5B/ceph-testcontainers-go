@@ -153,8 +153,6 @@ func startOSDWatch(ctx context.Context, settings watch.Settings, read osdSampleR
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Epoch, e.States = s.epoch, slices.Clone(s.states)
-			}
-			if err == nil {
 				e.Payload = &e.States
 			}
 			return e
