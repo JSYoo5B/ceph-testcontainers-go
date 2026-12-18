@@ -249,9 +249,11 @@ type TLSOverrideHandle struct{ state *tlsOverride }
 type tlsOverride struct {
 	gateway     Gateway
 	prior, next *TLSConfig
-	// restored is read before the cluster lock, so a restored override
-	// needs neither the gateway nor the cluster.
-	restored atomic.Bool
+	// restored and displaced are read before the cluster lock, so a settled
+	// override needs neither the gateway nor the cluster. displaced is the
+	// refusal of a confirmed outside edit.
+	restored  atomic.Bool
+	displaced atomic.Pointer[error]
 }
 
 // OverrideTLS replaces the listener as ReplaceTLS does and retains its
@@ -286,7 +288,10 @@ func (g *Gateway) OverrideTLS(ctx context.Context, config TLSConfig) (*TLSOverri
 // mapped endpoints as after ReplaceTLS. Retry an uncertain restart before
 // using the gateway again. Restore on a nil handle is a no-op, and after a
 // successful Restore later calls on any copy return nil, even once the
-// gateway is removed or the cluster is closed.
+// gateway is removed or the cluster is closed. Expected material that is
+// neither the prior nor the applied one is an outside edit: Restore refuses
+// it with ceph.ErrInvalidRequest and releases the override, so a new
+// OverrideTLS is accepted, and every copy returns the same refusal.
 //
 //purpose:condition,lifetime
 func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
@@ -294,20 +299,26 @@ func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
 		return nil
 	}
 	s := h.state
-	if s.restored.Load() {
-		return nil
+	if done, err := s.finished(); done {
+		return err
 	}
 	return s.gateway.withTLS(ctx, func(ctx context.Context, c *ceph.Container, owned *Gateway) error {
-		if s.restored.Load() {
-			return nil
+		if done, err := s.finished(); done {
+			return err
 		}
 		l := owned.tls
 		if err := l.reconcile(ctx); err != nil {
 			return err
 		}
+		if l.override != s {
+			return servicehook.Invalid(errors.New("TLS override is not tracked by this gateway"))
+		}
 		current := rgwTLSFileContent(l.material())
-		if l.override != s || (!bytes.Equal(current, rgwTLSFileContent(s.prior)) && !bytes.Equal(current, rgwTLSFileContent(s.next))) {
-			return servicehook.Invalid(errors.New("TLS material changed outside this override"))
+		if !bytes.Equal(current, rgwTLSFileContent(s.prior)) && !bytes.Equal(current, rgwTLSFileContent(s.next)) {
+			refusal := servicehook.Invalid(errors.New("TLS material changed outside this override"))
+			s.displaced.Store(&refusal)
+			s.prior, s.next, l.override = nil, nil, nil
+			return refusal
 		}
 		if err := replaceTLS(ctx, c, owned.Container, l, s.prior); err != nil {
 			return err
@@ -316,6 +327,15 @@ func (h *TLSOverrideHandle) Restore(ctx context.Context) error {
 		s.prior, s.next, l.override = nil, nil, nil
 		return nil
 	})
+}
+
+// finished reports whether a Restore already settled the override, and its
+// result.
+func (s *tlsOverride) finished() (bool, error) {
+	if refusal := s.displaced.Load(); refusal != nil {
+		return true, *refusal
+	}
+	return s.restored.Load(), nil
 }
 
 // replaceTLS installs next in the running gateway container ctr, whose

@@ -25,6 +25,9 @@ type bucketQuotaState struct {
 	current, possible Quota
 	command           mutation.Fence
 	restored          atomic.Bool
+	// displaced is the refusal of a confirmed outside edit, set once when
+	// Restore released the override for it.
+	displaced atomic.Pointer[error]
 }
 
 type bucketOverrides map[string]*bucketQuotaState
@@ -80,6 +83,9 @@ func (u *User) OverrideBucketQuota(ctx context.Context, id BucketIdentity, q Quo
 
 // Restore returns the same instance to its prior quota, including disabled
 // limits. It refuses a changed owner, replacement or conflicting policy.
+// A conflicting policy is an outside edit: the refusal, with
+// ceph.ErrInvalidRequest, releases the override, so a new override of the
+// instance is accepted, and every copy returns the same refusal.
 // An outside write identical to a possible result is indistinguishable.
 // Retry failures with a fresh context. A canceled write must finish first.
 // If its terminal reply was lost, ownership remains until cluster disposal.
@@ -91,9 +97,15 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 		return nil
 	}
 	s := h.state
+	if refusal := s.displaced.Load(); refusal != nil {
+		return *refusal
+	}
 	return h.user.withBucket(ctx, s.id.Name, func(b bucketReader) error {
 		if s.restored.Load() {
 			return nil
+		}
+		if refusal := s.displaced.Load(); refusal != nil {
+			return *refusal
 		}
 		if err := s.command.Wait(b.ctx); err != nil {
 			return err
@@ -112,7 +124,10 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 		now := *stats.Quota
 		if now != s.prior {
 			if now != s.current && now != s.possible {
-				return servicehook.Invalid(errors.New("RGW bucket quota changed outside the override"))
+				refusal := servicehook.Invalid(errors.New("RGW bucket quota changed outside the override"))
+				s.displaced.Store(&refusal)
+				delete(changes, s.id.quotaKey())
+				return refusal
 			}
 			if err := s.transition(b, stats, s.prior); err != nil {
 				return err

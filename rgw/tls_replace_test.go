@@ -357,3 +357,34 @@ func TestTLSOverrideRestoresAfterMaterialReplacement(t *testing.T) {
 		t.Fatalf("Restore of a nil handle: %v", err)
 	}
 }
+
+func TestTLSOverrideOutsideReplacementReleasesTheOverride(t *testing.T) {
+	first, second, other := testRGWTLSMaterial(t), testRGWTLSMaterial(t), testRGWTLSMaterial(t)
+	ctr := &rgwTLSGatewayContainer{state: container.State{Running: true}}
+	g := tlsReplacementGateway(t, ctr, first)
+	h, err := g.OverrideTLS(t.Context(), *second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.ReplaceTLS(t.Context(), *other); err != nil {
+		t.Fatal(err)
+	}
+	refusal := h.Restore(t.Context())
+	if !errors.Is(refusal, ceph.ErrInvalidRequest) || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(other)) {
+		t.Fatalf("outside replacement: %v", refusal)
+	}
+	if err := g.ReplaceTLS(t.Context(), *second); err != nil {
+		t.Fatal(err)
+	}
+	copied := *h
+	if err := copied.Restore(t.Context()); err != refusal || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(second)) {
+		t.Fatalf("copy after displacement: %v", err)
+	}
+	next, err := g.OverrideTLS(t.Context(), *first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Restore(t.Context()); err != nil || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(second)) {
+		t.Fatalf("override after displacement: %v", err)
+	}
+}

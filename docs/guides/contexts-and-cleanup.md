@@ -636,12 +636,12 @@ back. Some wrap several native settings:
 | `session.OverrideRequiredFeatures` | Adds named features to a filesystem's `required_client_features`; a feature already required is recorded and owned by nobody, and `Restore` removes only the added bits |
 | `cephfs.Filesystem.OverrideMaxFileSize` | A filesystem's `max_file_size` |
 | `subvolume.Subvolume.OverridePin`, `subvolume.Group.OverridePin` | One pin policy field of a subvolume or group |
-| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. |
-| `rgw.User.OverrideBucketRateLimit` | The rate-limit policy of the bucket instance that `User.BucketStats` observed. Refusals and ownership follow `rgw.User.OverrideRateLimit`. |
+| `rgw.User.OverrideRateLimit` | The rate-limit policy of one owned user or one bucket owned by that user or its account. A refused call still returns a handle whose `Restore` does nothing. An outside edit leaves the slot held until the prior or an applied policy is back and `Restore` succeeds, or the cluster is discarded. |
+| `rgw.User.OverrideBucketRateLimit` | The rate-limit policy of the bucket instance that `User.BucketStats` observed. Refusals, ownership and outside edits follow `rgw.User.OverrideRateLimit`. |
 | `Pool.OverrideQuota`, `Pool.OverrideReplication`, `Pool.OverridePGCount`, `Pool.OverridePlacement` | Pool limits, replica counts, PG targets or CRUSH rule. Serialize policy edits and settle interrupted writes before restoration. After an outside edit, `Restore` writes the original value back to each other owned value that still holds the applied one, where that write alone is valid for the pool, then releases the slot; every copy keeps the same `ErrInvalidRequest` refusal. A failed write keeps the slot. |
-| `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. A refused call returns no handle. |
-| `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. |
-| `rgw.Role.OverridePolicy` | One inline permission policy of a role the fixture created. A refusal returns a harmless handle. `Role.Remove` is refused until `Restore` settles the change. |
+| `rgw.Gateway.OverrideTLS` | Listener material. Refresh mapped endpoints after either restart. A refused call returns no handle. An outside replacement releases the override, and every copy keeps the same `ErrInvalidRequest` refusal. |
+| `rgw.User.OverrideBucketQuota` | Bucket quota. A refusal returns a harmless handle. An outside edit releases the override, and every copy keeps the same `ErrInvalidRequest` refusal. |
+| `rgw.Role.OverridePolicy` | One inline permission policy of a role the fixture created. A refusal returns a harmless handle. `Role.Remove` is refused until `Restore` settles the change. An outside edit releases the role, and every copy keeps the same `ErrInvalidRequest` refusal. |
 | `Pool.OverridePGPrimary` | The pg-upmap-primary entry of one PG of a replicated pool, and `require_min_compat_client` when the caller lets it raise the level; a refused call returns no handle |
 
 They share these rules:

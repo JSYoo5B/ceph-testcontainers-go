@@ -223,7 +223,10 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 // OverrideRateLimit describes. A scope that already holds that policy needs no
 // command. It refuses a scope whose identity changed and a policy that is
 // neither that one nor one this override left, rather than overwriting an
-// outside edit. It is idempotent across copies; after an uncertain failure,
+// outside edit. Such a refusal keeps the scope's slot held: a new override
+// of the scope is refused until the scope holds the prior policy or one this
+// override left again and Restore succeeds, or until the cluster is
+// discarded. It is idempotent across copies; after an uncertain failure,
 // retry with a fresh context. Restore on a nil handle is a no-op, and a
 // handle of a refused call returns nil.
 //
