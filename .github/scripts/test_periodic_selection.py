@@ -1,6 +1,7 @@
 """Selection/failure controls for sampled periodic work; no native success claims."""
 import copy
 import datetime as dt
+import io
 import json
 import os
 import random
@@ -499,11 +500,32 @@ class SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sample.write(Path(directory)/'periodic-run.json', row)
             report = ci_measurements.periodic_samples(directory)
-        observed = report['samples'][0]
+        observed, = report['samples']
+        self.assertEqual(report['skipped'], [])
         self.assertIsNone(observed['runner_seconds'])
         self.assertIsNone(observed['runner_queue_seconds'])
         self.assertFalse(observed['complete'])
         self.assertEqual(observed['phases']['native'], 3)
+
+    def test_measurement_skips_earlier_schema_receipts_and_refuses_corrupt_current_ones(self):
+        import ci_measurements
+        current = history('cell')
+        earlier = {k: v for k, v in current.items() if k not in ('images', 'receipt_sha256')}
+        earlier.update(schema='ceph-periodic-sample/v1', mode='rotate')
+        earlier['receipt_sha256'] = sample.digest(earlier)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample.write(root/'a/periodic-run.json', earlier)
+            sample.write(root/'b/periodic-run.json', current)
+            with mock.patch('sys.stderr', new=io.StringIO()) as note:
+                report = ci_measurements.periodic_samples(directory)
+            self.assertEqual(len(report['samples']), 1)
+            self.assertEqual(report['skipped'], [str(root/'a/periodic-run.json')])
+            self.assertIn('skipped ' + str(root/'a/periodic-run.json'), note.getvalue())
+            current['release'] = 'x'
+            sample.write(root/'b/periodic-run.json', current)
+            with self.assertRaises(ValueError):
+                ci_measurements.periodic_samples(directory)
 
     def test_history_rejects_corruption_and_conflicting_ingestion(self):
         row = history('cell')
@@ -642,9 +664,11 @@ class ExecutionControls(unittest.TestCase):
                              for plan in sample.sample_plan(cls.catalog, SHA, 'sample', NOW, seed='cell-' + str(number))['runs']
                              if plan['images']['layout'] == 'aggregate')
 
-    def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False, plan=None, test_images=None, native_log=None):
+    def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False, plan=None, test_images=None,
+                    native_log=None, native_build=None):
         """Fake commands test admission/checkpoints only; they run no Ceph.
-        test_images, when given, is the summary the fake preparation writes."""
+        test_images, when given, is the summary the fake preparation writes;
+        native_build, when given, is the build the fake preparation reports."""
         plan = self.plan if plan is None else plan
         calls, clock, arguments = [], [0.0], []
         commands = []
@@ -684,7 +708,8 @@ class ExecutionControls(unittest.TestCase):
                     mock.patch.object(executor.shutil, 'disk_usage', return_value=mock.Mock(free=30 << 30)), \
                     mock.patch.object(executor.runner_storage, 'storage_snapshot', return_value={
                         'layout': {'verified': True}, 'filesystems': [{'available_bytes': 30 << 30, 'below_mon_warn': False}]}), \
-                    mock.patch.object(executor, 'prepare_images', return_value={'prepared_environment': {}}), \
+                    mock.patch.object(executor, 'prepare_images', return_value={
+                        'prepared_environment': {}, **({'native_build': native_build} if native_build else {})}), \
                     mock.patch.object(executor.cleanup, 'snapshot', return_value={'passed': True}), \
                     mock.patch.object(executor.cleanup, 'check', return_value={'passed': cleanup_pass}), \
                     mock.patch.dict(os.environ, {'GITHUB_RUN_ID':'42', 'GITHUB_RUN_ATTEMPT':'1'}):
@@ -932,6 +957,29 @@ class ExecutionControls(unittest.TestCase):
             for name in cases:
                 wrong = cases | {name: {'exit_code': 13}}
                 self.assertEqual(contracts.schedule_verdict(rule, wrong, identity, identity), 'unexpected_behavior')
+
+    def test_a_passing_schedule_entry_without_a_build_rule_stays_passed(self):
+        # observed records that no rule exists for the build; it compares
+        # nothing, so it is neither a characterization nor a difference.
+        plan = self.frozen('discovery_schedule', '20.2.5')
+        rule, = plan['contracts'].values()
+        self.assertEqual(rule['expectations'], {contracts.SCHEDULE: {'operation': 'rbd_schedule_remove'}})
+        identity = 'ceph version 20.2.5 (' + '0' * 40 + ') tentacle (stable)'
+        log = '\n'.join(json.dumps({'case': c, 'code': 22 if 'invalid' in c else 0,
+                                    'out': identity if c == 'version' else '[]'})
+                        for c in sorted(executor.SCHEDULE_CASES))
+        code, result, _ = self.run_control(plan=plan, native_log=log, native_build=identity)
+        record, = result['entries']
+        self.assertEqual((code, result['classification']), (0, 'passed'))
+        self.assertEqual(record['classification'], 'passed')
+        self.assertEqual(record['observations'], {contracts.SCHEDULE: 'observed'})
+        # A matched rule on its own build is still a characterization.
+        matched = self.frozen('discovery_schedule', '19.2.3')
+        identity = 'ceph version 19.2.3 (' + contracts.SCHEDULE_BUILDS['19.2.3'][0] + ') squid (stable)'
+        log = log.replace('20.2.5 (' + '0' * 40 + ') tentacle', '19.2.3 (' + contracts.SCHEDULE_BUILDS['19.2.3'][0] + ') squid')
+        code, result, _ = self.run_control(plan=matched, native_log=log, native_build=identity)
+        self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
+        self.assertEqual(result['entries'][0]['observations'], {contracts.SCHEDULE: 'matched_refusal'})
 
     def test_cpu_baseline_requires_actual_loader_evidence(self):
         for text, want in [('x86-64-v3 (supported, searched)', True), ('x86-64-v2 (supported, searched)', False)]:

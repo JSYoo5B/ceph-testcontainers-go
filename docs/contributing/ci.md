@@ -1260,8 +1260,9 @@ evidence can report `unsupported_capability`. For the
 two directed schedule builds, the executor checks the client and control
 builds and every case exit code. Empty-policy malformed removals must return
 0 on the observed 19.2.2 build (`known_defect`) and 22 on the observed
-19.2.3 build (`matched_refusal`). Other builds outside those two selections
-remain observations. A changed build in a bound cell, unexpected outcome,
+19.2.3 build (`matched_refusal`). Other builds have no rule: the entry's
+`observations` records `observed`, which compares nothing, and a passing entry
+stays `passed`. A changed build in a bound cell, unexpected outcome,
 missing evidence or failed control fails the sample.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
@@ -1340,7 +1341,10 @@ python3 .github/scripts/ci_measurements.py periodic --receipts <artifact-directo
 ```
 
 This reports observed preparation/compile/native times per cell; shared
-runner allocation and queue timing remain unknown in these receipts.
+runner allocation and queue timing remain unknown in these receipts. Only
+receipts of the current sample schema are measured. A receipt of an earlier
+schema is skipped with a note on standard error and listed under `skipped`;
+a current receipt that fails validation stops the report.
 
 ### Supported releases
 
