@@ -1209,6 +1209,7 @@ func (f *roleExitTarget) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 	}
 	return f.code, bytes.NewReader(nil), nil
 }
+
 // A signal that killed the supervisor (137) is no category: the command may
 // still have run, so the error is the supervisor's exit with its code, after
 // one confirmed stop. The launch failures are classified without a stop.
