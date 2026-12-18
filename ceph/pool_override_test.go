@@ -96,6 +96,26 @@ func TestPoolOverrideQuotaOutsideEditReleasesSlot(t *testing.T) {
 	}
 }
 
+func TestPoolOverridePlacementRefusedBeforeWriteReservesNothing(t *testing.T) {
+	ctr := relocationFixture()
+	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
+	h, err := p.OverridePlacement(t.Context(), PoolPlacement{FailureDomain: "host"})
+	if h != nil || err == nil || !strings.Contains(err.Error(), "needs 2 owned host domains") || len(relocationMutations(ctr)) != 0 {
+		t.Fatalf("domain-count refusal: handle=%v err=%v writes=%v", h, err, relocationMutations(ctr))
+	}
+	ctr.Output["osd crush dump --format json"] = `{"devices":[{"id":0,"class":"ssd"},{"id":1,"class":"ssd"},{"id":2,"class":"ssd"}],"buckets":[` +
+		`{"id":-1,"name":"default","type_name":"root","items":[{"id":-2,"weight":1},{"id":-3,"weight":1}]},` +
+		`{"id":-2,"name":"a","type_name":"host","items":[{"id":0,"weight":1}]},{"id":-3,"name":"b","type_name":"host","items":[{"id":1,"weight":1},{"id":2,"weight":1}]}]}`
+	h, err = p.OverridePlacement(t.Context(), PoolPlacement{FailureDomain: "host"})
+	if h == nil || err != nil {
+		t.Fatalf("placement after the refusal: %v", err)
+	}
+	rule := poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "host"})
+	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture crush_rule " + rule}) {
+		t.Fatal(got)
+	}
+}
+
 func TestPoolOverrideOriginalRule(t *testing.T) {
 	ctr := relocationFixture()
 	const detail = "osd pool ls detail --format json"

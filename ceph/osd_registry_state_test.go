@@ -204,6 +204,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"daemonKeyrings":                   {"holds", []string{"get"}},
 	"validateOSDPlacement":             {"holds", []string{"placements"}},
 	"setPlacement":                     {"holds", nil},
+	"planPlacement":                    {"holds", nil},
 	"setReplication":                   {"holds", nil},
 	"checkReplicationDomains":          {"holds", nil},
 	"joinHierarchy":                    {"holds", []string{"get", "ownedState"}},

@@ -533,45 +533,71 @@ func (p *Pool) SetPlacement(ctx context.Context, placement PoolPlacement) error 
 		return err
 	}
 	defer admitted.release()
-	return admitted.setPlacement(desired, nil)
+	return admitted.setPlacement(desired)
 }
 
 // setPlacement uses the admitted pool state. The caller holds Container.mu.
-func (admitted admittedPool) setPlacement(desired PoolPlacement, selected *string) error {
+func (admitted admittedPool) setPlacement(desired PoolPlacement) error {
+	plan, err := admitted.planPlacement(desired)
+	if err != nil {
+		return err
+	}
+	return admitted.writePlacement(plan)
+}
+
+// placementPlan is the rule that a placement change selects. An empty rule
+// means the pool already uses the desired placement.
+type placementPlan struct {
+	desired PoolPlacement
+	rule    string
+	exists  bool
+}
+
+// planPlacement runs the read-only checks of a placement change: the pool
+// type, the current rule, the owned domain count and the rule to select. The
+// caller holds Container.mu.
+func (admitted admittedPool) planPlacement(desired PoolPlacement) (placementPlan, error) {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
-		return errors.New("placement changes require a replicated pool")
+		return placementPlan{}, errors.New("placement changes require a replicated pool")
 	}
 	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRuleID); err == nil && current == desired {
-		return nil
+		return placementPlan{desired: desired}, nil
 	}
 	domains, err := c.nativePoolDomains(ctx, desired)
 	if err != nil {
-		return err
+		return placementPlan{}, err
 	}
 	if domains < pool.Size {
-		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains)
+		return placementPlan{}, fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains)
 	}
 	rule, exists, err := poolCatalog{c.conn()}.placementRule(ctx, name, desired)
 	if err != nil {
-		return err
+		return placementPlan{}, err
+	}
+	return placementPlan{desired: desired, rule: rule, exists: exists}, nil
+}
+
+// writePlacement creates the planned rule if needed and selects it. The
+// caller holds Container.mu.
+func (admitted admittedPool) writePlacement(plan placementPlan) error {
+	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
+	if plan.rule == "" {
+		return nil
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 		return err
 	}
-	if !exists {
-		if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(desired, rule)...); err != nil {
+	if !plan.exists {
+		if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(plan.desired, plan.rule)...); err != nil {
 			return fmt.Errorf("create placement rule for pool %q: %w", name, err)
 		}
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 		return err
 	}
-	if selected != nil {
-		*selected = rule
-	}
-	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", rule); err != nil {
-		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, rule, err)
+	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", plan.rule); err != nil {
+		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, plan.rule, err)
 	}
 	return nil
 }

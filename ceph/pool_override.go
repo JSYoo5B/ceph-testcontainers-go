@@ -218,8 +218,10 @@ func (p *Pool) OverridePGCount(ctx context.Context, count int) (*PoolPolicyOverr
 }
 
 // OverridePlacement applies SetPlacement and records the original CRUSH
-// rule. Restore reselects that rule and leaves created rules in place.
-// Keep the handle on error and serialize pool and CRUSH edits.
+// rule. Restore reselects that rule and leaves created rules in place. A
+// placement refused before any write, such as one with too few owned
+// domains, returns a nil handle and reserves nothing. Keep a handle returned
+// with an error and serialize pool and CRUSH edits.
 //
 //purpose:condition
 func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (*PoolPolicyOverrideHandle, error) {
@@ -241,8 +243,12 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 	if !ok || a.state.Type != "replicated" {
 		return nil, invalidRequest("expected a replicated pool with a known CRUSH rule")
 	}
-	var selected string
-	return p.overridePolicyLocked(a, "placement", func(a admittedPool) error { return a.setPlacement(desired, &selected) }, func(a admittedPool) error {
+	plan, err := a.planPlacement(desired)
+	if err != nil {
+		return nil, err
+	}
+	selected := plan.rule
+	return p.overridePolicyLocked(a, "placement", func(a admittedPool) error { return a.writePlacement(plan) }, func(a admittedPool) error {
 		rules, err := pc.crushRules(a.ctx)
 		if err != nil {
 			return err
