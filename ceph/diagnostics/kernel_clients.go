@@ -43,19 +43,19 @@ type KernelClientConfig struct {
 }
 
 // KernelClientTarget explicitly selects one kernel client resource for
-// CollectKernelClients. Set exactly one of Mapping (a kernel RBD mapping
-// fixture), Mount (a CephFS kernel mount fixture) and RecordID (the owner
-// record of a fixture whose handle the test no longer has, which only the
-// inspection of KernelClientConfig.InspectionImage reports). Name labels the
-// target in the report, at most 128 bytes without control characters; empty
-// selects the record ID. A target that selects nothing, several resources or
+// CollectKernelClients. Set exactly one of RBDMapping (a kernel RBD mapping
+// fixture), CephFSMount (a CephFS kernel mount fixture) and RecordID (the
+// owner record of a fixture whose handle the test no longer has, which only
+// the inspection of KernelClientConfig.InspectionImage reports). Name labels
+// the target in the report, at most 128 bytes without control characters;
+// empty selects the record ID. A target that selects nothing, several resources or
 // a record that another target already selected is reported as such, with
 // nothing collected for it.
 type KernelClientTarget struct {
-	Name     string
-	Mapping  *krbd.Container
-	Mount    *kernelmount.Container
-	RecordID string
+	Name        string
+	RBDMapping  *krbd.Container
+	CephFSMount *kernelmount.Container
+	RecordID    string
 }
 
 // KernelClientState is what the engine kernel showed of a target's resource
@@ -181,30 +181,30 @@ type KernelEngine struct {
 	Boot          string `json:"boot,omitempty"`
 }
 
-// KernelMount is the allowlisted identity of a CephFS kernel mount: the
+// KernelCephFSMount is the allowlisted identity of a CephFS kernel mount: the
 // mount type, its point in the engine daemon's mount namespace (under the
 // fixtures' own directory), its mount ID and superblock device, its access
 // mode, and the host name and MDS session ID the fixture recorded. The mount
 // source and options are not kept.
-type KernelMount struct {
-	MountPoint       string `json:"point"`
+type KernelCephFSMount struct {
+	MountPoint       string `json:"mount_point"`
 	MountID          string `json:"mount_id"`
-	SuperblockDevice string `json:"dev"`
-	Type             string `json:"fstype"`
+	SuperblockDevice string `json:"superblock_device"`
+	Type             string `json:"type"`
 	ReadOnly         bool   `json:"read_only"`
 	Hostname         string `json:"hostname,omitempty"`
 	SessionID        uint64 `json:"session_id,omitempty"`
 }
 
 // KernelHolder is another mount namespace with a mount of a kernel
-// mount's superblock: its process, container and number of mount points. The
-// paths are not kept.
+// mount's superblock: its process, container and MountPointCount, the
+// number of its mount points. The paths are not kept.
 type KernelHolder struct {
-	Namespace   string `json:"namespace"`
-	PID         int    `json:"pid"`
-	Command     string `json:"command"`
-	ContainerID string `json:"container,omitempty"`
-	MountPoints int    `json:"mount_points"`
+	Namespace       string `json:"namespace"`
+	PID             int    `json:"pid"`
+	Command         string `json:"command"`
+	ContainerID     string `json:"container_id,omitempty"`
+	MountPointCount int    `json:"mount_point_count"`
 }
 
 // KernelRecordVerdict is the judgement of kernelclient.Inspect on a target's
@@ -219,54 +219,54 @@ type KernelRecordVerdict struct {
 // a UUID because mountinfo cannot verify a superblock UUID.
 type KernelRBDMount struct {
 	MountID string `json:"mount_id"`
-	Device  string `json:"dev"`
-	Type    string `json:"fstype"`
+	Device  string `json:"device"`
+	Type    string `json:"type"`
 	UUID    string `json:"uuid,omitempty"`
 }
 
 // KernelClientEvidence is what CollectKernelClients found for one target.
 //
-// Request, Phase and Boot come from the owner record. RecordedMapping and
-// RecordedMount are the identity the fixture confirmed; CurrentMapping and
-// CurrentMount are what the engine kernel shows now at the recorded device or
-// mount point, which is another resource when State is
-// KernelClientReplaced. Watchers and Locks are those of the mapping's kernel
-// client on its image, and Sessions the MDS sessions that report the mount's
-// host name; the other clients are only counted. Verdict is set when the
-// inspection read the record.
+// Request, Phase and Boot come from the owner record. RecordedRBDMapping and
+// RecordedCephFSMount are the identity the fixture confirmed;
+// CurrentRBDMapping and CurrentCephFSMount are what the engine kernel shows
+// now at the recorded device or mount point, which is another resource when
+// State is KernelClientReplaced. Watchers and Locks are those of the
+// mapping's kernel client on its image, and Sessions the MDS sessions that
+// report the mount's host name; the other clients are only counted. Verdict
+// is set when the inspection read the record.
 //
 // Complete means that every observation of the target read its source
 // without truncation; it says nothing about the health of the cluster, the
 // durability of the application's data or whether a release succeeded.
 type KernelClientEvidence struct {
-	Name            string                   `json:"name"`
-	Kind            kernelclient.Kind        `json:"kind,omitempty"`
-	RecordID        string                   `json:"record_id,omitempty"`
-	HelperID        string                   `json:"helper_id,omitempty"`
-	State           KernelClientState        `json:"state"`
-	Phase           string                   `json:"phase,omitempty"`
-	Boot            string                   `json:"boot,omitempty"`
-	Request         *kernelclient.Request    `json:"request,omitempty"`
-	RecordedMapping *kernelclient.RBDMapping `json:"recorded_mapping,omitempty"`
-	CurrentMapping  *kernelclient.RBDMapping `json:"current_mapping,omitempty"`
+	Name               string                   `json:"name"`
+	Kind               kernelclient.Kind        `json:"kind,omitempty"`
+	RecordID           string                   `json:"record_id,omitempty"`
+	HelperID           string                   `json:"helper_id,omitempty"`
+	State              KernelClientState        `json:"state"`
+	Phase              string                   `json:"phase,omitempty"`
+	Boot               string                   `json:"boot,omitempty"`
+	Request            *kernelclient.Request    `json:"request,omitempty"`
+	RecordedRBDMapping *kernelclient.RBDMapping `json:"recorded_rbd_mapping,omitempty"`
+	CurrentRBDMapping  *kernelclient.RBDMapping `json:"current_rbd_mapping,omitempty"`
 	// RBDMountState describes the filesystem separately from the mapping's
 	// State. A record alone supplies no current mountinfo. Holders lists
 	// other mount counts by namespace for either kind of filesystem.
-	RBDMountState    KernelClientState    `json:"rbd_mount_state,omitempty"`
-	RecordedRBDMount *KernelRBDMount      `json:"recorded_rbd_mount,omitempty"`
-	CurrentRBDMount  *KernelRBDMount      `json:"current_rbd_mount,omitempty"`
-	RecordedMount    *KernelMount         `json:"recorded_mount,omitempty"`
-	CurrentMount     *KernelMount         `json:"current_mount,omitempty"`
-	Holders          []KernelHolder       `json:"holders,omitempty"`
-	Watchers         []rbd.ImageWatcher   `json:"watchers,omitempty"`
-	Locks            []rbd.ImageLock      `json:"locks,omitempty"`
-	OtherWatchers    int                  `json:"other_watchers,omitempty"`
-	OtherLocks       int                  `json:"other_locks,omitempty"`
-	Sessions         []session.Session    `json:"sessions,omitempty"`
-	OtherSessions    int                  `json:"other_sessions,omitempty"`
-	Verdict          *KernelRecordVerdict `json:"verdict,omitempty"`
-	Observations     []KernelObservation  `json:"observations"`
-	Complete         bool                 `json:"complete"`
+	RBDMountState       KernelClientState    `json:"rbd_mount_state,omitempty"`
+	RecordedRBDMount    *KernelRBDMount      `json:"recorded_rbd_mount,omitempty"`
+	CurrentRBDMount     *KernelRBDMount      `json:"current_rbd_mount,omitempty"`
+	RecordedCephFSMount *KernelCephFSMount   `json:"recorded_cephfs_mount,omitempty"`
+	CurrentCephFSMount  *KernelCephFSMount   `json:"current_cephfs_mount,omitempty"`
+	Holders             []KernelHolder       `json:"holders,omitempty"`
+	Watchers            []rbd.ImageWatcher   `json:"watchers,omitempty"`
+	Locks               []rbd.ImageLock      `json:"locks,omitempty"`
+	OtherWatchers       int                  `json:"other_watchers,omitempty"`
+	OtherLocks          int                  `json:"other_locks,omitempty"`
+	Sessions            []session.Session    `json:"sessions,omitempty"`
+	OtherSessions       int                  `json:"other_sessions,omitempty"`
+	Verdict             *KernelRecordVerdict `json:"verdict,omitempty"`
+	Observations        []KernelObservation  `json:"observations"`
+	Complete            bool                 `json:"complete"`
 }
 
 // KernelClientReport is an independent, JSON-serializable report of the

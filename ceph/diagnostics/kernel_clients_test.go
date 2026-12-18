@@ -180,8 +180,8 @@ func presentEngine() *kernelEngineFake {
 
 func liveTargets() []KernelClientTarget {
 	return []KernelClientTarget{
-		{Name: "volume", Mapping: &krbd.Container{Container: kernelHelperFake{id: "helper-map"}, RecordID: mapRecord, Device: recordedDevice}},
-		{Name: "tree", Mount: &kernelmount.Container{Container: kernelHelperFake{id: "helper-mount"}, RecordID: mountRecord, Mount: recordedMount}},
+		{Name: "volume", RBDMapping: &krbd.Container{Container: kernelHelperFake{id: "helper-map"}, RecordID: mapRecord, Device: recordedDevice}},
+		{Name: "tree", CephFSMount: &kernelmount.Container{Container: kernelHelperFake{id: "helper-mount"}, RecordID: mountRecord, Mount: recordedMount}},
 	}
 }
 
@@ -217,21 +217,21 @@ func TestCollectKernelClientsCorrelatesOwnedResources(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 	mapping, mount := report.Targets[0], report.Targets[1]
-	if mapping.State != KernelClientPresent || mapping.Kind != kernelclient.KindRBDMapping || mapping.CurrentMapping == nil ||
-		mapping.CurrentMapping.ClientID != "client4235" || mapping.Request == nil || mapping.Request.ImageID != "abc1" || mapping.Phase != "confirmed" {
+	if mapping.State != KernelClientPresent || mapping.Kind != kernelclient.KindRBDMapping || mapping.CurrentRBDMapping == nil ||
+		mapping.CurrentRBDMapping.ClientID != "client4235" || mapping.Request == nil || mapping.Request.ImageID != "abc1" || mapping.Phase != "confirmed" {
 		t.Fatalf("mapping = %+v", mapping)
 	}
 	if len(mapping.Watchers) != 1 || mapping.Watchers[0].ClientID != 4235 || mapping.OtherWatchers != 1 || len(mapping.Locks) != 1 || !mapping.Locks[0].Managed {
 		t.Fatalf("mapping clients = %+v %+v other %d", mapping.Watchers, mapping.Locks, mapping.OtherWatchers)
 	}
-	if mount.State != KernelClientPresent || mount.CurrentMount == nil || mount.CurrentMount.SuperblockDevice != "0:91" || mount.RecordedMount.SessionID != 4301 ||
-		mount.Request.Root != "/volumes/_nogroup/v" || !mount.CurrentMount.ReadOnly || mount.RecordedMount.ReadOnly {
+	if mount.State != KernelClientPresent || mount.CurrentCephFSMount == nil || mount.CurrentCephFSMount.SuperblockDevice != "0:91" || mount.RecordedCephFSMount.SessionID != 4301 ||
+		mount.Request.Root != "/volumes/_nogroup/v" || !mount.CurrentCephFSMount.ReadOnly || mount.RecordedCephFSMount.ReadOnly {
 		t.Fatalf("mount = %+v", mount)
 	}
 	if len(mount.Sessions) != 1 || mount.Sessions[0].ID != 4301 || mount.OtherSessions != 1 {
 		t.Fatalf("mount sessions = %+v other %d", mount.Sessions, mount.OtherSessions)
 	}
-	if len(mount.Holders) != 1 || mount.Holders[0].ContainerID != "consumer-1" || mount.Holders[0].MountPoints != 2 {
+	if len(mount.Holders) != 1 || mount.Holders[0].ContainerID != "consumer-1" || mount.Holders[0].MountPointCount != 2 {
 		t.Fatalf("holders = %+v", mount.Holders)
 	}
 	// Only reads, in the documented order.
@@ -348,7 +348,7 @@ func TestCollectKernelClientsDistinguishesKernelStates(t *testing.T) {
 			if name == "unreadable" && !strings.Contains(observation(t, target, kernelSourceRecord).Error, "the owner record cannot be read") {
 				t.Fatalf("an unreadable owner record is not reported as such: %+v", target.Observations)
 			}
-			if name == "replaced device" && (target.CurrentMapping == nil || target.CurrentMapping.Image != "intruder" || target.RecordedMapping.Image != "volume") {
+			if name == "replaced device" && (target.CurrentRBDMapping == nil || target.CurrentRBDMapping.Image != "intruder" || target.RecordedRBDMapping.Image != "volume") {
 				t.Fatalf("a replaced device reports the current mapping apart from the recorded one: %+v", target)
 			}
 		})
@@ -397,7 +397,7 @@ func TestCollectKernelClientsKeepsPartialServerObservations(t *testing.T) {
 	}
 	fake = presentEngine()
 	targets := liveTargets()
-	targets[0].Mapping.Device.ImageID = ""
+	targets[0].RBDMapping.Device.ImageID = ""
 	fake.replies[mapRecord] = `{"status":"ok","state":"absent"}`
 	report, _ = collectWith(t, fake, targets, KernelClientConfig{})
 	if o := observation(t, report.Targets[0], kernelSourceRBDClients); o.Status != KernelUnavailable || strings.Contains(strings.Join(fake.calls, ","), "clients") {
@@ -518,14 +518,14 @@ func TestCollectKernelClientsRedactsAndExcludesPrivateData(t *testing.T) {
 			t.Fatalf("%q is in the report or error:\n%s\n%v", private, data, err)
 		}
 	}
-	if !strings.Contains(string(data), "[REDACTED]") || report.Targets[1].RecordedMount.Hostname != "ctg-kmount-22222222" {
+	if !strings.Contains(string(data), "[REDACTED]") || report.Targets[1].RecordedCephFSMount.Hostname != "ctg-kmount-22222222" {
 		t.Fatalf("redaction or correlation lost: %s", data)
 	}
 	// A structural value that holds a redacted value is omitted, not altered.
 	report, _ = collectWith(t, presentEngine(), liveTargets(), KernelClientConfig{RedactValues: []string{"ctg-kmount-22222222"}})
 	mount := report.Targets[1]
-	if gap := observation(t, mount, kernelSourceTarget); mount.RecordedMount.Hostname != "" || mount.Sessions[0].Hostname != "" ||
-		gap.Truncated || !strings.Contains(gap.Error, "RecordedMount.Hostname") || mount.Sessions[0].ID != 4301 {
+	if gap := observation(t, mount, kernelSourceTarget); mount.RecordedCephFSMount.Hostname != "" || mount.Sessions[0].Hostname != "" ||
+		gap.Truncated || !strings.Contains(gap.Error, "RecordedCephFSMount.Hostname") || mount.Sessions[0].ID != 4301 {
 		t.Fatalf("a redacted structural value: %+v", mount)
 	}
 }
@@ -534,7 +534,7 @@ func TestCollectKernelClientsRefusesInvalidTargetsOneByOne(t *testing.T) {
 	live := liveTargets()
 	targets := []KernelClientTarget{
 		{Name: "none"},
-		{Name: "both", Mapping: live[0].Mapping, Mount: live[1].Mount},
+		{Name: "both", RBDMapping: live[0].RBDMapping, CephFSMount: live[1].CephFSMount},
 		{Name: "bad id", RecordID: "not-a-uuid"},
 		{Name: "line\nbreak", RecordID: otherRecord},
 		live[0],
@@ -560,7 +560,7 @@ func TestCollectKernelClientsRefusesInvalidTargetsOneByOne(t *testing.T) {
 	}
 	// A refused target reports no record ID nor the identity of its handle.
 	for i, target := range report.Targets {
-		if i != 4 && (target.RecordID != "" || target.Kind != "" || target.RecordedMapping != nil || target.RecordedMount != nil) {
+		if i != 4 && (target.RecordID != "" || target.Kind != "" || target.RecordedRBDMapping != nil || target.RecordedCephFSMount != nil) {
 			t.Fatalf("refused target %d reports %+v", i, target)
 		}
 	}
@@ -626,10 +626,10 @@ func TestKernelRBDMountEvidence(t *testing.T) {
 			record, _ := json.Marshal(kernelowner.FSRecord{Phase: "confirmed", Native: kernelowner.RBDMount(mount)})
 			f.replies[mapRecord] = strings.Replace(f.replies[mapRecord], `"record":{`, fmt.Sprintf(`"fs":%s,"record":{"fs":%s,`, observed, record), 1)
 			targets := liveTargets()[:1]
-			targets[0].Mapping.Mount = mount
+			targets[0].RBDMapping.Mount = mount
 			report, err := collectWith(t, f, targets, KernelClientConfig{MaxItems: 1, RedactValues: []string{otherRecord}})
 			e := report.Targets[0]
-			if (err != nil) != tc.fail || e.State != KernelClientPresent || e.RecordedRBDMount == nil || e.RecordedRBDMount.UUID != "" || e.RecordedMount != nil {
+			if (err != nil) != tc.fail || e.State != KernelClientPresent || e.RecordedRBDMount == nil || e.RecordedRBDMount.UUID != "" || e.RecordedCephFSMount != nil {
 				t.Fatalf("mapping: %+v %v", e, err)
 			}
 			if tc.fail {
@@ -641,7 +641,7 @@ func TestKernelRBDMountEvidence(t *testing.T) {
 			if e.RBDMountState != tc.state || (e.CurrentRBDMount == nil) != (o.Current == nil) || e.CurrentRBDMount != nil && e.CurrentRBDMount.UUID != "" {
 				t.Fatalf("mount state: %+v", e)
 			}
-			if len(o.Holders) > 0 && (len(e.Holders) != 1 || e.Holders[0].MountPoints != 1 || !observation(t, e, kernelSourceRecord).Truncated || e.Complete) {
+			if len(o.Holders) > 0 && (len(e.Holders) != 1 || e.Holders[0].MountPointCount != 1 || !observation(t, e, kernelSourceRecord).Truncated || e.Complete) {
 				t.Fatalf("holders: %+v", e)
 			}
 			data, _ := json.Marshal(report)
@@ -659,7 +659,7 @@ func TestKernelRBDMountWithoutCurrentRead(t *testing.T) {
 	f := presentEngine()
 	f.observeErr[mapRecord] = context.DeadlineExceeded
 	targets := liveTargets()[:1]
-	targets[0].Mapping.Mount = mount
+	targets[0].RBDMapping.Mount = mount
 	report, err := collectWith(t, f, targets, KernelClientConfig{})
 	if e := report.Targets[0]; err == nil || e.RBDMountState != KernelClientUnknown || e.RecordedRBDMount == nil || e.RecordedRBDMount.UUID != otherRecord || e.CurrentRBDMount != nil {
 		t.Fatalf("failed read: %+v %v", e, err)

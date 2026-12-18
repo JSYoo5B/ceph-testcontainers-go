@@ -41,7 +41,7 @@ func inspectedMount(e *KernelClientEvidence, r kernelclient.Resource, live bool)
 		if !live {
 			e.RBDMountState = KernelClientUnconfirmed
 		}
-	case r.RBDMountPhase == "confirmed" && r.RBDMount != nil && validRBDMount(*r.RBDMount, e.RecordedMapping, e.RecordID):
+	case r.RBDMountPhase == "confirmed" && r.RBDMount != nil && validRBDMount(*r.RBDMount, e.RecordedRBDMapping, e.RecordID):
 		e.RecordedRBDMount = allowRBDMount(*r.RBDMount)
 	case r.RBDMount == nil && r.RBDMountPhase == "" && !live && r.Phase == "confirmed":
 		e.RBDMountState = KernelClientRaw
@@ -61,7 +61,7 @@ func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *kernelowner.FSRe
 		return false, nil
 	}
 	m := kernelclient.RBDMount(record.Native)
-	if record.Phase != "confirmed" || !validRBDMount(m, e.RecordedMapping, e.RecordID) {
+	if record.Phase != "confirmed" || !validRBDMount(m, e.RecordedRBDMapping, e.RecordID) {
 		return false, errors.New("incomplete or conflicting RBD filesystem record")
 	}
 	recorded := allowRBDMount(m)
@@ -74,7 +74,7 @@ func (run *kernelRun) rbdMount(e *KernelClientEvidence, record *kernelowner.FSRe
 	if e.State != KernelClientPresent {
 		return false, nil
 	}
-	if observed == nil || !sameMappingIdentity(e.RecordedMapping, e.CurrentMapping) {
+	if observed == nil || !sameMappingIdentity(e.RecordedRBDMapping, e.CurrentRBDMapping) {
 		return false, errors.New("missing RBD filesystem observation or inconsistent mapping")
 	}
 	var current *kernelclient.RBDMount

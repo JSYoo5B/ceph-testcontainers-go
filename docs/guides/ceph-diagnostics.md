@@ -58,9 +58,9 @@ use the [finalize](ceph-finalize.md) package instead.
 ## Kernel client evidence
 
 `CollectKernelClients` reports only the targets a test names, each a
-`KernelClientTarget` with exactly one of a `krbd.Container`, a
-`kernelmount.Container` or, for a fixture whose handle is gone, the
-`RecordID` of its owner record (see
+`KernelClientTarget` with exactly one of `RBDMapping` (a `krbd.Container`),
+`CephFSMount` (a `kernelmount.Container`) or, for a fixture whose handle is
+gone, the `RecordID` of its owner record (see
 [Kernel client ownership](ceph-kernelclient.md)). Collect before the
 fixtures' `Terminate`, after the consumers have done their I/O.
 A retained mount or mapping keeps its helper for a retry.
@@ -110,7 +110,7 @@ an atomic snapshot.
   `RecordID` and `InspectionImage`, a confirmed mount has recorded
   identity and a recovery verdict but its current mount state is
   `unknown`. A failed live read also leaves that state `unknown`.
-  `RecordedMount` and `CurrentMount` describe CephFS only.
+  `RecordedCephFSMount` and `CurrentCephFSMount` describe CephFS only.
 - Collection maps, mounts, unmaps, unmounts, retires and recovers nothing,
   and does no I/O on the device or the mount. Other mappings, mounts, records
   and clients are not reported; other watchers, locks and sessions are only
