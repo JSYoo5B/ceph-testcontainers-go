@@ -43,8 +43,8 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 - Identity: the tag `ceph_bug_79803` names Ceph Tracker 79803, an RGW
   regression of Squid 19.2.6 that refuses an AWS signature version 4 request
   carrying an `x-amz-` header outside its signed headers. Tentacle 20.2.4
-  has the same gateway check but is not affected, because its
-  `radosgw-admin` is taken to sign the header.
+  has the same gateway check but is not affected: a secondary zone starts
+  there without the tag.
   The `tracker` of its catalogue entry is the authoritative link.
   The affected operation is every `rgw/multisite` command that sends a
   request to another zone's gateway: the realm pull of a secondary zone in
