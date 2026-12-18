@@ -26,24 +26,27 @@ const imageWatchOperation = "watch RBD mirror image"
 // Sequence starts at 1 with the baseline and increases by one for each event,
 // and no event is dropped, so consecutive numbers mean the consumer saw every
 // event the watch produced. Started and Finished are the local clock around
-// the read, not the time Ceph changed state. Status.LastUpdate is the native
+// the read, not the time Ceph changed state. Payload.LastUpdate is the native
 // text of that read's replay status, not a transition time.
 //
-// Status is the ImageStatus of that read. Every field except Description and
-// LastUpdate is compared: the image identities and modes, primary ownership,
-// both mirroring states, the native replay state, the reporting daemon and
-// instance, and ReplayReady. Description and LastUpdate are kept as
-// diagnostics of the read that produced the event; their changes alone produce
-// no event. On a WatchGap Status is the partial report of the failed read,
-// with ReplayReady false: evidence of what the read got before Err, not a
-// successful observation. Two statuses separated by a gap, or simply by the
-// polling interval, do not establish the transitions in between.
+// Payload is the ImageStatus of a successful read. Every field except
+// Description and LastUpdate is compared: the image identities and modes,
+// primary ownership, both mirroring states, the native replay state, the
+// reporting daemon and instance, and ReplayReady. Description and LastUpdate
+// are kept as diagnostics of the read that produced the event; their changes
+// alone produce no event. On a WatchGap Payload is nil and Err is the
+// failure. Two statuses separated by a gap, or simply by the polling
+// interval, do not establish the transitions in between.
 type ImageWatchEvent struct {
 	// Payload is the observed value. A gap has a nil payload.
 	Payload           *ImageStatus
 	Sequence          uint64
 	Kind              ceph.WatchEventKind
 	Started, Finished time.Time
+	// Status is a separate copy of *Payload. On a WatchGap it is the
+	// partial report of the failed read, with ReplayReady false: evidence of
+	// what the read got before Err, not a successful observation.
+	//
 	// Deprecated: As of v1.3.0, use Payload.
 	Status ImageStatus
 	Err    error
