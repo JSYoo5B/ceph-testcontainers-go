@@ -693,9 +693,10 @@ Handle-specific details:
 - `override.FullRatiosHandle.Restore` accepts only the last tuple it applied, or
   either side of one uncertain command. The native CLI changes one ratio per
   command, so apply and restore are not atomic.
-- An outside edit to session limits, required features or the maximum file
-  size releases the override slot. Every copy keeps the same
-  `ceph.ErrInvalidRequest` refusal, even after a new override starts.
+- An outside edit to the maximum file size releases the override slot.
+  An outside edit to one session limit first writes the original value back to the other limit when it still holds the applied value, then releases the slot.
+  An outside removal of an owned required feature releases the slot only when no other owned feature is still required; otherwise the handle keeps its slot and ownership, and `Restore` removes every owned feature once the removed one is required again.
+  After a release every copy keeps the same `ceph.ErrInvalidRequest` refusal, even after a new override starts.
 - `session.TimeoutsOverrideHandle.Restore` refuses a filesystem that was recreated
   under the same name.
 - `session.RequiredFeaturesOverrideHandle` owns each bit it added, not the

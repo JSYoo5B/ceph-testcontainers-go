@@ -280,9 +280,14 @@ func TestTimeoutsDisplacementReleasesSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyOfHandle := *h
+	// The SUT edits session_timeout; session_autoclose still holds the
+	// applied value and goes back before the refusal.
 	ctr.timeout = 45
 	if err := h.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal(err)
+	}
+	if ctr.timeout != 45 || ctr.autoclose != 300 {
+		t.Fatalf("displaced restore left timeout %d, autoclose %d", ctr.timeout, ctr.autoclose)
 	}
 	next, err := overrideTimeouts(t.Context(), fs.Core, requested)
 	if err != nil {

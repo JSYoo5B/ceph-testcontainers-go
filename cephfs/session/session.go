@@ -153,8 +153,10 @@ func overrideTimeouts(ctx context.Context, fs *fsbase.Core, requested Limits) (*
 // idempotent across handle copies. A value that is neither the applied nor the
 // captured one is an outside edit and is refused rather than overwritten.
 //
-// An outside edit releases the slot. All handle copies retain the
-// ceph.ErrInvalidRequest refusal.
+// After an outside edit of one limit, Restore writes the captured value back
+// to the other limit when it still holds the applied value, then releases
+// the slot. All handle copies retain the ceph.ErrInvalidRequest refusal. A
+// failed write-back keeps the slot, so Restore can be retried.
 //
 //purpose:condition,lifetime
 func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
@@ -172,11 +174,23 @@ func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if !ownedSessionValue(current.Timeout, state.previous.Timeout, state.applied.Timeout) ||
-				!ownedSessionValue(current.Autoclose, state.previous.Autoclose, state.applied.Autoclose) {
-				return state.Displace(fmt.Errorf("CephFS session timeouts changed outside this override: %+v", current))
+			if ownedSessionValue(current.Timeout, state.previous.Timeout, state.applied.Timeout) &&
+				ownedSessionValue(current.Autoclose, state.previous.Autoclose, state.applied.Autoclose) {
+				return writeLimits(ctx, fs.Volumes(), fsID, current, state.previous)
 			}
-			return writeLimits(ctx, fs.Volumes(), fsID, current, state.previous)
+			back := current
+			if current.Timeout == state.applied.Timeout {
+				back.Timeout = state.previous.Timeout
+			}
+			if current.Autoclose == state.applied.Autoclose {
+				back.Autoclose = state.previous.Autoclose
+			}
+			if back != current {
+				if err := writeLimits(ctx, fs.Volumes(), fsID, current, back); err != nil {
+					return err
+				}
+			}
+			return state.Displace(fmt.Errorf("CephFS session timeouts changed outside this override: %+v", current))
 		},
 		Forget: func() { delete(overrides().timeouts, fs) },
 	})
