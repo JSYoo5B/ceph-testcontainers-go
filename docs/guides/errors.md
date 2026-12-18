@@ -227,7 +227,7 @@ Counter reads report `ceph.ErrCounterMissing` for a group without current
 rows, `ceph.ErrSampleChanged` when the source or row set changes, and
 `ceph.ErrCounterMalformed` for inconsistent data or schema.
 A restart or stop of the sampled daemon during the read is a change of the source.
-`OSDContainer.EffectiveConfig` reports a process change with `ceph.ErrSampleChanged` too.
+`OSDContainer.EffectiveConfig` reports a process change with `ceph.ErrSampleChanged` too, and `Observer.CRUSHHierarchy` reports an OSDMap epoch or OSD identity change with it.
 A daemon that is not running when a counter read or `OSDContainer.EffectiveConfig` starts is refused with `ceph.ErrInvalidRequest` and does not match `ceph.ErrSampleChanged`.
 `ceph.ErrCounterUnsupported` means the requested group has no distribution.
 On Ceph 19.2.7, 20.2.5 and 21.2.0, the MON's `mon` group appeared in

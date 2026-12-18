@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -50,8 +51,13 @@ type CRUSHPool struct {
 	Placement *PoolPlacement
 }
 
-// CRUSHHierarchy reads the cluster's CRUSH buckets, leaves and pool rules.
-// It refuses an FSID or epoch change and checks owned OSD registrations.
+// CRUSHHierarchy reads the cluster's CRUSH buckets, leaves and pool rules
+// between two OSDMap reads. It refuses an FSID change. An OSDMap epoch change
+// or a change of an OSD's identity between the two reads returns an error
+// that matches ErrSampleChanged; a new read can succeed. A native OSD whose
+// UUID differs from the fixture's registration of that ID returns an error
+// that names the owned registration. Both differ from the error of a native
+// document that does not decode or contradicts itself.
 // Unlinked devices and parentless buckets remain visible without an inferred
 // parent. Unreferenced deviceN placeholders for gaps in the OSDMap are
 // omitted. A dangling child reference, cycle or other unknown OSD fails the read.
@@ -90,6 +96,9 @@ func (o *Observer) CRUSHHierarchy(ctx context.Context) (CRUSHHierarchy, error) {
 			return zero, err
 		}
 		result, err := joinHierarchy(before, data, after, rules, s.fsid, c)
+		if errors.Is(err, ErrSampleChanged) || errors.Is(err, errCRUSHOwnedOSD) {
+			return zero, err
+		}
 		if err != nil {
 			return zero, s.decodeFailed(ctx, err)
 		}
@@ -97,7 +106,18 @@ func (o *Observer) CRUSHHierarchy(ctx context.Context) (CRUSHHierarchy, error) {
 	})
 }
 
-// joinHierarchy checks map and OSD identity. The caller holds Container.mu.
+var (
+	// errCRUSHChanged is the error of an OSDMap epoch or OSD identity change
+	// between the two OSDMap reads of a CRUSH hierarchy.
+	errCRUSHChanged = fmt.Errorf("OSDMap epoch or OSD identity changed during the CRUSH hierarchy read: %w", ErrSampleChanged)
+	// errCRUSHOwnedOSD is the error of a native OSD whose identity differs
+	// from the fixture's registration of that ID.
+	errCRUSHOwnedOSD = errors.New("native OSD identity differs from the owned OSD registration in the CRUSH hierarchy read")
+)
+
+// joinHierarchy checks map and OSD identity. A native document that does not
+// decode or contradicts itself returns another error than errCRUSHChanged
+// and errCRUSHOwnedOSD. The caller holds Container.mu.
 func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, cluster *Container) (CRUSHHierarchy, error) {
 	var zero CRUSHHierarchy
 	invalid := errors.New("inconsistent native CRUSH hierarchy")
@@ -120,15 +140,20 @@ func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, c
 			continue
 		}
 		if first.epoch != dump.epoch || len(first.osds) != len(dump.osds) {
-			return zero, invalid
+			return zero, errCRUSHChanged
 		}
 		for id, osd := range dump.osds {
-			if osd.UUID == "" || first.osds[id] != osd {
+			if osd.UUID == "" {
 				return zero, invalid
 			}
+			if first.osds[id] != osd {
+				return zero, errCRUSHChanged
+			}
 			if cluster.fleet.osdHandles.get(id) != nil {
-				if _, err := cluster.fleet.osdHandles.ownedState(dump, id); err != nil {
+				if _, err := cluster.fleet.osdHandles.ownedState(dump, id); errors.Is(err, errUnreadableOSDUUID) {
 					return zero, invalid
+				} else if err != nil {
+					return zero, errCRUSHOwnedOSD
 				}
 			}
 		}

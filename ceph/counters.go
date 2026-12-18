@@ -17,9 +17,10 @@ var (
 	ErrCounterMissing = errors.New("counter group missing")
 	// ErrSampleChanged means the source of a sample changed between the reads
 	// that bracket it: the sampled daemon process (its container ID or start
-	// time), the row set of a counter schema, or the rank, session or replay
-	// assignment that the read selected. A daemon that stops during the read
-	// is a change too. A new sample can succeed.
+	// time), the row set of a counter schema, the rank, session or replay
+	// assignment that the read selected, or the OSDMap epoch or OSD identity
+	// of a CRUSH hierarchy read. A daemon that stops during the read is a
+	// change too. A new sample can succeed.
 	ErrSampleChanged = errors.New("sample source changed")
 	// ErrCounterMalformed means a native response or its schema is inconsistent.
 	ErrCounterMalformed = errors.New("invalid native counters")

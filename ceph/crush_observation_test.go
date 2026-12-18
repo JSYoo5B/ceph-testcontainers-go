@@ -1,6 +1,7 @@
 package ceph
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -29,5 +30,21 @@ func TestCRUSHDeviceGap(t *testing.T) {
 		if err := new(CRUSHHierarchy).decodeTree([]byte(bad), dump); err == nil {
 			t.Fatal("accepted foreign device or dangling reference")
 		}
+	}
+}
+
+func TestCRUSHHierarchyEpochChangeIsNotADecodeFailure(t *testing.T) {
+	before := []byte(`{"epoch":3,"fsid":"cluster","flags":"","pools":[],"osds":[{"osd":0,"uuid":"first","weight":1,"up":1,"in":1}]}`)
+	after := []byte(strings.Replace(string(before), `"epoch":3`, `"epoch":4`, 1))
+	tree := []byte(`{"devices":[{"id":0,"name":"osd.0"}],"buckets":[{"id":-1,"name":"default","type_name":"root","weight":0,"items":[]}]}`)
+	if _, err := joinHierarchy(before, tree, before, nil, "cluster", &Container{}); err != nil {
+		t.Fatalf("stable epoch: %v", err)
+	}
+	h, err := joinHierarchy(before, tree, after, nil, "cluster", &Container{})
+	if !errors.Is(err, ErrSampleChanged) || err.Error() == "inconsistent native CRUSH hierarchy" || h.Epoch != 0 || h.Buckets != nil {
+		t.Fatalf("epoch change: %+v %v", h, err)
+	}
+	if _, err := joinHierarchy(before, tree, []byte("{"), nil, "cluster", &Container{}); err == nil || errors.Is(err, ErrSampleChanged) {
+		t.Fatalf("undecodable OSDMap: %v", err)
 	}
 }
