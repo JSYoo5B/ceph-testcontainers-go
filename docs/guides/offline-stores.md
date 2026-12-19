@@ -10,9 +10,23 @@ a repair procedure or choose which native mutations are correct.
 Select `ceph.OSDStorage{}.WithVolume()` before starting the cluster. Detach
 removes the OSD container and retains its store and MON registration. Open a
 tool attachment with an explicit image containing the required native tools
-and the Python supervisor. The tool container has no cluster network or
-credentials supplied by the fixture. Its store path is inside that container,
-not on the client machine or Docker host.
+and the Python supervisor. The fixture supplies no cluster network, cluster
+`ceph.conf` or admin credentials to the tool. The OSD's own keyring remains
+in its store. The store path is inside the tool container.
+
+Before detaching, check `docker version` and `printenv DOCKER_API_VERSION`
+in the test environment. Mounting only the selected directory requires
+Docker API **1.45 or newer** on both the engine and the effective client.
+Even a newer engine can receive requests pinned to 1.43. Remove an obsolete
+pin with `unset DOCKER_API_VERSION` and restart the test process to allow
+negotiation. If the engine itself is too old, use a newer engine.
+
+`OpenOfflineTool` checks the client API before creating the tool. An
+incompatible version returns `ceph.ErrEnvironmentUnavailable` and leaves
+the OSD detached. Detach and Reopen alone do not require subpath mounts.
+After a failed open, close any non-nil tool with a fresh context. Only
+after cleanup succeeds (or if no tool was returned) can you retry the open
+or call `detached.Reopen` to bring the OSD back without a tool.
 
 The official image includes `ceph-bluestore-tool`, `ceph-objectstore-tool`
 and `ceph-kvstore-tool`, as well as the supervisor requirements. Select a tag
@@ -26,8 +40,15 @@ if err != nil {
 }
 tool, err := detached.OpenOfflineTool(ctx, toolImage)
 if err != nil {
-    // A non-nil tool still owns partial setup; close it or terminate the cluster.
-    return err
+    cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+    defer cancel()
+    if tool != nil {
+        if closeErr := tool.Close(cleanup); closeErr != nil {
+            return errors.Join(err, closeErr) // retain ownership for cluster teardown
+        }
+    }
+    _, reopenErr := detached.Reopen(cleanup)
+    return errors.Join(err, reopenErr)
 }
 result, runErr := tool.Run(ctx, ceph.NativeCommand{
     Argv: []string{"ceph-bluestore-tool", "fsck", "--path", tool.StorePath()},
@@ -44,10 +65,19 @@ reopened, err := detached.Reopen(ctx)
 ```
 
 Only the selected OSD directory is attached. Sibling OSD directories and
-fixture-owned checkpoints are outside the attachment. Use native
-`ceph-objectstore-tool` commands for PG export/import or object deletion;
-their output and effects still need scenario-specific assertions after
-Reopen. A successful tool command alone does not establish data recovery.
+fixture-owned checkpoints are outside the attachment. To list placement
+groups, pass the following command as separate arguments to `tool.Run`
+while the attachment is open. Use `--no-mon-config` with
+`ceph-objectstore-tool` to skip monitor configuration lookup in isolation.
+
+```sh
+ceph-objectstore-tool --data-path /store --no-mon-config --op list-pgs
+```
+
+[The OSD integration test](../../internal/integration/osd_offline_integration_test.go)
+uses the same flag for PG export and import. It **deletes an object and
+removes the PG** before importing the saved PG, compares the restored
+payload and checks data after reopening. Use disposable test data.
 
 Container-local stores disappear with their containers, tmpfs depends on its
 keeper, MemStore lives in the daemon process, and device-backed stores have
@@ -110,7 +140,10 @@ address and volume generation, and returns a `DetachedMonitor`.
 
 Use `detached.OpenOfflineTool(ctx, toolImage)` and its `StorePath`, `Run` and
 `Close` methods as above, with `ceph-kvstore-tool` arguments for the MON's
-RocksDB store. Close the attachment before `detached.Reopen(ctx)`. Reopen
+RocksDB store. The direct `ceph-kvstore-tool rocksdb` operations on the MON
+store in [the MON integration test](../../internal/integration/mon_offline_integration_test.go)
+run without `--no-mon-config`. They access the database directly.
+Close the attachment before `detached.Reopen(ctx)`. Reopen
 uses the existing store and address and waits for the MON to rejoin; it does
 not bootstrap a new cluster or remove and re-add the member. Its return
 confirms that the reopened MON is in quorum; other members may rejoin later.
