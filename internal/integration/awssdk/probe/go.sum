@@ -2,8 +2,8 @@ github.com/aws/aws-sdk-go-v2 v1.51.0 h1:YgeTMmAOHJmbxHhosw6etjGEKjceZZ82MsSBeSFJ
 github.com/aws/aws-sdk-go-v2 v1.51.0/go.mod h1:mqpP5DVsc4MthqzeVMC+f2KBfAnF0wJxjw5FND0SMes=
 github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.0 h1:T7qt9iAqlOoYVaZMT4AN1f8Yp2o6aHpIQmEDJVMctwQ=
 github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.0/go.mod h1:z4XjcMSbYmUliI8c3ggtYupv2ovwGvNniZDwHWP0TUo=
-github.com/aws/aws-sdk-go-v2/credentials v1.22.0 h1:9sMEtEn9plN3qHWH9MdsppyD4/16cZvk3x38SnWSxzU=
-github.com/aws/aws-sdk-go-v2/credentials v1.22.0/go.mod h1:wR/MQ/PpkqJguFvvgWfYfw3KpCqds7p5aMNYbuGx9v4=
+github.com/aws/aws-sdk-go-v2/credentials v1.22.1 h1:EQEZIZAjuPXNqkhn3QWfjLmFeHcRjhFGjog1zeLLhKE=
+github.com/aws/aws-sdk-go-v2/credentials v1.22.1/go.mod h1:RhruHLnNnFtVIM/0zhJnThvzosMdPZuf9Tr0AOaQKt0=
 github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18 h1:VdmjiBQw5Z24o47SU36UP30ylBJs0XG7ZtTmsEIHFrs=
 github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18/go.mod h1:QKTWY/Jc2aKbQNGM1hfedGsIKuY07Gjuid0QatCRjOw=
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.18 h1:L2IWjWujCWZViuktoieVECY9b1U4nMNBYzyDXeqPPfM=
@@ -20,7 +20,7 @@ github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.0 h1:2jkp+gLAc500vT
 github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.0/go.mod h1:3djBtWgWTzWxI7/MXDv+zEGz+mByFEp3iOwbz4zcw/s=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1 h1:2FGIOPdYXmUA2rhzlvwH/ZNpE7kz+ho6lgb+MDb8BIw=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1/go.mod h1:im1eICXIRrFXboR6l88SKBWrWPBTZTUF/yZay4YQtf8=
-github.com/aws/aws-sdk-go-v2/service/sts v1.57.0 h1:d4PKeOuLIrP362B2MtoU3mOqWpQlUPahss+pfxT/B4o=
-github.com/aws/aws-sdk-go-v2/service/sts v1.57.0/go.mod h1:oW/HpKHnY/QqEv8bTh9/zgN8SjdEzaD48Pntm2J7Ld4=
+github.com/aws/aws-sdk-go-v2/service/sts v1.57.1 h1:izfHOEOecFsV+0HkLATGP7ulI2r/j1vEqsLq/6eZ7gQ=
+github.com/aws/aws-sdk-go-v2/service/sts v1.57.1/go.mod h1:llGMAyca+59rgRYZymX1/AS0u0J+QvESJCNzdj8fRnA=
 github.com/aws/smithy-go v1.31.0 h1:3UFIb1khhlIxojO6NfH6E8OpPISTXNKYv2aYAGxOW6A=
 github.com/aws/smithy-go v1.31.0/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
