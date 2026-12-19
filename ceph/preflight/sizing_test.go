@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -95,5 +96,18 @@ func TestSizingEnginePartialSample(t *testing.T) {
 	r, err := c.observeResources(t.Context(), "essential", sharedPlan(), b)
 	if err == nil || r.Memory.Margin != nil || r.Memory.Demand != 4800 || *r.Disk.Margin != 260 || ctr.terminated != 1 {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestSizingRejectsBlankImageBeforeEngineSelection(t *testing.T) {
+	c := checker{engine: func(context.Context) (engineClient, error) {
+		t.Fatal("selected Docker for a blank image")
+		return nil, nil
+	}}
+	for _, image := range []string{"", " \t"} {
+		r, err := c.observeResources(t.Context(), image, sharedPlan(), ResourceBudget{})
+		if !errors.Is(err, ceph.ErrInvalidRequest) || r.Memory.Demand != 4800 || r.Disk.Demand != 640 {
+			t.Fatalf("image %q: report %+v, error %v", image, r, err)
+		}
 	}
 }

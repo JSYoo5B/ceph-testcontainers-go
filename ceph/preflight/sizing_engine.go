@@ -26,6 +26,9 @@ func (c checker) observeResources(ctx context.Context, image string, p FixturePl
 	if r.Unsupported != "" {
 		return r, nil
 	}
+	if strings.TrimSpace(image) == "" {
+		return r, failure(ceph.ErrInvalidRequest, "sizing requires an essential image")
+	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	info, err := c.check(ctx, Request{})
@@ -34,9 +37,6 @@ func (c checker) observeResources(ctx context.Context, image string, p FixturePl
 	}
 	if info.Verdict(CapabilityEngine) != StateObserved || !matchesPlatform(info.Engine, p.Architecture) {
 		return r, failure(ceph.ErrEnvironmentUnavailable, "selected engine unavailable or outside planned platform")
-	}
-	if strings.TrimSpace(image) == "" {
-		return r, failure(ceph.ErrInvalidRequest, "sizing requires an essential image")
 	}
 	resources := resources{report: &Report{}}
 	helper, err := resources.container(ctx, c.prober(), "sizing", image, ceph.WithIdleEntrypoint())
