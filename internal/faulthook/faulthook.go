@@ -77,7 +77,7 @@ type Held struct {
 }
 
 type hooks interface {
-	CheckZoneCrash(context.Context, *ceph.Container, string) error
+	CheckZoneCrash(context.Context, *ceph.Container, string) (func(ctx context.Context, verify bool) error, error)
 	ZoneTargets(context.Context, *ceph.Container, string) (ceph.ZoneLayout, string, []testcontainers.Container, error)
 	EnrollZone(context.Context, *ceph.Container, testcontainers.Container) error
 	Reserve(ctx context.Context, c *ceph.Container, kind, key string) (any, any, error)
@@ -310,7 +310,7 @@ func EnrollZone(ctx context.Context, c *ceph.Container, ctr testcontainers.Conta
 	return get().EnrollZone(ctx, c, ctr)
 }
 
-// CheckZoneCrash refuses outstanding instance faults under the topology lock.
-func CheckZoneCrash(ctx context.Context, c *ceph.Container, id string) error {
+// CheckZoneCrash checks instance faults and returns a MON endpoint pin under the topology lock.
+func CheckZoneCrash(ctx context.Context, c *ceph.Container, id string) (func(ctx context.Context, verify bool) error, error) {
 	return get().CheckZoneCrash(ctx, c, id)
 }

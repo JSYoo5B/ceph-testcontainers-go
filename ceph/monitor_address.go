@@ -71,42 +71,48 @@ func keepMonitorAddress(network string) testcontainers.CustomizeRequestOption {
 			if recorded == nil {
 				return nil
 			}
-			_, err := monitorEndpoint(ctx, ctr.GetContainerID(), network, func(docker networkLinkClient, running bool, current *dockernetwork.EndpointSettings) error {
-				switch {
-				case running:
-					reconnectPending = false
-					// Start does nothing to a running container.
-					return nil
-				case current == nil && !reconnectPending:
-					return invalid(fmt.Errorf("MON container is detached from %s, as by InterruptNetwork; restore its endpoint before starting it", network))
-				case current != nil && current.IPAMConfig != nil && (current.IPAMConfig.IPv4Address.IsValid() || current.IPAMConfig.IPv6Address.IsValid()):
-					if current.IPAMConfig.IPv4Address == recorded.IPAMConfig.IPv4Address && current.IPAMConfig.IPv6Address == recorded.IPAMConfig.IPv6Address {
-						reconnectPending = false
-						return nil
-					}
-					reconnectPending = false
-					return fmt.Errorf("MON endpoint on %s requests %s, not the monmap address %s", network, current.IPAMConfig.IPv4Address, recorded.IPAMConfig.IPv4Address)
-				}
-				if current != nil {
-					// Claim before dispatch: a lost reply can leave the endpoint
-					// detached even when Disconnect returns an error.
-					reconnectPending = true
-					if _, err := docker.NetworkDisconnect(ctx, network, mobycl.NetworkDisconnectOptions{Container: ctr.GetContainerID()}); err != nil {
-						return err
-					}
-				}
-				_, err := docker.NetworkConnect(ctx, network, mobycl.NetworkConnectOptions{Container: ctr.GetContainerID(), EndpointConfig: recorded.Copy()})
-				if err == nil {
-					reconnectPending = false
-				}
-				return err
-			})
-			if err != nil {
-				return fmt.Errorf("keep MON address %s: %w", recorded.IPAMConfig.IPv4Address, err)
-			}
-			return nil
+			return pinMonitorEndpoint(ctx, ctr.GetContainerID(), network, recorded, &reconnectPending)
 		}},
 	})
+}
+
+// pinMonitorEndpoint is the endpoint-only part of a MON restart. The
+// caller serializes retries and keeps pending reconnect ownership across them.
+func pinMonitorEndpoint(ctx context.Context, id, network string, recorded *dockernetwork.EndpointSettings, reconnectPending *bool) error {
+	_, err := monitorEndpoint(ctx, id, network, func(docker networkLinkClient, running bool, current *dockernetwork.EndpointSettings) error {
+		switch {
+		case running:
+			*reconnectPending = false
+			// Start does nothing to a running container.
+			return nil
+		case current == nil && !*reconnectPending:
+			return invalid(fmt.Errorf("MON container is detached from %s, as by InterruptNetwork; restore its endpoint before starting it", network))
+		case current != nil && current.IPAMConfig != nil && (current.IPAMConfig.IPv4Address.IsValid() || current.IPAMConfig.IPv6Address.IsValid()):
+			if current.IPAMConfig.IPv4Address == recorded.IPAMConfig.IPv4Address && current.IPAMConfig.IPv6Address == recorded.IPAMConfig.IPv6Address {
+				*reconnectPending = false
+				return nil
+			}
+			*reconnectPending = false
+			return fmt.Errorf("MON endpoint on %s requests %s, not the monmap address %s", network, current.IPAMConfig.IPv4Address, recorded.IPAMConfig.IPv4Address)
+		}
+		if current != nil {
+			// Claim before dispatch: a lost reply can leave the endpoint
+			// detached even when Disconnect returns an error.
+			*reconnectPending = true
+			if _, err := docker.NetworkDisconnect(ctx, network, mobycl.NetworkDisconnectOptions{Container: id}); err != nil {
+				return err
+			}
+		}
+		_, err := docker.NetworkConnect(ctx, network, mobycl.NetworkConnectOptions{Container: id, EndpointConfig: recorded.Copy()})
+		if err == nil {
+			*reconnectPending = false
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("keep MON address %s: %w", recorded.IPAMConfig.IPv4Address, err)
+	}
+	return nil
 }
 
 // monitorEndpoint inspects the container and passes whether it runs and its

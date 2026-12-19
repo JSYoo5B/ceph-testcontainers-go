@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -414,4 +415,80 @@ else:
 		t.Fatalf("fresh client wants %s, got %d %q: %v", want, code, out, err)
 	}
 	t.Log(out)
+}
+
+// A client enrolling during a crash can take the MON's released address.
+// Restore must leave that client alone and retry the exact endpoint later.
+func testRegionalZoneMonitorAddress(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	zones := harness.RegionalZoneConfig(t).WithZones("a", "b", "c").WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"})
+	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialManagers().WithNoInitialOSDs()))
+	observer := harness.ObserveCluster(c)
+	for _, zone := range []string{"b", "a"} {
+		layout, err := c.Zones(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mon, _ := harness.ZoneMember(t, layout, "mon."+zone)
+		lease, err := fault.CrashZone(ctx, c, zone)
+		if lease != nil {
+			t.Cleanup(func() {
+				cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+				defer stop()
+				if err := lease.Restore(cleanup); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		image, _ := harness.IntegrationImages(t)
+		client, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image), c.WithClient(), c.WithZone("c"), ceph.WithIdleEntrypoint(), testcontainers.WithEndpointSettingsModifier(func(endpoints map[string]*dockernetwork.EndpointSettings) {
+			for _, ep := range endpoints {
+				ep.IPAMConfig = &dockernetwork.EndpointIPAMConfig{IPv4Address: mon.PublicAddress}
+			}
+		}))
+		if client != nil {
+			testcontainers.CleanupContainer(t, client)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr, err := client.ContainerIP(ctx)
+		if err != nil || addr != mon.PublicAddress.String() {
+			t.Fatalf("client address %s, want %s: %v", addr, mon.PublicAddress, err)
+		}
+		if err := lease.Restore(ctx); err == nil {
+			t.Fatalf("restored mon.%s while client holds %s", zone, addr)
+		} else {
+			t.Logf("occupied mon.%s address: %v", zone, err)
+		}
+		if err := client.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := lease.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			status, err := observer.QuorumStatus(ctx)
+			if err == nil && len(status.QuorumNames) == 3 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("mon.%s quorum %v: %v", zone, status.QuorumNames, err)
+			case <-time.After(time.Second):
+			}
+		}
+		layout, err = c.Zones(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, where := harness.ZoneMember(t, layout, "mon."+zone)
+		if where != zone || got != mon || len(layout.Unzoned) != 0 {
+			t.Fatalf("restored %+v in %s, want %+v in %s, unzoned %v", got, where, mon, zone, layout.Unzoned)
+		}
+	}
 }

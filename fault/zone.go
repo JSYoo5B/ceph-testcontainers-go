@@ -123,7 +123,9 @@ func PauseZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease,
 
 // CrashZone sends SIGKILL to running resident daemons without removing
 // membership. Restore restarts the original containers and enrolls their
-// new network namespaces. Restore any returned lease even on error.
+// new network namespaces. A MON must regain its recorded bridge address.
+// If another endpoint holds it, release that endpoint and retry Restore.
+// Restore any returned lease even on error.
 //
 //purpose:condition
 func CrashZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error) {
@@ -158,8 +160,10 @@ func affectZone(ctx context.Context, c *ceph.Container, zone string, crash bool)
 			if !state.Running || state.Paused {
 				continue
 			}
+			var pin func(ctx context.Context, verify bool) error
 			if crash {
-				if err := faulthook.CheckZoneCrash(ctx, c, id); err != nil {
+				pin, err = faulthook.CheckZoneCrash(ctx, c, id)
+				if err != nil {
 					return err
 				}
 			}
@@ -167,7 +171,7 @@ func affectZone(ctx context.Context, c *ceph.Container, zone string, crash bool)
 			if err != nil {
 				return err
 			}
-			effect := &zoneProcess{cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash}
+			effect := &zoneProcess{cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash, pin: pin}
 			if lease == nil {
 				lease = &ZoneLease{}
 			}
@@ -196,6 +200,7 @@ type zoneProcess struct {
 	ctr         testcontainers.Container
 	id, start   string
 	crash, done bool
+	pin         func(ctx context.Context, verify bool) error
 }
 
 func (p *zoneProcess) complete(ctx context.Context) (bool, error) {
@@ -249,7 +254,17 @@ func (p *zoneProcess) restore(ctx context.Context) error {
 			if state.StartedAt != p.start {
 				return fmt.Errorf("zone daemon %s stopped after another start", p.id)
 			}
+			if p.pin != nil {
+				if err := p.pin(ctx, false); err != nil {
+					return err
+				}
+			}
 			if _, err = docker.ContainerStart(ctx, p.id, mobycl.ContainerStartOptions{}); err != nil {
+				return err
+			}
+		}
+		if p.pin != nil {
+			if err := p.pin(ctx, true); err != nil {
 				return err
 			}
 		}

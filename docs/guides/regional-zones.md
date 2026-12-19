@@ -187,7 +187,11 @@ from `ceph mgr dump -f json` on an enrolled client on the surviving side.
   Incomplete enrollment blocks injection.
 - `PauseZone` freezes running resident daemons and resumes the same processes.
   `CrashZone` sends SIGKILL and restarts the same containers with retained
-  storage and renewed routing. This models process loss on one engine.
+  storage and renewed routing. Docker can reuse a stopped MON's address.
+  Restore requests the recorded monmap address and fails if it is occupied.
+  Release the competing endpoint and retry the same lease. Recovery uses
+  Docker without waiting for a responsive CLI or quorum.
+  This models process loss on one engine.
   It cannot reproduce power or disk loss. Volatile daemon state can be lost.
   Both include MON, MGR, OSD, MDS and RGW, including a MON sharing the CLI.
   Stopped or paused daemons, clients, helpers and remote endpoints are excluded.
@@ -200,7 +204,7 @@ from `ceph mgr dump -f json` on an enrolled client on the surviving side.
 
 On Linux IPv4 bridges with the official 20.2.5 essential, client,
 cephfs and rgw roles and the netem helper, run
-`go test -tags=all -timeout=45m -v ./internal/integration -run '^TestRegionalZone(Topology|Failover|LeaseOwnership|Services)$'`.
+`go test -tags=all -timeout=45m -v ./internal/integration -run '^TestRegionalZone(Topology|Failover|LeaseOwnership|MonitorAddress|Services)$'`.
 The concentrated topology is the control. Failover checks effective routes,
 one- and two-direction RTT changes, majority quorum, manager takeover,
 fresh RADOS sessions and retained data through isolation, pause and crash.

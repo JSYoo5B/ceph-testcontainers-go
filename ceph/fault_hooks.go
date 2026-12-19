@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -262,13 +264,13 @@ func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string) (Z
 		if z.Name != zone {
 			continue
 		}
-		// Restore in ascending address order so the bridge allocator can
-		// hand the bootstrap MON its original address before other daemons.
-		members := slices.Clone(z.Members)
-		slices.SortFunc(members, func(a, b ZoneEndpoint) int { return b.PublicAddress.Compare(a.PublicAddress) })
-		for _, m := range members {
-			if ctr := roster[m.ContainerID]; ctr != nil {
-				targets = append(targets, ctr)
+		// ZoneLease restores in reverse. Pin all MON addresses before
+		// dynamically addressed daemons get a chance to claim them.
+		for _, monitors := range []bool{false, true} {
+			for _, m := range z.Members {
+				if ctr := roster[m.ContainerID]; ctr != nil && strings.HasPrefix(m.Name, "mon.") == monitors {
+					targets = append(targets, ctr)
+				}
 			}
 		}
 	}
@@ -280,15 +282,47 @@ func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontaine
 	return c.boundary.enroll(ctx, ctr)
 }
 
-// CheckZoneCrash protects faults whose restoration needs the running instance.
+// CheckZoneCrash protects outstanding instance faults and captures the
+// restart preparation before another endpoint can displace the enrollment.
 // The caller holds Container.mu.
-func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) error {
+func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) (func(ctx context.Context, verify bool) error, error) {
 	name, found, err := c.faults.openInstanceFault(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if found {
-		return invalidRequest("restore the %s before crashing container %s", name, id)
+		return nil, invalidRequest("restore the %s before crashing container %s", name, id)
 	}
-	return nil
+	b := c.boundary
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m := b.enrolled[id]
+	if m == nil {
+		return nil, invalidRequest("lost zone enrollment for %s", id)
+	}
+	if !strings.HasPrefix(m.endpoint.name, "mon.") {
+		return nil, nil
+	}
+	network := b.planes[PublicNetworkPlane]
+	address := m.endpoint.addrs[PublicNetworkPlane]
+	check := func(_ networkLinkClient, running bool, ep *dockernetwork.EndpointSettings) error {
+		if !running || ep == nil || ep.IPAddress != address {
+			return fmt.Errorf("MON no longer running at %s", address)
+		}
+		return nil
+	}
+	endpoint, err := monitorEndpoint(ctx, id, network, check)
+	if err != nil {
+		return nil, err
+	}
+	recorded := dockerbridge.RestoreEndpoint(endpoint)
+	var pending bool
+	return func(ctx context.Context, verify bool) error {
+		if verify {
+			// A retry after an uncertain start can find the container already running.
+			_, err := monitorEndpoint(ctx, id, network, check)
+			return err
+		}
+		return pinMonitorEndpoint(ctx, id, network, recorded, &pending)
+	}, nil
 }
