@@ -41,6 +41,9 @@ ENTRY_OVERHEAD_SECONDS = 40  # compilation, test images and cleanup
 # Measured mean native seconds of a started periodic entry, for a draw
 # without any observed cost (no counters, or counters that cannot be read).
 FALLBACK_NATIVE_SECONDS = 185
+# Share of the observed means that the charge of a candidate without its own
+# timing observation is at least: 9 of 10, the upper decile.
+UNOBSERVED_QUANTILE = (9, 10)
 # Cells (release and image source) a draw takes: one supported-release
 # cell, the others from every cell, supported or historical.
 CELLS = 3
@@ -305,12 +308,22 @@ def split(size):
 
 def expected_seconds(candidates, rows):
     """Expected native seconds of each candidate: its observed mean, else the
-    median observed mean of the other candidates, else
-    FALLBACK_NATIVE_SECONDS; never more than its native bound."""
+    UNOBSERVED_QUANTILE of the observed means of the other candidates, else
+    FALLBACK_NATIVE_SECONDS; never more than its native bound.
+
+    An unobserved candidate's cost is unknown, not typical. Charging it the
+    median let first fit decreasing pack every unobserved candidate, all at
+    one equal cost, into groups of their own, so their errors added up on
+    each of the three cells. The upper quantile of the observed means bounds
+    the charge so that most measured candidates cost no more."""
     observed = {key: rows[key]['native_seconds'] / rows[key]['timed_attempts']
                 for key in candidates if key in rows and rows[key]['timed_attempts']}
     means = sorted(observed.values())
-    fallback = means[len(means) // 2] if means else FALLBACK_NATIVE_SECONDS
+    numerator, denominator = UNOBSERVED_QUANTILE
+    # Nearest rank: the smallest observed mean that at least this share of
+    # the observed means does not exceed.
+    fallback = (means[-(-len(means) * numerator // denominator) - 1] if means
+                else FALLBACK_NATIVE_SECONDS)
     return {key: round(min(item['native_seconds'], observed.get(key, fallback)), 3)
             for key, item in candidates.items()}
 
