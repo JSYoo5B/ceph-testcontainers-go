@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "fault",
-  "count": 111,
+  "count": 121,
   "types": {
     "fault.CPULimit": [
       "CPULimit.NanoCPUs field int64"
@@ -150,6 +150,24 @@
     ],
     "fault.PauseLease": [
       "PauseLease.ContainerID field string"
+    ],
+    "fault.ReplicationPath": [
+      "ReplicationPath.Daemon field testcontainers.Container",
+      "ReplicationPath.HTTPNetwork field string",
+      "ReplicationPath.Home field *ceph.Container",
+      "ReplicationPath.Peer field *ceph.Container",
+      "ReplicationPath.PeerGateway field testcontainers.Container"
+    ],
+    "fault.SiteLease": [
+      "SiteLease.ContainerIDs field []string"
+    ],
+    "fault.SiteLink": [
+      "SiteLink.From field Site",
+      "SiteLink.Paths field []ReplicationPath",
+      "SiteLink.To field Site"
+    ],
+    "fault.SiteLinkLease": [
+      "SiteLinkLease.Profiles field []*NetworkProfileLease"
     ]
   }
 }

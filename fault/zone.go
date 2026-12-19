@@ -17,7 +17,8 @@ import (
 // ZoneLease owns a snapshot of one zone fault. Keep membership and attachments
 // stable until Restore. Always restore a non-nil lease, even after an error.
 type ZoneLease struct {
-	undo []func(context.Context) error
+	undo      []func(context.Context) error
+	processes []*zoneProcess
 }
 
 // Restore retries all outstanding effects, including uncertain applications.
@@ -48,7 +49,7 @@ func IsolateZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLeas
 	var image string
 	err := faulthook.WithTopology(ctx, c, func() error {
 		var err error
-		layout, image, _, err = faulthook.ZoneTargets(ctx, c, zone)
+		layout, image, _, err = faulthook.ZoneTargets(ctx, c, zone, false, false)
 		return err
 	})
 	if err != nil {
@@ -98,7 +99,7 @@ func IsolateZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLeas
 	// A client can enroll between individual router reservations. Do not
 	// report a complete cut when the destination set changed underneath us.
 	err = faulthook.WithTopology(ctx, c, func() error {
-		current, _, _, err := faulthook.ZoneTargets(ctx, c, zone)
+		current, _, _, err := faulthook.ZoneTargets(ctx, c, zone, false, false)
 		if err != nil {
 			return err
 		}
@@ -118,7 +119,7 @@ func IsolateZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLeas
 //
 //purpose:condition
 func PauseZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error) {
-	return affectZone(ctx, c, zone, false)
+	return affectZone(ctx, c, zone, false, false)
 }
 
 // CrashZone sends SIGKILL to running resident daemons without removing
@@ -129,16 +130,16 @@ func PauseZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease,
 //
 //purpose:condition
 func CrashZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error) {
-	return affectZone(ctx, c, zone, true)
+	return affectZone(ctx, c, zone, true, false)
 }
 
-func affectZone(ctx context.Context, c *ceph.Container, zone string, crash bool) (*ZoneLease, error) {
+func affectZone(ctx context.Context, c *ceph.Container, zone string, crash, site bool) (*ZoneLease, error) {
 	if err := requireCluster(c, "zone process fault"); err != nil {
 		return nil, err
 	}
 	var lease *ZoneLease
 	err := faulthook.WithTopology(ctx, c, func() error {
-		_, _, targets, err := faulthook.ZoneTargets(ctx, c, zone)
+		_, _, targets, err := faulthook.ZoneTargets(ctx, c, zone, site, false)
 		if err != nil {
 			return err
 		}
@@ -157,6 +158,9 @@ func affectZone(ctx context.Context, c *ceph.Container, zone string, crash bool)
 			if state == nil || state.Restarting || info.Container.ID != id {
 				return nshelper.InvalidRequest("unstable zone daemon %s", id)
 			}
+			if site && (!state.Running || state.Paused) {
+				return nshelper.InvalidRequest("site daemon %s is already stopped or paused", id)
+			}
 			if !state.Running || state.Paused {
 				continue
 			}
@@ -174,6 +178,9 @@ func affectZone(ctx context.Context, c *ceph.Container, zone string, crash bool)
 			effect := &zoneProcess{cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash, pin: pin}
 			if lease == nil {
 				lease = &ZoneLease{}
+			}
+			if site {
+				lease.processes = append(lease.processes, effect)
 			}
 			lease.undo = append(lease.undo, effect.restore)
 			if crash {

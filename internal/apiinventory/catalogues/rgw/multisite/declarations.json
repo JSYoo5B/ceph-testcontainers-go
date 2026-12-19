@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/multisite",
-  "count": 77,
+  "count": 78,
   "entries": [
     {
       "current": "rgw/multisite.BucketPolicyWatch",
@@ -224,6 +224,14 @@
       "signature": "func(ctx context.Context, name string, args ...string) ([]byte, error)",
       "receiver": "*Fixture",
       "proposed": "rgw/multisite.Fixture.ZoneAdmin",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/multisite.Fixture.ZonePath",
+      "kind": "method",
+      "signature": "func(ctx context.Context, home, peer string) (fault.ReplicationPath, error)",
+      "receiver": "*Fixture",
+      "proposed": "rgw/multisite.Fixture.ZonePath",
       "decision": "baseline"
     },
     {

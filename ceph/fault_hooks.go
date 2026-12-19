@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -230,25 +233,37 @@ func (faultHooks) JudgeDeviceChain(ctx context.Context, c *Container, hostPath s
 // ZoneTargets takes a Docker-only snapshot under the topology lock. Only
 // containers from this cluster's daemon roster can become process targets.
 // The caller holds Container.mu.
-func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string) (ZoneLayout, string, []testcontainers.Container, error) {
+func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string, site, mirrorTargets bool) (ZoneLayout, string, []testcontainers.Container, error) {
 	if c.closed {
 		return ZoneLayout{}, "", nil, errClusterTerminated
 	}
 	b := c.boundary
-	if b == nil || !b.settings.declares(zone) {
-		return ZoneLayout{}, "", nil, invalidRequest("undeclared zone %q", zone)
-	}
-	layout, err := b.layout(ctx)
-	if err != nil {
-		return ZoneLayout{}, "", nil, err
-	}
-	if len(layout.Unzoned) != 0 {
-		return ZoneLayout{}, "", nil, invalidRequest("incomplete zone enrollment: %v", layout.Unzoned)
+	var layout ZoneLayout
+	var image string
+	if !site {
+		if b == nil || !b.settings.declares(zone) {
+			return ZoneLayout{}, "", nil, invalidRequest("undeclared zone %q", zone)
+		}
+		var err error
+		layout, err = b.layout(ctx)
+		if err != nil {
+			return ZoneLayout{}, "", nil, err
+		}
+		if len(layout.Unzoned) != 0 {
+			return ZoneLayout{}, "", nil, invalidRequest("incomplete zone enrollment: %v", layout.Unzoned)
+		}
+		image = b.settings.helperImage
 	}
 	roster := map[string]testcontainers.Container{}
-	add := func(_, _ string, ctr testcontainers.Container) {
+	monitors := map[string]bool{}
+	add := func(role, _ string, ctr testcontainers.Container) {
+		if mirrorTargets && role == "rgw" {
+			return
+		}
 		if ctr != nil {
-			roster[ctr.GetContainerID()] = ctr
+			id := ctr.GetContainerID()
+			roster[id] = ctr
+			monitors[id] = role == "mon"
 		}
 	}
 	topology := c.monitorTopology()
@@ -259,27 +274,49 @@ func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string) (Z
 			add("", "", osd.Container)
 		}
 	}
-	var targets []testcontainers.Container
+	// Mirror clients initiate sessions to native Ceph endpoints. Other
+	// mirror clients and gateways are never servers for those sessions.
+	if !mirrorTargets {
+		r := residents(c)
+		r.Lock()
+		maps.Copy(roster, r.daemons)
+		r.Unlock()
+	}
+	selected := map[string]bool{}
 	for _, z := range layout.Zones {
-		if z.Name != zone {
-			continue
-		}
-		// ZoneLease restores in reverse. Pin all MON addresses before
-		// dynamically addressed daemons get a chance to claim them.
-		for _, monitors := range []bool{false, true} {
+		if z.Name == zone {
 			for _, m := range z.Members {
-				if ctr := roster[m.ContainerID]; ctr != nil && strings.HasPrefix(m.Name, "mon.") == monitors {
-					targets = append(targets, ctr)
-				}
+				selected[m.ContainerID] = true
 			}
 		}
 	}
-	return layout, b.settings.helperImage, targets, nil
+	var targets []testcontainers.Container
+	// Undo runs in reverse. Restore every MON before dynamic addresses.
+	ids := slices.Sorted(maps.Keys(roster))
+	for _, mon := range []bool{false, true} {
+		for _, id := range ids {
+			if (site || selected[id]) && monitors[id] == mon {
+				targets = append(targets, roster[id])
+			}
+		}
+	}
+	return layout, image, targets, nil
 }
 
 // EnrollZone repairs the route graph for a restarted daemon without Ceph CLI access.
 func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontainers.Container) error {
-	return c.boundary.enroll(ctx, ctr)
+	if err := c.boundary.recoverEndpoint(ctx, ctr.GetContainerID(), false); err != nil {
+		return err
+	}
+	r := residents(c)
+	r.Lock()
+	defer r.Unlock()
+	for b := range r.peers[ctr.GetContainerID()] {
+		if err := b.recoverEndpoint(ctx, ctr.GetContainerID(), true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // CheckZoneCrash protects outstanding instance faults and captures the
@@ -294,19 +331,32 @@ func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) (
 		return nil, invalidRequest("restore the %s before crashing container %s", name, id)
 	}
 	b := c.boundary
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	m := b.enrolled[id]
-	if m == nil {
-		return nil, invalidRequest("lost zone enrollment for %s", id)
+	network := c.staticFacts().NetworkName
+	var address netip.Addr
+	if b == nil {
+		mon := false
+		c.monitorTopology().diagnosticDaemons(false, func(role, _ string, ctr testcontainers.Container) {
+			if role == "mon" && ctr != nil && ctr.GetContainerID() == id {
+				mon = true
+			}
+		})
+		if !mon {
+			return nil, nil
+		}
+	} else {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		m := b.enrolled[id]
+		if m == nil {
+			return nil, invalidRequest("lost zone enrollment for %s", id)
+		}
+		if !strings.HasPrefix(m.endpoint.name, "mon.") {
+			return nil, nil
+		}
+		address = m.endpoint.addrs[PublicNetworkPlane]
 	}
-	if !strings.HasPrefix(m.endpoint.name, "mon.") {
-		return nil, nil
-	}
-	network := b.planes[PublicNetworkPlane]
-	address := m.endpoint.addrs[PublicNetworkPlane]
 	check := func(_ networkLinkClient, running bool, ep *dockernetwork.EndpointSettings) error {
-		if !running || ep == nil || ep.IPAddress != address {
+		if !running || ep == nil || !ep.IPAddress.Is4() || address.IsValid() && ep.IPAddress != address {
 			return fmt.Errorf("MON no longer running at %s", address)
 		}
 		return nil
@@ -315,6 +365,7 @@ func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) (
 	if err != nil {
 		return nil, err
 	}
+	address = endpoint.IPAddress
 	recorded := dockerbridge.RestoreEndpoint(endpoint)
 	var pending bool
 	return func(ctx context.Context, verify bool) error {

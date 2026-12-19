@@ -115,3 +115,39 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	return lease, err
 }
+
+// ZonePath selects both gateways on the private HTTP bridge for a site
+// link. The two zone names identify endpoints, independent of site membership.
+//
+//purpose:handoff
+func (f *Fixture) ZonePath(ctx context.Context, home, peer string) (fault.ReplicationPath, error) {
+	var path fault.ReplicationPath
+	if f == nil || home == peer {
+		return path, servicehook.Invalid(errors.New("expected distinct multisite zones"))
+	}
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
+		return path, err
+	}
+	defer f.topologyMu.Unlock()
+	if f.closed || f.httpNetwork == nil {
+		return path, servicehook.Invalid(errors.New("expected live multisite HTTP bridge"))
+	}
+	for _, z := range f.zoneStates() {
+		if z.Gateway == nil {
+			continue
+		}
+		switch z.Name {
+		case home:
+			path.Home = z.cluster
+			path.Daemon = z.Gateway
+		case peer:
+			path.Peer = z.cluster
+			path.PeerGateway = z.Gateway
+		}
+	}
+	if path.Home == nil || path.Peer == nil {
+		return fault.ReplicationPath{}, servicehook.Invalid(errors.New("missing multisite gateway"))
+	}
+	path.HTTPNetwork = f.httpNetwork.Name
+	return path, nil
+}

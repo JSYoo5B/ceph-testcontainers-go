@@ -78,7 +78,8 @@ type Held struct {
 
 type hooks interface {
 	CheckZoneCrash(context.Context, *ceph.Container, string) (func(ctx context.Context, verify bool) error, error)
-	ZoneTargets(context.Context, *ceph.Container, string) (ceph.ZoneLayout, string, []testcontainers.Container, error)
+	MirrorPeer(*ceph.Container, *ceph.Container, string) bool
+	ZoneTargets(context.Context, *ceph.Container, string, bool, bool) (ceph.ZoneLayout, string, []testcontainers.Container, error)
 	EnrollZone(context.Context, *ceph.Container, testcontainers.Container) error
 	Reserve(ctx context.Context, c *ceph.Container, kind, key string) (any, any, error)
 	Settle(c *ceph.Container, token any, network string, handle any, undo func(context.Context) error, complete func(context.Context) (bool, error)) (bool, error)
@@ -300,9 +301,12 @@ func JudgeDeviceChain(ctx context.Context, c *ceph.Container, device BlockDevice
 	return get().JudgeDeviceChain(ctx, c, device.HostPath, device.Major, device.Minor, device.SizeBytes, lease, raw)
 }
 
+// MirrorPeer checks the owner and configured peer of a mirror daemon.
+func MirrorPeer(home, peer *ceph.Container, id string) bool { return get().MirrorPeer(home, peer, id) }
+
 // ZoneTargets returns the layout, helper image and resident daemons under the topology lock.
-func ZoneTargets(ctx context.Context, c *ceph.Container, zone string) (ceph.ZoneLayout, string, []testcontainers.Container, error) {
-	return get().ZoneTargets(ctx, c, zone)
+func ZoneTargets(ctx context.Context, c *ceph.Container, zone string, site, mirrorTargets bool) (ceph.ZoneLayout, string, []testcontainers.Container, error) {
+	return get().ZoneTargets(ctx, c, zone, site, mirrorTargets)
 }
 
 // EnrollZone enrolls a restarted daemon.
