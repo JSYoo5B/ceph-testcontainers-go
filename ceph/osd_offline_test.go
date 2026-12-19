@@ -3,8 +3,13 @@ package ceph
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	mobycl "github.com/moby/moby/client"
 )
 
 func TestOSDOfflineAdmissionRejectsStaleAndCompetingAttachments(t *testing.T) {
@@ -99,5 +104,40 @@ func TestOfflineToolNativeInvocationCancelsBeforeTopologyCleanup(t *testing.T) {
 	}
 	if c.native.calls.registered() != 0 {
 		t.Fatal("confirmed offline cancellation remained owned")
+	}
+}
+
+func TestOSDOfflineVolumeSubpathAPI(t *testing.T) {
+	for _, tc := range []struct {
+		server, pin, effective string
+		supported              bool
+	}{
+		{"1.56", "1.43", "1.43", false},
+		{"1.56", "1.45", "1.45", true},
+		{"1.44", "", "1.44", false},
+		{"1.45", "", "1.45", true},
+	} {
+		t.Run("server-"+tc.server+"-pin-"+tc.pin, func(t *testing.T) {
+			t.Setenv("DOCKER_API_VERSION", tc.pin)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/_ping" {
+					t.Errorf("unexpected Docker request: %s", r.URL.Path)
+				}
+				w.Header().Set("API-Version", tc.server)
+			}))
+			defer server.Close()
+			docker, err := mobycl.New(mobycl.WithHost("tcp://"+server.Listener.Addr().String()), mobycl.WithAPIVersionFromEnv())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = docker.Close() }()
+			err = checkVolumeSubpath(t.Context(), docker)
+			if docker.ClientVersion() != tc.effective || (err == nil) != tc.supported {
+				t.Fatalf("client API %s, mount check: %v", docker.ClientVersion(), err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.effective) {
+				t.Fatalf("missing effective API: %v", err)
+			}
+		})
 	}
 }

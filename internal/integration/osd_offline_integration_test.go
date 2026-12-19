@@ -84,6 +84,20 @@ func TestOSDOfflineTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !t.Run("pinned-client", func(t *testing.T) {
+		t.Setenv("DOCKER_API_VERSION", "1.43")
+		tool, err := d.OpenOfflineTool(ctx, harness.OfflineToolImage(t, c))
+		if tool != nil || !errors.Is(err, ceph.ErrEnvironmentUnavailable) ||
+			!strings.Contains(err.Error(), "1.43") || !strings.Contains(err.Error(), "1.45") ||
+			!strings.Contains(err.Error(), "DOCKER_API_VERSION") {
+			t.Fatalf("expected API refusal before tool setup, got %v, %v", tool, err)
+		}
+		if !slices.Equal(before, toolIDs()) {
+			t.Fatal("API refusal changed offline attachments")
+		}
+	}) {
+		return
+	}
 	missingCtx, missingDone := context.WithTimeout(ctx, 3*time.Second)
 	// Reserved test hosts are excluded from CI image discovery: this image
 	// must fail here, not during the batch's successful-image preparation.
@@ -123,6 +137,7 @@ func TestOSDOfflineTools(t *testing.T) {
 	run("python3", "-c", `import os; assert sorted(os.listdir('/store')).count('whoami')==1; assert not os.path.exists('/store/../ceph-1'); assert not os.path.exists('/tc/osd-volume')`)
 	osdVolumeData(t, ctx, c, pool.Name, "sibling")
 	base := []string{"ceph-objectstore-tool", "--data-path", tool.StorePath(), "--no-mon-config"}
+	pgs := run(append(slices.Clone(base), "--op", "list-pgs")...)
 	listed := run(append(slices.Clone(base), "--op", "list")...).Stdout
 	var pgid, object string
 	for _, line := range strings.Split(string(listed), "\n") {
@@ -143,6 +158,9 @@ func TestOSDOfflineTools(t *testing.T) {
 	}
 	if pgid == "" || object == "" {
 		t.Fatalf("native list did not locate seeded object: %s", listed)
+	}
+	if !pgs.Complete() || !slices.Contains(strings.Fields(string(pgs.Stdout)), pgid) {
+		t.Fatalf("list-pgs missing seeded PG %s: %s", pgid, pgs.Stdout)
 	}
 	readArgs := append(slices.Clone(base), "--pgid", pgid, object, "get-bytes", "-")
 	payload := run(readArgs...).Stdout
