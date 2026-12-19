@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
@@ -222,4 +223,72 @@ func (faultHooks) JudgeDeviceChain(ctx context.Context, c *Container, hostPath s
 	}
 	v := c.judgeDeviceChain(ctx, device, lease, owner)
 	return osdChainOutcomeNames[v.outcome], v.detail
+}
+
+// ZoneTargets takes a Docker-only snapshot under the topology lock. Only
+// containers from this cluster's daemon roster can become process targets.
+// The caller holds Container.mu.
+func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string) (ZoneLayout, string, []testcontainers.Container, error) {
+	if c.closed {
+		return ZoneLayout{}, "", nil, errClusterTerminated
+	}
+	b := c.boundary
+	if b == nil || !b.settings.declares(zone) {
+		return ZoneLayout{}, "", nil, invalidRequest("undeclared zone %q", zone)
+	}
+	layout, err := b.layout(ctx)
+	if err != nil {
+		return ZoneLayout{}, "", nil, err
+	}
+	if len(layout.Unzoned) != 0 {
+		return ZoneLayout{}, "", nil, invalidRequest("incomplete zone enrollment: %v", layout.Unzoned)
+	}
+	roster := map[string]testcontainers.Container{}
+	add := func(_, _ string, ctr testcontainers.Container) {
+		if ctr != nil {
+			roster[ctr.GetContainerID()] = ctr
+		}
+	}
+	topology := c.monitorTopology()
+	topology.diagnosticDaemons(false, add)
+	topology.diagnosticServices(add)
+	for _, osd := range c.fleet.osdHandles.each() {
+		if !osd.purged {
+			add("", "", osd.Container)
+		}
+	}
+	var targets []testcontainers.Container
+	for _, z := range layout.Zones {
+		if z.Name != zone {
+			continue
+		}
+		// Restore in ascending address order so the bridge allocator can
+		// hand the bootstrap MON its original address before other daemons.
+		members := slices.Clone(z.Members)
+		slices.SortFunc(members, func(a, b ZoneEndpoint) int { return b.PublicAddress.Compare(a.PublicAddress) })
+		for _, m := range members {
+			if ctr := roster[m.ContainerID]; ctr != nil {
+				targets = append(targets, ctr)
+			}
+		}
+	}
+	return layout, b.settings.helperImage, targets, nil
+}
+
+// EnrollZone repairs the route graph for a restarted daemon without Ceph CLI access.
+func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontainers.Container) error {
+	return c.boundary.enroll(ctx, ctr)
+}
+
+// CheckZoneCrash protects faults whose restoration needs the running instance.
+// The caller holds Container.mu.
+func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) error {
+	name, found, err := c.faults.openInstanceFault(ctx, id)
+	if err != nil {
+		return err
+	}
+	if found {
+		return invalidRequest("restore the %s before crashing container %s", name, id)
+	}
+	return nil
 }

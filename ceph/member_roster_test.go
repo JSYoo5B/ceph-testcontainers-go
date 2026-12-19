@@ -302,6 +302,7 @@ var memberRosterCallers = map[string]stateCaller{
 	"refreshMonitorConfig":             {"holds", nil},
 	"refreshMonitorConfigAfterRemoval": {"holds", nil},
 	"ownsNativeTarget":                 {"holds", []string{"eachManager", "eachMonitor", "eachService", "initialManager"}},
+	"ZoneTargets":                      {"hook", nil},
 }
 
 // TestMemberRosterCallersAreAudited guards the callers. The set of functions
