@@ -1079,6 +1079,41 @@ class HybridDrawTests(unittest.TestCase):
         self.assertEqual(sample.expected_seconds({'seen1': bound, 'new': bound}, rows)['new'], 100)
         self.assertEqual(sample.expected_seconds({'a': bound}, {}), {'a': sample.FALLBACK_NATIVE_SECONDS})
 
+    def test_unobserved_profiles_of_one_draw_are_not_packed_together(self):
+        # The timing snapshot that the scheduled Periodic run 50279290153
+        # attempt 1 planned from. Its chunk 0 packed four multicluster
+        # profiles without timing observations into one group, each charged
+        # the 201.134-second median: estimated 3273 seconds, after 5155
+        # seconds two entries of the last cell stayed unstarted.
+        data = json.loads((Path(__file__).resolve().parent / 'testdata' / 'periodic_selection'
+                           / 'run-50279290153-1-timings.json').read_text())
+        items = {key: {'profile': {'batch': row['batch'], 'requires_ceph': row['requires_ceph']},
+                       'native_seconds': row['native_seconds']} for key, row in data['candidates'].items()}
+        recent = data['recent_seconds']
+        rows = {key: {'timed_attempts': 1, 'native_seconds': value} for key, value in recent.items()}
+        costs = sample.expected_seconds(items, rows)
+        unobserved = data['unobserved_group']
+        self.assertEqual(len(unobserved), 4)
+        self.assertTrue(set(unobserved) <= set(items) - set(recent))
+        # Measured profiles keep their own estimates.
+        self.assertEqual({k: costs[k] for k in recent},
+                         {k: round(min(v, items[k]['native_seconds']), 3) for k, v in recent.items()})
+        reserve = data['patch_reserve_seconds']
+        groups = sample.pack_groups(items, costs, reserve)
+        self.assertEqual(sorted(k for group in groups for k in group), sorted(items))
+        capacity = (sample.BUDGET_SECONDS - sample.HEADROOM_SECONDS
+                    - sample.CELLS * sample.CELL_OVERHEAD_SECONDS - reserve)
+        for key in unobserved:
+            group = next(group for group in groups if key in group)
+            self.assertEqual(set(group) & set(unobserved), {key})
+            # Each stays drawable: its group fits the three cells with the
+            # widest patch reserve.
+            charge = sum((costs[k] + sample.ENTRY_OVERHEAD_SECONDS)
+                         * (1 if sample.once_per_draw(items[k]) else sample.CELLS) for k in group)
+            self.assertLessEqual(charge, capacity)
+        # The upper decile of the 137 observed means.
+        self.assertEqual({costs[k] for k in unobserved}, {469.833})
+
 
 class CounterTests(unittest.TestCase):
     @classmethod
