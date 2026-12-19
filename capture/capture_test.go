@@ -320,8 +320,12 @@ func TestStartRefusesTargets(t *testing.T) {
 	} {
 		f := newFakeBackend()
 		change(&f.inspected)
+		want := ceph.ErrInvalidRequest
+		if name == "no sandbox" {
+			want = ceph.ErrEnvironmentUnavailable
+		}
 		req := request(t)
-		if _, err := startFake(t, f, req); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, err := startFake(t, f, req); !errors.Is(err, want) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 		if f.probeArgv != nil || exists(req.Output) {

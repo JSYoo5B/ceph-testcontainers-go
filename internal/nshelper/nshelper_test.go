@@ -36,7 +36,7 @@ func TestAdmitRefusesInOrderWithTheCallersEndpointCheck(t *testing.T) {
 		"host":     {func(t *Target) { t.NetworkMode = "host" }, "capture cannot join a container in network mode host"},
 		"none":     {func(t *Target) { t.NetworkMode = "none" }, "capture cannot join a container in network mode none"},
 		"shared":   {func(t *Target) { t.NetworkMode = "container:other" }, "capture cannot join a container in network mode container:other"},
-		"sandbox":  {func(t *Target) { t.SandboxID = "" }, "the target has no network sandbox"},
+		"sandbox":  {func(t *Target) { t.SandboxID = "" }, "no network sandbox identity"},
 		"overlay":  {func(t *Target) { t.Driver = "overlay" }, `capture requires a bridge network, not a "overlay" one`},
 		"detached": {func(t *Target) { t.MAC, t.Driver = "", "" }, "no MAC"},
 	} {
@@ -45,6 +45,12 @@ func TestAdmitRefusesInOrderWithTheCallersEndpointCheck(t *testing.T) {
 		err := Admit(target, "capture", "the target", endpoint)
 		if err == nil || !strings.Contains(err.Error(), refusal.text) {
 			t.Fatalf("%s: got %v, want %q", name, err, refusal.text)
+		}
+		if name == "sandbox" {
+			if !errors.Is(err, ceph.ErrEnvironmentUnavailable) || errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("missing sandbox classification: %v", err)
+			}
+			continue
 		}
 		if name != "detached" && !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Fatalf("%s: refusal is not ceph.ErrInvalidRequest: %v", name, err)

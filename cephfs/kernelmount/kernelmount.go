@@ -200,7 +200,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if helper == nil {
 		return nil, environment(err)
 	}
-	c := &Container{Container: helper, RecordID: record, config: config, fs: config.Filesystem}
+	// Until lease acquisition succeeds no map or mount can have been
+	// requested. Terminate only needs to remove the helper on early failure.
+	c := &Container{Container: helper, released: true, RecordID: record, config: config, fs: config.Filesystem}
 	if err != nil {
 		return c, environment(err)
 	}
@@ -210,6 +212,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return c, kernelowner.Classify(ctx, operation, err)
 	}
+	c.released = false
 	if err := probe.CephFS.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}

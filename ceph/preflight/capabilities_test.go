@@ -62,6 +62,8 @@ func (p *testProbes) Bridge(context.Context) (probeBridge, error) {
 // testContainer answers the probe commands with run, exec and cpu, and
 // records its removal.
 type testContainer struct {
+	missingSandbox   bool
+	inspectErr       error
 	id               string
 	run, exec        func(ctx context.Context, argv []string) (supervised.Report, error)
 	cpu              []byte
@@ -69,6 +71,10 @@ type testContainer struct {
 	terminateErr     error
 	terminated       int
 	terminateCtxLive bool
+}
+
+func (c *testContainer) HasSandbox(context.Context) (bool, error) {
+	return !c.missingSandbox, c.inspectErr
 }
 
 func (c *testContainer) ID() string { return c.id }
@@ -265,6 +271,9 @@ func TestNetworkHelperLifecycle(t *testing.T) {
 		released   bool
 		startState State
 	}{
+		"missing init":       {testStart{err: errors.New(`lookup init binary: exec: "catatonit": executable file not found in $PATH`)}, StateUnavailable, nil, true, StateUnavailable},
+		"no sandbox":         {testStart{ctr: &testContainer{missingSandbox: true}}, StateUnavailable, nil, true, StateObserved},
+		"inspect failure":    {testStart{ctr: &testContainer{inspectErr: errors.New("inspect failed")}}, StateUnknown, ceph.ErrEnvironmentUnavailable, true, StateObserved},
 		"supported":          {testStart{ctr: &testContainer{id: "c1", run: ok}}, StateObserved, nil, true, StateObserved},
 		"capability refused": {testStart{err: errdefs.ErrPermissionDenied.WithMessage("NET_ADMIN refused for /home/secret-user")}, StateUnavailable, nil, true, StateUnavailable},
 		"image not pulled":   {testStart{err: errdefs.ErrNotFound.WithMessage("secret-host.example.internal/netem")}, StateUnknown, ceph.ErrEnvironmentUnavailable, true, StateUnknown},
@@ -289,6 +298,12 @@ func TestNetworkHelperLifecycle(t *testing.T) {
 			}
 			if check, _ := report.Lookup(CheckKeyNetworkHelperStart); check.State != tc.startState {
 				t.Errorf("helper start %+v", check)
+			}
+			if check, _ := report.Lookup(CheckKeyNetworkNetem); name == "no sandbox" && !strings.Contains(check.Guidance, "SandboxID") {
+				t.Errorf("missing sandbox guidance: %+v", check)
+			}
+			if check, _ := report.Lookup(CheckKeyNetworkHelperStart); name == "missing init" && !strings.Contains(check.Guidance, "catatonit") {
+				t.Errorf("missing prerequisite guidance: %+v", check)
 			}
 			if len(report.Helpers) != 1 || report.Helpers[0].Name != "network.helper" || report.Helpers[0].Released != tc.released {
 				t.Fatalf("helpers %+v", report.Helpers)

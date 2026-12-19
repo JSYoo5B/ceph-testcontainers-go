@@ -214,7 +214,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if helper == nil {
 		return nil, invalidOrEnvironment(err)
 	}
-	c := &Container{Container: helper, RecordID: record, config: config}
+	// Until lease acquisition succeeds no map or mount can have been
+	// requested. Terminate only needs to remove the helper on early failure.
+	c := &Container{Container: helper, released: true, RecordID: record, config: config}
 	if err != nil {
 		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
 	}
@@ -224,6 +226,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return c, kernelowner.Classify(ctx, operation, err)
 	}
+	c.released = false
 	if err := probe.RBD.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}

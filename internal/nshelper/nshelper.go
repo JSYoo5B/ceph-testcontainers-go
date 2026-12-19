@@ -102,10 +102,10 @@ func Inspect(ctx context.Context, docker Inspector, id, network string) (Target,
 
 // Admit refuses, with ceph.ErrInvalidRequest, a target whose namespace a
 // helper cannot join: one that is not running or is paused, one in host,
-// none or another container's network mode, one without a sandbox, one whose
+// none or another container's network mode, one whose
 // endpoint the caller's endpoint check refuses, and one on a network that is
 // not a bridge. op names the operation and subject the target in the
-// refusal texts.
+// refusal texts. A missing sandbox identity is an engine limitation.
 func Admit(target Target, op, subject string, endpoint func(Target) error) error {
 	switch mode := target.NetworkMode; {
 	case !target.Running || target.Paused:
@@ -113,7 +113,7 @@ func Admit(target Target, op, subject string, endpoint func(Target) error) error
 	case mode.IsHost() || mode.IsNone() || mode.IsContainer():
 		return InvalidRequest("%s cannot join a container in network mode %s", op, mode)
 	case target.SandboxID == "":
-		return InvalidRequest("%s has no network sandbox", subject)
+		return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Err: fmt.Errorf("the engine exposes no network sandbox identity (SandboxID) for %s", subject)}
 	}
 	if err := endpoint(target); err != nil {
 		return err

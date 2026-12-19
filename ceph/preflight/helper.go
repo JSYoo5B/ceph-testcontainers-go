@@ -137,6 +137,9 @@ func startFailure(ctx context.Context, err error, report *Report) error {
 		// helper's configuration.
 		report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
 		return failure(ceph.ErrImageCapability, "start the helper: the engine could not provide the helper image")
+	case missingInit(err):
+		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine could not find its container init binary", initGuidance)
+		return nil
 	case errdefs.IsNotFound(err):
 		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindImage, SourceHelperStart, "the engine could not find the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
 		return nil

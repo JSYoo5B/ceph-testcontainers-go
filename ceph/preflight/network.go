@@ -48,11 +48,22 @@ func observeNetwork(ctx context.Context, probes prober, request Request, report 
 }
 
 func runNetwork(ctx context.Context, probes prober, r *resources, request Request, report *Report) []error {
-	helper, err := r.container(ctx, probes, "network.helper", request.Images.Netem, netem.HelperOptions("none")...)
+	helper, err := r.container(ctx, probes, "network.helper", request.Images.Netem, netem.HelperOptions("bridge")...)
 	if err != nil {
 		return []error{startFailed(ctx, err, report, CheckKeyNetworkHelperStart, refused, netAdminGuidance, netemImageGuidance)}
 	}
 	report.set(CheckKeyNetworkHelperStart, StateObserved, "", SourceHelperStart, "", "")
+	// Use the helper as a disposable bridge target. The qdisc probe still
+	// touches only loopback, but cannot establish sandbox identity by itself.
+	present, err := helper.HasSandbox(ctx)
+	if err != nil {
+		report.set(CheckKeyNetworkNetem, StateUnknown, "", SourceHelperProbe, "could not inspect the running network helper", "")
+		return []error{cause(ctx, err, ceph.ErrEnvironmentUnavailable, "inspect the network helper")}
+	}
+	if !present {
+		report.set(CheckKeyNetworkNetem, StateUnavailable, KindEnvironment, SourceHelperProbe, "the engine exposes no network sandbox identity for a bridge container", "use an engine that reports NetworkSettings.SandboxID so faults can track the target namespace")
+		return nil
+	}
 	all := netem.Preflight{
 		Rate:  slices.Contains(request.Capabilities, CapabilityNetworkRate),
 		Peers: slices.Contains(request.Capabilities, CapabilityNetworkPeers),
