@@ -57,7 +57,9 @@ type SizingReport struct {
 }
 
 // EstimateResources compares a proposed fixture to a supplied budget without
-// contacting Docker. It never changes the fixture or decides admission.
+// contacting Docker. It helps a test choose the topology and storage settings
+// for a disposable fixture before ceph.Run. It never changes the fixture or
+// decides admission.
 //
 //purpose:construction
 func EstimateResources(p FixturePlan, b ResourceBudget) SizingReport {
