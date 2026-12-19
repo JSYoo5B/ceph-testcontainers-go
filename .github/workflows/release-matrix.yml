@@ -7,6 +7,13 @@ name: Release matrix
 # rehearsal/promotion is not a line: it exists only while the promotion
 # path is rehearsed end to end (docs/contributing/ci.md, "Rehearsing a
 # promotion").
+#
+# GitHub emits pull_request edited for a change of the base, which needs the
+# new target qualified, and for a change of the title or body, which changes
+# nothing that the matrix tests. An edit without a base change starts a run
+# that skips every job and cancels nothing: its gate job has another name, so
+# the head keeps the result of its Release candidate validated check
+# (docs/contributing/ci.md, "Edits, re-runs and duplicate runs").
 on:
   push:
     branches: [main, 'support/**', rehearsal/promotion]
@@ -22,7 +29,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -33,6 +40,8 @@ env:
 jobs:
   releases:
     name: Releases
+    # Every other job needs this one: a title or body edit runs none.
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -141,8 +150,11 @@ jobs:
       # tag_scenarios.ENVIRONMENT_MAX_PARALLEL
       max_parallel: 1
   validated:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Manual release matrix' || 'Release candidate validated' }} (${{ github.base_ref || github.ref_name }})
-    if: always()
+    # On a title or body edit the job is skipped under another name: a
+    # skipped required check counts as passed, and a new check of the gate's
+    # name would replace the head's result.
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Release matrix not run for a title or body edit' || format('{0} ({1})', github.event_name == 'workflow_dispatch' && 'Manual release matrix' || 'Release candidate validated', github.base_ref || github.ref_name) }}
+    if: always() && (github.event.action != 'edited' || github.event.changes.base)
     needs: [releases, reuse, runtime, environment]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

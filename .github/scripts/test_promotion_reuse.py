@@ -734,6 +734,27 @@ class RerunTests(unittest.TestCase):
         self.assertEqual(reuse.executions([second]), (second, set()))
         self.assertEqual(reuse.executions([]), ([], set()))
 
+    def test_a_run_of_an_edit_does_not_stand_for_the_promotion_run(self):
+        """A title or body edit starts a run that skips every job. Whatever
+        its conclusion, the run that validated the head stays the evidence."""
+        for conclusion in ("success", "skipped"):
+            with self.subTest(conclusion=conclusion):
+                facts = Facts()
+                facts.runs = [facts.run(41, 10, 1, conclusion=conclusion), facts.run(40, 9, 2)]
+                facts.jobs[41] = [facts.job(name=name, number=410 + number, conclusion="skipped") for number, name in
+                                  enumerate(("Releases", "Promotion reuse",
+                                             "Release matrix not run for a title or body edit", "Candidate receipt"))]
+                receipt, reasons = facts.decide()
+                self.assertEqual(reasons, [])
+                self.assertEqual(receipt["source"]["run_id"], 40)
+        # A passed run without the target's gate is never the evidence.
+        facts = Facts()
+        facts.runs = [facts.run(41, 10, 1)]
+        facts.jobs[41], facts.artifacts[41] = [facts.job(410, "Releases", "skipped")], []
+        receipt, reasons = facts.decide()
+        self.assertEqual(receipt["disposition"], "full-matrix")
+        self.assertTrue(any("is missing or unsuccessful" in reason for reason in reasons), reasons)
+
 
 class CoverageTests(unittest.TestCase):
     """A receipt job reads the coverage that this run's Releases job

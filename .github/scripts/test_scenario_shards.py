@@ -637,6 +637,72 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Periodic")
             self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
 
+    def release_matrix_event(self, event_name, action=None, changes=None, ref="refs/pull/7/merge"):
+        """What one event does in the Release matrix, by the workflow's own
+        expressions: each job's result (every job that runs succeeds), each
+        job's name and the run's concurrency group."""
+        workflow = self.workflows[self.RELEASE_MATRIX]
+        github = {"workflow": "Release matrix", "event_name": event_name, "ref": ref, "run_id": "99",
+                  "ref_name": "7/merge" if event_name == "pull_request" else ref.rsplit("/", 1)[-1],
+                  "base_ref": "main" if event_name == "pull_request" else "", "event": {}}
+        if event_name == "pull_request":
+            github["event"] = {"action": action, "pull_request": {"number": 7}}
+            if changes is not None:
+                github["event"]["changes"] = changes
+        outputs = {"releases": {"count": "3", "matrix": "{}"}, "reuse": {"reused": "false"}}
+        results, names = {}, {}
+        for job, text in self.jobs[self.RELEASE_MATRIX].items():
+            header = text.split("    steps:", 1)[0].split("    strategy:", 1)[0].split("    with:", 1)[0]
+            needs = re.search(r"(?m)^    needs:\s*(.*)$", header)
+            needs = {need: {"result": results[need], "outputs": outputs.get(need, {}) if results[need] == "success"
+                            else {}} for need in (re.findall(r"[a-z_-]+", needs[1]) if needs else [])}
+            context = {"github": github, "needs": needs}
+            succeeded = all(need["result"] == "success" for need in needs.values())
+            condition = re.search(r"(?m)^    if:\s*(.*)$", header)
+            condition = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", condition[1]) if condition else "success()"
+            if not re.search(r"\b(always|cancelled|success|failure)\(\)", condition):
+                # GitHub's implicit status check.
+                condition = "success() && (" + condition + ")"
+            runs = Expression.truthy(Expression(condition, context, succeeded).evaluate())
+            results[job] = "success" if runs else "skipped"
+            names[job] = interpolate(re.search(r"(?m)^    name:\s*(.*)$", header)[1], context)
+        group = re.search(r"(?m)^  group:\s*(.*)$", workflow.split("\nconcurrency:\n", 1)[1])[1]
+        return results, names, interpolate(group, {"github": github})
+
+    def test_release_matrix_title_and_body_edits_run_nothing(self):
+        """A title or body edit runs no job and adds no check of the gate's
+        name, skipped or not: a skipped required check counts as passed, and
+        a new one would replace the head's result. Its own concurrency group
+        keeps it from cancelling a qualification in progress."""
+        for changes in ({"title": {"from": "v1.3.0 candidate"}}, {"body": {"from": ""}},
+                        {"title": {"from": "a"}, "body": {"from": "b"}}):
+            with self.subTest(changes=sorted(changes)):
+                results, names, group = self.release_matrix_event("pull_request", "edited", changes)
+                self.assertEqual(set(results.values()), {"skipped"}, results)
+                self.assertFalse([name for name in names.values() if name.startswith("Release candidate validated")])
+                self.assertEqual(group, "Release matrix-pull_request-7-99")
+
+    def test_release_matrix_qualifies_a_new_head_or_target(self):
+        qualified = {"releases": "success", "reuse": "skipped", "runtime": "success", "environment": "success",
+                     "validated": "success", "receipt": "success"}
+        for action, changes in (("edited", {"base": {"ref": {"from": "develop"}, "sha": {"from": "1" * 40}}}),
+                                ("edited", {"base": {"ref": {"from": "develop"}}, "title": {"from": "x"}}),
+                                ("opened", None), ("synchronize", None), ("reopened", None)):
+            with self.subTest(action=action, changes=changes and sorted(changes)):
+                results, names, group = self.release_matrix_event("pull_request", action, changes)
+                self.assertEqual(results, qualified)
+                self.assertEqual(names["validated"], "Release candidate validated (main)")
+                # It replaces the PR's run in progress.
+                self.assertEqual(group, "Release matrix-pull_request-7")
+        results, names, group = self.release_matrix_event("push", ref="refs/heads/main")
+        self.assertEqual(results, dict(qualified, reuse="success", receipt="skipped"))
+        self.assertEqual(names["validated"], "Release candidate validated (main)")
+        self.assertEqual(group, "Release matrix-push-refs/heads/main")
+        results, names, group = self.release_matrix_event("workflow_dispatch", ref="refs/heads/main")
+        self.assertEqual(results, dict(qualified, receipt="skipped"))
+        self.assertEqual(names["validated"], "Manual release matrix (main)")
+        self.assertEqual(group, "Release matrix-workflow_dispatch-99")
+
     def test_release_matrix_entry_point_and_promotion_evidence(self):
         with self.subTest(workflow=self.RELEASE_MATRIX):
             workflow = self.workflows[self.RELEASE_MATRIX]
@@ -659,14 +725,20 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Release matrix")
             gate = jobs["validated"]
             self.assertEqual(scalar(gate, "needs"), "[releases, reuse, runtime, environment]")
-            self.assertEqual(scalar(gate.split("    steps:", 1)[0], "if"), "always()")
+            self.assertEqual(scalar(gate.split("    steps:", 1)[0], "if"),
+                             "always() && (github.event.action != 'edited' || github.event.changes.base)")
             name = scalar(gate.split("    steps:", 1)[0], "name")
-            for event, base, ref, want in (
-                ("pull_request", "support/1.0", "7/merge", "Release candidate validated (support/1.0)"),
-                ("push", "", "main", "Release candidate validated (main)"),
-                ("workflow_dispatch", "", "main", "Manual release matrix (main)"),
+            edited = {"action": "edited", "changes": {"body": {"from": ""}}}
+            for event, base, ref, payload, want in (
+                ("pull_request", "support/1.0", "7/merge", {}, "Release candidate validated (support/1.0)"),
+                ("pull_request", "main", "7/merge", {"action": "edited", "changes": {"base": {}}},
+                 "Release candidate validated (main)"),
+                ("pull_request", "main", "7/merge", edited, "Release matrix not run for a title or body edit"),
+                ("push", "", "main", {}, "Release candidate validated (main)"),
+                ("workflow_dispatch", "", "main", {}, "Manual release matrix (main)"),
             ):
-                self.assertEqual(interpolate(name, {"github": {"event_name": event, "base_ref": base, "ref_name": ref}}), want)
+                github = {"event_name": event, "base_ref": base, "ref_name": ref, "event": payload}
+                self.assertEqual(interpolate(name, {"github": github}), want)
             check = run_command(steps(gate)[0])
             success = dict(PLANNER="success", RUNTIME="success", ENVIRONMENT="success", COUNT="1",
                            REUSE="skipped", REUSED="")
@@ -1944,16 +2016,18 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
 
 class Expression:
-    """The subset of the GitHub Actions expression language that the opt-in
-    selection uses: literals, property paths with the * filter, !, ==, !=,
-    && and || with their value-returning semantics, contains() and
-    format(). A missing property is null."""
+    """The subset of the GitHub Actions expression language that the
+    workflows' selections and job conditions use: literals, property paths
+    with the * filter, !, ==, !=, && and || with their value-returning
+    semantics, contains(), startsWith(), format() and the status functions.
+    A missing property is null. succeeded is what success() reports: whether
+    every job that the evaluated job needs succeeded; cancelled() is false."""
 
     TOKEN = re.compile(r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<number>\d+)|(?P<name>[A-Za-z_][\w-]*)"
                        r"|(?P<op>&&|\|\||==|!=|[!().,*]))")
 
-    def __init__(self, text, context):
-        self.tokens, self.context, position = [], context, 0
+    def __init__(self, text, context, succeeded=True):
+        self.tokens, self.context, self.succeeded, position = [], context, succeeded, 0
         text = text.strip()
         while position < len(text):
             match = self.TOKEN.match(text, position)
@@ -2035,11 +2109,16 @@ class Expression:
             return {"true": True, "false": False, "null": None}[value]
         if self.peek()[1] == "(":
             self.take("(")
-            arguments = [self.disjunction()]
+            arguments = [] if self.peek()[1] == ")" else [self.disjunction()]
             while self.peek()[1] == ",":
                 self.take()
                 arguments.append(self.disjunction())
             self.take(")")
+            status = {"always": True, "cancelled": False, "success": self.succeeded, "failure": not self.succeeded}
+            if value in status and not arguments:
+                return status[value]
+            if value == "startsWith":
+                return self.text(arguments[0]).lower().startswith(self.text(arguments[1]).lower())
             if value == "contains":
                 haystack, needle = arguments
                 if isinstance(haystack, list):

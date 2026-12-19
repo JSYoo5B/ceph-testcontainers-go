@@ -481,13 +481,25 @@ def reuse_receipt(repository, branch, sha, merged, pull, run, receipt, reasons, 
     return result
 
 
-def promotion_run(runs, head):
-    """The newest successful pull request run of the Release matrix for the
-    PR head, or the newest run when none passed."""
+def promotion_run(api, runs, head, branch):
+    """The newest pull request run of the Release matrix for the PR head
+    whose latest attempt passed and ran the target's gate, with the jobs of
+    that attempt; or the newest run, when none did, to explain the refusal.
+
+    The gate is checked because a run can pass without it: an edit of the
+    PR's title or body starts a run of the workflow that skips every job and
+    validates nothing (docs/contributing/ci.md, "Edits, re-runs and duplicate
+    runs")."""
     candidates = sorted((run for run in runs if run.get("event") == "pull_request" and run.get("head_sha") == head),
                         key=lambda run: run["run_number"], reverse=True)
-    passed = [run for run in candidates if run.get("status") == "completed" and run.get("conclusion") == "success"]
-    return (passed or candidates or [{}])[0]
+    for run in candidates:
+        if run.get("status") == "completed" and run.get("conclusion") == "success":
+            jobs = attempt_jobs(api, run["id"], run["run_attempt"])
+            if any(job["name"] == gate(branch) and job.get("conclusion") == "success" for job in jobs):
+                return run, jobs
+    if not candidates:
+        return {}, []
+    return candidates[0], attempt_jobs(api, candidates[0]["id"], candidates[0]["run_attempt"])
 
 
 def earlier_attempts(api, run_id, attempt):
@@ -512,9 +524,8 @@ def decide(api, download, repository, branch, sha, coverage=None):
             head = pull.get("head", {}).get("sha", "")
             runs = api("actions/workflows/release-matrix.yml/runs?event=pull_request&head_sha=" + head
                        + "&per_page=100", pages="workflow_runs")
-            run = promotion_run(runs, head)
+            run, jobs = promotion_run(api, runs, head, branch)
         if run:
-            jobs = attempt_jobs(api, run["id"], run["run_attempt"])
             earlier = earlier_attempts(api, run["id"], run["run_attempt"])
             name = artifact_name(CANDIDATE, run["run_attempt"])
             artifacts = [artifact for artifact in api("actions/runs/{}/artifacts?per_page=100".format(run["id"]),
