@@ -210,6 +210,70 @@ one- and two-direction RTT changes, majority quorum, manager takeover,
 fresh RADOS sessions and retained data through isolation, pause and crash.
 The services case places MDS and RGW beside an external client in an OSD-free zone.
 
+## Replication and site faults
+
+Start each cluster independently. The same zone names can be reused in both
+clusters. Either cluster can omit `WithZoneConfig`. Use the existing
+[RBD](rbd-mirror.md), [CephFS](cephfs-mirror.md) or [RGW](rgw-multisite.md)
+fixture with those clusters. No site or link declaration is needed to copy
+data, even for two clusters in the same region.
+
+Setup clients and mirror daemons default to their home quorum zone. The RBD
+receiver lives at the destination and joins the source public bridge.
+The CephFS daemon and its validating managers live at the source and join
+the destination public bridge. The extra interface enters the other
+cluster through **its** quorum zone. Look up the same container ID in each
+layout. The attachment name starts with `peer.` on the other bridge and
+has its own address and routes. That attachment gives no process ownership.
+The private RGW HTTP bridge is separate from both clusters' AZs. Each
+gateway keeps its own cluster placement. Continue to place application
+clients explicitly with `WithZone`.
+
+For example, put a primary and a co-located mirror in one site. A remote RBD
+receiver pulls from that primary. A CephFS mirror pushes to the same backup
+cluster. Select only the remote paths.
+
+```golang
+local := fault.Site{primary, nearby}
+link := fault.SiteLink{
+    From: local, To: fault.Site{backup},
+    Paths: []fault.ReplicationPath{
+        {Home: backup, Peer: primary, Daemon: receiver},
+        {Home: primary, Peer: backup, Daemon: fsDaemon},
+    },
+}
+cut, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{
+    HelperImage: fault.NetemHelperImage, Direction: fault.BothDirections, Loss: 100,
+})
+```
+
+Restore a non-nil lease even on error. Use a fresh bounded context and retry
+incomplete restoration. `Outbound` selects packets from From to To, including
+replies to a pull. `Inbound` selects the reverse. Each selected mirror
+interface exchanges packets with the peer cluster's resident daemons.
+For RGW add the path from `fixture.ZonePath(ctx, firstZone, secondZone)`;
+this selects all packets between those gateways on the HTTP bridge.
+Each sending interface has one independent rate budget shared by its
+selected destinations, subject to `MaxNetworkPeers`. Inspect the lease's
+`Profiles` and their `Status` for filters, kernel settings and drops.
+An AZ profile on a router adds its own delay when traffic also crosses
+that boundary. Restore the link and router independently. Keep endpoints
+stable. Restore before adding a daemon, interrupting a peer or restarting
+a container, then apply again with the new selection.
+
+For process loss use `fault.PauseSite(ctx, local)` to freeze both clusters
+or `fault.CrashSite(ctx, local)` to kill their daemons. This includes
+every AZ, the nearby receiver and any MON sharing the CLI. External clients,
+routers and the remote receiver keep running. A stopped or paused resident
+can cause partial failure. Restore every returned lease, including on error.
+Recovery resumes or starts the original containers. After a crash, all selected monitors recover before
+dynamically addressed daemons can claim their bridge addresses. Check quorum,
+PGs, service readiness and native replication progress separately. Read the
+last confirmed checkpoint at the backup during the outage, then write a
+new checkpoint and compare destination bytes after recovery. No failover,
+routing change or recovery point is guaranteed. Terminate cross-cluster
+fixtures before their clusters. All sites share the Docker engine.
+
 ## Expected Ceph behavior
 
 With concentrated monitors, cutting their zone off leaves other zones
