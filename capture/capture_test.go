@@ -1001,29 +1001,32 @@ func TestStopPreservesDownloadErrorAtFileLimit(t *testing.T) {
 // keeps its backend open from Start to Stop and that a failed Start releases
 // it.
 func TestSessionReleasesItsBackendAtStopOrFailedStart(t *testing.T) {
-	f := newFakeBackend()
-	session, err := startFake(t, f, request(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.closes != 0 {
-		t.Fatalf("a started session released its backend %d times", f.closes)
-	}
-	if _, err := session.Stop(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if f.closes != 1 {
-		t.Fatalf("Stop released the backend %d times, want once", f.closes)
-	}
+	// Keep scheduler delays out of the stop grace and readiness timeout.
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeBackend()
+		session, err := startFake(t, f, request(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.closes != 0 {
+			t.Fatalf("a started session released its backend %d times", f.closes)
+		}
+		if _, err := session.Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if f.closes != 1 {
+			t.Fatalf("Stop released the backend %d times, want once", f.closes)
+		}
 
-	f = newFakeBackend()
-	f.noFile = true
-	req := request(t)
-	req.ReadyTimeout = 50 * time.Millisecond
-	if session, err := startFake(t, f, req); session != nil || !errors.Is(err, ErrFailed) {
-		t.Fatalf("failed start: %v %v", session, err)
-	}
-	if f.closes != 1 {
-		t.Fatalf("a failed Start released the backend %d times, want once", f.closes)
-	}
+		f = newFakeBackend()
+		f.noFile = true
+		req := request(t)
+		req.ReadyTimeout = 50 * time.Millisecond
+		if session, err := startFake(t, f, req); session != nil || !errors.Is(err, ErrFailed) {
+			t.Fatalf("failed start: %v %v", session, err)
+		}
+		if f.closes != 1 {
+			t.Fatalf("a failed Start released the backend %d times, want once", f.closes)
+		}
+	})
 }
