@@ -560,9 +560,12 @@ func validateProfile(profile NetworkProfile, plane bool) error {
 // ErrNetemPermissionDenied or
 // ErrNetemKernelUnsupported. It refuses an interface whose root qdisc is not
 // the kernel's default and a target that already has a profile on that bridge.
-// A missing HelperImage is ceph.ErrImageCapability, the refusals are
-// ceph.ErrInvalidRequest, and a tc command that fails otherwise is a
-// *ceph.NativeFailure.
+// A missing HelperImage is ceph.ErrImageCapability. A running bridge
+// target whose engine omits NetworkSettings.SandboxID cannot be tracked
+// across changes and returns ceph.ErrEnvironmentUnavailable. Host, none
+// and shared container network modes return ceph.ErrInvalidRequest, as do
+// other target and qdisc refusals. A tc command that fails otherwise is
+// a *ceph.NativeFailure.
 //
 // The profile lasts until Restore, or until the target stops or leaves the
 // bridge, which removes its interface. Terminate restores profiles that are

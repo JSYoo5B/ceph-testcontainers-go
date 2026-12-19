@@ -332,6 +332,9 @@ func (n *fakeNetem) target(_ context.Context, id, network string) (nshelper.Targ
 	}
 	state := nshelper.Target{Running: target.running, Paused: target.paused, NetworkMode: target.mode,
 		SandboxID: strconv.Itoa(target.sandbox)}
+	if target.sandbox == 0 {
+		state.SandboxID = ""
+	}
 	if network == "tc-public" && len(target.namespace.links) > 1 {
 		state.Address, state.Address6, state.MAC = target.namespace.links[1].address, target.address6, target.namespace.links[1].mac
 		state.Driver = n.driver
@@ -897,6 +900,19 @@ func TestNetworkDelayRefusesUnsupportedHelpers(t *testing.T) {
 				t.Fatalf("reservations left: %v", cluster.faultsOf(faulthook.NetworkProfile))
 			}
 		})
+	}
+}
+
+func TestNetworkDelayRequiresSandboxIdentity(t *testing.T) {
+	netem := newFakeNetem()
+	netem.targets["osd-0"].sandbox = 0
+	cluster, osd := delayCluster(netem)
+	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
+	if lease != nil || !errors.Is(err, ceph.ErrEnvironmentUnavailable) || errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("lease %v, error %v", lease, err)
+	}
+	if len(netem.helpers) != 0 || len(cluster.faultsOf(faulthook.NetworkProfile)) != 0 {
+		t.Fatal("missing identity started a helper or left a reservation")
 	}
 }
 
