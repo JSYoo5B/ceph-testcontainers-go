@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 404,
+  "count": 405,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -462,6 +462,14 @@
       "signature": "func(ctx context.Context, configs ...OSDOptions) (*OSDContainer, error)",
       "receiver": "*Container",
       "proposed": "ceph.Container.AddOSD",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Container.AdoptAdminKeyring",
+      "kind": "method",
+      "signature": "func(ctx context.Context, keyring []byte, images ImageSet) error",
+      "receiver": "*Container",
+      "proposed": "ceph.Container.AdoptAdminKeyring",
       "decision": "baseline"
     },
     {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -130,8 +131,15 @@ func TestRollingUpgradeSquidToTentacle(t *testing.T) {
 func rollingUpgrade(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	to := upgradeToEssential
 	retained := &upgradeClient{}
+	upgradeDaemons(t, ctx, host, retained)
+	if retained.seq != 10 {
+		t.Fatalf("retained client completed %d of 10 checkpoints", retained.seq)
+	}
+}
+
+func upgradeDaemons(t *testing.T, ctx context.Context, host bool, retained *upgradeClient) *ceph.Container {
+	to := upgradeToEssential
 	u := startUpgradeCluster(t, ctx, host, retained)
 	cluster := u.cluster
 	defer func() {
@@ -175,9 +183,7 @@ func rollingUpgrade(t *testing.T, host bool) {
 		u.step(t, ctx, "osd-reopened-"+strconv.Itoa(osd.ID), upgradeLayout([2]int{0, 3}, [2]int{0, 1}, [2]int{2 - i, i + 1}))
 	}
 	u.finishUpgrade(t, ctx, identity)
-	if retained.seq != 10 {
-		t.Fatalf("retained client completed %d of 10 checkpoints", retained.seq)
-	}
+	return cluster
 }
 
 // TestRollingUpgradeResumesAfterInterruptions upgrades the same Squid cluster
@@ -434,5 +440,134 @@ func (u *upgradeRun) minMonRelease(t *testing.T, ctx context.Context) string {
 		if dump.MinMonRelease == "tentacle" || time.Now().After(deadline) {
 			return dump.MinMonRelease
 		}
+	}
+}
+
+func TestRollingUpgradeAdminKeyring(t *testing.T) {
+	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
+		t.Run(mode.Name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+			defer cancel()
+			cluster := upgradeDaemons(t, ctx, mode.Host, nil)
+			migrateServiceKeys(t, ctx, cluster)
+			mons, err := cluster.Monitors(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, err := cluster.ConnectionConfig(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, out, err := harness.SessionExec(ctx, mons[0], "ceph", "auth", "rotate", "--key-type=aes256k", "client.admin")
+			if err != nil || code != 0 {
+				t.Fatal("rotate client.admin failed")
+			}
+			entry := []byte(out)
+			if cephxKeyType(t, entry, "client.admin") != ceph.CipherAES256K {
+				t.Fatal("expected aes256k admin")
+			}
+			images := ceph.ImageSet{Essential: upgradeToEssential, Client: upgradeToClient}
+			if err := cluster.AdoptAdminKeyring(ctx, old.Keyring, images); err == nil {
+				t.Fatal("accepted stale client.admin")
+			}
+			if err := cluster.AdoptAdminKeyring(ctx, entry, images); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cluster.Ceph(ctx, "status"); err != nil {
+				t.Fatal(err)
+			}
+			current, err := cluster.ConnectionConfig(ctx)
+			if err != nil || cephxKeyType(t, current.Keyring, "client.admin") != ceph.CipherAES256K {
+				t.Fatal("expected an updated admin snapshot")
+			}
+			harness.ExecCommand(t, ctx, mons[1], "ceph", "status")
+			harness.ExecCommand(t, ctx, harness.ToolkitContainer(t, cluster), "rados", "lspools")
+			osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage(upgradeToEssential))
+			if err != nil {
+				t.Fatal(err)
+			}
+			harness.ExecCommand(t, ctx, osd, "ceph", "status")
+			mon, err := mons[0].Replace(ctx, ceph.DaemonOptions{}.WithImage(upgradeToEssential))
+			if err != nil {
+				t.Fatal(err)
+			}
+			harness.ExecCommand(t, ctx, mon, "ceph", "status")
+		})
+	}
+}
+
+func migrateServiceKeys(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	mgrs, err := cluster.Managers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	osds, err := cluster.OSDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := mgrs[0]
+	for _, d := range []struct {
+		name   string
+		rotate func(context.Context) error
+	}{{"mgr.u0", mgr.RotateKey}, {"osd.0", osds[0].RotateKey}} {
+		if err := d.rotate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		out, err := cluster.Ceph(ctx, "auth", "get", d.name)
+		if err != nil || cephxKeyType(t, out, d.name) != ceph.CipherAES {
+			t.Fatalf("expected default aes for %s", d.name)
+		}
+	}
+	observer := harness.ObserveCluster(cluster)
+	before, err := observer.ManagerStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotateUpgradeService(t, ctx, mgr, "mgr.u0", "/etc/ceph/mgr.keyring")
+	registered, done := context.WithTimeout(ctx, time.Minute)
+	defer done()
+	if err := clusterutil.Poll(registered, func() (bool, error) {
+		after, err := observer.ManagerStatus(registered)
+		return after.Available && after.ActiveName == "u0" && before.ActiveGID != after.ActiveGID, err
+	}); err != nil {
+		t.Fatal("manager did not rejoin with a new gid", err)
+	}
+	for _, osd := range osds {
+		id := strconv.Itoa(osd.ID)
+		rotateUpgradeService(t, ctx, osd, "osd."+id, "/var/lib/ceph/osd/ceph-"+id+"/keyring")
+		if err := observer.WaitForClean(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
+	if err := clusterutil.Poll(check, func() (bool, error) {
+		health, err := observer.HealthDetails(check)
+		_, found := health.Checks["AUTH_INSECURE_SERVICE_KEY_TYPE"]
+		return !found, err
+	}); err != nil {
+		t.Fatal("legacy service keys after migration", err)
+	}
+}
+
+func rotateUpgradeService(t *testing.T, ctx context.Context, ctr testcontainers.Container, name, path string) {
+	t.Helper()
+	code, out, err := harness.SessionExec(ctx, ctr, "sh", "-ec", `umask 077
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+ceph auth rotate --key-type=aes256k "$1" >"$tmp"
+ceph-authtool "$2" --import-keyring "$tmp" >/dev/null
+ceph auth get "$1"`, "sh", name, path)
+	if err != nil || code != 0 {
+		t.Fatalf("external rotation failed for %s", name)
+	}
+	if cephxKeyType(t, []byte(out), name) != ceph.CipherAES256K {
+		t.Fatalf("expected aes256k for %s", name)
+	}
+	if err := ctr.Stop(ctx, nil); err != nil {
+		t.Fatalf("stop %s failed", name)
+	}
+	if err := ctr.Start(ctx); err != nil {
+		t.Fatalf("start %s failed", name)
 	}
 }

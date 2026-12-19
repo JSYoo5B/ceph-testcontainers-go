@@ -218,6 +218,7 @@ var bootstrapRecordMethods = map[string][]string{
 	"connection":            {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)", "len(r.config)", "len(r.keyring)"},
 	"diagnosticKeyring":     {"diagnosticLock(ctx, r.mu.TryRLock)", "r.mu.RUnlock()", "bytes.Clone(r.keyring)"},
 	"applyDefaultCRUSHRule": {"r.mu.Lock()", "r.mu.Unlock()", `cephconf.SetGlobal(r.config, "osd pool default crush rule", value)`},
+	"publishKeyring":        {"r.mu.Lock()", "r.mu.Unlock()"},
 	"publishConfig":         {"r.mu.Lock()", "r.mu.Unlock()"},
 	"mutex":                 nil,
 }
@@ -230,7 +231,7 @@ var bootstrapRecordMethods = map[string][]string{
 //	"hook"    a TestSet* hook whose doc names the lock contract
 var bootstrapRecordWriters = map[string]string{
 	"recordConfig": "startup", "recordKeyring": "startup", "recordVersion": "startup",
-	"applyDefaultCRUSHRule": "takes", "publishConfig": "takes",
+	"applyDefaultCRUSHRule": "takes", "publishConfig": "takes", "publishKeyring": "takes",
 	"UnitSetConfig": "hook", "UnitSetKeyring": "hook", "UnitSetCephVersion": "hook",
 }
 
@@ -254,6 +255,7 @@ var bootstrapRecordCallers = map[string]stateCaller{
 	"bootstrapFirstMonitor":            {"startup", []string{"recordConfig", "recordKeyring"}},
 	"recordCephVersion":                {"startup", []string{"recordVersion"}},
 	"staticFacts":                      {"lockfree", []string{"rawVersion"}},
+	"AdoptAdminKeyring":                {"free", []string{"clones", "publishKeyring"}},
 	"adminClient":                      {"free", []string{"clones"}},
 	"currentMonitorBootstrapAddresses": {"free", []string{"confirmedTemplate"}},
 	"newOSDLaunchRecipe":               {"free", []string{"launchStrings"}},
@@ -331,7 +333,7 @@ func TestBootstrapRecordMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 // TestBootstrapRecordWritersAreAudited pins every production function that
 // assigns config, keyring or cephVersion of the record (through the receiver r
 // of its methods, or Container.bootstrap in a hook): the unlocked startup
-// recorders, the two methods that take the write lock, and the three
+// recorders, the methods that take the write lock, and the three
 // TestSet* hooks whose docs name the lock contract.
 func TestBootstrapRecordWritersAreAudited(t *testing.T) {
 	docs := osdRegistryDocs(t)

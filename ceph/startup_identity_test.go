@@ -117,6 +117,7 @@ var startupIdentityCallers = map[string]stateCaller{
 	"Owner":                   {"fact", []string{"ownerID"}},
 	"checkDualStackAddresses": {"fact", []string{"firstMonitorImage"}},
 	"startedContainer":        {"fact", []string{"ownedLabel"}},
+	"startAdminCLI":           {"fact", []string{"ownedLabel"}},
 	"ensureControlPlane":      {"fact", []string{"ownedLabel"}},
 	"prepareOSDCapacity":      {"fact", []string{"ownedLabel"}},
 	"prepareMonitorCapacity":  {"fact", []string{"ownedLabel"}},
