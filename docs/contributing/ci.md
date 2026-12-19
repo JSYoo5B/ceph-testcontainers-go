@@ -262,6 +262,7 @@ lists renames as a deletion and an addition.
 | Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
+| Release matrix | as above, plus the run ID for an `edited` event without a base change | A title or body edit starts a run that skips every job and cancels nothing. A base change replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
 | Required Short | `required-short-<PR number>` | A new run cancels the previous run for that PR. |
@@ -278,9 +279,11 @@ Consequences:
 - Retargeting a PR requires checks for the new target. Topology,
   Multicluster and Recovery select from a test merge proven for the new base
   (see [Pull request scope](#pull-request-scope)); for other runs, confirm that the run
-  identifies the intended base and commit before using its evidence. GitHub
-  also emits `edited` for title and body changes. Those edits rerun candidate
-  validation, so prepare the description before opening the promotion PR.
+  identifies the intended base and commit before using its evidence. The
+  Release matrix runs again for a base change, which GitHub reports as
+  `edited`. GitHub emits `edited` for title and body changes too; those start
+  a Release matrix run that skips every job and leaves the candidate gate as
+  it is (see [Edits, re-runs and duplicate runs](#edits-re-runs-and-duplicate-runs)).
 - Push runs are scoped to their own branch. A change on `develop` cannot
   cancel a support candidate on another branch. A develop merge does update
   its open promotion PR and replaces that PR's candidate run.
@@ -1510,7 +1513,9 @@ promotion run already qualifies the pushed commit:
    lists, and it fails when the record does not account for every runtime
    job or the checked-out commit is not a merge of two parents. The gate's
    result stays as it is; the failed job says before the merge that the
-   push will run the full matrix.
+   push will run the full matrix. In a re-run attempt it accounts for the
+   jobs carried over from earlier attempts
+   ([re-runs](#edits-re-runs-and-duplicate-runs)).
 3. On a push to `main` or `support/X.Y`, `Promotion reuse` runs
    `.github/scripts/promotion_reuse.py verify` and writes
    `promotion-reuse-receipt-<attempt>` with its decision and, on a reuse, its
@@ -1521,11 +1526,11 @@ The push reuses the promotion run only when all of this holds:
 | Check | Source |
 | --- | --- |
 | The pushed commit is a merge of two parents, the merge commit of exactly one merged PR that targeted this branch from a branch of this repository, and its second parent is that PR's head. | Repository and PR API |
-| A pull request run of `release-matrix.yml` for that head, of that head branch and repository, passed in its latest attempt, with the target's `Release candidate validated` job and every other job successful. | Actions API |
+| The newest pull request run of `release-matrix.yml` for that head whose latest attempt passed and ran the target's `Release candidate validated` job is of that head branch and repository, and every other job of that attempt succeeded. | Actions API |
 | That attempt's candidate receipt exists, is not expired, and names the same run, attempt, PR, target and head. | Artifact |
 | The receipt's tested commit, read from the repository, has the tree and parents that the receipt records, and they equal the pushed merge's tree and parents. | Repository API |
 | The receipt's coverage digest equals the digest that `Releases` computed for the pushed tree. | This run |
-| The evidence file is the one that the receipt records, and it has exactly one unaltered history row for every runtime job of the run. Each row is of this run and the tested commit, has complete records and a passed cleanup check, names the images it ran if it needed Ceph, and either passed or failed only its native phase and passed its one retry, by the retry's own report and the job's retry step. | Artifact and Actions API |
+| The evidence file is the one that the receipt records, and it has exactly one unaltered history row for every runtime job that the latest attempt stands for: a job carried over from an earlier attempt by the row of the job that executed it. Each row is of this run and the tested commit, has complete records and a passed cleanup check, names the images it ran if it needed Ceph, and either passed or failed only its native phase and passed its one retry, by the retry's own report and the job's retry step. | Artifact and Actions API |
 
 A live receipt therefore never qualifies a run by itself. Without the
 evidence file, or with an entry that is missing, foreign, altered, failed or
@@ -1547,6 +1552,54 @@ the receipt also summarizes what the jobs ran: every image reference with
 the image IDs and digests it resolved to, and the Go toolchains. The full
 native logs are not kept beyond their own artifacts' retention; the evidence
 holds their hashes.
+
+#### Edits, re-runs and duplicate runs
+
+GitHub evaluates a required check by the newest check of that name on the
+head commit. A later run on a qualified head can therefore replace a passed
+`Release candidate validated (<target>)` result, even when the earlier run
+stays valid.
+
+An edit of a promotion PR's title or body emits `pull_request` `edited`, as a
+change of its base does. A base change runs the full matrix for the new
+target and replaces the run in progress. Any other edit starts a run in a
+concurrency group of its own, so it cancels nothing, and skips `Releases`
+and every job after it. Its gate job is skipped under the name
+`Release matrix not run for a title or body edit`, because a skipped check of
+the gate's name would count as passed. The run adds no check of the gate's
+name, and the head keeps the result of the run that qualified it. Promotion
+reuse ignores such a run: it takes the newest run of the head whose latest
+attempt passed and ran the target's gate.
+
+Re-running jobs of a promotion run, the gate alone included, creates a new
+attempt. The jobs that it does not re-run are carried over from the attempt
+before under new job IDs, while their history rows keep the IDs of the jobs
+that executed. `Candidate receipt` runs again with the gate and writes
+`release-candidate-receipt-<attempt>` for the new attempt. It follows each
+carried-over job back to the job that executed it, by name, conclusion,
+start and end times, runner and steps, and accounts for that job's row. A
+carried-over job that matches no single earlier execution counts as the new
+attempt's own, so its missing row refuses the record. Rows of earlier
+executions that the new attempt re-ran are set aside: each re-run job needs
+its own row showing a qualifying execution, and a failed re-run job also
+fails the gate and the attempt. Re-running the gate of a passed run
+therefore keeps its qualification, and the publication push reuses the new
+attempt.
+
+An unwanted run on a qualified head, such as one started by closing and
+reopening the PR, takes over the gate's result, and cancelling it makes the
+gate fail. Delete it instead: cancel it first if it is still in progress,
+then delete it.
+
+```sh
+gh run cancel <run-id>
+gh run delete <run-id>
+```
+
+Deleting a run removes its checks, so the gate shows the qualifying run's
+result again. Re-running only the gate of the qualifying run after the
+unwanted run has ended also restores it, with a new receipt. Promotion reuse
+itself needs neither: it skips failed and cancelled runs.
 
 #### Rehearsing a promotion
 
