@@ -336,8 +336,9 @@ patch release with known standard-library vulnerabilities is not used. The
 weekly scheduled run catches new advisories; the other Code checks jobs skip
 it. Dependabot targets `develop` for version updates. Its security alerts on
 the default branch also need the [maintained-line patch procedure](releasing.md#maintained-line-and-patches).
-`.github/dependabot.yml` proposes Go module updates daily and GitHub
-Actions updates weekly.
+`.github/dependabot.yml` proposes Go module updates daily, as one pull
+request per `go.mod` directory, and GitHub Actions updates weekly, as one pull
+request.
 
 ## How batches are planned
 
