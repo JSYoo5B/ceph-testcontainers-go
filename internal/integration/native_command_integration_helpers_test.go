@@ -243,15 +243,15 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			if !errors.Is(err, context.Canceled) || errors.As(err, &unstopped) {
 				t.Fatalf("launch canceled after %v returned %v", delay, err)
 			}
-			if left := scanNative(t, ctx, client, token); len(left.Processes) != 0 {
-				t.Fatalf("launch canceled after %v left %+v", delay, left.Processes)
-			}
-			// A start that Docker delivers late must find its cancellation.
+			immediate := scanNative(t, ctx, client, token)
 			time.Sleep(time.Second)
-			if left := scanNative(t, ctx, client, token); len(left.Processes) != 0 {
-				t.Fatalf("launch canceled after %v started later: %+v", delay, left.Processes)
+			delayed := scanNative(t, ctx, client, token)
+			t.Logf("cancel after %v: immediate PID/PGID %s started=%t, after 1s %s started=%t",
+				delay, nativePIDs(immediate.Processes), immediate.TreeStarted, nativePIDs(delayed.Processes), delayed.TreeStarted)
+			if !nativeLaunchStopped(immediate, delayed) {
+				t.Fatalf("launch canceled after %v left work or a persistent supervisor", delay)
 			}
-			if nativeStarted(t, ctx, client, token) {
+			if delayed.TreeStarted {
 				started++
 			}
 		}
@@ -711,7 +711,27 @@ type nativeProcess struct {
 	Argv []string `json:"argv"`
 }
 
+// A late supervisor can still be starting Python when Cancel has already
+// claimed its marker. It must exit without launching the tree. A command
+// or descendant seen even once is a failure, even if gone a second later.
+func nativeLaunchStopped(immediate, delayed nativeScan) bool {
+	if len(delayed.Processes) != 0 || immediate.TreeStarted != delayed.TreeStarted {
+		return false
+	}
+	switch len(immediate.Processes) {
+	case 0:
+		return true
+	case 1:
+		argv := immediate.Processes[0].Argv
+		return len(argv) >= 3 && slices.Equal(argv[:3], []string{"python3", "-c", supervised.Script})
+	default:
+		return false
+	}
+}
+
 type nativeScan struct {
+	// TreeStarted samples the single-token tree sentinel before walking /proc.
+	TreeStarted bool `json:"started"`
 	// Processes are the live processes whose arguments include every token.
 	Processes []nativeProcess `json:"processes"`
 	// Markers are the supervisor's marker files.
@@ -720,6 +740,7 @@ type nativeScan struct {
 
 const nativeScanScript = `import json,os,sys
 tokens=[t.encode() for t in json.loads(sys.argv[1])]; kill=sys.argv[2]=="kill"
+started=len(tokens)==1 and os.path.exists(b"/tmp/tc-native-"+tokens[0])
 found=[]
 for name in os.listdir("/proc"):
  if not name.isdigit() or int(name)==os.getpid(): continue
@@ -733,7 +754,7 @@ for name in os.listdir("/proc"):
  found.append({"pid":pid,"pgid":pgid,"argv":[a.decode(errors="replace") for a in argv if a]})
  if kill: os.kill(pid,9)
 d="/tmp/tc-supervised"
-print(json.dumps({"processes":found,"markers":sorted(os.listdir(d)) if os.path.isdir(d) else []}))
+print(json.dumps({"started":started,"processes":found,"markers":sorted(os.listdir(d)) if os.path.isdir(d) else []}))
 `
 
 func runNativeScan(t *testing.T, ctx context.Context, ctr testcontainers.Container, action string, tokens ...string) nativeScan {
