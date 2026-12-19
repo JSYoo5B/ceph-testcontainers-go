@@ -53,6 +53,7 @@ type hooks interface {
 	IsPortConflict(ctx context.Context, ctr testcontainers.Container) bool
 	Lock(c *ceph.Container)
 	LockTopology(ctx context.Context, c *ceph.Container) error
+	ManagerPeer(context.Context, *ceph.Container, *ceph.Container, string, bool) error
 	MonitorAddresses(status ceph.QuorumStatus) (string, error)
 	NativeFailure(program string, code int, stdout, stderr []byte) error
 	NativeInputClaimed(input *ceph.NativeInput) bool
@@ -63,6 +64,7 @@ type hooks interface {
 	PoolPolicyReady(c *ceph.Container) error
 	PoolStates(ctx context.Context, c *ceph.Container) ([]ceph.PoolState, error)
 	RemovePool(ctx context.Context, c *ceph.Container, pool *ceph.Pool) error
+	Replication(*ceph.Container, *ceph.Container, bool) testcontainers.CustomizeRequestOption
 	ReserveHostPorts(ctx context.Context, c *ceph.Container, count int) ([]int, func(context.Context) error, error)
 	ResolvePool(c *ceph.Container, config ceph.PoolConfig) ceph.PoolConfig
 	RunOwnedRoleCommand(ctx context.Context, c *ceph.Container, target testcontainers.Container, label string, limit, stdoutLimit int, argv ...string) (supervised.Report, error)
@@ -178,6 +180,11 @@ func Lock(c *ceph.Container) { get().Lock(c) }
 // LockTopology holds the cluster mutex unless ctx ends first.
 func LockTopology(ctx context.Context, c *ceph.Container) error { return get().LockTopology(ctx, c) }
 
+// ManagerPeer tracks the extra validation endpoint of a CephFS manager.
+func ManagerPeer(ctx context.Context, home, peer *ceph.Container, id string, attach bool) error {
+	return get().ManagerPeer(ctx, home, peer, id, attach)
+}
+
 // MonitorAddresses returns the bootstrap addresses of the monitors in quorum.
 func MonitorAddresses(status ceph.QuorumStatus) (string, error) {
 	return get().MonitorAddresses(status)
@@ -224,6 +231,11 @@ func PoolStates(ctx context.Context, c *ceph.Container) ([]ceph.PoolState, error
 // RemovePool removes the resources of a CreatePool result under the cluster mutex.
 func RemovePool(ctx context.Context, c *ceph.Container, pool *ceph.Pool) error {
 	return get().RemovePool(ctx, c, pool)
+}
+
+// Replication places an internal client or a resident mirror daemon.
+func Replication(home, peer *ceph.Container, daemon bool) testcontainers.CustomizeRequestOption {
+	return get().Replication(home, peer, daemon)
 }
 
 // ReserveHostPorts reserves count host ports that the cluster tracks until

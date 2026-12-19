@@ -343,12 +343,12 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return nil, fmt.Errorf("preflight RBD mirror pools/namespaces: %w", err)
 	}
 	mirror := &Container{pair: rbdMirrorPair{config: config, poolIdentities: identities}, roster: rbdDaemonRoster{image: image, opts: slices.Clone(opts)}, receiver: rbdReceiverPeer{clusters: receiverClusters}}
-	sourceClient, err := multicluster.RunClient(ctx, sourceImage, config.Source, destinationFacts.NetworkName, &mirror.owned)
+	sourceClient, err := multicluster.RunClient(ctx, sourceImage, config.Source, destinationFacts.NetworkName, &mirror.owned, config.Destination)
 	if err != nil {
 		return mirror, fmt.Errorf("run source RBD setup client: %w", err)
 	}
 	mirror.pair.sourceClient = sourceClient
-	destinationClient, err := multicluster.RunClient(ctx, destinationImage, config.Destination, sourceFacts.NetworkName, &mirror.owned)
+	destinationClient, err := multicluster.RunClient(ctx, destinationImage, config.Destination, sourceFacts.NetworkName, &mirror.owned, config.Source)
 	if err != nil {
 		return mirror, fmt.Errorf("run destination RBD setup client: %w", err)
 	}
@@ -432,7 +432,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		return nil, err
 	}
 	daemonOpts := []testcontainers.ContainerCustomizer{
-		m.pair.config.Destination.WithClient(),
+		m.pair.config.Destination.WithClient(), servicehook.Replication(m.pair.config.Destination, m.pair.config.Source, true),
 		testcontainers.WithFiles(testcontainers.ContainerFile{
 			Reader: bytes.NewReader(keyring), ContainerFilePath: "/etc/ceph/rbd-mirror.keyring", FileMode: 0o600,
 		}),

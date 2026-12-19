@@ -45,7 +45,7 @@ func (d *Daemon) InterruptPeerLink(ctx context.Context) (*fault.NetworkInterrupt
 	if !m.roster.has(d) || d.Container == nil {
 		return nil, servicehook.Invalid(fmt.Errorf("RBD mirror daemon %s is not owned", d.DaemonName))
 	}
-	return multicluster.InterruptOwnedPeerLink(ctx, &m.owned, d, facts.NetworkName)
+	return multicluster.InterruptOwnedPeerLink(ctx, &m.owned, d, facts.NetworkName, m.pair.config.Destination, m.pair.config.Source)
 }
 
 func bridgeRequired() error {
