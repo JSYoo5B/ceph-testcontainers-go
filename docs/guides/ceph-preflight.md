@@ -152,12 +152,16 @@ and refuses a field that no requested capability uses; an inspect call
 refuses every field. One call can therefore observe block I/O and network
 faults together, each with its own image.
 
+If the engine reports a missing container init binary at helper startup,
+the check is unavailable. Install the runtime's init binary on the engine
+host (for example, `catatonit` for Podman) and repeat the check.
+
 What each capability's helper does:
 
 | Capability | Helper | Probe |
 | --- | --- | --- |
 | block I/O | The keeper's privileges: root, privileged, the engine host's `/dev`, no network. | The keeper's probe: image tools, the loop and device-mapper drivers, their control devices and the targets `dmsetup targets` lists. |
-| network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, a network namespace of its own. | The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
+| network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, its own bridge network namespace. | The engine must expose `NetworkSettings.SandboxID` for this running helper so a fault can track its target. A missing identity makes every requested network fault unavailable. The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
 | `zone.boundary` | A router-shaped container with the router's sysctls (`net.ipv4.ip_forward=1`, `send_redirects=0`) and no capability, and a route agent with `NET_ADMIN` only in the router's namespace. | The agent runs `ip` and adds and removes a route on the router's loopback. |
 | `cpu.limit` | An idle container of the Ceph image with a limit of half a CPU. | `fault.ApplyCPULimit`'s read of `/proc/1/cgroup`, `cpu.max` and `cpu.stat`, which must show a cgroup namespace of its own and the limit. |
 | `io.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's backing-device resolver and guarded `io.max` apply/read/restore path, on the disposable helper's own cgroup. Removal also clears an interrupted probe. This checks access and settings, not a workload's attribution. |
@@ -204,9 +208,9 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `blockio.target.linear` | block I/O | `dmsetup targets` lists `linear`. |
 | `blockio.target.delay` | `blockio.delay` | `dmsetup targets` lists `delay`. |
 | `blockio.target.error` | `blockio.eio` | `dmsetup targets` lists `error`. |
-| `network.helper-start` | network | The netem helper started with `NET_ADMIN`. |
+| `network.helper-start` | network | The netem helper started with `NET_ADMIN` on a bridge. |
 | `network.net-admin` | network | The helper holds `NET_ADMIN` and tc may use it. |
-| `network.netem` | network | tc adds, shows and removes a netem qdisc. |
+| `network.netem` | network | The engine reports the running helper’s sandbox identity, then tc adds, shows and removes a netem qdisc. |
 | `network.rate` | `network.rate` | netem keeps a rate and a queue limit. |
 | `network.packet-faults` | `network.packet-faults` | netem keeps reorder, duplicate and corrupt with their correlations. |
 | `network.peers` | `network.peers` | The kernel has the `prio` qdisc and the `u32` classifier. |

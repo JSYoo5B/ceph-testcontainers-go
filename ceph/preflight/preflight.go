@@ -275,8 +275,8 @@ const (
 	// CheckKeyNetworkNetAdmin is NET_ADMIN in the helper, of every network
 	// capability.
 	CheckKeyNetworkNetAdmin CheckKey = "network.net-admin"
-	// CheckKeyNetworkNetem is a netem qdisc that tc adds, shows and removes
-	// on the helper's loopback, of every network capability.
+	// CheckKeyNetworkNetem checks the bridge helper's sandbox identity and
+	// a netem qdisc on its loopback for every network capability.
 	CheckKeyNetworkNetem CheckKey = "network.netem"
 	// CheckKeyNetworkRate is netem's rate and limit, of
 	// CapabilityNetworkRate.
