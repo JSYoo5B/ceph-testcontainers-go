@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -394,7 +395,7 @@ func hostNetworkHint(ctx context.Context, address string) string {
 	// the caller's deadline cannot learn engine state and must not cache that
 	// ended context as the failure of a future healthy operation.
 	if ctx.Err() != nil {
-		return describeHostNetworkFailure("", "", address)
+		return describeHostNetworkFailure("", "", address, "")
 	}
 	var operatingSystem, daemonHost string
 	if docker, err := testcontainers.NewDockerClientWithOpts(ctx); err == nil {
@@ -404,10 +405,10 @@ func hostNetworkHint(ctx context.Context, address string) string {
 		daemonHost = docker.DaemonHost()
 		_ = docker.Close()
 	}
-	return describeHostNetworkFailure(operatingSystem, daemonHost, address)
+	return describeHostNetworkFailure(operatingSystem, daemonHost, address, os.Getenv("TESTCONTAINERS_HOST_OVERRIDE"))
 }
 
-func describeHostNetworkFailure(operatingSystem, daemonHost, address string) string {
+func describeHostNetworkFailure(operatingSystem, daemonHost, address, override string) string {
 	local := strings.HasPrefix(daemonHost, "unix://") || strings.HasPrefix(daemonHost, "npipe://")
 	loopback := net.ParseIP(address).IsLoopback()
 	switch {
@@ -415,6 +416,8 @@ func describeHostNetworkFailure(operatingSystem, daemonHost, address string) str
 		return "Docker Desktop forwards host-mode ports only with host networking enabled (Settings > Resources > Network)"
 	case strings.Contains(operatingSystem, "Docker Desktop"):
 		return "Docker Desktop forwards host-mode ports only to this machine's loopback; omit NetworkConfig.WithHostAddress to use 127.0.0.1"
+	case strings.HasPrefix(daemonHost, "unix://") && loopback && override != "" && !strings.EqualFold(override, "localhost") && !net.ParseIP(strings.Trim(override, "[]")).IsLoopback():
+		return "the Unix socket may be forwarded to a remote engine; select an engine address reachable from this process with NetworkConfig.WithHostAddress"
 	case daemonHost != "" && !local && loopback:
 		return fmt.Sprintf("Docker daemon %s is remote; select its address reachable from this process with NetworkConfig.WithHostAddress", daemonHost)
 	default:

@@ -182,7 +182,10 @@ Common causes:
 - Docker Desktop host networking is disabled.
 - `NetworkConfig.WithHostAddress` names an address inside the Docker Desktop VM (such as the
   VM's `eth0` address), which the host cannot reach. Use `127.0.0.1`.
-- A remote Docker engine is used with the default `127.0.0.1`.
+- A remote Docker engine is used with the default `127.0.0.1`. This includes
+  a Unix socket forwarded over SSH. A non-loopback `TESTCONTAINERS_HOST_OVERRIDE`
+  can help identify this setup, but does not set the advertised MON address.
+  Pass a reachable engine address with `NetworkConfig.WithHostAddress`.
 - The test process runs in a bridge container.
 
 Docker Desktop does not expose its host networking setting through the engine

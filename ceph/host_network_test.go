@@ -404,10 +404,20 @@ func TestDescribeHostNetworkFailureNamesTheLikelyCause(t *testing.T) {
 		{"unknown engine", "", "", "127.0.0.1", "bridge container"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := describeHostNetworkFailure(test.os, test.daemon, test.address); !strings.Contains(got, test.want) {
+			if got := describeHostNetworkFailure(test.os, test.daemon, test.address, ""); !strings.Contains(got, test.want) {
 				t.Fatalf("hint %q does not mention %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestForwardedSocketHint(t *testing.T) {
+	for _, host := range []string{"engine.example", "192.0.2.2", "localhost", "127.0.0.1", "::1"} {
+		got := describeHostNetworkFailure("Linux", "unix:///run/docker.sock", "127.0.0.1", host)
+		remote := host == "engine.example" || host == "192.0.2.2"
+		if strings.Contains(got, "NetworkConfig.WithHostAddress") != remote {
+			t.Errorf("override %q: %s", host, got)
+		}
 	}
 }
 
@@ -446,7 +456,7 @@ func TestHostNetworkHintEndedContextUsesUnknownEngineFallback(t *testing.T) {
 				t.Fatal("fixture context has not ended")
 			}
 			const address = "127.0.0.1"
-			if got, want := hostNetworkHint(ctx, address), describeHostNetworkFailure("", "", address); got != want {
+			if got, want := hostNetworkHint(ctx, address), describeHostNetworkFailure("", "", address, ""); got != want {
 				t.Fatalf("ended diagnostic changed fallback: got=%q want=%q", got, want)
 			}
 		})
