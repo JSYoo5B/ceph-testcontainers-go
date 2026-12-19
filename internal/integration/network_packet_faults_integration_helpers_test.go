@@ -51,8 +51,8 @@ print(json.dumps({"counters":c,"offload":off}))
 
 // Receiver counters that show each packet effect.
 var (
-	// reorderCounters count segments that arrived after a later one and
-	// waited in the receiver's out-of-order queue.
+	// reorderCounters count arrivals queued while an earlier segment
+	// is missing.
 	reorderCounters = []string{"TcpExtTCPOFOQueue"}
 	// duplicateCounters count segments that arrived again after the
 	// receiver had them, which it answered with a D-SACK.
@@ -116,10 +116,11 @@ func deltas(before, after transportSnapshot) string {
 
 // packetFaultProfile is one egress packet fault on the OSD's path to the
 // client, the receiver counters that each must show it, and how many reads
-// of the object the window holds. netem decides per queued packet, and a
-// segmentation offload packet carries many TCP segments, so a duplicate or a
-// corrupt affects far fewer packets per read than a reorder under a delay,
-// which keeps packets small.
+// of the object the window holds.
+// Netem acts on queued packets, which may carry many TCP segments.
+// A single read can produce too few out-of-order arrivals even when
+// the sender detects reordering. Sample as many independent sessions
+// for reorder as in the baseline, keeping the same effect thresholds.
 type packetFaultProfile struct {
 	name    string
 	fault   fault.NetworkProfile
@@ -128,7 +129,7 @@ type packetFaultProfile struct {
 }
 
 var packetFaultProfiles = []packetFaultProfile{
-	{"reorder", fault.NetworkProfile{Delay: 10 * time.Millisecond, Reorder: fault.NetworkPacketFault{Percent: 25}}, [][]string{reorderCounters}, 1},
+	{"reorder", fault.NetworkProfile{Delay: 10 * time.Millisecond, Reorder: fault.NetworkPacketFault{Percent: 25}}, [][]string{reorderCounters}, 4},
 	{"duplicate", fault.NetworkProfile{Duplicate: fault.NetworkPacketFault{Percent: 50}}, [][]string{duplicateCounters}, 4},
 	{"corrupt", fault.NetworkProfile{Corrupt: fault.NetworkPacketFault{Percent: 5}}, [][]string{corruptCounters}, 8},
 }
@@ -157,8 +158,7 @@ func engineContext(t *testing.T, ctx context.Context) string {
 }
 
 const (
-	// packetFaultObject is the object that each window reads: hundreds of
-	// TCP segments, and a reorder window of a few seconds.
+	// packetFaultObject is the size in bytes of each read.
 	packetFaultObject = 4 << 20
 	// naturalEffects is what a receiver may count after Restore besides
 	// what the test's baseline counted: a local bridge reorders a segment
