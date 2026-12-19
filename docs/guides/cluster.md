@@ -5,6 +5,8 @@ network. Each OSD uses a sparse BlueStore file. The daemons need neither
 systemd nor LVM. The application uses its own client, while the test can
 independently inspect the state left in Ceph.
 
+For [remote Docker Engine or Podman](remote-docker-and-podman.md), check client reachability and helper prerequisites before choosing a network.
+
 ## Usual order of use
 
 1. Choose an [image](releases-and-images.md#choosing-an-image) and the
