@@ -124,12 +124,13 @@ def parse_properties(text):
 
 
 def select_engine(system):
-    """Resolve the Docker host in the order testcontainers-go uses.
+    """Select the engine for this Desktop check.
 
-    That order starts with tc.host of ~/.testcontainers.properties, then
-    DOCKER_HOST, then the current Docker context. Its later fallbacks (the
-    default socket, docker.host, the rootless socket) apply only when a
-    context names no host, and are reported as unknown here.
+    Like Testcontainers Go, prefer tc.host in ~/.testcontainers.properties
+    over DOCKER_HOST. This script then inspects the Docker CLI context.
+    Testcontainers Go checks a host supplied through the Go context and
+    then the default socket before later fallbacks, so tests can use a
+    different engine.
     """
     location = os.path.join(system.home(), ".testcontainers.properties")
     text = system.read_text(location)

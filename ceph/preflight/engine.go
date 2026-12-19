@@ -96,7 +96,7 @@ func plan(requested []Capability) []Check {
 	return checks
 }
 
-const engineGuidance = "start the Docker engine that testcontainers selects, or select another one through DOCKER_HOST, the Docker context or the testcontainers configuration"
+const engineGuidance = "start the selected Docker engine or set tc.host in ~/.testcontainers.properties or DOCKER_HOST (tc.host takes precedence). Changing the Docker CLI context alone does not select the Testcontainers Go engine"
 
 // inspect resolves the engine the way a fixture does and reads its facts.
 // It reports whether the facts were read.
