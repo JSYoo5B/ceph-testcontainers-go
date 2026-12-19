@@ -48,12 +48,14 @@ if err != nil {
 
 ## Topology
 
-- **Zones.** `ZoneConfig.WithZones` declares two or more zones. Each name is
-  a CRUSH bucket of type `zone` below the OSDs' root and a set of endpoints on
-  the cluster's bridges.
+- **Zones.** `ZoneConfig.WithZones` declares two or more zones. Each groups
+  endpoints on the cluster's bridges. OSDs in that zone also use a CRUSH
+  bucket of type `zone` below their root.
 - **Membership.** Every container on the cluster's bridges belongs to one
-  zone. MONs, MGRs, the control CLI, the cluster's own client and service
-  daemons started without `WithZone` are in the quorum zone. Each OSD is in its
+  zone. MONs and MGRs default to
+  `WithQuorumZone`. The separate control CLI, built-in client and services
+  without `WithZone` use that default. A CLI sharing mon.a follows mon.a.
+  Each OSD is in its
   `OSDConfig.Zone`, which a regional cluster requires for every OSD, initial or
   added. A caller's `WithClient` or `ClientConfig.WithIdentity` container
   needs `Container.WithZone`; without it post-start enrollment fails. Terminate the
@@ -133,11 +135,83 @@ member through its fixture lifecycle to enroll its current attachments and
 install the corresponding routes. A path within a zone is not at the boundary; use
 `fault.ApplyNetworkProfile` with a `Peer` on the member's own endpoint for it.
 
+## Distributed control daemons and whole-zone faults
+
+Declare bare MON and MGR names independently. The lists also apply to later
+`AddMonitor` and `AddManager` calls and to restarts. Names may share a zone
+and a zone need not contain an OSD. A duplicate within one list, an invalid
+name or an undeclared zone fails before startup. Neither leadership nor
+failover moves an identity. Only OSD placement changes CRUSH.
+
+```golang
+zones := ceph.ZoneConfig{}.WithZones("a", "b", "c").WithQuorumZone("a").
+    WithHelperImage(fault.NetemHelperImage).
+    WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"}).
+    WithManagerZones(ceph.DaemonZone{Name: "b", Zone: "b"})
+layout := ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).
+    WithInitialOSDs(ceph.OSDConfig{Zone: "a", Host: "host-a"},
+        ceph.OSDConfig{Zone: "b", Host: "host-b"}, ceph.OSDConfig{Zone: "c", Host: "host-c"}).
+    WithPoolDefaults(3, 2)
+cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithZoneConfig(zones),
+    ceph.WithClusterConfig(layout), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
+testcontainers.CleanupContainer(t, cluster)
+if err != nil {
+    t.Fatal(err)
+}
+lease, err := fault.IsolateZone(ctx, cluster, "a")
+if lease != nil {
+    t.Cleanup(func() {
+        cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+        defer cancel()
+        if err := lease.Restore(cleanup); err != nil {
+            t.Error(err)
+        }
+    })
+}
+if err != nil {
+    t.Fatal(err)
+}
+// Exercise the SUT from b or c before cleanup.
+```
+
+Read `cluster.Zones(ctx)` before injection. It queries reporter settings
+through the CLI, which may become unavailable. `QuorumZone` is the configured
+default. Match the names after `mon.` and `mgr.` in the snapshot to
+`quorum_names` from `ceph status -f json` and to `active_name` and `standbys`
+from `ceph mgr dump -f json` on an enrolled client on the surviving side.
+
+- `IsolateZone` cuts public and separate cluster paths in both directions
+  including clients. The target router drops outbound traffic. Other routers
+  drop only packets to target addresses. Use a netem-capable zone helper.
+  The selected zone needs one to `fault.MaxNetworkPeers` enrolled members.
+  Incomplete enrollment blocks injection.
+- `PauseZone` freezes running resident daemons and resumes the same processes.
+  `CrashZone` sends SIGKILL and restarts the same containers with retained
+  storage and renewed routing. This models process loss on one engine.
+  It cannot reproduce power or disk loss. Volatile daemon state can be lost.
+  Both include MON, MGR, OSD, MDS and RGW, including a MON sharing the CLI.
+  Stopped or paused daemons, clients, helpers and remote endpoints are excluded.
+- Membership is a snapshot. Keep containers, bridge attachments and routes
+  stable until restoration. A separate replication bridge between clusters
+  bypasses these local routers. Matching zone names do not link clusters.
+  A conflict or cancellation can leave a partial lease. Restore it with a
+  fresh context and retry on error. Termination cleans up outstanding faults.
+  Wait for quorum, manager registration and pool recovery separately.
+
+On Linux IPv4 bridges with the official 20.2.5 essential, client,
+cephfs and rgw roles and the netem helper, run
+`go test -tags=all -timeout=45m -v ./internal/integration -run '^TestRegionalZone(Topology|Failover|LeaseOwnership|Services)$'`.
+The concentrated topology is the control. Failover checks effective routes,
+one- and two-direction RTT changes, majority quorum, manager takeover,
+fresh RADOS sessions and retained data through isolation, pause and crash.
+The services case places MDS and RGW beside an external client in an OSD-free zone.
+
 ## Expected Ceph behavior
 
-The outcome of a partition depends on placement, so the quorum zone is an
-explicit setting. Clients and OSDs of the other zones cannot reach any MON
-while the boundary is cut: a client there fails to authenticate. Marking an OSD
+With concentrated monitors, cutting their zone off leaves other zones
+without a reachable MON for authentication. With distributed monitors,
+quorum depends on the connected voting majority. A minority MON can be
+reachable while new quorum-dependent requests still time out. Marking an OSD
 down through failure reports requires reports from `mon_osd_min_down_reporters`
 distinct `mon_osd_reporter_subtree_level` buckets (2 and host by default).
 A MON can also mark an OSD down after `mon_osd_report_timeout` without a
@@ -171,8 +245,7 @@ cluster, whose Terminate releases what was created.
 - Membership of MONs, MGRs and service daemons is an assignment, not
   something Ceph observes; only OSDs carry their zone in CRUSH.
 - The topology needs IPv4 bridge networking. Host networking, IPv6 and
-  dual-stack planes are refused. All MONs are in the quorum zone; MONs split
-  across zones are not supported.
+  dual-stack planes are refused. There is no Ceph stretch-mode policy.
 - A container that joins the bridges outside the fixture (for example with
   `docker network connect`) bypasses the boundary. `ZoneLayout.Unzoned` lists
   it and `ApplyZoneProfile` refuses to shape while it is there.

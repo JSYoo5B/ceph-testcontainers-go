@@ -680,6 +680,12 @@ starts the routers with their forwarding sysctls and grants the route agents
 [`ceph/preflight`](ceph-preflight.md) and
 `CapabilityZoneBoundary`.
 
+For a whole zone, `fault.IsolateZone` cuts both directions on all local
+planes while the other zones can still communicate. `fault.PauseZone`
+freezes the resident daemons and `fault.CrashZone` kills them. Each returns
+one `ZoneLease`. Restore any non-nil lease even on error, as in the
+[distributed example](regional-zones.md#distributed-control-daemons-and-whole-zone-faults).
+
 The zones share each bridge's subnet. Docker 28 and later drop, in the
 default `nat` gateway mode, a packet that reaches a bridge other than its
 destination's, so a router between one bridge per zone would not carry
