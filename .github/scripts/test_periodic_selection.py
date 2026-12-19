@@ -1068,13 +1068,15 @@ class HybridDrawTests(unittest.TestCase):
         self.assertEqual(sample.initialize(['a', 'b'], {}), ({'a': 0, 'b': 0}, 0, ['a', 'b']))
     def test_costs_follow_observations_and_native_bounds(self):
         bound = {'native_seconds': 1200}
-        # An unobserved candidate costs the median observed mean, and nothing
-        # more than its native bound; with no observation at all, the
-        # measured fallback.
-        mixed = sample.expected_seconds({'seen': bound, 'other': bound, 'new': {'native_seconds': 60}},
-                                        {'seen': {'attempts': 1, 'timed_attempts': 1, 'native_seconds': 300},
-                                         'other': {'attempts': 3, 'timed_attempts': 3, 'native_seconds': 300}})
-        self.assertEqual(mixed, {'seen': 300, 'other': 100, 'new': 60})
+        # An unobserved candidate costs the upper decile (nearest rank) of
+        # the observed means, not their median, and nothing more than its
+        # native bound; with no observation at all, the measured fallback.
+        seen = {f'seen{n}': bound for n in range(1, 11)}
+        rows = {f'seen{n}': {'attempts': n, 'timed_attempts': n, 'native_seconds': 100 * n * n}
+                for n in range(1, 11)}
+        mixed = sample.expected_seconds({**seen, 'new': bound, 'short': {'native_seconds': 60}}, rows)
+        self.assertEqual(mixed, {**{f'seen{n}': 100 * n for n in range(1, 11)}, 'new': 900, 'short': 60})
+        self.assertEqual(sample.expected_seconds({'seen1': bound, 'new': bound}, rows)['new'], 100)
         self.assertEqual(sample.expected_seconds({'a': bound}, {}), {'a': sample.FALLBACK_NATIVE_SECONDS})
 
 
