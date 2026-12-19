@@ -436,7 +436,8 @@ without a network. Missing support wraps `fault.ErrNetemImageUnsupported`
 no fallback. The full table is in the
 `fault` reference, and the
 classification in [Classified errors](errors.md#image-capabilities-and-optional-extensions).
-Rootless engines, Podman and Docker Desktop's Enhanced Container Isolation may
+[Rootful and rootless Podman](remote-docker-and-podman.md#network-fault-injection) lack the bridge sandbox identity required for network faults.
+Other rootless engines and Docker Desktop's Enhanced Container Isolation may
 refuse `NET_ADMIN` or the namespace join.
 
 What to expect:

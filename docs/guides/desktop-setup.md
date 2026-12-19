@@ -30,7 +30,7 @@ restart removes what it loaded.
 Three things are easy to confuse:
 
 - the **client machine**, where `go test` runs;
-- the **selected Docker daemon**, which testcontainers-go resolves from, in
+- the **selected Docker daemon**, which the setup script looks up using, in
   this order, `tc.host` in `~/.testcontainers.properties`, the `DOCKER_HOST`
   environment variable and the current Docker context;
 - the **engine kernel**, which is the kernel of the VM or host that daemon runs
@@ -549,9 +549,9 @@ instead of changing this one:
   `DOCKER_HOST` or a Docker context;
 - a remote Linux engine, such as a CI runner.
 
-The script then reports that engine as `remote` and verifies it the same way.
-With a remote engine the test process is not on the Docker host, so
-[host mode](host-network.md) needs the engine's address, not `127.0.0.1`.
+The script classifies the endpoint by transport, so a forwarded Unix socket can look local.
+For [remote Docker Engine or Podman](remote-docker-and-podman.md), check the selected socket, client routes and engine-side prerequisites separately.
+In remote [host mode](host-network.md), advertise a reachable engine address instead of `127.0.0.1`.
 
 ## What was tested
 
