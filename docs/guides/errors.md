@@ -209,15 +209,24 @@ program in `Capability`.
 
 Optional extensions, such as the netem helper of `ApplyNetworkProfile` and
 the packet-capture helper of `capture.Start`, are selected explicitly and
-checked before anything changes. Their errors separate the four cases that
-matter:
+checked before anything changes. The category identifies which prerequisite or operation failed.
 
 | Case | Category | Narrower error |
 | --- | --- | --- |
 | The extension is not selected (`NetworkProfile.HelperImage` or `capture.Request.HelperImage` is empty) | `ErrImageCapability` | |
 | The selected image does not meet the extension's contract | `ErrImageCapability` | `fault.ErrNetemImageUnsupported`, `capture.ErrImageUnsupported` |
+| A running bridge target has no `NetworkSettings.SandboxID` for tracking its namespace | `ErrEnvironmentUnavailable` | |
+| The target uses host, none or another container’s network namespace | `ErrInvalidRequest` | |
 | The tools work, but the engine denies a permission or the kernel lacks a module | `ErrEnvironmentUnavailable` | `fault.ErrNetemPermissionDenied`, `fault.ErrNetemKernelUnsupported`, `capture.ErrPermissionDenied` |
 | The extension's native command ran and failed | `ErrNativeFailure` | `*NativeFailure` of `tc`, `capture.ErrFailed` |
+
+For kernel RBD and CephFS, a lease helper that exits during acquisition
+reports its exit status and available output. A permission error creating
+the lease calls for a writable state directory on the engine host and
+privileges in the initial user namespace. Changing directory permissions
+alone cannot give a rootless engine those privileges. Terminate the
+returned helper even when acquisition failed. No unmap or unmount is
+needed before a lease was acquired.
 
 Nothing installs a missing tool or falls back to another mechanism.
 

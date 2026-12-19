@@ -17,8 +17,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -134,7 +136,7 @@ func Leased(ctx context.Context, helper testcontainers.Container, record string)
 	for {
 		reply, err := Run(ctx, helper, "kernel client lease", 10*time.Second, "leased", record)
 		if err != nil {
-			return err
+			return leaseFailure(ctx, helper, err)
 		}
 		var leased struct {
 			Live bool `json:"live"`
@@ -151,6 +153,26 @@ func Leased(ctx context.Context, helper testcontainers.Container, record string)
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// A failed exec can be a consequence of the lease process exiting before
+// the probe. Prefer its own diagnostic only after confirming the exit.
+func leaseFailure(ctx context.Context, helper testcontainers.Container, probeErr error) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	state, err := helper.State(ctx)
+	if err != nil || state == nil || state.Status != "exited" {
+		return probeErr
+	}
+	output := state.Error
+	if logs, err := helper.Logs(ctx); err == nil {
+		data, _ := io.ReadAll(io.LimitReader(logs, 8192))
+		_ = logs.Close()
+		if msg := strings.TrimSpace(string(data)); msg != "" {
+			output = msg
+		}
+	}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: "kernel client lease", Err: fmt.Errorf("helper exited with status %d: %s; the engine-side state directory must be writable and the helper needs privileges in the initial user namespace", state.ExitCode, output)}
 }
 
 // refusal builds the error of a refused command. ceph/kernelclient sets it
