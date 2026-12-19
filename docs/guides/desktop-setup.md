@@ -30,15 +30,19 @@ restart removes what it loaded.
 Three things are easy to confuse:
 
 - the **client machine**, where `go test` runs;
-- the **selected Docker daemon**, which testcontainers-go resolves from, in
+- the **selected Docker daemon**, which the setup script looks up using, in
   this order, `tc.host` in `~/.testcontainers.properties`, the `DOCKER_HOST`
   environment variable and the current Docker context;
 - the **engine kernel**, which is the kernel of the VM or host that daemon runs
   on. Containers see that kernel, never the macOS or Windows one.
 
-A Mac whose `DOCKER_HOST` points at a Linux server is not a Docker Desktop
-case, and a setting changed in the local Docker Desktop does nothing for it.
-The script resolves the daemon in the same order and prints what it found:
+Testcontainers Go reads `tc.host` and `DOCKER_HOST` in that order, but it does not read the Docker CLI context.
+If you select a remote daemon only with `docker context use`, the script can report that daemon while `go test` uses a local socket.
+Set `tc.host` or `DOCKER_HOST` explicitly so both use the [same remote engine](remote-docker-and-podman.md#remote-docker-engine).
+Changing local Docker Desktop settings on a Mac has no effect on a remote Linux daemon.
+
+Check the script's selection before changing settings.
+For example, this run selected the local Desktop engine.
 
 ```text
 Client: darwin/arm64
@@ -63,8 +67,7 @@ endpoint and what the engine reports about itself:
 | `unreachable` | the selected daemon did not answer | start it or fix the selection first |
 
 For a remote or unrecognized daemon the script still reports the engine's CPU
-count, memory and kernel, and still compares them with the profile. Those
-observations describe what the tests will get. Only the instructions for
+count, memory and kernel, and still compares them with the profile. Only the instructions for
 changing them are out of its reach, and it refuses to write any local
 configuration, because a local file would not change that engine. A TCP
 endpoint on `127.0.0.1` counts as remote too: the script cannot tell a
@@ -249,7 +252,7 @@ report can be attached to an issue as it is.
 
 | Outcome | Meaning |
 | --- | --- |
-| `applied` | the engine the tests use has at least the requested value |
+| `applied` | the selected engine has at least the requested value |
 | `planned` | `apply` would write the value to `.wslconfig`, or `apply-kernel` would load the module or raise the parameter |
 | `pending-restart` | the config has the value and the running engine does not yet |
 | `manual` | the value is too low and only the printed manual step changes it |
@@ -330,8 +333,7 @@ shows `pending-restart` and `Restart pending: yes`:
 2. Run `wsl --shutdown`. It stops every running WSL 2 distribution, not only
    Docker Desktop's.
 3. Start Docker Desktop.
-4. Run `verify` with the same profile. It exits 0 once the engine the tests
-   use reports the values.
+4. Run `verify` with the same profile. It exits 0 once the selected engine reports the values.
 
 ```text
 > python scripts\desktop\desktop_setup.py verify --profile in-memory-osds --probe-image busybox:1.37.0
@@ -546,12 +548,12 @@ instead of changing this one:
 
 - a Linux VM you manage (any hypervisor or cloud instance) with Docker Engine
   and a distribution kernel that has the module, selected through
-  `DOCKER_HOST` or a Docker context;
+  `DOCKER_HOST` or `tc.host`;
 - a remote Linux engine, such as a CI runner.
 
-The script then reports that engine as `remote` and verifies it the same way.
-With a remote engine the test process is not on the Docker host, so
-[host mode](host-network.md) needs the engine's address, not `127.0.0.1`.
+The script classifies the endpoint by transport, so a forwarded Unix socket can look local.
+For [remote Docker Engine or Podman](remote-docker-and-podman.md), check the selected socket, client routes and engine-side prerequisites separately.
+In remote [host mode](host-network.md), advertise a reachable engine address instead of `127.0.0.1`.
 
 ## What was tested
 

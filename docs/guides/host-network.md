@@ -148,6 +148,7 @@ The default `127.0.0.1` suits a test process on the same machine as the Docker
 engine (a local Linux engine, or Docker Desktop with host networking). With a
 remote Docker engine, pass an address of that host which your test process can
 reach.
+See [remote Docker Engine and Podman](remote-docker-and-podman.md) for the routes each client needs and the limits of rootless networking.
 
 ### Requirements
 
