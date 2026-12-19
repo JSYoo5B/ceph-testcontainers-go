@@ -523,11 +523,12 @@ These ten checkpoints allow librados to reconnect internally. They do not
 establish continuous availability during a replacement. A worker failure
 ends the test without reopening the client.
 
-What stays on the source release: `ClusterFacts.CephVersion`, the fixture's
-Ceph CLI in the control container and the client toolkit. Command forms are
-chosen from them, so the fixture keeps using Squid command forms against the
-upgraded daemons. Mixing releases is therefore still not a general contract:
-this upgrade is one pair, run forward only. Downgrade is not attempted.
+The daemon upgrade leaves the control CLI and toolkit on Squid until
+`AdoptAdminKeyring` replaces them with the supplied images.
+`ClusterFacts.CephVersion` and default images still describe the source
+release even after adoption. Operations that select command forms from
+startup facts continue to use Squid forms. The test covers only this
+release pair in the forward direction.
 
 ### Migrate Cephx keys after the upgrade
 
@@ -575,8 +576,11 @@ Use `ceph.ImageSet{All: tentacleAll}` for an aggregate image. Keep the entry
 for retry if adoption fails. The 19.2.5 CLI cannot read this key, so adoption
 replaces the control and toolkit containers. Reacquire their handles.
 The same cluster now uses the new key for MON, MGR and OSD admin files,
-connection snapshots and future launches. Refresh any caller-owned copies
-separately. Startup facts and image defaults stay on Squid, so explicitly
+connection snapshots and future launches. Existing service containers such
+as RGW and MDS retain the old admin file. Commands that use it, including
+`Gateway.Admin`, can fail after rotation. Refresh these services and
+caller-owned copies separately. New services need images that understand
+aes256k. Startup facts and image defaults stay on Squid, so explicitly
 select Tentacle with `WithImage` for new OSDs and MON replacements.
 Other credentials, service tickets and cipher policy are outside this step.
 

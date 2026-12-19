@@ -18,7 +18,9 @@ import (
 // The fixture replaces its CLI containers, refreshes MON, MGR and OSD files and
 // uses the key for future launches. Reacquire ControlContainer and
 // ClientContainer afterwards. Startup facts and default daemon images stay
-// unchanged. Caller-owned clients need their own refresh.
+// unchanged. Existing service containers (including RGW and MDS) keep
+// their old admin files, as do caller-owned clients. Refresh them separately.
+// New services need images that can read the adopted key.
 //
 // Quiesce commands and clients first and keep all core daemons running.
 // A failed update can leave partial changes. Retry with the same keyring
@@ -78,12 +80,12 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	c.bootstrap.publishKeyring(entry)
 	if client := c.toolkit.current(); client != nil {
 		if err := client.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("remove previous toolkit: %w", err)
+			return fmt.Errorf("remove previous toolkit: %w", classifyDocker(ctx, err))
 		}
 		c.toolkit.clear()
 	}
 	if err := c.controlPlane.terminate(ctx, testcontainers.StopTimeout(terminationStopTimeout)); err != nil {
-		return fmt.Errorf("remove previous control: %w", err)
+		return fmt.Errorf("remove previous control: %w", classifyDocker(ctx, err))
 	}
 	if err := c.controlPlane.ensure(ctx, func() (testcontainers.Container, error) { return c.startAdminCLI(ctx, images.Essential, "control") }); err != nil {
 		return err
@@ -131,10 +133,20 @@ func (c *Container) startAdminCLI(ctx context.Context, image, name string) (test
 		c.adminClient(), c.quorumMember(name), c.startup.ownedLabel(), WithIdleEntrypoint(),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
 	}, c.runDir.mounts()...)...)
-	if err != nil || ctr == nil {
-		return ctr, fmt.Errorf("start replacement %s CLI with client.admin failed", name)
+	if err == nil && ctr == nil {
+		err = errors.New("no container returned")
 	}
-	return ctr, nil
+	return ctr, adminCLIStartError(ctx, ctr, image, name, err)
+}
+
+func adminCLIStartError(ctx context.Context, ctr testcontainers.Container, image, name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if !classified(err) || ctx.Err() != nil {
+		err = classifyDocker(ctx, err)
+	}
+	return fmt.Errorf("start replacement %s CLI from %s: %w", name, image, withStartupContext(ctx, "", err, startupTarget{name, ctr}))
 }
 
 // Check the supplied key before replacing any working copies. Neither the
@@ -145,16 +157,33 @@ func verifyAdminKey(ctx context.Context, mon testcontainers.Container, entry []b
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 		defer cancel()
 		code, _, err := mon.Exec(cleanup, []string{"rm", "-f", path})
-		if err != nil || code != 0 {
-			result = errors.Join(result, errors.New("remove staged client.admin keyring failed"))
+		if err := adminExecError(cleanup, "rm", code, err); err != nil {
+			result = errors.Join(result, fmt.Errorf("remove staged client.admin keyring: %w", err))
 		}
 	}()
 	if err := mon.CopyToContainer(ctx, entry, path, 0o600); err != nil {
-		return errors.New("stage client.admin keyring failed")
+		return fmt.Errorf("stage client.admin keyring: %w", classifyDocker(ctx, err))
 	}
 	code, _, err := mon.Exec(ctx, []string{"ceph", "--connect-timeout", "5", "--keyring", path, "status"})
-	if err != nil || code != 0 {
-		return errors.New("could not authenticate client.admin on the monitor")
+	if failure := adminExecError(ctx, "ceph", code, err); failure != nil {
+		if errors.Is(failure, ErrNativeFailure) {
+			return fmt.Errorf("could not authenticate client.admin on the monitor: %w", failure)
+		}
+		return fmt.Errorf("execute client.admin verification: %w", failure)
+	}
+	return nil
+}
+
+// Keep the exit status without retaining any command output.
+func adminExecError(ctx context.Context, program string, code int, err error) error {
+	if err != nil {
+		return classifyDocker(ctx, err)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if code != 0 {
+		return nativeFailure(program, code, nil, nil)
 	}
 	return nil
 }
