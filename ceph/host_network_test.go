@@ -157,6 +157,12 @@ func TestHostPortLeaseRejectsInvalidAllocatorOutput(t *testing.T) {
 }
 
 func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
+	for _, banner := range []string{"", "bootstrap"} {
+		t.Run("banner="+banner, func(t *testing.T) { testHostPortAllocator(t, banner) })
+	}
+}
+
+func testHostPortAllocator(t *testing.T, banner string) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("Python 3 is required to exercise the container allocator script")
@@ -164,6 +170,9 @@ func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, python, "-u", "-c", hostPortAllocatorScript, "127.0.0.1", "3")
+	if banner != "" {
+		cmd.Args = append(cmd.Args, banner)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +199,12 @@ func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
 	ports, err := parseHostPortLease(scanner.Bytes(), 3)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if banner != "" {
+		lease := &hostPortLease{Ports: ports}
+		if got, err := verifyMonitorLease(ctx, lease, "127.0.0.1", banner); err != nil || got != lease {
+			t.Fatalf("lease probe = %v, %v", got, err)
+		}
 	}
 	for _, port := range ports {
 		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -534,5 +549,44 @@ func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
 	}
 	if _, err := reserveExactHostPorts(t.Context(), "img", "127.0.0.1", nil, time.Second); err == nil {
 		t.Fatal("an empty exact reservation was accepted")
+	}
+}
+
+func TestMonitorLeaseRejectsAnotherListenerAndRetainsFailedCleanup(t *testing.T) {
+	endpoint := bannerListener(t, func(conn net.Conn) { _, _ = io.WriteString(conn, monitorBanner) })
+	addr, err := net.ResolveTCPAddr("tcp", endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fail := range []bool{false, true} {
+		allocator := &hostNetworkFixtureContainer{failTerminationOnce: fail}
+		lease := &hostPortLease{Ports: []int{addr.Port}, ctr: allocator}
+		got, err := verifyMonitorLease(t.Context(), lease, "127.0.0.1", "bootstrap")
+		if !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, ErrEnvironmentUnavailable) || !errors.Is(err, errForeignResponder) {
+			t.Fatalf("wrong lease response: %v", err)
+		}
+		if allocator.terminations != 1 || (got != nil) != fail {
+			t.Fatalf("release attempts %d, retained %v on failure=%v", allocator.terminations, got, fail)
+		}
+		if fail && (got != lease || got.Release(t.Context()) != nil || allocator.terminations != 2) {
+			t.Fatal("failed release was not retryable")
+		}
+	}
+}
+
+func TestHostAddressWithoutHostModeIsInvalidBeforeReservation(t *testing.T) {
+	c, err := Run(t.Context(), testImage, WithNetworkConfig(NetworkConfig{}.WithHostAddress("127.0.0.1")))
+	if c != nil || !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrEnvironmentUnavailable) {
+		t.Fatalf("invalid host options returned %v, %v", c, err)
+	}
+}
+
+func TestCanceledMonitorLeaseProbeReleasesWithoutEnvironmentFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	allocator := &hostNetworkFixtureContainer{}
+	got, err := verifyMonitorLease(ctx, &hostPortLease{Ports: []int{3300}, ctr: allocator}, "127.0.0.1", "bootstrap")
+	if got != nil || !errors.Is(err, context.Canceled) || errors.Is(err, ErrEnvironmentUnavailable) || allocator.terminations != 1 {
+		t.Fatalf("canceled probe returned %v, %v after %d releases", got, err, allocator.terminations)
 	}
 }

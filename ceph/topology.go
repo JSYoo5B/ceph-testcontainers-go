@@ -232,7 +232,7 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 				ctr, err := create(ctx, nil)
 				return ctr, false, err
 			}
-			ctr, _, started, err := c.startOnLeasedPorts(ctx, c.settings.essentialImage, c.staticFacts().PublicAddress, create)
+			ctr, _, started, err := c.startOnLeasedPorts(ctx, false, c.settings.essentialImage, c.staticFacts().PublicAddress, create)
 			return ctr, started, err
 		},
 		discard: terminateLostPortsMonitor,

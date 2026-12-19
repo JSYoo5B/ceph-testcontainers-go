@@ -38,6 +38,8 @@ type monitorGenerations struct {
 	created map[string]testcontainers.Container
 	ports   map[string][]int
 	docker  func(context.Context) (monitorGenerationDocker, error)
+
+	probeLease bool // set only for the bootstrap MON
 	// reserve takes host ports: count chosen ports for a first generation
 	// (exact nil), or exactly the recorded ones. Tests replace it.
 	//
@@ -86,7 +88,7 @@ func (c *Container) monitorGenerations(name string, recipe func(ports []int) []t
 		if exact != nil {
 			return reserveExactHostPorts(ctx, c.settings.essentialImage, address, exact, c.settings.startupTimeout, c.startup.ownedLabel())
 		}
-		return reserveHostPorts(ctx, c.settings.essentialImage, address, count, c.settings.startupTimeout, c.startup.ownedLabel())
+		return reserveMonitorPorts(ctx, g.probeLease, c.settings.essentialImage, address, count, c.settings.startupTimeout, c.startup.ownedLabel())
 	}
 	return g
 }

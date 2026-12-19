@@ -167,7 +167,11 @@ See [remote Docker Engine and Podman](remote-docker-and-podman.md) for the route
 2. It checks that the `NetworkConfig.WithHostAddress` address can be bound on the Docker
    host. An address that does not exist there fails before the first MON is
    created.
-3. After the first MON starts, it connects from the test process to the MON's
+3. Before creating the first MON, with or without a store volume, the test
+   process connects to its reserved v2 port and checks a banner unique to
+   that reservation. A successful bind on the engine alone cannot establish
+   that the test process can reach the address.
+4. After the first MON starts, it connects from the test process to the MON's
    advertised v2 endpoint. A messenger v2 listener sends the banner
    `ceph v2\n` before reading anything, so receiving that banner proves that
    the test process reached this MON. Any other response means another process
