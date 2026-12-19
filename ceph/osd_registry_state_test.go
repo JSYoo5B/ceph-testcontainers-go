@@ -215,6 +215,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"monitorConfigTargets":             {"holds", []string{"each"}},
 	"ownedOSDSample":                   {"takes", []string{"count", "each"}},
 	"waitForClean":                     {"takes", []string{"count"}},
+	"AdoptAdminKeyring":                {"takes", []string{"sorted"}},
 	"OSDs":                             {"takes", []string{"sorted"}},
 	"CreatePool":                       {"takes", []string{"placementDomains"}},
 	"Zones":                            {"takes", []string{"each"}},

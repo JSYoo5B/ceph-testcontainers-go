@@ -1,0 +1,160 @@
+package ceph
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/google/uuid"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+// AdoptAdminKeyring installs the client.admin entry returned by an external
+// Ceph auth rotation after a daemon upgrade. Supply an Essential image and,
+// for a split toolkit, Client, or use All. Both must understand the new key.
+// The fixture replaces its CLI containers, refreshes MON, MGR and OSD files and
+// uses the key for future launches. Reacquire ControlContainer and
+// ClientContainer afterwards. Startup facts and default daemon images stay
+// unchanged. Caller-owned clients need their own refresh.
+//
+// Quiesce commands and clients first and keep all core daemons running.
+// A failed update can leave partial changes. Retry with the same keyring
+// and images before resuming work.
+//
+//purpose:condition,handoff
+func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, images ImageSet) error {
+	if c == nil {
+		return errors.New("ceph cluster is unavailable")
+	}
+	if err := c.lockTopology(ctx); err != nil {
+		return err
+	}
+	defer c.mu.Unlock()
+	if c.closed {
+		return errClusterTerminated
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	images, err := images.normalized()
+	if err != nil {
+		return invalid(err)
+	}
+	original := c.staticFacts().Images
+	split := original.Client != "" && original.Client != original.Essential
+	if split && images.Client == "" {
+		return invalidRequest("a replacement client image is required")
+	}
+	keys := clusterutil.KeyringKeys(keyring, "client.admin")
+	if len(keys) != 1 || keys[0].Value == "" {
+		return invalidRequest("expected one client.admin key")
+	}
+	key := keys[0].Value
+	if _, err := base64.StdEncoding.DecodeString(key); err != nil {
+		return invalidRequest("invalid client.admin key")
+	}
+	entry := keyringEntry("client.admin", key)
+	topology := c.monitorTopology()
+	mons := topology.monitorsLocked()
+	if len(mons) == 0 || mons[0].Container == nil {
+		return errors.New("need a running monitor to verify client.admin")
+	}
+	if err := verifyAdminKey(ctx, mons[0].Container, entry); err != nil {
+		return err
+	}
+	if err := c.toolkit.lock(ctx); err != nil {
+		return err
+	}
+	defer c.toolkit.unlock()
+	ledger := c.authLedger()
+	if err := ledger.stopEarlierAuthCommands(ctx, "client.admin"); err != nil {
+		return err
+	}
+	_, old := c.bootstrap.clones()
+	ledger.authRecords.addSecret(clientKey(old, "client.admin"))
+	ledger.authRecords.addSecret(key)
+	c.bootstrap.publishKeyring(entry)
+	if client := c.toolkit.current(); client != nil {
+		if err := client.Terminate(ctx); !onlyMissingHostResource(err) {
+			return fmt.Errorf("remove previous toolkit: %w", err)
+		}
+		c.toolkit.clear()
+	}
+	if err := c.controlPlane.terminate(ctx, testcontainers.StopTimeout(terminationStopTimeout)); err != nil {
+		return fmt.Errorf("remove previous control: %w", err)
+	}
+	if err := c.controlPlane.ensure(ctx, func() (testcontainers.Container, error) { return c.startAdminCLI(ctx, images.Essential, "control") }); err != nil {
+		return err
+	}
+	if split {
+		c.toolkit.markAttempted()
+		client, err := c.startAdminCLI(ctx, images.Client, "client")
+		c.toolkit.publish(client)
+		c.toolkit.markReady(err == nil)
+		if err != nil {
+			return err
+		}
+	}
+	refresh := func(ctr testcontainers.Container, name string) error {
+		if ctr == nil {
+			return fmt.Errorf("missing container for %s", name)
+		}
+		if err := ledger.placeDaemonKeyring(ctx, ctr, "client.admin", key, "/etc/ceph/ceph.client.admin.keyring"); err != nil {
+			return fmt.Errorf("refresh %s: %w", name, err)
+		}
+		return nil
+	}
+	for _, mon := range mons {
+		if err := refresh(mon.Container, "mon."+mon.DaemonName); err != nil {
+			return err
+		}
+	}
+	for name, mgr := range topology.roster.eachManager() {
+		if mgr != nil && !mgr.terminated {
+			if err := refresh(mgr.Container, "mgr."+name); err != nil {
+				return err
+			}
+		}
+	}
+	for _, osd := range c.fleet.osdHandles.sorted() {
+		if err := refresh(osd.Container, fmt.Sprintf("osd.%d", osd.ID)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Container) startAdminCLI(ctx context.Context, image, name string) (testcontainers.Container, error) {
+	ctr, err := runContainer(ctx, image, append([]testcontainers.ContainerCustomizer{
+		c.adminClient(), c.quorumMember(name), c.startup.ownedLabel(), WithIdleEntrypoint(),
+		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
+	}, c.runDir.mounts()...)...)
+	if err != nil || ctr == nil {
+		return ctr, fmt.Errorf("start replacement %s CLI with client.admin failed", name)
+	}
+	return ctr, nil
+}
+
+// Check the supplied key before replacing any working copies. Neither the
+// command line nor a failed authentication diagnostic carries the input.
+func verifyAdminKey(ctx context.Context, mon testcontainers.Container, entry []byte) (result error) {
+	path := "/tmp/tc-admin-" + uuid.NewString()
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		defer cancel()
+		code, _, err := mon.Exec(cleanup, []string{"rm", "-f", path})
+		if err != nil || code != 0 {
+			result = errors.Join(result, errors.New("remove staged client.admin keyring failed"))
+		}
+	}()
+	if err := mon.CopyToContainer(ctx, entry, path, 0o600); err != nil {
+		return errors.New("stage client.admin keyring failed")
+	}
+	code, _, err := mon.Exec(ctx, []string{"ceph", "--connect-timeout", "5", "--keyring", path, "status"})
+	if err != nil || code != 0 {
+		return errors.New("could not authenticate client.admin on the monitor")
+	}
+	return nil
+}
