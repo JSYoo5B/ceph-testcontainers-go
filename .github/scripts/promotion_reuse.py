@@ -25,6 +25,15 @@ check and the hashes of its logs and reports) and the report of each retry.
 verify reuses a run only when that evidence accounts for every runtime job
 of the run: a missing, foreign, altered, failed or uncleaned entry selects
 the full matrix, whether or not the receipt itself is still there.
+
+A re-run attempt carries the jobs that it does not re-run over from the
+attempt before, under new job IDs, while their history rows keep the IDs of
+the jobs that executed. Both commands therefore account for the jobs that
+the latest attempt stands for, following each carried-over job back to its
+execution, and set aside the rows of earlier executions that a later
+attempt replaced with a job of the same name. A job that the latest attempt
+re-ran needs its own row, so a re-run that failed still refuses the run,
+and the row of a job that a later attempt lost stays and refuses it too.
 """
 
 import argparse
@@ -213,12 +222,73 @@ def runtime_jobs(jobs):
     return [job for job in jobs if " / " in job["name"] and job["name"].rpartition(" / ")[2] != PLAN_JOB]
 
 
-def evidence_problems(repository, run, jobs, receipt, tested, content):
+def execution(job):
+    """What a re-run attempt copies from the job of an earlier attempt that it
+    carries over: everything that the runner reported about the execution.
+    A carried-over job gets an ID of its own and the new attempt's number;
+    the history row that the job wrote keeps the ID of the job that ran."""
+    return (job.get("name"), job.get("conclusion"), job.get("started_at"), job.get("completed_at"),
+            job.get("runner_id"), job.get("runner_name"),
+            tuple((step.get("name"), step.get("conclusion"), step.get("started_at"), step.get("completed_at"))
+                  for step in job.get("steps") or ()))
+
+
+def carried(earlier, later):
+    """The jobs of attempt later that it carried over from attempt earlier,
+    as {later job ID: earlier job}. A job is carried over only when it
+    started and exactly one unclaimed job of earlier has the same
+    execution; anything else is a job that later executed itself."""
+    index, claimed, found = {}, set(), {}
+    for job in earlier:
+        index.setdefault(execution(job), []).append(job)
+    for job in later:
+        sources = [source for source in index.get(execution(job), ()) if source["id"] not in claimed]
+        if job.get("started_at") and len(sources) == 1:
+            claimed.add(sources[0]["id"])
+            found[job["id"]] = sources[0]
+    return found
+
+
+def executions(attempts):
+    """The jobs that a run's latest attempt stands for, as (jobs, superseded).
+
+    attempts holds the jobs of every attempt of the run, the first attempt
+    first. jobs is the latest attempt with each carried-over job replaced by
+    the earlier job that executed it, followed back through every attempt.
+    superseded holds the IDs of the jobs that executed runtime jobs which a
+    later attempt executed again: their rows record a replaced execution.
+    An execution is replaced only by a job of the same name that the next
+    attempt started and did not carry over, one replacement for each, so a
+    job that an attempt neither carries over nor re-runs replaces nothing
+    and its row stays to refuse the run."""
+    origin = {job["id"]: job for job in attempts[0]} if attempts else {}
+    superseded = set()
+    for earlier, later in zip(attempts, attempts[1:]):
+        link = carried(earlier, later)
+        for job in later:
+            origin[job["id"]] = origin[link[job["id"]]["id"]] if job["id"] in link else job
+        claimed = {source["id"] for source in link.values()}
+        replacements = {}
+        for job in runtime_jobs(later):
+            if job.get("started_at") and job["id"] not in link:
+                replacements[job["name"]] = replacements.get(job["name"], 0) + 1
+        for job in runtime_jobs(earlier):
+            if job.get("started_at") and job["id"] not in claimed and replacements.get(job["name"]):
+                replacements[job["name"]] -= 1
+                superseded.add(origin[job["id"]]["id"])
+    jobs = [origin[job["id"]] for job in attempts[-1]] if attempts else []
+    return jobs, superseded - {job["id"] for job in jobs}
+
+
+def evidence_problems(repository, run, jobs, receipt, tested, content, superseded=()):
     """Why the preserved evidence does not account for the promotion run's
     native work, as a list of reasons.
 
-    content is the evidence file's bytes, or None when the artifact has
-    none. Every runtime job of the run needs exactly one entry of its own
+    jobs are the jobs that the run's latest attempt stands for, as
+    executions returns them, and superseded the IDs of earlier jobs that the
+    run executed again; an entry of this run for one of those is no evidence
+    and is set aside. content is the evidence file's bytes, or None when the
+    artifact has none. Every runtime job needs exactly one entry of its own
     whose row is unaltered, came from this run and the tested commit,
     recorded its images when it needed Ceph, passed its cleanup check and
     either passed, or failed only its native phase and passed its one retry."""
@@ -232,12 +302,15 @@ def evidence_problems(repository, run, jobs, receipt, tested, content):
     except (ValueError, UnicodeDecodeError):
         return ["the preserved evidence is not readable"]
     passed_retries = {entry["id"] for entry in receipt.get("retried") or () if entry.get("retry") == "success"}
+    superseded_ids = {str(job) for job in superseded}
     by_job, problems = {}, []
     for entry in entries:
         row = entry.get("row") if isinstance(entry, dict) else None
         key = row.get("execution_key") if isinstance(row, dict) else None
         if not isinstance(key, dict) or row.get("schema") != ROW_SCHEMA or row.get("row_sha256") != row_digest(row):
             problems.append("an evidence entry is not an unaltered history row")
+            continue
+        if str(key.get("run_id")) == str(run.get("id")) and str(key.get("job_id")) in superseded_ids:
             continue
         by_job.setdefault(str(key.get("job_id")), []).append(entry)
     expected = {str(job["id"]): job["name"] for job in runtime_jobs(jobs)}
@@ -327,7 +400,8 @@ def unsuccessful(jobs):
             and not (job["name"] == REUSE_JOB and job.get("conclusion") == "skipped")]
 
 
-def qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, coverage=None, evidence=None):
+def qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, coverage=None, evidence=None,
+            earlier=()):
     """Why the promotion run does not qualify the push of sha to branch, as a
     list of reasons; an empty list means that it does.
 
@@ -335,8 +409,10 @@ def qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, c
     receipt's test merge as the repository returns them, pull the merged PR,
     run and jobs the promotion run's latest attempt, receipt its candidate
     receipt, coverage the coverage digest of the pushed tree (None when the
-    caller cannot compute it and compares receipts instead), and evidence
-    the bytes of the evidence file kept beside the receipt, or None."""
+    caller cannot compute it and compares receipts instead), evidence
+    the bytes of the evidence file kept beside the receipt, or None, and
+    earlier the jobs of the run's earlier attempts, the first first, from
+    which a re-run attempt carried jobs over."""
     reasons = []
 
     def check(condition, reason):
@@ -394,7 +470,8 @@ def qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, c
     digest = receipt.get("coverage", {}).get("digest")
     check(digest and (coverage is None or digest == coverage),
           "the promotion run covered another matrix or image configuration")
-    reasons.extend(evidence_problems(repository, run, jobs, receipt, tested, evidence))
+    executed, superseded = executions([*earlier, jobs])
+    reasons.extend(evidence_problems(repository, run, executed, receipt, tested, evidence, superseded))
     return reasons
 
 
@@ -412,13 +489,31 @@ def reuse_receipt(repository, branch, sha, merged, pull, run, receipt, reasons, 
     return result
 
 
-def promotion_run(runs, head):
-    """The newest successful pull request run of the Release matrix for the
-    PR head, or the newest run when none passed."""
+def promotion_run(api, runs, head, branch):
+    """The newest pull request run of the Release matrix for the PR head
+    whose latest attempt passed and ran the target's gate, with the jobs of
+    that attempt; or the newest run, when none did, to explain the refusal.
+
+    The gate is checked because a run can pass without it: an edit of the
+    PR's title or body starts a run of the workflow that skips every job and
+    validates nothing (docs/contributing/ci.md, "Edits, re-runs and duplicate
+    runs")."""
     candidates = sorted((run for run in runs if run.get("event") == "pull_request" and run.get("head_sha") == head),
                         key=lambda run: run["run_number"], reverse=True)
-    passed = [run for run in candidates if run.get("status") == "completed" and run.get("conclusion") == "success"]
-    return (passed or candidates or [{}])[0]
+    for run in candidates:
+        if run.get("status") == "completed" and run.get("conclusion") == "success":
+            jobs = attempt_jobs(api, run["id"], run["run_attempt"])
+            if any(job["name"] == gate(branch) and job.get("conclusion") == "success" for job in jobs):
+                return run, jobs
+    if not candidates:
+        return {}, []
+    return candidates[0], attempt_jobs(api, candidates[0]["id"], candidates[0]["run_attempt"])
+
+
+def earlier_attempts(api, run_id, attempt):
+    """The jobs of every attempt of a run before attempt, the first first:
+    the jobs that a re-run attempt may have carried over."""
+    return [attempt_jobs(api, run_id, earlier) for earlier in range(1, attempt)]
 
 
 def decide(api, download, repository, branch, sha, coverage=None):
@@ -427,7 +522,7 @@ def decide(api, download, repository, branch, sha, coverage=None):
     files as {name: bytes}. Returns (reuse receipt, reasons, evidence
     bytes or None). A fact that cannot be read is a reason, never an
     eligibility."""
-    merged, pull, run, jobs, receipt, tested, evidence = {}, {}, {}, [], None, {}, None
+    merged, pull, run, jobs, earlier, receipt, tested, evidence = {}, {}, {}, [], [], None, {}, None
     try:
         merged = api("git/commits/" + sha)
         pulls = [candidate for candidate in api("commits/" + sha + "/pulls?per_page=100", pages=True)
@@ -437,9 +532,9 @@ def decide(api, download, repository, branch, sha, coverage=None):
             head = pull.get("head", {}).get("sha", "")
             runs = api("actions/workflows/release-matrix.yml/runs?event=pull_request&head_sha=" + head
                        + "&per_page=100", pages="workflow_runs")
-            run = promotion_run(runs, head)
+            run, jobs = promotion_run(api, runs, head, branch)
         if run:
-            jobs = attempt_jobs(api, run["id"], run["run_attempt"])
+            earlier = earlier_attempts(api, run["id"], run["run_attempt"])
             name = artifact_name(CANDIDATE, run["run_attempt"])
             artifacts = [artifact for artifact in api("actions/runs/{}/artifacts?per_page=100".format(run["id"]),
                                                       pages="artifacts")
@@ -451,7 +546,8 @@ def decide(api, download, repository, branch, sha, coverage=None):
                 recorded = (receipt.get("tested") or {}).get("sha", "") if isinstance(receipt, dict) else ""
                 if isinstance(recorded, str) and SHA.match(recorded):
                     tested = api("git/commits/" + recorded)
-        reasons = qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, coverage, evidence)
+        reasons = qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, coverage, evidence,
+                          earlier)
         result = reuse_receipt(repository, branch, sha, merged, pull, run, receipt, reasons, evidence)
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError,
             zipfile.BadZipFile) as error:
@@ -535,7 +631,10 @@ def main(argv=None):
             print("::error::No candidate record without the run's coverage: " + problem)
         if problems:
             return 1
-        jobs = attempt_jobs(git_flow.api, run_id, attempt)
+        # A re-run attempt carries jobs over under new IDs; the receipt names
+        # the jobs that executed, whose IDs the history rows carry.
+        jobs, superseded = executions([*earlier_attempts(git_flow.api, run_id, attempt),
+                                       attempt_jobs(git_flow.api, run_id, attempt)])
         content = encode_evidence(collect_evidence(args.rows) if args.rows
                                   else fetch_evidence(git_flow.api, fetch_archive, run_id))
         receipt = candidate_receipt(repository, event["number"], event["base"]["ref"], event["head"]["sha"],
@@ -547,7 +646,7 @@ def main(argv=None):
         # The record is only usable if it accounts for the run; say so now
         # instead of at the publication push.
         tested = {"sha": receipt["tested"]["sha"], "tree": {"sha": receipt["tested"]["tree"]}}
-        problems = evidence_problems(repository, {"id": run_id}, jobs, receipt, tested, content)
+        problems = evidence_problems(repository, {"id": run_id}, jobs, receipt, tested, content, superseded)
         if len(receipt["tested"]["parents"]) != 2:
             problems.insert(0, "the checked-out commit is not a merge of two parents")
         for problem in problems:
