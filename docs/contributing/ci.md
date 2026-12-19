@@ -1096,10 +1096,11 @@ Look up a key in `by_key` to find its zero-based index in `groups`.
 The file also records the native estimates and patch reserve.
 History estimates a key's native time from its five latest timed starts across
 cells (run and attempt, then chunk and cell name). Older projections use
-the cumulative mean. An unseen key uses the median of observed means or
-185 seconds without observations. A timed-out process can take longer than
-its limit to exit. Keep its elapsed time in the mean, then cap the estimate
-at the profile's native bound.
+the cumulative mean. An unseen key uses the nearest-rank 90th percentile of
+observed means (`UNOBSERVED_QUANTILE`), or 185 seconds when no key has
+observations. A timed-out process can take longer than its limit to exit.
+Keep its elapsed time in the mean. Every estimate, an unseen key's included,
+is capped at the profile's native bound.
 
 Grouping depends only on cost. Allow 120 seconds per cell for module and
 image preparation and 40 seconds per execution for compilation, test images
