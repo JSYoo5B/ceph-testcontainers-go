@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 116,
+  "count": 122,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -455,6 +455,19 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.EstimateResources",
+      "kind": "function",
+      "signature": "func(p FixturePlan, b ResourceBudget) SizingReport",
+      "proposed": "ceph/preflight.EstimateResources",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.FixturePlan",
+      "kind": "type",
+      "proposed": "ceph/preflight.FixturePlan",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.HelperRun",
       "kind": "type",
       "proposed": "ceph/preflight.HelperRun",
@@ -609,6 +622,13 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.ObserveResources",
+      "kind": "function",
+      "signature": "func(ctx context.Context, image string, plan FixturePlan, budget ResourceBudget) (SizingReport, error)",
+      "proposed": "ceph/preflight.ObserveResources",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.Platform",
       "kind": "type",
       "proposed": "ceph/preflight.Platform",
@@ -651,9 +671,27 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.ResourceBudget",
+      "kind": "type",
+      "proposed": "ceph/preflight.ResourceBudget",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ResourceEstimate",
+      "kind": "type",
+      "proposed": "ceph/preflight.ResourceEstimate",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.SchemaVersion",
       "kind": "const",
       "proposed": "ceph/preflight.SchemaVersion",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.SizingReport",
+      "kind": "type",
+      "proposed": "ceph/preflight.SizingReport",
       "decision": "baseline"
     },
     {

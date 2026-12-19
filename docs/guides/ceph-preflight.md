@@ -17,6 +17,87 @@ additionally checks your module files against the selected engine's kernel
 and reports the loading prerequisites. That host tool never inserts a module
 during `check`; loading is a separate setup action.
 
+## Estimate memory and disk
+
+Run `go test ./ceph/preflight -run '^ExampleEstimateResources$' -v` from the
+repository root. The [compiled example](../../ceph/preflight/sizing_example_test.go)
+holds the workload and storage per cluster fixed while changing the number
+resident on one engine. A negative margin is a shortfall.
+
+```go
+p := preflight.FixturePlan{
+	Release: "20.2.5", Architecture: "amd64", ShortWorkload: true,
+	Monitors: 1, Managers: 1, OSDs: 3, TotalPGs: 17,
+	Store: ceph.OSDBlueStore, Benchmark: ceph.OSDBenchmarkSkip,
+	BlockMiB: 768, SharedTmpfsMiB: 3072, CumulativeWriteMiB: new(48),
+}
+b := preflight.ResourceBudget{
+	FreeMemory: new(int64(10000)), MemoryLimit: new(int64(8192)),
+	FreeDisk: new(int64(4096)), DiskLimit: new(int64(4096)),
+	MissingImages: new(int64(0)),
+}
+for _, count := range []int{1, 2} {
+	p.Clusters = count
+	r := preflight.EstimateResources(p, b)
+	if r.Unsupported != "" || r.Memory.Margin == nil || r.Disk.Margin == nil {
+		fmt.Println(r.Unsupported, r.Memory.Unknown, r.Disk.Unknown)
+		continue
+	}
+	fmt.Printf("clusters=%d: memory %+d MiB, disk %+d MiB\n", p.Clusters, *r.Memory.Margin, *r.Disk.Margin)
+}
+```
+
+One cluster leaves 3392 MiB memory and 3456 MiB disk. Two fall short by
+1344 MiB memory and leave 2816 MiB disk. Inspect `Memory.Parts` and
+`Disk.Parts` for the contributions in MiB. One reaper serves the engine.
+Each cluster gets its own toolkit, cache and kernel allowance, daemon costs,
+storage helpers and writable layers. Shared tmpfs counts once per cluster.
+Limited filesystems count once per daemon. Disk BlueStore uses each full
+block size. MemStore adds twice the cumulative writes per OSD for heap
+and once per OSD for shutdown disk. Count overwrites even after deletion.
+The configured MemStore capacity cannot bound writes.
+
+### Use the selected engine
+
+Replace the estimate call with `r, err := preflight.ObserveResources(ctx,
+essentialImage, p, b)` and handle the error before using the comparison.
+The call can pull the helper image and starts and removes a temporary
+container. It replaces both free values with Linux MemAvailable and space
+available on the helper's root filesystem, rounded down to MiB. These are
+point samples with competing use already reflected, including the probe.
+The reaper allowance stays in demand even if a reaper is already running.
+No client-host capacity or engine total substitutes for an unavailable sample.
+
+Supply remaining headroom under effective limits, including VM, parent
+cgroup and quota constraints. For an explicitly unconstrained resource
+use its free value or `math.MaxInt64` as the limit. Use disk comparisons
+only for a common backing filesystem. For separate stores, leave the
+disk limit nil and compare the parts against each filesystem separately.
+Subtract only outstanding reservations via `ReservedMemory` and
+`ReservedDisk`. Set `MissingImages` to the measured space for missing
+layers plus unpack scratch once across all clusters, after helper startup.
+Use zero for warm images. Leave unknown inputs nil. The corresponding
+margin stays nil with an explanation in `Unknown`, even when demand is known.
+
+### Measurement limits
+
+Set `ShortWorkload` only for the [measured cases](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1542#issuecomment-7864544435).
+These used official split role images, default bridge, two replicas,
+minimum size one, short administrative work and 4 MiB puts cycling four
+keys (up to 32 MiB for calibration or 48 MiB for validation). Include
+system and service PGs. Count active, replay and idle standby MDS separately.
+Services were idle after bootstrap. Use `CumulativeWriteMiB` for MemStore.
+The model covers Linux amd64 Squid 19.2.7 and Tentacle 20.2.5, with a
+smaller Tentacle Docker Desktop linux/arm64 sample. Squid adds 256 MiB per
+manager. See the [shared tmpfs example](desktop-setup.md) for the 4800 MiB
+Tentacle plan.
+
+Check `Unsupported` first. Unmeasured combinations have no demand estimate.
+Do not extrapolate to sustained traffic, snapshots, recovery, custom tuning
+or unbounded object counts and log growth. Check store room for startup,
+replication and churn separately. Estimates give no guaranteed maximum,
+CPU or deadline prediction. They neither modify nor gate fixture startup.
+
 ## Image requirements
 
 `ObserveImages` checks an explicitly selected operation contract against an
