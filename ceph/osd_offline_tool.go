@@ -11,6 +11,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	mobycl "github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -31,6 +32,27 @@ type offlineStoreTool struct {
 func newOfflineStoreTool() *offlineStoreTool {
 	owner := uuid.NewString()
 	return &offlineStoreTool{name: "tc-ceph-offline-" + owner, owner: owner}
+}
+
+func checkOSDToolMount(ctx context.Context) error {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return fmt.Errorf("connect to Docker for offline OSD mount: %w", err)
+	}
+	defer func() { _ = docker.Close() }()
+	return checkVolumeSubpath(ctx, docker.Client)
+}
+
+func checkVolumeSubpath(ctx context.Context, docker *mobycl.Client) error {
+	// Testcontainers may serve Info from its cache. Negotiate on this client
+	// without overriding a fixed DOCKER_API_VERSION.
+	if _, err := docker.Ping(ctx, mobycl.PingOptions{NegotiateAPIVersion: true}); err != nil {
+		return fmt.Errorf("negotiate Docker API for offline OSD mount: %w", err)
+	}
+	if v := docker.ClientVersion(); versions.LessThan(v, "1.45") {
+		return fmt.Errorf("offline OSD VolumeOptions.Subpath requires Docker API 1.45 or newer; effective client API is %s (check DOCKER_API_VERSION)", v)
+	}
+	return nil
 }
 
 func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volume, subpath, mountPath string) error {

@@ -67,6 +67,9 @@ func (d *DetachedOSD) OpenOfflineTool(ctx context.Context, image string) (*OSDOf
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	if err := checkOSDToolMount(ctx); err != nil {
+		return nil, classify(ErrEnvironmentUnavailable, err)
+	}
 	if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
 		return nil, err
 	}
