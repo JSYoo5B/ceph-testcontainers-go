@@ -31,8 +31,9 @@ attempt before, under new job IDs, while their history rows keep the IDs of
 the jobs that executed. Both commands therefore account for the jobs that
 the latest attempt stands for, following each carried-over job back to its
 execution, and set aside the rows of earlier executions that a later
-attempt replaced. A job that the latest attempt re-ran needs its own row,
-so a re-run that failed still refuses the run.
+attempt replaced with a job of the same name. A job that the latest attempt
+re-ran needs its own row, so a re-run that failed still refuses the run,
+and the row of a job that a later attempt lost stays and refuses it too.
 """
 
 import argparse
@@ -254,22 +255,29 @@ def executions(attempts):
     attempts holds the jobs of every attempt of the run, the first attempt
     first. jobs is the latest attempt with each carried-over job replaced by
     the earlier job that executed it, followed back through every attempt.
-    superseded holds the IDs of the earlier attempts' runtime jobs that
-    executed and that the latest attempt does not stand for, because a
-    later attempt executed them again: their rows record a replaced
-    execution."""
-    links = [carried(earlier, later) for earlier, later in zip(attempts, attempts[1:])]
-    jobs = []
-    for job in attempts[-1] if attempts else ():
-        for link in reversed(links):
-            if job["id"] not in link:
-                break
-            job = link[job["id"]]
-        jobs.append(job)
-    copies = {copy for link in links for copy in link}
-    executed = {job["id"] for earlier in attempts[:-1] for job in runtime_jobs(earlier)
-                if job.get("started_at") and job["id"] not in copies}
-    return jobs, executed - {job["id"] for job in jobs}
+    superseded holds the IDs of the jobs that executed runtime jobs which a
+    later attempt executed again: their rows record a replaced execution.
+    An execution is replaced only by a job of the same name that the next
+    attempt started and did not carry over, one replacement for each, so a
+    job that an attempt neither carries over nor re-runs replaces nothing
+    and its row stays to refuse the run."""
+    origin = {job["id"]: job for job in attempts[0]} if attempts else {}
+    superseded = set()
+    for earlier, later in zip(attempts, attempts[1:]):
+        link = carried(earlier, later)
+        for job in later:
+            origin[job["id"]] = origin[link[job["id"]]["id"]] if job["id"] in link else job
+        claimed = {source["id"] for source in link.values()}
+        replacements = {}
+        for job in runtime_jobs(later):
+            if job.get("started_at") and job["id"] not in link:
+                replacements[job["name"]] = replacements.get(job["name"], 0) + 1
+        for job in runtime_jobs(earlier):
+            if job.get("started_at") and job["id"] not in claimed and replacements.get(job["name"]):
+                replacements[job["name"]] -= 1
+                superseded.add(origin[job["id"]]["id"])
+    jobs = [origin[job["id"]] for job in attempts[-1]] if attempts else []
+    return jobs, superseded - {job["id"] for job in jobs}
 
 
 def evidence_problems(repository, run, jobs, receipt, tested, content, superseded=()):

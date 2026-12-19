@@ -1579,12 +1579,14 @@ that executed. `Candidate receipt` runs again with the gate and writes
 carried-over job back to the job that executed it, by name, conclusion,
 start and end times, runner and steps, and accounts for that job's row. A
 carried-over job that matches no single earlier execution counts as the new
-attempt's own, so its missing row refuses the record. Rows of earlier
-executions that the new attempt re-ran are set aside: each re-run job needs
-its own row showing a qualifying execution, and a failed re-run job also
-fails the gate and the attempt. Re-running the gate of a passed run
-therefore keeps its qualification, and the publication push reuses the new
-attempt.
+attempt's own, so its missing row refuses the record. The row of an
+earlier execution is set aside only for a job of the same name that the new
+attempt ran instead, one row for each such job: each re-run job needs its
+own row showing a qualifying execution, and a failed re-run job also fails
+the gate and the attempt. The row of a job that the new attempt neither
+carries over nor re-runs stays and refuses the record. Re-running the gate
+of a passed run therefore keeps its qualification, and the publication push
+reuses the new attempt.
 
 An unwanted run on a qualified head, such as one started by closing and
 reopening the PR, takes over the gate's result, and cancelling it makes the

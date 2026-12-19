@@ -721,18 +721,55 @@ class RerunTests(unittest.TestCase):
                  job(4, "A / x", 1, runner=4), job(5, "A / w", 1, runner=5), job(6, "A / w", 1, runner=5),
                  job(7, "A / never", 1, started=None)]
         # 2 is re-run in the second attempt; 5 and 6 are indistinguishable, so
-        # 15 counts as its own execution, which no row can show.
+        # 15 counts as its own execution, which no row can show, and 16 is a
+        # re-run: together they replace both.
         second = [job(11, "A / x", 2), job(12, "A / y", 2, started="2026-12-18T20:00:00Z", runner=8),
                   job(13, "A / z", 2, runner=3), job(14, "A / x", 2, runner=4), job(15, "A / w", 2, runner=5),
-                  job(17, "A / never", 2, started=None)]
+                  job(16, "A / w", 2, started="2026-12-18T20:00:00Z", runner=9), job(17, "A / never", 2, started=None)]
         # The third attempt re-runs nothing but its own gate.
         third = [dict(entry, id=entry["id"] + 10, run_attempt=3) for entry in second]
         jobs, superseded = reuse.executions([first, second, third])
-        self.assertEqual([entry["id"] for entry in jobs], [1, 12, 3, 4, 15, 27])
+        self.assertEqual([entry["id"] for entry in jobs], [1, 12, 3, 4, 15, 16, 27])
         # A job that never started wrote no row and replaced nothing.
         self.assertEqual(superseded, {2, 5, 6})
+        # A re-run of a carried-over job replaces the job that executed it.
+        again = [dict(entry, started_at="2026-12-18T22:00:00Z") if entry["id"] == 23 else entry for entry in third]
+        jobs, superseded = reuse.executions([first, second, again])
+        self.assertEqual([entry["id"] for entry in jobs], [1, 12, 23, 4, 15, 16, 27])
+        self.assertEqual(superseded, {2, 3, 5, 6})
         self.assertEqual(reuse.executions([second]), (second, set()))
         self.assertEqual(reuse.executions([]), ([], set()))
+
+    def test_a_job_that_an_attempt_lost_replaces_nothing(self):
+        """An execution is set aside only for a job of the same name that the
+        next attempt ran instead, one for each: a job missing from the next
+        attempt keeps its row, which then belongs to no job."""
+        def job(number, name, started="2026-12-18T16:00:00Z", runner=1):
+            return {"id": number, "name": name, "conclusion": "success", "started_at": started,
+                    "completed_at": "2026-12-18T17:00:00Z", "runner_id": runner,
+                    "runner_name": "GitHub Actions %d" % runner, "steps": []}
+
+        first = [job(1, "A / x"), job(2, "A / w", runner=2), job(3, "A / w", runner=3)]
+        later = "2026-12-18T20:00:00Z"
+        # 1 disappears and nothing named A / x runs instead.
+        self.assertEqual(reuse.executions([first, [job(12, "A / w", runner=2), job(13, "A / w", runner=3)]]),
+                         ([first[1], first[2]], set()))
+        # Both A / w are re-run, but only one comes back.
+        jobs, superseded = reuse.executions([first, [job(11, "A / x"), job(12, "A / w", later, runner=8)]])
+        self.assertEqual(([entry["id"] for entry in jobs], len(superseded)), ([1, 12], 1))
+        self.assertLess(superseded, {2, 3})
+        # A job of another name replaces nothing either.
+        self.assertEqual(reuse.executions([first, [job(11, "A / x"), job(12, "A / w", runner=2),
+                                                   job(14, "A / v", later, runner=8)]])[1], set())
+
+    def test_a_job_that_the_latest_attempt_lost_refuses_the_run(self):
+        """A latest attempt that lacks a job, as an incomplete job list would,
+        leaves the row of the job's execution unexplained."""
+        for again, row in (((), None), ([self.NAME], lambda job: Facts.entry(job["id"]))):
+            with self.subTest(again=again):
+                facts = Facts().rerun(again=again, row=row)
+                facts.jobs[40] = [job for job in facts.jobs[40] if job["name"] != "Environment / docker"]
+                self.assert_refused(facts, "1 evidence entries belong to no runtime job of the run")
 
     def test_a_run_of_an_edit_does_not_stand_for_the_promotion_run(self):
         """A title or body edit starts a run that skips every job. Whatever
@@ -958,6 +995,13 @@ class CoverageTests(unittest.TestCase):
             again=[name], conclusion="failure", row=lambda job: Facts.entry(job["id"], outcome=failed)))
         self.assertEqual(code, 1)
         self.assertIn(name + ": it neither passed nor passed its one retry", printed)
+
+    def test_a_record_in_a_rerun_attempt_refuses_a_job_that_the_attempt_lost(self):
+        facts = Facts().rerun()
+        facts.jobs[40] = [job for job in facts.jobs[40] if job["name"] != "Environment / docker"]
+        code, _, printed = self.record_rerun(facts)
+        self.assertEqual(code, 1)
+        self.assertIn("1 evidence entries belong to no runtime job of the run", printed)
 
 
 class EvidenceTests(unittest.TestCase):
