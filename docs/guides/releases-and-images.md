@@ -529,6 +529,57 @@ chosen from them, so the fixture keeps using Squid command forms against the
 upgraded daemons. Mixing releases is therefore still not a general contract:
 this upgrade is one pair, run forward only. Downgrade is not attempted.
 
+### Migrate Cephx keys after the upgrade
+
+`TestRollingUpgradeAdminKeyring` continues from the last checkpoint on
+19.2.5 → 20.2.4. Leave both ciphers allowed during the migration. Quiesce
+clients and other fixture operations and keep the core daemons running.
+
+On this pair, both `ManagerContainer.RotateKey(ctx)` and
+`OSDContainer.RotateKey(ctx)` produce **aes** with the upgraded cluster's
+defaults. To select **aes256k**, finish any pending rotation first. In each
+upgraded daemon container, run the following with `entity` and `keyring`
+set for that daemon. Keep shell tracing off and the rotation output private.
+
+- For `mgr.NAME`, use `/etc/ceph/mgr.keyring`. Every start copies that
+  file over `/var/lib/ceph/mgr/ceph-NAME/keyring`.
+- For a volume-backed `osd.ID`, use `/var/lib/ceph/osd/ceph-ID/keyring`.
+
+```sh
+set -eu
+umask 077
+tmp=$(mktemp)
+ceph auth rotate --key-type=aes256k "$entity" >"$tmp"
+ceph-authtool "$keyring" --import-keyring "$tmp"
+rm -f "$tmp"
+```
+
+After a failed import, keep the private file and retry the import before
+restarting. Stop and start the same handle. Wait for the active MGR to
+return with a new GID or the OSD to return up and the cluster to become
+clean before proceeding. Other legacy service identities can keep
+`AUTH_INSECURE_SERVICE_KEY_TYPE` active.
+
+Finally run `ceph auth rotate --key-type=aes256k client.admin` in an
+upgraded MON and capture stdout privately as the byte slice `entry`.
+Do not log the output. Before issuing any further fixture commands, call
+
+```go
+err := cluster.AdoptAdminKeyring(ctx, entry, ceph.ImageSet{
+    Essential: tentacleEssential,
+    Client:    tentacleClient,
+})
+```
+
+Use `ceph.ImageSet{All: tentacleAll}` for an aggregate image. Keep the entry
+for retry if adoption fails. The 19.2.5 CLI cannot read this key, so adoption
+replaces the control and toolkit containers. Reacquire their handles.
+The same cluster now uses the new key for MON, MGR and OSD admin files,
+connection snapshots and future launches. Refresh any caller-owned copies
+separately. Startup facts and image defaults stay on Squid, so explicitly
+select Tentacle with `WithImage` for new OSDs and MON replacements.
+Other credentials, service tickets and cipher policy are outside this step.
+
 ### Identify the daemon that upgraded
 
 At a stable checkpoint, enumerate `Monitors(ctx)`, `Managers(ctx)` and `OSDs(ctx)` on the cluster.
