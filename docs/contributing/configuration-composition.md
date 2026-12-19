@@ -233,11 +233,12 @@ cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
 ```
 
-The group holds the zones, the quorum zone and the boundary's helper image;
-the three are required together. An OSD's zone stays in `OSDConfig`, beside its
+The group requires the zones, the default quorum zone and the boundary helper image.
+Optional `WithMonitorZones` and `WithManagerZones` lists place daemons by name.
+An OSD's zone stays in `OSDConfig`, beside its
 other CRUSH placement. The combination rules live in `Run`: zones need bridge
 mode, IPv4, an explicit initial layout and a declared zone for every OSD, and
-an OSD zone needs zones. A container's zone is not a `Run` setting:
+an OSD zone needs zones. For external clients and service overrides,
 `Container.WithZone` is a customizer of that container, like `WithClient`.
 
 - **Rules applied.** The zero value changes nothing; two `WithZoneConfig`

@@ -12,11 +12,13 @@ const (
 	zoneNames zoneField = 1 << iota
 	zoneQuorum
 	zoneHelperImage
+	zoneMonitors
+	zoneManagers
 )
 
 // ZoneConfig is the logical availability zone group of the Ceph
-// configuration: which zones one regional cluster spans, which zone holds the
-// MON quorum, and the image of the boundary's routers and route agents. It is
+// configuration: which zones one regional cluster spans, the default zone for
+// control daemons, and the image of the boundary's routers and route agents. It is
 // a plain value with chainable, value-returning methods, not a customizer;
 // pass it to Run through its one grouped option function, WithZoneConfig. The
 // zero value changes nothing, and each field records whether it was set.
@@ -33,24 +35,25 @@ const (
 // router, the one of the zone it leaves, and a packet within a zone goes
 // directly. fault.ApplyZoneProfile shapes or cuts what one router forwards.
 //
-// MONs, MGRs, the control CLI and the cluster's own client belong to the
-// quorum zone. Service daemons default to it. Each OSD uses OSDConfig.Zone.
+// MONs and MGRs default to the quorum zone, as do the separate control
+// CLI and built-in client. A shared CLI follows mon.a. Service daemons default to it. Each OSD uses OSDConfig.Zone.
 // For a caller's WithClient or ClientConfig.WithIdentity container, supply
 // Container.WithZone explicitly. Otherwise enrollment fails after startup
 // and the caller must terminate the returned container. All zones share
 // one Docker engine, so an engine failure affects every zone.
 //
-// All three settings are required together, and Run refuses zones with host
+// Zones, quorum zone and helper image are required together, and Run refuses zones with host
 // networking, with an address family other than AddressIPv4, with OSDs that
 // name no zone or an undeclared one, and with ClusterConfig.WithOSDCount
 // (use WithInitialOSDs or WithNoInitialOSDs). Within one value a later call of
 // the same method replaces the earlier one; Run refuses a field that two
 // WithZoneConfig options both set.
 type ZoneConfig struct {
-	set         zoneField
-	zones       []string
-	quorum      string
-	helperImage string
+	set                zoneField
+	zones              []string
+	quorum             string
+	helperImage        string
+	monitors, managers []DaemonZone
 }
 
 // WithZones declares the logical availability zones, at least two distinct
@@ -66,11 +69,31 @@ func (z ZoneConfig) WithZones(names ...string) ZoneConfig {
 	return z
 }
 
-// WithQuorumZone selects the zone of every MON, and so of the quorum, of
-// every MGR, of the control CLI and of the service daemons that are started
-// without Container.WithZone. A partition then leaves the quorum on this side:
-// the other zones' clients cannot authenticate, and their OSDs are marked down
-// once enough of this zone's OSDs report them (see ZoneLayout.DownReporters).
+// DaemonZone assigns a bare daemon name (for example "a") to a declared zone.
+type DaemonZone struct{ Name, Zone string }
+
+// WithMonitorZones places initial and future MONs by name, including bootstrap
+// MON a. An omitted identity uses WithQuorumZone. Leadership has no effect.
+//
+//purpose:construction
+func (z ZoneConfig) WithMonitorZones(placements ...DaemonZone) ZoneConfig {
+	z.set |= zoneMonitors
+	z.monitors = slices.Clone(placements)
+	return z
+}
+
+// WithManagerZones places initial and future MGRs by name. An omitted
+// identity uses WithQuorumZone. Active and standby changes do not move them.
+//
+//purpose:construction
+func (z ZoneConfig) WithManagerZones(placements ...DaemonZone) ZoneConfig {
+	z.set |= zoneManagers
+	z.managers = slices.Clone(placements)
+	return z
+}
+
+// WithQuorumZone selects the default MON, MGR, service and client zone.
+// It does not predict live quorum membership.
 //
 //purpose:construction
 func (z ZoneConfig) WithQuorumZone(name string) ZoneConfig {
@@ -103,10 +126,11 @@ func WithZoneConfig(zones ZoneConfig) Option {
 // zoneSettings is the zone part of the cluster settings. A cluster without
 // zones has the zero value.
 type zoneSettings struct {
-	names       []string
-	quorum      string
-	helperImage string
-	set         zoneField
+	names              []string
+	quorum             string
+	helperImage        string
+	monitors, managers []DaemonZone
+	set                zoneField
 }
 
 // enabled reports a cluster with zones.
@@ -155,6 +179,12 @@ func (z ZoneConfig) apply(o *options) error {
 	if z.set&zoneHelperImage != 0 {
 		o.zones.helperImage = z.helperImage
 	}
+	if z.set&zoneMonitors != 0 {
+		o.zones.monitors = slices.Clone(z.monitors)
+	}
+	if z.set&zoneManagers != 0 {
+		o.zones.managers = slices.Clone(z.managers)
+	}
 	o.zones.set |= z.set
 	return nil
 }
@@ -172,6 +202,10 @@ func zoneFieldName(f zoneField) string {
 		return "names"
 	case f&zoneQuorum != 0:
 		return "quorum zone"
+	case f&zoneMonitors != 0:
+		return "monitor placement"
+	case f&zoneManagers != 0:
+		return "manager placement"
 	default:
 		return "helper image"
 	}
@@ -217,6 +251,18 @@ func validateZones(settings options) error {
 		return fmt.Errorf("zones require NetworkConfig.WithAddressFamily(%s), got %s", AddressIPv4, settings.addressFamily)
 	case !settings.noInitialOSDs && settings.osds > 0 && len(settings.initialOSDs) == 0:
 		return fmt.Errorf("zones require ClusterConfig.WithInitialOSDs with OSDConfig.Zone (or WithNoInitialOSDs): every OSD belongs to a zone")
+	}
+	for role, placements := range map[string][]DaemonZone{"monitor": z.monitors, "manager": z.managers} {
+		seen := map[string]bool{}
+		for _, p := range placements {
+			if err := validateDaemonName(role, p.Name); err != nil {
+				return err
+			}
+			if seen[p.Name] || !z.declares(p.Zone) {
+				return fmt.Errorf("duplicate %s %q or undeclared zone %q", role, p.Name, p.Zone)
+			}
+			seen[p.Name] = true
+		}
 	}
 	for i, osd := range settings.initialOSDs {
 		if !z.declares(osd.Zone) {

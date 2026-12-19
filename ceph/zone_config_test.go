@@ -195,3 +195,33 @@ func TestZoneCustomizers(t *testing.T) {
 		t.Fatalf("WithZone did not override the quorum zone: %+v %v", member.Labels, err)
 	}
 }
+
+func TestRegionalDaemonPlacement(t *testing.T) {
+	p := DaemonZone{Name: "a", Zone: "b"}
+	for _, z := range []ZoneConfig{ZoneConfig{}.WithMonitorZones(p), regionalZones().WithManagerZones(p, p), regionalZones().WithMonitorZones(DaemonZone{"", "b"}), regionalZones().WithManagerZones(DaemonZone{"a", "c"})} {
+		if _, err := resolveOptions("img", []testcontainers.ContainerCustomizer{WithZoneConfig(z), WithClusterConfig(ClusterConfig{}.WithNoInitialOSDs())}); err == nil {
+			t.Errorf("accepted %+v", z)
+		}
+	}
+}
+
+func TestRegionalNamedPlacementAndDefaults(t *testing.T) {
+	assignments := []DaemonZone{{Name: "a", Zone: "b"}, {Name: "later", Zone: "b"}}
+	config := regionalZones().WithMonitorZones(assignments...).WithManagerZones(DaemonZone{Name: "later", Zone: "a"})
+	assignments[0].Zone = "a"
+	opts := []testcontainers.ContainerCustomizer{WithZoneConfig(config), WithClusterConfig(regionalLayout("a"))}
+	settings, err := resolveOptions("img", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster := &Container{settings: settings, boundary: &zoneBoundary{}}
+	for name, want := range map[string]string{"mon.a": "b", "mon.later": "b", "mgr.a": "a", "mgr.later": "a", "control": "a", "client": "a", "mds.a": "a"} {
+		var req testcontainers.GenericContainerRequest
+		if err := cluster.quorumMember(name)(&req); err != nil || req.Labels[zoneLabel] != want || req.Labels[zoneMemberLabel] != name {
+			t.Fatalf("%s: labels %v error %v", name, req.Labels, err)
+		}
+	}
+	if _, err := resolveOptions("img", append(opts, WithZoneConfig(ZoneConfig{}.WithMonitorZones(assignments...)))); err == nil {
+		t.Fatal("accepted two monitor lists")
+	}
+}
