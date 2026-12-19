@@ -25,3 +25,7 @@ func TestRegionalZoneAttachmentDrift(t *testing.T) {
 func TestRegionalZonePoolAndVolumeMonitor(t *testing.T) {
 	testRegionalZonePoolAndVolumeMonitor(t)
 }
+
+func TestRegionalZoneFailover(t *testing.T) { testRegionalZoneFailover(t) }
+
+func TestRegionalZoneLeaseOwnership(t *testing.T) { testRegionalZoneLeaseOwnership(t) }
