@@ -224,10 +224,21 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 			current = inspection.Container.NetworkSettings.Networks[link.network]
 		}
 		if current != nil {
-			if current.IPAddress != link.endpoint.IPAMConfig.IPv4Address || current.GwPriority != link.endpoint.GwPriority {
+			ipv4, ipv6 := current.IPAddress, current.GlobalIPv6Address
+			// A reconnect with a lost reply can leave only IPAM settings
+			// until the stopped peer starts. Never substitute for live addresses.
+			if state := inspection.Container.State; link.enrollment != nil && state != nil && !state.Running && !state.Restarting && current.IPAMConfig != nil {
+				if !ipv4.IsValid() {
+					ipv4 = current.IPAMConfig.IPv4Address
+				}
+				if !ipv6.IsValid() {
+					ipv6 = current.IPAMConfig.IPv6Address
+				}
+			}
+			if ipv4 != link.endpoint.IPAMConfig.IPv4Address || current.GwPriority != link.endpoint.GwPriority {
 				return errors.New("interrupted endpoint was externally reattached with a different address or gateway priority")
 			}
-			if original := link.endpoint.IPAMConfig.IPv6Address; original.IsValid() && current.GlobalIPv6Address != original {
+			if original := link.endpoint.IPAMConfig.IPv6Address; original.IsValid() && ipv6 != original {
 				return fmt.Errorf("interrupted endpoint was externally reattached without its original IPv6 address %s", original)
 			}
 			for _, alias := range link.endpoint.Aliases {

@@ -402,4 +402,45 @@ func TestSitePartialStart(t *testing.T) {
 			}
 		}
 	}
+
+	// A stopped receiver has only a configured endpoint. Restore must
+	// complete before Start and leave route installation to the next start.
+	receiver, err := m.AddDaemon(ctx, "restart")
+	siteCheck(t, err)
+	for _, crash := range []bool{false, true} {
+		link, err := receiver.InterruptPeerLink(ctx)
+		siteCheck(t, err)
+		restart := receiver.Start
+		if crash {
+			lease, err := fault.CrashSite(ctx, fault.Site{dest})
+			if lease != nil {
+				siteCleanup(t, lease.Restore)
+			}
+			siteCheck(t, err)
+			restart = lease.Restore
+		} else {
+			siteCheck(t, receiver.Stop(ctx, nil))
+		}
+		siteCheck(t, link.Restore(ctx))
+		siteCheck(t, link.Restore(ctx))
+		state, err := receiver.State(ctx)
+		siteCheck(t, err)
+		if state.Running {
+			t.Fatal("link restoration started the receiver")
+		}
+		siteCheck(t, restart(ctx))
+		for c := range original {
+			layout, err := c.Zones(ctx)
+			siteCheck(t, err)
+			if len(layout.Unzoned) != 0 {
+				t.Fatalf("unenrolled after restart: %v", layout.Unzoned)
+			}
+			harness.ZoneMemberByContainer(t, layout, receiver.GetContainerID())
+		}
+	}
+	if _, err := receiver.InterruptPeerLink(ctx); err != nil {
+		t.Fatal(err)
+	}
+	siteCheck(t, receiver.Stop(ctx, nil))
+	siteCheck(t, m.Terminate(ctx))
 }

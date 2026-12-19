@@ -283,6 +283,7 @@ func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[Netw
 	}
 	if state := inspection.Container.State; state != nil {
 		info.running, info.startedAt = state.Running, state.StartedAt
+		info.stopped = !state.Running && !state.Restarting
 	}
 	addrs := map[NetworkPlane]netip.Addr{}
 	if settings := inspection.Container.NetworkSettings; settings != nil {
@@ -299,10 +300,10 @@ func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[Netw
 // zoneInspection is what enrollment reads from a container besides its
 // addresses.
 type zoneInspection struct {
-	name, startedAt string
-	running         bool
-	labels          map[string]string
-	endpointIDs     map[NetworkPlane]string
+	name, startedAt  string
+	running, stopped bool
+	labels           map[string]string
+	endpointIDs      map[NetworkPlane]string
 }
 
 // trackMember records the inspected container's identity before creating its
@@ -347,6 +348,11 @@ func (b *zoneBoundary) enrollID(ctx context.Context, id string, peer bool) error
 	addrs, info, err := b.inspectEndpoint(ctx, id)
 	if err != nil {
 		return err
+	}
+	if peer && info.stopped {
+		// ManagerPeer recorded the attachment for both PostStarts and
+		// Docker-level crash recovery. No live interface exists to route yet.
+		return nil
 	}
 	if peer {
 		info.labels = map[string]string{zoneLabel: b.settings.quorum, zoneMemberLabel: "peer." + info.name, clusterOwnerLabel: info.labels[clusterOwnerLabel]}

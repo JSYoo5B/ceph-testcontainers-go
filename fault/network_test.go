@@ -27,6 +27,7 @@ type linkDockerFake struct {
 	connects, closes, disconnects int
 	applyOnError                  bool
 	missingAfterConnect           bool
+	stopped                       bool
 }
 
 func (d *linkDockerFake) ContainerInspect(_ context.Context, id string, _ mobycl.ContainerInspectOptions) (mobycl.ContainerInspectResult, error) {
@@ -38,7 +39,7 @@ func (d *linkDockerFake) ContainerInspect(_ context.Context, id string, _ mobycl
 	if d.endpoint != nil {
 		networks["cluster-network"] = d.endpoint
 	}
-	return mobycl.ContainerInspectResult{Container: container.InspectResponse{NetworkSettings: &container.NetworkSettings{Networks: networks}}}, nil
+	return mobycl.ContainerInspectResult{Container: container.InspectResponse{State: &container.State{Running: !d.stopped}, NetworkSettings: &container.NetworkSettings{Networks: networks}}}, nil
 }
 
 func (d *linkDockerFake) NetworkDisconnect(ctx context.Context, _ string, _ mobycl.NetworkDisconnectOptions) (mobycl.NetworkDisconnectResult, error) {
@@ -241,5 +242,28 @@ func TestInterruptedEndpointRestoresOriginalTarget(t *testing.T) {
 				t.Fatalf("restoration used the edited address: %v", d.endpoint.IPAddress)
 			}
 		})
+	}
+}
+
+func TestStoppedPeerRestoreAfterLostConnectReply(t *testing.T) {
+	link, d := newDualStackLinkFake()
+	d.stopped = true
+	// Docker kept the requested endpoint without assigning live addresses.
+	d.endpoint = link.endpoint.Copy()
+	link.enrollment = func(context.Context, bool) error { return nil }
+	wrong := netip.MustParseAddr("172.22.0.9")
+	original := d.endpoint.IPAMConfig.IPv4Address
+	d.endpoint.IPAMConfig.IPv4Address = wrong
+	if err := link.Restore(t.Context()); err == nil {
+		t.Fatal("accepted foreign configured address")
+	}
+	d.endpoint.IPAMConfig.IPv4Address = original
+	d.stopped = false
+	if err := link.Restore(t.Context()); err == nil {
+		t.Fatal("accepted missing live addresses")
+	}
+	d.stopped = true
+	if err := link.Restore(t.Context()); err != nil || d.connects != 0 || d.closes != 1 {
+		t.Fatalf("restore stopped endpoint: %v connects=%d closes=%d", err, d.connects, d.closes)
 	}
 }
