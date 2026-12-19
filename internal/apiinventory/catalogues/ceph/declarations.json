@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 401,
+  "count": 404,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -704,6 +704,12 @@
       "signature": "func(image string) DaemonOptions",
       "receiver": "DaemonOptions",
       "proposed": "ceph.DaemonOptions.WithImage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DaemonZone",
+      "kind": "type",
+      "proposed": "ceph.DaemonZone",
       "decision": "baseline"
     },
     {
@@ -2798,6 +2804,22 @@
       "signature": "func(image string) ZoneConfig",
       "receiver": "ZoneConfig",
       "proposed": "ceph.ZoneConfig.WithHelperImage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ZoneConfig.WithManagerZones",
+      "kind": "method",
+      "signature": "func(placements ...DaemonZone) ZoneConfig",
+      "receiver": "ZoneConfig",
+      "proposed": "ceph.ZoneConfig.WithManagerZones",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ZoneConfig.WithMonitorZones",
+      "kind": "method",
+      "signature": "func(placements ...DaemonZone) ZoneConfig",
+      "receiver": "ZoneConfig",
+      "proposed": "ceph.ZoneConfig.WithMonitorZones",
       "decision": "baseline"
     },
     {

@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -222,4 +225,104 @@ func (faultHooks) JudgeDeviceChain(ctx context.Context, c *Container, hostPath s
 	}
 	v := c.judgeDeviceChain(ctx, device, lease, owner)
 	return osdChainOutcomeNames[v.outcome], v.detail
+}
+
+// ZoneTargets takes a Docker-only snapshot under the topology lock. Only
+// containers from this cluster's daemon roster can become process targets.
+// The caller holds Container.mu.
+func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string) (ZoneLayout, string, []testcontainers.Container, error) {
+	if c.closed {
+		return ZoneLayout{}, "", nil, errClusterTerminated
+	}
+	b := c.boundary
+	if b == nil || !b.settings.declares(zone) {
+		return ZoneLayout{}, "", nil, invalidRequest("undeclared zone %q", zone)
+	}
+	layout, err := b.layout(ctx)
+	if err != nil {
+		return ZoneLayout{}, "", nil, err
+	}
+	if len(layout.Unzoned) != 0 {
+		return ZoneLayout{}, "", nil, invalidRequest("incomplete zone enrollment: %v", layout.Unzoned)
+	}
+	roster := map[string]testcontainers.Container{}
+	add := func(_, _ string, ctr testcontainers.Container) {
+		if ctr != nil {
+			roster[ctr.GetContainerID()] = ctr
+		}
+	}
+	topology := c.monitorTopology()
+	topology.diagnosticDaemons(false, add)
+	topology.diagnosticServices(add)
+	for _, osd := range c.fleet.osdHandles.each() {
+		if !osd.purged {
+			add("", "", osd.Container)
+		}
+	}
+	var targets []testcontainers.Container
+	for _, z := range layout.Zones {
+		if z.Name != zone {
+			continue
+		}
+		// ZoneLease restores in reverse. Pin all MON addresses before
+		// dynamically addressed daemons get a chance to claim them.
+		for _, monitors := range []bool{false, true} {
+			for _, m := range z.Members {
+				if ctr := roster[m.ContainerID]; ctr != nil && strings.HasPrefix(m.Name, "mon.") == monitors {
+					targets = append(targets, ctr)
+				}
+			}
+		}
+	}
+	return layout, b.settings.helperImage, targets, nil
+}
+
+// EnrollZone repairs the route graph for a restarted daemon without Ceph CLI access.
+func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontainers.Container) error {
+	return c.boundary.enroll(ctx, ctr)
+}
+
+// CheckZoneCrash protects outstanding instance faults and captures the
+// restart preparation before another endpoint can displace the enrollment.
+// The caller holds Container.mu.
+func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) (func(ctx context.Context, verify bool) error, error) {
+	name, found, err := c.faults.openInstanceFault(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return nil, invalidRequest("restore the %s before crashing container %s", name, id)
+	}
+	b := c.boundary
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m := b.enrolled[id]
+	if m == nil {
+		return nil, invalidRequest("lost zone enrollment for %s", id)
+	}
+	if !strings.HasPrefix(m.endpoint.name, "mon.") {
+		return nil, nil
+	}
+	network := b.planes[PublicNetworkPlane]
+	address := m.endpoint.addrs[PublicNetworkPlane]
+	check := func(_ networkLinkClient, running bool, ep *dockernetwork.EndpointSettings) error {
+		if !running || ep == nil || ep.IPAddress != address {
+			return fmt.Errorf("MON no longer running at %s", address)
+		}
+		return nil
+	}
+	endpoint, err := monitorEndpoint(ctx, id, network, check)
+	if err != nil {
+		return nil, err
+	}
+	recorded := dockerbridge.RestoreEndpoint(endpoint)
+	var pending bool
+	return func(ctx context.Context, verify bool) error {
+		if verify {
+			// A retry after an uncertain start can find the container already running.
+			_, err := monitorEndpoint(ctx, id, network, check)
+			return err
+		}
+		return pinMonitorEndpoint(ctx, id, network, recorded, &pending)
+	}, nil
 }

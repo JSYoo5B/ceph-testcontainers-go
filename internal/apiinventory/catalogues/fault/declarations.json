@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault",
-  "count": 77,
+  "count": 82,
   "entries": [
     {
       "current": "fault.AllPackets",
@@ -182,6 +182,13 @@
       "decision": "baseline"
     },
     {
+      "current": "fault.CrashZone",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error)",
+      "proposed": "fault.CrashZone",
+      "decision": "baseline"
+    },
+    {
       "current": "fault.DefaultNetworkQueueLimit",
       "kind": "const",
       "proposed": "fault.DefaultNetworkQueueLimit",
@@ -276,6 +283,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, plane ceph.NetworkPlane) (link *NetworkInterruption, err error)",
       "proposed": "fault.InterruptNetwork",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.IsolateZone",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error)",
+      "proposed": "fault.IsolateZone",
       "decision": "baseline"
     },
     {
@@ -509,6 +523,27 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*PauseLease",
       "proposed": "fault.PauseLease.Resume",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.PauseZone",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error)",
+      "proposed": "fault.PauseZone",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ZoneLease",
+      "kind": "type",
+      "proposed": "fault.ZoneLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ZoneLease.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*ZoneLease",
+      "proposed": "fault.ZoneLease.Restore",
       "decision": "baseline"
     }
   ]

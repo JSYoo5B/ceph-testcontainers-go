@@ -211,6 +211,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"joinHierarchy":                    {"holds", []string{"get", "ownedState"}},
 	"nativePoolDomains":                {"holds", []string{"get"}},
 	"ownsNativeTarget":                 {"holds", []string{"each"}},
+	"ZoneTargets":                      {"hook", []string{"each"}},
 	"monitorConfigTargets":             {"holds", []string{"each"}},
 	"ownedOSDSample":                   {"takes", []string{"count", "each"}},
 	"waitForClean":                     {"takes", []string{"count"}},

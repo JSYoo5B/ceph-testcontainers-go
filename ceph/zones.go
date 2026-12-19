@@ -14,10 +14,10 @@ import (
 
 // ZoneLayout is the zone topology of a cluster from WithZoneConfig, as the
 // fixture holds it: the zones with their routers and members, the routes the
-// boundary recorded for cleanup, the MON quorum's zone, Ceph's down-reporter policy and
+// boundary recorded for cleanup, the configured default zone, Ceph's down-reporter policy and
 // the containers on the cluster's bridges that belong to no zone.
 type ZoneLayout struct {
-	// QuorumZone holds every MON, MGR and the control CLI.
+	// QuorumZone is the configured default, independent of live quorum.
 	QuorumZone string
 	// Zones are sorted by name.
 	Zones []Zone
@@ -115,9 +115,20 @@ func (c *Container) zoneMember(zone, name string) testcontainers.CustomizeReques
 	}
 }
 
-// quorumMember is zoneMember in the quorum zone.
+// quorumMember resolves control daemon overrides before enrollment.
 func (c *Container) quorumMember(name string) testcontainers.CustomizeRequestOption {
-	return c.zoneMember(c.settings.zones.quorum, name)
+	z := c.settings.zones
+	for _, p := range z.monitors {
+		if name == "mon."+p.Name {
+			return c.zoneMember(p.Zone, name)
+		}
+	}
+	for _, p := range z.managers {
+		if name == "mgr."+p.Name {
+			return c.zoneMember(p.Zone, name)
+		}
+	}
+	return c.zoneMember(z.quorum, name)
 }
 
 // zoneAttachment enrolls a caller's client container on every start, whose

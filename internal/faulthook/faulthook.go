@@ -77,6 +77,9 @@ type Held struct {
 }
 
 type hooks interface {
+	CheckZoneCrash(context.Context, *ceph.Container, string) (func(ctx context.Context, verify bool) error, error)
+	ZoneTargets(context.Context, *ceph.Container, string) (ceph.ZoneLayout, string, []testcontainers.Container, error)
+	EnrollZone(context.Context, *ceph.Container, testcontainers.Container) error
 	Reserve(ctx context.Context, c *ceph.Container, kind, key string) (any, any, error)
 	Settle(c *ceph.Container, token any, network string, handle any, undo func(context.Context) error, complete func(context.Context) (bool, error)) (bool, error)
 	Release(c *ceph.Container, token any) bool
@@ -295,4 +298,19 @@ func JudgeDeviceChain(ctx context.Context, c *ceph.Container, device BlockDevice
 		}
 	}
 	return get().JudgeDeviceChain(ctx, c, device.HostPath, device.Major, device.Minor, device.SizeBytes, lease, raw)
+}
+
+// ZoneTargets returns the layout, helper image and resident daemons under the topology lock.
+func ZoneTargets(ctx context.Context, c *ceph.Container, zone string) (ceph.ZoneLayout, string, []testcontainers.Container, error) {
+	return get().ZoneTargets(ctx, c, zone)
+}
+
+// EnrollZone enrolls a restarted daemon.
+func EnrollZone(ctx context.Context, c *ceph.Container, ctr testcontainers.Container) error {
+	return get().EnrollZone(ctx, c, ctr)
+}
+
+// CheckZoneCrash checks instance faults and returns a MON endpoint pin under the topology lock.
+func CheckZoneCrash(ctx context.Context, c *ceph.Container, id string) (func(ctx context.Context, verify bool) error, error) {
+	return get().CheckZoneCrash(ctx, c, id)
 }

@@ -38,6 +38,8 @@ after the cluster.
      peers (opt-in netem helper, `fault.NetemHelperImage`).
    - `fault.ApplyZoneProfile`: the same profile at the boundary of a cluster
      with zones (`ceph.WithZoneConfig`), on what leaves one zone.
+   - `fault.IsolateZone`, `fault.PauseZone` and `fault.CrashZone` cut a
+     [regional zone](regional-zones.md) off or freeze or kill its daemons.
    - `fault.InjectObjectDataError`: make one replica of an object return a
      read error to scrub and recovery.
    - `fault.InterruptLink` / `fault.ApplyLinkProfile`: the same on a bridge the

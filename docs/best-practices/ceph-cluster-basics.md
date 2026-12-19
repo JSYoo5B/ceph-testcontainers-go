@@ -247,8 +247,9 @@ if len(layoutNow.Unzoned) != 0 {
 }
 ```
 
-- MONs, MGRs, the control CLI and service daemons started without `WithZone`
-  are in the quorum zone. Every OSD names its zone, initial or added; Run
+- MONs and MGRs default to the quorum zone. Use `WithMonitorZones` and
+  `WithManagerZones` to spread them by name. A shared CLI follows mon.a.
+  A separate CLI and unqualified services stay in the default zone. Every OSD names its zone, initial or added; Run
   refuses `WithOSDCount`, host networking and address families other than
   IPv4 with zones.
 - A cross-zone packet crosses exactly one router, the one of the zone it
@@ -257,7 +258,7 @@ if len(layoutNow.Unzoned) != 0 {
 - The fixture places the client's container, not its Ceph configuration. Set
   the client's own `crush_location` (for example `zone=b`) when the SUT should
   read from local replicas.
-- During a cut, clients and OSDs outside the quorum zone cannot reach a MON.
+- With the concentrated placement above, a cut leaves zone b without a MON.
   `ZoneLayout.DownReporters` and `ReporterSubtree` report the native
   down-reporter policy that decides when the far OSDs are marked down.
 
