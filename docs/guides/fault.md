@@ -132,6 +132,12 @@ if err != nil {
   live in [`override`](override.md), even when a test uses them to
   provoke failures.
 
+## Multiple clusters
+
+Use [replication and site faults](regional-zones.md#replication-and-site-faults)
+to group clusters explicitly. A site link selects traffic, while a site
+pause or crash selects resident daemons across all zones.
+
 ## Limiting OSD throughput
 
 `ApplyIOLimit` applies independent read/write IOPS or bandwidth limits to a

@@ -39,6 +39,7 @@ type NetworkInterruption struct {
 	docker                   networkLinkClient
 	endpoint                 *dockernetwork.EndpointSettings
 	complete                 bool
+	enrollment               func(context.Context, bool) error
 }
 
 // InterruptNetwork disconnects a container from one of this cluster's bridges.
@@ -154,10 +155,18 @@ func interruptLink(ctx context.Context, ctr testcontainers.Container, name strin
 		return nil, errors.Join(nshelper.InvalidRequest("container is not attached to Ceph network %s with IPv4", name), docker.Close())
 	}
 	link := newNetworkInterruption(docker, id, name, endpoint)
+	if peer, ok := ctr.(interface {
+		PeerEnrollment(context.Context, bool) error
+	}); ok {
+		link.enrollment = peer.PeerEnrollment
+	}
 	// Return ownership even after uncertain transport outcomes.
 	_, err = docker.NetworkDisconnect(ctx, name, mobycl.NetworkDisconnectOptions{Container: id})
 	if err != nil {
 		return link, fmt.Errorf("disconnect Ceph network endpoint: %w", err)
+	}
+	if link.enrollment != nil {
+		return link, link.enrollment(ctx, false)
 	}
 	return link, nil
 }
@@ -215,10 +224,21 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 			current = inspection.Container.NetworkSettings.Networks[link.network]
 		}
 		if current != nil {
-			if current.IPAddress != link.endpoint.IPAMConfig.IPv4Address || current.GwPriority != link.endpoint.GwPriority {
+			ipv4, ipv6 := current.IPAddress, current.GlobalIPv6Address
+			// A reconnect with a lost reply can leave only IPAM settings
+			// until the stopped peer starts. Never substitute for live addresses.
+			if state := inspection.Container.State; link.enrollment != nil && state != nil && !state.Running && !state.Restarting && current.IPAMConfig != nil {
+				if !ipv4.IsValid() {
+					ipv4 = current.IPAMConfig.IPv4Address
+				}
+				if !ipv6.IsValid() {
+					ipv6 = current.IPAMConfig.IPv6Address
+				}
+			}
+			if ipv4 != link.endpoint.IPAMConfig.IPv4Address || current.GwPriority != link.endpoint.GwPriority {
 				return errors.New("interrupted endpoint was externally reattached with a different address or gateway priority")
 			}
-			if original := link.endpoint.IPAMConfig.IPv6Address; original.IsValid() && current.GlobalIPv6Address != original {
+			if original := link.endpoint.IPAMConfig.IPv6Address; original.IsValid() && ipv6 != original {
 				return fmt.Errorf("interrupted endpoint was externally reattached without its original IPv6 address %s", original)
 			}
 			for _, alias := range link.endpoint.Aliases {
@@ -236,6 +256,14 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 				if _, inspectErr := link.docker.ContainerInspect(ctx, link.id, mobycl.ContainerInspectOptions{}); inspectErr == nil || !faulthook.OnlyMissingHostResource(inspectErr) {
 					return fmt.Errorf("restore Ceph network endpoint: %w", errors.Join(err, inspectErr))
 				}
+			}
+		}
+		if link.enrollment != nil {
+			if err := link.enrollment(ctx, false); err != nil {
+				return err
+			}
+			if err := link.enrollment(ctx, true); err != nil {
+				return err
 			}
 		}
 	}

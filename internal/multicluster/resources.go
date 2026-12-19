@@ -181,12 +181,16 @@ func invalid(err error) error { return &ceph.OperationError{Kind: ceph.ErrInvali
 
 // RunClient starts an idle CLI client attached to cluster and, on bridge
 // networks, to peerNetwork. owned records it for cleanup.
-func RunClient(ctx context.Context, image string, cluster *ceph.Container, peerNetwork string, owned *Resources) (testcontainers.Container, error) {
+func RunClient(ctx context.Context, image string, cluster *ceph.Container, peerNetwork string, owned *Resources, peers ...*ceph.Container) (testcontainers.Container, error) {
 	facts, err := ceph.FactsOf(cluster)
 	if err != nil {
 		return nil, err
 	}
-	opts := []testcontainers.ContainerCustomizer{cluster.WithClient(), ceph.WithIdleEntrypoint()}
+	var peer *ceph.Container
+	if len(peers) > 0 {
+		peer = peers[0]
+	}
+	opts := []testcontainers.ContainerCustomizer{cluster.WithClient(), servicehook.Replication(cluster, peer, false), ceph.WithIdleEntrypoint()}
 	if peerNetwork != "" && !facts.UsesHostNetwork {
 		opts = append(opts, network.WithNetworkName(nil, peerNetwork))
 	}

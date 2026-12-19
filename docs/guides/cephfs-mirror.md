@@ -139,6 +139,9 @@ If the original daemons stop before a tracked peer or directory removal finishes
 5. Use `RebootstrapPeer` for a removed peer or `AddDirectory` for a removed path, then start replacement daemons with `AddDaemon`.
    Acknowledgement neither repeats the removal nor sets `Drained` or `Released`.
 
+The mirror daemon and validating managers remain source residents on the destination bridge.
+See [replication and site faults](regional-zones.md#replication-and-site-faults) for placement and recovery.
+
 ## Related guides
 
 - Mirror policy and daemon admin-socket commands:

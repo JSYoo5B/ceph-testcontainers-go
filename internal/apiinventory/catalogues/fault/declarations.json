@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault",
-  "count": 82,
+  "count": 92,
   "entries": [
     {
       "current": "fault.AllPackets",
@@ -50,6 +50,13 @@
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, target testcontainers.Container, profile NetworkProfile) (*NetworkProfileLease, error)",
       "proposed": "fault.ApplyNetworkProfile",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ApplySiteLinkProfile",
+      "kind": "function",
+      "signature": "func(ctx context.Context, link SiteLink, profile NetworkProfile) (*SiteLinkLease, error)",
+      "proposed": "fault.ApplySiteLinkProfile",
       "decision": "baseline"
     },
     {
@@ -179,6 +186,13 @@
       "current": "fault.ConnectionSetup",
       "kind": "const",
       "proposed": "fault.ConnectionSetup",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.CrashSite",
+      "kind": "function",
+      "signature": "func(ctx context.Context, site Site) (*SiteLease, error)",
+      "proposed": "fault.CrashSite",
       "decision": "baseline"
     },
     {
@@ -526,10 +540,63 @@
       "decision": "baseline"
     },
     {
+      "current": "fault.PauseSite",
+      "kind": "function",
+      "signature": "func(ctx context.Context, site Site) (*SiteLease, error)",
+      "proposed": "fault.PauseSite",
+      "decision": "baseline"
+    },
+    {
       "current": "fault.PauseZone",
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error)",
       "proposed": "fault.PauseZone",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.ReplicationPath",
+      "kind": "type",
+      "proposed": "fault.ReplicationPath",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.Site",
+      "kind": "type",
+      "proposed": "fault.Site",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.SiteLease",
+      "kind": "type",
+      "proposed": "fault.SiteLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.SiteLease.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*SiteLease",
+      "proposed": "fault.SiteLease.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.SiteLink",
+      "kind": "type",
+      "proposed": "fault.SiteLink",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.SiteLinkLease",
+      "kind": "type",
+      "proposed": "fault.SiteLinkLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.SiteLinkLease.Restore",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*SiteLinkLease",
+      "proposed": "fault.SiteLinkLease.Restore",
       "decision": "baseline"
     },
     {

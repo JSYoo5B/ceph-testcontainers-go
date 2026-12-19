@@ -616,7 +616,7 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 	if !sourceFacts.UsesHostNetwork {
 		peerNetwork = destinationFacts.NetworkName
 	}
-	container, err := testcontainers.Run(ctx, mirror.roster.image, mirror.roster.customizers(mirror.pair.source, peerNetwork, opts)...)
+	container, err := testcontainers.Run(ctx, mirror.roster.image, append(mirror.roster.customizers(mirror.pair.source, peerNetwork, opts), servicehook.Replication(mirror.pair.source, mirror.pair.destination, true))...)
 	var daemon *Daemon
 	if container != nil {
 		daemon = mirror.registerDaemonContainer(container, daemonName)
@@ -755,7 +755,19 @@ func (mirror *Container) attachManagers(ctx context.Context) error {
 		}
 		mirror.owned.AddCleanup("disconnect CephFS managers and close Docker client", mirror.managerNetworking.cleanup)
 	}
-	return mirror.managerNetworking.attach(ctx, ids)
+	n := mirror.managerNetworking
+	n.home, n.peer = mirror.pair.source, mirror.pair.destination
+	if err := n.attach(ctx, ids); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if n.owned[id] {
+			if err := servicehook.ManagerPeer(ctx, n.home, n.peer, id, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func cephFSManagerCandidates(ctx context.Context, cluster *ceph.Container) ([]string, error) {
@@ -844,10 +856,11 @@ type cephFSManagerDocker interface {
 // One Docker client survives partial connect/disconnect failures so cleanup can
 // be retried. Only an attachment observed absent before our connect is owned.
 type cephFSManagerNetworking struct {
-	docker  cephFSManagerDocker
-	network string
-	owned   map[string]bool
-	closed  bool
+	home, peer *ceph.Container
+	docker     cephFSManagerDocker
+	network    string
+	owned      map[string]bool
+	closed     bool
 }
 
 func (networking *cephFSManagerNetworking) attached(ctx context.Context, id string) (bool, error) {
@@ -895,6 +908,12 @@ func (networking *cephFSManagerNetworking) cleanup(ctx context.Context) error {
 	slices.Sort(ids)
 	var errs []error
 	for _, id := range ids {
+		if networking.peer != nil {
+			if err := servicehook.ManagerPeer(ctx, networking.home, networking.peer, id, false); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
 		attached, err := networking.attached(ctx, id)
 		if err != nil {
 			if multicluster.IgnoreMissing(err) == nil {

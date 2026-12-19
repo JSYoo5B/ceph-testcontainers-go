@@ -142,6 +142,9 @@ timing profile shares.
   `promote` until a demotion has propagated; name the survivors when waiting
   for receivers while one is stopped.
 
+The receiver belongs to the destination even when it joins the source bridge.
+See [replication and site faults](regional-zones.md#replication-and-site-faults) for placement and recovery.
+
 ## Related guides
 
 - Native `rbd mirror` commands and the setup clients:

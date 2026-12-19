@@ -283,6 +283,7 @@ func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[Netw
 	}
 	if state := inspection.Container.State; state != nil {
 		info.running, info.startedAt = state.Running, state.StartedAt
+		info.stopped = !state.Running && !state.Restarting
 	}
 	addrs := map[NetworkPlane]netip.Addr{}
 	if settings := inspection.Container.NetworkSettings; settings != nil {
@@ -299,10 +300,10 @@ func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[Netw
 // zoneInspection is what enrollment reads from a container besides its
 // addresses.
 type zoneInspection struct {
-	name, startedAt string
-	running         bool
-	labels          map[string]string
-	endpointIDs     map[NetworkPlane]string
+	name, startedAt  string
+	running, stopped bool
+	labels           map[string]string
+	endpointIDs      map[NetworkPlane]string
 }
 
 // trackMember records the inspected container's identity before creating its
@@ -332,6 +333,10 @@ func (info zoneInspection) trackMember(id, owner string, addrs map[NetworkPlane]
 // attachments. A failed step leaves the member tracked but not admitted
 // (see unzonedLocked); a retry with the same attachments resumes it.
 func (b *zoneBoundary) enroll(ctx context.Context, ctr testcontainers.Container) error {
+	return b.enrollID(ctx, ctr.GetContainerID(), false)
+}
+
+func (b *zoneBoundary) enrollID(ctx context.Context, id string, peer bool) error {
 	if b == nil {
 		return nil
 	}
@@ -340,10 +345,17 @@ func (b *zoneBoundary) enroll(ctx context.Context, ctr testcontainers.Container)
 	if b.closed {
 		return errClusterTerminated
 	}
-	id := ctr.GetContainerID()
 	addrs, info, err := b.inspectEndpoint(ctx, id)
 	if err != nil {
 		return err
+	}
+	if peer && info.stopped {
+		// ManagerPeer recorded the attachment for both PostStarts and
+		// Docker-level crash recovery. No live interface exists to route yet.
+		return nil
+	}
+	if peer {
+		info.labels = map[string]string{zoneLabel: b.settings.quorum, zoneMemberLabel: "peer." + info.name, clusterOwnerLabel: info.labels[clusterOwnerLabel]}
 	}
 	zone := info.labels[zoneLabel]
 	if zone == "" {
@@ -466,6 +478,51 @@ func (b *zoneBoundary) dropStaleMembers(ctx context.Context, joining string, add
 		if err == nil && info.running && info.startedAt == member.startedAt {
 			return fmt.Errorf("zone member %s is still running with an enrollment for an address of the joining container", member.endpoint.name)
 		}
+		if err := b.dropMember(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recoverEndpoint retires the entire set of vanished namespaces before
+// planning routes for the first restart. A stopped member's route agent
+// can still run after Docker has removed all its interfaces. Only surviving
+// namespaces need withdrawals. Retain each failed withdrawal for retry.
+func (b *zoneBoundary) recoverEndpoint(ctx context.Context, id string, peer bool) error {
+	if b == nil {
+		return nil
+	}
+	if err := b.retireNamespaces(ctx); err != nil {
+		return err
+	}
+	return b.enrollID(ctx, id, peer)
+}
+
+func (b *zoneBoundary) retireNamespaces(ctx context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return errClusterTerminated
+	}
+	var stale []string
+	for id, m := range b.enrolled {
+		_, info, err := b.inspectEndpoint(ctx, id)
+		if !onlyMissingHostResource(err) {
+			return err
+		}
+		if err != nil || !info.running || info.startedAt != m.startedAt {
+			stale = append(stale, id)
+		}
+	}
+	for _, id := range stale {
+		m := b.enrolled[id]
+		m.complete = false
+		clear(m.routes)
+		clear(m.ifaces)
+	}
+	slices.Sort(stale)
+	for _, id := range stale {
 		if err := b.dropMember(ctx, id); err != nil {
 			return err
 		}
