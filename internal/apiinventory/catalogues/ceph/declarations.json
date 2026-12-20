@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 405,
+  "count": 407,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -808,6 +808,14 @@
       "signature": "func(ctx context.Context, image string) (*OSDOfflineTool, error)",
       "receiver": "*DetachedOSD",
       "proposed": "ceph.DetachedOSD.OpenOfflineTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedOSD.OpenOfflineToolWithWorkspace",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image, name string) (*OSDOfflineTool, error)",
+      "receiver": "*DetachedOSD",
+      "proposed": "ceph.DetachedOSD.OpenOfflineToolWithWorkspace",
       "decision": "baseline"
     },
     {
@@ -1930,6 +1938,14 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*OSDOfflineTool",
       "proposed": "ceph.OSDOfflineTool.Close",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.GrowBlock",
+      "kind": "method",
+      "signature": "func(ctx context.Context, newSize int64) error",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.GrowBlock",
       "decision": "baseline"
     },
     {

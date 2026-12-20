@@ -1002,6 +1002,13 @@ Lengthening the block file is not enough. `ceph-bluestore-tool
 bluefs-bdev-expand` must then run on the stopped store before the OSD boots
 and serves its acknowledged data again.
 
+For a named-volume rehearsal, verify the allocator failure and daemon
+exit before detaching. If a singleton has no peer to report its failure,
+mark the stopped OSD down in the map first. Follow the
+[offline growth sequence](offline-stores.md#extend-a-stopped-osd).
+Use separate fixtures to compare growth alone with explicit expansion,
+since starting a daemon consumes the detached handle.
+
 So test a client's reaction to a full cluster with `SetFullRatios`, as above.
 Do not fill a device and expect `OSD_FULL` first.
 
