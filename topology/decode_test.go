@@ -1,9 +1,12 @@
 package topology
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func example(t *testing.T, name string) []byte {
@@ -56,7 +59,11 @@ func TestDocuments(t *testing.T) {
 
 func TestRejected(t *testing.T) {
 	for input, path := range map[string]string{
-		`{}`: "Version", `{"Version":2}`: "Version", `{"Version":1}{}`: "trailing", `{"Version":1}x`: "trailing",
+		`{"Version":2,"Future":true}`:          "$.Version",
+		`{"Future":{"Version":1},"Version":2}`: "$.Version",
+		`{"Version":1,"V\u0065rsion":2}`:       "duplicate",
+		`{"Version":2,"Version":1}`:            "duplicate",
+		`{}`:                                   "Version", `{"Version":2}`: "Version", `{"Version":1}{}`: "trailing", `{"Version":1}x`: "trailing",
 		`{"Version":1,"version":1}`: "unknown", `{"Version":1,"OSDs":{"Layout":[{},{"Host":"private","H\u006fst":"x"}]}}`: "Layout[1].Host",
 		`{"Version":1,"OSDs":{"Layout":[{},{"private":true}]}}`:        "Layout[1]",
 		`{"Version":1,"Auth":{"MonTicketTTL":"private"}}`:              "MonTicketTTL",
@@ -69,7 +76,7 @@ func TestRejected(t *testing.T) {
 		`{"Version":1,"RGW":[]}`:                         "RGW", `{"Version":1,"CephFS":[]}`: "CephFS",
 		`{"Version":1,"Network":{"MessengerPolicy":{"Monitors":[]}}}`: "MessengerPolicy",
 	} {
-		if _, err := parse([]byte(input)); err == nil || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "private") {
+		if _, err := Decode([]byte(input)); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "private") {
 			t.Errorf("%s: %v", input, err)
 		}
 	}

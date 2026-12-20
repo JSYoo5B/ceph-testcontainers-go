@@ -76,7 +76,7 @@ type hooks interface {
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
 	StartupTimeout(c *ceph.Container) time.Duration
-	Topology([]ceph.Option, []testcontainers.ContainerCustomizer) testcontainers.ContainerCustomizer
+	Topology([]ceph.Option, []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error)
 	Unlock(c *ceph.Container)
 	UserConfig(string) ceph.Option
 }
@@ -299,7 +299,7 @@ func StartupContext(ctx context.Context, target string, ctr testcontainers.Conta
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }
 
 // Topology marks a sequence of ordinary options as document settings.
-func Topology(opts []ceph.Option, raw []testcontainers.ContainerCustomizer) testcontainers.ContainerCustomizer {
+func Topology(opts []ceph.Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
 	return get().Topology(opts, raw)
 }
 

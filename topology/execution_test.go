@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -89,8 +91,20 @@ func TestGatewayBinding(t *testing.T) {
 
 func TestMissingInputs(t *testing.T) {
 	for _, bad := range []string{`"ConfigFiles":[{"Ref":"sensitive"}]`, `"ConfigFiles":[{"Ref":"a","Text":"b"}]`, `"Customizers":["sensitive"]`, `"RGW":[{"TLS":"sensitive"}]`, `"StartupTimeout":"0s"`, `"Network":{"HostNetwork":false}`} {
-		if _, err := topology.Decode([]byte(`{"Version":1,` + bad + `}`)); err == nil || strings.Contains(err.Error(), "sensitive") {
+		if _, err := topology.Decode([]byte(`{"Version":1,` + bad + `}`)); !errors.Is(err, ceph.ErrInvalidRequest) || strings.Contains(err.Error(), "sensitive") {
 			t.Fatalf("unsafe or missing error: %v", err)
+		}
+	}
+}
+
+func TestNestedDocument(t *testing.T) {
+	inner := option(t, `"OSDs":{"None":true},"RBD":[]`)
+	request(t, ceph.ErrInvalidRequest, inner)
+	for _, opt := range []testcontainers.ContainerCustomizer{inner, ceph.WithHostNetwork(), multisite.WithConfig(multisite.Config{})} {
+		b := topology.Bindings{Customizers: map[string]testcontainers.ContainerCustomizer{"doc": opt}}
+		got, err := topology.Decode([]byte(`{"Version":1,"Customizers":["doc"]}`), b)
+		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[0]") {
+			t.Errorf("binding %T: %v", opt, err)
 		}
 	}
 }

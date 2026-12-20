@@ -20,6 +20,8 @@ Supporting [YAML scalar resolution](https://yaml.org/spec/1.2.2/#102-json-schema
 
 Require one UTF-8 JSON object with integer Version 1.
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
+Both decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
+The root Version is checked before schema fields in either key order.
 Decoder errors identify the containing field or array index and omit input values.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
@@ -76,7 +78,7 @@ Use trusted files and supply only the bindings they should be able to select.
 | ConfigFiles | Ordered array of objects with exactly one string Text (native ceph.conf) or Ref (name in Bindings.ConfigFiles). Run reads each bound path just like WithConfigFile. The same reserved keys, syntax and 64 KiB limits apply. Later entries replace earlier values across files, including adjacent WithConfigFile options. |
 | RGW[].Realm, Zonegroup, Zone | Scope strings for an existing realm. Setting a gateway scope does not provision that realm. |
 | RGW[].TLS | Name of an rgw.TLSConfig in Bindings.TLS. Omit for plain HTTP. The gateway option copies certificate and key bytes. |
-| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
+| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. Pass decoded documents and typed settings directly to their Run calls. Nesting a decoded document here is rejected. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
 
 With Images.Set, pass an empty positional image or the resolved essential image.
 Without it, supply a positional image.

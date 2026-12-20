@@ -8,6 +8,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -72,10 +73,10 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 		if (v.Kind() == reflect.Func || v.Kind() == reflect.Pointer) && v.IsNil() {
 			return nil, fmt.Errorf("$.Customizers[%d]: nil binding", i)
 		}
-		if _, ok := c.(ceph.Option); ok {
+		if _, ok := c.(multisite.Option); ok {
 			return nil, fmt.Errorf("$.Customizers[%d]: expected a container customizer", i)
 		}
 		raw = append(raw, c)
 	}
-	return servicehook.Topology(opts, raw), nil
+	return servicehook.Topology(opts, raw)
 }

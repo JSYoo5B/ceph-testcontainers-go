@@ -6,7 +6,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
-
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -17,9 +17,18 @@ import (
 // before allocation. Decode does not retain data or read any files.
 // Supply at most one Bindings for named inputs. Run reads bound files
 // during option preparation and invokes customizers on the first MON.
+// Decode refusals match ceph.ErrInvalidRequest.
 //
 //purpose:construction
 func Decode(data []byte, inputs ...Bindings) (testcontainers.ContainerCustomizer, error) {
+	opt, err := decode(data, inputs)
+	if err != nil {
+		return nil, servicehook.Invalid(err)
+	}
+	return opt, nil
+}
+
+func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer, error) {
 	if len(inputs) > 1 {
 		return nil, fmt.Errorf("expected at most one set of bindings")
 	}

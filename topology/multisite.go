@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 )
 
@@ -29,16 +30,22 @@ type realm struct {
 // DecodeMultisite binds one version 1 RGW realm document to independent
 // storage clusters for multisite.Run. Each Cluster reference selects a
 // caller-owned live handle. Run validates native prerequisites and retains
-// its usual partial fixture and cleanup contract.
+// its usual partial fixture and cleanup contract. DecodeMultisite refusals
+// match ceph.ErrInvalidRequest.
 //
 //purpose:construction
 func DecodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error) {
+	opt, err := decodeMultisite(data, clusters)
+	if err != nil {
+		return multisite.Option{}, servicehook.Invalid(err)
+	}
+	return opt, nil
+}
+
+func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error) {
 	d, err := read[realm](data)
 	if err != nil {
 		return multisite.Option{}, err
-	}
-	if d.Version != 1 {
-		return multisite.Option{}, fmt.Errorf("$.Version: require version 1")
 	}
 	timing := multisite.TimingProfile{IncrementalSync: d.Timing.IncrementalSync}
 	if v := d.Timing.SyncLeasePeriod; v != nil {

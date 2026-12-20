@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -74,8 +75,8 @@ func TestPublicFiles(t *testing.T) {
 		`"OSDStorage":{"Volume":false}`, `"MonitorStorage":{"Volume":false}`, `"Auth":{"ServiceTicketTTL":"-1s"}`,
 		`"OSDs":{"Count":3,"Layout":[{},{},{}]}`, `"RGW":[{"TLS":{"PrivateKeyPEM":"secret"}}]`,
 	} {
-		if opt, err := Decode([]byte(`{"Version":1,` + bad + `}`)); err == nil || opt != nil {
-			t.Fatalf("accepted %s", bad)
+		if opt, err := Decode([]byte(`{"Version":1,` + bad + `}`)); !errors.Is(err, ceph.ErrInvalidRequest) || opt != nil {
+			t.Fatalf("%s: expected classified refusal, got %v", bad, err)
 		}
 	}
 }

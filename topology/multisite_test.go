@@ -1,6 +1,8 @@
 package topology
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -29,8 +31,13 @@ func TestRealmDocuments(t *testing.T) {
 		`"Zonegroups":[{"Name":"g","Zones":[{"Cluster":"america","Cluster":"europe"}]}]`,
 		`"Zones":[{"Name":"a","Cluster":"america"},{"Name":"b","Cluster":"europe"}],"Timing":{"SyncLeasePeriod":"bad"}`,
 	} {
-		if _, err := DecodeMultisite([]byte(`{"Version":1,`+s+`}`), bindings); err == nil {
-			t.Fatal(s)
+		if _, err := DecodeMultisite([]byte(`{"Version":1,`+s+`}`), bindings); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: expected classified refusal, got %v", s, err)
+		}
+	}
+	for _, input := range []string{`{"Version":2,"Future":true}`, `{"Future":[{}],"Version":2}`} {
+		if _, err := DecodeMultisite([]byte(input), bindings); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Version") {
+			t.Errorf("%s: %v", input, err)
 		}
 	}
 	if _, err := Decode(example(t, "regions")); err != nil {
