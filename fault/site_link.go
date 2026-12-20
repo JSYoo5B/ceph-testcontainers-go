@@ -83,6 +83,7 @@ func (path ReplicationPath) plan(ctx context.Context, p sitePlan, direction Netw
 	if path.Daemon == nil {
 		return nshelper.InvalidRequest("missing replication daemon")
 	}
+	daemonID := path.Daemon.GetContainerID()
 	home, err := siteRoster(ctx, path.Home, false)
 	if err != nil {
 		return err
@@ -91,46 +92,61 @@ func (path ReplicationPath) plan(ctx context.Context, p sitePlan, direction Netw
 	if err != nil {
 		return err
 	}
-	owns := func(roster []testcontainers.Container, ctr testcontainers.Container) bool {
-		return slices.ContainsFunc(roster, func(c testcontainers.Container) bool { return c.GetContainerID() == ctr.GetContainerID() })
+	owns := func(roster []testcontainers.Container, id string) bool {
+		return slices.ContainsFunc(roster, func(c testcontainers.Container) bool { return c.GetContainerID() == id })
 	}
-	if !owns(home, path.Daemon) {
+	if !owns(home, daemonID) {
 		return nshelper.InvalidRequest("replication daemon is not resident at its declared home")
 	}
 	network := path.HTTPNetwork
 	if path.PeerGateway != nil {
+		peerID := path.PeerGateway.GetContainerID()
 		homeFacts, _ := ceph.FactsOf(path.Home)
 		peerFacts, _ := ceph.FactsOf(path.Peer)
-		if network == "" || network == homeFacts.NetworkName || network == peerFacts.NetworkName || !owns(peers, path.PeerGateway) {
+		if network == "" || network == homeFacts.NetworkName || network == peerFacts.NetworkName || !owns(peers, peerID) {
 			return nshelper.InvalidRequest("missing peer gateway or HTTP bridge")
 		}
-		peers = []testcontainers.Container{path.PeerGateway}
-	} else {
-		if !faulthook.MirrorPeer(path.Home, path.Peer, path.Daemon.GetContainerID()) {
-			return nshelper.InvalidRequest("missing mirror peer relationship")
+		bound, err := faulthook.CheckMultisite(ctx, path.Daemon, faulthook.MultisiteLink{
+			Home: path.Home, Peer: path.Peer, Network: network,
+			Sender: daemonID, Receiver: peerID,
+		})
+		if err != nil {
+			return err
 		}
-		if network != "" {
-			return nshelper.InvalidRequest("HTTP bridge requires a gateway pair")
+		if !bound {
+			return nshelper.InvalidRequest("RGW site links require a multisite ZonePath")
 		}
-		facts, _ := ceph.FactsOf(path.Peer)
-		network = facts.NetworkName
+		return p.connect(ctx, siteSender{path.Home, daemonID, network}, siteSender{path.Peer, peerID, network}, direction)
 	}
+	if !faulthook.MirrorPeer(path.Home, path.Peer, daemonID) {
+		return nshelper.InvalidRequest("missing mirror peer relationship")
+	}
+	if network != "" {
+		return nshelper.InvalidRequest("HTTP bridge requires a gateway pair")
+	}
+	facts, _ := ceph.FactsOf(path.Peer)
+	network = facts.NetworkName
 	if len(peers) == 0 {
 		return nshelper.InvalidRequest("no replication targets")
 	}
-	a := siteSender{path.Home, path.Daemon.GetContainerID(), network}
+	a := siteSender{path.Home, daemonID, network}
 	for _, ctr := range peers {
 		b := siteSender{path.Peer, ctr.GetContainerID(), network}
-		if direction.outbound() {
-			if err := p.add(ctx, a, b); err != nil {
-				return err
-			}
+		if err := p.connect(ctx, a, b, direction); err != nil {
+			return err
 		}
-		if direction.inbound() {
-			if err := p.add(ctx, b, a); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func (p sitePlan) connect(ctx context.Context, a, b siteSender, direction NetworkDirection) error {
+	if direction.outbound() {
+		if err := p.add(ctx, a, b); err != nil {
+			return err
 		}
+	}
+	if direction.inbound() {
+		return p.add(ctx, b, a)
 	}
 	return nil
 }

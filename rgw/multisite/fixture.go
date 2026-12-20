@@ -94,6 +94,7 @@ type Fixture struct {
 	owned       multicluster.Resources
 	topologyMu  sync.Mutex
 	httpNetwork *testcontainers.DockerNetwork
+	gatewayIDs  map[string]string
 	closed      bool
 	syncWrites  mutation.Fence
 }
@@ -742,6 +743,12 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 	}
 	if err := f.realm.config.Timing.verifyGateway(ctx, gateway); err != nil {
 		return gateway, fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
+	}
+	if bridge != nil && cluster != nil {
+		if f.gatewayIDs == nil {
+			f.gatewayIDs = make(map[string]string)
+		}
+		f.gatewayIDs[zone] = gateway.GetContainerID()
 	}
 	return gateway, nil
 }
