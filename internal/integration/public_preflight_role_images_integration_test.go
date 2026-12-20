@@ -36,6 +36,13 @@ func TestPreflightRoleImages(t *testing.T) {
 	for _, request := range requests {
 		assertRoleImageVerdict(t, ctx, request, "", preflight.StateObserved)
 	}
+	t.Run("offline", func(t *testing.T) {
+		// A toolkit can lack one command while still supporting another.
+		partial := buildMGRTestImage(t, ctx, docker, essential, `RUN rm -f "$(command -v ceph-objectstore-tool)" "$(command -v ceph-monstore-tool)"`+"\n", map[string]string{})
+		assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: partial, Contract: preflight.ImageContractObjectstoreTool}, preflight.CheckKeyImageObjectstoreTool, preflight.StateUnavailable)
+		assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: partial, Contract: preflight.ImageContractKVStoreTool}, "", preflight.StateObserved)
+		assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: partial, Contract: preflight.ImageContractMonitorValidation}, preflight.CheckKeyImageMonstoreTool, preflight.StateUnavailable)
+	})
 	for _, tc := range []struct {
 		name, base, mutation string
 		contract             preflight.ImageContract

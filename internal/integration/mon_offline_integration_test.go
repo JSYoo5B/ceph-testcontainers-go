@@ -15,6 +15,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
@@ -73,6 +74,8 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		t.Fatalf("monitors %v %v", mons, err)
 	}
 	toolImage := harness.OfflineToolImage(t, cluster)
+	// Ordinary MON attachments mount the whole volume and need no subpath.
+	assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractKVStoreTool}, "", preflight.StateObserved)
 	for _, mon := range mons {
 		detached, err := mon.Detach(ctx)
 		if err != nil {

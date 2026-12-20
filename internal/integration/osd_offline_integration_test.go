@@ -15,6 +15,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	mobycl "github.com/moby/moby/client"
@@ -80,6 +81,21 @@ func TestOSDOfflineTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = flag.Restore(context.WithoutCancel(ctx)) }()
+
+	if !t.Run("pinned-preflight", func(t *testing.T) {
+		t.Setenv("DOCKER_API_VERSION", "1.44")
+		report, err := preflight.Observe(ctx, preflight.Request{Capabilities: []preflight.Capability{preflight.CapabilityVolumeSubpath}})
+		if err != nil || report.Engine.ClientAPI != "1.44" || report.Verdict(preflight.CapabilityVolumeSubpath) != preflight.StateUnavailable || len(report.Helpers) != 0 {
+			t.Fatalf("expected subpath refusal before detach: %s %v", report, err)
+		}
+	}) {
+		return
+	}
+	toolImage := harness.OfflineToolImage(t, c)
+	harness.RequireOfflineSubpath(t, ctx,
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractObjectstoreTool},
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractBluestoreTool},
+	)
 	d, err := osd.Detach(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -112,9 +128,6 @@ func TestOSDOfflineTools(t *testing.T) {
 	if err := failed.Close(ctx); err != nil {
 		t.Fatal("close failed image setup", err)
 	}
-	// Reuse the selected essential/aggregate image unless an explicit toolkit
-	// override is supplied. OpenOfflineTool still receives the chosen image.
-	toolImage := harness.OfflineToolImage(t, c)
 	tool, err := d.OpenOfflineTool(ctx, toolImage)
 	if err != nil {
 		t.Fatal(err)
