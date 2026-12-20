@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	mirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -26,11 +26,11 @@ func TestRBDMirrorDocument(t *testing.T) {
 			defer cancel()
 			source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t)
 			imageRef := harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux)
-			data, err := os.ReadFile("../../../topology/examples/rbd-mirror.json")
+			data, err := os.ReadFile("../../../config/examples/rbd-mirror.json")
 			if err != nil {
 				t.Fatal(err)
 			}
-			opt, err := topology.DecodeRBDMirror(data, topology.MirrorBindings{Clusters: map[string]*ceph.Container{"east": source, "west": destination}})
+			opt, err := config.DecodeRBDMirror(data, config.MirrorBindings{Clusters: map[string]*ceph.Container{"east": source, "west": destination}})
 			if err != nil {
 				t.Fatal(err)
 			}

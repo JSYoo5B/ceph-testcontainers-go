@@ -1,4 +1,4 @@
-package topology_test
+package config_test
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -20,7 +20,7 @@ const image = "quay.io/ceph/ceph:v20.2.5"
 func option(t *testing.T, fields string) testcontainers.ContainerCustomizer {
 	t.Helper()
 	b := []byte(`{"Version":1,` + fields + `}`)
-	opt, err := topology.Decode(b)
+	opt, err := config.Decode(b)
 	clear(b)
 	if err != nil {
 		t.Fatal(err)

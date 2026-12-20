@@ -1,4 +1,4 @@
-package topology_test
+package config_test
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	fsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -22,7 +22,7 @@ func ExampleDecodeRBDMirror() {
 		if err != nil {
 			panic(err)
 		}
-		opt, err := topology.DecodeRBDMirror(data, topology.MirrorBindings{Clusters: map[string]*ceph.Container{"east": east, "west": west}})
+		opt, err := config.DecodeRBDMirror(data, config.MirrorBindings{Clusters: map[string]*ceph.Container{"east": east, "west": west}})
 		if err != nil {
 			panic(err)
 		}
@@ -60,7 +60,7 @@ func ExampleDecodeCephFSMirror() {
 			}
 			return client.Client, nil
 		}
-		opt, err := topology.DecodeCephFSMirror(data, topology.MirrorBindings{
+		opt, err := config.DecodeCephFSMirror(data, config.MirrorBindings{
 			Clusters:                       map[string]*ceph.Container{"east": east, "west": west},
 			OriginalProcessClientFactories: map[string]func(context.Context) (*mobycl.Client, error){"observer": factory},
 		})

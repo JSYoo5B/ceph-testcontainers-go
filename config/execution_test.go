@@ -1,4 +1,4 @@
-package topology_test
+package config_test
 
 import (
 	"context"
@@ -15,12 +15,12 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
 	fsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -55,8 +55,8 @@ func TestNamedInputs(t *testing.T) {
 	record := func(value string) testcontainers.CustomizeRequestOption {
 		return func(*testcontainers.GenericContainerRequest) error { calls += value; return nil }
 	}
-	b := topology.Bindings{ConfigFiles: map[string]string{"base": path}, Customizers: map[string]testcontainers.ContainerCustomizer{"first": record("a"), "second": record("b")}}
-	doc, err := topology.Decode([]byte(`{"Version":1,"ConfigFiles":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]}`), b)
+	b := config.Bindings{ConfigFiles: map[string]string{"base": path}, Customizers: map[string]testcontainers.ContainerCustomizer{"first": record("a"), "second": record("b")}}
+	doc, err := config.Decode([]byte(`{"Version":1,"ConfigFiles":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]}`), b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestGatewayBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	tls := rgw.TLSConfig{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), PrivateKeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})}
-	doc, err := topology.Decode([]byte(`{"Version":1,"RGW":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]}`), topology.Bindings{TLS: map[string]rgw.TLSConfig{"listener": tls}})
+	doc, err := config.Decode([]byte(`{"Version":1,"RGW":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]}`), config.Bindings{TLS: map[string]rgw.TLSConfig{"listener": tls}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestGatewayBinding(t *testing.T) {
 
 func TestMissingInputs(t *testing.T) {
 	for _, bad := range []string{`"ConfigFiles":[{"Ref":"sensitive"}]`, `"ConfigFiles":[{"Ref":"a","Text":"b"}]`, `"Customizers":["sensitive"]`, `"RGW":[{"TLS":"sensitive"}]`, `"StartupTimeout":"0s"`, `"Network":{"HostNetwork":false}`} {
-		if _, err := topology.Decode([]byte(`{"Version":1,` + bad + `}`)); !errors.Is(err, ceph.ErrInvalidRequest) || strings.Contains(err.Error(), "sensitive") {
+		if _, err := config.Decode([]byte(`{"Version":1,` + bad + `}`)); !errors.Is(err, ceph.ErrInvalidRequest) || strings.Contains(err.Error(), "sensitive") {
 			t.Fatalf("unsafe or missing error: %v", err)
 		}
 	}
@@ -116,18 +116,18 @@ func TestNestedDocument(t *testing.T) {
 		inner, host, &host, realm, &realm, fs, &fs, rbd, &rbd,
 		mount, &mount, device, &device, fault, &fault,
 	} {
-		b := topology.Bindings{Customizers: map[string]testcontainers.ContainerCustomizer{
+		b := config.Bindings{Customizers: map[string]testcontainers.ContainerCustomizer{
 			"raw": testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error {
 				t.Fatal("Decode invoked a callback")
 				return nil
 			}),
 			"sensitive": opt,
 		}}
-		got, err := topology.Decode([]byte(`{"Version":1,"Customizers":["sensitive"]}`), b)
+		got, err := config.Decode([]byte(`{"Version":1,"Customizers":["sensitive"]}`), b)
 		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[0]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("binding %T: %v", opt, err)
 		}
-		got, err = topology.Decode([]byte(`{"Version":1,"Customizers":["raw","sensitive"]}`), b)
+		got, err = config.Decode([]byte(`{"Version":1,"Customizers":["raw","sensitive"]}`), b)
 		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("binding %T: %v", opt, err)
 		}

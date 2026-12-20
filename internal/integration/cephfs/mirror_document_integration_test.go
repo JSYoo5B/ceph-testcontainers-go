@@ -17,8 +17,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	mirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -30,7 +30,7 @@ func TestCephFSMirrorDocument(t *testing.T) {
 			defer cancel()
 			source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t)
 			imageRef := harness.NativeMirrorImage(t, "cephfs", harness.StaticFacts(source).Images.CephFS)
-			data, err := os.ReadFile("../../../topology/examples/cephfs-mirror.json")
+			data, err := os.ReadFile("../../../config/examples/cephfs-mirror.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -41,7 +41,7 @@ func TestCephFSMirrorDocument(t *testing.T) {
 				}
 				return client.Client, nil
 			}
-			opt, err := topology.DecodeCephFSMirror(data, topology.MirrorBindings{
+			opt, err := config.DecodeCephFSMirror(data, config.MirrorBindings{
 				Clusters:                       map[string]*ceph.Container{"east": source, "west": destination},
 				OriginalProcessClientFactories: map[string]func(context.Context) (*mobycl.Client, error){"observer": factory},
 			})

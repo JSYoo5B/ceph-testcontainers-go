@@ -1,5 +1,5 @@
-// Package topology reads initial cluster, RGW multisite and mirror settings for fixture Run calls.
-package topology
+// Package config decodes JSON fixture configuration for cluster, RGW multisite and mirror Run calls.
+package config
 
 import (
 	"bytes"

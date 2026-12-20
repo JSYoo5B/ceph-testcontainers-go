@@ -108,18 +108,19 @@ To direct a fault at a serving OSD, see [placement and faults](fault-injection.m
   `StartupFailure` with the daemon's state and a redacted log tail; see
   [Errors](errors.md).
 
-## Initial topology files
+## Fixture configuration files
 
-Copy a file from `topology/examples` at your module's Git tag into your test package.
+Import `github.com/JSYoo5B/ceph-testcontainers-go/config` to decode [fixture configuration](../../config/README.md).
+Copy a file from `config/examples` at your module's Git tag into your test package.
 The module cache does not populate your working directory.
 
 | File | Expected cluster with ceph.Run |
 | --- | --- |
-| [minimal.json](../../topology/examples/minimal.json) | One MON, one MGR, two OSDs and no requested service |
-| [quorum.json](../../topology/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
-| [hosts.json](../../topology/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
-| [regions.json](../../topology/examples/regions.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper |
-| [volumes.json](../../topology/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
+| [minimal.json](../../config/examples/minimal.json) | One MON, one MGR, two OSDs and no requested service |
+| [quorum.json](../../config/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
+| [hosts.json](../../config/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
+| [regions.json](../../config/examples/regions.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper |
+| [volumes.json](../../config/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
 
 Use a reachable Docker engine and a supported [aggregate image or role set](releases-and-images.md#choosing-an-image).
 Supply Essential for the daemons and Client for client commands when using separate roles.
@@ -134,7 +135,7 @@ data, err := os.ReadFile("volumes.json")
 if err != nil {
     t.Fatal(err)
 }
-opt, err := topology.Decode(data)
+opt, err := config.Decode(data)
 if err != nil {
     t.Fatal(err)
 }
@@ -176,7 +177,7 @@ The regional pool can then serve a write from east and a read from west.
 
 For RGW multisite, start independent fresh storage clusters without gateways, using minimal.json once per site.
 Register their cleanup first.
-Read [realm.json](../../topology/examples/realm.json) and bind its logical references to those handles.
+Read [realm.json](../../config/examples/realm.json) and bind its logical references to those handles.
 This example creates two zonegroups, each with its own master, and makes us the metadata master group even though eu is declared first.
 
 ```go
@@ -184,7 +185,7 @@ data, err := os.ReadFile("realm.json")
 if err != nil {
     t.Fatal(err)
 }
-opt, err := topology.DecodeMultisite(data, map[string]*ceph.Container{
+opt, err := config.DecodeMultisite(data, map[string]*ceph.Container{
     "america": america,
     "europe": europe,
 })
