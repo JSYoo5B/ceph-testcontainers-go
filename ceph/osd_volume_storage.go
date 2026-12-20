@@ -19,6 +19,7 @@ const osdVolumeHelperPath = "/tc/osd-volume"
 // Unlike tmpfs, its contents do not depend on keeping a helper running. The
 // helper provides isolated directory operations, without cluster credentials.
 type osdVolumeStorage struct {
+	workspaces             map[string]*workspaceGeneration
 	name, owner, createdAt string
 	helper                 testcontainers.Container
 	helperStarted          string

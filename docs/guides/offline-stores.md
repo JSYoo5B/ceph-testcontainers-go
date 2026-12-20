@@ -118,6 +118,25 @@ the original source is down, permanently abandoned and holds no other
 needed data should that drill mark the **source OSD** lost. Both removal
 and `osd lost` risk permanent data loss. Neither is part of the transfer.
 
+### Discard a completed workspace
+
+Keep a tool handle from the transfer. After checking the destination,
+reopening retained stores and reading the acknowledged bytes, close all
+attachments to that workspace and call `tool.ReleaseWorkspace(ctx)` on a
+closed OSD or MON tool. This discards **all** files shared under that name
+in that cluster, including recovery databases. Keep them if another repair
+or comparison might still need them. A tool opened without a name cannot
+release a workspace.
+
+An open or uncertain attachment blocks removal. Retry its Close first.
+After a failed release, retry ReleaseWorkspace on the same handle with a
+fresh context. Once deletion starts the name is fenced until confirmed.
+After success, opening the name creates an empty generation. Retrying an
+old release cannot delete it. The helper uses Python 3 with fd-based
+`shutil.rmtree` and directory locking. An empty parent can remain until
+cluster termination. If ownership or cleanup cannot be confirmed,
+terminate the cluster.
+
 ### Extend a stopped OSD
 
 Close any checkpoint. Open the detached OSD with `OpenOfflineTool`, then
@@ -136,6 +155,17 @@ file length even when the allocator cannot use the added space.
 Growth, expansion and startup are separate. A lost growth reply may leave
 an unverified size, so do not assume a failure rolled back the file.
 A startup attempt consumes the handle even if the daemon aborts.
+
+After cancellation before dispatch, retry with a fresh context if the
+original identity and live registration still pass preflight. After an
+uncertain command, settle the attachment with Close before opening a new
+tool. If the original identity still passes, retry growth and verify the
+expansion and data as above. If the size changed without a successful
+GrowBlock result (even after a confirmed write with failed readback),
+terminate this disposable fixture. The same inode and target length can
+also result from an unrelated resize. Do not truncate back or replace the
+block to bypass the check. A changed registration or inode also ends the
+drill.
 
 ## OSD checkpoint and restore
 
@@ -254,14 +284,23 @@ This deliberately interrupts the whole cluster. Keep the cluster's
    leaves out manager and client identities and can lose OSD capabilities.
    Keep the map current until detach. The fixture retains its own copy for
    validation. Supply the test's copy to the rebuild.
-2. Detach each OSD and use `OpenOfflineToolWithWorkspace` with the same
-   workspace name throughout. Create `/work/db` and run
-   `ceph-objectstore-tool --data-path /store --no-mon-config --op update-mon-db --mon-store-path /work/db`
-   for each OSD in turn. Close each tool. Opening OSD tools still needs a
-   live cluster.
-3. Call `group, err := cluster.DetachMonitors(ctx)`. All MON volumes and
-   addresses remain recorded by the fixture. Use the handles from
-   `group.Monitors()`. With quorum down, each permits one offline tool.
+2. Pause writes. Save any required central settings and config-key values
+   privately. Detach each OSD while quorum is available and close tools and
+   checkpoints. Call
+   `group, err := cluster.DetachMonitorsForRecovery(ctx, detached...)`
+   with the detached OSD handles. The fixture verifies their registrations,
+   keys and stores before stopping the MONs. Ordinary `DetachMonitors`
+   prepares no OSDs. Unplanned loss without these handles is outside this
+   workflow.
+3. With all MONs down, call
+   `group.OpenOSDOfflineTool(ctx, osd, toolImage, "recovery")` for each
+   prepared handle in turn. Each open checks the local store against the
+   prepared generation. Create `/work/db` and run
+   `ceph-objectstore-tool --data-path /store --no-mon-config --op update-mon-db --mon-store-path /work/db`.
+   Check completion and exit status, then close each tool. A partial
+   collection may need a fresh workspace. Ordinary OSD opens, growth and
+   activation still require live MONs. Use the MON handles from
+   `group.Monitors()` with the same workspace name.
    Individual `Reopen` is disabled. Use `OpenOfflineToolWithWorkspace`
    to mount the same OSD workspace at `/work`. The ordinary
    `OpenOfflineTool` does not mount it.
@@ -272,7 +311,7 @@ This deliberately interrupts the whole cluster. Keep the cluster's
    On **every** MON, replace only `/store/store.db` with a separate copy of
    `/work/db/store.db`. Keep the original MON keyring and backend marker.
    Close all tools before starting any member. Protect the workspace as
-   sensitive until cluster teardown.
+   sensitive until explicit release or cluster teardown.
 5. Call `group.Reopen(ctx)`. The original MON images must include Python 3,
    sleep, ceph-kvstore-tool and ceph-monstore-tool for isolated inspection.
    Reopen checks the captured map, key and RocksDB metadata before starting
@@ -285,6 +324,15 @@ This deliberately interrupts the whole cluster. Keep the cluster's
    Only after confirming that its original process is gone and the UUID
    matches, mark that OSD down with `ceph osd down ID`. Then call
    `DetachedOSD.Reopen` for each and check readiness.
+
+7. Check the original bytes with a fresh scoped client. Verify a new
+   write and read, and check that a write outside the permitted namespace
+   still fails with a permission error. Only then discard recovery files.
+
+On Ceph 20.2.5, the test recovered the original auth entries with the
+saved keyrings. Both the client timeout setting and the disposable
+config-key were absent from native dumps. The test restores missing
+entries independently, then reads both dumps again.
 
 The test owns those repairs. Rebuilding from OSD maps can lose central
 configuration, config-key entries, MDS maps and other MON-only data.

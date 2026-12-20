@@ -105,6 +105,50 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 		}
 		return entries
 	}
+	_, err = c.CreatePool(ctx, ceph.PoolConfig{Name: "drill", Application: "rados", Replicas: 3, MinSize: 2, PGNum: 1})
+	check(err)
+	check(harness.ObserveCluster(c).WaitForClean(ctx))
+	run(live, nil, "ceph", "auth", "get-or-create", "client.drill", "mon", "allow r", "osd", "allow rw pool=drill namespace=allowed", "-o", "/tmp/drill.keyring")
+	probe := func(phase string) {
+		t.Helper()
+		run(live, nil, "python3", "-c", `import rados,sys,errno
+with rados.Rados(name="client.drill",conffile="/etc/ceph/ceph.conf",conf={"keyring":"/tmp/drill.keyring","rados_osd_op_timeout":"20"}) as cluster:
+    with cluster.open_ioctx("drill") as io:
+        io.set_namespace("allowed")
+        seed = bytes(range(256))*4096
+        if sys.argv[1]=="seed": io.write_full("old",seed)
+        assert io.read("old",len(seed)+1)==seed
+        if sys.argv[1]=="after":
+            io.write_full("new",b"after")
+            assert io.read("new",6)==b"after"
+        io.set_namespace("denied")
+        try: io.write_full("forbidden",b"x")
+        except rados.Error as e:
+            if abs(e.errno) not in (errno.EACCES,errno.EPERM): raise
+        else: raise RuntimeError("write escaped namespace")`, phase)
+	}
+	probe("seed")
+	setConfig := func() { run(live, nil, "ceph", "config", "set", "client.drill", "rados_osd_op_timeout", "37") }
+	setKey := func() { run(live, nil, "ceph", "config-key", "set", "drill/example", "sample") }
+	central := func() (string, string) {
+		t.Helper()
+		var entries []struct{ Section, Name, Value string }
+		check(json.Unmarshal(run(live, nil, "ceph", "config", "dump", "-f", "json"), &entries))
+		var keys map[string]string
+		check(json.Unmarshal(run(live, nil, "ceph", "config-key", "dump", "-f", "json"), &keys))
+		for _, entry := range entries {
+			if entry.Section == "client.drill" && entry.Name == "rados_osd_op_timeout" {
+				return entry.Value, keys["drill/example"]
+			}
+		}
+		return "", keys["drill/example"]
+	}
+	setConfig()
+	setKey()
+	config, value := central()
+	if config != "37" || value != "sample" {
+		t.Fatal("missing baseline central state")
+	}
 	original := credentials()
 	auth := run(live, nil, "ceph", "auth", "export")
 	key := run(live, nil, "ceph", "auth", "get", "mon.")
@@ -118,22 +162,45 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 		d, err := o.Detach(ctx)
 		check(err)
 		detached = append(detached, d)
-		tool, err := d.OpenOfflineToolWithWorkspace(ctx, toolImage, "recovery")
+	}
+	group, err := c.DetachMonitorsForRecovery(ctx, detached...)
+	check(err)
+	dead, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := group.OpenOSDOfflineTool(dead, detached[0], toolImage, "recovery"); !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored canceled attempt")
+	}
+	var collector *ceph.OSDOfflineTool
+	for _, d := range detached {
+		tool, err := group.OpenOSDOfflineTool(ctx, d, toolImage, "recovery")
 		check(err)
+		if err := group.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatal("outstanding collector admitted")
+		}
 		run(tool.Run, nil, "mkdir", "-p", "/work/db")
 		run(tool.Run, nil, "ceph-objectstore-tool", "--data-path", "/store", "--no-mon-config", "--op", "update-mon-db", "--mon-store-path", "/work/db")
+		collector = tool
+		if err := tool.Close(dead); err == nil {
+			t.Fatal("canceled close succeeded")
+		}
+		if err := tool.ReleaseWorkspace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatal("unconfirmed close released workspace")
+		}
 		check(tool.Close(ctx))
 	}
-	group, err := c.DetachMonitors(ctx)
-	check(err)
 	members := group.Monitors()
 	if len(members) != 3 {
 		t.Fatal("missing monitors")
 	}
+	var recovery *ceph.MonitorOfflineTool
 	for i, d := range members {
 		tool, err := d.OpenOfflineToolWithWorkspace(ctx, toolImage, "recovery")
 		check(err)
 		if i == 0 {
+			recovery = tool
+			if err := collector.ReleaseWorkspace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatal("MON attachment lost workspace")
+			}
 			if _, err := d.OpenOfflineTool(ctx, toolImage); !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Fatal("duplicate tool admitted")
 			}
@@ -167,6 +234,9 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 	}
 
 	check(group.Reopen(ctx))
+	if _, err := group.OpenOSDOfflineTool(ctx, detached[0], toolImage, "recovery"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal("expired outage accepted")
+	}
 	_, err = c.Ceph(ctx, "status")
 	check(err)
 	after, err := harness.ObserveCluster(c).QuorumStatus(ctx)
@@ -176,6 +246,17 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 	}
 	if !reflect.DeepEqual(original, credentials()) {
 		t.Fatal("auth entities, keys or caps changed")
+	}
+	gotConfig, gotValue := central()
+	t.Logf("central config retained=%t config-key retained=%t", gotConfig == config, gotValue == value)
+	if gotConfig == "" {
+		setConfig()
+	}
+	if gotValue == "" {
+		setKey()
+	}
+	if a, b := central(); a != config || b != value {
+		t.Fatal("central settings differ after restoration")
 	}
 	mgrs, err := c.Managers(ctx)
 	check(err)
@@ -211,4 +292,6 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 		check(err)
 	}
 	check(harness.ObserveCluster(c).WaitForClean(ctx))
+	probe("after")
+	check(recovery.ReleaseWorkspace(ctx))
 }

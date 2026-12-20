@@ -137,3 +137,42 @@ func TestCoordinatedMonitorOutageFencesPartialGroups(t *testing.T) {
 	_, err = last.OpenOfflineTool(t.Context(), "image")
 	refused(err)
 }
+
+func TestRecoveryOSDRejectsUnpreparedAndChangedGenerations(t *testing.T) {
+	f := newRetainedFixture(t)
+	c := f.cluster
+	ctx := t.Context()
+	d, err := osdHandle(t, ctx, c, 3).Detach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := c.monStores.Begin("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Phase = monstore.Bound
+	g := &DetachedMonitors{}
+	mon := &DetachedMonitor{group: g, cluster: c, name: "b", store: store, ready: true}
+	g.members = []*DetachedMonitor{mon}
+	c.monitorTopology().recordDetachedMonitor(mon)
+	refuse := func(handle *DetachedOSD) {
+		t.Helper()
+		if tool, err := g.OpenOSDOfflineTool(ctx, handle, "image", "maps"); tool != nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("collector admitted or reached Docker: %v", err)
+		}
+	}
+	refuse(d)
+	g.prepared = map[*DetachedOSD]osdStoreIdentity{d: d.store}
+	refuse(&DetachedOSD{cluster: &Container{}})
+	stale := *d
+	refuse(&stale)
+	mon.ready = false
+	refuse(d)
+	mon.ready = true
+	f.helper.block = "123:4096"
+	reads := f.control.keyReads
+	refuse(d)
+	if reads != f.control.keyReads || d.offlineTool != nil || d.reopened {
+		t.Fatal("offline rejection queried the MON key or consumed the OSD")
+	}
+}

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +50,10 @@ func TestOfflineToolRetainsUnconfirmedWriter(t *testing.T) {
 	}
 	c := &Container{}
 	tool := &offlineStoreTool{cluster: c, container: target, started: state.StartedAt, ready: true}
+	v := newOSDVolumeStorage()
+	w := &workspaceGeneration{storage: v, name: "shared", users: map[*offlineStoreTool]bool{tool: true}}
+	v.workspaces = map[string]*workspaceGeneration{w.name: w}
+	tool.workspace.generation = w
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -59,6 +66,9 @@ func TestOfflineToolRetainsUnconfirmedWriter(t *testing.T) {
 	}
 	if tool.marker == "" || tool.invocation == nil || c.native.calls.registered() != 1 {
 		t.Fatal("the uncertain writer lost its ownership")
+	}
+	if err := tool.releaseWorkspace(t.Context()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("release with uncertain writer: %v", err)
 	}
 	target.set(func(f *nativeTarget) { f.refuseCancel = false })
 	if _, err := tool.run(t.Context(), NativeCommand{Argv: []string{"true"}, Timeout: time.Second, MaxStdout: 1024, MaxStderr: 1024}); !errors.Is(err, ErrInvalidRequest) {
@@ -140,4 +150,31 @@ func TestOSDOfflineVolumeSubpathAPI(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Replay the helper after a lost success reply, including after name reuse.
+func TestWorkspaceReleaseReplay(t *testing.T) {
+	root := t.TempDir()
+	run := func(path, id, action string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "python3", "-c", workspaceScript, root, path, id, action).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %s: %v", action, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	old := run("work/old", "", "open")
+	sibling := run("work/sibling", "", "open")
+	if err := os.Symlink("../sibling", filepath.Join(root, "work/old/link")); err != nil {
+		t.Fatal(err)
+	}
+	run("work/old", old, "release")
+	if _, err := os.Stat(filepath.Join(root, "work/old")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("old directory remains", err)
+	}
+	run("work/old", old, "release")
+	fresh := run("work/fresh", "", "open")
+	run("work/old", old, "release")
+	run("work/fresh", fresh, "open")
+	run("work/sibling", sibling, "open")
 }
