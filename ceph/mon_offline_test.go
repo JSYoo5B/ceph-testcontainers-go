@@ -96,3 +96,44 @@ func TestMonOfflinePendingDetachFencesOtherHandleOperations(t *testing.T) {
 		t.Fatalf("pending detach left the old MON usable: %v", err)
 	}
 }
+
+func TestCoordinatedMonitorOutageFencesPartialGroups(t *testing.T) {
+	c := &Container{}
+	g := &DetachedMonitors{}
+	for _, name := range []string{"a", "b", "c"} {
+		store, err := c.monStores.Begin(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.Phase = monstore.Bound
+		d := &DetachedMonitor{cluster: c, name: name, store: store, group: g, ready: true}
+		g.members = append(g.members, d)
+		c.monitorTopology().recordDetachedMonitor(d)
+	}
+	handles := g.Monitors()
+	handles[0] = nil
+	if err := g.checkGroup(c, true); err != nil {
+		t.Fatal(err)
+	}
+	first, last := g.members[0], g.members[2]
+	refused := func(err error) {
+		t.Helper()
+		if !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("expected invalid request, got %v", err)
+		}
+	}
+	_, err := first.Reopen(t.Context())
+	refused(err)
+	last.ready = false
+	_, err = first.OpenOfflineTool(t.Context(), "image")
+	refused(err)
+	refused(g.Reopen(t.Context()))
+	last.ready = true
+	last.tool = &MonitorOfflineTool{}
+	refused(g.Reopen(t.Context()))
+	last.tool = nil
+	c.monitorTopology().forgetDetachedMonitor(first.name)
+	refused(g.Reopen(t.Context()))
+	_, err = last.OpenOfflineTool(t.Context(), "image")
+	refused(err)
+}

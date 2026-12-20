@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 407,
+  "count": 412,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -529,6 +529,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Container.DetachMonitors",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*DetachedMonitors, error)",
+      "receiver": "*Container",
+      "proposed": "ceph.Container.DetachMonitors",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Container.Format",
       "kind": "method",
       "signature": "func(f fmt.State, _ rune)",
@@ -757,11 +765,41 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.DetachedMonitor.OpenOfflineToolWithWorkspace",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image, name string) (*MonitorOfflineTool, error)",
+      "receiver": "*DetachedMonitor",
+      "proposed": "ceph.DetachedMonitor.OpenOfflineToolWithWorkspace",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.DetachedMonitor.Reopen",
       "kind": "method",
       "signature": "func(ctx context.Context, opts ...DaemonOptions) (*MonitorContainer, error)",
       "receiver": "*DetachedMonitor",
       "proposed": "ceph.DetachedMonitor.Reopen",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitors",
+      "kind": "type",
+      "proposed": "ceph.DetachedMonitors",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitors.Monitors",
+      "kind": "method",
+      "signature": "func() []*DetachedMonitor",
+      "receiver": "*DetachedMonitors",
+      "proposed": "ceph.DetachedMonitors.Monitors",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitors.Reopen",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*DetachedMonitors",
+      "proposed": "ceph.DetachedMonitors.Reopen",
       "decision": "baseline"
     },
     {

@@ -302,6 +302,7 @@ var osdStorageCallers = map[string]stateCaller{
 	"checkReopenable":          {"holds", nil},
 	"checkOfflineHandle":       {"holds", []string{"hasVolume"}},
 	"GrowBlock":                {"takes", []string{"volumeStorage"}},
+	"prepareOfflineWorkspace":  {"holds", []string{"volumeStorage"}},
 	"openOfflineTool":          {"takes", []string{"volumeStorage"}},
 	"Restore":                  {"takes", []string{"retainedStore"}},
 	"checkpointTarget":         {"holds", []string{"hasVolume", "retainedStore", "volumeStorage"}},

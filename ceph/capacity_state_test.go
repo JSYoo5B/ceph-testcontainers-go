@@ -13,6 +13,7 @@ var capacityStateCallers = map[string]stateCaller{
 	"prepareMonitorCapacity": {"holds", []string{"prepare"}},
 	"newOSDLaunchRecipe":     {"holds", []string{"volume"}},
 	"firstMonitorOptions":    {"holds", []string{"mount"}},
+	"startRetained":          {"holds", nil},
 	"monitorJoinOptions":     {"holds", []string{"mount"}},
 	"exhaustFilesystem":      {"takes", []string{"store"}},
 	"terminate":              {"takes", []string{"release"}},

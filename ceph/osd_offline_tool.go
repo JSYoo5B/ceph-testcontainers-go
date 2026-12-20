@@ -22,7 +22,7 @@ const offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
 // Creation never starts the container: a lost create reply cannot leave an
 // untracked tool writer. Only a returned handle is ever started.
 type offlineStoreTool struct {
-	workspace                    string
+	workspace                    offlineWorkspace
 	cluster                      *Container
 	invocation                   *nativeInvocation
 	container                    testcontainers.Container
@@ -56,6 +56,7 @@ func checkVolumeSubpath(ctx context.Context, docker *mobycl.Client) error {
 	return nil
 }
 
+// start runs while the caller holds c.mu.
 func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volume, subpath, mountPath string) error {
 	t.cluster = c
 	ctr, err := runContainer(ctx, image, WithIdleEntrypoint(), testcontainers.WithNoStart(),
@@ -65,8 +66,8 @@ func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volum
 			h.NetworkMode = "none"
 			h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: mountPath,
 				VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: subpath}})
-			if t.workspace != "" {
-				h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: "/work", VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: t.workspace}})
+			if t.workspace.dir != "" {
+				h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: t.workspace.volume, Target: "/work", VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: t.workspace.dir}})
 			}
 		}))
 	t.container = ctr

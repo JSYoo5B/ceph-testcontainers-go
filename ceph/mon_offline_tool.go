@@ -8,7 +8,7 @@ import (
 
 // MonitorOfflineTool is an exclusive temporary attachment to a detached MON's
 // store. The supplied image must contain python3, sleep and the native tools
-// requested by Run. It receives only this MON's volume, mounted at StorePath,
+// requested by Run. It receives this MON's volume, mounted at StorePath,
 // and has no network or separately supplied admin credentials. The retained
 // store includes its MON keyring. Close it before Reopen. Updated project
 // essential/all images provide ceph-kvstore-tool and ceph-objectstore-tool; a
@@ -31,6 +31,21 @@ type MonitorOfflineTool struct {
 //
 //purpose:native,lifetime
 func (d *DetachedMonitor) OpenOfflineTool(ctx context.Context, image string) (*MonitorOfflineTool, error) {
+	return d.openOfflineTool(ctx, image, "")
+}
+
+// OpenOfflineToolWithWorkspace also mounts the named OSD offline workspace at
+// /work. It requires volume-backed OSD storage. Serialize writers across tools.
+//
+//purpose:condition,native
+func (d *DetachedMonitor) OpenOfflineToolWithWorkspace(ctx context.Context, image, name string) (*MonitorOfflineTool, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, invalidRequest("offline workspace name must not be blank")
+	}
+	return d.openOfflineTool(ctx, image, offlineWorkspaceName(name))
+}
+
+func (d *DetachedMonitor) openOfflineTool(ctx context.Context, image, workspace string) (*MonitorOfflineTool, error) {
 	if d == nil || d.cluster == nil {
 		return nil, invalidRequest("DetachedMonitor.OpenOfflineTool needs an owned handle")
 	}
@@ -50,14 +65,32 @@ func (d *DetachedMonitor) OpenOfflineTool(ctx context.Context, image string) (*M
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
+	if d.group != nil {
+		if err := d.group.checkGroup(c, false); err != nil {
+			return nil, err
+		}
+	} else if err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
 		return nil, err
 	}
+	if workspace != "" {
+		if err := checkOSDToolMount(ctx); err != nil {
+			return nil, classify(ErrEnvironmentUnavailable, err)
+		}
+	}
+	work, err := c.prepareOfflineWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return d.attachTool(ctx, image, work)
+}
+func (d *DetachedMonitor) attachTool(ctx context.Context, image string, workspace offlineWorkspace) (*MonitorOfflineTool, error) {
+	c := d.cluster
 	volume, err := d.store.AcquireOffline(ctx)
 	if err != nil {
 		return nil, err
 	}
 	tool := &MonitorOfflineTool{detached: d, tool: newOfflineStoreTool()}
+	tool.tool.workspace = workspace
 	d.tool = tool
 	return tool, tool.tool.start(ctx, c, image, volume, "", "/store")
 }

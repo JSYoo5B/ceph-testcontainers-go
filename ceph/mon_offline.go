@@ -13,10 +13,11 @@ import (
 )
 
 // DetachedMonitor owns an offline, volume-backed MON store. Its MON remains
-// in the monmap, so taking it offline requires a surviving majority. The
+// in the monmap, so individual detachment requires a surviving majority. The
 // cluster retains the volume until normal teardown. A handle is consumed by
 // Reopen and cannot be used for a later generation.
 type DetachedMonitor struct {
+	group             *DetachedMonitors
 	cluster           *Container
 	name, image, fsid string
 	survivors         string
@@ -69,6 +70,9 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 	t := c.monitorTopology()
 	d := t.detachedMonitor(handle.DaemonName)
 	if d != nil {
+		if d.group != nil {
+			return nil, invalidRequest("monitor belongs to a coordinated detach")
+		}
 		if d.source != handle && !(handle.DaemonName == "a" && d.source.Container == handle.Container) {
 			return nil, invalidRequest("monitor %s is already detached by another handle", handle.DaemonName)
 		}
@@ -111,19 +115,28 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 		d = &DetachedMonitor{cluster: c, name: cur.DaemonName, image: cur.image, fsid: fsid, store: store, source: cur, survivors: survivors, member: member}
 		t.recordDetachedMonitor(d)
 	}
+	return d, c.stopRetainedMonitor(ctx, d, false)
+}
+
+// stopRetainedMonitor runs while the caller holds c.mu.
+func (c *Container) stopRetainedMonitor(ctx context.Context, d *DetachedMonitor, coordinated bool) error {
+	t := c.monitorTopology()
 	if err := c.native.fence(ctx, d.source.GetContainerID()); err != nil {
-		return d, fmt.Errorf("settle monitor %s native commands: %w", d.name, err)
+		return fmt.Errorf("settle monitor %s native commands: %w", d.name, err)
 	}
 	gens := c.monitorGenerations(d.name, nil, nil)
 	if err := d.store.StopGeneration(ctx, gens); err != nil {
-		return d, err
+		return err
 	}
 	if d.name == "a" && d.source.Container == t.first {
 		t.markFirstMonitorTerminated()
 	}
 	t.roster.dropMonitor(d.name)
 	d.ready = true
-	return d, c.offlineMonitorControl(ctx, d)
+	if coordinated {
+		return nil
+	}
+	return c.offlineMonitorControl(ctx, d)
 }
 
 // offlineMonitorControl pins the independent CLI to the confirmed survivors
@@ -177,6 +190,9 @@ func (d *DetachedMonitor) Reopen(ctx context.Context, opts ...DaemonOptions) (*M
 	if err := c.currentDetachedMonitor(d); err != nil {
 		return nil, err
 	}
+	if d.group != nil {
+		return nil, invalidRequest("use DetachedMonitors.Reopen for a coordinated detach")
+	}
 	if d.tool != nil {
 		return nil, invalidRequest("monitor %s has an open or unconfirmed offline tool; close it before Reopen", d.name)
 	}
@@ -212,20 +228,8 @@ func (d *DetachedMonitor) Reopen(ctx context.Context, opts ...DaemonOptions) (*M
 	if daemon.imageSet {
 		image = daemon.image
 	}
-	gens := c.monitorGenerations(d.name, func(ports []int) []testcontainers.ContainerCustomizer { return c.monitorJoinOptions(join, ports) }, monitorSocketReady(d.name))
-	gens.beforeCreate = func(ctx context.Context) error { return c.clearAdminSocket(ctx, "mon."+d.name) }
-	id, startErr := d.store.StartGeneration(ctx, gens, image)
-	ctr := gens.created[id]
-	if ctr == nil {
-		return nil, startErr
-	}
-	next := &MonitorContainer{DaemonName: d.name, owner: c, image: image, Container: ctr}
+	next, startErr := d.startRetained(ctx, join, image)
 	t := c.monitorTopology()
-	t.roster.addMonitor(d.name, next)
-	t.forgetDetachedMonitor(d.name)
-	if daemon.clock {
-		c.recordClockArming(d.name)
-	}
 	if startErr != nil {
 		return next, startErr
 	}
@@ -280,4 +284,24 @@ func (c *Container) checkDetachedMonitorMembership(ctx context.Context, d *Detac
 		return err
 	}
 	return d.checkMonmap(status)
+}
+
+// startRetained runs while the caller holds c.mu.
+func (d *DetachedMonitor) startRetained(ctx context.Context, join monitorJoin, image string) (*MonitorContainer, error) {
+	c := d.cluster
+	gens := c.monitorGenerations(d.name, func(ports []int) []testcontainers.ContainerCustomizer { return c.monitorJoinOptions(join, ports) }, monitorSocketReady(d.name))
+	gens.beforeCreate = func(ctx context.Context) error { return c.clearAdminSocket(ctx, "mon."+d.name) }
+	id, startErr := d.store.StartGeneration(ctx, gens, image)
+	ctr := gens.created[id]
+	if ctr == nil {
+		return nil, startErr
+	}
+	next := &MonitorContainer{DaemonName: d.name, owner: c, image: image, Container: ctr}
+	t := c.monitorTopology()
+	t.roster.addMonitor(d.name, next)
+	t.forgetDetachedMonitor(d.name)
+	if join.clock {
+		c.recordClockArming(d.name)
+	}
+	return next, startErr
 }
