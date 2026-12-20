@@ -620,6 +620,52 @@ func TestPacketCapture(t *testing.T) {
 	}
 }
 
+func TestCaptureBridgeIdentity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inspectErr error
+		want       State
+		wantErr    error
+	}{
+		"absent": {nil, StateUnavailable, nil},
+		"failed": {errors.New("private inspect detail"), StateUnknown, ceph.ErrEnvironmentUnavailable},
+	} {
+		for _, mode := range []string{"alone", "with netem"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				request := Request{Capabilities: []Capability{CapabilityPacketCapture}, Level: LevelHelper, Images: Images{Capture: "capture:v1"}}
+				ctr := &testContainer{id: "capture", missingSandbox: true, inspectErr: tc.inspectErr, run: reply(captureReport(nil), 0, "")}
+				network := &testContainer{id: "network", run: reply(netemReport(nil), 0, "")}
+				p := &testProbes{}
+				if mode == "with netem" {
+					request.Capabilities = append(request.Capabilities, CapabilityNetworkNetem)
+					request.Images.Netem = "netem:v1"
+					p.starts = append(p.starts, testStart{ctr: network})
+				}
+				p.starts = append(p.starts, testStart{ctr: ctr})
+				report, err := probeChecker(linuxEngine(), p, cephRun()).check(t.Context(), request)
+				requireShareable(t, report, err)
+				check, ok := report.Lookup(CheckKeyCaptureSandbox)
+				if !errors.Is(err, tc.wantErr) || !ok || check.State != tc.want || report.Verdict(CapabilityPacketCapture) != tc.want {
+					t.Fatalf("capture identity: %+v, err %v", report, err)
+				}
+				if tc.want == StateUnavailable && (check.Kind != KindEnvironment || !strings.Contains(check.Guidance, "SandboxID")) {
+					t.Errorf("missing sandbox diagnosis: %+v", check)
+				}
+				if report.state(CheckKeyCaptureNetRaw) != StateObserved || report.state(CheckKeyCaptureHelperStart) != StateObserved {
+					t.Errorf("lost independent observations: %+v", report.Checks)
+				}
+				if mode == "with netem" && report.Verdict(CapabilityNetworkNetem) != StateObserved {
+					t.Errorf("capture changed netem verdict: %+v", report.Checks)
+				}
+				for i, start := range p.starts {
+					if start.ctr.terminated != 1 || !report.Helpers[i].Released {
+						t.Errorf("cleanup: %+v", report.Helpers)
+					}
+				}
+			})
+		}
+	}
+}
+
 // The IPv6 checks create a dual-stack bridge, run the MON bootstrap's
 // address rule on it and remove the container before the bridge.
 func TestIPv6(t *testing.T) {

@@ -83,7 +83,7 @@ func plan(requested []Capability) []Check {
 		{CapabilityIOLimit, []CheckKey{CheckKeyIOLimitController}},
 		{CapabilityMemoryLimit, []CheckKey{CheckKeyMemoryController}},
 		{CapabilityHostNetwork, []CheckKey{CheckKeyHostNetworkAddress, CheckKeyHostNetworkReach}},
-		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureNetRaw}},
+		{CapabilityPacketCapture, []CheckKey{CheckKeyCaptureHelperStart, CheckKeyCaptureSandbox, CheckKeyCaptureNetRaw}},
 		{CapabilityIPv6, []CheckKey{CheckKeyIPv6Bridge, CheckKeyIPv6Address}},
 		{CapabilityImmutableObjectCache, []CheckKey{CheckKeyImmutableObjectCacheHelperStart, CheckKeyImmutableObjectCacheCachePath, CheckKeyImmutableObjectCacheSocketDirectory}},
 		{CapabilityKernelRBD, kernelRBD.keys()},
