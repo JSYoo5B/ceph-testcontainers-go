@@ -358,6 +358,51 @@ for n in range(17):
     obj=objects["bulk-%d"%n]
     data=subprocess.check_output(cmd+[json.dumps(obj),"get-bytes","-"])
     assert data==bytes([n+1])*(4<<20),n`, mapping.PGID)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherTool, err := src.OpenOfflineToolWithWorkspace(ctx, image, "other")
+	check(err)
+	offlineRecoveryRun(t, ctx, otherTool, "touch", "/work/keep")
+	check(otherTool.Close(ctx))
+	if err := tool.ReleaseWorkspace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal("active release", err)
+	}
+	check(tool.Close(ctx))
+	dead, stop := context.WithCancel(ctx)
+	stop()
+	if err := tool.ReleaseWorkspace(dead); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled release", err)
+	}
+	check(tool.ReleaseWorkspace(ctx))
+	otherTool, err = src.OpenOfflineToolWithWorkspace(ctx, image, "other")
+	check(err)
+	offlineRecoveryRun(t, ctx, otherTool, "test", "-f", "/work/keep")
+	check(otherTool.Close(ctx))
+	next, err := dst.OpenOfflineToolWithWorkspace(ctx, image, name)
+	check(err)
+	offlineRecoveryRun(t, ctx, next, "sh", "-ec", "test ! -e /work/export; touch /work/new")
+	check(next.Close(ctx))
+	check(tool.ReleaseWorkspace(ctx))
+	next, err = src.OpenOfflineToolWithWorkspace(ctx, image, name)
+	check(err)
+	offlineRecoveryRun(t, ctx, next, "test", "-f", "/work/new")
+	check(next.Close(ctx))
+	reopened, err := src.Reopen(ctx)
+	check(err)
+	// The original export must be gone from the volume, even if a fresh
+	// generation mounts a different subdirectory.
+	harness.ExecOutput(t, ctx, reopened.Container, "python3", "-c", `import os,sys
+root=sys.argv[1]
+children=os.listdir(root)
+assert len(children)==1 and os.listdir(os.path.join(root,children[0]))==["new"]`, link)
+	_, err = dst.Reopen(ctx)
+	check(err)
+	check(harness.ObserveCluster(c).WaitForClean(ctx))
+	osdVolumeData(t, ctx, c, "recover", "after-release")
 	if err := c.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
