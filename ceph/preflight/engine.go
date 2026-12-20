@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -18,6 +20,7 @@ import (
 //testdouble:dependency-port
 type engineClient interface {
 	Info(context.Context) (system.Info, error)
+	EffectiveAPI(context.Context) (string, error)
 	DaemonHost() string
 	Close() error
 }
@@ -29,6 +32,12 @@ type clientEngine struct{ docker *client.Client }
 func (e clientEngine) Info(ctx context.Context) (system.Info, error) {
 	result, err := e.docker.Info(ctx, client.InfoOptions{})
 	return result.Info, err
+}
+
+// Match offline attachment even if Info used a cached or default API.
+func (e clientEngine) EffectiveAPI(ctx context.Context) (string, error) {
+	_, err := e.docker.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})
+	return e.docker.ClientVersion(), err
 }
 
 func (e clientEngine) DaemonHost() string { return e.docker.DaemonHost() }
@@ -78,6 +87,7 @@ func plan(requested []Capability) []Check {
 		capability Capability
 		keys       []CheckKey
 	}{
+		{CapabilityVolumeSubpath, []CheckKey{CheckKeyVolumeSubpath}},
 		{CapabilityZoneBoundary, []CheckKey{CheckKeyZoneRouterStart, CheckKeyZoneRouteAgent}},
 		{CapabilityCPULimit, []CheckKey{CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyCPUController}},
 		{CapabilityIOLimit, []CheckKey{CheckKeyIOLimitController}},
@@ -142,7 +152,26 @@ func (c checker) inspect(ctx context.Context, report *Report) (engineClient, boo
 	}
 	report.Engine = facts(info, report.Engine.Transport)
 	report.set(CheckKeyEngineInfo, StateObserved, "", SourceEngineInfo, "", "")
+	if _, ok := report.Lookup(CheckKeyVolumeSubpath); ok {
+		version, err := engine.EffectiveAPI(ctx)
+		if err != nil || !dockerAPI.MatchString(version) {
+			report.set(CheckKeyVolumeSubpath, StateUnknown, "", SourceEngineInfo, "the effective Docker API could not be determined", "")
+			return engine, true, cause(ctx, err, ceph.ErrEnvironmentUnavailable, "negotiate the effective Docker API")
+		}
+		observeSubpath(report, version)
+	}
 	return engine, true, nil
+}
+
+var dockerAPI = regexp.MustCompile(`^[0-9]+[.][0-9]+$`)
+
+func observeSubpath(report *Report, version string) {
+	report.Engine.ClientAPI = version
+	if versions.LessThan(version, "1.45") {
+		report.set(CheckKeyVolumeSubpath, StateUnavailable, KindEnvironment, SourceEngineInfo, "VolumeOptions.Subpath requires Docker API 1.45 or newer", "check DOCKER_API_VERSION and the selected engine")
+	} else {
+		report.set(CheckKeyVolumeSubpath, StateObserved, "", SourceEngineInfo, "", "")
+	}
 }
 
 // onlyConnectionFailures reports whether every failure that err joins is a

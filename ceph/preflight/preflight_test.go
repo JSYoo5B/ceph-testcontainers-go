@@ -26,15 +26,17 @@ var secrets = []string{"secret-host.example.internal", "/home/secret-user", "s3c
 // testEngine returns fixed engine information: a substitute whose behavior
 // is the Info reply below, read where each test sets it.
 type testEngine struct {
+	apiErr error
 	info   system.Info
 	err    error
 	host   string
 	closed bool
 }
 
-func (e *testEngine) Info(context.Context) (system.Info, error) { return e.info, e.err }
-func (e *testEngine) DaemonHost() string                        { return e.host }
-func (e *testEngine) Close() error                              { e.closed = true; return nil }
+func (e *testEngine) EffectiveAPI(context.Context) (string, error) { return "1.45", e.apiErr }
+func (e *testEngine) Info(context.Context) (system.Info, error)    { return e.info, e.err }
+func (e *testEngine) DaemonHost() string                           { return e.host }
+func (e *testEngine) Close() error                                 { e.closed = true; return nil }
 
 func linuxEngine() *testEngine {
 	return &testEngine{host: "tcp://secret-host.example.internal:2376", info: system.Info{
@@ -590,5 +592,15 @@ func TestHelperRequestIsTheKeeperConfiguration(t *testing.T) {
 	shared.HostConfigModifier(&want)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("helper host configuration %+v, keeper %+v", got, want)
+	}
+}
+
+func TestVolumeSubpathNegotiationFailure(t *testing.T) {
+	engine := linuxEngine()
+	engine.apiErr = errors.New(secrets[0])
+	report, err := helperChecker(engine, nil).check(t.Context(), Request{Capabilities: []Capability{CapabilityVolumeSubpath}, Level: LevelHelper})
+	requireShareable(t, report, err)
+	if !errors.Is(err, ceph.ErrEnvironmentUnavailable) || report.Verdict(CapabilityEngine) != StateObserved || report.Verdict(CapabilityVolumeSubpath) != StateUnknown || report.Engine.ClientAPI != "" || !engine.closed || len(report.Helpers) != 0 {
+		t.Fatalf("inconclusive negotiation: %s %v", report, err)
 	}
 }

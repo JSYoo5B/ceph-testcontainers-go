@@ -133,6 +133,11 @@ retains unconfirmed cleanup as a failure.
 | `ImageContractBootstrap` | The first MON bootstrap's executable lookup, without bootstrapping a MON. |
 | `ImageContractRGWMetadata` | The supervised curl lookup used for multisite metadata comparison. Other multisite observations can still use their existing fallback when curl is absent. |
 | `ImageContractImmutableObjectCache` | The native-command Python supervisor, Python ctypes/renameat2 binding, flock, cache executable and parent_cache plugin, reported separately. Engine filesystem rename support remains an engine check. |
+| `ImageContractObjectstoreTool` | Native-command supervisor and `ceph-objectstore-tool` for OSD store operations such as collecting MON records. |
+| `ImageContractBluestoreTool` | Native-command supervisor and `ceph-bluestore-tool` for BlueStore checks. |
+| `ImageContractKVStoreTool` | Native-command supervisor and `ceph-kvstore-tool` for key-value store access. |
+| `ImageContractMonstoreTool` | Native-command supervisor and `ceph-monstore-tool` for MON store rebuild. |
+| `ImageContractMonitorValidation` | Native-command supervisor, `sh`, `cat`, `ceph-kvstore-tool` and `ceph-monstore-tool` in the retained MON daemon image. |
 | `ImageContractDashboard` | Native module metadata from a minimal temporary MON/MGR fixture, through the same lookup and refusal as Dashboard startup. No OSD or service is started. |
 
 Dashboard needs `BootstrapImage`, an explicitly supplied matching essential
@@ -156,6 +161,29 @@ Operation contracts select only the requirements the named operation uses;
 they do not certify the entire role image or predict a successful fixture,
 fault or recovery. The [requirement source and cross-repository comparison](../internals/image-requirements.md)
 describe how these contracts correspond to the images repository.
+
+### Before detaching a store
+
+For an offline OSD attachment or a shared MON workspace, request
+`CapabilityVolumeSubpath` with `Observe`. Both levels report the selected
+client’s negotiated Docker API in `Engine.ClientAPI`, respecting
+`DOCKER_API_VERSION`. The check requires Linux and API 1.45 or later.
+It does not create a mount or test the volume driver. Ordinary MON
+`OpenOfflineTool` mounts the whole volume. Omit the subpath capability for
+that operation, even when using the same toolkit.
+
+Separately, pass one `ImageRequest` to `ObserveImages` for each tool you
+will use in the chosen toolkit. For coordinated MON recovery, also request
+`ImageContractMonitorValidation` on the retained MON image. Reopen uses
+that image to read the keyring and extract the monmap from an existing or
+rebuilt store, even when the rebuild used another image.
+
+Each probe runs a supervised no-op and looks up executables on PATH in a
+temporary container. It never runs the store tools or attaches the data.
+A missing executable is `unavailable`. An incomplete lookup is `unknown`
+with an error. Check the error and helper cleanup before detaching.
+Executable presence cannot establish tool version, store compatibility,
+successful reopen or client I/O.
 
 ## Order of use
 
@@ -193,6 +221,7 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
 | `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
 | `immutable-object-cache` | `CapabilityImmutableObjectCache` | `rbd.StartImmutableObjectCache` with its default paths. | `Ceph` |
+| `volume.subpath` | `CapabilityVolumeSubpath` | Offline OSD attachments and shared MON workspaces. | none |
 | `kernel.rbd` | `CapabilityKernelRBD` | A kernel RBD mapping (`rbd device map -o noudev`) from a privileged client container that binds the engine's `/dev`. | `Ceph` |
 | `kernel.cephfs` | `CapabilityKernelCephFS` | A CephFS kernel mount (mount(2) of type `ceph`) from a privileged client container. | `Ceph` |
 
@@ -218,7 +247,7 @@ snapshot consistency. The test still owns quiescing the source.
 
 | Level | What it does | What stays unknown |
 | --- | --- | --- |
-| `LevelInspect` (the default) | Reads the engine's information. Starts no container, pulls no image and changes nothing. | Every check that needs a helper is `not-run`, so most verdicts are at most `unknown`. The engine information concludes a non-Linux engine for every capability but the CPU limit, and the cgroup version and CFS bandwidth control of the CPU limit. |
+| `LevelInspect` (the default) | Reads the engine's information. Starts no container, pulls no image and changes nothing. | Every check that needs a helper is `not-run`, so most verdicts are at most `unknown`. The engine information concludes a non-Linux engine for every capability but the CPU limit, the effective API for volume subpaths, and the cgroup version and CFS bandwidth control of the CPU limit. |
 | `LevelHelper` | Also starts owned temporary containers, and for `ipv6` a bridge, from `Request.Images`, pulling the images when the engine lacks them. Each runs with the configuration of the operation it checks and runs that operation's probe. | Whatever a probe could not read. |
 
 `Request.Images` names, per field, the image that the checked operation itself
@@ -288,6 +317,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | Key | Capabilities | Prerequisite |
 | --- | --- | --- |
 | `engine.info` | all | The selected engine answered with its information. |
+| `volume.subpath` | `volume.subpath` | Effective client API supports `VolumeOptions.Subpath`. |
 | `engine.os` | all but `engine` and `cpu.limit` | A Linux engine. |
 | `blockio.helper-start` | block I/O | The helper started with the keeper's privileged configuration. |
 | `blockio.image-tools` | block I/O | The helper image has the probe's tools. |

@@ -313,3 +313,45 @@ func TestImageCacheRawCancellationKeepsSupervisorResult(t *testing.T) {
 		t.Fatal("canceled lookup lost cleanup")
 	}
 }
+
+func TestOfflineImageRequirements(t *testing.T) {
+	for _, tc := range []struct {
+		contract ImageContract
+		tools    []string
+	}{
+		{ImageContractMonitorValidation, []string{"ceph-kvstore-tool", "ceph-monstore-tool", "sh", "cat"}},
+		{ImageContractObjectstoreTool, []string{"ceph-objectstore-tool"}},
+		{ImageContractBluestoreTool, []string{"ceph-bluestore-tool"}},
+		{ImageContractMonstoreTool, []string{"ceph-monstore-tool"}},
+		{ImageContractKVStoreTool, []string{"ceph-kvstore-tool"}},
+	} {
+		for output, want := range map[string]State{"found\n": StateObserved, "missing\n": StateUnavailable, "": StateUnknown} {
+			t.Run(string(tc.contract)+"/"+string(want), func(t *testing.T) {
+				var seen []string
+				ctr := &testContainer{id: "owned", exec: func(_ context.Context, argv []string) (supervised.Report, error) {
+					if len(argv) != 5 || !slices.Equal(argv[:4], []string{"python3", "-I", "-c", offlineLookup}) {
+						t.Fatalf("unexpected lookup %v", argv)
+					}
+					seen = append(seen, argv[4])
+					return supervised.Report{Stdout: []byte(output)}, nil
+				}, run: func(_ context.Context, argv []string) (supervised.Report, error) {
+					if !slices.Equal(argv, []string{"python3", "-I", "-c", "pass"}) {
+						t.Fatal(argv)
+					}
+					return supervised.Report{}, nil
+				}}
+				p := &testProbes{starts: []testStart{{ctr: ctr}}}
+				report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "caller/toolkit", Contract: tc.contract}})
+				result := report.Images[0]
+				if !slices.Equal(seen, tc.tools) || result.Verdict() != want || result.Checks[0].State != StateObserved || (err != nil) != (want == StateUnknown) || ctr.terminated != 1 || !report.Helpers[0].Released {
+					t.Fatalf("tools %v report %+v error %v", seen, report, err)
+				}
+				for _, check := range result.Checks[1:] {
+					if check.State != want || want == StateUnavailable && check.Kind != KindImage {
+						t.Fatal(check)
+					}
+				}
+			})
+		}
+	}
+}
