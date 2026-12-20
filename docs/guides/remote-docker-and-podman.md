@@ -76,5 +76,6 @@ Making the lease directory writable alone cannot grant a rootless helper those p
 In both modes Podman omits `NetworkSettings.SandboxID` on running bridge containers.
 The fixture needs that identity to check that it still targets the same network namespace.
 At `preflight.LevelHelper`, `network.helper-start` can be `observed` while `network.netem` is `unavailable`.
-The check stops before probing loopback.
+The netem check stops before probing loopback.
+For [packet capture preflight](ceph-preflight.md#reading-a-report), the missing identity makes `capture.sandbox` and the `capture` verdict `unavailable`, but the helper still probes loopback and can report `capture.net-raw` as `observed`.
 On a running bridge target with that missing identity, applying a [network profile](fault-injection.md) or starting [packet capture](capture.md) returns an error matching `ceph.ErrEnvironmentUnavailable` before changing the target.
