@@ -84,6 +84,56 @@ keeper, MemStore lives in the daemon process, and device-backed stores have
 another owner's device lifetime. None is implied by the ordinary-volume
 retained-store contract.
 
+### Transfer a PG between detached OSDs
+
+Use two ordinary volume-backed BlueStore OSDs in the same disposable
+cluster, a compatible toolkit and enough engine storage for the export.
+Stop writes and identify the authoritative PG copy, its source OSD and
+a destination that can accept the PG (including compatible maps and no
+conflicting local copy). Detach both while MON quorum is available.
+
+Open `source.OpenOfflineToolWithWorkspace(ctx, image, "pg-moves")`. Run
+the first command through that attachment, verify the exit status and
+file size, then close it successfully. Open
+`destination.OpenOfflineToolWithWorkspace(ctx, image, "pg-moves")` and
+run the second command there. Substitute the actual PG ID.
+
+```sh
+ceph-objectstore-tool --data-path /store --no-mon-config --pgid 4.0 --op export --file /work/pg
+ceph-objectstore-tool --data-path /store --no-mon-config --op import --file /work/pg
+```
+
+Check the imported object bytes before closing the destination. The file
+stays on the engine, so the 64 MiB native input and output limits still
+apply only to command streams. Matching names share writable files across
+attachments. Coordinate access and choose a fresh name per transfer.
+Ordinary attachments, other names and other clusters do not mount these
+files. Close removes the tool. Cluster Terminate removes the workspace
+with the OSD volume. Close each tool before reopening its OSD.
+
+A drill that exports, removes, imports and then marks an OSD lost needs
+additional decisions. Verify a recoverable export before removing the PG
+from the **source**. Only after verifying the import and confirming that
+the original source is down, permanently abandoned and holds no other
+needed data should that drill mark the **source OSD** lost. Both removal
+and `osd lost` risk permanent data loss. Neither is part of the transfer.
+
+### Extend a stopped OSD
+
+Close any checkpoint. Open the detached OSD with `OpenOfflineTool`, then
+call `tool.GrowBlock(ctx, 2<<30)` for an absolute target of 2 GiB on a
+smaller block. This extends the existing sparse file without reserving
+physical space. A smaller or equal target is rejected. The fixture checks
+the original identity and records only a verified size change on the same
+inode. External resizing and replacement still invalidate the store.
+
+Run `ceph-bluestore-tool bluefs-bdev-expand --path /store` via `tool.Run`
+and check its exit status. Close the tool, call `detached.Reopen(ctx)`,
+then check the same OSD in `ceph osd df` and read back acknowledged data.
+Growth, expansion and startup are separate. A lost growth reply may leave
+an unverified size, so do not assume a failure rolled back the file.
+A startup attempt consumes the handle even if the daemon aborts.
+
 ## OSD checkpoint and restore
 
 Create a checkpoint while the retained store is exclusively offline, before
