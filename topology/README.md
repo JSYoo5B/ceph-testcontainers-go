@@ -39,17 +39,17 @@ Each row selects the corresponding Go setter or struct fields in [configuration 
 | OSDs | WithOSDCount, WithNoInitialOSDs or WithInitialOSDs, exactly one positive Count, None true or nonempty Layout (default two up/in) |
 | DefaultCRUSHRoot, OSDs.Layout[] | WithDefaultCRUSHRoot (default `default`), OSDConfig strings Root (inherits), Zone, Rack, Host (osd-ID), DeviceClass. Names use letters, digits, underscore, dot or dash, start alphanumeric or underscore and respect the OSD namespace and unique bucket parent. Zone also selects the network. |
 | PoolDefaults | WithPoolDefaults requires both Replicas and MinSize, 1 ≤ MinSize ≤ Replicas ≤ 10. Defaults min(2, positive OSD count) and 1. |
-| Pools | WithPools, an array of PoolConfig. Empty owns the list with no generic pools. Unique Name required. Name, Application, CRUSHRoot and DeviceClass use up to 128 CRUSH name characters. PGNum 1–2147483647 or 0 selects a fixed count (0 gives 8) with autoscaling off. Replicas and MinSize 0 inherit. FailureDomain is osd (default), host, rack or zone. CRUSHRoot and DeviceClass filter eligible distinct domains before placement. NoHashPSPool true disables hashpspool. |
+| Pools | WithPools, an array of PoolConfig. Empty owns the list with no generic pools. Unique Name required. Name, Application, CRUSHRoot and DeviceClass use up to 128 CRUSH name characters. PGNum takes a positive uint32 that fits int, or 0 for 8, with autoscaling off. Replicas and MinSize 0 inherit. FailureDomain is osd (default), host, rack or zone. CRUSHRoot and DeviceClass filter eligible distinct domains before placement. NoHashPSPool true disables hashpspool. |
 | Pool ErasureCode | Optional object with K ≥ 2, M ≥ 1, sum ≤ 128. Require that many domains and zero Replicas. MinSize ranges from K to K+M and defaults to K+1. AllowOverwrites enables partial writes for data pools. |
-| OSDStorage | WithOSDStorage applies across OSDs. ObjectStore bluestore (default) or memstore. BlockSize ≥ 64 MiB (default 1 GiB sparse). InMemory and FilesystemLimit are positive byte bounds. Volume true requests persistent container storage. Use one backing choice and keep BlueStore settings off MemStore. StartupBenchmark native or skip sets the flag, omission leaves it untouched. |
+| OSDStorage | WithOSDStorage applies across OSDs. ObjectStore bluestore (default) or memstore. BlockSize ≥ 64 MiB (default 1 GiB sparse). InMemory bounds a shared tmpfs and FilesystemLimit bounds each OSD filesystem separately, both in positive bytes. Volume true requests persistent container storage. Use one backing choice and keep BlueStore settings off MemStore. StartupBenchmark native or skip sets the flag, omission leaves it untouched. |
 | MonitorStorage | WithMonitorStorage selects Volume true (IPv4) or positive FilesystemLimit bytes, otherwise ordinary container storage. |
 | Network | WithNetworkConfig selects AddressFamily ipv4 (default), ipv6, mapped or dual, SeparateClusterNetwork true for a second bridge, MessengerMode default, v2Only or v2Secure. MessengerPolicy contains Monitors, Managers and OSDs ordered nonempty arrays of crc or secure. Omitted lists inherit. Secure-only fixes all modes. |
-| Zones | WithZoneConfig Names lists at least two unique zone strings (1–63 name characters), QuorumZone references one. Monitors and Managers are arrays of Name and Zone pairs for initial daemons. Every initial OSD needs a declared Zone. Use IPv4 bridge with caller helper. |
+| Zones | WithZoneConfig Names lists at least two unique zone strings (1–63 name characters), QuorumZone references one. Monitors and Managers are arrays of Name and Zone pairs for named daemons, including future additions. Empty lists select no overrides. Unlisted names use QuorumZone. Every initial OSD needs a declared Zone. Use IPv4 bridge with caller helper. |
 | ClockMonitors | ClockConfig.WithMonitors, nonempty unique initial MON names starting at a, with caller helper. Arms instrumentation only. |
-| Auth | WithAuth owns one AuthConfig. KeyType aes or aes256k subject to image support, omission retains image defaults. ServiceCipher and PreferredCipher default to KeyType. AllowedCiphers defaults to their distinct union and must include all three. MonTicketTTL and ServiceTicketTTL are nonnegative Go duration strings such as "10.5s", zero leaves defaults. |
+| Auth | WithAuth owns one AuthConfig. KeyType aes or aes256k subject to image support, omission retains image defaults. ServiceCipher and PreferredCipher default to KeyType. Omitted or empty AllowedCiphers selects their distinct union. Otherwise list each required type once. Cipher settings need KeyType. MonTicketTTL and ServiceTicketTTL are nonnegative Go duration strings such as "10.5s", zero leaves defaults. |
 | RBD | rbd.WithPools array of replicated pools, initialized in order. Empty suppresses the rbd.Run default pool rbd. |
 | CephFS | cephfs.WithFilesystems nonempty array. Name uses up to 110 pool name characters starting with a letter or underscore and defaults to tc-cephfs. MetadataPool and DataPool are pools named with -metadata and -data suffixes by default. AdditionalDataPools is a pool array (empty adds none). ActiveMDS 1–256 defaults to 1, StandbyMDS 0–2147483647 defaults to 0. StandbyReplay enables replay. NoInitialMDS true requires zero counts and no replay. |
-| RGW | rgw.WithGateways nonempty array. Name starts with a letter or digit followed by pool name characters and defaults to default and Region to us-east-1. SkipUserCreation true omits the generated test user. |
+| RGW | rgw.WithGateways nonempty array. Name starts with a letter or digit followed by pool name characters and defaults to default and Region to us-east-1. Region rejects leading or trailing whitespace, an initial dash and control characters. SkipUserCreation true omits the generated test user. |
 
 Plain Run adds no services.
 cephfs.Run and rgw.Run each supply their own omitted list as `[{}]`.
@@ -58,6 +58,14 @@ Repeated document ownership of a grouped field, auth or service kind fails even 
 Wrapper defaults yield to explicit settings.
 
 Keep positional image, ImageOptions (All or Essential and role overrides MGR, Client, CephFS, RBDAux, RGW), helper images, host networking/address, manager ports, startup timeout (3 minutes), idle entrypoint and raw MON customizers with the caller because they depend on execution.
+Use a nonempty positional image unless supplying an explicit set, in which case it must be empty or match Essential.
+All supplies every role and allows a separate MGR. Otherwise MGR inherits Essential and other roles need explicit images when used.
+The CephFS and RGW overrides replace their corresponding role images.
+Caller-selected helper images are required for regional routing and clock instrumentation.
+Host networking defaults to loopback, requires IPv4 and excludes a second cluster network.
+Manager ports default to none and require a nonempty list of distinct TCP ports from 1 to 65535 in bridge mode.
+A startup timeout override must be a positive Go duration.
+Raw customizers affect only the first MON and must preserve bootstrap settings. WithIdleEntrypoint is for client containers.
 Pass native ceph.conf separately through WithConfigFile with its reserved keys intact.
 Supply the entire gateway list in Go for TLS key pairs or existing multisite identities.
 Realm setup, client grants, live handles, manager changes before gateway startup, faults and mirror peers require staged operations.
