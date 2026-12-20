@@ -144,3 +144,16 @@ Register termination of the returned fixture before checking startup errors, the
 | quorum = ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs(), 1/0/0 | `{"Version":1,"Managers":{"None":false}}` fails Managers |
 | hosts = WithMonitorCount(3), WithInitialOSDs with h1/h2/h3, WithPoolDefaults(3,2), WithPools with app-data, application rados and host domain | Add Count 3 beside Layout → OSDs selector error. Change h2 to h1 → Run finds two eligible hosts for three replicas. |
 | volumes = rbd.WithPools(ceph.PoolConfig{Name:"volumes"}) | `{"Version":1,"RBD":[],"OSDs":{"None":true}}` fails Run |
+
+### Reviewing a new Run option
+
+Identify the Run call that consumes the option and how it composes with other settings.
+For portable startup values, document the field, omission and explicit zero behavior in the inventory above.
+Use a named binding for caller-owned inputs such as TLS material and test missing references without exposing values.
+For staged operations, explain the exclusion and where to apply the setting.
+Check that new fixture carriers cannot enter the raw Customizers list as values or pointers.
+
+Review both roots in [the v1 contract tests](wire_test.go) before accepting an additive field.
+If a shared Go type grows a field that v1 should exclude, give the document its own restricted type and map it explicitly.
+Update the affected example and add a valid mapping and an invalid case to the conformance tests.
+Keep existing field meanings stable across additions.
