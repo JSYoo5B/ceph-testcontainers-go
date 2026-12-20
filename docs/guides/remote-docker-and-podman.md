@@ -12,7 +12,7 @@ Check three paths independently when the test process runs on a different machin
 | --- | --- | --- |
 | Engine API | Set `DOCKER_HOST` to the client endpoint or set `tc.host` in `~/.testcontainers.properties`, which takes precedence. | Testcontainers can manage containers on that engine. |
 | Published ports | Allow connections from the test process to the mapped ports. Set `TESTCONTAINERS_HOST_OVERRIDE` to a reachable engine hostname or IP if discovery gives the wrong host. | In bridge mode the cluster can become ready and the test can write and read objects through the [RGW](rgw.md) mapped port returned by `gateway.S3Endpoint(ctx)`. |
-| Ceph traffic | Route the advertised MON and OSD addresses to the client or use [host networking](host-network.md). | Reaching the MON lets the client bootstrap. Data I/O also needs the OSD routes. |
+| Ceph traffic | Make the advertised MON and OSD addresses reachable from the client, including in [host mode](host-network.md). | Reaching the MON lets the client bootstrap. Data I/O also needs the OSD routes. |
 
 If you use a Docker context, compare the endpoint in `docker context inspect` with the one selected for the test.
 The [Desktop setup script](desktop-setup.md#find-the-engine-your-tests-use) falls back to the current Docker context.
@@ -34,11 +34,32 @@ ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress("192.0.2.10")),
 ```
 
 Replace the example IPv4 address with one assigned to the engine host and reachable from the test process.
-Allow access to the leased host ports and use the same address for `preflight.Request.HostAddress` when checking host networking.
-With the default loopback address the daemon can bind a port, but the test process dials its own machine.
-In that case [Run checks reachability](host-network.md#run-time-verification-and-errhostnetworkunavailable) after starting the first MON.
-With a reachable engine address, both MON ports accepted connections and S3 reads and writes succeeded.
-Remote native librados I/O was not verified.
+Allow access to the reserved MON ports and the dynamic public ports that Ceph advertises for OSDs.
+Use the same address for `preflight.Request.HostAddress` when checking host networking.
+
+With the default loopback address the engine can bind a port while the test process dials its own network namespace.
+[Run checks the path twice](host-network.md#run-time-verification-and-errhostnetworkunavailable).
+Before creating `mon.a`, even with a volume-backed store, the test process must receive the reservation's unique banner on the reserved v2 port.
+Once the MON starts, the test process checks its live messenger v2 banner.
+Neither probe authenticates a client or tests an OSD route.
+
+#### What worked across network namespaces
+
+On Linux with Docker Engine 29.9.1 and Ceph 20.2.5, the Go test process and its Python librados client ran together in a bridge container.
+The test selected the engine through its mounted Unix socket and used the bridge gateway for mapped ports.
+Ceph daemons ran in the engine host's network namespace.
+
+- With the default loopback address, the reservation probe returned `ceph.ErrHostNetworkUnavailable` before MON creation.
+- With the engine host's bridge gateway IPv4 address explicitly advertised, the client used the configuration and keyring from `cluster.ConnectionConfig(ctx)` to authenticate with CephX.
+  The client's FSID matched both the bootstrap configuration and the MON status.
+  For a unique object in a single-replica pool, the client mapped the object to its acting OSD and reached both advertised public endpoints (v2 and v1) on that address over TCP.
+  It wrote 4,096 random bytes and read back identical bytes with the same acting set.
+
+After cleanup in each case, container, network and volume inventories returned to their starting state.
+This check used separate namespaces on one Linux machine.
+Native I/O across physical hosts or through a provider tunnel remains unverified.
+An engine-side `WithClient` container shares the daemons' host network in this mode and cannot validate the remote route.
+The earlier mapped S3 result covers only the HTTP path to RGW.
 
 ### Engine host requirements
 
