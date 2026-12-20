@@ -76,7 +76,9 @@ type hooks interface {
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
 	StartupTimeout(c *ceph.Container) time.Duration
+	Topology([]ceph.Option, []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error)
 	Unlock(c *ceph.Container)
+	UserConfig(string) ceph.Option
 }
 
 func get() hooks {
@@ -296,8 +298,16 @@ func StartupContext(ctx context.Context, target string, ctr testcontainers.Conta
 // StartupTimeout bounds one fixture operation.
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }
 
+// Topology marks a sequence of ordinary options as document settings.
+func Topology(opts []ceph.Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
+	return get().Topology(opts, raw)
+}
+
 // Unlock releases the cluster mutex.
 func Unlock(c *ceph.Container) { get().Unlock(c) }
+
+// UserConfig carries native configuration supplied as text.
+func UserConfig(text string) ceph.Option { return get().UserConfig(text) }
 
 // WithBootstrap returns the Run option that records the bootstrap build
 // returns. A fallback applies only when no bootstrap of its kind was given.

@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
@@ -260,4 +261,32 @@ func (serviceHooks) StartupContext(ctx context.Context, target string, ctr testc
 // StartupTimeout bounds one fixture operation.
 func (serviceHooks) StartupTimeout(c *Container) time.Duration { return c.settings.startupTimeout }
 
+// Topology preserves the origin of otherwise replaceable options during
+// resolution. Only the internal document reader supplies these options.
+func (serviceHooks) Topology(opts []Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
+	// Only top-level settings reach resolveOptions. Nesting these carriers
+	// would run their Customize methods without applying their settings.
+	for i, c := range raw {
+		switch c.(type) {
+		case Option, topologyOption:
+			return nil, fmt.Errorf("$.Customizers[%d]: expected a container customizer", i)
+		}
+	}
+	return topologyOption{raw: raw, settings: func(o *options) error {
+		o.readingTopology = true
+		defer func() { o.readingTopology = false }()
+		for _, opt := range opts {
+			if err := opt(o); err != nil {
+				return fmt.Errorf("topology: %w", err)
+			}
+		}
+		return nil
+	}}, nil
+}
+
 func (serviceHooks) Unlock(c *Container) { c.mu.Unlock() }
+
+// UserConfig applies embedded ceph.conf text with the normal file checks.
+func (serviceHooks) UserConfig(text string) Option {
+	return func(o *options) error { return o.applyUserConfig([]byte(text)) }
+}

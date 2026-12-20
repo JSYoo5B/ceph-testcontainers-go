@@ -75,17 +75,27 @@ func WithConfigFile(path string) Option {
 		if err := errors.Join(readErr, file.Close()); err != nil {
 			return fmt.Errorf("read Ceph config file %s: %w", path, err)
 		}
-		sections, err := parseUserConfig(data)
-		if err != nil {
+		if err := o.applyUserConfig(data); err != nil {
 			return fmt.Errorf("Ceph config file %s: %w", path, err)
 		}
-		merged := mergeUserConfig(o.userConfig, sections)
-		if size := len(renderUserConfig(merged)); size > userConfigMaxBytes {
-			return fmt.Errorf("merged Ceph config files exceed %d bytes", userConfigMaxBytes)
-		}
-		o.userConfig = merged
 		return nil
 	}
+}
+
+func (o *options) applyUserConfig(data []byte) error {
+	if len(data) > userConfigMaxBytes {
+		return fmt.Errorf("Ceph config exceeds %d bytes", userConfigMaxBytes)
+	}
+	sections, err := parseUserConfig(data)
+	if err != nil {
+		return err
+	}
+	merged := mergeUserConfig(o.userConfig, sections)
+	if size := len(renderUserConfig(merged)); size > userConfigMaxBytes {
+		return fmt.Errorf("merged Ceph config files exceed %d bytes", userConfigMaxBytes)
+	}
+	o.userConfig = merged
+	return nil
 }
 
 func parseUserConfig(data []byte) ([]userConfigSection, error) {

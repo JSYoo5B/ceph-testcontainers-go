@@ -43,6 +43,11 @@ func withServiceBootstrap(kind string, fallback bool, build func() (serviceBoots
 		if fallback && existing >= 0 {
 			return nil
 		}
+		if !fallback {
+			if err := o.claimReplacement(kind); err != nil {
+				return err
+			}
+		}
 		b, err := build()
 		if err != nil {
 			return err
