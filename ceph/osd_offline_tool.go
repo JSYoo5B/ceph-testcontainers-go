@@ -22,6 +22,7 @@ const offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
 // Creation never starts the container: a lost create reply cannot leave an
 // untracked tool writer. Only a returned handle is ever started.
 type offlineStoreTool struct {
+	workspace                    string
 	cluster                      *Container
 	invocation                   *nativeInvocation
 	container                    testcontainers.Container
@@ -64,6 +65,9 @@ func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volum
 			h.NetworkMode = "none"
 			h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: mountPath,
 				VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: subpath}})
+			if t.workspace != "" {
+				h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: "/work", VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: t.workspace}})
+			}
 		}))
 	t.container = ctr
 	if err != nil {
