@@ -1,0 +1,73 @@
+# Initial topology v1
+
+Use [minimal](examples/minimal.json) for ordinary defaults, [quorum](examples/quorum.json) for MON-only tests, [hosts](examples/hosts.json) for host failure domains or [volumes](examples/volumes.json) for an initialized RBD pool.
+Copy the file from the same Git tag as your module into your test package.
+Read it with os.ReadFile or embed its bytes.
+Pass the result of Decode as one option to ceph.Run or a service wrapper.
+A logical host is a CRUSH bucket on the fixture engine, with no implication about physical co-location.
+
+## Wire contract
+
+The [comparison](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1563#issuecomment-7878334036) and [decoder trials](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1565) favor a closed JSON object.
+Three generated placements need only `{"Version":1,"OSDs":{"Count":3}}`.
+An ordered Layout can express h1, h2, h1 without grouping by host and losing order.
+Literal references suffice, so v1 has no expression evaluator, templates or reconciliation.
+[JSON object uniqueness](https://www.rfc-editor.org/rfc/rfc8259#section-4) is mandatory here.
+Supporting [YAML scalar resolution](https://yaml.org/spec/1.2.2/#102-json-schema) and aliases would add a second interpretation without adding a placement.
+
+Require one UTF-8 JSON object with integer Version 1.
+Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
+Errors identify the containing field or array index and omit input values.
+Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
+Objects are unordered and arrays retain order.
+Omit any optional field to leave its grouped setting available to other options.
+Within a plain Go value such as a pool, auth or filesystem, omission uses that member's Go zero value, as does an explicit zero, false or empty string.
+An empty such object requests its defaults subject to required names.
+Empty grouping objects set nothing except the required choices below.
+A changed interpretation requires a new version.
+Decode checks shape and choices. Run validates settings after composition and before allocation, including names, ranges, references, images and service prerequisites.
+
+## Startup inventory
+
+Sources refer to [2911ba04](https://github.com/JSYoo5B/ceph-testcontainers-go/tree/2911ba0414825e98bdf8f013851a84a83f5c8f89) and the [linked source inventory](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1563#issuecomment-7871139571).
+Each row selects the corresponding Go setter or struct fields in [configuration composition](../docs/contributing/configuration-composition.md).
+
+| Document field | Go owner and observable effect |
+| --- | --- |
+| Monitors | ClusterConfig.WithMonitorCount, positive quorum size (1, even allowed) |
+| Managers | WithManagerCount or WithNoInitialManagers, exactly one positive Count or None true (default one active, extras standby) |
+| OSDs | WithOSDCount, WithNoInitialOSDs or WithInitialOSDs, exactly one positive Count, None true or nonempty Layout (default two up/in) |
+| DefaultCRUSHRoot, OSDs.Layout[] | WithDefaultCRUSHRoot (default `default`), OSDConfig strings Root (inherits), Zone, Rack, Host (osd-ID), DeviceClass. Names use letters, digits, underscore, dot or dash, start alphanumeric or underscore and respect the OSD namespace and unique bucket parent. Zone also selects the network. |
+| PoolDefaults | WithPoolDefaults requires both Replicas and MinSize, 1 ≤ MinSize ≤ Replicas ≤ 10. Defaults min(2, positive OSD count) and 1. |
+| Pools | WithPools, an array of PoolConfig. Empty owns the list with no generic pools. Unique Name required, Application string, PGNum 0 selects 8 with autoscaling off. Replicas and MinSize 0 inherit. FailureDomain defaults to osd. CRUSHRoot and DeviceClass filter eligible distinct domains before placement. NoHashPSPool true disables hashpspool. |
+| Pool ErasureCode | Optional object with K ≥ 2, M ≥ 1, sum ≤ 128. Require that many domains and zero Replicas. MinSize defaults to K+1. AllowOverwrites enables partial writes for data pools. |
+| OSDStorage | WithOSDStorage applies across OSDs. ObjectStore bluestore (default) or memstore. BlockSize ≥ 64 MiB (default 1 GiB sparse). InMemory and FilesystemLimit are positive byte bounds. Volume true requests persistent container storage. Use one backing choice and keep BlueStore settings off MemStore. StartupBenchmark native or skip sets the flag, omission leaves it untouched. |
+| MonitorStorage | WithMonitorStorage selects Volume true (IPv4) or positive FilesystemLimit bytes, otherwise ordinary container storage. |
+| Network | WithNetworkConfig selects AddressFamily ipv4 (default), ipv6, mapped or dual, SeparateClusterNetwork true for a second bridge, MessengerMode default, v2Only or v2Secure. MessengerPolicy contains Monitors, Managers and OSDs ordered nonempty arrays of crc or secure. Omitted lists inherit. Secure-only fixes all modes. |
+| Zones | WithZoneConfig Names lists at least two unique zone strings (1–63 name characters), QuorumZone references one. Monitors and Managers are arrays of Name and Zone pairs for initial daemons. Every initial OSD needs a declared Zone. Use IPv4 bridge with caller helper. |
+| ClockMonitors | ClockConfig.WithMonitors, nonempty unique initial MON names starting at a, with caller helper. Arms instrumentation only. |
+| Auth | WithAuth owns one AuthConfig. KeyType aes or aes256k subject to image support, omission retains image defaults. ServiceCipher and PreferredCipher default to KeyType. AllowedCiphers defaults to their distinct union and must include all three. MonTicketTTL and ServiceTicketTTL are nonnegative Go duration strings such as "10.5s", zero leaves defaults. |
+| RBD | rbd.WithPools array of replicated pools, initialized in order. Empty suppresses the rbd.Run default pool rbd. |
+| CephFS | cephfs.WithFilesystems nonempty array. Name defaults to tc-cephfs. MetadataPool and DataPool are pools named with -metadata and -data suffixes by default. AdditionalDataPools is a pool array (empty adds none). ActiveMDS defaults to 1, StandbyMDS to 0. StandbyReplay enables replay. NoInitialMDS true requires zero counts and no replay. |
+| RGW | rgw.WithGateways nonempty array. Name defaults to default and Region to us-east-1. SkipUserCreation true omits the generated test user. |
+
+Plain Run adds no services.
+cephfs.Run and rgw.Run each supply their own omitted list as `[{}]`.
+Even an empty RBD list registers a service, so all services need OSDs and CephFS and RGW also need managers.
+Repeated document ownership of a grouped field, auth or service kind fails even for equal settings in either order with Go.
+Wrapper defaults yield to explicit settings.
+
+Keep positional image, ImageOptions (All or Essential and role overrides MGR, Client, CephFS, RBDAux, RGW), helper images, host networking/address, manager ports, startup timeout (3 minutes), idle entrypoint and raw MON customizers with the caller because they depend on execution.
+Pass native ceph.conf separately through WithConfigFile with its reserved keys intact.
+Supply the entire gateway list in Go for TLS key pairs or existing multisite identities.
+Realm setup, client grants, live handles, manager changes before gateway startup, faults and mirror peers require staged operations.
+Run derives FSIDs, runtime IDs, addresses, ports and credentials.
+
+## Conformance
+
+| Valid document and Go equivalent | Invalid variant and result |
+| --- | --- |
+| minimal = ceph.Run(ctx, image), 1/1/2 | `{"Version":2}` fails Version |
+| quorum = ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs(), 1/0/0 | `{"Version":1,"Managers":{"None":false}}` fails Managers |
+| hosts = WithMonitorCount(3), WithInitialOSDs with h1/h2/h3, WithPoolDefaults(3,2), WithPools with app-data, application rados and host domain | Add Count 3 beside Layout → OSDs selector error. Change h2 to h1 → Run finds two eligible hosts for three replicas. |
+| volumes = rbd.WithPools(ceph.PoolConfig{Name:"volumes"}) | `{"Version":1,"RBD":[],"OSDs":{"None":true}}` fails Run |
