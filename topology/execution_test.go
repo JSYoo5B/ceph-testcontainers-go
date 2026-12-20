@@ -13,6 +13,11 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
+	fsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
@@ -100,10 +105,30 @@ func TestMissingInputs(t *testing.T) {
 func TestNestedDocument(t *testing.T) {
 	inner := option(t, `"OSDs":{"None":true},"RBD":[]`)
 	request(t, ceph.ErrInvalidRequest, inner)
-	for _, opt := range []testcontainers.ContainerCustomizer{inner, ceph.WithHostNetwork(), multisite.WithConfig(multisite.Config{})} {
-		b := topology.Bindings{Customizers: map[string]testcontainers.ContainerCustomizer{"doc": opt}}
-		got, err := topology.Decode([]byte(`{"Version":1,"Customizers":["doc"]}`), b)
-		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[0]") {
+	host := ceph.WithHostNetwork()
+	realm := multisite.WithConfig(multisite.Config{})
+	fs := fsmirror.WithConfig(fsmirror.Config{})
+	rbd := rbdmirror.WithConfig(rbdmirror.Config{DaemonCount: 2})
+	mount := kernelmount.WithConfig(kernelmount.Config{})
+	device := krbd.WithConfig(krbd.Config{})
+	fault := blockio.WithConfig(blockio.Config{})
+	for _, opt := range []testcontainers.ContainerCustomizer{
+		inner, host, &host, realm, &realm, fs, &fs, rbd, &rbd,
+		mount, &mount, device, &device, fault, &fault,
+	} {
+		b := topology.Bindings{Customizers: map[string]testcontainers.ContainerCustomizer{
+			"raw": testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error {
+				t.Fatal("Decode invoked a callback")
+				return nil
+			}),
+			"sensitive": opt,
+		}}
+		got, err := topology.Decode([]byte(`{"Version":1,"Customizers":["sensitive"]}`), b)
+		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[0]") || strings.Contains(err.Error(), "sensitive") {
+			t.Errorf("binding %T: %v", opt, err)
+		}
+		got, err = topology.Decode([]byte(`{"Version":1,"Customizers":["raw","sensitive"]}`), b)
+		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("binding %T: %v", opt, err)
 		}
 	}

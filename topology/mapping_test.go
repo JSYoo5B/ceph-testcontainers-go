@@ -6,31 +6,7 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 )
-
-// Pin fields of imported value types. A future Go member needs an explicit
-// wire decision before it can become accepted input to a published version.
-func TestVersionOneMembers(t *testing.T) {
-	for typ, names := range map[reflect.Type][]string{
-		reflect.TypeFor[ceph.ImageSet]():          {"Essential", "Client", "CephFS", "RBDAux", "RGW", "MGR", "All"},
-		reflect.TypeFor[ceph.OSDConfig]():         {"Host", "Rack", "Zone", "Root", "DeviceClass"},
-		reflect.TypeFor[ceph.DaemonZone]():        {"Name", "Zone"},
-		reflect.TypeFor[ceph.MessengerPolicy]():   {"Monitors", "Managers", "OSDs"},
-		reflect.TypeFor[ceph.PoolConfig]():        {"Name", "PGNum", "Replicas", "MinSize", "Application", "FailureDomain", "CRUSHRoot", "DeviceClass", "ErasureCode", "NoHashPSPool"},
-		reflect.TypeFor[ceph.ErasureCodeConfig](): {"K", "M", "AllowOverwrites"},
-		reflect.TypeFor[cephfs.Config]():          {"Name", "MetadataPool", "DataPool", "AdditionalDataPools", "ActiveMDS", "NoInitialMDS", "StandbyMDS", "StandbyReplay"},
-	} {
-		if typ.NumField() != len(names) {
-			t.Errorf("review %s fields against v1", typ)
-		}
-		for _, name := range names {
-			if f, ok := typ.FieldByName(name); !ok || f.Tag.Get("json") != "" {
-				t.Errorf("review %s.%s against v1", typ, name)
-			}
-		}
-	}
-}
 
 func TestGroupedValues(t *testing.T) {
 	d, err := parse([]byte(`{

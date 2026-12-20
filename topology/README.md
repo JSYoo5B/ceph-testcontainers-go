@@ -78,7 +78,7 @@ Use trusted files and supply only the bindings they should be able to select.
 | ConfigFiles | Ordered array of objects with exactly one string Text (native ceph.conf) or Ref (name in Bindings.ConfigFiles). Run reads each bound path just like WithConfigFile. The same reserved keys, syntax and 64 KiB limits apply. Later entries replace earlier values across files, including adjacent WithConfigFile options. |
 | RGW[].Realm, Zonegroup, Zone | Scope strings for an existing realm. Setting a gateway scope does not provision that realm. |
 | RGW[].TLS | Name of an rgw.TLSConfig in Bindings.TLS. Omit for plain HTTP. The gateway option copies certificate and key bytes. |
-| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. Pass decoded documents and typed settings directly to their Run calls. Nesting a decoded document here is rejected. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
+| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. Pass decoded documents and typed settings directly to their Run calls. Decode rejects nested documents and fixture options, including pointers to typed options. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
 
 With Images.Set, pass an empty positional image or the resolved essential image.
 Without it, supply a positional image.
@@ -144,3 +144,16 @@ Register termination of the returned fixture before checking startup errors, the
 | quorum = ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs(), 1/0/0 | `{"Version":1,"Managers":{"None":false}}` fails Managers |
 | hosts = WithMonitorCount(3), WithInitialOSDs with h1/h2/h3, WithPoolDefaults(3,2), WithPools with app-data, application rados and host domain | Add Count 3 beside Layout → OSDs selector error. Change h2 to h1 → Run finds two eligible hosts for three replicas. |
 | volumes = rbd.WithPools(ceph.PoolConfig{Name:"volumes"}) | `{"Version":1,"RBD":[],"OSDs":{"None":true}}` fails Run |
+
+### Reviewing a new Run option
+
+Identify the Run call that consumes the option and how it composes with other settings.
+For portable startup values, document the field, omission and explicit zero behavior in the inventory above.
+Use a named binding for caller-owned inputs such as TLS material and test missing references without exposing values.
+For staged operations, explain the exclusion and where to apply the setting.
+Check that new fixture carriers cannot enter the raw Customizers list as values or pointers.
+
+Review both roots in [the v1 contract tests](wire_test.go) before accepting an additive field.
+If a shared Go type grows a field that v1 should exclude, give the document its own restricted type and map it explicitly.
+Update the affected example and add a valid mapping and an invalid case to the conformance tests.
+Keep existing field meanings stable across additions.

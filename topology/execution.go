@@ -6,7 +6,12 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
+	fsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/testcontainers/testcontainers-go"
@@ -73,7 +78,13 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 		if (v.Kind() == reflect.Func || v.Kind() == reflect.Pointer) && v.IsNil() {
 			return nil, fmt.Errorf("$.Customizers[%d]: nil binding", i)
 		}
-		if _, ok := c.(multisite.Option); ok {
+		// Fixture options need their owning Run to apply settings. Their
+		// Customize methods alone cannot configure the first MON.
+		switch c.(type) {
+		case ceph.Option, *ceph.Option, multisite.Option, *multisite.Option,
+			fsmirror.Option, *fsmirror.Option, rbdmirror.Option, *rbdmirror.Option,
+			kernelmount.Option, *kernelmount.Option, krbd.Option, *krbd.Option,
+			blockio.Option, *blockio.Option:
 			return nil, fmt.Errorf("$.Customizers[%d]: expected a container customizer", i)
 		}
 		raw = append(raw, c)
