@@ -212,7 +212,8 @@ type cephFSPeerIdentity struct {
 // daemon or manager attachment; bridge mode joins the peer cluster network.
 // Initial daemon names are a through z, then node-27 and onward.
 //
-// Run enables the MGR mirroring module on both clusters, in bridge mode
+// Run checks both filesystems before changing either cluster. It enables
+// the MGR mirroring module on both clusters, in bridge mode
 // connects every source MGR candidate to the destination network (the source
 // MGR checks the destination filesystem when the peer is imported), creates
 // the source principal client.tc-cephfs-mirror-<suffix> and
@@ -242,6 +243,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	}
 	if _, err := cephFSManagerCandidates(ctx, config.Source); err != nil {
 		return nil, err
+	}
+	// Refuse missing filesystems before enabling modules or creating credentials.
+	if _, err := readFilesystemIdentity(ctx, config.Source, config.SourceFilesystem, "check source filesystem"); err != nil {
+		return nil, fmt.Errorf("check SourceFilesystem: %w", err)
+	}
+	if _, err := readFilesystemIdentity(ctx, config.Destination, config.DestinationFilesystem, "check destination filesystem"); err != nil {
+		return nil, fmt.Errorf("check DestinationFilesystem: %w", err)
 	}
 	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
 	sourceID, destinationID := "tc-cephfs-mirror-"+suffix, "tc-cephfs-peer-"+suffix

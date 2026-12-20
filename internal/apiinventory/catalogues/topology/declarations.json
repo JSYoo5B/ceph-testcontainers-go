@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "topology",
-  "count": 3,
+  "count": 6,
   "entries": [
     {
       "current": "topology.Bindings",
@@ -18,10 +18,30 @@
       "decision": "baseline"
     },
     {
+      "current": "topology.DecodeCephFSMirror",
+      "kind": "function",
+      "signature": "func(data []byte, b MirrorBindings) (fsmirror.Option, error)",
+      "proposed": "topology.DecodeCephFSMirror",
+      "decision": "baseline"
+    },
+    {
       "current": "topology.DecodeMultisite",
       "kind": "function",
       "signature": "func(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error)",
       "proposed": "topology.DecodeMultisite",
+      "decision": "baseline"
+    },
+    {
+      "current": "topology.DecodeRBDMirror",
+      "kind": "function",
+      "signature": "func(data []byte, b MirrorBindings) (rbdmirror.Option, error)",
+      "proposed": "topology.DecodeRBDMirror",
+      "decision": "baseline"
+    },
+    {
+      "current": "topology.MirrorBindings",
+      "kind": "type",
+      "proposed": "topology.MirrorBindings",
       "decision": "baseline"
     }
   ]
