@@ -7,12 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,8 +25,10 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -119,6 +125,7 @@ func runMultisitePair(t *testing.T, source, destination *ceph.Container, regiona
 			t.Fatal(pathErr)
 		}
 		link = fault.SiteLink{From: fault.Site{source}, To: fault.Site{destination}, Paths: []fault.ReplicationPath{path}}
+		checkSitePaths(t, ctx, multisite, link, zones[1].PeerEndpoint)
 		interrupted, err := multisite.InterruptZoneLink(ctx, zones[0].Name)
 		if err != nil {
 			t.Fatal(err)
@@ -427,4 +434,117 @@ func compactDiagnostic(out []byte) string {
 		return string(out)
 	}
 	return string(compact)
+}
+
+// Give both managers and both gateways valid IPv4 attachments on a second
+// private bridge. Generic residency and Docker attachment checks all pass.
+func checkSitePaths(t *testing.T, ctx context.Context, fixture *multisite.Fixture, link fault.SiteLink, peerURL string) {
+	t.Helper()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	check(err)
+	defer func() {
+		if err := docker.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	bridge, err := dockerbridge.NewInternal(ctx)
+	check(err)
+	defer func() {
+		if err := bridge.Remove(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	path := link.Paths[0]
+	a, b := harness.ManagerHandle(t, ctx, path.Home, "a"), harness.ManagerHandle(t, ctx, path.Peer, "a")
+	var probes []*harness.ZoneProbe
+	for _, ctr := range []testcontainers.Container{path.Daemon, path.PeerGateway, a, b} {
+		id := ctr.GetContainerID()
+		_, err := docker.NetworkConnect(ctx, bridge.ID, mobycl.NetworkConnectOptions{Container: id})
+		check(err)
+		defer func() {
+			if _, err := docker.NetworkDisconnect(ctx, bridge.ID, mobycl.NetworkDisconnectOptions{Container: id}); err != nil {
+				t.Error(err)
+			}
+		}()
+		probes = append(probes, harness.NewZoneProbe(t, ctx, "site endpoint", id))
+	}
+	qdiscs := func() []string {
+		var out []string
+		for _, p := range probes {
+			v, err := p.Exec(ctx, "tc", "qdisc", "show")
+			check(err)
+			out = append(out, v)
+		}
+		return out
+	}
+	before := qdiscs()
+	unchanged := func() {
+		if after := qdiscs(); !slices.Equal(before, after) {
+			t.Fatalf("changed qdiscs: %v -> %v", before, after)
+		}
+	}
+	profile := fault.NetworkProfile{HelperImage: harness.NetemImage(t), Direction: fault.BothDirections, Delay: 30 * time.Millisecond}
+	wrong := path
+	wrong.HTTPNetwork = bridge.Name
+	managers := wrong
+	managers.Daemon, managers.PeerGateway = a, b
+	reject := func(paths ...fault.ReplicationPath) {
+		t.Helper()
+		request := link
+		request.Paths = paths
+		lease, err := fault.ApplySiteLinkProfile(ctx, request, profile)
+		if lease != nil {
+			check(lease.Restore(ctx))
+		}
+		if lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("invalid site path returned lease=%t err=%v", lease != nil, err)
+		}
+		unchanged()
+	}
+	for _, bad := range []fault.ReplicationPath{wrong, managers} {
+		reject(bad)
+		reject(path, bad)
+	}
+	// Replace the public gateway handle while leaving both original
+	// containers resident and attached. Only live fixture membership changed.
+	func() {
+		original := fixture.Destination
+		fixture.Destination = fixture.Source
+		defer func() { fixture.Destination = original }()
+		reject(path)
+	}()
+	peer, err := path.PeerGateway.Inspect(ctx)
+	check(err)
+	u, err := url.Parse(peerURL)
+	check(err)
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	check(err)
+	measure := func(network string) harness.ZoneRTT {
+		target := netip.AddrPortFrom(peer.NetworkSettings.Networks[network].IPAddress, uint16(port))
+		sample, err := probes[0].ConnectRTT(ctx, target, 12, time.Second)
+		check(err)
+		check(harness.ZoneComplete(sample))
+		return sample
+	}
+	base, control := measure(path.HTTPNetwork), measure(bridge.Name)
+	lease, err := fault.ApplySiteLinkProfile(ctx, link, profile)
+	if lease != nil {
+		defer func() { check(lease.Restore(ctx)) }()
+	}
+	check(err)
+	shaped := measure(path.HTTPNetwork)
+	check(harness.CheckZoneShaped(base, shaped, 2*profile.Delay))
+	unselected := measure(bridge.Name)
+	check(harness.CheckZoneControl(control, unselected))
+	check(lease.Restore(ctx))
+	unchanged()
+	restored := measure(path.HTTPNetwork)
+	check(harness.CheckZoneControl(base, restored))
+	t.Logf("site RTT median in ms: baseline %.2f, bidirectional %.2f, restored %.2f; control %.2f -> %.2f", base.Median, shaped.Median, restored.Median, control.Median, unselected.Median)
 }
