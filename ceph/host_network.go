@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -48,7 +49,8 @@ const (
 // previous listener in TIME_WAIT, which SO_REUSEADDR admits; a listening socket
 // on it still makes the bind fail. An optional third argument is a banner
 // that the first socket sends to each connection it accepts, as a listener
-// whose reachability ceph/preflight probes with probeBanner.
+// used by preflight and the first MON reservation. Let the probe close
+// first so TIME_WAIT does not prevent an immediate bind on the leased port.
 const hostPortAllocatorScript = `import ipaddress, json, signal, socket, sys, time
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 address, spec = sys.argv[1], json.loads(sys.argv[2])
@@ -72,6 +74,8 @@ while True:
     conn, _ = sockets[0].accept()
     try:
         conn.sendall(banner)
+        conn.settimeout(2)
+        conn.recv(1)
     except OSError:
         pass
     conn.close()
@@ -134,6 +138,36 @@ func reserveHostPorts(ctx context.Context, image, address string, count int, tim
 		return nil, errors.New("host port reservation requires a positive count")
 	}
 	return reserveHostPortSpec(ctx, image, address, strconv.Itoa(count), "", count, nil, timeout, opts...)
+}
+
+// reserveMonitorPorts handles kernel-selected ports only. Replacements
+// reserve exact ports separately. Probe the first MON's lease before either
+// storage mode creates a container, then still verify the live MON at startup.
+func reserveMonitorPorts(ctx context.Context, probeLease bool, image, address string, count int, timeout time.Duration, opts ...testcontainers.ContainerCustomizer) (*hostPortLease, error) {
+	if !probeLease {
+		return reserveHostPorts(ctx, image, address, count, timeout, opts...)
+	}
+	banner := uuid.NewString()
+	lease, err := reserveHostPortSpec(ctx, image, address, strconv.Itoa(count), banner, count, nil, timeout, opts...)
+	if err != nil {
+		return lease, err
+	}
+	lease, err = verifyMonitorLease(ctx, lease, address, banner)
+	if errors.Is(err, ErrHostNetworkUnavailable) {
+		err = fmt.Errorf("%w; %s", err, hostNetworkHint(ctx, address))
+	}
+	return lease, err
+}
+
+func verifyMonitorLease(ctx context.Context, lease *hostPortLease, address, banner string) (*hostPortLease, error) {
+	endpoint := net.JoinHostPort(address, strconv.Itoa(lease.Ports[0]))
+	if err := probeBanner(ctx, endpoint, banner, hostProbeWindow); err != nil {
+		if ctx.Err() != nil {
+			return cleanupFailedHostPortLease(lease, ctx.Err())
+		}
+		return cleanupFailedHostPortLease(lease, fmt.Errorf("%w: first MON port reservation %s: %w", ErrHostNetworkUnavailable, endpoint, err))
+	}
+	return lease, nil
 }
 
 // reserveExactHostPorts takes exactly ports on address, in that order, and

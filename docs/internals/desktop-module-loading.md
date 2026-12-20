@@ -29,10 +29,12 @@ separately.
 
 ## Target and input
 
-- **Engine.** The tool selects the engine the way testcontainers-go does
-  (`DOCKER_HOST`, `tc.host`, Docker context) and pins every later Docker
-  command to it. An unreachable selected engine is refused; the tool does not
-  fall back to another engine.
+- **Engine.** The tool checks `tc.host` in `~/.testcontainers.properties`,
+  then `DOCKER_HOST`, then the current Docker CLI context. That last fallback
+  is specific to the Desktop scripts. Testcontainers Go does not read the
+  CLI context. The tool pins every later Docker command to the selected
+  engine. If that engine is unreachable, the tool stops without trying
+  another engine.
 - **Helper image.** The operator gives the reference. The tool passes it to
   Docker unchanged and pulls it on the selected engine only when that engine
   does not have it. It never picks an image by itself.

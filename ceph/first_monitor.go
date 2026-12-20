@@ -68,6 +68,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 		gens := c.monitorGenerations("a", func(ports []int) []testcontainers.ContainerCustomizer {
 			return c.firstMonitorOptions(fsid, ports, opts)
 		}, firstMonitorReady)
+		gens.probeLease = true
 		mon, err := c.startMonitorStore(ctx, "a", image, gens)
 		if err != nil {
 			_, err = withBootstrapRefusal(ctx, mon, err)
@@ -92,7 +93,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 				}
 				return mon, false, err
 			}
-			mon, ports, started, err := c.startOnLeasedPorts(ctx, image, c.settings.publicAddress, create)
+			mon, ports, started, err := c.startOnLeasedPorts(ctx, true, image, c.settings.publicAddress, create)
 			if !started {
 				return mon, false, err
 			}

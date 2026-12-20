@@ -317,6 +317,11 @@ func TestUnreachableEngineIsUnavailable(t *testing.T) {
 	if check.State != StateUnavailable || check.Kind != KindEnvironment || report.Verdict(CapabilityBlockIODelay) != StateUnavailable || report.Engine.Transport != "unix" {
 		t.Fatalf("%+v\n%s", check, report)
 	}
+	for _, want := range []string{"tc.host", "DOCKER_HOST", "Changing the Docker CLI context alone does not select"} {
+		if !strings.Contains(check.Guidance, want) {
+			t.Errorf("engine guidance %q lacks %q", check.Guidance, want)
+		}
+	}
 	if got := states(report); got[CheckKeyEngineOS] != StateNotRun || got[CheckKeyBlockIOTargetDelay] != StateNotRun {
 		t.Fatalf("checks after an unreachable engine ran: %v", got)
 	}

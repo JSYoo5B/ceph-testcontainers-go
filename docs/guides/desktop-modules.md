@@ -4,7 +4,7 @@ Some fixtures need a kernel feature that the Docker Desktop VM does not
 build, such as the device-mapper `delay` target or the kernel RBD and CephFS
 clients (see [Testing](../contributing/testing.md#prerequisites)). The
 opt-in `scripts/desktop/module_setup.py` loads modules that you build and
-supply into the engine your tests use, and reports what stays resident. No
+supply into the selected engine, and reports what stays resident. No
 fixture, `Run` call or test invokes it, and ordinary fixture startup never
 loads a module.
 
@@ -61,10 +61,12 @@ Keep three kinds of cleanup apart:
 
 ## Select the engine
 
-Run from the repository root. The tool selects the engine the way
-testcontainers-go does (see
-[Desktop setup](desktop-setup.md#find-the-engine-your-tests-use)) and pins
-every later command to it:
+Run from the repository root. The tool uses the
+[Desktop setup selector](desktop-setup.md#find-the-engine-your-tests-use)
+and pins every later command to that engine. If you selected an engine
+only through the Docker CLI context, your tests may use a different one.
+Set `tc.host` or `DOCKER_HOST` explicitly and check the selection before
+loading modules.
 
 ```sh
 python3 scripts/desktop/module_setup.py preflight
@@ -73,7 +75,7 @@ python3 scripts/desktop/module_setup.py preflight
 It prints the selected engine's backend, Desktop and Engine versions, kernel
 and architecture, and changes nothing. A `tc.host` that names a stopped
 engine makes every command fail with `the selected Docker engine is
-unreachable`; your tests would use that engine too. Loading changes the
+unreachable`. Loading changes the
 kernel for every container of the engine, so reserve it for this work and
 use a VM that you can restart.
 

@@ -417,9 +417,12 @@ address, a namespace identifier, a credential, the environment or a raw
 engine or probe response, and `Observe`'s errors carry fixed texts and the
 context error only. `Request.HostAddress` stays with the caller.
 
-The engine is the one testcontainers selects for this process, through the
-testcontainers configuration, `DOCKER_HOST` or the Docker context.
-testcontainers caches that selection for the process, so a fixture started
+Preflight uses the engine Testcontainers Go selects for this process.
+It checks `tc.host` in `~/.testcontainers.properties`, then `DOCKER_HOST`,
+then a host supplied through the Go context before trying the default socket.
+Changing the Docker CLI context alone does not select the engine for tests.
+
+Testcontainers Go caches that selection for the process, so a fixture started
 next uses the same engine, and an engine it found unreachable stays
 unreachable for the process. The engine is `unavailable` only when every
 candidate endpoint failed to connect. An endpoint that answered with an
