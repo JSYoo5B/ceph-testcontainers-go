@@ -43,7 +43,7 @@ func ValidateAdminArgs(args []string) error {
 	if len(args) == 0 {
 		return servicehook.Invalid(errors.New("radosgw-admin operation is required"))
 	}
-	for _, arg := range args {
+	for i, arg := range args {
 		if strings.IndexFunc(arg, unicode.IsControl) != -1 {
 			return servicehook.Invalid(errors.New("radosgw-admin arguments must not contain control characters"))
 		}
@@ -56,9 +56,18 @@ func ValidateAdminArgs(args []string) error {
 			return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway scope or Ceph connection"))
 		}
 		for _, short := range []string{"-c", "-m", "-n", "-k"} {
-			if strings.HasPrefix(arg, short) && !strings.HasPrefix(arg, "--") {
-				return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway Ceph connection"))
+			if !strings.HasPrefix(arg, short) {
+				continue
 			}
+			// Ceph parses global options before RGW consumes its selectors.
+			// It recognizes -k and -k=ABC, but leaves -kABC for RGW.
+			if i > 0 && len(arg) > len(short) && arg[len(short)] != '=' {
+				switch args[i-1] {
+				case "--object-version", "--object_version", "--object", "-o", "--metadata-key", "--metadata_key":
+					continue
+				}
+			}
+			return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway Ceph connection"))
 		}
 	}
 	return nil

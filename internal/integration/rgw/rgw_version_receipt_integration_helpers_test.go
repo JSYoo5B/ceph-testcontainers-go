@@ -117,6 +117,10 @@ func testRGWVersionReceipt(t *testing.T) {
 			t.Fatalf("wrong manifest selector: expected ENOENT, got %v", err)
 		}
 	}
+	// A short-option prefix in a missing version must reach RGW.
+	if _, err := f.manifest(ctx, f.bucket.ID, "alpha", "-k"+strings.Repeat("A", 29)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing version with short-option prefix: expected ENOENT, got %v", err)
+	}
 	f.naturalGC(t, ctx, unrelated)
 }
 
