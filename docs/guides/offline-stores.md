@@ -129,7 +129,10 @@ inode. External resizing and replacement still invalidate the store.
 
 Run `ceph-bluestore-tool bluefs-bdev-expand --path /store` via `tool.Run`
 and check its exit status. Close the tool, call `detached.Reopen(ctx)`,
-then check the same OSD in `ceph osd df` and read back acknowledged data.
+then read back acknowledged data. Compare the same OSD's available
+space (`AVAIL` or JSON `kb_avail` in `ceph osd df`) before and after
+expansion with writes paused. The reported `SIZE` (`kb`) follows the
+file length even when the allocator cannot use the added space.
 Growth, expansion and startup are separate. A lost growth reply may leave
 an unverified size, so do not assume a failure rolled back the file.
 A startup attempt consumes the handle even if the daemon aborts.

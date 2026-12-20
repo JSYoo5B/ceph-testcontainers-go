@@ -94,8 +94,15 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 	}
 	volume := c.fleet.stores.volumeStorage()
 	if workspace != "" {
-		if _, err := command(ctx, volume.helper, "mkdir", "-p", "--", osdVolumeHelperPath+"/"+workspace); err != nil {
+		dir := osdVolumeHelperPath + "/" + workspace
+		if _, err := command(ctx, volume.helper, "mkdir", "-p", "--", dir); err != nil {
 			return nil, fmt.Errorf("prepare offline workspace: %w", err)
+		}
+		// mkdir -p follows an existing symlink, including one into a sibling store.
+		for _, args := range [][]string{{"test", "-d", dir}, {"test", "!", "-L", dir}} {
+			if _, err := command(ctx, volume.helper, args...); err != nil {
+				return nil, fmt.Errorf("offline workspace is missing or a symbolic link: %w", err)
+			}
 		}
 	}
 	t := &OSDOfflineTool{detached: d, tool: newOfflineStoreTool()}

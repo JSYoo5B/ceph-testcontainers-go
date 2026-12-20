@@ -6,8 +6,10 @@ package integration_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -200,16 +202,19 @@ else:
 				}
 				var result struct {
 					Nodes []struct {
-						ID int
-						KB int64
+						ID        int
+						KB        int64
+						Available int64 `json:"kb_avail"`
 					}
 				}
 				if err := json.Unmarshal(df, &result); err != nil {
 					t.Fatal(err)
 				}
 				for _, node := range result.Nodes {
-					if node.ID == o.ID && node.KB > 256<<10 {
-						t.Logf("capacity %d KiB", node.KB)
+					// SIZE follows the file length even without expansion. Only the
+					// healthy fixture has enough free space to exceed the old total.
+					if node.ID == o.ID && node.KB == 512<<10 && (mode != "healthy" || node.Available > 256<<10) {
+						t.Logf("total %d KiB, available %d KiB", node.KB, node.Available)
 						return
 					}
 				}
@@ -267,16 +272,24 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf",conf={"rados_osd_op_timeout":"30
 	if err != nil {
 		t.Fatal(err)
 	}
+	image := harness.OfflineToolImage(t, c)
+	const name = "pg-moves"
+	// A running sibling can write the volume root. A link there must
+	// never redirect /work to its store, even when mkdir -p succeeds.
+	link := fmt.Sprintf("/var/lib/ceph/osd/work-%x", sha256.Sum256([]byte(name)))
+	harness.ExecOutput(t, ctx, second.Container, "ln", "-s", "ceph-"+strconv.Itoa(second.ID), link)
+	if unsafeTool, err := src.OpenOfflineToolWithWorkspace(ctx, image, name); unsafeTool != nil || err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("expected workspace symlink refusal before attachment, got tool=%t err=%v", unsafeTool != nil, err)
+	}
+	harness.ExecOutput(t, ctx, second.Container, "unlink", link)
 	dst, err := second.Detach(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	image := harness.OfflineToolImage(t, c)
 	checkpoint, err := src.Checkpoint(ctx, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "pg-moves"
 	tool, err := src.OpenOfflineToolWithWorkspace(ctx, image, name)
 	if err != nil {
 		t.Fatal(err)
