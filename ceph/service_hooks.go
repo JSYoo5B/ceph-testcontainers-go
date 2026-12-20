@@ -263,8 +263,8 @@ func (serviceHooks) StartupTimeout(c *Container) time.Duration { return c.settin
 
 // Topology preserves the origin of otherwise replaceable options during
 // resolution. Only the internal document reader supplies these options.
-func (serviceHooks) Topology(opts []Option) Option {
-	return func(o *options) error {
+func (serviceHooks) Topology(opts []Option, raw []testcontainers.ContainerCustomizer) testcontainers.ContainerCustomizer {
+	return topologyOption{raw: raw, settings: func(o *options) error {
 		o.readingTopology = true
 		defer func() { o.readingTopology = false }()
 		for _, opt := range opts {
@@ -273,7 +273,12 @@ func (serviceHooks) Topology(opts []Option) Option {
 			}
 		}
 		return nil
-	}
+	}}
 }
 
 func (serviceHooks) Unlock(c *Container) { c.mu.Unlock() }
+
+// UserConfig applies embedded ceph.conf text with the normal file checks.
+func (serviceHooks) UserConfig(text string) Option {
+	return func(o *options) error { return o.applyUserConfig([]byte(text)) }
+}

@@ -18,7 +18,16 @@ import (
 // Pointers distinguish omitted setters from explicitly supplied zero values.
 // Plain service and pool values have the same ownership boundary as in Go.
 type document struct {
-	Version          int
+	Version int
+	Images  struct {
+		Set         *ceph.ImageSet
+		CephFS, RGW *string
+	}
+	StartupTimeout   *string
+	ManagerPorts     []int
+	ConfigFiles      []struct{ Text, Ref *string }
+	Customizers      []string
+	ClockHelperImage *string
 	Monitors         *int
 	Managers         *managers
 	OSDs             *osds
@@ -32,6 +41,7 @@ type document struct {
 	}
 	Network network
 	Zones   struct {
+		HelperImage        *string
 		Names              []string
 		Monitors, Managers []ceph.DaemonZone
 		QuorumZone         *string
@@ -41,8 +51,9 @@ type document struct {
 	RBD           []ceph.PoolConfig
 	CephFS        []cephfs.Config
 	RGW           []struct {
-		Name, Region     string
-		SkipUserCreation bool
+		Name, Realm, Zonegroup, Zone, Region string
+		TLS                                  *string
+		SkipUserCreation                     bool
 	}
 }
 type managers struct {
@@ -61,6 +72,8 @@ type storage struct {
 	StartupBenchmark                     *ceph.OSDBenchmarkPolicy
 }
 type network struct {
+	HostNetwork                  *bool
+	HostAddress                  *string
 	AddressFamily, MessengerMode *string
 	SeparateClusterNetwork       *bool
 	MessengerPolicy              *ceph.MessengerPolicy
@@ -74,22 +87,30 @@ type auth struct {
 // Read tokens before binding so escaped duplicate keys, null and case
 // variants cannot disappear. Only schema names ever enter diagnostics.
 func parse(data []byte) (document, error) {
-	var d document
+	d, err := read[document](data)
+	if err != nil {
+		return d, err
+	}
+	return d, d.validate()
+}
+
+func read[T any](data []byte) (T, error) {
+	var d T
 	if !utf8.Valid(data) {
 		return d, fmt.Errorf("$: invalid UTF-8")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	if err := check(dec, reflect.TypeFor[document](), "$"); err != nil {
+	if err := check(dec, reflect.TypeFor[T](), "$"); err != nil {
 		return d, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return d, fmt.Errorf("$: trailing data")
 	}
 	if json.Unmarshal(data, &d) != nil {
-		return document{}, fmt.Errorf("$: invalid document")
+		return d, fmt.Errorf("$: invalid document")
 	}
-	return d, d.validate()
+	return d, nil
 }
 
 func check(dec *json.Decoder, t reflect.Type, path string) error {

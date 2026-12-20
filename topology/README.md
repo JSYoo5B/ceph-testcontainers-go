@@ -1,6 +1,8 @@
 # Initial topology v1
 
 Use [minimal](examples/minimal.json) for ordinary defaults, [quorum](examples/quorum.json) for MON-only tests, [hosts](examples/hosts.json) for host failure domains or [volumes](examples/volumes.json) for an initialized RBD pool.
+Use [regions](examples/regions.json) for three availability zones of one storage cluster.
+Use [realm](examples/realm.json) with DecodeMultisite to link two independent storage clusters.
 Copy the file from the same Git tag as your module into your test package.
 Read it with os.ReadFile or embed its bytes.
 Pass the result of Decode as one option to ceph.Run or a service wrapper.
@@ -18,7 +20,7 @@ Supporting [YAML scalar resolution](https://yaml.org/spec/1.2.2/#102-json-schema
 
 Require one UTF-8 JSON object with integer Version 1.
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
-Errors identify the containing field or array index and omit input values.
+Decoder errors identify the containing field or array index and omit input values.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
 Omit any optional field to leave its grouped setting available to other options.
@@ -44,8 +46,8 @@ Each row selects the corresponding Go setter or struct fields in [configuration 
 | OSDStorage | WithOSDStorage applies across OSDs. ObjectStore bluestore (default) or memstore. BlockSize ≥ 64 MiB (default 1 GiB sparse). InMemory bounds a shared tmpfs and FilesystemLimit bounds each OSD filesystem separately, both in positive bytes. Volume true requests persistent container storage. Use one backing choice and keep BlueStore settings off MemStore. StartupBenchmark native or skip sets the flag, omission leaves it untouched. |
 | MonitorStorage | WithMonitorStorage selects Volume true (IPv4) or positive FilesystemLimit bytes, otherwise ordinary container storage. |
 | Network | WithNetworkConfig selects AddressFamily ipv4 (default), ipv6, mapped or dual, SeparateClusterNetwork true for a second bridge, MessengerMode default, v2Only or v2Secure. MessengerPolicy contains Monitors, Managers and OSDs ordered nonempty arrays of crc or secure. Omitted lists inherit. Secure-only fixes all modes. |
-| Zones | WithZoneConfig Names lists at least two unique zone strings (1–63 name characters), QuorumZone references one. Monitors and Managers are arrays of Name and Zone pairs for named daemons, including future additions. Empty lists select no overrides. Unlisted names use QuorumZone. Every initial OSD needs a declared Zone. Use IPv4 bridge with caller helper. |
-| ClockMonitors | ClockConfig.WithMonitors, nonempty unique initial MON names starting at a, with caller helper. Arms instrumentation only. |
+| Zones | WithZoneConfig Names lists at least two unique zone strings (1–63 name characters), QuorumZone references one. Monitors and Managers are arrays of Name and Zone pairs for named daemons, including future additions. Empty lists select no overrides. Unlisted names use QuorumZone. Every initial OSD needs a declared Zone. Use IPv4 bridge and supply HelperImage in this object or through ZoneConfig.WithHelperImage. |
+| ClockMonitors | ClockConfig.WithMonitors, nonempty unique initial MON names starting at a, with ClockHelperImage or ClockConfig.WithHelperImage. Arms instrumentation only. |
 | Auth | WithAuth owns one AuthConfig. KeyType aes or aes256k subject to image support, omission retains image defaults. ServiceCipher and PreferredCipher default to KeyType. Omitted or empty AllowedCiphers selects their distinct union. Otherwise list each required type once. Cipher settings need KeyType. MonTicketTTL and ServiceTicketTTL are nonnegative Go duration strings such as "10.5s", zero leaves defaults. |
 | RBD | rbd.WithPools array of replicated pools, initialized in order. Empty suppresses the rbd.Run default pool rbd. |
 | CephFS | cephfs.WithFilesystems nonempty array. Name uses up to 110 pool name characters starting with a letter or underscore and defaults to tc-cephfs. MetadataPool and DataPool are pools named with -metadata and -data suffixes by default. AdditionalDataPools is a pool array (empty adds none). ActiveMDS 1–256 defaults to 1, StandbyMDS 0–2147483647 defaults to 0. StandbyReplay enables replay. NoInitialMDS true requires zero counts and no replay. |
@@ -54,22 +56,83 @@ Each row selects the corresponding Go setter or struct fields in [configuration 
 Plain Run adds no services.
 cephfs.Run and rgw.Run each supply their own omitted list as `[{}]`.
 Even an empty RBD list registers a service, so all services need OSDs and CephFS and RGW also need managers.
-Repeated document ownership of a grouped field, auth or service kind fails even for equal settings in either order with Go.
+Repeated document ownership of a grouped field, host mode, startup timeout, auth or service kind fails even for equal settings in either order with Go.
 Wrapper defaults yield to explicit settings.
 
-Keep positional image, ImageOptions (All or Essential and role overrides MGR, Client, CephFS, RBDAux, RGW), helper images, host networking/address, manager ports, startup timeout (3 minutes), idle entrypoint and raw MON customizers with the caller because they depend on execution.
-Use a nonempty positional image unless supplying an explicit set, in which case it must be empty or match Essential.
-All supplies every role and allows a separate MGR. Otherwise MGR inherits Essential and other roles need explicit images when used.
-The CephFS and RGW overrides replace their corresponding role images.
-Caller-selected helper images are required for regional routing and clock instrumentation.
-Host networking defaults to loopback, requires IPv4 and excludes a second cluster network.
-Manager ports default to none and require a nonempty list of distinct TCP ports from 1 to 65535 in bridge mode.
-A startup timeout override must be a positive Go duration.
-Raw customizers affect only the first MON and must preserve bootstrap settings. WithIdleEntrypoint is for client containers.
-Pass native ceph.conf separately through WithConfigFile with its reserved keys intact.
-Supply the entire gateway list in Go for TLS key pairs or existing multisite identities.
-Realm setup, client grants, live handles, manager changes before gateway startup, faults and mirror peers require staged operations.
+## Execution and external inputs
+
+The file can select the full image set and execution policy.
+Run also accepts disjoint typed options beside the document.
+Use trusted files and supply only the bindings they should be able to select.
+
+| Field | Equivalent and constraints |
+| --- | --- |
+| Images.Set | ImageOptions.WithImageSet with string fields All, Essential, MGR, Client, CephFS, RBDAux and RGW. All supplies every role and allows only MGR alongside it. Otherwise supply Essential. MGR inherits Essential and other roles need explicit images when used. |
+| Images.CephFS, Images.RGW | WithCephFSImage and WithRGWImage override their respective role in the set. Empty overrides fail. |
+| Network.HostNetwork | true selects WithHostNetwork. Omission defaults to bridge. Host mode requires IPv4 and excludes separate networks, regional zones and published manager ports. |
+| Network.HostAddress | WithHostAddress requires host mode. Omission selects loopback in host mode. |
+| ManagerPorts | WithManagerPorts takes a nonempty array of distinct TCP port numbers from 1 to 65535 in bridge mode. Omission publishes none. |
+| StartupTimeout | WithStartupTimeout takes a positive Go duration string such as "6m". Default 3 minutes. |
+| ConfigFiles | Ordered array of objects with exactly one string Text (native ceph.conf) or Ref (name in Bindings.ConfigFiles). Run reads each bound path just like WithConfigFile. The same reserved keys, syntax and 64 KiB limits apply. Later entries replace earlier values across files, including adjacent WithConfigFile options. |
+| RGW[].Realm, Zonegroup, Zone | Scope strings for an existing realm. Setting a gateway scope does not provision that realm. |
+| RGW[].TLS | Name of an rgw.TLSConfig in Bindings.TLS. Omit for plain HTTP. The gateway option copies certificate and key bytes. |
+| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
+
+With Images.Set, pass an empty positional image or the resolved essential image.
+Without it, supply a positional image.
+Use a tag appropriate for the selected release and workload.
+For example, this file supplies every role from one image and requests a named TLS listener.
+
+```json
+{
+  "Version": 1,
+  "Images": {"Set": {"All":"quay.io/ceph/ceph:v20.2.5"}},
+  "Network": {"HostNetwork":true, "HostAddress":"127.0.0.1"},
+  "ConfigFiles": [{"Ref":"site"}],
+  "RGW": [{"Name":"objects","TLS":"listener"}],
+  "Customizers": ["labels"]
+}
+```
+
+Resolve names in Go before using the standard startup and cleanup sequence.
+
+```go
+opt, err := topology.Decode(data, topology.Bindings{
+    ConfigFiles: map[string]string{"site": configPath},
+    TLS: map[string]rgw.TLSConfig{"listener": tlsConfig},
+    Customizers: map[string]testcontainers.ContainerCustomizer{
+        "labels": testcontainers.WithLabels(map[string]string{"suite":"objects"}),
+    },
+})
+```
+
+Missing references fail Decode without reading a file or invoking a callback.
+Empty ConfigFiles and Customizers arrays do nothing.
+The caller owns file contents and callback state across runs.
+Use WithIdleEntrypoint on client containers.
+Client grants, live handles, manager changes before gateway startup, faults and mirror peers require staged operations.
 Run derives FSIDs, runtime IDs, addresses, ports and credentials.
+
+## RGW multisite
+
+Use DecodeMultisite for a separate Version 1 realm document.
+It returns one option for multisite.Run and takes a map of cluster names to live handles.
+Each reference must resolve to a different fresh storage cluster with the same network mode.
+Leave standalone RGW off these clusters.
+Pass the gateway image to multisite.Run.
+Optional Realm names the realm (generated by default) and SetupImage overrides the RGW administration image for all zones.
+Timing.IncrementalSync is a boolean for qualified releases.
+Timing.SyncLeasePeriod is a duration string, zero for the fixture default or 30–238609294 whole seconds.
+
+Choose exactly one layout.
+
+- Pair is multisite.WithConfig. Source and Destination reference clusters. Source is metadata master. SourceZone and DestinationZone default to generated names. Zonegroup defaults to us-east-1.
+- Zones is multisite.WithTopology with at least two entries, each with Name and Cluster. An optional entry Zonegroup must match the common Zonegroup (default us-east-1). MetadataMaster selects a zone by name, defaulting to the first.
+- Zonegroups is multisite.WithTopology with named groups, each with a nonempty Zones array and optional MasterZone. MasterZonegroup selects the metadata master's group. Omitted master names select the first group and first member respectively. There must be at least two zones overall.
+
+Run checks group membership, unique zone names, master references, timing and cluster prerequisites.
+A realm shares metadata across groups. Object data replicates within a group.
+Register termination of the returned fixture before checking startup errors, then terminate the storage clusters after the fixture.
 
 ## Conformance
 

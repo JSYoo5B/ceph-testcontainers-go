@@ -12,6 +12,7 @@ import (
 // wire decision before it can become accepted input to a published version.
 func TestVersionOneMembers(t *testing.T) {
 	for typ, names := range map[reflect.Type][]string{
+		reflect.TypeFor[ceph.ImageSet]():          {"Essential", "Client", "CephFS", "RBDAux", "RGW", "MGR", "All"},
 		reflect.TypeFor[ceph.OSDConfig]():         {"Host", "Rack", "Zone", "Root", "DeviceClass"},
 		reflect.TypeFor[ceph.DaemonZone]():        {"Name", "Zone"},
 		reflect.TypeFor[ceph.MessengerPolicy]():   {"Monitors", "Managers", "OSDs"},

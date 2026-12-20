@@ -6,17 +6,27 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // Decode reads one version 1 JSON document and returns a reusable initial
 // cluster option. Run checks the combined layout, images and service settings
 // before allocation. Decode does not retain data or read any files.
+// Supply at most one Bindings for named inputs. Run reads bound files
+// during option preparation and invokes customizers on the first MON.
 //
 //purpose:construction
-func Decode(data []byte) (ceph.Option, error) {
+func Decode(data []byte, inputs ...Bindings) (testcontainers.ContainerCustomizer, error) {
+	if len(inputs) > 1 {
+		return nil, fmt.Errorf("expected at most one set of bindings")
+	}
+	var b Bindings
+	if len(inputs) == 1 {
+		b = inputs[0]
+	}
 	d, err := parse(data)
 	if err != nil {
 		return nil, err
@@ -39,6 +49,9 @@ func Decode(data []byte) (ceph.Option, error) {
 		mon = mon.WithFilesystemLimit(*v)
 	}
 	opts := []ceph.Option{ceph.WithClusterConfig(d.cluster()), ceph.WithOSDStorage(d.OSDStorage.config()), ceph.WithMonitorStorage(mon), ceph.WithNetworkConfig(n), ceph.WithZoneConfig(d.zones())}
+	if d.ClockHelperImage != nil {
+		opts = append(opts, ceph.WithClockConfig(ceph.ClockConfig{}.WithHelperImage(*d.ClockHelperImage)))
+	}
 	if d.ClockMonitors != nil {
 		opts = append(opts, ceph.WithClockConfig(ceph.ClockConfig{}.WithMonitors(d.ClockMonitors...)))
 	}
@@ -61,12 +74,20 @@ func Decode(data []byte) (ceph.Option, error) {
 	}
 	if d.RGW != nil {
 		var gateways []rgw.Config
-		for _, g := range d.RGW {
-			gateways = append(gateways, rgw.Config{Name: g.Name, Region: g.Region, SkipUserCreation: g.SkipUserCreation})
+		for i, g := range d.RGW {
+			cfg := rgw.Config{Name: g.Name, Realm: g.Realm, Zonegroup: g.Zonegroup, Zone: g.Zone, Region: g.Region, SkipUserCreation: g.SkipUserCreation}
+			if g.TLS != nil {
+				tls, ok := b.TLS[*g.TLS]
+				if !ok || *g.TLS == "" {
+					return nil, fmt.Errorf("$.RGW[%d].TLS: missing binding", i)
+				}
+				cfg.TLS = &tls
+			}
+			gateways = append(gateways, cfg)
 		}
 		opts = append(opts, rgw.WithGateways(gateways...))
 	}
-	return servicehook.Topology(opts), nil
+	return d.execution(opts, b)
 }
 
 func (d document) cluster() ceph.ClusterConfig {
@@ -106,6 +127,9 @@ func (d document) cluster() ceph.ClusterConfig {
 func (d document) zones() ceph.ZoneConfig {
 	var c ceph.ZoneConfig
 	z := d.Zones
+	if z.HelperImage != nil {
+		c = c.WithHelperImage(*z.HelperImage)
+	}
 	if z.Names != nil {
 		c = c.WithZones(z.Names...)
 	}
@@ -146,6 +170,9 @@ func (s storage) config() ceph.OSDStorage {
 
 func (n network) config() (ceph.NetworkConfig, error) {
 	var c ceph.NetworkConfig
+	if n.HostAddress != nil {
+		c = c.WithHostAddress(*n.HostAddress)
+	}
 	if n.AddressFamily != nil {
 		f, ok := map[string]ceph.AddressFamily{"ipv4": ceph.AddressIPv4, "ipv6": ceph.AddressIPv6, "mapped": ceph.AddressIPv4MappedIPv6, "dual": ceph.AddressDualStack}[*n.AddressFamily]
 		if !ok {

@@ -17,7 +17,7 @@ import (
 
 const image = "quay.io/ceph/ceph:v20.2.5"
 
-func option(t *testing.T, fields string) ceph.Option {
+func option(t *testing.T, fields string) testcontainers.ContainerCustomizer {
 	t.Helper()
 	b := []byte(`{"Version":1,` + fields + `}`)
 	opt, err := topology.Decode(b)

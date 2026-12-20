@@ -170,6 +170,9 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 		essentialImage: img, publicAddress: "127.0.0.1",
 	}
 	for _, opt := range opts {
+		if doc, ok := opt.(topologyOption); ok {
+			opt = doc.settings
+		}
 		if opt, ok := opt.(Option); ok {
 			if err := opt(&settings); err != nil {
 				return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure ceph: %w", err))

@@ -2,13 +2,26 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "topology",
-  "count": 1,
+  "count": 3,
   "entries": [
+    {
+      "current": "topology.Bindings",
+      "kind": "type",
+      "proposed": "topology.Bindings",
+      "decision": "baseline"
+    },
     {
       "current": "topology.Decode",
       "kind": "function",
-      "signature": "func(data []byte) (ceph.Option, error)",
+      "signature": "func(data []byte, inputs ...Bindings) (testcontainers.ContainerCustomizer, error)",
       "proposed": "topology.Decode",
+      "decision": "baseline"
+    },
+    {
+      "current": "topology.DecodeMultisite",
+      "kind": "function",
+      "signature": "func(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error)",
+      "proposed": "topology.DecodeMultisite",
       "decision": "baseline"
     }
   ]

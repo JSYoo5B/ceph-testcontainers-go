@@ -8,3 +8,4 @@ import "testing"
 
 func TestTopologyDocument(t *testing.T)        { testTopologyDocument(t) }
 func TestTopologyDocumentPartial(t *testing.T) { testTopologyDocumentPartial(t) }
+func TestTopologyDocumentRegions(t *testing.T) { testDocumentRegions(t) }

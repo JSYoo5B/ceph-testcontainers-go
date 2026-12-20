@@ -20,7 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func fileOption(t *testing.T, name string) ceph.Option {
+func fileOption(t *testing.T, name string) testcontainers.ContainerCustomizer {
 	t.Helper()
 	data, err := os.ReadFile("../../topology/examples/" + name + ".json")
 	if err != nil {
@@ -49,7 +49,7 @@ func testTopologyDocument(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 				defer cancel()
 				image, opts := harness.IntegrationImages(t)
-				opt := tc.goOption
+				var opt testcontainers.ContainerCustomizer = tc.goOption
 				if source == "file" {
 					opt = fileOption(t, tc.name)
 				}
@@ -179,4 +179,45 @@ func testTopologyDocumentPartial(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	checkPartialCleanup(t, ctx, c, false)
+}
+
+func testDocumentRegions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	c := harness.NewRegionalCluster(t, ceph.Run, fileOption(t, "regions"))
+	if err := harness.ObserveCluster(c).WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := c.Zones(ctx)
+	if err != nil || len(layout.Zones) != 3 || layout.QuorumZone != "central" || !harness.StaticFacts(c).HasSeparateClusterNetwork {
+		t.Fatalf("regional layout: %+v %v", layout, err)
+	}
+	expected := map[string]string{"mon.a": "east", "mon.b": "west", "mon.c": "central", "mgr.a": "east", "mgr.b": "west"}
+	osds := clusteraccess.OSDs(t, c)
+	if len(osds) != 3 {
+		t.Fatalf("got %d OSDs", len(osds))
+	}
+	for i, osd := range osds {
+		zone := []string{"east", "west", "central"}[i]
+		expected[fmt.Sprintf("osd.%d", osd.ID)] = zone
+		var find struct {
+			Location struct{ Zone string } `json:"crush_location"`
+		}
+		if json.Unmarshal(harness.MustCeph(t, ctx, c, "osd", "find", strconv.Itoa(osd.ID), "--format", "json"), &find) != nil || find.Location.Zone != zone {
+			t.Fatalf("OSD %d CRUSH zone %q", osd.ID, find.Location.Zone)
+		}
+	}
+	for name, zone := range expected {
+		if _, got := harness.ZoneMember(t, layout, name); got != zone {
+			t.Errorf("%s in %s, want %s", name, got, zone)
+		}
+	}
+	value := strings.TrimSpace(string(harness.MustCeph(t, ctx, c, "config", "show", "osd.0", "osd_max_pg_per_osd_hard_ratio")))
+	if value != "7" && value != "7.000000" {
+		t.Fatalf("embedded config = %q", value)
+	}
+	east := harness.RegionalClient(t, ctx, c, "east")
+	west := harness.RegionalClient(t, ctx, c, "west")
+	harness.ExecCommand(t, ctx, east, "sh", "-ec", "printf regional > /tmp/probe && rados -p regional put test /tmp/probe")
+	harness.ExecCommand(t, ctx, west, "sh", "-ec", "rados -p regional get test /tmp/result && test \"$(cat /tmp/result)\" = regional")
 }
