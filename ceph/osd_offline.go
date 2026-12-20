@@ -63,7 +63,7 @@ func (d *DetachedOSD) OpenOfflineToolWithWorkspace(ctx context.Context, image, n
 	if strings.TrimSpace(name) == "" {
 		return nil, invalidRequest("offline workspace name must not be blank")
 	}
-	return d.openOfflineTool(ctx, image, fmt.Sprintf("work-%x", sha256.Sum256([]byte(name))))
+	return d.openOfflineTool(ctx, image, offlineWorkspaceName(name))
 }
 
 func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace string) (*OSDOfflineTool, error) {
@@ -93,22 +93,14 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 		return nil, err
 	}
 	volume := c.fleet.stores.volumeStorage()
-	if workspace != "" {
-		dir := osdVolumeHelperPath + "/" + workspace
-		if _, err := command(ctx, volume.helper, "mkdir", "-p", "--", dir); err != nil {
-			return nil, fmt.Errorf("prepare offline workspace: %w", err)
-		}
-		// mkdir -p follows an existing symlink, including one into a sibling store.
-		for _, args := range [][]string{{"test", "-d", dir}, {"test", "!", "-L", dir}} {
-			if _, err := command(ctx, volume.helper, args...); err != nil {
-				return nil, fmt.Errorf("offline workspace is missing or a symbolic link: %w", err)
-			}
-		}
+	work, err := c.prepareOfflineWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
 	}
 	t := &OSDOfflineTool{detached: d, tool: newOfflineStoreTool()}
 	d.offlineTool = t
-	t.tool.workspace = workspace
-	err := t.tool.start(ctx, c, image, volume.name, fmt.Sprintf("ceph-%d", d.id), "/store")
+	t.tool.workspace = work
+	err = t.tool.start(ctx, c, image, volume.name, fmt.Sprintf("ceph-%d", d.id), "/store")
 	return t, err
 }
 
@@ -225,4 +217,35 @@ os.close(fd)`
 	}
 	d.store = actual
 	return nil
+}
+
+type offlineWorkspace struct{ volume, dir string }
+
+// prepareOfflineWorkspace runs while the caller holds c.mu.
+func (c *Container) prepareOfflineWorkspace(ctx context.Context, workspace string) (offlineWorkspace, error) {
+	volume := c.fleet.stores.volumeStorage()
+	if workspace == "" {
+		return offlineWorkspace{}, nil
+	}
+	if volume == nil {
+		return offlineWorkspace{}, invalidRequest("offline workspace needs a volume-backed OSD store")
+	}
+	if err := volume.check(ctx); err != nil {
+		return offlineWorkspace{}, err
+	}
+	dir := osdVolumeHelperPath + "/" + workspace
+	if _, err := command(ctx, volume.helper, "mkdir", "-p", "--", dir); err != nil {
+		return offlineWorkspace{}, fmt.Errorf("prepare offline workspace: %w", err)
+	}
+	// mkdir -p follows an existing symlink, including one into a sibling store.
+	for _, args := range [][]string{{"test", "-d", dir}, {"test", "!", "-L", dir}} {
+		if _, err := command(ctx, volume.helper, args...); err != nil {
+			return offlineWorkspace{}, fmt.Errorf("offline workspace is missing or a symbolic link: %w", err)
+		}
+	}
+	return offlineWorkspace{volume: volume.name, dir: workspace}, nil
+}
+
+func offlineWorkspaceName(name string) string {
+	return fmt.Sprintf("work-%x", sha256.Sum256([]byte(name)))
 }
