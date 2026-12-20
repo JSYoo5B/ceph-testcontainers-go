@@ -1,0 +1,15 @@
+{
+  "schema": "ceph-api-naming/v2",
+  "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
+  "package": "topology",
+  "count": 1,
+  "entries": [
+    {
+      "current": "topology.Decode",
+      "kind": "function",
+      "signature": "func(data []byte) (ceph.Option, error)",
+      "proposed": "topology.Decode",
+      "decision": "baseline"
+    }
+  ]
+}

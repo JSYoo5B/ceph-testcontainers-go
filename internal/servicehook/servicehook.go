@@ -31,6 +31,7 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
+	Topology([]ceph.Option) ceph.Option
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
@@ -304,3 +305,6 @@ func Unlock(c *ceph.Container) { get().Unlock(c) }
 func WithBootstrap(kind string, fallback bool, build func() (Bootstrap, error)) ceph.Option {
 	return get().ServiceBootstrap(kind, fallback, build)
 }
+
+// Topology marks a sequence of ordinary options as document settings.
+func Topology(opts []ceph.Option) ceph.Option { return get().Topology(opts) }

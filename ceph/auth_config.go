@@ -84,6 +84,9 @@ func WithAuth(config AuthConfig) Option {
 		if err != nil {
 			return fmt.Errorf("auth: %w", err)
 		}
+		if err := o.claimReplacement("auth"); err != nil {
+			return err
+		}
 		o.auth = normalized
 		return nil
 	}

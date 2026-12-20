@@ -10,6 +10,8 @@ import (
 )
 
 type options struct {
+	readingTopology   bool
+	replacementOwners map[string]bool
 	// monitorVolume keeps every MON store in its own cluster-owned volume
 	// (WithMonitorStorage).
 	monitorCapacity   int64
