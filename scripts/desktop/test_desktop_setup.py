@@ -236,6 +236,17 @@ class SelectionTest(SetupCase):
         self.assertEqual(report["engine"]["backend"], "remote")
         self.assertIn(["docker", "--host", SECRET_ENDPOINT, "info", "--format", "{{json .}}"], system.commands)
 
+    def test_unreachable_tc_host_guidance_explains_precedence(self):
+        home = str(self.profile)
+        system = FakeSystem(home=home, info={}, environ={"DOCKER_HOST": "unix:///var/run/docker.sock"},
+                            files={os.path.join(home, ".testcontainers.properties"): "tc.host=" + SECRET_ENDPOINT})
+        _, report = self.report(system, "verify")
+        self.assertEqual(report["engine"]["selected_by"], "tc.host of ~/.testcontainers.properties")
+        self.assertEqual(report["engine"]["backend"], "unreachable")
+        steps = " ".join(report["manual_steps"])
+        self.assertIn("tc.host takes precedence over DOCKER_HOST", steps)
+        self.assertNotIn("Docker context", steps)
+
     def test_docker_host_wins_over_the_context(self):
         system = FakeSystem(environ={"DOCKER_HOST": "ssh://someone@build-box"})
         _, report = self.report(system)
