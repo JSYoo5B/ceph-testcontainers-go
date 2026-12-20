@@ -273,8 +273,8 @@ func lifecycleAccesses(files map[string]*ast.File) (accesses []lifecycleAccess, 
 // recordMonitorReplacement when the first MON's store moves to a new container.
 var lifecycleWriters = []string{
 	"closed:Container.terminate",
-	"monitorTerminated:Container.detachMonitor",
 	"monitorTerminated:Container.monitorTopology",
+	"monitorTerminated:Container.stopRetainedMonitor",
 	"monitorTerminated:monitorTopology.markFirstMonitorTerminated",
 	"monitorTerminated:monitorTopology.recordMonitorReplacement",
 	"monitorTerminated:monitorTopology.retireMonitor",
