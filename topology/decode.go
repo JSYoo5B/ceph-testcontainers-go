@@ -1,4 +1,4 @@
-// Package topology reads portable initial cluster settings for ceph.Run.
+// Package topology reads initial cluster, RGW multisite and mirror settings for fixture Run calls.
 package topology
 
 import (

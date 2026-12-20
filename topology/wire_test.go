@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Independent expectations for the two roots walked by check. Use primitive
+// Independent expectations for the roots walked by check. Use primitive
 // kinds even for named enums, and never embed production configuration types.
 type v1Pool struct {
 	Name                                               string
@@ -100,7 +100,27 @@ type v1Realm struct {
 	}
 }
 
+type v1RBDMirror struct {
+	Version, DaemonCount                                                                                       int
+	Source, Destination, Pool, SourceNamespace, DestinationNamespace, SourceSite, DestinationSite, Mode, Scope string
+	NoInitialDaemons                                                                                           bool
+	Timing                                                                                                     struct{ JournalPolling bool }
+}
+type v1CephFSMirror struct {
+	Version, DaemonCount                                                          int
+	Source, Destination, SourceFilesystem, DestinationFilesystem, DestinationSite string
+	NoInitialDaemons                                                              bool
+	Directories                                                                   []string
+	OriginalProcessClientFactory                                                  *string
+}
+
 func TestVersionOneMembers(t *testing.T) {
+	if err := compareWire("RBD mirror", reflect.TypeFor[rbdDocument](), reflect.TypeFor[v1RBDMirror]()); err != nil {
+		t.Error(err)
+	}
+	if err := compareWire("CephFS mirror", reflect.TypeFor[fsDocument](), reflect.TypeFor[v1CephFSMirror]()); err != nil {
+		t.Error(err)
+	}
 	if err := compareWire("cluster", reflect.TypeFor[document](), reflect.TypeFor[v1Cluster]()); err != nil {
 		t.Error(err)
 	}

@@ -2,12 +2,16 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "topology",
-  "count": 3,
+  "count": 5,
   "types": {
     "topology.Bindings": [
       "Bindings.ConfigFiles field map[string]string",
       "Bindings.Customizers field map[string]testcontainers.ContainerCustomizer",
       "Bindings.TLS field map[string]rgw.TLSConfig"
+    ],
+    "topology.MirrorBindings": [
+      "MirrorBindings.Clusters field map[string]*ceph.Container",
+      "MirrorBindings.OriginalProcessClientFactories field map[string]func(context.Context) (*mobycl.Client, error)"
     ]
   }
 }

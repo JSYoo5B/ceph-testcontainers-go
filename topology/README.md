@@ -20,7 +20,7 @@ Supporting [YAML scalar resolution](https://yaml.org/spec/1.2.2/#102-json-schema
 
 Require one UTF-8 JSON object with integer Version 1.
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
-Both decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
+All decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
 The root Version is checked before schema fields in either key order.
 Decoder errors identify the containing field or array index and omit input values.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
@@ -136,6 +136,45 @@ Run checks group membership, unique zone names, master references, timing and cl
 A realm shares metadata across groups. Object data replicates within a group.
 Register termination of the returned fixture before checking startup errors, then terminate the storage clusters after the fixture.
 
+## Mirror setup
+
+Use [RBD](examples/rbd-mirror.json) or [CephFS](examples/cephfs-mirror.json) after creating the two storage clusters and their resources.
+Each file supplies one complete WithConfig option to the corresponding mirror.Run.
+Bind Source and Destination to distinct handles in MirrorBindings.Clusters.
+Use the same network mode on both clusters.
+Pass the daemon image (rbd-aux or cephfs) and any raw daemon customizers directly to Run.
+Mirror documents accept neither Images nor Customizers.
+Do not combine the decoded option with another WithConfig.
+See the [Go examples](mirror_example_test.go) for cleanup order.
+
+DaemonCount defaults to one when absent or zero.
+NoInitialDaemons true requires a zero or omitted count and sets up policy and peers without starting a daemon.
+Use AddDaemon later.
+Keep later peer changes and fault injection in the test.
+Terminate even a partial mirror before terminating either caller-owned cluster.
+Termination releases fixture resources and does not promise to undo native policies.
+
+### RBD
+
+Pool names the same initialized pool on each side.
+SourceNamespace and DestinationNamespace each default to the unnamed namespace.
+Named namespaces must already exist and can differ.
+SourceSite and DestinationSite default to source and destination and must differ.
+Scope image (default) uses Mode snapshot by default and also accepts journal.
+Scope pool enrolls journaled images and only accepts journal, its default.
+Timing.JournalPolling true selects one-second polling in journal mode on qualified releases (20.2.4 and 20.2.5).
+Omit it for native timing.
+
+### CephFS
+
+SourceFilesystem and DestinationFilesystem name existing filesystems.
+DestinationSite defaults to destination.
+Directories must list at least one absolute path, with no duplicates or nested paths after cleaning.
+Optional OriginalProcessClientFactory names a callback in MirrorBindings.OriginalProcessClientFactories for observing original daemon processes during interrupted removals.
+Omission disables the observer.
+The fixture invokes the callback at daemon setup and closes each returned Docker client.
+Decode only resolves the name.
+
 ## Conformance
 
 | Valid document and Go equivalent | Invalid variant and result |
@@ -153,7 +192,7 @@ Use a named binding for caller-owned inputs such as TLS material and test missin
 For staged operations, explain the exclusion and where to apply the setting.
 Check that new fixture carriers cannot enter the raw Customizers list as values or pointers.
 
-Review both roots in [the v1 contract tests](wire_test.go) before accepting an additive field.
+Review all roots in [the v1 contract tests](wire_test.go) before accepting an additive field.
 If a shared Go type grows a field that v1 should exclude, give the document its own restricted type and map it explicitly.
 Update the affected example and add a valid mapping and an invalid case to the conformance tests.
 Keep existing field meanings stable across additions.
