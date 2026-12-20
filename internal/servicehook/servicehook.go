@@ -31,7 +31,6 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
-	Topology([]ceph.Option) ceph.Option
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
@@ -77,6 +76,7 @@ type hooks interface {
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
 	StartupTimeout(c *ceph.Container) time.Duration
+	Topology([]ceph.Option) ceph.Option
 	Unlock(c *ceph.Container)
 }
 
@@ -297,6 +297,9 @@ func StartupContext(ctx context.Context, target string, ctr testcontainers.Conta
 // StartupTimeout bounds one fixture operation.
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }
 
+// Topology marks a sequence of ordinary options as document settings.
+func Topology(opts []ceph.Option) ceph.Option { return get().Topology(opts) }
+
 // Unlock releases the cluster mutex.
 func Unlock(c *ceph.Container) { get().Unlock(c) }
 
@@ -305,6 +308,3 @@ func Unlock(c *ceph.Container) { get().Unlock(c) }
 func WithBootstrap(kind string, fallback bool, build func() (Bootstrap, error)) ceph.Option {
 	return get().ServiceBootstrap(kind, fallback, build)
 }
-
-// Topology marks a sequence of ordinary options as document settings.
-func Topology(opts []ceph.Option) ceph.Option { return get().Topology(opts) }

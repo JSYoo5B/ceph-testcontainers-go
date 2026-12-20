@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
@@ -259,5 +260,20 @@ func (serviceHooks) StartupContext(ctx context.Context, target string, ctr testc
 
 // StartupTimeout bounds one fixture operation.
 func (serviceHooks) StartupTimeout(c *Container) time.Duration { return c.settings.startupTimeout }
+
+// Topology preserves the origin of otherwise replaceable options during
+// resolution. Only the internal document reader supplies these options.
+func (serviceHooks) Topology(opts []Option) Option {
+	return func(o *options) error {
+		o.readingTopology = true
+		defer func() { o.readingTopology = false }()
+		for _, opt := range opts {
+			if err := opt(o); err != nil {
+				return fmt.Errorf("topology: %w", err)
+			}
+		}
+		return nil
+	}
+}
 
 func (serviceHooks) Unlock(c *Container) { c.mu.Unlock() }

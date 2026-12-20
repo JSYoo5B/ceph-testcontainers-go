@@ -107,3 +107,59 @@ To direct a fault at a serving OSD, see [placement and faults](fault-injection.m
   `OperationError` / `NativeFailure` details. A failed daemon start carries a
   `StartupFailure` with the daemon's state and a redacted log tail; see
   [Errors](errors.md).
+
+## Initial topology files
+
+Copy a file from `topology/examples` at your module's Git tag into your test package.
+The module cache does not populate your working directory.
+
+| File | Expected cluster with ceph.Run |
+| --- | --- |
+| [minimal.json](../../topology/examples/minimal.json) | One MON, one MGR, two OSDs and no requested service |
+| [quorum.json](../../topology/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
+| [hosts.json](../../topology/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
+| [volumes.json](../../topology/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
+
+Use a reachable Docker engine and a supported [aggregate image or role set](releases-and-images.md#choosing-an-image).
+Supply Essential for the daemons and Client for client commands when using separate roles.
+Add CephFS or RGW for those services.
+Images, helper images, credentials and network access stay with the caller.
+Use bridge mode for regional zones.
+
+In a Go test with context ctx and caller image img, load volumes.json like this.
+
+```go
+data, err := os.ReadFile("volumes.json")
+if err != nil {
+    t.Fatal(err)
+}
+opt, err := topology.Decode(data)
+if err != nil {
+    t.Fatal(err)
+}
+cluster, err := ceph.Run(ctx, img, opt)
+if cluster != nil {
+    testcontainers.CleanupContainer(t, cluster)
+}
+if err != nil {
+    t.Fatal(err)
+}
+observer, err := ceph.Observe(cluster)
+if err != nil {
+    t.Fatal(err)
+}
+if err := observer.WaitForClean(ctx); err != nil {
+    t.Fatal(err)
+}
+if _, err := rbd.ListNamespaces(ctx, cluster, "volumes"); err != nil {
+    t.Fatal(err)
+}
+```
+
+Rename volumes to images in both the file and the client call to test a different pool.
+A generic pool with application rbd alone does not initialize its metadata.
+Pass `ceph.WithConfigFile(path)` alongside opt for [native settings](ceph-configuration.md#reserved-bootstrap-keys).
+Reserved keys still fail before startup.
+Use disjoint Go options for omitted fields.
+An explicit selection owns its setting even when equal to the default.
+For example, adding `"Count":3` beside Layout in hosts.json fails Decode with `$.OSDs: choose positive Count, None true or nonempty Layout`.
