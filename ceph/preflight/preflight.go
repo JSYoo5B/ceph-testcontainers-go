@@ -71,8 +71,9 @@ const (
 	// on the Docker host that a host-network container binds and that this
 	// process reaches.
 	CapabilityHostNetwork Capability = "host-network"
-	// CapabilityPacketCapture is capture.Start: a helper that opens a capture
-	// with NET_RAW as the image's non-root user.
+	// CapabilityPacketCapture is capture.Start: a bridge sandbox
+	// identity and a helper that opens a capture with NET_RAW as the
+	// image's non-root user.
 	CapabilityPacketCapture Capability = "capture"
 	// CapabilityIPv6 is ceph.AddressIPv6 and ceph.AddressDualStack: a
 	// dual-stack bridge whose containers get a global IPv6 address.
@@ -318,6 +319,9 @@ const (
 	// CheckKeyCaptureHelperStart is the start of the capture helper in a
 	// network namespace of its own, as the image's user with NET_RAW only.
 	CheckKeyCaptureHelperStart CheckKey = "capture.helper-start"
+	// CheckKeyCaptureSandbox checks whether the engine reports a sandbox
+	// identity for the running capture helper on a bridge.
+	CheckKeyCaptureSandbox CheckKey = "capture.sandbox"
 	// CheckKeyCaptureNetRaw is a capture that tcpdump opens on the helper's
 	// loopback with NET_RAW.
 	CheckKeyCaptureNetRaw CheckKey = "capture.net-raw"

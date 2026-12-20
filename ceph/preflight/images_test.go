@@ -46,6 +46,7 @@ func TestImageProbesShareOperationCommands(t *testing.T) {
 	}{
 		{ImageContractBlockIO, []string{"python3", "-I", "-c", control.ImageProbeScript}, `{"key":"tools","state":"observed"}`, 0, StateObserved},
 		{ImageContractBlockIO, []string{"python3", "-I", "-c", control.ImageProbeScript}, `{"key":"tools","state":"unavailable","kind":"image","missing":["dmsetup"]}`, 0, StateUnavailable},
+		{ImageContractCapture, captureprobe.ImageArgv(), `{"uid":1000,"euid":1000,"missing":[],"version":[0,"tcpdump version 4.99.5",""],"filter":[0,"compiled",""]}`, 0, StateObserved},
 		{ImageContractCapture, captureprobe.ImageArgv(), `{"uid":1000,"euid":1000,"missing":["tcpdump"]}`, 0, StateUnavailable},
 		{ImageContractNativeCommand, []string{"python3", "-I", "-c", "pass"}, "", 0, StateObserved},
 		{ImageContractNativeCommand, []string{"python3", "-I", "-c", "pass"}, "", 127, StateUnavailable},
@@ -71,7 +72,7 @@ func TestImageProbesShareOperationCommands(t *testing.T) {
 					return supervised.Report{}, nil
 				}
 			}
-			ctr := &testContainer{id: "owned", exec: command, run: run}
+			ctr := &testContainer{id: "owned", exec: command, run: run, missingSandbox: true}
 			p := &testProbes{starts: []testStart{{ctr: ctr}}}
 			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "caller/image:tag", Contract: tc.contract}})
 			if err != nil || report.Images[0].Verdict() != tc.want {

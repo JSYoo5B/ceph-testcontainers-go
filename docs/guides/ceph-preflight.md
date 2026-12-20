@@ -248,7 +248,7 @@ What each capability's helper does:
 | `io.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's backing-device resolver and guarded `io.max` apply/read/restore path, on the disposable helper's own cgroup. Removal also clears an interrupted probe. This checks access and settings, not a workload's attribution. |
 | `memory.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's guarded `memory.high` and `memory.max` apply/read/restore path, on the disposable helper's own cgroup. It establishes access and settings, not reclaim, OOM or recovery under a workload. |
 | `host-network` | A host-network container of the Ceph image that binds the host address on a port the kernel chooses: `ceph.Run`'s host port reservation, answering each connection with a fixed banner. | This process connects to it with `ceph.Run`'s banner probe and its five-second window. |
-| `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
+| `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, its own bridge network namespace. | The engine must report a sandbox identity for the running helper. Independently, the helper runs `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
 | `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
 | `immutable-object-cache` | An idle container of the Ceph image without extra mounts, which is the engine's container filesystem. | `rbd.StartImmutableObjectCache`'s reservation of the directories for the default cache path and socket, with its atomic `RENAME_NOREPLACE` probe. |
 | `kernel.rbd` | An idle container of the Ceph image as root, privileged, with the engine host's `/dev` and no network: the configuration of a mapping's client container. | Reads only: the RBD bus in sysfs, write access to its control file (`add_single_major`, or `add`), the filesystem type at `/dev` and the helper's effective `CAP_SYS_ADMIN` and user namespace. |
@@ -273,6 +273,13 @@ it was not, it names the container or bridge and `Observe` returns an error
 along with the report.
 
 ## Reading a report
+
+At helper level, a missing bridge identity makes packet capture `unavailable`
+(environment). Failed inspection leaves `capture.sandbox` `unknown` and returns
+an observation error. Both cases retain the independent loopback result in
+`capture.net-raw`. The image-only check never inspects a bridge.
+Schema 1 adds `capture.sandbox` without changing existing keys. Older reports
+without this key provide no evidence of bridge identity.
 
 Each check has a stable key, a state, the source that observed it, and for an
 unavailable one its kind and guidance. `Report.Lookup` takes the key as a
@@ -305,6 +312,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `host-network.address` | `host-network` | A host-network container binds the host address on the Docker host. |
 | `host-network.reach` | `host-network` | This process reaches that listener and reads its banner. |
 | `capture.helper-start` | `capture` | The capture helper started with `NET_RAW`. |
+| `capture.sandbox` | `capture` | The engine exposes `NetworkSettings.SandboxID` so capture can track a bridge target's namespace. |
 | `capture.net-raw` | `capture` | tcpdump opens a capture with `NET_RAW`. |
 | `ipv6.bridge` | `ipv6` | The engine creates a dual-stack bridge. |
 | `ipv6.address` | `ipv6` | A container on it has a global IPv6 address. |

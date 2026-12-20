@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 122,
+  "count": 123,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -194,6 +194,12 @@
       "current": "ceph/preflight.CheckKeyCaptureNetRaw",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyCaptureNetRaw",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyCaptureSandbox",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyCaptureSandbox",
       "decision": "baseline"
     },
     {
