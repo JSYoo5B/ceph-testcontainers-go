@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -139,15 +140,68 @@ func (f *Fixture) ZonePath(ctx context.Context, home, peer string) (fault.Replic
 		switch z.Name {
 		case home:
 			path.Home = z.cluster
-			path.Daemon = z.Gateway
+			path.Daemon = z.Gateway.Container
 		case peer:
 			path.Peer = z.cluster
-			path.PeerGateway = z.Gateway
+			path.PeerGateway = z.Gateway.Container
 		}
 	}
-	if path.Home == nil || path.Peer == nil {
+	if path.Home == nil || path.Peer == nil || path.Daemon == nil || path.PeerGateway == nil {
 		return fault.ReplicationPath{}, servicehook.Invalid(errors.New("missing multisite gateway"))
 	}
 	path.HTTPNetwork = f.httpNetwork.Name
+	selected := faulthook.MultisiteLink{
+		Home: path.Home, Peer: path.Peer, Network: path.HTTPNetwork,
+		Sender: path.Daemon.GetContainerID(), Receiver: path.PeerGateway.GetContainerID(),
+	}
+	path.Daemon = faulthook.BindMultisite(path.Daemon, func(ctx context.Context, requested faulthook.MultisiteLink) error {
+		if requested != selected {
+			return servicehook.Invalid(errors.New("modified RGW zone path"))
+		}
+		return f.checkZonePath(ctx, home, peer, selected)
+	})
 	return path, nil
+}
+
+// Check both the original enrollment and the current Docker attachments.
+// Zone names and bridge names can outlive a particular container or network.
+func (f *Fixture) checkZonePath(ctx context.Context, home, peer string, link faulthook.MultisiteLink) error {
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
+		return err
+	}
+	defer f.topologyMu.Unlock()
+	invalid := servicehook.Invalid(errors.New("stale RGW zone path"))
+	if f.closed || f.httpNetwork == nil || f.httpNetwork.Name != link.Network || f.httpNetwork.ID == "" {
+		return invalid
+	}
+	found := 0
+	for _, z := range f.zoneStates() {
+		cluster, id := link.Home, link.Sender
+		switch z.Name {
+		case home:
+		case peer:
+			cluster, id = link.Peer, link.Receiver
+		default:
+			continue
+		}
+		if z.cluster != cluster || id == "" || f.gatewayIDs[z.Name] != id || z.Gateway == nil || z.Gateway.Container == nil || z.Gateway.GetContainerID() != id {
+			return invalid
+		}
+		info, err := z.Gateway.Inspect(ctx)
+		if err != nil {
+			return err
+		}
+		if info == nil || info.NetworkSettings == nil {
+			return invalid
+		}
+		endpoint := info.NetworkSettings.Networks[link.Network]
+		if endpoint == nil || endpoint.NetworkID != f.httpNetwork.ID {
+			return invalid
+		}
+		found++
+	}
+	if found != 2 {
+		return invalid
+	}
+	return nil
 }

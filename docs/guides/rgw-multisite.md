@@ -247,7 +247,10 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   or made lossy in one direction with `ApplyZoneLinkProfile`, or cut with
   `InterruptZoneLink`.
 
-Use `Fixture.ZonePath` for the private gateway link. A multisite zone selects neither an AZ nor a site.
+Pass the path returned by `Fixture.ZonePath` unchanged to `fault.ApplySiteLinkProfile`.
+The fixture checks both live gateways and their private HTTP bridge before any
+path in the request is shaped. Obtain a new path after replacing a gateway.
+A multisite zone selects neither an AZ nor a site.
 See [replication and site faults](regional-zones.md#replication-and-site-faults) for placement and recovery.
 
 ## Related guides
