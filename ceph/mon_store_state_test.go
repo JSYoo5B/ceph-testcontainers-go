@@ -25,7 +25,7 @@ var monStoreCallers = map[string]stateCaller{
 	"startJoiningMonitor":    {"holds", nil},
 	"replaceMonitor":         {"takes", []string{"Store"}},
 	"checkGroup":             {"holds", nil},
-	"DetachMonitors":         {"takes", []string{"Store"}},
+	"detachMonitors":         {"takes", []string{"Store"}},
 	"detachMonitor":          {"holds", []string{"Store"}},
 	"currentDetachedMonitor": {"holds", []string{"Store"}},
 	// A permanent MON removal retires the removed MON's record.

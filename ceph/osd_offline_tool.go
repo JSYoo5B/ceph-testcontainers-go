@@ -59,6 +59,9 @@ func checkVolumeSubpath(ctx context.Context, docker *mobycl.Client) error {
 // start runs while the caller holds c.mu.
 func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volume, subpath, mountPath string) error {
 	t.cluster = c
+	if w := t.workspace.generation; w != nil {
+		w.users[t] = true
+	}
 	ctr, err := runContainer(ctx, image, WithIdleEntrypoint(), testcontainers.WithNoStart(),
 		testcontainers.WithName(t.name), c.startup.ownedLabel(),
 		testcontainers.WithLabels(map[string]string{offlineToolOwnerLabel: t.owner}),
@@ -188,6 +191,9 @@ func (t *offlineStoreTool) close(ctx context.Context) error {
 }
 
 func (t *offlineStoreTool) forgetInvocation() {
+	if w := t.workspace.generation; w != nil {
+		delete(w.users, t)
+	}
 	if t.invocation != nil {
 		t.cluster.native.calls.forget(t.invocation)
 		t.invocation = nil

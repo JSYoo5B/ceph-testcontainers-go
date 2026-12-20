@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 412,
+  "count": 416,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -537,6 +537,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Container.DetachMonitorsForRecovery",
+      "kind": "method",
+      "signature": "func(ctx context.Context, stores ...*DetachedOSD) (*DetachedMonitors, error)",
+      "receiver": "*Container",
+      "proposed": "ceph.Container.DetachMonitorsForRecovery",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Container.Format",
       "kind": "method",
       "signature": "func(f fmt.State, _ rune)",
@@ -792,6 +800,14 @@
       "signature": "func() []*DetachedMonitor",
       "receiver": "*DetachedMonitors",
       "proposed": "ceph.DetachedMonitors.Monitors",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.DetachedMonitors.OpenOSDOfflineTool",
+      "kind": "method",
+      "signature": "func(ctx context.Context, d *DetachedOSD, image, name string) (*OSDOfflineTool, error)",
+      "receiver": "*DetachedMonitors",
+      "proposed": "ceph.DetachedMonitors.OpenOSDOfflineTool",
       "decision": "baseline"
     },
     {
@@ -1466,6 +1482,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.MonitorOfflineTool.ReleaseWorkspace",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*MonitorOfflineTool",
+      "proposed": "ceph.MonitorOfflineTool.ReleaseWorkspace",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.MonitorOfflineTool.Run",
       "kind": "method",
       "signature": "func(ctx context.Context, command NativeCommand) (NativeCommandResult, error)",
@@ -1984,6 +2008,14 @@
       "signature": "func(ctx context.Context, newSize int64) error",
       "receiver": "*OSDOfflineTool",
       "proposed": "ceph.OSDOfflineTool.GrowBlock",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.OSDOfflineTool.ReleaseWorkspace",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*OSDOfflineTool",
+      "proposed": "ceph.OSDOfflineTool.ReleaseWorkspace",
       "decision": "baseline"
     },
     {

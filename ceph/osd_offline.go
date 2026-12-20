@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // OSDOfflineTool owns one isolated attachment to a DetachedOSD's volume-backed
@@ -50,12 +52,12 @@ func (t *OSDOfflineTool) StorePath() string { return "/store" }
 //
 //purpose:condition,native
 func (d *DetachedOSD) OpenOfflineTool(ctx context.Context, image string) (*OSDOfflineTool, error) {
-	return d.openOfflineTool(ctx, image, "")
+	return d.openOfflineTool(ctx, image, "", nil)
 }
 
 // OpenOfflineToolWithWorkspace opens an attachment like OpenOfflineTool and
 // mounts the named cluster-local directory at /work. All attachments choosing
-// the same nonblank name share read/write access until cluster termination.
+// the same nonblank name share read/write access until explicit release or cluster termination.
 // Coordinate writers and use distinct names for independent transfers.
 //
 //purpose:condition,native
@@ -63,10 +65,23 @@ func (d *DetachedOSD) OpenOfflineToolWithWorkspace(ctx context.Context, image, n
 	if strings.TrimSpace(name) == "" {
 		return nil, invalidRequest("offline workspace name must not be blank")
 	}
-	return d.openOfflineTool(ctx, image, offlineWorkspaceName(name))
+	return d.openOfflineTool(ctx, image, offlineWorkspaceName(name), nil)
 }
 
-func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace string) (*OSDOfflineTool, error) {
+// OpenOSDOfflineTool opens a prepared OSD in the named shared workspace
+// during this complete MON outage. Use it to collect maps with update-mon-db.
+// It verifies local identity without contacting MONs. Close any returned
+// tool before group recovery. Reopen still requires live validation.
+//
+//purpose:condition,native
+func (g *DetachedMonitors) OpenOSDOfflineTool(ctx context.Context, d *DetachedOSD, image, name string) (*OSDOfflineTool, error) {
+	if g == nil || len(g.members) == 0 || d == nil || d.cluster != g.members[0].cluster || strings.TrimSpace(name) == "" {
+		return nil, invalidRequest("need a prepared outage, OSD and workspace")
+	}
+	return d.openOfflineTool(ctx, image, offlineWorkspaceName(name), g)
+}
+
+func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace string, g *DetachedMonitors) (*OSDOfflineTool, error) {
 	if d == nil || d.cluster == nil {
 		return nil, invalidRequest("offline access needs a detached OSD")
 	}
@@ -86,13 +101,31 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	volume := c.fleet.stores.volumeStorage()
+	if g != nil {
+		if err := g.checkGroup(c, false); err != nil {
+			return nil, err
+		}
+		expected, ok := g.prepared[d]
+		if !ok || expected != d.store || d.checkpoint != nil {
+			return nil, invalidRequest("OSD not prepared for this outage")
+		}
+		actual, err := volume.retainedStore(ctx, d.id)
+		if err != nil {
+			return nil, err
+		}
+		if actual != expected {
+			return nil, invalidRequest("prepared OSD store changed")
+		}
+	}
 	if err := checkOSDToolMount(ctx); err != nil {
 		return nil, classify(ErrEnvironmentUnavailable, err)
 	}
-	if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
-		return nil, err
+	if g == nil {
+		if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
+			return nil, err
+		}
 	}
-	volume := c.fleet.stores.volumeStorage()
 	work, err := c.prepareOfflineWorkspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -219,31 +252,119 @@ os.close(fd)`
 	return nil
 }
 
-type offlineWorkspace struct{ volume, dir string }
+type offlineWorkspace struct {
+	volume, dir string
+	generation  *workspaceGeneration
+}
+
+// The logical name is stable. A delayed helper can only remove the unique
+// child it was given, even after a retry and reuse of the same name.
+type workspaceGeneration struct {
+	storage             *osdVolumeStorage
+	name, dir, identity string
+	users               map[*offlineStoreTool]bool
+	releasing           bool
+}
 
 // prepareOfflineWorkspace runs while the caller holds c.mu.
 func (c *Container) prepareOfflineWorkspace(ctx context.Context, workspace string) (offlineWorkspace, error) {
-	volume := c.fleet.stores.volumeStorage()
 	if workspace == "" {
 		return offlineWorkspace{}, nil
 	}
+	volume := c.fleet.stores.volumeStorage()
 	if volume == nil {
 		return offlineWorkspace{}, invalidRequest("offline workspace needs a volume-backed OSD store")
 	}
 	if err := volume.check(ctx); err != nil {
 		return offlineWorkspace{}, err
 	}
-	dir := osdVolumeHelperPath + "/" + workspace
-	if _, err := command(ctx, volume.helper, "mkdir", "-p", "--", dir); err != nil {
-		return offlineWorkspace{}, fmt.Errorf("prepare offline workspace: %w", err)
+	if volume.workspaces == nil {
+		volume.workspaces = make(map[string]*workspaceGeneration)
 	}
-	// mkdir -p follows an existing symlink, including one into a sibling store.
-	for _, args := range [][]string{{"test", "-d", dir}, {"test", "!", "-L", dir}} {
-		if _, err := command(ctx, volume.helper, args...); err != nil {
-			return offlineWorkspace{}, fmt.Errorf("offline workspace is missing or a symbolic link: %w", err)
-		}
+	w := volume.workspaces[workspace]
+	if w == nil {
+		w = &workspaceGeneration{storage: volume, name: workspace, dir: workspace + "/" + uuid.NewString(), users: make(map[*offlineStoreTool]bool)}
+	} else if w.releasing {
+		return offlineWorkspace{}, invalidRequest("retry workspace release before reuse")
 	}
-	return offlineWorkspace{volume: volume.name, dir: workspace}, nil
+	data, err := command(ctx, volume.helper, "python3", "-c", workspaceScript, osdVolumeHelperPath, w.dir, w.identity, "open")
+	if err != nil {
+		return offlineWorkspace{}, fmt.Errorf("offline workspace is missing, changed or a symbolic link: %w", err)
+	}
+	identity := strings.TrimSpace(string(data))
+	if identity == "" {
+		return offlineWorkspace{}, fmt.Errorf("missing offline workspace identity")
+	}
+	w.identity = identity
+	volume.workspaces[workspace] = w
+	return offlineWorkspace{volume: volume.name, dir: w.dir, generation: w}, nil
+}
+
+// Open the parent without following links. Python's fd-based rmtree does
+// not follow links in exported data. Serialize retries across lost replies.
+const workspaceScript = `import os, sys, fcntl, shutil, stat
+root, path, expected, action = sys.argv[1:]
+parent, child = path.split("/")
+os.chdir(root)
+if not expected:
+    try: os.mkdir(parent, 0o700)
+    except FileExistsError: pass
+fd = os.open(parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.fchdir(fd)
+if not expected: os.mkdir(child, 0o700)
+try: s = os.lstat(child)
+except FileNotFoundError:
+    if action == "release": sys.exit(0)
+    raise
+identity = "%d:%d" % (s.st_dev, s.st_ino)
+if not stat.S_ISDIR(s.st_mode) or (expected and identity != expected):
+    sys.exit("workspace identity changed")
+if action == "release":
+    if not shutil.rmtree.avoids_symlink_attacks: sys.exit("unsafe rmtree")
+    shutil.rmtree(child)
+else: print(identity)`
+
+// ReleaseWorkspace removes this tool's shared files once every attachment
+// to this generation has closed. Retry errors with a fresh context. Once
+// removal starts, the name remains unavailable until success. Later calls
+// through this handle never affect a new generation.
+//
+//purpose:lifetime
+func (t *OSDOfflineTool) ReleaseWorkspace(ctx context.Context) error {
+	if t == nil {
+		return invalidRequest("missing offline tool")
+	}
+	return t.tool.releaseWorkspace(ctx)
+}
+
+func (t *offlineStoreTool) releaseWorkspace(ctx context.Context) error {
+	if t == nil || t.cluster == nil || t.workspace.generation == nil {
+		return invalidRequest("missing offline workspace")
+	}
+	c := t.cluster
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return err
+	}
+	defer c.mu.Unlock()
+	w := t.workspace.generation
+	if w.storage.workspaces[w.name] != w {
+		return nil
+	}
+	if len(w.users) != 0 {
+		return invalidRequest("close every workspace attachment first")
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	if err := w.storage.check(ctx); err != nil {
+		return err
+	}
+	w.releasing = true
+	if _, err := command(ctx, w.storage.helper, "python3", "-c", workspaceScript, osdVolumeHelperPath, w.dir, w.identity, "release"); err != nil {
+		return fmt.Errorf("release offline workspace: %w", err)
+	}
+	delete(w.storage.workspaces, w.name)
+	return nil
 }
 
 func offlineWorkspaceName(name string) string {

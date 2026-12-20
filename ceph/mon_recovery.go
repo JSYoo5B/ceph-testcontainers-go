@@ -17,6 +17,7 @@ import (
 // Use Monitors for exclusive store access and Reopen for the whole group.
 type DetachedMonitors struct {
 	members   []*DetachedMonitor
+	prepared  map[*DetachedOSD]osdStoreIdentity
 	keyDigest [sha256.Size]byte
 	monmap    []byte
 }
@@ -33,6 +34,23 @@ func (g *DetachedMonitors) Monitors() []*DetachedMonitor { return slices.Clone(g
 //
 //purpose:condition,lifetime
 func (c *Container) DetachMonitors(ctx context.Context) (*DetachedMonitors, error) {
+	return c.detachMonitors(ctx, nil)
+}
+
+// DetachMonitorsForRecovery checks each supplied detached OSD against live
+// quorum before stopping the MONs as in DetachMonitors. Save maps and keys
+// first. Only these handles can open OSD tools through the returned group.
+// Terminate the cluster after partial detach.
+//
+//purpose:condition,lifetime
+func (c *Container) DetachMonitorsForRecovery(ctx context.Context, stores ...*DetachedOSD) (*DetachedMonitors, error) {
+	if len(stores) == 0 {
+		return nil, invalidRequest("recovery needs detached OSDs")
+	}
+	return c.detachMonitors(ctx, stores)
+}
+
+func (c *Container) detachMonitors(ctx context.Context, stores []*DetachedOSD) (*DetachedMonitors, error) {
 	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
@@ -63,6 +81,22 @@ func (c *Container) DetachMonitors(ctx context.Context) (*DetachedMonitors, erro
 		return nil, err
 	}
 	g := &DetachedMonitors{keyDigest: sha256.Sum256([]byte(clientKey(key, "mon."))), monmap: monmap}
+	g.prepared = make(map[*DetachedOSD]osdStoreIdentity, len(stores))
+	for _, d := range stores {
+		if d == nil || d.cluster != c || d.fsid != fsid {
+			return nil, invalidRequest("foreign recovery OSD")
+		}
+		if _, ok := g.prepared[d]; ok {
+			return nil, invalidRequest("duplicate recovery OSD")
+		}
+		if err := c.osdFleet().checkReopenable(d); err != nil {
+			return nil, err
+		}
+		if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
+			return nil, err
+		}
+		g.prepared[d] = d.store
+	}
 	for _, m := range mons {
 		name := m.DaemonName
 		store := c.monStores.Store(name)
@@ -85,6 +119,13 @@ func (c *Container) DetachMonitors(ctx context.Context) (*DetachedMonitors, erro
 
 // checkGroup verifies the entire generation while the caller holds c.mu.
 func (g *DetachedMonitors) checkGroup(c *Container, requireClosed bool) error {
+	if requireClosed {
+		for d := range g.prepared {
+			if d.offlineTool != nil {
+				return invalidRequest("close recovery OSD tools first")
+			}
+		}
+	}
 	for _, d := range g.members {
 		if d.group != g || (requireClosed && d.tool != nil) {
 			return invalidRequest("monitor %s has a stale group or outstanding tool", d.name)

@@ -158,3 +158,14 @@ func (t *MonitorOfflineTool) closeLocked(ctx context.Context) error {
 	}
 	return nil
 }
+
+// ReleaseWorkspace removes this generation's shared files after all OSD
+// and MON attachments close. Retry as for OSDOfflineTool.ReleaseWorkspace.
+//
+//purpose:lifetime
+func (t *MonitorOfflineTool) ReleaseWorkspace(ctx context.Context) error {
+	if t == nil {
+		return invalidRequest("missing offline tool")
+	}
+	return t.tool.releaseWorkspace(ctx)
+}
