@@ -241,6 +241,56 @@ the test harness silently substitutes an official image. Repository tests
 reuse their selected essential/aggregate image unless
 `CEPH_TEST_OFFLINE_TOOL_IMAGE` explicitly selects another toolkit.
 
+## Rebuild every MON from detached OSDs
+
+[The native rebuild test](../../internal/integration/mon_recovery_integration_test.go)
+uses three volume-backed MONs and three volume-backed BlueStore OSDs.
+This deliberately interrupts the whole cluster. Keep the cluster's
+`Terminate` cleanup registered throughout.
+
+1. While the cluster has quorum, save the binary output of
+   `ceph mon getmap -o FILE`, the shared `ceph auth get mon.` keyring and
+   the full `ceph auth export`. Protect both keyrings. An admin key alone
+   leaves out manager and client identities and can lose OSD capabilities.
+   Keep the map current until detach. The fixture retains its own copy for
+   validation. Supply the test's copy to the rebuild.
+2. Detach each OSD and use `OpenOfflineToolWithWorkspace` with the same
+   workspace name throughout. Create `/work/db` and run
+   `ceph-objectstore-tool --data-path /store --no-mon-config --op update-mon-db --mon-store-path /work/db`
+   for each OSD in turn. Close each tool. Opening OSD tools still needs a
+   live cluster.
+3. Call `group, err := cluster.DetachMonitors(ctx)`. All MON volumes and
+   addresses remain recorded by the fixture. Use the handles from
+   `group.Monitors()`. With quorum down, each permits one offline tool.
+   Individual `Reopen` is disabled. Use `OpenOfflineToolWithWorkspace`
+   to mount the same OSD workspace at `/work`. The ordinary
+   `OpenOfflineTool` does not mount it.
+4. In the first MON tool, send the map and combined keyring via
+   `NativeCommand.Input` into private temporary files. Never log the
+   commands' streams or pass keys in arguments. Run
+   `ceph-monstore-tool /work/db rebuild -- --keyring /tmp/keys --monmap /tmp/map`.
+   On **every** MON, replace only `/store/store.db` with a separate copy of
+   `/work/db/store.db`. Keep the original MON keyring and backend marker.
+   Close all tools before starting any member. Protect the workspace as
+   sensitive until cluster teardown.
+5. Call `group.Reopen(ctx)`. The original MON images must include Python 3,
+   sleep, ceph-kvstore-tool and ceph-monstore-tool for isolated inspection.
+   Reopen checks the captured map, key and RocksDB metadata before starting
+   the retained stores at their pinned addresses. It waits for full quorum.
+   On partial detach or startup failure, terminate the cluster. Check
+   `cluster.Ceph(ctx, "status")`, membership, addresses, FSID, auth and OSD
+   IDs and UUIDs before resuming the test.
+6. Restart the retained manager containers if needed to register with the
+   new manager map. A recovered map may still report a detached OSD up.
+   Only after confirming that its original process is gone and the UUID
+   matches, mark that OSD down with `ceph osd down ID`. Then call
+   `DetachedOSD.Reopen` for each and check readiness.
+
+The test owns those repairs. Rebuilding from OSD maps can lose central
+configuration, config-key entries, MDS maps and other MON-only data.
+Recheck and reapply required settings explicitly. Recorded fixture overrides
+do not prove that the recovered cluster still has those values.
+
 ## Ownership and failure
 
 Only a current detached handle can open an attachment. A consumed handle,
