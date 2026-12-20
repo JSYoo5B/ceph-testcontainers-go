@@ -78,7 +78,7 @@ Use trusted files and supply only the bindings they should be able to select.
 | ConfigFiles | Ordered array of objects with exactly one string Text (native ceph.conf) or Ref (name in Bindings.ConfigFiles). Run reads each bound path just like WithConfigFile. The same reserved keys, syntax and 64 KiB limits apply. Later entries replace earlier values across files, including adjacent WithConfigFile options. |
 | RGW[].Realm, Zonegroup, Zone | Scope strings for an existing realm. Setting a gateway scope does not provision that realm. |
 | RGW[].TLS | Name of an rgw.TLSConfig in Bindings.TLS. Omit for plain HTTP. The gateway option copies certificate and key bytes. |
-| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. Pass decoded documents and typed settings directly to their Run calls. Nesting a decoded document here is rejected. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
+| Customizers | Ordered array of names in Bindings.Customizers. Only supply raw container customizers. Pass decoded documents and typed settings directly to their Run calls. Decode rejects nested documents and fixture options, including pointers to typed options. They run on the first MON at the document's position among the other options. Preserve its bootstrap settings. |
 
 With Images.Set, pass an empty positional image or the resolved essential image.
 Without it, supply a positional image.
