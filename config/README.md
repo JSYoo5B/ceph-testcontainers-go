@@ -1,16 +1,16 @@
-# Initial topology v1
+# Fixture configuration v1
 
 Use [minimal](examples/minimal.json) for ordinary defaults, [quorum](examples/quorum.json) for MON-only tests, [hosts](examples/hosts.json) for host failure domains or [volumes](examples/volumes.json) for an initialized RBD pool.
 Use [regions](examples/regions.json) for three availability zones of one storage cluster.
 Use [realm](examples/realm.json) with DecodeMultisite to link two independent storage clusters.
 Copy the file from the same Git tag as your module into your test package.
-Read it with os.ReadFile or embed its bytes.
+We suggest naming it `ceph-testcontainers.json`. Read it with os.ReadFile or embed its bytes.
 Pass the result of Decode as one option to ceph.Run or a service wrapper.
 A logical host is a CRUSH bucket on the fixture engine, with no implication about physical co-location.
 
 ## Wire contract
 
-Use the [cluster guide](../docs/guides/cluster.md#initial-topology-files) and [Go example](example_test.go) to load a file.
+Use the [cluster guide](../docs/guides/cluster.md#fixture-configuration-files) and [Go example](example_test.go) to load a file.
 The closed JSON object keeps types explicit and needs only standard library tokens for duplicate detection.
 Three generated placements need only `{"Version":1,"OSDs":{"Count":3}}`.
 An ordered Layout can express h1, h2, h1 without grouping by host and losing order.
@@ -99,7 +99,7 @@ For example, this file supplies every role from one image and requests a named T
 Resolve names in Go before using the standard startup and cleanup sequence.
 
 ```go
-opt, err := topology.Decode(data, topology.Bindings{
+opt, err := config.Decode(data, config.Bindings{
     ConfigFiles: map[string]string{"site": configPath},
     TLS: map[string]rgw.TLSConfig{"listener": tlsConfig},
     Customizers: map[string]testcontainers.ContainerCustomizer{

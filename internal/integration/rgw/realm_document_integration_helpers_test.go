@@ -9,19 +9,19 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 )
 
 func testRealmDocument(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	data, err := os.ReadFile("../../../topology/examples/realm.json")
+	data, err := os.ReadFile("../../../config/examples/realm.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, gateway, clusters := rgwTopologyClusters(t, ctx, 2, false)
-	opt, err := topology.DecodeMultisite(data, map[string]*ceph.Container{"america": clusters[0], "europe": clusters[1]})
+	opt, err := config.DecodeMultisite(data, map[string]*ceph.Container{"america": clusters[0], "europe": clusters[1]})
 	if err != nil {
 		t.Fatal(err)
 	}

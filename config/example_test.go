@@ -1,4 +1,4 @@
-package topology_test
+package config_test
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 )
 
 // Register cleanup even if Run returns a startup error. This example uses
@@ -18,7 +18,7 @@ func ExampleDecode() {
 	if err != nil {
 		panic(err)
 	}
-	opt, err := topology.Decode(data)
+	opt, err := config.Decode(data)
 	if err != nil {
 		panic(err)
 	}

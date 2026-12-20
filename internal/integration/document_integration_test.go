@@ -6,6 +6,6 @@ package integration_test
 
 import "testing"
 
-func TestTopologyDocument(t *testing.T)        { testTopologyDocument(t) }
-func TestTopologyDocumentPartial(t *testing.T) { testTopologyDocumentPartial(t) }
-func TestTopologyDocumentRegions(t *testing.T) { testDocumentRegions(t) }
+func TestFixtureConfig(t *testing.T)        { testFixtureConfig(t) }
+func TestFixtureConfigPartial(t *testing.T) { testFixtureConfigPartial(t) }
+func TestFixtureConfigRegions(t *testing.T) { testDocumentRegions(t) }

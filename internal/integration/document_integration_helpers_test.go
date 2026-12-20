@@ -13,27 +13,27 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
-	"github.com/JSYoo5B/ceph-testcontainers-go/topology"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func fileOption(t *testing.T, name string) testcontainers.ContainerCustomizer {
 	t.Helper()
-	data, err := os.ReadFile("../../topology/examples/" + name + ".json")
+	data, err := os.ReadFile("../../config/examples/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	opt, err := topology.Decode(data)
+	opt, err := config.Decode(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return opt
 }
 
-func testTopologyDocument(t *testing.T) {
+func testFixtureConfig(t *testing.T) {
 	hosts := ceph.ClusterConfig{}.WithMonitorCount(3).WithInitialOSDs(ceph.OSDConfig{Host: "h1"}, ceph.OSDConfig{Host: "h2"}, ceph.OSDConfig{Host: "h3"}).WithPoolDefaults(3, 2).WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados", FailureDomain: "host"})
 	for _, tc := range []struct {
 		name     string
@@ -167,7 +167,7 @@ func checkVolumeClient(t *testing.T, ctx context.Context, c *ceph.Container, ima
 	harness.VerifyRBDBytes(t, ctx, client, "volumes/probe", []byte("topology"))
 }
 
-func testTopologyDocumentPartial(t *testing.T) {
+func testFixtureConfigPartial(t *testing.T) {
 	image, opts := harness.IntegrationImages(t)
 	c, err := ceph.Run(t.Context(), image, append(opts, fileOption(t, "minimal"), ceph.WithStartupTimeout(15*time.Second), testcontainers.WithEntrypoint("/bin/sh", "-c", "exit 23"))...)
 	if c != nil {
