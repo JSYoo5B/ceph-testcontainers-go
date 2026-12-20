@@ -1,0 +1,355 @@
+//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_osd_volume_storage))))
+
+//ci: timeout=30m job-timeout=40 image-roles=essential,client
+
+package integration_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+func recoveryCluster(t *testing.T, ctx context.Context) (*ceph.Container, *ceph.OSDContainer) {
+	t.Helper()
+	image, opts := harness.IntegrationImages(t)
+	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(256<<20)))
+	c, err := ceph.Run(ctx, image, opts...)
+	if c != nil {
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			if err := c.Terminate(cleanup); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := c.AddOSD(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CreatePool(ctx, ceph.PoolConfig{Name: "recover", Application: "rados", Replicas: 1, MinSize: 1, PGNum: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ObserveCluster(c).WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	osdVolumeData(t, ctx, c, "recover", "seed")
+	_, err = override.SetOSDFlag(ctx, c, ceph.OSDFlagNoOut, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, o
+}
+
+func offlineRecoveryRun(t *testing.T, ctx context.Context, tool *ceph.OSDOfflineTool, args ...string) string {
+	t.Helper()
+	r, err := tool.Run(ctx, ceph.NativeCommand{Argv: args, Timeout: 2 * time.Minute, MaxStdout: 4 << 20, MaxStderr: 1 << 20})
+	if err != nil || r.ExitCode != 0 || !r.Complete() {
+		t.Fatalf("%s exit=%d err=%v stderr=%s", args[0], r.ExitCode, err, r.Stderr)
+	}
+	return string(r.Stdout)
+}
+
+func recoveryAbort(t *testing.T, ctx context.Context, o *ceph.OSDContainer) string {
+	t.Helper()
+	if o == nil || o.Container == nil {
+		t.Fatal("daemon launch missing")
+	}
+	state, err := o.State(ctx)
+	if err != nil || state.Running || state.ExitCode == 0 {
+		t.Fatalf("expected aborted daemon: %+v %v", state, err)
+	}
+	logs, err := o.Logs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = logs.Close() }()
+	data, err := io.ReadAll(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func exhaustRecoveryOSD(t *testing.T, ctx context.Context, c *ceph.Container, o *ceph.OSDContainer) {
+	t.Helper()
+	_, err := override.SetFullRatios(ctx, c, ceph.FullRatios{NearFull: .98, BackfillFull: .99, Full: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = override.SetConfig(ctx, c, ceph.ConfigSetting{Section: "osd", Name: "osd_failsafe_full_ratio", Value: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := c.ControlContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.ExecOutput(t, ctx, ctl, "python3", "-c", `import rados
+with rados.Rados(conffile="/etc/ceph/ceph.conf",conf={"rados_osd_op_timeout":"10"}) as c:
+    with c.open_ioctx("recover") as io:
+        for n in range(80):
+            try:
+                io.write_full("fill-%d"%n,b"x"*(4<<20))
+            except rados.Error:
+                break`)
+	log := recoveryAbort(t, ctx, o)
+	if !strings.Contains(log, "_do_alloc_write") || !strings.Contains(log, "No space left on device") {
+		t.Fatalf("missing allocator failure: %s", log)
+	}
+	t.Log("allocator abort: _do_alloc_write ENOSPC")
+	// An aborted singleton has no surviving peer to report its failure.
+	harness.MustCeph(t, ctx, c, "osd", "down", strconv.Itoa(o.ID))
+}
+
+func TestOSDOfflineGrowth(t *testing.T) {
+	for _, mode := range []string{"growth-only", "expanded", "healthy"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
+			defer cancel()
+			c, o := recoveryCluster(t, ctx)
+			if mode != "healthy" {
+				exhaustRecoveryOSD(t, ctx, c, o)
+			}
+			d, err := o.Detach(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			image := harness.OfflineToolImage(t, c)
+			tool, err := d.OpenOfflineTool(ctx, image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "healthy" {
+				for _, change := range []string{
+					"os.truncate(p, s.st_size+4096)",
+					"os.rename(p,p+'.saved'); open(p,'wb').truncate(s.st_size)",
+				} {
+					offlineRecoveryRun(t, ctx, tool, "python3", "-c", "import os; p='/store/block'; s=os.stat(p); "+change)
+					if err := tool.GrowBlock(ctx, 512<<20); err == nil || !strings.Contains(err.Error(), "store changed") {
+						t.Fatalf("accepted altered block: %v", err)
+					}
+					offlineRecoveryRun(t, ctx, tool, "python3", "-c", `import os
+p="/store/block"
+if os.path.exists(p+".saved"):
+    os.replace(p+".saved",p)
+else:
+    os.truncate(p,256<<20)`)
+				}
+			}
+			if err := tool.GrowBlock(ctx, 128<<20); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatal("shrink", err)
+			}
+			if err := tool.GrowBlock(ctx, 512<<20); err != nil {
+				t.Fatal(err)
+			}
+			if err := tool.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			tool, err = d.OpenOfflineTool(ctx, image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "growth-only" {
+				t.Log(offlineRecoveryRun(t, ctx, tool, "ceph-bluestore-tool", "bluefs-bdev-expand", "--path", "/store"))
+			}
+			if err := tool.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			boot, stop := context.WithTimeout(ctx, 75*time.Second)
+			defer stop()
+			next, err := d.Reopen(boot)
+			if mode == "growth-only" {
+				if err == nil {
+					t.Fatal("exhausted store mounted without expansion")
+				}
+				log := recoveryAbort(t, ctx, next)
+				if !strings.Contains(log, "BlueRocksEnv") && !strings.Contains(log, "bluefs enospc") {
+					t.Fatalf("missing BlueFS abort: %s", log)
+				}
+				t.Log("growth admitted; native BlueFS mount aborted")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.ID != o.ID {
+				t.Fatal("changed OSD")
+			}
+			osdVolumeData(t, ctx, c, "recover", "expanded")
+			for {
+				df, err := c.Ceph(ctx, "osd", "df", "--format", "json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var result struct {
+					Nodes []struct {
+						ID int
+						KB int64
+					}
+				}
+				if err := json.Unmarshal(df, &result); err != nil {
+					t.Fatal(err)
+				}
+				for _, node := range result.Nodes {
+					if node.ID == o.ID && node.KB > 256<<10 {
+						t.Logf("capacity %d KiB", node.KB)
+						return
+					}
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("capacity unchanged %s", df)
+				case <-time.After(time.Second):
+				}
+			}
+		})
+	}
+}
+
+func TestOSDOfflineWorkspace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
+	defer cancel()
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = docker.Close() }()
+	before, _ := osdVolumeInventory(t, ctx, docker.Client)
+	c, first := recoveryCluster(t, ctx)
+	second, err := c.AddOSD(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ObserveCluster(c).WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := c.ControlContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.ExecOutput(t, ctx, ctl, "python3", "-c", `import rados
+with rados.Rados(conffile="/etc/ceph/ceph.conf",conf={"rados_osd_op_timeout":"30"}) as c:
+    with c.open_ioctx("recover") as io:
+        for n in range(17):
+            io.write_full("bulk-%d"%n,bytes([n+1])*(4<<20))`)
+	data, err := c.Ceph(ctx, "osd", "map", "recover", "bulk-0", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mapping struct {
+		PGID   string
+		Acting []int
+	}
+	if err := json.Unmarshal(data, &mapping); err != nil || len(mapping.Acting) != 1 || mapping.PGID == "" {
+		t.Fatalf("map: %s %v", data, err)
+	}
+	if mapping.Acting[0] == second.ID {
+		first, second = second, first
+	}
+	src, err := first.Detach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, err := second.Detach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := harness.OfflineToolImage(t, c)
+	checkpoint, err := src.Checkpoint(ctx, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "pg-moves"
+	tool, err := src.OpenOfflineToolWithWorkspace(ctx, image, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tool.GrowBlock(ctx, 512<<20); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal("growth with checkpoint", err)
+	}
+	offlineRecoveryRun(t, ctx, tool, "python3", "-c", `import os,sys
+assert not os.path.exists("/tc/osd-volume")
+assert not os.path.exists("/work/../ceph-"+sys.argv[1])
+assert not any(name.startswith(".checkpoint-") for name in os.listdir("/work"))
+assert open("/store/whoami").read().strip()==sys.argv[2]`, strconv.Itoa(dst.ID()), strconv.Itoa(src.ID()))
+	if _, err := src.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal("reopen while attached", err)
+	}
+	const binary = "ceph-objectstore-tool"
+	const file = "/work/export"
+	offlineRecoveryRun(t, ctx, tool, binary, "--data-path", "/store", "--no-mon-config", "--pgid", mapping.PGID, "--op", "export", "--file", file)
+	size, err := strconv.Atoi(strings.TrimSpace(offlineRecoveryRun(t, ctx, tool, "stat", "-c", "%s", file)))
+	if err != nil || size <= 64<<20 {
+		t.Fatal("small export", size, err)
+	}
+	t.Logf("export bytes=%d source=%d destination=%d", size, src.ID(), dst.ID())
+	if err := tool.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpoint.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkIsolation := func(other *ceph.OSDOfflineTool, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		offlineRecoveryRun(t, ctx, other, "python3", "-c", `import os
+assert not os.path.exists("/work/export")
+assert not os.path.exists("/tc/osd-volume")`)
+		if err := other.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkIsolation(dst.OpenOfflineTool(ctx, image))
+	checkIsolation(dst.OpenOfflineToolWithWorkspace(ctx, image, "other"))
+	other, o := recoveryCluster(t, ctx)
+	isolated, err := o.Detach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkIsolation(isolated.OpenOfflineToolWithWorkspace(ctx, image, name))
+	if err := other.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tool, err = dst.OpenOfflineToolWithWorkspace(ctx, image, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineRecoveryRun(t, ctx, tool, binary, "--data-path", "/store", "--no-mon-config", "--op", "import", "--file", file)
+	offlineRecoveryRun(t, ctx, tool, "python3", "-c", `import json,subprocess,sys
+cmd=["ceph-objectstore-tool","--data-path","/store","--no-mon-config","--pgid",sys.argv[1]]
+objects={}
+for line in subprocess.check_output(cmd+["--op","list"]).splitlines():
+    pg,obj=json.loads(line)
+    if pg==sys.argv[1]:
+        objects[obj["oid"]]=obj
+for n in range(17):
+    obj=objects["bulk-%d"%n]
+    data=subprocess.check_output(cmd+[json.dumps(obj),"get-bytes","-"])
+    assert data==bytes([n+1])*(4<<20),n`, mapping.PGID)
+	if err := c.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := osdVolumeInventory(t, ctx, docker.Client)
+	if !slices.Equal(before, after) {
+		t.Fatal("workspace volume leaked")
+	}
+}
