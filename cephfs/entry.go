@@ -190,3 +190,16 @@ func cloneCephFSConfig(config Config) Config {
 	}
 	return config
 }
+
+// AdminTarget resolves an intact daemon while the cluster topology is locked.
+func (r *filesystemRegistry) AdminTarget(name string) testcontainers.Container {
+	for _, fs := range r.byName {
+		if fs == nil {
+			continue
+		}
+		if target := fs.fleet().adminTarget(name); target != nil {
+			return target
+		}
+	}
+	return nil
+}

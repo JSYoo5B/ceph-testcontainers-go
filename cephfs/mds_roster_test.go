@@ -160,7 +160,7 @@ var mdsRosterOwnerHeld = map[string]bool{
 	"timingSnapshot":                true,
 	"completedMDSReplacementCohort": true, "checkMDSReplacementOwner": true,
 	"checkMDSReplacementPartial": true, "checkOwnedMDS": true, "embeddedOwned": true, "registryHolds": true,
-	"decodeStoppedMDSScope": true, "verifyStoppedMDSSurvivors": true, "readStoppedMDSScope": true, "ConfigTargets": true,
+	"decodeStoppedMDSScope": true, "verifyStoppedMDSSurvivors": true, "readStoppedMDSScope": true, "ConfigTargets": true, "AdminTarget": true, "adminTarget": true,
 	"admitMDSReplacement": true, "admitStoppedMDSRemoval": true, "reattestStoppedMDS": true, "confirmStoppedMDSRemoved": true,
 	"checkScaleOwner": true, "removeAll": true, "addConfigTargets": true, "ownedNames": true, "unpublishMDS": true,
 }

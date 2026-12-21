@@ -139,3 +139,13 @@ func (f mdsFleet) addConfigTargets(targets map[string]testcontainers.Container) 
 		}
 	}
 }
+
+// adminTarget resolves a registered original handle under the topology lock.
+func (f mdsFleet) adminTarget(name string) testcontainers.Container {
+	for _, d := range f.mds.roster.members() {
+		if d != nil && d.identity != nil && !d.identity.removed && name == "mds."+d.identity.name && f.checkOwnedMDS(d, d.identity) == nil {
+			return d.identity.container
+		}
+	}
+	return nil
+}

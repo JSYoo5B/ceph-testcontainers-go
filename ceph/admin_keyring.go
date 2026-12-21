@@ -19,7 +19,7 @@ import (
 // uses the key for future launches. Reacquire ControlContainer and
 // ClientContainer afterwards. Startup facts and default daemon images stay
 // unchanged. Existing service containers (including RGW and MDS) keep
-// their old admin files, as do caller-owned clients. Refresh them separately.
+// their old admin files, as do caller-owned clients. Use RefreshServiceAdminKeyring for each owned MDS or RGW.
 // New services need images that can read the adopted key.
 //
 // Quiesce commands and clients first and keep all core daemons running.
@@ -77,6 +77,8 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	_, old := c.bootstrap.clones()
 	ledger.authRecords.addSecret(clientKey(old, "client.admin"))
 	ledger.authRecords.addSecret(key)
+	generation := c.serviceAdminGeneration()
+	generation.begin(old, entry)
 	c.bootstrap.publishKeyring(entry)
 	if client := c.toolkit.current(); client != nil {
 		if err := client.Terminate(ctx); !onlyMissingHostResource(err) {
@@ -125,6 +127,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 			return err
 		}
 	}
+	generation.ready = true
 	return nil
 }
 
