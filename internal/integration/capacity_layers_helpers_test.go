@@ -162,6 +162,18 @@ const (
 // counts as spillover: BlueFS allocates in large units and keeps a reserve.
 const dbSpillSlack = int64(16 << 20)
 
+// The dedicated file layout on these two builds excludes the label
+// and (on DB only) the BlueFS superblock from perf totals.
+func dbPerfTotals(version string, rawDB, rawWAL, wantDB, wantWAL int64) (int64, int64, error) {
+	if rawDB != wantDB || rawWAL != wantWAL {
+		return 0, 0, fmt.Errorf("raw DB/WAL sizes %d/%d, want %d/%d", rawDB, rawWAL, wantDB, wantWAL)
+	}
+	if version == "17.2.8" || version == "18.2.8" {
+		return rawDB - 8192, rawWAL - 4096, nil
+	}
+	return rawDB, rawWAL, nil
+}
+
 // judgeDBCapacity compares BlueFS usage before and after the metadata
 // workload. Spillover needs the DB and WAL devices that the run configured,
 // slow use that grew, a DB device within dbSpillSlack of its size, and the
