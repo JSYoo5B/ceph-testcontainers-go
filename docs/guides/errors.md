@@ -2,16 +2,14 @@
 
 ## Introduction
 
-A fixture call can fail for different reasons, and a test usually needs to
-react differently to each:
+A test can respond differently to each reason a fixture call fails.
 
-- the request was wrong, or the state of the fixture forbids it;
-- the Ceph release on the target does not have the feature;
-- the fixture leaves a compatibility path unimplemented.
-- the image does not have a tool that the operation needs, or an optional
-  extension was not selected;
-- the Docker engine, host or kernel cannot provide what the operation needs;
-- the native command ran and Ceph refused it or failed.
+- The request is invalid or the fixture's state forbids it.
+- The target's Ceph release lacks the feature.
+- The fixture leaves a compatibility path unimplemented.
+- The image lacks a required tool or the caller omitted an optional extension.
+- The Docker engine, host or kernel cannot provide what the operation needs.
+- The native command ran and failed.
 
 Use `errors.Is` to match the six categories and `errors.As` to read typed
 details. Avoid matching error text.
