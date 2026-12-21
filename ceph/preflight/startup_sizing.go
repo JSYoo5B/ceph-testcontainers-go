@@ -43,6 +43,9 @@ func EstimateStartup(input StartupPlan, b ResourceBudget, image string, opts ...
 	if reason != "" {
 		return SizingReport{Budget: b, Unsupported: reason}
 	}
+	if s.Regional {
+		return SizingReport{Budget: b, Unsupported: "regional overhead requires the measured RBD profile"}
+	}
 	if input.Clusters == 0 {
 		input.Clusters = 1
 	}

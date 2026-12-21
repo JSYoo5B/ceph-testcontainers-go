@@ -12,6 +12,8 @@ var (
 // Snapshot carries only demand inputs. No credentials or raw options cross
 // the boundary.
 type Snapshot struct {
+	Regional, RBDPool bool
+
 	Monitors, Managers, OSDs, PGs     int
 	Active, Replay, Standby, Gateways int
 	Store, Benchmark, Release         string

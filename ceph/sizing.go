@@ -57,11 +57,19 @@ func resolveDemand(image string, opts []testcontainers.ContainerCustomizer) (fix
 			return s, "unmeasured service configuration"
 		}
 	}
-	if o.hostNetwork || o.separateClusterNetwork || o.addressFamily != AddressIPv4 || o.zones.enabled() {
+	if o.hostNetwork || o.separateClusterNetwork || o.addressFamily != AddressIPv4 {
 		return s, "unmeasured network layout or regional overhead"
 	}
 	if len(o.userConfig) > 0 || len(o.clock.monitors) > 0 {
 		return s, "custom tuning or clock instrumentation has unknown demand"
+	}
+	s.Regional = o.zones.enabled()
+	if s.Regional && !measuredBoundary(o) {
+		return s, "unmeasured regional placement or helper"
+	}
+	if len(o.services) == 1 && o.services[0].Kind() == "rbd" && len(o.services[0].InitialPools()) == 1 && len(o.pools) == 1 {
+		p := o.pools[0]
+		s.RBDPool = p.Name == "rbd" && p.PGNum == 8 && p.FailureDomain == "osd" && p.DeviceClass == ""
 	}
 	s.Release = splitRelease(*o.imageSet)
 	if s.Release == "" {
@@ -87,4 +95,20 @@ func splitRelease(images ImageSet) string {
 		}
 	}
 	return ""
+}
+
+// measuredBoundary matches the two-zone sample: MON, MGR and one OSD
+// at quorum, with the remaining OSDs across the boundary.
+func measuredBoundary(o options) bool {
+	z := o.zones
+	if len(z.names) != 2 || len(z.monitors)+len(z.managers) != 0 || z.helperImage != "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1" {
+		return false
+	}
+	local := 0
+	for _, d := range o.initialOSDs {
+		if d.Zone == z.quorum {
+			local++
+		}
+	}
+	return local == 1
 }
