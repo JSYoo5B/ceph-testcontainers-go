@@ -84,7 +84,7 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 	osd := clusteraccess.OSDs(t, source)[0]
 	// The status reports the local snapshot a little after its bytes arrive.
 	synced, err := harness.Observe(ctx, time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (rbdMirrorProgress, bool, error) {
-		progress, err := rbdMirrorImageProgress(probeCtx, mirror, "cut")
+		progress, err := rbdMirrorImageProgress(probeCtx, mirror, "cut", true)
 		return progress, err == nil && progress.Remote != 0 && progress.Local == progress.Remote, err
 	})
 	if err != nil {
@@ -138,7 +138,7 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 	harness.RBDMultiClusterWaitMirror(t, ctx, destinationClient, image, after)
 	took := time.Since(restored)
 	reported, err := harness.Observe(ctx, time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (rbdMirrorProgress, bool, error) {
-		progress, err := rbdMirrorImageProgress(probeCtx, mirror, "cut")
+		progress, err := rbdMirrorImageProgress(probeCtx, mirror, "cut", false)
 		return progress, err == nil && progress.Remote > baseline.Remote && progress.Local == progress.Remote, err
 	})
 	if err != nil {
@@ -166,7 +166,7 @@ type rbdMirrorProgress struct {
 // and decodes the JSON after "replaying, " in its description.
 func rbdMirrorSnapshotProgress(t *testing.T, ctx context.Context, mirror *rbdmirror.Container, image string) rbdMirrorProgress {
 	t.Helper()
-	progress, err := rbdMirrorImageProgress(ctx, mirror, image)
+	progress, err := rbdMirrorImageProgress(ctx, mirror, image, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +174,15 @@ func rbdMirrorSnapshotProgress(t *testing.T, ctx context.Context, mirror *rbdmir
 }
 
 // rbdMirrorImageProgress is rbdMirrorSnapshotProgress that returns its error.
-func rbdMirrorImageProgress(ctx context.Context, mirror *rbdmirror.Container, image string) (rbdMirrorProgress, error) {
+func rbdMirrorImageProgress(ctx context.Context, mirror *rbdmirror.Container, image string, initial bool) (rbdMirrorProgress, error) {
 	status, err := mirror.ImageStatus(ctx, image)
 	if err != nil {
 		return rbdMirrorProgress{}, fmt.Errorf("mirror status of %s: %w", image, err)
+	}
+	// Quincy can publish the first status after the destination bytes arrive.
+	// Only the bounded baseline observation may wait for that publication.
+	if initial && status.State == "down+unknown" && status.Description == "status not found" && status.LastUpdate == "" {
+		return rbdMirrorProgress{State: status.State}, nil
 	}
 	_, detail, ok := strings.Cut(status.Description, ", ")
 	var progress rbdMirrorProgress
