@@ -492,3 +492,24 @@ func TestSecondFaultStopAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestSecondFaultSettings(t *testing.T) {
+	names := []string{"osd_op_queue", "osd_recovery_sleep", "osd_recovery_sleep_degraded"}
+	for n := 0; n <= len(names); n++ {
+		settings, err := secondFaultSettings(names[:n])
+		if n < 2 {
+			if err == nil {
+				t.Errorf("accepted %v", names[:n])
+			}
+			continue
+		}
+		if err != nil || len(settings) != n {
+			t.Fatalf("settings %v: %v", settings, err)
+		}
+		for i, setting := range settings {
+			if setting.Name != names[i] || setting.Section != "osd" || setting.Value != []string{"wpq", "0.5", "0.5"}[i] {
+				t.Errorf("wrong setting for %s", names[i])
+			}
+		}
+	}
+}
