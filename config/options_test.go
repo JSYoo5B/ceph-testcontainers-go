@@ -119,3 +119,31 @@ func TestWrapperDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInitialServiceZones(t *testing.T) {
+	const base = `"OSDs":{"Layout":[{"Zone":"a"}]},"Zones":{"Names":["a","b"],"QuorumZone":"a","HelperImage":"helper",`
+	const services = `,"CephFS":[{"StandbyMDS":1,"StandbyReplay":true}],"RGW":[{}]`
+	const mds = `"MDS":[{"Name":"tc-cephfs-1","Zone":"b"}]`
+	const gateway = `"Gateways":[{"Name":"default","Zone":"a"}]`
+	valid := option(t, base+mds+","+gateway+"}"+services)
+	request(t, context.Canceled, valid)
+	for _, other := range []ceph.ZoneConfig{ceph.ZoneConfig{}.WithGatewayZones(), ceph.ZoneConfig{}.WithMDSZones()} {
+		request(t, ceph.ErrInvalidRequest, valid, ceph.WithZoneConfig(other))
+		request(t, ceph.ErrInvalidRequest, ceph.WithZoneConfig(other), valid)
+	}
+	for _, bad := range []string{
+		mds + "}", gateway + "}", mds + `},"CephFS":[{"NoInitialMDS":true}]`,
+		`"MDS":[{"Name":"tc-cephfs-0","Zone":"a"}]}` + services,
+		`"MDS":[{"Name":"a","Zone":"a"},{"Name":"a","Zone":"b"}]}` + services,
+		`"MDS":[{"Name":"a","Zone":"c"}]}` + services,
+		`"Gateways":[{"Name":"other","Zone":"a"}]}` + services,
+		`"Gateways":[{"Name":"default","Zone":"c"}]}` + services,
+		`"Gateways":[{"Name":"default","Zone":"a"},{"Name":"default","Zone":"a"}]}` + services,
+	} {
+		request(t, ceph.ErrInvalidRequest, option(t, base+bad))
+	}
+	placements := []ceph.DaemonZone{{Name: "files-2", Zone: "b"}}
+	zones := ceph.ZoneConfig{}.WithMDSZones(placements...)
+	placements[0].Name = "missing"
+	request(t, context.Canceled, option(t, base+gateway+`},"RGW":[{}],"CephFS":[{"Name":"files","ActiveMDS":2,"StandbyMDS":1}]`), ceph.WithZoneConfig(zones))
+}

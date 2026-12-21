@@ -8,8 +8,12 @@
     "QuorumZone": "central",
     "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1",
     "Monitors": [{"Name":"a","Zone":"east"}, {"Name":"b","Zone":"west"}, {"Name":"c","Zone":"central"}],
-    "Managers": [{"Name":"a","Zone":"east"}, {"Name":"b","Zone":"west"}]
+    "Managers": [{"Name":"a","Zone":"east"}, {"Name":"b","Zone":"west"}],
+    "MDS": [{"Name": "a", "Zone": "east"}, {"Name": "tc-cephfs-1", "Zone": "west"}],
+    "Gateways": [{"Name": "edge", "Zone": "west"}]
   },
+  "CephFS": [{"StandbyMDS": 1, "StandbyReplay": true}],
+  "RGW": [{}, {"Name": "edge"}],
   "Network": {"AddressFamily":"ipv4", "SeparateClusterNetwork":true},
   "OSDs": {"Layout": [
     {"Host":"east-1", "Zone":"east"},

@@ -14,6 +14,8 @@ const (
 	zoneHelperImage
 	zoneMonitors
 	zoneManagers
+	zoneMDS
+	zoneGateways
 )
 
 // ZoneConfig is the logical availability zone group of the Ceph
@@ -36,7 +38,9 @@ const (
 // directly. fault.ApplyZoneProfile shapes or cuts what one router forwards.
 //
 // MONs and MGRs default to the quorum zone, as do the separate control
-// CLI and built-in client. A shared CLI follows mon.a. Service daemons default to it. Each OSD uses OSDConfig.Zone.
+// CLI and built-in client. A shared CLI follows mon.a. Initial services use the quorum
+// zone unless WithMDSZones or WithGatewayZones selects a different one.
+// Each OSD uses OSDConfig.Zone.
 // For a caller's WithClient or ClientConfig.WithIdentity container, supply
 // Container.WithZone explicitly. Otherwise enrollment fails after startup
 // and the caller must terminate the returned container. All zones share
@@ -49,11 +53,11 @@ const (
 // the same method replaces the earlier one; Run refuses a field that two
 // WithZoneConfig options both set.
 type ZoneConfig struct {
-	set                zoneField
-	zones              []string
-	quorum             string
-	helperImage        string
-	monitors, managers []DaemonZone
+	set                               zoneField
+	zones                             []string
+	quorum                            string
+	helperImage                       string
+	monitors, managers, mds, gateways []DaemonZone
 }
 
 // WithZones declares the logical availability zones, at least two distinct
@@ -92,6 +96,28 @@ func (z ZoneConfig) WithManagerZones(placements ...DaemonZone) ZoneConfig {
 	return z
 }
 
+// WithMDSZones places initial MDS daemons by ID, independent of rank or
+// standby state. Use <filesystem>-<zero-based index>, except that the first
+// tc-cephfs daemon is a. Omitted IDs use the quorum zone.
+//
+//purpose:construction
+func (z ZoneConfig) WithMDSZones(placements ...DaemonZone) ZoneConfig {
+	z.set |= zoneMDS
+	z.mds = slices.Clone(placements)
+	return z
+}
+
+// WithGatewayZones places initial gateways by name (default for an unnamed
+// gateway). This does not select an RGW realm zone. Omitted names use the
+// quorum zone.
+//
+//purpose:construction
+func (z ZoneConfig) WithGatewayZones(placements ...DaemonZone) ZoneConfig {
+	z.set |= zoneGateways
+	z.gateways = slices.Clone(placements)
+	return z
+}
+
 // WithQuorumZone selects the default MON, MGR, service and client zone.
 // It does not predict live quorum membership.
 //
@@ -126,11 +152,11 @@ func WithZoneConfig(zones ZoneConfig) Option {
 // zoneSettings is the zone part of the cluster settings. A cluster without
 // zones has the zero value.
 type zoneSettings struct {
-	names              []string
-	quorum             string
-	helperImage        string
-	monitors, managers []DaemonZone
-	set                zoneField
+	names                             []string
+	quorum                            string
+	helperImage                       string
+	monitors, managers, mds, gateways []DaemonZone
+	set                               zoneField
 }
 
 // enabled reports a cluster with zones.
@@ -185,6 +211,12 @@ func (z ZoneConfig) apply(o *options) error {
 	if z.set&zoneManagers != 0 {
 		o.zones.managers = slices.Clone(z.managers)
 	}
+	if z.set&zoneMDS != 0 {
+		o.zones.mds = slices.Clone(z.mds)
+	}
+	if z.set&zoneGateways != 0 {
+		o.zones.gateways = slices.Clone(z.gateways)
+	}
 	o.zones.set |= z.set
 	return nil
 }
@@ -204,6 +236,10 @@ func zoneFieldName(f zoneField) string {
 		return "quorum zone"
 	case f&zoneMonitors != 0:
 		return "monitor placement"
+	case f&zoneMDS != 0:
+		return "MDS placement"
+	case f&zoneGateways != 0:
+		return "gateway placement"
 	case f&zoneManagers != 0:
 		return "manager placement"
 	default:
@@ -267,6 +303,38 @@ func validateZones(settings options) error {
 	for i, osd := range settings.initialOSDs {
 		if !z.declares(osd.Zone) {
 			return fmt.Errorf("initial OSD %d is in zone %q, not one of the zones %v", i, osd.Zone, z.names)
+		}
+	}
+	return nil
+}
+
+type initialDaemonPlacer interface{ PlaceInitialDaemon(string, string) bool }
+
+// Bind only after service preparation has resolved default names and counts.
+// The bootstrap owns the assignments so later staged starts do not inherit them.
+func (z zoneSettings) placeServices(services []serviceBootstrap) error {
+	for _, group := range []struct {
+		kind       string
+		placements []DaemonZone
+	}{{"cephfs", z.mds}, {"rgw", z.gateways}} {
+		if len(group.placements) == 0 {
+			continue
+		}
+		var target initialDaemonPlacer
+		for _, service := range services {
+			if service.Kind() == group.kind {
+				target, _ = service.(initialDaemonPlacer)
+			}
+		}
+		seen := map[string]bool{}
+		for _, p := range group.placements {
+			if seen[p.Name] || !z.declares(p.Zone) {
+				return fmt.Errorf("duplicate %s daemon %q or undeclared zone %q", group.kind, p.Name, p.Zone)
+			}
+			if target == nil || !target.PlaceInitialDaemon(p.Name, p.Zone) {
+				return fmt.Errorf("no initial %s daemon named %q", group.kind, p.Name)
+			}
+			seen[p.Name] = true
 		}
 	}
 	return nil

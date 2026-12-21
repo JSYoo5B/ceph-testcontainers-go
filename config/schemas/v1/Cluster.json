@@ -999,6 +999,44 @@
               "description": "Routing helper image with network administration support. May also come from Go.",
               "type": "string"
             },
+            "Gateways": {
+              "description": "Initial gateway names and availability zones, independent of RGW realm zones.",
+              "type": "array",
+              "items": {
+                "description": "Assign the named daemon to a declared zone.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name for Gateways.",
+                    "type": "string"
+                  },
+                  "Zone": {
+                    "description": "Zone for Gateways.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "MDS": {
+              "description": "Initial MDS IDs and availability zones, independent of rank.",
+              "type": "array",
+              "items": {
+                "description": "Assign the named daemon to a declared zone.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name for MDS.",
+                    "type": "string"
+                  },
+                  "Zone": {
+                    "description": "Zone for MDS.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
             "Managers": {
               "description": "Named daemon placement overrides.",
               "type": "array",

@@ -39,6 +39,22 @@
           "Name": "b",
           "Zone": "west"
         }
+      ],
+      "MDS": [
+        {
+          "Name": "a",
+          "Zone": "east"
+        },
+        {
+          "Name": "tc-cephfs-1",
+          "Zone": "west"
+        }
+      ],
+      "Gateways": [
+        {
+          "Name": "edge",
+          "Zone": "west"
+        }
       ]
     },
     "Network": {
@@ -75,6 +91,18 @@
     "ConfigFiles": [
       {
         "Text": "[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"
+      }
+    ],
+    "CephFS": [
+      {
+        "StandbyMDS": 1,
+        "StandbyReplay": true
+      }
+    ],
+    "RGW": [
+      {},
+      {
+        "Name": "edge"
       }
     ]
   }

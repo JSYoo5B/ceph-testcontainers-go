@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 417,
+  "count": 419,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -2901,11 +2901,27 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.ZoneConfig.WithGatewayZones",
+      "kind": "method",
+      "signature": "func(placements ...DaemonZone) ZoneConfig",
+      "receiver": "ZoneConfig",
+      "proposed": "ceph.ZoneConfig.WithGatewayZones",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.ZoneConfig.WithHelperImage",
       "kind": "method",
       "signature": "func(image string) ZoneConfig",
       "receiver": "ZoneConfig",
       "proposed": "ceph.ZoneConfig.WithHelperImage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ZoneConfig.WithMDSZones",
+      "kind": "method",
+      "signature": "func(placements ...DaemonZone) ZoneConfig",
+      "receiver": "ZoneConfig",
+      "proposed": "ceph.ZoneConfig.WithMDSZones",
       "decision": "baseline"
     },
     {

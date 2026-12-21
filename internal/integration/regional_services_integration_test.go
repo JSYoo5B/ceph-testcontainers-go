@@ -7,3 +7,7 @@ package integration_test
 import "testing"
 
 func TestRegionalZoneServices(t *testing.T) { testRegionalZoneServices(t) }
+
+func TestRegionalInitialServices(t *testing.T) { testRegionalInitialServices(t) }
+
+func TestRegionalPartialServices(t *testing.T) { testRegionalPartialServices(t) }

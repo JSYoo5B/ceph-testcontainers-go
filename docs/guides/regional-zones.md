@@ -54,7 +54,7 @@ if err != nil {
 - **Membership.** Every container on the cluster's bridges belongs to one
   zone. MONs and MGRs default to
   `WithQuorumZone`. The separate control CLI, built-in client and services
-  without `WithZone` use that default. A CLI sharing mon.a follows mon.a.
+  without a placement override use that default. A CLI sharing mon.a follows mon.a.
   Each OSD is in its
   `OSDConfig.Zone`, which a regional cluster requires for every OSD, initial or
   added. A caller's `WithClient` or `ClientConfig.WithIdentity` container
@@ -204,11 +204,35 @@ from `ceph mgr dump -f json` on an enrolled client on the surviving side.
 
 On Linux IPv4 bridges with the official 20.2.5 essential, client,
 cephfs and rgw roles and the netem helper, run
-`go test -tags=all -timeout=45m -v ./internal/integration -run '^TestRegionalZone(Topology|Failover|LeaseOwnership|MonitorAddress|Services)$'`.
+`go test -tags=all -timeout=45m -v ./internal/integration -run '^TestRegional(Zone(Topology|Failover|LeaseOwnership|MonitorAddress|Services)|InitialServices|PartialServices)$'`.
 The concentrated topology is the control. Failover checks effective routes,
 one- and two-direction RTT changes, majority quorum, manager takeover,
 fresh RADOS sessions and retained data through isolation, pause and crash.
 The services case places MDS and RGW beside an external client in an OSD-free zone.
+
+## Initial service placement
+
+Use the same zone group with the initial filesystem and gateway options.
+
+```go
+zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").
+    WithHelperImage(fault.NetemHelperImage).
+    WithMDSZones(ceph.DaemonZone{Name: "tc-cephfs-1", Zone: "b"}).
+    WithGatewayZones(ceph.DaemonZone{Name: "edge", Zone: "b"})
+cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
+    ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}).WithPoolDefaults(1, 1)),
+    cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1, StandbyReplay: true}),
+    rgw.WithGateways(rgw.Config{}, rgw.Config{Name: "edge"}))
+```
+
+The first MDS of tc-cephfs is `a`. Other IDs use the filesystem name,
+a dash and the zero-based launch index across active and standby counts.
+Both `a` and the unnamed gateway (`default`) use the quorum zone here.
+A change of rank or replay state leaves the daemon in place.
+`rgw.Config.Zone` selects an RGW realm zone independently.
+Run rejects duplicate placements, undeclared zones and names absent from
+the initial services, including a filesystem with `NoInitialMDS`.
+For staged starts pass `cluster.WithZone` directly to Start.
 
 ## Replication and site faults
 
