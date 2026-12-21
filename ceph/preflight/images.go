@@ -139,8 +139,9 @@ type ImageReport struct {
 	Helpers       []HelperRun   `json:"helpers,omitempty"`
 }
 
-// imageContracts is the library's operation requirement list. Each probe is
-// shared with the operation; requirements are not inferred from a role tag.
+// imageContracts lists requirements by operation, independent of role tags.
+// Offline checks share the native supervisor. Keep their executable lists
+// in sync with offline tool callers and validateRecoveryStore in ceph/mon_recovery.go.
 var imageContracts = map[ImageContract][]CheckKey{
 	ImageContractObjectstoreTool:      {CheckKeyImagePython, CheckKeyImageObjectstoreTool},
 	ImageContractBluestoreTool:        {CheckKeyImagePython, CheckKeyImageBluestoreTool},
@@ -160,8 +161,9 @@ var imageContracts = map[ImageContract][]CheckKey{
 }
 
 // ObserveImages checks the given image contracts on the engine selected by
-// testcontainers. It uses each operation's user, entrypoint and image probe,
-// and removes every temporary resource with an independent cleanup budget.
+// testcontainers. It uses each operation's user and entrypoint and removes
+// temporary resources with an independent cleanup budget. Offline contracts
+// run a supervised no-op and look up executables without running store tools.
 // Dashboard starts a minimal MON/MGR fixture to read actual native module
 // metadata. Other checks start no Ceph daemon; clock never starts its container.
 // A missing image prerequisite is unavailable with KindImage; an interrupted

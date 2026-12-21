@@ -2,15 +2,15 @@
 
 The library owns the operation requirement list in
 `ceph/preflight/images.go`. Its
-`imageContracts` registry selects shared operation probes; the names of image
-tags or roles never imply that a requirement was observed.
+`imageContracts` registry selects checks by operation. Image tags and role
+names alone cannot establish that a requirement was observed.
 [`preflight.ObserveImages`](../guides/ceph-preflight.md) checks only the
 contracts the caller requests. A complete role-image qualification remains the
 images repository's responsibility.
 
-The probes and their classification are shared at these source locations:
+The table identifies where each probe runs and how it classifies results.
 
-| Contract | Operation probe |
+| Contract | Probe implementation |
 | --- | --- |
 | Block I/O | `internal/blockio` image gate, also used by the keeper |
 | Netem | `internal/netem` image report and `CheckImage` |
@@ -18,10 +18,18 @@ The probes and their classification are shared at these source locations:
 | Packet capture | `internal/captureprobe` image report and `CheckImage` |
 | Clock | `internal/clockimage` file read and manifest/ELF admission |
 | Native commands | `internal/supervised` Python supervisor and missing-interpreter classification |
+| Offline store tools / MON validation | `probeOfflineImage` in `ceph/preflight/image_checks.go` uses the shared `internal/supervised` supervisor and preflight-only `shutil.which` lookups. |
 | MON bootstrap | The marked image-tools block of `ceph/internal/scripts/mon.sh` and its bootstrap refusal parser |
 | RGW metadata transport | `internal/roleprobe` curl lookup and missing-tool classification |
 | Immutable object cache | `internal/supervised` Python supervisor plus `internal/rbdcache` image lookup and per-requirement refusal |
 | Dashboard | `internal/mgrimage` refusal over `Observer.MGRModules` native metadata |
+
+Maintain the offline executable lists in `imageContracts` by hand. Check the
+four individual tool contracts against the commands callers pass to the OSD
+and MON offline tools. For `ImageContractMonitorValidation`, check both
+`recoveryStoreCheck` and `validateRecoveryStore` in `ceph/mon_recovery.go`.
+Reopen runs those commands in the retained MON image. Changing a command
+there does not update the preflight lookup automatically.
 
 The `netem` contract checks the network fault helper's `sh`, `sleep`, `tc`, `ip`
 and `python3` requirements. Zone setup uses the separate `zone-boundary`
@@ -64,5 +72,5 @@ those failures. Neither the library nor the comparison imports or executes the
 images repository's checker.
 
 This is a source/documentation consistency check. It does not replace the
-positive and missing-requirement native tests of each shared operation probe,
+positive and missing-requirement native tests of each image contract,
 or the images repository's image qualification and publication checks.

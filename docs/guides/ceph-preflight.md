@@ -122,7 +122,7 @@ return an error with fixed text. Reports contain no raw probe output or
 registry credentials. `ImageReport.Helpers` records confirmed removal and
 retains unconfirmed cleanup as a failure.
 
-| Contract | Image requirements and shared operation |
+| Contract | Image requirements and probe behavior |
 | --- | --- |
 | `ImageContractBlockIO` | The keeper's tool gate, using its root/privileged helper configuration; retains `blockio.image-tools`. No loop device or dm table is allocated by the image probe. |
 | `ImageContractNetem` | The network helper's tools, root user and command behavior. No qdisc or route is changed by the image probe. |
