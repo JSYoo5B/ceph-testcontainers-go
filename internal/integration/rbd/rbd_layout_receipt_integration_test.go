@@ -99,8 +99,17 @@ try:
             image.flush()
             clone=identity(image)
             spec=image.get_parent_image_spec()
+            # Quincy and Reef omit image_id. Ask the clone itself for its
+            # parent ID, independently of the parent's name and header.
+            parent_id=spec['image_id'] if 'image_id' in spec else image.parent_id()
+            if 'snap_id' in spec:
+                snap_id=spec['snap_id']
+            else:
+                with rbd.Image(io,spec['image_name']) as source:
+                    assert source.id()==parent_id
+                    snap_id=source.snap_get_id(spec['snap_name'])
             clone['parent']={'pool_id':c.pool_lookup(spec['pool_name']),'pool_namespace':spec['pool_namespace'],
-                'image_id':spec['image_id'],'snap_id':spec['snap_id']}
+                'image_id':parent_id,'snap_id':snap_id}
         print('RESULT '+json.dumps({'pool_id':c.pool_lookup(pool),'parent':parent,'clone':clone},sort_keys=True))
     finally:
         io.close()
