@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 136,
+  "count": 141,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -509,10 +509,24 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.EstimateRBDResources",
+      "kind": "function",
+      "signature": "func(p RBDPlan, b ResourceBudget) RBDResourceReport",
+      "proposed": "ceph/preflight.EstimateRBDResources",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.EstimateResources",
       "kind": "function",
       "signature": "func(p FixturePlan, b ResourceBudget) SizingReport",
       "proposed": "ceph/preflight.EstimateResources",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.EstimateStartup",
+      "kind": "function",
+      "signature": "func(input StartupPlan, b ResourceBudget, image string, opts ...testcontainers.ContainerCustomizer) SizingReport",
+      "proposed": "ceph/preflight.EstimateStartup",
       "decision": "baseline"
     },
     {
@@ -719,6 +733,18 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.RBDPlan",
+      "kind": "type",
+      "proposed": "ceph/preflight.RBDPlan",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.RBDResourceReport",
+      "kind": "type",
+      "proposed": "ceph/preflight.RBDResourceReport",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.Report",
       "kind": "type",
       "proposed": "ceph/preflight.Report",
@@ -800,6 +826,12 @@
       "current": "ceph/preflight.SourceHelperStart",
       "kind": "const",
       "proposed": "ceph/preflight.SourceHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.StartupPlan",
+      "kind": "type",
+      "proposed": "ceph/preflight.StartupPlan",
       "decision": "baseline"
     },
     {

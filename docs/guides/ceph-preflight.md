@@ -57,6 +57,49 @@ block size. MemStore adds twice the cumulative writes per OSD for heap
 and once per OSD for shutdown disk. Count overwrites even after deletion.
 The configured MemStore capacity cannot bound writes.
 
+### Estimate the same options you launch
+
+Decode a document with [config.Decode](../../config/README.md) if needed.
+Combine it with Go options once. Pass the same image, option slice and
+wrapper choice to the estimator and to startup. For example, with a
+Tentacle 20.2.5 official split image set containing essential and client:
+
+```go
+doc, err := config.Decode([]byte(`{"Version":1,"OSDs":{"Count":3},
+  "OSDStorage":{"InMemory":3221225472,"BlockSize":805306368,"StartupBenchmark":"skip"},
+  "RBD":[{"Name":"data","PGNum":16}]}`))
+if err != nil {
+    return err
+}
+opts := []testcontainers.ContainerCustomizer{
+    ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), doc,
+}
+input := preflight.StartupPlan{
+    Package: "rbd", Architecture: "amd64", ShortWorkload: true,
+}
+report := preflight.EstimateStartup(input, b, "", opts...)
+// Inspect report.Unsupported, both Unknown fields and margins first.
+// If you choose to proceed, use rbd.Run(ctx, "", opts...).
+```
+
+The RBD selection replaces the wrapper default. The 16 requested PGs
+plus one for `.mgr` give the 4800/640 MiB example above. An empty RBD
+list suppresses the default pool. Empty CephFS and RGW lists fail decoding.
+Go's zero-argument WithFilesystems and WithGateways select their defaults.
+Use Package "ceph" for no wrapper defaults, "cephfs" for one filesystem,
+or "rgw" for one gateway. Count normalized filesystem pools and the four
+default gateway pools once. The latter assume ordinary user creation.
+
+EstimateStartup uses Run's local option resolution, including file reads,
+service replacement, duplicate checks and pool normalization. Keep files
+and options unchanged through startup. Raw container customizers (including
+bound callbacks), custom tuning, unmatched role tags and unmeasured network
+layouts return a fixed explanation without echoing input values. It never
+runs callbacks or connects to Docker. It cannot verify the actual image
+behind a tag. Supply the engine architecture, resident copies, workload,
+writes and budget yourself. Check the actual engine separately and retain
+normal error handling and cleanup even with a positive margin.
+
 ### Use the selected engine
 
 Replace the estimate call with `r, err := preflight.ObserveResources(ctx,
@@ -97,6 +140,68 @@ Do not extrapolate to sustained traffic, snapshots, recovery, custom tuning
 or unbounded object counts and log growth. Check store room for startup,
 replication and churn separately. Estimates give no guaranteed maximum,
 CPU or deadline prediction. They neither modify nor gate fixture startup.
+
+### Idle RBD clusters and regional replication
+
+Use [ExampleEstimateRBDResources](../../ceph/preflight/regional_sizing_test.go)
+for the narrower idle profile. Pass each set of options to `rbd.Run(ctx, "", opts...)`
+with an explicit image set. For a pair start the source first, wait for clean,
+repeat on the destination and use `mirror.Run` with the selected rbd-aux image,
+the two containers and pool `rbd`. Wait for receiver readiness. Terminate
+the mirror, destination and source in that order, including partial results.
+
+Each cluster has one MON, one MGR and a replicated 8-PG RBD pool plus
+one system PG. Use local 1 GiB BlueStore blocks, skipped calibration,
+two replicas, minimum size one, IPv4 and one bridge plane. The control
+has two OSDs. The regional source has one OSD with the MON and MGR in
+the quorum zone and one in the other zone. The destination has a second
+OSD in that other zone. Use the default MON and MGR placements and
+`extension-netem-v1`. Only the pair adds a default snapshot receiver on
+the destination. Leave images unenrolled and services idle.
+
+One router per zone attaches to every plane. Each routed member namespace
+needs a route agent. A second plane adds bridge attachments and routes.
+Setup clients and their agents can overlap daemon startup. The pair keeps
+the first cluster running throughout setup and adds replication networking
+and the receiver. These are joint samples. Common reaper memory (16 MiB)
+and missing layers count once per engine. Other placements, planes,
+services, release tags, active replication and data I/O need separate
+measurements. Keep Idle false when the mirror configuration or workload
+does not match. The estimator cannot inspect a later mirror.Run call.
+
+The example gives 252 MiB resident headroom under a 700 MiB memory budget
+but a 132 MiB setup shortfall. Disk leaves 1500 MiB after 100 MiB of
+image preparation. Check Peak as well as Resident. Neither is a guarantee.
+
+#### Measurement record
+
+Linux amd64, Docker 29.9.1, cgroup v2, warm official Tentacle 20.2.5
+split essential/client and rbd-aux for replication. Sample summed Docker
+scope memory.current every 250 ms on an otherwise empty engine, including
+the reaper. Record maxima through readiness and for 12 seconds afterwards.
+Values are resident / setup MiB, truncated to whole MiB for observations.
+Separate fresh starts supplied the calibration and repeat columns.
+
+| Shape | Calibration | Allowance | Repeat |
+| --- | ---: | ---: | ---: |
+| Plain | 174 / 416 | 192 / 448 | 174 / 434 |
+| Regional | 177 / 419 | 208 / 480 | 178 / 446 |
+| Pair | 411 / 764 | 448 / 832 | 412 / 750 |
+
+The repeat had 18–36 MiB resident and 14–82 MiB setup headroom.
+A third run estimated each decoded configuration before launch with
+700 MiB of advisory headroom. Observations were 173 / 439, 178 / 446
+and 413 / 747 MiB respectively. The observed pair exceeded that budget
+by 47 MiB. Over both validation runs the allowances exceeded observed
+resident peaks by 18–36 MiB and setup peaks by 9–85 MiB. These are sample
+errors, not statistical bounds. Sampling
+can miss short peaks and warm caches can shift charges between containers.
+Disk reserves full blocks plus 128 MiB per monitor and 512 MiB per cluster
+for layers and scratch (2688 or 6400 MiB). Sparse allocation at idle is
+much smaller. In the third run, engine filesystem free-space losses
+peaked at 59, 60 and 127 MiB (reservation minus observed loss of 2629,
+2628 and 6273 MiB). After termination they were 0, 1 and 0 MiB. The
+shared reaper remained until process exit. No cold pulls, forced OOM or storage exhaustion were tested.
 
 ## Image requirements
 

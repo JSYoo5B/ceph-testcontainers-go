@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 94,
+  "count": 108,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -87,6 +87,19 @@
       "Platform.Architecture field string `json:\"architecture\"`",
       "Platform.OS field string `json:\"os\"`"
     ],
+    "ceph/preflight.RBDPlan": [
+      "RBDPlan.Architecture field string",
+      "RBDPlan.Destination field []testcontainers.ContainerCustomizer",
+      "RBDPlan.Idle field bool",
+      "RBDPlan.MirrorImage field string",
+      "RBDPlan.Source field []testcontainers.ContainerCustomizer"
+    ],
+    "ceph/preflight.RBDResourceReport": [
+      "RBDResourceReport.Disk field ResourceEstimate",
+      "RBDResourceReport.Peak field ResourceEstimate",
+      "RBDResourceReport.Resident field ResourceEstimate",
+      "RBDResourceReport.Unsupported field string"
+    ],
     "ceph/preflight.Report": [
       "Report.Capabilities field []Capability `json:\"capabilities\"`",
       "Report.Checks field []Check `json:\"checks\"`",
@@ -125,6 +138,13 @@
       "SizingReport.Memory field ResourceEstimate",
       "SizingReport.Plan field FixturePlan",
       "SizingReport.Unsupported field string"
+    ],
+    "ceph/preflight.StartupPlan": [
+      "StartupPlan.Architecture field string",
+      "StartupPlan.Clusters field int",
+      "StartupPlan.CumulativeWriteMiB field *int",
+      "StartupPlan.Package field string",
+      "StartupPlan.ShortWorkload field bool"
     ]
   }
 }
