@@ -179,6 +179,9 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	if err != nil {
 		return nil, err
 	}
+	if err := checkStandbyIsolation(c, len(existing.Filesystems)+1); err != nil {
+		return nil, err
+	}
 	fs := newFilesystem(c, config, opts)
 	var coldFSID string
 	if config.NoInitialMDS {
@@ -214,6 +217,20 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 		return fs, err
 	}
 	return fs, nil
+}
+
+// Quincy 17.2.8 has no MON standby isolation flag. A single filesystem
+// has no other ranks to steal its standbys. Check again on every Start.
+func singleFSOnly(c *ceph.Container) bool {
+	facts, _ := ceph.FactsOf(c)
+	return facts.CephVersion == "17.2.8"
+}
+
+func checkStandbyIsolation(c *ceph.Container, count int) error {
+	if count > 1 && singleFSOnly(c) {
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: "17.2.8", Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
+	}
+	return nil
 }
 
 // readExistingFilesystems reads the FSMap before setup and refuses a
@@ -266,7 +283,9 @@ func (fs *Filesystem) createNative(ctx context.Context, config Config, existing 
 	// still before any MDS starts.
 	settings := [][2]string{
 		{"allow_standby_replay", strconv.FormatBool(config.StandbyReplay)},
-		{"refuse_standby_for_another_fs", "true"},
+	}
+	if !singleFSOnly(fs.base().Cluster()) {
+		settings = append(settings, [2]string{"refuse_standby_for_another_fs", "true"})
 	}
 	create := []string{"fs", "new", config.Name, fs.MetadataPool, fs.DataPool}
 	counts := [][2]string{{"max_mds", strconv.Itoa(config.ActiveMDS)}, {"standby_count_wanted", strconv.Itoa(config.StandbyMDS)}}

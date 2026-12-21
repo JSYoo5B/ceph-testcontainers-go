@@ -93,9 +93,19 @@ func quiesceFixture(t *testing.T) (*fstest.Filesystem, *quiesceTestControl, *vol
 	fs := fstest.NewFilesystem()
 	volume := &volbase.Volume{Core: fs.Core, FilesystemID: 41, Name: "volume", Group: "group",
 		Path: "/volumes/group/volume/unique-id", CreatedAt: "2026-10-03 00:00:01.123456", Ready: true}
+	fs.Control.Output["get_command_descriptions"] = `{"cmd000":{"sig":["fs","quiesce",{"name":"vol_name","type":"CephString"}],"help":""}}`
 	fake := &quiesceTestControl{CannedCommandContainer: fs.Control}
 	fs.Core.Cluster().Container = fake
 	return fs, fake, volume
+}
+
+func TestMissingQuiesceDoesNotCreateSet(t *testing.T) {
+	fs, control, volume := quiesceFixture(t)
+	control.Output["get_command_descriptions"] = fstest.ManagerCommands
+	q, err := start(t.Context(), fs.Core, []*volbase.Volume{volume}, Config{Timeout: time.Second, Expiration: time.Minute})
+	if q != nil || !errors.Is(err, ceph.ErrUnsupported) || control.mutations != 0 {
+		t.Fatal(q, err, control.mutations)
+	}
 }
 
 func TestCephFSQuiesceVersionReleaseAndCopiedHandle(t *testing.T) {

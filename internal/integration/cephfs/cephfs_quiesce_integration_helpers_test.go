@@ -43,6 +43,23 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSQuiesce) {
+		q, err := quiesce.Start(ctx, fs, volumes[:2], quiesce.Config{Timeout: 20 * time.Second, Expiration: 60 * time.Second})
+		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSQuiesce, "fs quiesce"); refusal.Target != "cluster" {
+			t.Fatal("unexpected refusal target", refusal.Target)
+		}
+		if q != nil {
+			t.Fatal("expected missing fs quiesce", err)
+		}
+		for _, v := range volumes {
+			data, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "ls", filesystem, v.Name, "--format", "json")
+			var snapshots []json.RawMessage
+			if err != nil || json.Unmarshal(data, &snapshots) != nil || snapshots == nil || len(snapshots) != 0 {
+				t.Fatal("unexpected checkpoint after refusal", err)
+			}
+		}
+		return
+	}
 	if err := client.CopyToContainer(ctx, []byte(cephFSQuiesceIOScript), "/tmp/tc-quiesce.py", 0o600); err != nil {
 		t.Fatal(err)
 	}

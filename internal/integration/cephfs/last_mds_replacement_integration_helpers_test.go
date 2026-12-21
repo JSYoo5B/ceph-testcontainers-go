@@ -73,6 +73,36 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	if err != nil || target == nil {
 		t.Fatal("ordinary sole-MDS target setup failed", err)
 	}
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSStandbyIsolation) {
+
+		old := target.MDSs()[0]
+		status, err := target.MDSStatus(ctx)
+		if err != nil || len(status.Active) != 1 {
+			t.Fatal("missing original rank", err)
+		}
+		if _, err := oracle.Client.ContainerKill(ctx, old.GetContainerID(), mobycl.ContainerKillOptions{Signal: "KILL"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(status.Active[0].GID, 10)); err != nil {
+			t.Fatal(err)
+		}
+		replacement, err := old.AddReplacement(ctx)
+		if err != nil || replacement == nil || replacement == old {
+			t.Fatal("replace sole MDS", err)
+		}
+		if err := old.RemoveStopped(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := target.WaitReady(ctx); err != nil {
+			t.Fatal(err)
+		}
+		current := cephFSTopologyStatus(t, ctx, target)
+		if len(current.Active) != 1 || current.Active[0].Name != replacement.DaemonName || current.Active[0].GID == status.Active[0].GID || !slices.Equal(target.MDSs(), []*cephfs.MDS{replacement}) {
+			t.Fatal("replacement identity mismatch")
+		}
+		return
+	}
 	sibling, err := cephfs.Start(ctx, cluster, cephfs.Config{Name: "last-sibling", MetadataPool: pool("last-sibling-meta"), DataPool: pool("last-sibling-data")})
 	if err != nil || sibling == nil {
 		t.Fatal("ordinary sibling setup failed", err)

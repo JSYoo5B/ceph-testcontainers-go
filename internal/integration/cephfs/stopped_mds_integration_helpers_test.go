@@ -77,6 +77,37 @@ func testStoppedMDSRetirement(t *testing.T, host bool) {
 	if err != nil || target == nil {
 		t.Fatal("ordinary target setup failed", err)
 	}
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSStandbyIsolation) {
+		before := cephFSTopologyStatus(t, ctx, target)
+		if len(before.Active) != 1 || len(before.Standby) != 1 {
+			t.Fatal("missing original ranks")
+		}
+		old := cephFSOwnedMDS(t, target, before.Active[0].Name)
+		if _, err := oracle.Client.ContainerKill(ctx, old.GetContainerID(), mobycl.ContainerKillOptions{Signal: "KILL"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(before.Active[0].GID, 10)); err != nil {
+			t.Fatal(err)
+		}
+		_, err = harness.Observe(ctx, 2*time.Minute, 15*time.Second, time.Second, func(probe context.Context) (*cephfs.FilesystemStatus, bool, error) {
+			current, err := target.MDSStatus(probe)
+			return current, err == nil && len(current.Active) == 1 && current.Active[0].GID == before.Standby[0].GID, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := old.RemoveStopped(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := target.ScaleMDS(ctx, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		current := cephFSTopologyStatus(t, ctx, target)
+		if len(current.Active) != 1 || current.Active[0].GID != before.Standby[0].GID || len(current.Standby) != 1 || current.Standby[0].GID == before.Active[0].GID {
+			t.Fatal("retirement changed promoted owner or lost standby")
+		}
+		return
+	}
 	sibling, err := cephfs.Start(ctx, cluster, cephfs.Config{Name: "replacement-sibling", MetadataPool: pool("replacement-sibling-meta"), DataPool: pool("replacement-sibling-data")})
 	if err != nil || sibling == nil {
 		t.Fatal("ordinary sibling setup failed", err)

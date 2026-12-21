@@ -37,7 +37,7 @@ type ReplacementState struct {
 // policy and rank, then the standbys.
 func DecodeReplacement(data []byte, want ReplacementExpectation) (*ReplacementState, error) {
 	native, decodeErr := DecodeGlobal(data)
-	if decodeErr != nil {
+	if decodeErr != nil || want.Native == nil || (want.Native.SingleFSOnly && len(*native.Filesystems) != 1) {
 		return nil, errors.New("MDS replacement map is incomplete or malformed")
 	}
 	s := newSeen()
@@ -109,7 +109,7 @@ func replacementMDSScope(id int64, m *mapFields, want ReplacementExpectation) (*
 	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, 1, 0, false) || m.In == nil || !slices.Equal(*m.In, []int{0}) || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Damaged)+len(*m.Stopped) != 0 {
 		return nil, errors.New("original MDS replacement filesystem policy changed")
 	}
-	scope := &Scope{Active: 1, Standby: 0, Joinable: true, Protected: true, DataPools: slices.Clone(want.Pools.DataPools)}
+	scope := &Scope{Active: 1, Standby: 0, Joinable: true, Protected: !want.Native.SingleFSOnly, DataPools: slices.Clone(want.Pools.DataPools)}
 	names, f := scopePoolNames(want.Pools.DataPools, want.Pools.Names)
 	switch f {
 	case poolNone:
