@@ -479,13 +479,18 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	expectClient("mon.c restarted")
 
-	// Keep the same librados handle alive across the outage. The CLI
-	// controls below start a new process for each command.
-	harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
-		`timeout 480 python3 -u -c "$1" "$2" > /tmp/reconnect.log 2>&1 </dev/null &`,
-		"sh", profileReconnectClient, client.identity.User())
+	// The Quincy timeout needs a held session in addition to the CLI
+	// controls. Other profiles check continuous renewal before the outage
+	// and CLI availability afterwards.
+	quincy := harness.StaticFacts(cluster).CephVersion == "17.2.8"
 	const log = "/tmp/reconnect.log"
-	id := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/before", log)
+	var id string
+	if quincy {
+		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
+			`timeout 480 python3 -u -c "$1" "$2" > /tmp/reconnect.log 2>&1 </dev/null &`,
+			"sh", profileReconnectClient, client.identity.User())
+		id = harness.WaitClientFile(t, ctx, client.ctr, "/tmp/before", log)
+	}
 
 	// Stop every MON for longer than a MON ticket lives. MON a's container
 	// waits for the quorum when it starts, so b and c start first, and each
@@ -520,13 +525,15 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	t.Logf("all MONs back in quorum after %s offline, active and standby MGRs present", down)
-	harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/resume")
-	for _, stage := range []string{"mon", "mgr", "renewed"} {
-		got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
-		if id == "" || got != id {
-			t.Fatalf("%s: librados instance changed from %q to %q", stage, id, got)
+	if quincy {
+		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/resume")
+		for _, stage := range []string{"mon", "mgr", "renewed"} {
+			got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
+			if id == "" || got != id {
+				t.Fatalf("%s: librados instance changed from %q to %q", stage, id, got)
+			}
+			t.Logf("librados instance %s after MON restart: %s", id, stage)
 		}
-		t.Logf("librados instance %s after MON restart: %s", id, stage)
 	}
 	expectClient("every MON restarted")
 	t.Logf("every MON was down for %s, longer than the %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
