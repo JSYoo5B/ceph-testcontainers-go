@@ -1,27 +1,71 @@
 # Fixture configuration v1
 
+Start with [a YAML fixture](examples/volumes.fixture.yaml).
+Pass its bytes to Decode and supply the returned option to ceph.Run as in the [Go example](example_test.go).
+The [equivalent JSON](examples/volumes.fixture.json) works with the same call.
+For editor completion and validation, follow [Editing fixture files](../docs/guides/fixture-files.md).
+
+```yaml
+apiVersion: v1
+kind: Cluster
+spec:
+  RBD:
+    - Name: volumes
+```
+
+Use [regional YAML](examples/regions.fixture.yaml) or [JSON](examples/regions.fixture.json) for placement across three zones within one cluster.
+For independent clusters bound as america and europe, use the [realm YAML](examples/realm.fixture.yaml) or [JSON](examples/realm.fixture.json).
+The mirror examples use east and west.
+The [CephFS example](examples/cephfs-mirror.fixture.yaml) also needs a factory named observer.
+See [Mirror setup](#mirror-setup) for ownership and prerequisites.
+
+### Legacy examples
+
 Use [minimal](examples/minimal.json) for ordinary defaults, [quorum](examples/quorum.json) for MON-only tests, [hosts](examples/hosts.json) for host failure domains or [volumes](examples/volumes.json) for an initialized RBD pool.
 Use [regions](examples/regions.json) for three availability zones of one storage cluster.
 Use [realm](examples/realm.json) with DecodeMultisite to link two independent storage clusters.
 Copy the file from the same Git tag as your module into your test package.
-We suggest naming it `ceph-testcontainers.json`. Read it with os.ReadFile or embed its bytes.
+Choose a filename specific to the fixture kind for legacy schema mappings. Read it with os.ReadFile or embed its bytes.
 Pass the result of Decode as one option to ceph.Run or a service wrapper.
 A logical host is a CRUSH bucket on the fixture engine, with no implication about physical co-location.
 
 ## Wire contract
 
 Use the [cluster guide](../docs/guides/cluster.md#fixture-configuration-files) and [Go example](example_test.go) to load a file.
-The closed JSON object keeps types explicit and needs only standard library tokens for duplicate detection.
-Three generated placements need only `{"Version":1,"OSDs":{"Count":3}}`.
-An ordered Layout can express h1, h2, h1 without grouping by host and losing order.
-Literal references suffice, so v1 has no expression evaluator, templates or reconciliation.
-[JSON object uniqueness](https://www.rfc-editor.org/rfc/rfc8259#section-4) is mandatory here.
-Supporting [YAML scalar resolution](https://yaml.org/spec/1.2.2/#102-json-schema) and aliases would add a second interpretation without adding a placement.
+Use one UTF-8 mapping. The required fields are case-sensitive.
+Set `apiVersion` to the string `v1`, choose a `kind` below and put its settings in the `spec` object.
+None of the three fields has a default.
+Only Cluster permits an empty spec, which requests no settings.
+The optional root `$schema` string is an editor hint for either form.
+Decode never follows it, accesses the network or uses it to select a decoder.
 
-Require one UTF-8 JSON object with integer Version 1.
+| kind | Decoder | Caller inputs |
+| --- | --- | --- |
+| Cluster | Decode | Optional Bindings |
+| RGWMultisite | DecodeMultisite | Map of distinct live clusters |
+| RBDMirror | DecodeRBDMirror | MirrorBindings |
+| CephFSMirror | DecodeCephFSMirror | MirrorBindings |
+
+Legacy documents use the integer `Version: 1` alongside the settings at the root.
+The chosen Go decoder identifies their kind. Do not mix the two forms or put Version in spec.
+For example, `{"Version":1,"OSDs":{"Count":3}}` and `{"apiVersion":"v1","kind":"Cluster","spec":{"OSDs":{"Count":3}}}` request identical placement.
+An ordered Layout can express h1, h2, h1 without grouping by host and losing order.
+
+### Syntax
+
+After JSON whitespace, an opening `{` or `[` selects strict JSON, even if parsing fails.
+For YAML use a block mapping at the root. Nested flow collections, comments and quoted or block strings are supported.
+Use lowercase true and false, ordinary decimal integers without signs, separators or leading zeros, and strings.
+Quote ambiguous strings such as numbers, dates, null and booleans. Use quotes for portability with readers that treat yes and no as booleans.
+The YAML 1.2 subset excludes floats, timestamps, explicit type tags, anchors, aliases, merge keys, non-string keys and additional documents.
+Placeholders such as `'${REGION}'` stay literal. No templates or environment expansion run.
+Use Go duration strings such as `"6m"` or `"10.5s"`.
+YAML block strings normalize CRLF to LF. In the regional example, `|` keeps one final newline, `|-` removes it and `|+` keeps trailing empty lines.
+For exact CRLF content use double-quoted escapes in either format.
+
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
 All decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
-The root Version is checked before schema fields in either key order.
+The decoder selects the version before validating settings regardless of key order.
 Decoder errors identify the containing field or array index and omit input values.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
@@ -117,7 +161,7 @@ Run derives FSIDs, runtime IDs, addresses, ports and credentials.
 
 ## RGW multisite
 
-Use DecodeMultisite for a separate Version 1 realm document.
+Use DecodeMultisite for a separate RGWMultisite document.
 It returns one option for multisite.Run and takes a map of cluster names to live handles.
 Each reference must resolve to a different fresh storage cluster with the same network mode.
 Leave standalone RGW off these clusters.
@@ -196,3 +240,9 @@ Review all roots in [the v1 contract tests](wire_test.go) before accepting an ad
 If a shared Go type grows a field that v1 should exclude, give the document its own restricted type and map it explicitly.
 Update the affected example and add a valid mapping and an invalid case to the conformance tests.
 Keep existing field meanings stable across additions.
+
+Update the matching [Draft-07 schemas](schemas) and the legacy property references together.
+For a new kind add its direct schema, common branch, wire root, decoder and valid and invalid fixtures in [schema tests](schema_test.go).
+The standard CI unit suite runs these tests, including the mirror documents.
+It compares properties recursively with the independent wire expectations, compiles relative references locally and under simulated tag URLs, and compares the examples and rejection corpus with the decoders.
+An omitted field and a stale count bound exercise both failure modes.
