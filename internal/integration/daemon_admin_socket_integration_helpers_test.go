@@ -138,12 +138,12 @@ func waitAdminSocketOSDEpoch(t *testing.T, ctx context.Context, cluster *ceph.Co
 	for {
 		out, err := osdHandle(t, ctx, cluster, 0).AdminSocket(ctx, "status")
 		var status struct {
-			State     string `json:"state"`
-			NewestMap string `json:"newest_map"`
+			State     string      `json:"state"`
+			NewestMap json.Number `json:"newest_map"`
 		}
 		if err == nil && json.Unmarshal(out, &status) == nil {
-			// OSD::status prints epochs as JSON strings.
-			if newest, convErr := strconv.Atoi(status.NewestMap); convErr == nil && newest >= want && status.State == "active" {
+			// OSD::status prints epochs as numbers on Reef and strings on newer releases.
+			if newest, convErr := strconv.Atoi(status.NewestMap.String()); convErr == nil && newest >= want && status.State == "active" {
 				return newest
 			}
 		}
@@ -386,17 +386,17 @@ func checkDaemonCounters(t *testing.T, ctx context.Context, c *ceph.Container) {
 		"osd.0": osd.Counters,
 	} {
 		sample, err := read(ctx, "cct")
-		if err != nil || sample.Daemon != name || len(sample.Rows) != 1 {
+		if err != nil || sample.Daemon != name || sample.Group != "cct" || sample.ContainerID == "" || sample.StartedAt == "" || len(sample.Rows) != 1 || sample.Rows[0].Labels == nil || len(sample.Rows[0].Labels) != 0 {
 			t.Fatalf("%s counters: %v %+v", name, err, sample)
 		}
 		raw, err := harness.AdminSocket(ctx, c, name, "perf", "dump", "cct")
 		var native map[string]map[string]uint64
-		if err != nil || json.Unmarshal(raw, &native) != nil || len(native["cct"]) == 0 {
+		if err != nil || json.Unmarshal(raw, &native) != nil || len(native["cct"]) == 0 || len(native["cct"]) != len(sample.Rows[0].Values) {
 			t.Fatalf("%s perf: %v %.200s", name, err, raw)
 		}
 		for field := range native["cct"] {
 			value := sample.Rows[0].Values[field]
-			if value.Integer == nil || value.Schema.Type == nil {
+			if value.Integer == nil || value.Schema.Type == nil || *value.Schema.Type != 2 {
 				t.Fatalf("%s missing cct.%s", name, field)
 			}
 		}
