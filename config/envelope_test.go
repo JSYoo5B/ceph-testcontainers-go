@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -117,6 +118,44 @@ func TestEquivalentRefusals(t *testing.T) {
 		_, b := Decode([]byte("apiVersion: v1\nkind: Cluster\nspec: " + spec))
 		if !errors.Is(a, ceph.ErrInvalidRequest) || !errors.Is(b, ceph.ErrInvalidRequest) || a.Error() != b.Error() || strings.Contains(a.Error(), "private") {
 			t.Errorf("inconsistent or unsafe errors %v / %v", a, b)
+		}
+	}
+}
+
+func TestRejectLeadingBOM(t *testing.T) {
+	for _, input := range []string{
+		`{"Version":1,}`, `{Version: 1}`, `{'Version': 1}`, `{"Version":1} # comment`,
+		`{"Version":1}`, "Version: 1", `{"apiVersion":"v1","kind":"Cluster","spec":{},}`,
+	} {
+		if _, err := Decode([]byte("\ufeff" + input)); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("accepted BOM before %q: %v", input, err)
+		}
+	}
+}
+
+func TestDiagnosticSourceLocations(t *testing.T) {
+	for _, input := range []string{
+		"apiVersion: v1\nkind: Cluster\nspec:\n  Monitors: 1\n  private: 2",
+		"Version: 1\nOSDs: {Layout: [{private: 2}]}",
+	} {
+		_, err := Decode([]byte(input))
+		if !errors.Is(err, ceph.ErrInvalidRequest) || strings.Contains(err.Error(), "near byte") || strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), "unknown field") {
+			t.Errorf("unsafe or synthetic YAML diagnostic: %v", err)
+		}
+	}
+	for _, input := range []string{
+		` {"Version":1,"private":0}`,
+		` {"apiVersion":"v1","kind":"Cluster","spec":  {"OSDs":{"Layout":[{"private":0}]}}}`,
+		`{"spec":{"private":0},"kind":"Cluster","apiVersion":"v1"}`,
+		`{"kind":"Cluster","apiVersion":"v1","spec":{"Monitors":null}}`,
+	} {
+		_, err := Decode([]byte(input))
+		end := strings.Index(input, `"private"`) + len(`"private"`)
+		if strings.Contains(input, "null") {
+			end = strings.Index(input, "null") + len("null")
+		}
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.HasSuffix(err.Error(), fmt.Sprintf("near byte %d", end)) || strings.Contains(err.Error(), "private") {
+			t.Errorf("want source byte %d, got %v", end, err)
 		}
 	}
 }

@@ -99,31 +99,31 @@ func read[T any](data []byte) (T, error) {
 	if !utf8.Valid(data) {
 		return d, fmt.Errorf("$: invalid UTF-8")
 	}
-	data, path, err := payload(data, kindOf(d))
+	b, err := payload(data, kindOf(d))
 	if err != nil {
 		return d, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(b.data)), b.base}
 	dec.UseNumber()
-	if err := check(dec, reflect.TypeFor[T](), path); err != nil {
+	if err := check(dec, reflect.TypeFor[T](), b.path); err != nil {
 		return d, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return d, fmt.Errorf("$: trailing data")
 	}
-	if json.Unmarshal(data, &d) != nil {
+	if json.Unmarshal(b.data, &d) != nil {
 		return d, fmt.Errorf("$: invalid document")
 	}
 	return d, nil
 }
 
-func check(dec *json.Decoder, t reflect.Type, path string) error {
+func check(dec sourceDecoder, t reflect.Type, path string) error {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	v, err := dec.Token()
 	if err != nil || v == nil {
-		return fmt.Errorf("%s: expected non-null value near byte %d", path, dec.InputOffset())
+		return fmt.Errorf("%s: expected non-null value%s", path, dec.location())
 	}
 	switch t.Kind() {
 	case reflect.Struct:
@@ -146,7 +146,7 @@ func check(dec *json.Decoder, t reflect.Type, path string) error {
 			}
 			f, ok := t.FieldByName(name)
 			if !ok || !f.IsExported() || (path == "$.spec" && name == "Version") {
-				return fmt.Errorf("%s: unknown field near byte %d", path, dec.InputOffset())
+				return fmt.Errorf("%s: unknown field%s", path, dec.location())
 			}
 			if seen[name] {
 				return fmt.Errorf("%s.%s: duplicate field", path, name)

@@ -47,61 +47,90 @@ func (h header) selectRoot(kind string) (string, error) {
 	return "$.spec", nil
 }
 
+// A negative base denotes synthesized JSON with no source byte offsets.
+type sourceDecoder struct {
+	*json.Decoder
+	base int64
+}
+
+func (d sourceDecoder) location() string {
+	if d.base < 0 {
+		return ""
+	}
+	return fmt.Sprintf(" near byte %d", d.base+d.InputOffset())
+}
+
+type body struct {
+	data []byte
+	path string
+	base int64
+}
+
 // Preserve raw values until the version is known. Legacy keys (including
 // duplicates) must still reach the strict field walker in input order.
-func payload(data []byte, kind string) ([]byte, string, error) {
+func payload(data []byte, kind string) (body, error) {
+	var base int64
 	trimmed := bytes.TrimLeft(data, " \r\t\n")
+	if bytes.HasPrefix(trimmed, []byte("\ufeff")) {
+		return body{}, fmt.Errorf("$: unexpected byte order mark")
+	}
 	if len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '[' {
 		var err error
+		base = -1
 		data, err = yamlJSON(data, kind)
 		if err != nil {
-			return nil, "", err
+			return body{}, err
 		}
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(data)), base}
+	specBase := base
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return nil, "", fmt.Errorf("$: expected object")
+		return body{}, fmt.Errorf("$: expected object")
 	}
 	h := header{}
 	extra := false
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return nil, "", fmt.Errorf("$: invalid key near byte %d", dec.InputOffset())
+			return body{}, fmt.Errorf("$: invalid key%s", dec.location())
 		}
 		var value json.RawMessage
 		if dec.Decode(&value) != nil {
-			return nil, "", fmt.Errorf("$: invalid value near byte %d", dec.InputOffset())
+			return body{}, fmt.Errorf("$: invalid value%s", dec.location())
 		}
 		name, _ := key.(string)
 		switch name {
 		case "Version", "apiVersion", "kind", "spec", "$schema":
 			if h[name] != nil {
-				return nil, "", fmt.Errorf("$.%s: duplicate field", name)
+				return body{}, fmt.Errorf("$.%s: duplicate field", name)
 			}
 			h[name] = value
+			if name == "spec" && base >= 0 {
+				// RawMessage begins at the first value byte, after any whitespace.
+				specBase = dec.InputOffset() - int64(len(value))
+			}
 		default:
 			extra = true
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, "", fmt.Errorf("$: incomplete object")
+		return body{}, fmt.Errorf("$: incomplete object")
 	}
 	path, err := h.selectRoot(kind)
 	if err != nil {
-		return nil, "", err
+		return body{}, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, "", fmt.Errorf("$: trailing data")
+		return body{}, fmt.Errorf("$: trailing data")
 	}
 	if hint := h["$schema"]; hint != nil && hint[0] != '"' {
-		return nil, "", fmt.Errorf("$.$schema: expected string")
+		return body{}, fmt.Errorf("$.$schema: expected string")
 	}
 	if path == "$.spec" {
 		if extra {
-			return nil, "", fmt.Errorf("$: unknown field")
+			return body{}, fmt.Errorf("$: unknown field")
 		}
-		return h["spec"], path, nil
+		return body{h["spec"], path, specBase}, nil
 	}
-	return data, path, nil
+	return body{data, path, base}, nil
 }

@@ -53,6 +53,7 @@ An ordered Layout can express h1, h2, h1 without grouping by host and losing ord
 
 ### Syntax
 
+Use UTF-8 without a leading byte order mark (BOM).
 After JSON whitespace, an opening `{` or `[` selects strict JSON, even if parsing fails.
 For YAML use a block mapping at the root. Nested flow collections, comments and quoted or block strings are supported.
 Use lowercase true and false, ordinary decimal integers without signs, separators or leading zeros, and strings.
@@ -66,7 +67,8 @@ For exact CRLF content use double-quoted escapes in either format.
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
 All decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
 The decoder selects the version before validating settings regardless of key order.
-Decoder errors identify the containing field or array index and omit input values.
+Decoder errors omit input values. JSON byte offsets refer to the original document, including the envelope.
+YAML syntax checks can report source lines. Typed checks use field paths without offsets into converted JSON.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
 Omit any optional field to leave its grouped setting available to other options.
