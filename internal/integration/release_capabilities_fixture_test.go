@@ -49,11 +49,28 @@ func TestReleaseCapabilityTable(t *testing.T) {
 		rows[harness.CapabilityCephFSPausePurging].FirstPatch[19] != 5 {
 		t.Fatal("the CephFS rows are not classified by their first Squid patch")
 	}
-	for _, row := range harness.ReleaseCapabilities {
+	for id, row := range rows {
+		switch id {
+		case harness.CapabilityCephFSStandbyIsolation, harness.CapabilityCephFSSnapshotPath, harness.CapabilityCephFSMirrorDirectoryList, harness.CapabilityCephFSQuiesce, harness.CapabilityCephFSMkdirNotDir:
+			want := id != harness.CapabilityCephFSQuiesce && id != harness.CapabilityCephFSMkdirNotDir
+			if got, err := harness.ClassifyRelease(row, "18.2.8"); err != nil || got != want {
+				t.Fatalf("%s Reef: got %v, %v", id, got, err)
+			}
+			if id == harness.CapabilityCephFSStandbyIsolation {
+				if got, err := harness.ClassifyRelease(row, "17.2.8"); err != nil || got {
+					t.Fatalf("%s Quincy: got %v, %v", id, got, err)
+				}
+			}
+			for _, version := range []string{"17.2.7", "17.2.9", "18.2.7", "18.2.9"} {
+				if _, err := harness.ClassifyRelease(row, version); err == nil {
+					t.Fatalf("%s inferred %s", id, version)
+				}
+			}
+		}
 		if row.FirstPatch == nil {
 			continue
 		}
-		id := row.ID
+
 		first := row.FirstPatch[19]
 		for version, want := range map[string]bool{"19.2.0": false, "19.2." + strconv.Itoa(first-1): false, "19.2." + strconv.Itoa(first): true, "19.2.7": true, "20.2.0": true, "20.2.5": true, "21.2.0": true} {
 			if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {

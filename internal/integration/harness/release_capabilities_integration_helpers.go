@@ -41,12 +41,18 @@ const (
 	// per address. Ceph 19 hands the whole value to smtplib as one
 	// recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
+	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
+	CapabilityCephFSStandbyIsolation capabilityID = "refuse_standby_for_another_fs"
+	// CapabilityCephFSQuiesce coordinates a native writer barrier.
+	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
+	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
+	CapabilityCephFSMkdirNotDir capabilityID = "CephFS mkdir under mode 0640 file returns ENOTDIR"
 	// CapabilityCephFSSnapshotPath is the MGR command that reads a
-	// subvolume snapshot's frozen data path (Squid 19.2.4 and later).
+	// subvolume snapshot's frozen data path (observed on Reef 18.2.8 and from Squid 19.2.4).
 	// Without it subvolume.CreateSnapshot and SnapshotInfo are refused.
 	CapabilityCephFSSnapshotPath capabilityID = "fs subvolume snapshot getpath"
 	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
-	// filesystem's native mirroring policy (Squid 19.2.4 and later).
+	// filesystem's native mirroring policy (observed on Reef 18.2.8 and from Squid 19.2.4).
 	// Without it the mirror fixture refuses the directory operations that
 	// read the policy.
 	CapabilityCephFSMirrorDirectoryList capabilityID = "fs snapshot mirror ls"
@@ -71,6 +77,8 @@ type releaseCapability struct {
 	// Every supported release is listed; a release that is not is an
 	// explicit failure of the test configuration, not a guess.
 	Releases map[int]bool
+	// Observed lists individual builds without inferring a release threshold.
+	Observed map[string]bool
 	// FirstPatch narrows a supported major release of Releases to its
 	// stable patches from FirstPatch[major] on (major.2.FirstPatch[major]).
 	FirstPatch map[int]int
@@ -107,18 +115,37 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-scope rate limits need Ceph 20 or later",
 	},
+	CapabilityCephFSStandbyIsolation: {
+		ID:       CapabilityCephFSStandbyIsolation,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		refusal:  "MON cannot isolate standbys",
+	},
+	CapabilityCephFSQuiesce: {
+		ID:       CapabilityCephFSQuiesce,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"18.2.8": false},
+		refusal:  "active MGR does not list fs quiesce",
+	},
+	CapabilityCephFSMkdirNotDir: {
+		ID:       CapabilityCephFSMkdirNotDir,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"18.2.8": false},
+	},
 	CapabilityCephFSSnapshotPath: {
 		ID: CapabilityCephFSSnapshotPath,
 		// The fixture detects the MGR command; the expectation comes from
 		// the release, so a broken detection fails instead of passing as a
 		// refusal.
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   map[string]bool{"18.2.8": true},
 		FirstPatch: map[int]int{19: 4},
 		refusal:    "(Squid 19.2.4 and later)",
 	},
 	CapabilityCephFSMirrorDirectoryList: {
 		ID:         CapabilityCephFSMirrorDirectoryList,
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   map[string]bool{"18.2.8": true},
 		FirstPatch: map[int]int{19: 4},
 		refusal:    "(Squid 19.2.4 and later)",
 	},
@@ -171,6 +198,9 @@ func ClassifyRelease(row releaseCapability, version string) (bool, error) {
 	major, err := cephMajor(version)
 	if err != nil {
 		return false, errors.New("capability " + string(row.ID) + ": " + err.Error())
+	}
+	if supported, ok := row.Observed[version]; ok {
+		return supported, nil
 	}
 	supported, listed := row.Releases[major]
 	if !listed {
