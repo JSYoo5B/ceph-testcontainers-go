@@ -507,18 +507,18 @@ failover and the other MGR modules are on [Manager Modules and Dashboard](manage
 Goal: a test reacts to why a fixture call failed, the same way on every
 supported release.
 
-Every package reports classified failures with five categories, matched with
-`errors.Is`:
+Use `errors.Is` to match the six error categories.
 
 | Category | Meaning |
 | --- | --- |
 | `ceph.ErrInvalidRequest` | Malformed arguments, or an operation that the state of the cluster or of the resource forbids |
-| `ceph.ErrUnsupported` | The Ceph of the target lacks the feature, decided before any change |
+| `ceph.ErrUnsupported` | The target's Ceph lacks the feature |
+| `ceph.ErrNotImplemented` | The fixture deliberately leaves an [operation or compatibility path](../guides/errors.md#fixture-implementation-gaps) unimplemented. The target may support it. |
 | `ceph.ErrImageCapability` | The image lacks an executable, or an optional extension was not selected or does not meet its contract |
 | `ceph.ErrEnvironmentUnavailable` | The engine, host, kernel or container permissions cannot provide what the operation needs |
 | `ceph.ErrNativeFailure` | A native command ran and failed |
 
-`*ceph.OperationError` carries the category in `Kind`, with `Target`,
+`*ceph.OperationError` carries the category in `Kind`, with `Op`, `Target`,
 `Version`, `Image` and `Capability`. `*ceph.NativeFailure` carries `Program`,
 `ExitCode`, the printed `Errno` and the tool's redacted `Reason`; `ENOENT`
 also matches `fs.ErrNotExist`, `EACCES` and `EPERM` match `fs.ErrPermission`,

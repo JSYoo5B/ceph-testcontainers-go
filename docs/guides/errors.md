@@ -2,19 +2,17 @@
 
 ## Introduction
 
-A fixture call can fail for different reasons, and a test usually needs to
-react differently to each:
+A test can respond differently to each reason a fixture call fails.
 
-- the request was wrong, or the state of the fixture forbids it;
-- the Ceph release on the target does not have the feature;
-- the image does not have a tool that the operation needs, or an optional
-  extension was not selected;
-- the Docker engine, host or kernel cannot provide what the operation needs;
-- the native command ran and Ceph refused it or failed.
+- The request is invalid or the fixture's state forbids it.
+- The target's Ceph release lacks the feature.
+- The fixture leaves a compatibility path unimplemented.
+- The image lacks a required tool or the caller omitted an optional extension.
+- The Docker engine, host or kernel cannot provide what the operation needs.
+- The native command ran and failed.
 
-Every package of the module reports these cases with five error categories,
-which you match with `errors.Is`, and with typed details, which you read with
-`errors.As`. For classified failures, match these rather than error text.
+Use `errors.Is` to match the six categories and `errors.As` to read typed
+details. Avoid matching error text.
 This guide explains the categories, the details they carry and how to write
 tests that hold on every supported release. Parse/readback failures and
 unknown outcomes can still be unclassified; the categories do not cover every
@@ -26,6 +24,7 @@ error.
 | --- | --- | --- |
 | `ceph.ErrInvalidRequest` | Refused: malformed arguments, or an operation that the state of the cluster or of the selected resource forbids | an empty pool name, a terminated cluster, a container that the cluster neither owns nor has attached, a resource that was replaced outside the fixture |
 | `ceph.ErrUnsupported` | The Ceph of the relevant target lacks the feature | an `aes256k` key on an essential image whose `ceph-authtool` has no `--key-type`, RBD namespace mapping to a Squid cluster |
+| `ceph.ErrNotImplemented` | The fixture deliberately leaves a path unimplemented | A decoder deferred for a legacy output format |
 | `ceph.ErrImageCapability` | The image lacks an executable or runtime, or an optional extension was not selected or does not meet its contract | `RunNativeCommand` on a container without `python3`, a netem helper image without `tc` |
 | `ceph.ErrEnvironmentUnavailable` | The engine, host, kernel or container permissions cannot provide what the operation needs; the image may be valid | host networking disabled on Docker Desktop, a helper without `NET_ADMIN`, a kernel without netem, an engine that cannot be reached |
 | `ceph.ErrNativeFailure` | A native command ran and failed | `ceph osd pool get missing size` exits with `ENOENT` |
@@ -88,7 +87,7 @@ failure:
 | `Target` | The container or cluster, such as `control` (the control container), `destination cluster`, `source setup client` or `zone destination` |
 | `Version` | The Ceph release observed on `Target`, when it matters |
 | `Image` | The immutable ID of `Target`'s image, when the fixture read it |
-| `Capability` | The missing feature or tool, such as `ceph-authtool --key-type` or `python3` |
+| `Capability` | The missing fixture path, native feature or tool, such as `ceph-authtool --key-type` or `python3` |
 | `Err` | The cause, which `errors.Unwrap` returns |
 
 ```golang
@@ -103,6 +102,29 @@ if errors.As(err, &failure) && failure.Kind == ceph.ErrUnsupported {
 Unset fields were not known or do not apply. The error's text contains the
 operation, the cause and the target, version and image, but never command
 arguments, raw native output or credentials.
+
+## Fixture implementation gaps
+
+For a single refusal, distinguish a missing fixture path from an established
+limit of the target. For example, a caller can report which side needs work:
+
+```golang
+var op *ceph.OperationError
+if errors.As(err, &op) {
+	switch {
+	case errors.Is(err, ceph.ErrNotImplemented):
+		t.Logf("%s on %s (Ceph %s) needs fixture support for %s",
+			op.Op, op.Target, op.Version, op.Capability)
+	case errors.Is(err, ceph.ErrUnsupported):
+		t.Logf("%s (Ceph %s) lacks %s", op.Target, op.Version, op.Capability)
+	}
+}
+```
+
+A timeout, missing test expectation or unknown outcome cannot establish a
+fixture gap. A command that exits with `ENOSYS` remains a native failure.
+When a fixture can identify a deferred path before mutation, it should
+refuse before changing state. Check the operation's contract for cleanup.
 
 ## Native failures
 
@@ -355,6 +377,8 @@ mutation replay. As a rule:
 - `ErrInvalidRequest`, `ErrUnsupported` and `ErrImageCapability` do not
   resolve merely by repeating an unchanged request. Correct the arguments,
   restore a blocking override or resource state, or select a capable image.
+- `ErrNotImplemented` requires fixture work or a different path. Retrying
+  the same call cannot supply the missing implementation.
 - `ErrEnvironmentUnavailable` does not change until the environment does.
 - `ErrNativeFailure` depends on the native status. `EAGAIN` and `EBUSY`
   often pass, while `ENOENT` and `EINVAL` do not. Retry only an idempotent

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 419,
+  "count": 420,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -988,6 +988,12 @@
       "current": "ceph.ErrNativeInputClosed",
       "kind": "var",
       "proposed": "ceph.ErrNativeInputClosed",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ErrNotImplemented",
+      "kind": "var",
+      "proposed": "ceph.ErrNotImplemented",
       "decision": "baseline"
     },
     {
