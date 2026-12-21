@@ -103,7 +103,7 @@ To direct a fault at a serving OSD, see [placement and faults](fault-injection.m
   [configuration guide](ceph-configuration.md#fixture-defaults-that-differ-from-a-stock-cluster)
   lists them.
 - **Errors** carry categories (`ErrInvalidRequest`, `ErrUnsupported`,
-  `ErrImageCapability`, `ErrEnvironmentUnavailable`, `ErrNativeFailure`) and
+  `ErrNotImplemented`, `ErrImageCapability`, `ErrEnvironmentUnavailable`, `ErrNativeFailure`) and
   `OperationError` / `NativeFailure` details. A failed daemon start carries a
   `StartupFailure` with the daemon's state and a redacted log tail; see
   [Errors](errors.md).
