@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
@@ -48,7 +49,14 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 		}
 	}
 	check(err)
+
 	toolImage := harness.OfflineToolImage(t, c)
+	harness.RequireOfflineSubpath(t, ctx,
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractObjectstoreTool},
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractMonstoreTool},
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractKVStoreTool},
+		preflight.ImageRequest{Image: harness.EssentialImage(t), Contract: preflight.ImageContractMonitorValidation},
+	)
 	client := harness.ToolkitContainer(t, c)
 	type runner func(context.Context, ceph.NativeCommand) (ceph.NativeCommandResult, error)
 	run := func(exec runner, input []byte, args ...string) []byte {

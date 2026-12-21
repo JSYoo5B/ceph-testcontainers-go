@@ -147,6 +147,8 @@ func (c checker) probeImage(ctx context.Context, request ImageRequest, helper pr
 			_, err = clockimage.Validate(request.Image, manifest, interposer)
 		}
 		return imageOutcome(ctx, result, CheckKeyImageClock, err)
+	case ImageContractObjectstoreTool, ImageContractBluestoreTool, ImageContractKVStoreTool, ImageContractMonstoreTool, ImageContractMonitorValidation:
+		return probeOfflineImage(ctx, helper, result)
 	case ImageContractNativeCommand:
 		return probeImageSupervisor(ctx, helper, result)
 	case ImageContractImmutableObjectCache:
@@ -284,3 +286,31 @@ func probeCacheImage(ctx context.Context, helper probeContainer, result *ImageRe
 	}
 	return errors.Join(errs...)
 }
+
+// Look up executables without running a toolkit or mounting any store.
+// Keep lookup evidence independent of the native-command supervisor.
+func probeOfflineImage(ctx context.Context, helper probeContainer, result *ImageResult) error {
+	errs := []error{probeImageSupervisor(ctx, helper, result)}
+	for _, check := range result.Checks {
+		if check.Key == CheckKeyImagePython {
+			continue
+		}
+		tool := strings.TrimPrefix(string(check.Key), "image.")
+		run, err := helper.Exec(ctx, "python3", "-I", "-c", offlineLookup, tool)
+		if err == nil {
+			switch {
+			case commandFailed(run) || run.ExitCode != 0:
+				err = errors.New("offline lookup incomplete")
+			case string(run.Stdout) == "missing\n":
+				err = ceph.ErrImageCapability
+			case string(run.Stdout) != "found\n":
+				err = errors.New("unexpected offline lookup result")
+			}
+		}
+		errs = append(errs, imageOutcome(ctx, result, check.Key, err))
+	}
+	return errors.Join(errs...)
+}
+
+const offlineLookup = `import shutil, sys
+print("found" if shutil.which(sys.argv[1]) else "missing")`

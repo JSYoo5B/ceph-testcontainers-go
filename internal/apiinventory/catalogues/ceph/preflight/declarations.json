@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 123,
+  "count": 136,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -104,6 +104,12 @@
       "current": "ceph/preflight.CapabilityPacketCapture",
       "kind": "const",
       "proposed": "ceph/preflight.CapabilityPacketCapture",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CapabilityVolumeSubpath",
+      "kind": "const",
+      "proposed": "ceph/preflight.CapabilityVolumeSubpath",
       "decision": "baseline"
     },
     {
@@ -245,6 +251,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyImageBluestoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageBluestoreTool",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyImageBootstrapTools",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImageBootstrapTools",
@@ -281,6 +293,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyImageCat",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageCat",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyImageClock",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImageClock",
@@ -299,15 +317,39 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyImageKVStoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageKVStoreTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageMonstoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageMonstoreTool",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyImageNetemTools",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImageNetemTools",
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyImageObjectstoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageObjectstoreTool",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyImagePython",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyImagePython",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CheckKeyImageShell",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyImageShell",
       "decision": "baseline"
     },
     {
@@ -437,6 +479,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.CheckKeyVolumeSubpath",
+      "kind": "const",
+      "proposed": "ceph/preflight.CheckKeyVolumeSubpath",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.CheckKeyZoneRouteAgent",
       "kind": "const",
       "proposed": "ceph/preflight.CheckKeyZoneRouteAgent",
@@ -492,6 +540,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.ImageContractBluestoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractBluestoreTool",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.ImageContractBootstrap",
       "kind": "const",
       "proposed": "ceph/preflight.ImageContractBootstrap",
@@ -522,6 +576,24 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.ImageContractKVStoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractKVStoreTool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractMonitorValidation",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractMonitorValidation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractMonstoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractMonstoreTool",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.ImageContractNativeCommand",
       "kind": "const",
       "proposed": "ceph/preflight.ImageContractNativeCommand",
@@ -531,6 +603,12 @@
       "current": "ceph/preflight.ImageContractNetem",
       "kind": "const",
       "proposed": "ceph/preflight.ImageContractNetem",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.ImageContractObjectstoreTool",
+      "kind": "const",
+      "proposed": "ceph/preflight.ImageContractObjectstoreTool",
       "decision": "baseline"
     },
     {

@@ -793,7 +793,11 @@ func TestInspectEveryCapability(t *testing.T) {
 		}
 	}
 	for _, capability := range capabilities {
-		if got := report.Verdict(capability); got != StateUnknown {
+		want := StateUnknown
+		if capability == CapabilityVolumeSubpath {
+			want = StateObserved
+		}
+		if got := report.Verdict(capability); got != want {
 			t.Errorf("%s: %s", capability, got)
 		}
 	}
