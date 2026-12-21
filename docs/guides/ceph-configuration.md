@@ -361,11 +361,13 @@ See [Releases and images](releases-and-images.md) for details.
   size already follows `min(2, OSD count)`; `CreatePool` refuses an explicit
   `Replicas: 2` there, and a size-2 pool created through the CLI never becomes
   clean.
-- Small `OSDStorage.WithBlockSize` values with initial OSDs can make `Run` time
-  out while native mClock startup calibration runs, because the benchmark
-  writes to the small file. Select `WithStartupBenchmark(OSDBenchmarkSkip)` for
-  such functional fixtures (see
-  OSDStorage.WithBlockSize).
+- Native mClock calibration can fill a small BlueStore file and cause a
+  startup timeout. For small functional fixtures, select
+  `WithStartupBenchmark(OSDBenchmarkSkip)`. This still leaves the BlueFS
+  formatting requirement. On upstream Quincy 17.2.8, `Run` or `AddOSD` can
+  return `ErrUnsupported` before OSD registration. See the
+  [Quincy file size checks](osd-startup-benchmark.md#quincy-file-size-checks)
+  for the exact image and `OSDStorage.WithBlockSize` limits.
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`
   stores and reads back another entry. `Observer.Configuration` reports the
   stored entry. `ceph config show <daemon> <key>` shows the daemon's report.

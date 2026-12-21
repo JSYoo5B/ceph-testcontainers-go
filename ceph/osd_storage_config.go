@@ -40,13 +40,20 @@ type OSDStorage struct {
 	benchmark   OSDBenchmarkPolicy
 }
 
-// WithBlockSize sets each sparse BlueStore file's logical size in bytes. The
-// minimum is 64 MiB and the default remains 1 GiB. These are disposable files,
-// not real disks. It is also the capacity of a MemStore OSD. Small functional
-// fixtures can select WithStartupBenchmark(OSDBenchmarkSkip) before the initial
-// OSDs or later AddOSD calls; native mClock calibration can exhaust a small
-// file even without client data. A size below the minimum, including zero, is an
-// explicit invalid setting, not an unspecified one.
+// WithBlockSize sets the logical size of each disposable BlueStore sparse
+// file or the capacity of each MemStore OSD in bytes. The default is 1 GiB.
+// An explicit size below 64 MiB, including zero, is invalid.
+//
+// When the essential image and the OSD image are both quay.io/ceph/ceph:v17.2.8
+// and the cluster reports 17.2.8, [Run] and [Container.AddOSD] return
+// [ErrUnsupported] before registering a BlueStore file OSD if the explicit
+// size is below 312487936 bytes for any policy or at most 690 MiB with
+// explicit [OSDBenchmarkNative]. Omitting the policy leaves only the
+// formatting check. The fixture never increases the requested size.
+//
+// Native mClock calibration can exhaust a small file even without client
+// data. WithStartupBenchmark(OSDBenchmarkSkip) skips calibration for small
+// functional fixtures. It does not reduce the space needed for formatting.
 //
 //purpose:construction
 func (o OSDStorage) WithBlockSize(size int64) OSDStorage {
