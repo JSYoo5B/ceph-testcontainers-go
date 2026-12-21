@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,6 +66,31 @@ func TestPoolPGPrimaryOverrideServesKnownBytesAndRestores(t *testing.T) {
 
 	// Control: the OSD that already is the primary takes no native write.
 	noop, err := pool.OverridePGPrimary(ctx, ceph.PGPrimary{PG: original.PGID, OSD: current})
+	facts, factsErr := ceph.FactsOf(cluster)
+	if factsErr != nil {
+		t.Fatal(factsErr)
+	}
+	if facts.CephVersion == "17.2.8" && before.Entries == nil {
+		help := harness.ExecOutput(t, ctx, client, "timeout", "30", "ceph", "--help")
+		if !strings.Contains(help, "osd pg-upmap-items ") || !strings.Contains(help, "osd rm-pg-upmap-items ") || strings.Contains(help, "pg-upmap-primary") || string(before.Temp) != "[]" {
+			t.Fatal("unexpected Quincy MON commands or primary_temp inventory")
+		}
+		check := func(handle *ceph.PGPrimaryOverrideHandle, err error) {
+			t.Helper()
+			var detail *ceph.OperationError
+			if handle != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &detail) || detail.Version != facts.CephVersion || detail.Capability != "osd pg-upmap-primary" {
+				t.Fatalf("expected missing MON command, got %v, %v", handle, err)
+			}
+			if !reflect.DeepEqual(before, pgPrimaryStoredMap(t, ctx, cluster)) || !reflect.DeepEqual(original, pgPrimaryOracle(t, ctx, client, "record")) {
+				t.Fatal("refusal changed stored overrides, compatibility or serving PG")
+			}
+			pgPrimaryGet(t, ctx, client, "record", seed)
+		}
+		check(noop, err)
+		check(pool.OverridePGPrimary(ctx, ceph.PGPrimary{PG: original.PGID, OSD: target, RaiseMinCompatClient: true}))
+		t.Log("Quincy lacks pg_upmap_primaries and both primary commands, both requests refused without changes")
+		return
+	}
 	if err != nil || noop == nil {
 		t.Fatalf("override to the current primary = %v, %v", noop, err)
 	}

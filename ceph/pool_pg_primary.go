@@ -108,7 +108,10 @@ var upmapPrimaryCompatRefusal = regexp.MustCompile(`min_compat_client ([a-z]+) <
 // running MON names in its refusal, not a release string of this module; the
 // raise is refused natively, without --yes-i-really-mean-it, while connected
 // clients look older. An OSD that already is the acting primary takes no
-// native write: the handle then owns the unchanged entry.
+// native write: the handle then owns the unchanged entry. Even this case
+// requires the entry inventory. On Quincy 17.2.8, when the inventory is
+// missing and MON help confirms the commands are absent, the call returns
+// ErrUnsupported without a handle or a write.
 //
 // It returns only when the condition is ready: the OSDMap holds the applied
 // entry and maps primary.OSD first in the acting set, the serving PG answers
@@ -163,6 +166,9 @@ func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name stri
 		return nil, err
 	}
 	dump, err := c.readPGPrimaryMap(ctx, fsid)
+	if errors.Is(err, errMissingPrimaryEntries) && c.staticFacts().CephVersion == "17.2.8" {
+		return nil, c.checkQuincyPrimaryCommands(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -657,20 +663,36 @@ func (c *Container) readPGPrimaryMap(ctx context.Context, fsid string) (pgPrimar
 		return pgPrimaryMap{}, err
 	}
 	dump, nativeFSID, err := decodePGPrimaryMap(data)
-	if err != nil {
+	if err != nil && !errors.Is(err, errMissingPrimaryEntries) {
 		return pgPrimaryMap{}, err
 	}
 	if nativeFSID != fsid {
 		return pgPrimaryMap{}, &pgPrimaryFinal{err: invalid(errForeignFSID)}
 	}
-	return dump, nil
+	return dump, err
+}
+
+var errMissingPrimaryEntries = errors.New("native OSDMap lacks pg_upmap_primaries")
+
+// The missing inventory alone cannot establish command support. Check both
+// neighboring MON commands as controls against empty or partial help.
+func (c *Container) checkQuincyPrimaryCommands(ctx context.Context) error {
+	data, err := c.conn().ceph(ctx, "--help")
+	if err != nil {
+		return err
+	}
+	help := string(data)
+	if !strings.Contains(help, "osd pg-upmap-items ") || !strings.Contains(help, "osd rm-pg-upmap-items ") || strings.Contains(help, "pg-upmap-primary") {
+		return errMissingPrimaryEntries
+	}
+	return &OperationError{Kind: ErrUnsupported, Op: "Pool.OverridePGPrimary", Target: "MON", Version: c.staticFacts().CephVersion, Capability: "osd pg-upmap-primary"}
 }
 
 func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
 	native, decodeErr := boundedOSDMap(data)
 	failure := errors.New("incomplete or invalid native OSDMap for a PG primary override")
 	if decodeErr != nil || native.FSID == nil || native.Require == nil || *native.Require == "" ||
-		native.Pools == nil || native.OSDs == nil || native.Entries == nil || native.PrimaryTemp == nil {
+		native.Pools == nil || native.OSDs == nil || native.PrimaryTemp == nil {
 		return pgPrimaryMap{}, "", failure
 	}
 	result := pgPrimaryMap{requireMinCompat: *native.Require, pools: map[string]pgPrimaryPool{}, osds: map[int]pgPrimaryOSD{}, entries: map[string]int{}}
@@ -695,6 +717,9 @@ func decodePGPrimaryMap(data []byte) (pgPrimaryMap, string, error) {
 			return pgPrimaryMap{}, "", failure
 		}
 		result.osds[*osd.ID] = pgPrimaryOSD{uuid: *osd.UUID, up: *osd.Up == 1}
+	}
+	if native.Entries == nil {
+		return pgPrimaryMap{}, *native.FSID, errMissingPrimaryEntries
 	}
 	for _, entry := range *native.Entries {
 		if entry.PGID == nil || entry.OSD == nil || *entry.OSD < 0 {

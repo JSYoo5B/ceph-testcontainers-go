@@ -33,8 +33,10 @@ type pgPrimaryCLI struct {
 	down     map[int]bool
 	// lag is how many readiness reads the serving PG still reports the
 	// CRUSH primary.
-	lag   int
-	calls []string
+	lag                   int
+	calls                 []string
+	help                  string
+	omitEntries, omitTemp bool
 	// intercept, when it handles a command, replaces its answer.
 	intercept func(command string) (exit int, stderr string, err error, handled bool)
 }
@@ -92,6 +94,8 @@ func (f *pgPrimaryCLI) Exec(ctx context.Context, args []string, _ ...tcexec.Proc
 	refusal := "min_compat_client " + f.require + " < reef, which is required for pg-upmap-primary. Try 'ceph osd set-require-min-compat-client reef' before using the new interface"
 	words := args[3:]
 	switch {
+	case command == "--help":
+		return out(f.help)
 	case command == "fsid":
 		return out(poolPGFixtureFSID + "\n")
 	case command == "osd dump --format json":
@@ -113,8 +117,15 @@ func (f *pgPrimaryCLI) Exec(ctx context.Context, args []string, _ ...tcexec.Proc
 			osds = append(osds, fmt.Sprintf(`{"osd":%d,"uuid":"uuid-%d","up":%d,"in":1,"weight":1}`, osd, osd, up))
 		}
 		pool := strings.NewReplacer(`"type":1`, `"type":`+strconv.Itoa(f.poolType), `"pg_num":8`, `"pg_num":16`).Replace(poolPGFixturePool)
-		return out(fmt.Sprintf(`{"fsid":%q,"epoch":20,"require_min_compat_client":%q,"pools":[%s],"osds":[%s],"pg_upmap_primaries":[%s],"primary_temp":[]}`,
-			poolPGFixtureFSID, f.require, pool, strings.Join(osds, ","), strings.Join(entries, ",")))
+		dump := fmt.Sprintf(`{"fsid":%q,"epoch":20,"require_min_compat_client":%q,"pools":[%s],"osds":[%s],"pg_upmap_primaries":[%s],"primary_temp":[]}`,
+			poolPGFixtureFSID, f.require, pool, strings.Join(osds, ","), strings.Join(entries, ","))
+		if f.omitEntries {
+			dump = strings.Replace(dump, `"pg_upmap_primaries":[],`, "", 1)
+		}
+		if f.omitTemp {
+			dump = strings.Replace(dump, `,"primary_temp":[]`, "", 1)
+		}
+		return out(dump)
 	case len(words) == 5 && words[0] == "pg" && words[1] == "map":
 		acting, _ := jsonInts(f.mapped(words[2]))
 		return out(fmt.Sprintf(`{"epoch":20,"raw_pgid":%q,"pgid":%q,"up":%s,"acting":%s}`, words[2], words[2], acting, acting))
@@ -800,6 +811,33 @@ func TestOverridePGPrimaryRefusalsReleaseTheReservation(t *testing.T) {
 			cli.mu.Unlock()
 			if handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd1}); handle == nil || err != nil {
 				t.Fatalf("the PG cannot be overridden again: %v, %v", handle, err)
+			}
+		})
+	}
+}
+
+func TestOverridePGPrimaryRequiresIndependentEvidenceBeforeRefusal(t *testing.T) {
+	const controls = "osd pg-upmap-items <pgid>\nosd rm-pg-upmap-items <pgid>\n"
+	for _, tc := range []struct {
+		name, help                         string
+		omitEntries, omitTemp, unsupported bool
+	}{
+		{"missing commands", controls, true, false, true},
+		{"advertised command", controls + "osd pg-upmap-primary <pgid>", true, false, false},
+		{"incomplete help", "osd pg-upmap-items <pgid>", true, false, false},
+		{"missing primary_temp", controls, false, true, false},
+		{"both inventories absent", controls, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, cli, current, target := newPGPrimaryCLI("luminous")
+			c.bootstrap.cephVersion = "17.2.8"
+			cli.help, cli.omitEntries, cli.omitTemp = tc.help, tc.omitEntries, tc.omitTemp
+			pool := poolHandle(t, t.Context(), c, "fixture")
+			for _, osd := range []*OSDContainer{current, target} {
+				handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd, RaiseMinCompatClient: true})
+				if err == nil || handle != nil || errors.Is(err, ErrUnsupported) != tc.unsupported || errors.Is(err, ErrNotImplemented) || len(cli.mutations()) != 0 {
+					t.Fatalf("handle=%v err=%v calls=%v", handle, err, cli.calls)
+				}
 			}
 		})
 	}
