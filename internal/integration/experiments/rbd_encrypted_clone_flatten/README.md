@@ -88,6 +88,12 @@ checked at the end, so nothing outside the client namespace changed.
 ## Reading the result
 
 - **Pass:** every contract above held.
+- **Unsupported child format:** on the Quincy 17.2.8 client only,
+  `OperationNotSupported` with errno 95 from the child's LUKS2 format
+  records `inherited_clone=true` and `flatten_executed=false`. The inherited
+  clone must first read the parent bytes and preserve the patched bytes.
+  The parent bytes and namespace sentinels are verified before the test
+  reports a skip. Flatten, backup and restore did not run.
 - **Observed difference:** an assertion in a phase fails; the phase's stderr
   tail names the step (for example `child-secret-only-before-flatten`).
 - **Not reproduced:** not applicable; there is no known bad build.
