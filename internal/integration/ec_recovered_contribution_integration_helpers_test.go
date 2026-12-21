@@ -136,6 +136,9 @@ func testECRecoveredContribution(t *testing.T) {
 	clean := ecWaitPG(t, ctx, cluster, name, "clean on three OSDs", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, ecFragmentNone)
 	})
+	if !ecHasPGLog(t, ctx, cluster, clean) {
+		return
+	}
 	byID := map[int]*ceph.OSDContainer{}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
 		byID[osd.ID] = osd

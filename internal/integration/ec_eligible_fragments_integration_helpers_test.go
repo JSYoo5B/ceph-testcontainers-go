@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -292,6 +293,9 @@ func testECEligibleFragments(t *testing.T) {
 	clean := ecWaitPG(t, ctx, cluster, name, "clean on three OSDs", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, ecFragmentNone)
 	})
+	if !ecHasPGLog(t, ctx, cluster, clean) {
+		return
+	}
 	var victim *ceph.OSDContainer
 	victimIndex := -1
 	for index, id := range clean.Acting {
@@ -419,4 +423,41 @@ func testECEligibleFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("EC_ELIGIBLE_RECEIPT %s", receipt)
+}
+
+// ecHasPGLog checks the read-only command on a clean PG before creating
+// objects, snapshots or faults. A query's log_size cannot identify a writer.
+func ecHasPGLog(t *testing.T, ctx context.Context, cluster *ceph.Container, pg ceph.PGState) bool {
+	t.Helper()
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityPGLog) {
+		return true
+	}
+	id := pg.PGID.String()
+	primary := fmt.Sprintf("osd.%d", pg.ActingPrimary)
+	_, direct := cluster.Ceph(ctx, "pg", id, "log", "--format", "json")
+	_, osd := cluster.Ceph(ctx, "tell", primary, "pg", id, "log", "--format", "json")
+	_, tell := cluster.Ceph(ctx, "tell", id, "log", "--format", "json")
+	err := ecPGLogRefusal(id, harness.StaticFacts(cluster).CephVersion, direct, osd, tell)
+	refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityPGLog, "pg log")
+	if refusal.Target != id || refusal.Op != "read pg log" {
+		t.Fatalf("unexpected PG log refusal for %s: %v", id, refusal)
+	}
+	return false
+}
+
+func ecPGLogRefusal(id, version string, direct, osd, tell error) error {
+	for i, err := range []error{direct, osd, tell} {
+		var failure *ceph.NativeFailure
+		reason := "Invalid command: log not in deep_scrub;"
+		if i == 2 {
+			reason = "no valid command found;"
+		}
+		if !errors.As(err, &failure) || failure.Errno != "EINVAL" || !strings.HasPrefix(failure.Reason, reason) {
+			if err == nil {
+				return fmt.Errorf("PG log probe %d unexpectedly succeeded", i)
+			}
+			return err
+		}
+	}
+	return &ceph.OperationError{Op: "read pg log", Target: id, Version: version, Kind: ceph.ErrUnsupported, Capability: string(harness.CapabilityPGLog), Err: errors.New("native commands do not expose PG log entries")}
 }

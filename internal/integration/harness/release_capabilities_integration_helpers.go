@@ -22,6 +22,9 @@ import (
 type capabilityID string
 
 const (
+	// CapabilityPGLog exposes individual operations in the live primary PG log.
+	CapabilityPGLog capabilityID = "pg log"
+
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
 	// name (Ceph 20 and later, or a patched image that has the option).
 	CapabilityRBDNamespaceMapping capabilityID = "rbd mirror pool enable --remote-namespace"
@@ -93,6 +96,11 @@ type releaseCapability struct {
 // command-form choices (see docs/contributing/testing.md); this table owns
 // the test expectations.
 var ReleaseCapabilities = map[capabilityID]releaseCapability{
+	CapabilityPGLog: {
+		ID:       CapabilityPGLog,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+	},
 	CapabilityRBDNamespaceMapping: {
 		ID:      CapabilityRBDNamespaceMapping,
 		Detect:  detectRBDNamespaceMapping,
