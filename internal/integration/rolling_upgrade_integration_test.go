@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"net/http"
@@ -472,12 +473,40 @@ func TestRollingUpgradeAdminKeyring(t *testing.T) {
 				t.Fatal("expected aes256k admin")
 			}
 			images := ceph.ImageSet{Essential: upgradeToEssential, Client: upgradeToClient}
-			if err := cluster.AdoptAdminKeyring(ctx, old.Keyring, images); err == nil {
-				t.Fatal("accepted stale client.admin")
+			docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer func() {
+				if err := docker.Close(); err != nil {
+					t.Error("close Docker client", err)
+				}
+			}()
+			info, err := mons[0].Inspect(ctx)
+			if err != nil || info.Config == nil {
+				t.Fatal("cannot inspect monitor")
+			}
+			owner := info.Config.Labels[clusterutil.OwnerLabel]
+			if owner == "" {
+				t.Fatal("missing cluster ownership label")
+			}
+			before, next := adminValue(t, old.Keyring), adminValue(t, entry)
+			original := checkUpgradeAdmin(t, ctx, cluster, before, before)
+			if err := cluster.AdoptAdminKeyring(ctx, old.Keyring, images); !errors.Is(err, ceph.ErrNativeFailure) || strings.Contains(err.Error(), before) {
+				t.Fatal("expected redacted stale credential refusal")
+			}
+			if checkUpgradeAdmin(t, ctx, cluster, before, before) != original {
+				t.Fatal("stale input replaced CLI containers")
+			}
+			interruptAdminCopy(t, ctx, cluster, entry, images)
+			partial := checkUpgradeAdmin(t, ctx, cluster, next, before)
+			checkAdminRemoved(t, ctx, docker.Client, original, "")
 			if err := cluster.AdoptAdminKeyring(ctx, entry, images); err != nil {
 				t.Fatal(err)
 			}
+			recovered := checkUpgradeAdmin(t, ctx, cluster, next, next)
+			checkAdminRemoved(t, ctx, docker.Client, partial, "")
+			checkNewAdminClient(t, ctx, cluster, next)
 			if _, err := cluster.Ceph(ctx, "status"); err != nil {
 				t.Fatal(err)
 			}
@@ -497,6 +526,22 @@ func TestRollingUpgradeAdminKeyring(t *testing.T) {
 				t.Fatal(err)
 			}
 			harness.ExecCommand(t, ctx, mon, "ceph", "status")
+			// Interrupt a second adoption and terminate without retrying.
+			code, out, err = harness.SessionExec(ctx, mon, "ceph", "auth", "rotate", "--key-type=aes256k", "client.admin")
+			if err != nil || code != 0 || adminValue(t, []byte(out)) == next {
+				t.Fatal("second admin rotation failed")
+			}
+			interruptAdminCopy(t, ctx, cluster, []byte(out), images)
+			checkAdminRemoved(t, ctx, docker.Client, recovered, "")
+			control, err := cluster.ControlContainer(ctx)
+			if err != nil {
+				t.Fatal("missing replacement control")
+			}
+			last := [2]string{control.GetContainerID(), harness.ToolkitContainer(t, cluster).GetContainerID()}
+			if err := cluster.Terminate(ctx); err != nil {
+				t.Fatal("termination after partial adoption failed")
+			}
+			checkAdminRemoved(t, ctx, docker.Client, last, owner)
 		})
 	}
 }
