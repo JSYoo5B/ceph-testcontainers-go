@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "CephFSMirror settings. Omitted settings retain fixture defaults or caller options.",
+  "type": "object",
+  "properties": {
+    "Version": {
+      "const": 1
+    },
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor hint. Decode never resolves it."
+    },
+    "DaemonCount": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/DaemonCount"
+    },
+    "Destination": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/Destination"
+    },
+    "DestinationFilesystem": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/DestinationFilesystem"
+    },
+    "DestinationSite": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/DestinationSite"
+    },
+    "Directories": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/Directories"
+    },
+    "NoInitialDaemons": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/NoInitialDaemons"
+    },
+    "OriginalProcessClientFactory": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/OriginalProcessClientFactory"
+    },
+    "Source": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/Source"
+    },
+    "SourceFilesystem": {
+      "$ref": "CephFSMirror.json#/properties/spec/properties/SourceFilesystem"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "Version",
+    "Source",
+    "Destination",
+    "SourceFilesystem",
+    "DestinationFilesystem",
+    "Directories"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "NoInitialDaemons"
+        ],
+        "properties": {
+          "NoInitialDaemons": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "DaemonCount": {
+            "const": 0
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "Version": 1,
+      "Source": "east",
+      "Destination": "west",
+      "SourceFilesystem": "tc-cephfs",
+      "DestinationFilesystem": "tc-cephfs",
+      "OriginalProcessClientFactory": "observer",
+      "Directories": [
+        "/federation"
+      ],
+      "DaemonCount": 1
+    }
+  ]
+}

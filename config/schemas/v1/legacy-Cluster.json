@@ -1,0 +1,160 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Cluster settings. Omitted settings retain fixture defaults or caller options.",
+  "type": "object",
+  "properties": {
+    "Version": {
+      "const": 1
+    },
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor hint. Decode never resolves it."
+    },
+    "Auth": {
+      "$ref": "Cluster.json#/properties/spec/properties/Auth"
+    },
+    "CephFS": {
+      "$ref": "Cluster.json#/properties/spec/properties/CephFS"
+    },
+    "ClockHelperImage": {
+      "$ref": "Cluster.json#/properties/spec/properties/ClockHelperImage"
+    },
+    "ClockMonitors": {
+      "$ref": "Cluster.json#/properties/spec/properties/ClockMonitors"
+    },
+    "ConfigFiles": {
+      "$ref": "Cluster.json#/properties/spec/properties/ConfigFiles"
+    },
+    "Customizers": {
+      "$ref": "Cluster.json#/properties/spec/properties/Customizers"
+    },
+    "DefaultCRUSHRoot": {
+      "$ref": "Cluster.json#/properties/spec/properties/DefaultCRUSHRoot"
+    },
+    "Images": {
+      "$ref": "Cluster.json#/properties/spec/properties/Images"
+    },
+    "ManagerPorts": {
+      "$ref": "Cluster.json#/properties/spec/properties/ManagerPorts"
+    },
+    "Managers": {
+      "$ref": "Cluster.json#/properties/spec/properties/Managers"
+    },
+    "MonitorStorage": {
+      "$ref": "Cluster.json#/properties/spec/properties/MonitorStorage"
+    },
+    "Monitors": {
+      "$ref": "Cluster.json#/properties/spec/properties/Monitors"
+    },
+    "Network": {
+      "$ref": "Cluster.json#/properties/spec/properties/Network"
+    },
+    "OSDStorage": {
+      "$ref": "Cluster.json#/properties/spec/properties/OSDStorage"
+    },
+    "OSDs": {
+      "$ref": "Cluster.json#/properties/spec/properties/OSDs"
+    },
+    "PoolDefaults": {
+      "$ref": "Cluster.json#/properties/spec/properties/PoolDefaults"
+    },
+    "Pools": {
+      "$ref": "Cluster.json#/properties/spec/properties/Pools"
+    },
+    "RBD": {
+      "$ref": "Cluster.json#/properties/spec/properties/RBD"
+    },
+    "RGW": {
+      "$ref": "Cluster.json#/properties/spec/properties/RGW"
+    },
+    "StartupTimeout": {
+      "$ref": "Cluster.json#/properties/spec/properties/StartupTimeout"
+    },
+    "Zones": {
+      "$ref": "Cluster.json#/properties/spec/properties/Zones"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "Version": 1,
+      "StartupTimeout": "6m",
+      "Monitors": 3,
+      "Managers": {
+        "Count": 2
+      },
+      "Zones": {
+        "Names": [
+          "east",
+          "west",
+          "central"
+        ],
+        "QuorumZone": "central",
+        "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1",
+        "Monitors": [
+          {
+            "Name": "a",
+            "Zone": "east"
+          },
+          {
+            "Name": "b",
+            "Zone": "west"
+          },
+          {
+            "Name": "c",
+            "Zone": "central"
+          }
+        ],
+        "Managers": [
+          {
+            "Name": "a",
+            "Zone": "east"
+          },
+          {
+            "Name": "b",
+            "Zone": "west"
+          }
+        ]
+      },
+      "Network": {
+        "AddressFamily": "ipv4",
+        "SeparateClusterNetwork": true
+      },
+      "OSDs": {
+        "Layout": [
+          {
+            "Host": "east-1",
+            "Zone": "east"
+          },
+          {
+            "Host": "west-1",
+            "Zone": "west"
+          },
+          {
+            "Host": "central-1",
+            "Zone": "central"
+          }
+        ]
+      },
+      "PoolDefaults": {
+        "Replicas": 3,
+        "MinSize": 2
+      },
+      "Pools": [
+        {
+          "Name": "regional",
+          "Application": "rados",
+          "FailureDomain": "zone"
+        }
+      ],
+      "ConfigFiles": [
+        {
+          "Text": "[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"
+        }
+      ]
+    }
+  ],
+  "required": [
+    "Version"
+  ]
+}

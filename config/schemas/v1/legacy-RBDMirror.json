@@ -1,0 +1,154 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "RBDMirror settings. Omitted settings retain fixture defaults or caller options.",
+  "type": "object",
+  "properties": {
+    "Version": {
+      "const": 1
+    },
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor hint. Decode never resolves it."
+    },
+    "DaemonCount": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/DaemonCount"
+    },
+    "Destination": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/Destination"
+    },
+    "DestinationNamespace": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/DestinationNamespace"
+    },
+    "DestinationSite": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/DestinationSite"
+    },
+    "Mode": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/Mode"
+    },
+    "NoInitialDaemons": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/NoInitialDaemons"
+    },
+    "Pool": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/Pool"
+    },
+    "Scope": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/Scope"
+    },
+    "Source": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/Source"
+    },
+    "SourceNamespace": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/SourceNamespace"
+    },
+    "SourceSite": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/SourceSite"
+    },
+    "Timing": {
+      "$ref": "RBDMirror.json#/properties/spec/properties/Timing"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "Version",
+    "Source",
+    "Destination",
+    "Pool"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "NoInitialDaemons"
+        ],
+        "properties": {
+          "NoInitialDaemons": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "DaemonCount": {
+            "const": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "Scope"
+        ],
+        "properties": {
+          "Scope": {
+            "const": "pool"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "Mode": {
+            "enum": [
+              "",
+              "journal"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "Timing"
+        ],
+        "properties": {
+          "Timing": {
+            "required": [
+              "JournalPolling"
+            ],
+            "properties": {
+              "JournalPolling": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "Mode"
+            ],
+            "properties": {
+              "Mode": {
+                "const": "journal"
+              }
+            }
+          },
+          {
+            "required": [
+              "Scope"
+            ],
+            "properties": {
+              "Scope": {
+                "const": "pool"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "examples": [
+    {
+      "Version": 1,
+      "Source": "east",
+      "Destination": "west",
+      "Pool": "tc-rbd-mirror",
+      "Scope": "image",
+      "Mode": "snapshot",
+      "DaemonCount": 1
+    }
+  ]
+}
