@@ -479,6 +479,14 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	expectClient("mon.c restarted")
 
+	// Keep the same librados handle alive across the outage. The CLI
+	// controls below start a new process for each command.
+	harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
+		`timeout 480 python3 -u -c "$1" "$2" > /tmp/reconnect.log 2>&1 </dev/null &`,
+		"sh", profileReconnectClient, client.identity.User())
+	const log = "/tmp/reconnect.log"
+	id := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/before", log)
+
 	// Stop every MON for longer than a MON ticket lives. MON a's container
 	// waits for the quorum when it starts, so b and c start first, and each
 	// MON must come back at the address in the monmap.
@@ -493,6 +501,7 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	}
 	stopped := time.Now()
 	time.Sleep(monTTL + 3*time.Second)
+	down := time.Since(stopped)
 	for _, name := range []string{"b", "c", "a"} {
 		if err := monitors[name].Start(ctx); err != nil {
 			t.Fatal(err)
@@ -510,8 +519,17 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		}
 	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
+	t.Logf("all MONs back in quorum after %s offline, active and standby MGRs present", down)
+	harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/resume")
+	for _, stage := range []string{"mon", "mgr", "renewed"} {
+		got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
+		if id == "" || got != id {
+			t.Fatalf("%s: librados instance changed from %q to %q", stage, id, got)
+		}
+		t.Logf("librados instance %s after MON restart: %s", id, stage)
+	}
 	expectClient("every MON restarted")
-	t.Logf("every MON was down for %s, longer than the %s MON ticket lifetime; the quorum, both MGRs and the client came back", time.Since(stopped).Round(time.Second), monTTL)
+	t.Logf("every MON was down for %s, longer than the %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
 
 	// Pause MON b: its socket stays open, and the other two form the quorum.
 	// This runs after the MGR controls and is followed only by MON checks: a
@@ -545,6 +563,38 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	expectMON("mon.a stopped for good")
 	t.Log("controls: paused MON and MGR kept their sockets open; MGR failover, standby stop and start, MON restart, all MONs restarted, and MON a stopped for good")
 }
+
+// profileReconnectClient records each completed step atomically. Allow the
+// first commands to wait for service recovery, then exercise both tickets
+// again after another two 12-second lifetimes.
+const profileReconnectClient = `import json,os,rados,sys,time
+c=rados.Rados(rados_id=sys.argv[1],conffile='/etc/ceph/ceph.conf',
+              conf={'rados_mon_op_timeout':'60','rados_osd_op_timeout':'60'})
+def publish(stage):
+    with open('/tmp/instance.new','w') as f:
+        f.write(str(c.get_instance_id()))
+    os.replace('/tmp/instance.new','/tmp/'+stage)
+def command(fn,prefix):
+    r,_,err=fn(json.dumps({'prefix':prefix,'format':'json'}),b'')
+    assert r==0,(prefix,r,err)
+c.connect()
+try:
+    command(c.mon_command,'fsid')
+    command(c.mgr_command,'pg stat')
+    publish('before')
+    while not os.path.exists('/tmp/resume'):
+        time.sleep(0.2)
+    command(c.mon_command,'fsid')
+    publish('mon')
+    command(c.mgr_command,'pg stat')
+    publish('mgr')
+    time.sleep(26)
+    command(c.mon_command,'fsid')
+    command(c.mgr_command,'pg stat')
+    publish('renewed')
+finally:
+    c.shutdown()
+`
 
 // profileRenewalClient keeps one librados session for seconds while it sends
 // a MON command and a MGR command every half second, so that the session
