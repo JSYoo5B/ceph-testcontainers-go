@@ -1,14 +1,19 @@
 //go:build integration && ci_optional && ci_batch_rolling_upgrade
 
-//ci: timeout=80m job-timeout=90 image-roles=essential,client
+//ci: timeout=80m job-timeout=90 image-roles=essential,client,cephfs,rgw
 
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,7 +63,7 @@ func startUpgradeCluster(t *testing.T, ctx context.Context, host bool, retained 
 	t.Helper()
 	from, fromClient := upgradeFromEssential, upgradeFromClient
 	opts := []testcontainers.ContainerCustomizer{
-		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: from, Client: fromClient})),
+		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: from, Client: fromClient, CephFS: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-cephfs", RGW: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rgw"})),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)),
 		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithVolume()),
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),
@@ -569,5 +574,120 @@ ceph auth get "$1"`, "sh", name, path)
 	}
 	if err := ctr.Start(ctx); err != nil {
 		t.Fatalf("start %s failed", name)
+	}
+}
+
+func TestRollingUpgradeServiceAdminKeyring(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
+	defer cancel()
+	cluster := upgradeDaemons(t, ctx, false, nil)
+	fs, err := cephfs.Start(ctx, cluster, cephfs.Config{Name: "servicefs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mds := fs.MDSs()[0]
+	gw, err := rgw.Start(ctx, cluster, rgw.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := gw.S3Endpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := harness.S3HTTPClient{Endpoint: endpoint, AccessKey: gw.AccessKey, SecretKey: gw.SecretKey, Region: gw.Region, HTTP: http.DefaultClient}
+	payload := []byte("service-bytes")
+	client.Request(t, ctx, "PUT", "/service-data", nil, 200)
+	client.Request(t, ctx, "PUT", "/service-data/object", payload, 200)
+	file := func(mode string) {
+		t.Helper()
+		code, _, err := harness.SessionExec(ctx, harness.ToolkitContainer(t, cluster), "python3", "-c", `import cephfs,sys
+fs=cephfs.LibCephFS(conffile="/etc/ceph/ceph.conf")
+fs.mount(filesystem_name=b"servicefs")
+fd=fs.open("/probe",sys.argv[1],0o600)
+data=b"service-bytes"
+if sys.argv[1]=="w":
+    if fs.write(fd,data,0)!=len(data): raise RuntimeError("short write")
+else:
+    if fs.read(fd,0,100)!=data: raise RuntimeError("wrong bytes")
+fs.close(fd)
+fs.shutdown()`, mode)
+		if err != nil || code != 0 {
+			t.Fatalf("CephFS %s failed (%d)", mode, code)
+		}
+	}
+	file("w")
+	serviceKey := func() string {
+		code, out, err := harness.SessionExec(ctx, mds, "cat", "/etc/ceph/mds.keyring")
+		if err != nil || code != 0 || out == "" {
+			t.Fatal("missing MDS credentials")
+		}
+		return out
+	}
+	original := serviceKey()
+	targets := []struct {
+		name string
+		ctr  testcontainers.Container
+	}{{"mds." + mds.ID, mds.Container}, {"rgw." + gw.DaemonName, gw.Container}}
+	status := func(ctr testcontainers.Container, want bool) {
+		t.Helper()
+		code, diagnostic, err := harness.SessionExec(ctx, ctr, "ceph", "--connect-timeout", "5", "status")
+		if !want && code != 13 && !strings.Contains(strings.ToLower(diagnostic), "permission denied") && !strings.Contains(diagnostic, "EACCES") {
+			t.Fatalf("expected stale credential refusal, exit %d", code)
+		}
+		if err != nil || (code == 0) != want {
+			t.Fatalf("service admin status exit %d, want success %v", code, want)
+		}
+	}
+	for _, target := range targets {
+		status(target.ctr, true)
+	}
+	mons, err := cluster.Monitors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, err := harness.SessionExec(ctx, mons[0], "ceph", "auth", "rotate", "--key-type=aes256k", "client.admin")
+	if err != nil || code != 0 {
+		t.Fatal("admin rotation failed")
+	}
+	if err := cluster.AdoptAdminKeyring(ctx, []byte(out), ceph.ImageSet{Essential: upgradeToEssential, Client: upgradeToClient}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets {
+		status(target.ctr, false)
+		if err := cluster.RefreshServiceAdminKeyring(ctx, target.name); err != nil {
+			t.Fatal(err)
+		}
+		status(target.ctr, true)
+		if err := target.ctr.Stop(ctx, nil); err != nil {
+			t.Fatal("service stop failed")
+		}
+		if err := cluster.RefreshServiceAdminKeyring(ctx, target.name); err == nil {
+			t.Fatal("refreshed stopped service")
+		}
+		if err := target.ctr.Start(ctx); err != nil {
+			t.Fatal("service restart failed")
+		}
+		status(target.ctr, true)
+	}
+	if err := fs.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if original != serviceKey() {
+		t.Fatal("MDS credentials changed")
+	}
+	if _, err := gw.Admin(ctx, "user", "list"); err != nil {
+		t.Fatal("gateway administration failed")
+	}
+	file("r")
+	endpoint, err = gw.S3Endpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Endpoint = endpoint
+	if !bytes.Equal(client.Request(t, ctx, "GET", "/service-data/object", nil, 200), payload) {
+		t.Fatal("S3 data changed")
 	}
 }

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 416,
+  "count": 417,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -598,6 +598,14 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*Container",
       "proposed": "ceph.Container.RefreshMonitorConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Container.RefreshServiceAdminKeyring",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) error",
+      "receiver": "*Container",
+      "proposed": "ceph.Container.RefreshServiceAdminKeyring",
       "decision": "baseline"
     },
     {
