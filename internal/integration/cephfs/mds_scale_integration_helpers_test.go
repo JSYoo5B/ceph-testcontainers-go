@@ -42,13 +42,17 @@ func testCephFSMDSScaleTopology(t *testing.T, replay bool) {
 		}
 		dump, err := cluster.Ceph(ctx, "fs", "dump", "--format", "json")
 		var state struct {
+			// Quincy starts at epoch 1 with enable_multiple already set.
+			// An unchanged initial epoch rules out even a transient FSMap edit.
+			Epoch       uint64            `json:"epoch"`
+			Standbys    []json.RawMessage `json:"standbys"`
 			Filesystems []json.RawMessage `json:"filesystems"`
 			Flags       struct {
 				Multiple *bool `json:"enable_multiple"`
 			} `json:"feature_flags"`
 		}
-		if err != nil || json.Unmarshal(dump, &state) != nil || state.Filesystems == nil || len(state.Filesystems) != 0 || state.Flags.Multiple == nil || *state.Flags.Multiple || len(cephfs.Filesystems(cluster)) != 0 {
-			t.Fatal("initial refusal left filesystem state", err)
+		if err != nil || json.Unmarshal(dump, &state) != nil || state.Filesystems == nil || len(state.Filesystems) != 0 || state.Epoch != 1 || state.Standbys == nil || len(state.Standbys) != 0 || state.Flags.Multiple == nil || !*state.Flags.Multiple || len(cephfs.Filesystems(cluster)) != 0 {
+			t.Fatalf("unexpected initial FSMap after refusal: epoch=%d filesystems=%d standbys=%d error=%v", state.Epoch, len(state.Filesystems), len(state.Standbys), err)
 		}
 		data, err := cluster.Ceph(ctx, "osd", "pool", "ls", "--format", "json")
 		var pools []string
