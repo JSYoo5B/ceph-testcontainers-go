@@ -208,3 +208,14 @@ func monStoreDomain(r *blockBackingReceipt) (string, error) {
 	}
 	return monStoreOther, nil
 }
+
+func upstreamQuincy(image string) bool { return image == "quay.io/ceph/ceph:v17.2.8" }
+
+// Only the upstream Quincy diagnostic uses the larger file. Other
+// images retain the small-device regression cases.
+func capacityBlockSize(image string, usual int64) int64 {
+	if upstreamQuincy(image) {
+		return 512 << 20
+	}
+	return usual
+}
