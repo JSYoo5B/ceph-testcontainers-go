@@ -1,0 +1,158 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "RGWMultisite settings. Omitted settings retain fixture defaults or caller options.",
+  "type": "object",
+  "properties": {
+    "Version": {
+      "const": 1
+    },
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor hint. Decode never resolves it."
+    },
+    "MasterZonegroup": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/MasterZonegroup"
+    },
+    "MetadataMaster": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/MetadataMaster"
+    },
+    "Pair": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/Pair"
+    },
+    "Realm": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/Realm"
+    },
+    "SetupImage": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/SetupImage"
+    },
+    "Timing": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/Timing"
+    },
+    "Zonegroup": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/Zonegroup"
+    },
+    "Zonegroups": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/Zonegroups"
+    },
+    "Zones": {
+      "$ref": "RGWMultisite.json#/properties/spec/properties/Zones"
+    }
+  },
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "required": [
+        "Pair"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "Zones"
+            ]
+          },
+          {
+            "required": [
+              "Zonegroups"
+            ]
+          },
+          {
+            "required": [
+              "MetadataMaster"
+            ]
+          },
+          {
+            "required": [
+              "MasterZonegroup"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "Zones"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "Pair"
+            ]
+          },
+          {
+            "required": [
+              "Zonegroups"
+            ]
+          },
+          {
+            "required": [
+              "MasterZonegroup"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "Zonegroups"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "Pair"
+            ]
+          },
+          {
+            "required": [
+              "Zones"
+            ]
+          },
+          {
+            "required": [
+              "MetadataMaster"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "Zonegroup": {
+          "const": ""
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "Version": 1,
+      "Realm": "example",
+      "MasterZonegroup": "us",
+      "Zonegroups": [
+        {
+          "Name": "eu",
+          "MasterZone": "c",
+          "Zones": [
+            {
+              "Name": "c",
+              "Cluster": "europe"
+            }
+          ]
+        },
+        {
+          "Name": "us",
+          "MasterZone": "a",
+          "Zones": [
+            {
+              "Name": "a",
+              "Cluster": "america"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "required": [
+    "Version"
+  ]
+}

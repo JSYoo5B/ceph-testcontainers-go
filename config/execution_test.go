@@ -50,48 +50,56 @@ func TestExecutionOptions(t *testing.T) {
 }
 
 func TestNamedInputs(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ceph.conf")
-	var calls string
-	record := func(value string) testcontainers.CustomizeRequestOption {
-		return func(*testcontainers.GenericContainerRequest) error { calls += value; return nil }
-	}
-	b := config.Bindings{ConfigFiles: map[string]string{"base": path}, Customizers: map[string]testcontainers.ContainerCustomizer{"first": record("a"), "second": record("b")}}
-	doc, err := config.Decode([]byte(`{"Version":1,"ConfigFiles":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]}`), b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clear(b.ConfigFiles)
-	clear(b.Customizers)
-	request(t, ceph.ErrInvalidRequest, doc)
-	if err := os.WriteFile(path, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 6\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	request(t, context.Canceled, doc)
-	if calls != "" {
-		t.Fatal("early callback")
-	}
-	if err := doc.Customize(&testcontainers.GenericContainerRequest{}); err != nil || calls != "ba" {
-		t.Fatal(calls, err)
+	for format, input := range clusterInputs(`"ConfigFiles":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]`) {
+		t.Run(format, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "ceph.conf")
+			var calls string
+			record := func(value string) testcontainers.CustomizeRequestOption {
+				return func(*testcontainers.GenericContainerRequest) error { calls += value; return nil }
+			}
+			b := config.Bindings{ConfigFiles: map[string]string{"base": path}, Customizers: map[string]testcontainers.ContainerCustomizer{"first": record("a"), "second": record("b")}}
+			doc, err := config.Decode([]byte(input), b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clear(b.ConfigFiles)
+			clear(b.Customizers)
+			request(t, ceph.ErrInvalidRequest, doc)
+			if err := os.WriteFile(path, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 6\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			request(t, context.Canceled, doc)
+			if calls != "" {
+				t.Fatal("early callback")
+			}
+			if err := doc.Customize(&testcontainers.GenericContainerRequest{}); err != nil || calls != "ba" {
+				t.Fatal(calls, err)
+			}
+		})
 	}
 }
 
 func TestGatewayBinding(t *testing.T) {
-	server := httptest.NewTLSServer(nil)
-	defer server.Close()
-	pair := server.TLS.Certificates[0]
-	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
+	for format, input := range clusterInputs(`"RGW":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]`) {
+		t.Run(format, func(t *testing.T) {
+			server := httptest.NewTLSServer(nil)
+			defer server.Close()
+			pair := server.TLS.Certificates[0]
+			key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tls := rgw.TLSConfig{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), PrivateKeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})}
+			doc, err := config.Decode([]byte(input), config.Bindings{TLS: map[string]rgw.TLSConfig{"listener": tls}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			clear(tls.CertificatePEM)
+			clear(tls.PrivateKeyPEM)
+			request(t, context.Canceled, doc)
+			request(t, context.Canceled, doc)
+		})
 	}
-	tls := rgw.TLSConfig{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), PrivateKeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})}
-	doc, err := config.Decode([]byte(`{"Version":1,"RGW":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]}`), config.Bindings{TLS: map[string]rgw.TLSConfig{"listener": tls}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	clear(tls.CertificatePEM)
-	clear(tls.PrivateKeyPEM)
-	request(t, context.Canceled, doc)
-	request(t, context.Canceled, doc)
 }
 
 func TestMissingInputs(t *testing.T) {
@@ -131,5 +139,28 @@ func TestNestedDocument(t *testing.T) {
 		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("binding %T: %v", opt, err)
 		}
+	}
+}
+
+func clusterInputs(fields string) map[string]string {
+	return map[string]string{
+		"legacy": `{"Version":1,` + fields + `}`,
+		"json":   `{"apiVersion":"v1","kind":"Cluster","spec":{` + fields + `}}`,
+		"yaml":   "apiVersion: v1\nkind: Cluster\nspec: {" + fields + "}",
+	}
+}
+
+func TestFormatOwnership(t *testing.T) {
+	for format, input := range clusterInputs(`"OSDs":{"Count":2}`) {
+		t.Run(format, func(t *testing.T) {
+			doc, err := config.Decode([]byte(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2))
+			request(t, context.Canceled, doc)
+			request(t, ceph.ErrInvalidRequest, doc, other)
+			request(t, ceph.ErrInvalidRequest, other, doc)
+		})
 	}
 }

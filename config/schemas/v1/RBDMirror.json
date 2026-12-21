@@ -1,0 +1,209 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor hint. Decode never resolves it."
+    },
+    "apiVersion": {
+      "type": "string",
+      "enum": [
+        "v1"
+      ],
+      "description": "Document API major version."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "RBDMirror"
+      ],
+      "description": "Select the RBDMirror decoder."
+    },
+    "spec": {
+      "description": "RBDMirror settings. Omitted settings retain fixture defaults or caller options.",
+      "type": "object",
+      "properties": {
+        "DaemonCount": {
+          "description": "Zero or omission starts one daemon unless NoInitialDaemons is true.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "Destination": {
+          "description": "Distinct destination cluster binding.",
+          "type": "string",
+          "minLength": 1
+        },
+        "DestinationNamespace": {
+          "description": "Existing remote namespace. Defaults to the unnamed namespace.",
+          "type": "string"
+        },
+        "DestinationSite": {
+          "description": "Remote site name. Defaults to destination.",
+          "type": "string"
+        },
+        "Mode": {
+          "description": "Defaults to snapshot for image scope and journal for pool scope.",
+          "type": "string",
+          "enum": [
+            "",
+            "snapshot",
+            "journal"
+          ]
+        },
+        "NoInitialDaemons": {
+          "description": "Configure peers without starting daemons. Omit DaemonCount or set it to zero.",
+          "type": "boolean"
+        },
+        "Pool": {
+          "description": "Shared name of an initialized RBD pool on both clusters.",
+          "type": "string",
+          "minLength": 1
+        },
+        "Scope": {
+          "description": "Mirror enrollment scope. Defaults to image.",
+          "type": "string",
+          "enum": [
+            "",
+            "image",
+            "pool"
+          ]
+        },
+        "Source": {
+          "description": "Source cluster binding.",
+          "type": "string",
+          "minLength": 1
+        },
+        "SourceNamespace": {
+          "description": "Existing source namespace. Defaults to the unnamed namespace.",
+          "type": "string"
+        },
+        "SourceSite": {
+          "description": "Source site name. Defaults to source and must differ from the destination.",
+          "type": "string"
+        },
+        "Timing": {
+          "description": "Timing for RBDMirror.",
+          "type": "object",
+          "properties": {
+            "JournalPolling": {
+              "description": "One-second polling in journal mode on supported releases.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Source",
+        "Destination",
+        "Pool"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "NoInitialDaemons"
+            ],
+            "properties": {
+              "NoInitialDaemons": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "DaemonCount": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "Scope"
+            ],
+            "properties": {
+              "Scope": {
+                "const": "pool"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "Mode": {
+                "enum": [
+                  "",
+                  "journal"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "Timing"
+            ],
+            "properties": {
+              "Timing": {
+                "required": [
+                  "JournalPolling"
+                ],
+                "properties": {
+                  "JournalPolling": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "Mode"
+                ],
+                "properties": {
+                  "Mode": {
+                    "const": "journal"
+                  }
+                }
+              },
+              {
+                "required": [
+                  "Scope"
+                ],
+                "properties": {
+                  "Scope": {
+                    "const": "pool"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        {
+          "Source": "east",
+          "Destination": "west",
+          "Pool": "tc-rbd-mirror",
+          "Scope": "image",
+          "Mode": "snapshot",
+          "DaemonCount": 1
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "spec"
+  ],
+  "title": "RBDMirror"
+}

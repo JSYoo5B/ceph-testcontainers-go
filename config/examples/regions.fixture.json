@@ -1,0 +1,81 @@
+{
+  "$schema": "../schemas/v1/Cluster.json",
+  "apiVersion": "v1",
+  "kind": "Cluster",
+  "spec": {
+    "StartupTimeout": "6m",
+    "Monitors": 3,
+    "Managers": {
+      "Count": 2
+    },
+    "Zones": {
+      "Names": [
+        "east",
+        "west",
+        "central"
+      ],
+      "QuorumZone": "central",
+      "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1",
+      "Monitors": [
+        {
+          "Name": "a",
+          "Zone": "east"
+        },
+        {
+          "Name": "b",
+          "Zone": "west"
+        },
+        {
+          "Name": "c",
+          "Zone": "central"
+        }
+      ],
+      "Managers": [
+        {
+          "Name": "a",
+          "Zone": "east"
+        },
+        {
+          "Name": "b",
+          "Zone": "west"
+        }
+      ]
+    },
+    "Network": {
+      "AddressFamily": "ipv4",
+      "SeparateClusterNetwork": true
+    },
+    "OSDs": {
+      "Layout": [
+        {
+          "Host": "east-1",
+          "Zone": "east"
+        },
+        {
+          "Host": "west-1",
+          "Zone": "west"
+        },
+        {
+          "Host": "central-1",
+          "Zone": "central"
+        }
+      ]
+    },
+    "PoolDefaults": {
+      "Replicas": 3,
+      "MinSize": 2
+    },
+    "Pools": [
+      {
+        "Name": "regional",
+        "Application": "rados",
+        "FailureDomain": "zone"
+      }
+    ],
+    "ConfigFiles": [
+      {
+        "Text": "[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"
+      }
+    ]
+  }
+}

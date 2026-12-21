@@ -1,4 +1,4 @@
-// Package config decodes JSON fixture configuration for cluster, RGW multisite and mirror Run calls.
+// Package config decodes JSON and YAML fixture configuration for cluster, RGW multisite and mirror Run calls.
 package config
 
 import (
@@ -99,63 +99,31 @@ func read[T any](data []byte) (T, error) {
 	if !utf8.Valid(data) {
 		return d, fmt.Errorf("$: invalid UTF-8")
 	}
-	if err := checkVersion(data); err != nil {
+	b, err := payload(data, kindOf(d))
+	if err != nil {
 		return d, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(b.data)), b.base}
 	dec.UseNumber()
-	if err := check(dec, reflect.TypeFor[T](), "$"); err != nil {
+	if err := check(dec, reflect.TypeFor[T](), b.path); err != nil {
 		return d, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return d, fmt.Errorf("$: trailing data")
 	}
-	if json.Unmarshal(data, &d) != nil {
+	if json.Unmarshal(b.data, &d) != nil {
 		return d, fmt.Errorf("$: invalid document")
 	}
 	return d, nil
 }
 
-// Inspect only the envelope before applying a version-specific schema.
-// Keep the raw spelling of the value and compare decoded keys so neither
-// case folding nor duplicate replacement can choose the version.
-func checkVersion(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return fmt.Errorf("$: expected object")
-	}
-	var version, value json.RawMessage
-	for dec.More() {
-		key, err := dec.Token()
-		if err != nil {
-			return fmt.Errorf("$: invalid key near byte %d", dec.InputOffset())
-		}
-		if err := dec.Decode(&value); err != nil {
-			return fmt.Errorf("$: invalid value near byte %d", dec.InputOffset())
-		}
-		if key == "Version" {
-			if version != nil {
-				return fmt.Errorf("$.Version: duplicate field")
-			}
-			version, value = value, nil
-		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return fmt.Errorf("$: incomplete object")
-	}
-	if string(version) != "1" {
-		return fmt.Errorf("$.Version: require version 1")
-	}
-	return nil
-}
-
-func check(dec *json.Decoder, t reflect.Type, path string) error {
+func check(dec sourceDecoder, t reflect.Type, path string) error {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	v, err := dec.Token()
 	if err != nil || v == nil {
-		return fmt.Errorf("%s: expected non-null value near byte %d", path, dec.InputOffset())
+		return fmt.Errorf("%s: expected non-null value%s", path, dec.location())
 	}
 	switch t.Kind() {
 	case reflect.Struct:
@@ -169,9 +137,16 @@ func check(dec *json.Decoder, t reflect.Type, path string) error {
 			if err != nil || !ok {
 				return fmt.Errorf("%s: invalid key", path)
 			}
+			// Only a legacy root can retain its already checked editor hint.
+			if path == "$" && name == "$schema" {
+				if _, err := dec.Token(); err != nil {
+					return fmt.Errorf("$.$schema: invalid hint")
+				}
+				continue
+			}
 			f, ok := t.FieldByName(name)
-			if !ok || !f.IsExported() {
-				return fmt.Errorf("%s: unknown field near byte %d", path, dec.InputOffset())
+			if !ok || !f.IsExported() || (path == "$.spec" && name == "Version") {
+				return fmt.Errorf("%s: unknown field%s", path, dec.location())
 			}
 			if seen[name] {
 				return fmt.Errorf("%s.%s: duplicate field", path, name)

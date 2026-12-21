@@ -14,7 +14,7 @@ import (
 // Register cleanup even if Run returns a startup error. This example uses
 // an aggregate image with both cluster and client tools.
 func ExampleDecode() {
-	data, err := os.ReadFile("examples/volumes.json")
+	data, err := os.ReadFile("examples/volumes.fixture.yaml")
 	if err != nil {
 		panic(err)
 	}

@@ -110,7 +110,8 @@ To direct a fault at a serving OSD, see [placement and faults](fault-injection.m
 
 ## Fixture configuration files
 
-Import `github.com/JSYoo5B/ceph-testcontainers-go/config` to decode [fixture configuration](../../config/README.md).
+Import `github.com/JSYoo5B/ceph-testcontainers-go/config` to decode YAML or JSON.
+See [Editing fixture files](fixture-files.md) for syntax and schema selection.
 Copy a file from `config/examples` at your module's Git tag into your test package.
 The module cache does not populate your working directory.
 
@@ -128,10 +129,10 @@ Add CephFS or RGW for those services.
 Images, helper images, credentials and network access stay with the caller.
 Use bridge mode for regional zones.
 
-In a Go test with context ctx and caller image img, load volumes.json like this.
+In a Go test with context ctx and caller image img, load volumes.fixture.yaml like this.
 
 ```go
-data, err := os.ReadFile("volumes.json")
+data, err := os.ReadFile("volumes.fixture.yaml")
 if err != nil {
     t.Fatal(err)
 }
@@ -168,7 +169,7 @@ For example, adding `"Count":3` beside Layout in hosts.json fails Decode with `$
 
 ### Multiple zones
 
-For one regional cluster, use regions.json with the same Decode and ceph.Run sequence.
+For one regional cluster, use regions.fixture.yaml with the same Decode and ceph.Run sequence.
 Its Zones object declares the network boundaries, quorum zone and per-daemon placements.
 Each OSD's Zone selects both its network and CRUSH bucket.
 Use IPv4 bridge networking with the declared netem helper and NET_ADMIN support.
@@ -177,11 +178,11 @@ The regional pool can then serve a write from east and a read from west.
 
 For RGW multisite, start independent fresh storage clusters without gateways, using minimal.json once per site.
 Register their cleanup first.
-Read [realm.json](../../config/examples/realm.json) and bind its logical references to those handles.
+Read [realm.fixture.yaml](../../config/examples/realm.fixture.yaml) and bind its logical references to those handles.
 This example creates two zonegroups, each with its own master, and makes us the metadata master group even though eu is declared first.
 
 ```go
-data, err := os.ReadFile("realm.json")
+data, err := os.ReadFile("realm.fixture.yaml")
 if err != nil {
     t.Fatal(err)
 }

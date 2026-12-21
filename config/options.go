@@ -12,7 +12,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// Decode reads one version 1 JSON document and returns a reusable initial
+// Decode reads one v1 Cluster document (JSON or YAML) and returns a reusable initial
 // cluster option. Run checks the combined layout, images and service settings
 // before allocation. Decode does not retain data or read any files.
 // Supply at most one Bindings for named inputs. Run reads bound files

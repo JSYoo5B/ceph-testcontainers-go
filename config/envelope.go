@@ -1,0 +1,136 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+)
+
+func kindOf(root any) string {
+	switch root.(type) {
+	case document:
+		return "Cluster"
+	case realm:
+		return "RGWMultisite"
+	case rbdDocument:
+		return "RBDMirror"
+	case fsDocument:
+		return "CephFSMirror"
+	default:
+		panic("unknown document type")
+	}
+}
+
+type header map[string]json.RawMessage
+
+func (h header) selectRoot(kind string) (string, error) {
+	if h["apiVersion"] == nil && h["kind"] == nil && h["spec"] == nil {
+		if string(h["Version"]) != "1" {
+			return "", fmt.Errorf("$.Version: require version 1")
+		}
+		return "$", nil
+	}
+	var version, name string
+	if json.Unmarshal(h["apiVersion"], &version) != nil || version != "v1" {
+		return "", fmt.Errorf("$.apiVersion: require v1")
+	}
+	if json.Unmarshal(h["kind"], &name) != nil || name != kind {
+		return "", fmt.Errorf("$.kind: require %s", kind)
+	}
+	if h["spec"] == nil {
+		return "", fmt.Errorf("$.spec: required")
+	}
+	if h["Version"] != nil {
+		return "", fmt.Errorf("$.Version: mixed envelopes")
+	}
+	return "$.spec", nil
+}
+
+// A negative base denotes synthesized JSON with no source byte offsets.
+type sourceDecoder struct {
+	*json.Decoder
+	base int64
+}
+
+func (d sourceDecoder) location() string {
+	if d.base < 0 {
+		return ""
+	}
+	return fmt.Sprintf(" near byte %d", d.base+d.InputOffset())
+}
+
+type body struct {
+	data []byte
+	path string
+	base int64
+}
+
+// Preserve raw values until the version is known. Legacy keys (including
+// duplicates) must still reach the strict field walker in input order.
+func payload(data []byte, kind string) (body, error) {
+	var base int64
+	trimmed := bytes.TrimLeft(data, " \r\t\n")
+	if bytes.HasPrefix(trimmed, []byte("\ufeff")) {
+		return body{}, fmt.Errorf("$: unexpected byte order mark")
+	}
+	if len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '[' {
+		var err error
+		base = -1
+		data, err = yamlJSON(data, kind)
+		if err != nil {
+			return body{}, err
+		}
+	}
+	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(data)), base}
+	specBase := base
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return body{}, fmt.Errorf("$: expected object")
+	}
+	h := header{}
+	extra := false
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return body{}, fmt.Errorf("$: invalid key%s", dec.location())
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return body{}, fmt.Errorf("$: invalid value%s", dec.location())
+		}
+		name, _ := key.(string)
+		switch name {
+		case "Version", "apiVersion", "kind", "spec", "$schema":
+			if h[name] != nil {
+				return body{}, fmt.Errorf("$.%s: duplicate field", name)
+			}
+			h[name] = value
+			if name == "spec" && base >= 0 {
+				// RawMessage begins at the first value byte, after any whitespace.
+				specBase = dec.InputOffset() - int64(len(value))
+			}
+		default:
+			extra = true
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return body{}, fmt.Errorf("$: incomplete object")
+	}
+	path, err := h.selectRoot(kind)
+	if err != nil {
+		return body{}, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return body{}, fmt.Errorf("$: trailing data")
+	}
+	if hint := h["$schema"]; hint != nil && hint[0] != '"' {
+		return body{}, fmt.Errorf("$.$schema: expected string")
+	}
+	if path == "$.spec" {
+		if extra {
+			return body{}, fmt.Errorf("$: unknown field")
+		}
+		return body{h["spec"], path, specBase}, nil
+	}
+	return body{data, path, base}, nil
+}

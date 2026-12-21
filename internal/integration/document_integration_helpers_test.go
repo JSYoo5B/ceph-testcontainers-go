@@ -22,7 +22,7 @@ import (
 
 func fileOption(t *testing.T, name string) testcontainers.ContainerCustomizer {
 	t.Helper()
-	data, err := os.ReadFile("../../config/examples/" + name + ".json")
+	data, err := os.ReadFile("../../config/examples/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func testFixtureConfig(t *testing.T) {
 				image, opts := harness.IntegrationImages(t)
 				var opt testcontainers.ContainerCustomizer = tc.goOption
 				if source == "file" {
-					opt = fileOption(t, tc.name)
+					opt = fileOption(t, tc.name+".json")
 				}
 				opts = append(opts, opt)
 				if tc.name == "hosts" {
@@ -168,8 +168,13 @@ func checkVolumeClient(t *testing.T, ctx context.Context, c *ceph.Container, ima
 }
 
 func testFixtureConfigPartial(t *testing.T) {
+	for _, suffix := range []string{".json", ".fixture.json", ".fixture.yaml"} {
+		t.Run(suffix, func(t *testing.T) { testFixtureConfigPartialFile(t, suffix) })
+	}
+}
+func testFixtureConfigPartialFile(t *testing.T, suffix string) {
 	image, opts := harness.IntegrationImages(t)
-	c, err := ceph.Run(t.Context(), image, append(opts, fileOption(t, "minimal"), ceph.WithStartupTimeout(15*time.Second), testcontainers.WithEntrypoint("/bin/sh", "-c", "exit 23"))...)
+	c, err := ceph.Run(t.Context(), image, append(opts, fileOption(t, "minimal"+suffix), ceph.WithStartupTimeout(15*time.Second), testcontainers.WithEntrypoint("/bin/sh", "-c", "exit 23"))...)
 	if c != nil {
 		testcontainers.CleanupContainer(t, c)
 	}
@@ -182,9 +187,14 @@ func testFixtureConfigPartial(t *testing.T) {
 }
 
 func testDocumentRegions(t *testing.T) {
+	for _, suffix := range []string{".json", ".fixture.json", ".fixture.yaml"} {
+		t.Run(suffix, func(t *testing.T) { testDocumentRegionsFile(t, suffix) })
+	}
+}
+func testDocumentRegionsFile(t *testing.T, suffix string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	c := harness.NewRegionalCluster(t, ceph.Run, fileOption(t, "regions"))
+	c := harness.NewRegionalCluster(t, ceph.Run, fileOption(t, "regions"+suffix))
 	if err := harness.ObserveCluster(c).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
