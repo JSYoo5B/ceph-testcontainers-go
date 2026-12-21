@@ -22,6 +22,9 @@ import (
 type capabilityID string
 
 const (
+	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
+	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
+
 	// CapabilityPGLog exposes individual operations in the live primary PG log.
 	CapabilityPGLog capabilityID = "pg log"
 
@@ -96,6 +99,12 @@ type releaseCapability struct {
 // command-form choices (see docs/contributing/testing.md); this table owns
 // the test expectations.
 var ReleaseCapabilities = map[capabilityID]releaseCapability{
+	CapabilityPGUpmapPrimary: {
+		ID:       CapabilityPGUpmapPrimary,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		refusal:  "unsupported by the target's Ceph",
+	},
 	CapabilityPGLog: {
 		ID:       CapabilityPGLog,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
