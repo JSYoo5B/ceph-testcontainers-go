@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/google/uuid"
@@ -64,7 +65,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 		return errors.New("need a running monitor to verify client.admin")
 	}
 	if err := verifyAdminKey(ctx, mons[0].Container, entry); err != nil {
-		return err
+		return safeAdminError(ctx, err, key)
 	}
 	if err := c.toolkit.lock(ctx); err != nil {
 		return err
@@ -75,22 +76,23 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 		return err
 	}
 	_, old := c.bootstrap.clones()
-	ledger.authRecords.addSecret(clientKey(old, "client.admin"))
+	previous := clientKey(old, "client.admin")
+	ledger.authRecords.addSecret(previous)
 	ledger.authRecords.addSecret(key)
 	generation := c.serviceAdminGeneration()
 	generation.begin(old, entry)
 	c.bootstrap.publishKeyring(entry)
 	if client := c.toolkit.current(); client != nil {
 		if err := client.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("remove previous toolkit: %w", classifyDocker(ctx, err))
+			return fmt.Errorf("remove previous toolkit: %w", safeAdminError(ctx, classifyDocker(ctx, err), key, previous))
 		}
 		c.toolkit.clear()
 	}
 	if err := c.controlPlane.terminate(ctx, testcontainers.StopTimeout(terminationStopTimeout)); err != nil {
-		return fmt.Errorf("remove previous control: %w", classifyDocker(ctx, err))
+		return fmt.Errorf("remove previous control: %w", safeAdminError(ctx, classifyDocker(ctx, err), key, previous))
 	}
 	if err := c.controlPlane.ensure(ctx, func() (testcontainers.Container, error) { return c.startAdminCLI(ctx, images.Essential, "control") }); err != nil {
-		return err
+		return safeAdminError(ctx, err, key, previous)
 	}
 	if split {
 		c.toolkit.markAttempted()
@@ -98,7 +100,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 		c.toolkit.publish(client)
 		c.toolkit.markReady(err == nil)
 		if err != nil {
-			return err
+			return safeAdminError(ctx, err, key, previous)
 		}
 	}
 	refresh := func(ctr testcontainers.Container, name string) error {
@@ -106,7 +108,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 			return fmt.Errorf("missing container for %s", name)
 		}
 		if err := ledger.placeDaemonKeyring(ctx, ctr, "client.admin", key, "/etc/ceph/ceph.client.admin.keyring"); err != nil {
-			return fmt.Errorf("refresh %s: %w", name, err)
+			return fmt.Errorf("refresh %s: %w", name, safeAdminError(ctx, err, key, previous))
 		}
 		return nil
 	}
@@ -189,4 +191,14 @@ func adminExecError(ctx context.Context, program string, code int, err error) er
 		return nativeFailure(program, code, nil, nil)
 	}
 	return nil
+}
+
+// Drop the entire cause chain if an engine diagnostic echoes a credential.
+func safeAdminError(ctx context.Context, err error, keys ...string) error {
+	for _, key := range keys {
+		if key != "" && strings.Contains(err.Error(), key) {
+			return serviceAdminError(ctx, err)
+		}
+	}
+	return err
 }
