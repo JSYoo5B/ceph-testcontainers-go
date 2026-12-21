@@ -165,8 +165,30 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 		}
 	}
 	ownerStopped := checkpoint("owner-stopped")
-	waitCheckpoints(ownerStopped, owners, "a")
-	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "owner-stopped")
+	// Collect extra observations only after failure. Probing before the
+	// checkpoint would change the timing of the outage under investigation.
+	func() {
+		defer func() {
+			if !t.Failed() {
+				return
+			}
+			probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			for _, dir := range directories {
+				status, err := mirror.DirectoryStatus(probe, dir)
+				t.Logf("owner-stopped directory=%s source=%d assigned=%s observed=%s last_synced=%+v error=%v", dir, ownerStopped[dir].ID, owners[dir], status.InstanceID, status.LastSyncedSnapshot, err)
+			}
+			code, r, err := destinationClient.Exec(probe, []string{"python3", "/tmp/cephfs-mirror-daemons.py", destinationFS.FilesystemName, "verify", "owner-stopped"}, tcexec.Multiplexed())
+			if err != nil {
+				t.Logf("destination probe: %v", err)
+				return
+			}
+			data, readErr := io.ReadAll(r)
+			t.Logf("destination probe exit=%d read=%v: %s", code, readErr, data)
+		}()
+		waitCheckpoints(ownerStopped, owners, "a")
+		CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "owner-stopped")
+	}()
 	t.Logf("native CephFS mirror owner %s stopped: four directories reassigned to the surviving instance; new snapshots and exact bytes arrived", stoppedID)
 
 	if err := daemons[0].Remove(ctx); err != nil {
@@ -191,7 +213,7 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 		}
 		t.Log("fixture-controlled CephFS directory rebalance after adding replacement: unregister/release/re-register owned policies while retaining peer and snapshot data")
 	}
-	owners = CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 2)
+	owners = CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 2, stoppedID)
 	replacementSnapshots := checkpoint("replacement")
 	waitCheckpoints(replacementSnapshots, owners, "")
 	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "replacement")
@@ -470,6 +492,7 @@ try:
         print(json.dumps({'id': snapshot_id, 'name': name}, sort_keys=True))
     else:
         snapshot, = args
+        failures = []
         for directory in directories:
             root = directory.encode()
             path = root + b'/.snap/' + snapshot.encode()
@@ -488,13 +511,19 @@ try:
                 fs.sync_fs()
                 fs.mkdir(path, 0o755)
             elif phase == 'verify':
-                fd = fs.open(path + b'/payload', os.O_RDONLY)
                 try:
-                    expected = payload(directory)
-                    actual = fs.read(fd, 0, len(expected) + 1)
-                    assert actual == expected, 'snapshot byte mismatch: ' + directory
-                finally:
-                    fs.close(fd)
+                    fd = fs.open(path + b'/payload', os.O_RDONLY)
+                    try:
+                        expected = payload(directory)
+                        actual = fs.read(fd, 0, len(expected) + 1)
+                    finally:
+                        fs.close(fd)
+                    result = 'matched' if actual == expected else 'byte mismatch'
+                except cephfs.Error as error:
+                    result = "read failed: " + str(error)
+                print(directory, result, flush=True)
+                if result != 'matched':
+                    failures.append(directory)
             elif phase == 'absent':
                 try:
                     fs.stat(path)
@@ -503,6 +532,8 @@ try:
                 raise AssertionError('unexpected snapshot while every mirror process removed: ' + directory)
             else:
                 raise AssertionError('unknown phase: ' + phase)
+        if failures:
+            raise AssertionError('missing or wrong payloads: ' + repr(failures))
         print(phase + ' ' + snapshot + ': four directory snapshots checked')
 finally:
     fs.shutdown()
