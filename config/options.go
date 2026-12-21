@@ -145,6 +145,12 @@ func (d document) zones() ceph.ZoneConfig {
 	if z.Monitors != nil {
 		c = c.WithMonitorZones(z.Monitors...)
 	}
+	if z.MDS != nil {
+		c = c.WithMDSZones(z.MDS...)
+	}
+	if z.Gateways != nil {
+		c = c.WithGatewayZones(z.Gateways...)
+	}
 	if z.Managers != nil {
 		c = c.WithManagerZones(z.Managers...)
 	}

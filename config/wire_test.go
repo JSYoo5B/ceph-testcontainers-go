@@ -58,9 +58,9 @@ type v1Cluster struct {
 		MessengerPolicy                           *struct{ Monitors, Managers, OSDs []string }
 	}
 	Zones struct {
-		HelperImage, QuorumZone *string
-		Names                   []string
-		Monitors, Managers      []struct{ Name, Zone string }
+		HelperImage, QuorumZone           *string
+		Names                             []string
+		Monitors, Managers, MDS, Gateways []struct{ Name, Zone string }
 	}
 	ClockMonitors []string
 	Auth          *struct {

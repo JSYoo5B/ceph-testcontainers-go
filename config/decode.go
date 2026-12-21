@@ -41,10 +41,10 @@ type document struct {
 	}
 	Network network
 	Zones   struct {
-		HelperImage        *string
-		Names              []string
-		Monitors, Managers []ceph.DaemonZone
-		QuorumZone         *string
+		HelperImage                       *string
+		Names                             []string
+		Monitors, Managers, MDS, Gateways []ceph.DaemonZone
+		QuorumZone                        *string
 	}
 	ClockMonitors []string
 	Auth          *auth
