@@ -42,7 +42,7 @@ var errStoppedTarget = errors.New("original stopped MDS name is still registered
 // survivors; then the standbys and the attached pools.
 func DecodeStopped(data []byte, want StoppedExpectation) (*StoppedState, error) {
 	native, decodeErr := DecodeGlobal(data)
-	if decodeErr != nil {
+	if decodeErr != nil || want.Native == nil || (want.Native.SingleFSOnly && len(*native.Filesystems) != 1) {
 		return nil, errors.New("decode stopped MDS global map")
 	}
 	s := newSeen()
@@ -110,7 +110,7 @@ func stoppedMDSScope(id int64, m *mapFields, want StoppedExpectation) (*Scope, e
 	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, want.ActiveMDS, want.StandbyMDS, want.StandbyReplay) || m.In == nil || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || len(*m.Stopped) != 0 || len(*m.In) != *m.Max || len(*m.Up) != *m.Max {
 		return nil, errors.New("original stopped MDS filesystem policy or settled ranks changed")
 	}
-	scope := &Scope{DataPools: slices.Clone(*m.Data), Active: *m.Max, Standby: *m.Wanted, Joinable: *m.Flags.Joinable, Replay: *m.Flags.Replay, Protected: *m.Flags.Refuse}
+	scope := &Scope{DataPools: slices.Clone(*m.Data), Active: *m.Max, Standby: *m.Wanted, Joinable: *m.Flags.Joinable, Replay: *m.Flags.Replay, Protected: !want.Native.SingleFSOnly}
 	seenIn := map[int]bool{}
 	for _, rank := range *m.In {
 		if rank < 0 || rank >= *m.Max || seenIn[rank] {

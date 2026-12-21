@@ -23,7 +23,7 @@ type ColdExpectation struct {
 // command. It refuses up:oneshot-replay.
 func DecodeCold(data []byte, want ColdExpectation) error {
 	native, decodeErr := DecodeGlobal(data)
-	if decodeErr != nil {
+	if decodeErr != nil || want.Native == nil || (want.Native.SingleFSOnly && len(*native.Filesystems) != 1) {
 		return errors.New("decode cold MDS map")
 	}
 	s := newSeen()

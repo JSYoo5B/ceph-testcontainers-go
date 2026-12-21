@@ -352,7 +352,7 @@ func (f mdsFleet) readMDSReplacementScope(ctx context.Context, old *cephFSMDSIde
 	}
 	state, err := mdsmap.DecodeReplacement(data, mdsmap.ReplacementExpectation{
 		OldName: old.name, Filesystem: f.core.Name(), ReservedName: r.name, WorkerExists: r.daemon != nil,
-		Native: mdsMapNative(old.native), Pools: mdsMapPools(pools),
+		Native: f.nativePolicy(old.native), Pools: mdsMapPools(pools),
 	})
 	if err != nil {
 		return nil, false, err

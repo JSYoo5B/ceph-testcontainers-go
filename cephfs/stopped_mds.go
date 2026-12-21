@@ -338,7 +338,7 @@ func (f mdsFleet) decodeStoppedMDSScope(ctx context.Context, target *cephFSMDSId
 	state, err := mdsmap.DecodeStopped(data, mdsmap.StoppedExpectation{
 		TargetName:    target.name,
 		Filesystem:    f.core.Name(),
-		Native:        mdsMapNative(target.native),
+		Native:        f.nativePolicy(target.native),
 		Pools:         mdsMapPools(pools),
 		ActiveMDS:     f.config.ActiveMDS,
 		StandbyMDS:    f.config.StandbyMDS,

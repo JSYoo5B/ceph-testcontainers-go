@@ -61,6 +61,9 @@ func (b *cephFSBootstrap) Prepare(resolve func(ceph.PoolConfig) ceph.PoolConfig,
 }
 
 func (b *cephFSBootstrap) Start(ctx context.Context, c *ceph.Container) error {
+	if err := checkStandbyIsolation(c, len(b.configs)); err != nil {
+		return err
+	}
 	for _, config := range b.configs {
 		var opts []testcontainers.ContainerCustomizer
 		if len(b.zones) > 0 {

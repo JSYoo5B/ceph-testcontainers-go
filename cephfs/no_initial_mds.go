@@ -169,7 +169,7 @@ func (f mdsFleet) verifyColdMDS(ctx context.Context, cap *cephFSColdMDS) error {
 		return err
 	}
 	if err := mdsmap.DecodeCold(data, mdsmap.ColdExpectation{Filesystem: f.core.Name(), ReservedName: f.mds.roster.nextID(f.core.Name()),
-		Native: mdsMapNative(cap.identity), DataPools: cap.dataPools}); err != nil {
+		Native: f.nativePolicy(cap.identity), DataPools: cap.dataPools}); err != nil {
 		return err
 	}
 	_, err = readColdFSID(ctx, f.core.Volumes(), cap)
