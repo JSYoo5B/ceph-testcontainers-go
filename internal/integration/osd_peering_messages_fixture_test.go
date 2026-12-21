@@ -213,3 +213,22 @@ func TestParsePeeringLogUnusableLines(t *testing.T) {
 		t.Errorf("other messages: events %+v, unusable %q", events, unusable)
 	}
 }
+
+func TestJudgePeeringReplicaMapConstruction(t *testing.T) {
+	const prefix = "time thread 10 osd.1 pg_epoch: 14 pg[2.0(unlocked)] scrubber"
+	for _, style := range []string{" <ActiveReplica/>", "<ActiveReplica>"} {
+		primary := edit(t, squidPeeringPrimary, "-->> ActiveScrubbing", func(s string) string {
+			return strings.Replace(s, "scrubber<Session/ActiveScrubbing>", "scrubber <>", 1)
+		})
+		replica := edit(t, squidPeeringReplica, "-->> ReplicaActive/ReplicaActiveOp", func(string) string { return prefix + " <>: FSM: -- state -->> ActiveReplica" })
+		build := prefix + style + ": build_replica_map_chunk interval start: 11 current token: 1 epoch: 0 deep: 1"
+		for _, line := range []string{build, "", strings.Replace(build, "2.0", "3.0", 1), strings.Replace(build, "osd.1", "osd.0", 1), strings.Replace(build, "deep: 1", "deep: 0", 1)} {
+			lines := edit(t, replica, "-->> ReplicaActive/ReplicaActiveOp/ReplicaBuildingMap", func(string) string { return line })
+			mon, p, r := peeringDaemons(t, squidPeeringMON, primary, lines)
+			got := judgePeering(mon, p, r, "2.0")
+			if (len(got.Problems) == 0) != (line == build) {
+				t.Errorf("map line %q: %v", line, got.Problems)
+			}
+		}
+	}
+}

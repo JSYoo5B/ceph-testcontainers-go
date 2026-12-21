@@ -38,10 +38,11 @@ var peeringSymbols = map[string]string{
 // peeringEvent is one line of a daemon's debug_ms 1 and debug_osd 10 log
 // that the peering judge reads: a message of peeringSymbols that the logging
 // messenger received ("in") or sent ("out"), the entry into a peering state
-// ("enter") or a scrubber state ("scrub") of one PG.
+// ("enter"), a scrubber state ("scrub") or replica map construction ("build").
 type peeringEvent struct {
 	Line int    `json:"line"`
 	Kind string `json:"kind"`
+	OSD  string `json:"osd,omitempty"`
 	// Local is the v2 address of the logging messenger, Addr the v2 address
 	// of the other end and Peer the entity that sent a received message.
 	Local string `json:"local,omitempty"`
@@ -65,7 +66,9 @@ var (
 	peeringScrubPG   = regexp.MustCompile(`^replica_scrub\(pg: ([^,]+),`)
 	peeringFirstPG   = regexp.MustCompile(`^[A-Za-z_0-9]+\((\d+\.[0-9a-f]+(?:s\d+)?) `)
 	peeringEnter     = regexp.MustCompile(`^\S+ \S+ +5 osd\.\d+ pg_epoch: \d+ pg\[(\d+\.[0-9a-f]+(?:s\d+)?)\(.*\] enter (\S+)$`)
-	peeringScrubber  = regexp.MustCompile(`^\S+ \S+ +10 osd\.\d+ pg_epoch: \d+ pg\[(\d+\.[0-9a-f]+(?:s\d+)?)\(.*\] scrubber<[^>]*>: FSM: +-- state -->> (\S+)$`)
+	peeringScrubber  = regexp.MustCompile(`^\S+ \S+ +10 (osd\.\d+) pg_epoch: \d+ pg\[(\d+\.[0-9a-f]+(?:s\d+)?)\(.*\] scrubber ?<[^>]*>: FSM: +-- state -->> (\S+)$`)
+
+	peeringReplicaBuild = regexp.MustCompile(`^\S+ \S+ +10 (osd\.\d+) pg_epoch: \d+ pg\[(\d+\.[0-9a-f]+(?:s\d+)?)\(.*\] scrubber(?: <ActiveReplica/>|<ActiveReplica>): build_replica_map_chunk interval start: \d+ current token: \d+ epoch: \d+ deep: 1$`)
 )
 
 // v2Addr returns the v2 address of an address or address vector as a
@@ -119,7 +122,9 @@ func parsePeeringLog(lines []string) (events []peeringEvent, unusable []string) 
 			if m := peeringEnter.FindStringSubmatch(line); m != nil {
 				events = append(events, peeringEvent{Line: index, Kind: "enter", State: m[2], PGIDs: []string{m[1]}, Text: line})
 			} else if m := peeringScrubber.FindStringSubmatch(line); m != nil {
-				events = append(events, peeringEvent{Line: index, Kind: "scrub", State: m[2], PGIDs: []string{m[1]}, Text: line})
+				events = append(events, peeringEvent{Line: index, Kind: "scrub", OSD: m[1], State: m[3], PGIDs: []string{m[2]}, Text: line})
+			} else if m := peeringReplicaBuild.FindStringSubmatch(line); m != nil {
+				events = append(events, peeringEvent{Line: index, Kind: "build", OSD: m[1], PGIDs: []string{m[2]}, Text: line})
 			}
 			continue
 		}
@@ -222,8 +227,8 @@ func firstIndex(d peeringDaemon, from int, ok func(peeringEvent) bool) int {
 // replica receives PGlog before entering ReplicaActive; the primary sends
 // replica_scrub after its scrubber enters ActiveScrubbing and receives
 // rep_scrubmap after it enters WaitReplicas, and the replica sends
-// rep_scrubmap after its scrubber enters ReplicaBuildingMap for the received
-// replica_scrub.
+// rep_scrubmap after entering ReplicaBuildingMap or starting a deep map
+// build in ActiveReplica for the received replica_scrub.
 func judgePeering(mon, primary, replica peeringDaemon, pgid string) peeringJudgement {
 	judgement := peeringJudgement{Pairs: map[string]peeringPair{}, PairCounts: map[string]int{}}
 	problem := func(format string, args ...any) {
@@ -264,7 +269,7 @@ func judgePeering(mon, primary, replica peeringDaemon, pgid string) peeringJudge
 	}
 	scrubber := func(d peeringDaemon, from int, suffix string) int {
 		return firstIndex(d, from, func(e peeringEvent) bool {
-			return e.Kind == "scrub" && strings.HasSuffix(e.State, suffix) && e.concerns(pgid)
+			return e.Kind == "scrub" && e.OSD == d.Name && (e.State == suffix || strings.HasSuffix(e.State, "/"+suffix)) && e.concerns(pgid)
 		})
 	}
 	// within requires line to lie after begin and, when end is not -1,
@@ -301,6 +306,16 @@ func judgePeering(mon, primary, replica peeringDaemon, pgid string) peeringJudge
 	within("the primary's replica_scrub", pairs["replica_scrub"].Sent.Line, scrubbing, -1)
 	within("the primary's receipt of rep_scrubmap", pairs["rep_scrubmap"].Received.Line, scrubber(primary, max(scrubbing, 0), "WaitReplicas"), -1)
 	building := scrubber(replica, pairs["replica_scrub"].Received.Line, "ReplicaBuildingMap")
+	// Quincy and Reef log map construction inside ActiveReplica instead
+	// of entering a separate ReplicaBuildingMap state. Require both events.
+	if building < 0 {
+		activeReplica := scrubber(replica, pairs["replica_scrub"].Received.Line, "ActiveReplica")
+		if activeReplica >= 0 {
+			building = firstIndex(replica, activeReplica, func(e peeringEvent) bool {
+				return e.Kind == "build" && e.OSD == replica.Name && e.concerns(pgid)
+			})
+		}
+	}
 	within("the replica's rep_scrubmap", pairs["rep_scrubmap"].Sent.Line, building, -1)
 	return judgement
 }
