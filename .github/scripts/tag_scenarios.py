@@ -1722,6 +1722,18 @@ def matrix_tags(profile, tags):
                          + tags + " != " + profile["tags"])
 
 
+def probe_selection(tests):
+    # This negative control always launches Tentacle 20.2.3.
+    control = "TestAuthCiphersWithoutKeyTypeOption"
+    if images.PROBE and control in tests:
+        selected = [test for test in tests if test != control]
+        if not selected:
+            raise ValueError("no in-scope tests remain")
+        print("Legacy probe excludes pinned Tentacle control " + control)
+        return selected
+    return tests
+
+
 def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, tests="", binary=None,
                 profile_tags=None, selected_tests_text="", timeout_seconds=None):
     """Run one profile, or with tests only those of its tests that declare
@@ -1738,6 +1750,10 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
     expected = selected_tests(catalog, profile["package"], profile["tags"])
     if not expected:
         raise ValueError("requested runtime profile is empty")
+    if images.PROBE and not tests and not selected_tests_text:
+        eligible = probe_selection(expected)
+        if eligible != expected:
+            selected_tests_text = ",".join(eligible)
     if tests and selected_tests_text:
         raise ValueError("network and explicit test selections cannot be combined")
     selection = tests.split(",") if tests else []

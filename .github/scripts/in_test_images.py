@@ -191,6 +191,8 @@ def plan_images(uses, release, roles_prepared, discovery=False, sample_images=()
                 skipped.append({"reference": reference, "position": use.get("position"),
                                 "reason": "published role image; the job's role images replace it"})
                 continue
+            if matrix.PROBE and ceph_dependency(reference) and reference != matrix.RELEASES.get(release):
+                raise ValueError("out-of-scope pinned Ceph dependency: " + reference)
             add(reference, use)
         elif use["kind"] == "prefix":
             official = matrix.RELEASES[release]
@@ -226,6 +228,7 @@ def prepare(arguments, environ=os.environ, runner=run, sleep=None):
             raise ValueError("unsupported release " + arguments.release)
         roles_prepared = environ.get("SCENARIO_IMAGE_LAYOUT") == "roles"
         package, tags, tests, build_platform = compiled_profile(arguments.compile, arguments.tests)
+        tests = tag_scenarios.probe_selection(tests)
         summary |= {"package": package, "tags": tags, "tests": tests, "roles_prepared": roles_prepared,
                     "build_platform": build_platform}
         analysed = capture(analysis_command(package, tags, tests, build_platform), ANALYSIS_SECONDS)

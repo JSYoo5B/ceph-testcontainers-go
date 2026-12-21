@@ -55,6 +55,19 @@ RELEASES = {release: image for release, _, image in SUPPORTED_RELEASES}
 CODENAMES = {release: codename for release, codename, _ in SUPPORTED_RELEASES}
 RELEASE = "20.2.5"
 OFFICIAL_IMAGE = RELEASES[RELEASE]
+# Disposable manual matrix only. Keep the normal lookup table for
+# recognizing published harness fallbacks during static image analysis.
+PROBE = (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+         and os.environ.get("GITHUB_REF") == "refs/heads/research/1600-1728probe"
+         and os.environ.get("GITHUB_WORKFLOW") == "Release matrix")
+if PROBE:
+    SUPPORTED_RELEASES = (
+        ("17.2.8", "quincy", "quay.io/ceph/ceph:v17.2.8"),
+        ("18.2.8", "reef", "quay.io/ceph/ceph:v18.2.8"),
+    )
+    RELEASES.update({version: image for version, _, image in SUPPORTED_RELEASES})
+    CODENAMES.update({version: name for version, name, _ in SUPPORTED_RELEASES})
+
 ROLE_ENV = {"essential":"CEPH_TEST_ESSENTIAL_IMAGE", "client":"CEPH_TEST_CLIENT_IMAGE", "cephfs":"CEPH_TEST_CEPHFS_IMAGE", "rbd-aux":"CEPH_TEST_RBD_AUX_IMAGE", "rgw":"CEPH_TEST_RGW_IMAGE"}
 # Optional roles: a batch gets one only by declaring it, and only the listed
 # variants publish it. mgr-modules is the official MGR module bundle that
@@ -162,6 +175,10 @@ def image_references(variant, layout, release, roles=None):
     if not set(roles) <= set(published_roles(variant)):
         raise ValueError("the " + variant + " variant publishes no " + ",".join(sorted(set(roles) - set(published_roles(variant))))
                          + " role")
+    if PROBE:
+        if release not in ("17.2.8", "18.2.8") or variant != "official" or layout != "roles":
+            raise ValueError("unexpected legacy probe selection")
+        return dict.fromkeys(roles, RELEASES[release])
     return {role: role_tag(variant, release, role) for role in ((AGGREGATE,) if layout == "all" else roles)}
 
 
