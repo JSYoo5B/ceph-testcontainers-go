@@ -57,6 +57,49 @@ block size. MemStore adds twice the cumulative writes per OSD for heap
 and once per OSD for shutdown disk. Count overwrites even after deletion.
 The configured MemStore capacity cannot bound writes.
 
+### Estimate the same options you launch
+
+Decode a document with [config.Decode](../../config/README.md) if needed.
+Combine it with Go options once. Pass the same image, option slice and
+wrapper choice to the estimator and to startup. For example, with a
+Tentacle 20.2.5 official split image set containing essential and client:
+
+```go
+doc, err := config.Decode([]byte(`{"Version":1,"OSDs":{"Count":3},
+  "OSDStorage":{"InMemory":3221225472,"BlockSize":805306368,"StartupBenchmark":"skip"},
+  "RBD":[{"Name":"data","PGNum":16}]}`))
+if err != nil {
+    return err
+}
+opts := []testcontainers.ContainerCustomizer{
+    ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), doc,
+}
+input := preflight.StartupPlan{
+    Package: "rbd", Architecture: "amd64", ShortWorkload: true,
+}
+report := preflight.EstimateStartup(input, b, "", opts...)
+// Inspect report.Unsupported, both Unknown fields and margins first.
+// If you choose to proceed, use rbd.Run(ctx, "", opts...).
+```
+
+The RBD selection replaces the wrapper default. The 16 requested PGs
+plus one for `.mgr` give the 4800/640 MiB example above. An empty RBD
+list suppresses the default pool. Empty CephFS and RGW lists fail decoding.
+Go's zero-argument WithFilesystems and WithGateways select their defaults.
+Use Package "ceph" for no wrapper defaults, "cephfs" for one filesystem,
+or "rgw" for one gateway. Count normalized filesystem pools and the four
+default gateway pools once. The latter assume ordinary user creation.
+
+EstimateStartup uses Run's local option resolution, including file reads,
+service replacement, duplicate checks and pool normalization. Keep files
+and options unchanged through startup. Raw container customizers (including
+bound callbacks), custom tuning, unmatched role tags and unmeasured network
+layouts return a fixed explanation without echoing input values. It never
+runs callbacks or connects to Docker. It cannot verify the actual image
+behind a tag. Supply the engine architecture, resident copies, workload,
+writes and budget yourself. Check the actual engine separately and retain
+normal error handling and cleanup even with a positive margin.
+
 ### Use the selected engine
 
 Replace the estimate call with `r, err := preflight.ObserveResources(ctx,

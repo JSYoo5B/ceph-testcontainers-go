@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 136,
+  "count": 138,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -516,6 +516,13 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.EstimateStartup",
+      "kind": "function",
+      "signature": "func(input StartupPlan, b ResourceBudget, image string, opts ...testcontainers.ContainerCustomizer) SizingReport",
+      "proposed": "ceph/preflight.EstimateStartup",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.FixturePlan",
       "kind": "type",
       "proposed": "ceph/preflight.FixturePlan",
@@ -800,6 +807,12 @@
       "current": "ceph/preflight.SourceHelperStart",
       "kind": "const",
       "proposed": "ceph/preflight.SourceHelperStart",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.StartupPlan",
+      "kind": "type",
+      "proposed": "ceph/preflight.StartupPlan",
       "decision": "baseline"
     },
     {
