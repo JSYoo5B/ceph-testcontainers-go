@@ -38,6 +38,11 @@ var (
 	// advertise. *OperationError names the feature, the target and its
 	// version.
 	ErrUnsupported = errors.New("unsupported by the target's Ceph")
+	// ErrNotImplemented reports an operation or compatibility path the
+	// fixture deliberately leaves unimplemented. OperationError.Capability
+	// names the missing fixture behavior. The target's Ceph may support it.
+	// A native ENOSYS remains an ErrNativeFailure.
+	ErrNotImplemented = errors.New("not implemented by the fixture")
 	// ErrImageCapability reports an image that lacks what the operation
 	// needs: an executable or runtime, such as the python3 of the
 	// supervisor, or an optional extension that was not selected or does not
@@ -57,7 +62,7 @@ var (
 // OperationError is a classified failure with the details that identify it.
 // Its text never includes command arguments, raw output or credentials.
 type OperationError struct {
-	// Kind is the category: ErrInvalidRequest, ErrUnsupported,
+	// Kind is the category: ErrInvalidRequest, ErrUnsupported, ErrNotImplemented,
 	// ErrImageCapability, ErrEnvironmentUnavailable, ErrNativeFailure.
 	Kind error
 	// Op names the operation, such as "create client", when the error's
@@ -70,7 +75,7 @@ type OperationError struct {
 	Version string
 	// Image is the immutable ID of Target's image, when the fixture read it.
 	Image string
-	// Capability names the missing or unsupported capability, such as
+	// Capability names the missing fixture path, native feature or tool, such as
 	// "ceph-authtool --key-type" or "python3".
 	Capability string
 	// Err is the cause.
@@ -179,7 +184,7 @@ func (e *categoryError) Error() string { return e.text }
 func (e *categoryError) Is(target error) bool { return target == e.kind }
 
 // categories are the error categories.
-var categories = []error{ErrInvalidRequest, ErrUnsupported, ErrImageCapability, ErrEnvironmentUnavailable, ErrNativeFailure}
+var categories = []error{ErrInvalidRequest, ErrUnsupported, ErrNotImplemented, ErrImageCapability, ErrEnvironmentUnavailable, ErrNativeFailure}
 
 // classified reports whether err belongs to a category.
 func classified(err error) bool {
