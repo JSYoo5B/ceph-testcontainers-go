@@ -165,6 +165,9 @@ record("rmdir-sibling", control, fs.rmdir, control)
 stat("before-mkdir", path)
 record("mkdir-under-file", path + b"/sub", fs.mkdir, path + b"/sub", 0o755)
 stat("after-mkdir", path)
+# On Reef 18.2.8, unlinking this inode after ENOTDIR stalls unmount.
+# Keep it outside the checked namespace until fixture teardown.
+control = root + b"-executable"
 fd = fs.open(control, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o755)
 try:
     assert fs.write(fd, data[:600], 0) == 600
@@ -174,7 +177,7 @@ fs.chown(control, 4242, 4343)
 fs.chmod(control, 0o755)
 stat("executable-control", control)
 record("mkdir-under-executable", control + b"/sub", fs.mkdir, control + b"/sub", 0o755)
-fs.unlink(control)
+stat("executable-after", control)
 record("rmdir-file", path, fs.rmdir, path)
 
 first = fs.open(path, os.O_RDWR, 0)
@@ -564,6 +567,10 @@ func checkCephFSRecipe(t *testing.T, recipe cephFSRecipeTable, data, source, vic
 	control := recipe.get(t, "executable-control", 0)
 	if control.Nlink != 1 || control.Mode != 0o100755 || control.UID != 4242 || control.GID != 4343 || control.Size != 600 {
 		t.Fatalf("invalid executable control: %s", control)
+	}
+	after := recipe.get(t, "executable-after", 0)
+	if after.Inode != control.Inode || after.Mode != control.Mode || after.UID != control.UID || after.GID != control.GID || after.Size != control.Size || after.Nlink != control.Nlink {
+		t.Fatal("mkdir changed executable control")
 	}
 	original := recipe.get(t, "stat-link-source", 0)
 	for _, label := range []string{"before-mkdir", "after-mkdir"} {
