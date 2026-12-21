@@ -1,8 +1,10 @@
 package ceph
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
@@ -38,23 +40,97 @@ type nativeCounterAxis struct {
 	Scale     string `json:"scale_type"`
 }
 
-func counterRows(data []byte, group string, hist bool) ([]nativeCounterRow, error) {
-	var groups map[string]json.RawMessage
-	if err := strictjson.Decode(data, &groups, strictjson.Options{}); err != nil || groups == nil {
+type counterFormat int
+
+const (
+	labeledCounters counterFormat = iota
+	flatCounters
+	histogramCounters
+)
+
+// Reef MGR repeats client.rdops. Walk the envelope without interpreting
+// sibling rows, retaining the document depth limit and unique group names.
+// The selected value still goes through strictjson in counterRows.
+func counterGroup(data []byte, group string) (json.RawMessage, error) {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil, ErrCounterMalformed
 	}
-	raw, ok := groups[group]
-	if !ok {
+	seen := make(map[string]bool)
+	var raw json.RawMessage
+	for d.More() {
+		tok, err := d.Token()
+		name, ok := tok.(string)
+		if err != nil || !ok || seen[name] {
+			return nil, ErrCounterMalformed
+		}
+		seen[name] = true
+		start := d.InputOffset()
+		depth := 0
+		for {
+			v, err := d.Token()
+			if err != nil {
+				return nil, ErrCounterMalformed
+			}
+			switch v {
+			case json.Delim('}'), json.Delim(']'):
+				depth--
+			default:
+				if depth >= strictjson.MaxDepth {
+					return nil, ErrCounterMalformed
+				}
+				if v == json.Delim('{') || v == json.Delim('[') {
+					depth++
+				}
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		if name == group {
+			_, value, _ := bytes.Cut(data[start:d.InputOffset()], []byte(":"))
+			raw = bytes.TrimSpace(value)
+		}
+	}
+	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
+		return nil, ErrCounterMalformed
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, ErrCounterMalformed
+	}
+	return raw, nil
+}
+
+func counterRows(data []byte, group string, format counterFormat) ([]nativeCounterRow, error) {
+	var raw json.RawMessage
+	if format != histogramCounters {
+		var err error
+		raw, err = counterGroup(data, group)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var groups map[string]json.RawMessage
+		if err := strictjson.Decode(data, &groups, strictjson.Options{}); err != nil || groups == nil {
+			return nil, ErrCounterMalformed
+		}
+		raw = groups[group]
+	}
+	if raw == nil {
 		return nil, nil
 	}
 	var rows []nativeCounterRow
 	opts := strictjson.Options{RejectNull: true}
-	if hist {
+	if format != labeledCounters {
 		row := nativeCounterRow{Labels: map[string]string{}}
 		if strictjson.Decode(raw, &row.Counters, opts) != nil || row.Counters == nil {
 			return nil, ErrCounterMalformed
 		}
 		if len(row.Counters) == 0 {
+			if format == flatCounters {
+				return nil, ErrCounterMalformed
+			}
 			return nil, nil
 		}
 		return []nativeCounterRow{row}, nil
@@ -71,11 +147,20 @@ func counterRows(data []byte, group string, hist bool) ([]nativeCounterRow, erro
 }
 
 func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow, error) {
-	descriptors, err := counterRows(schema, group, hist)
+	format := labeledCounters
+	if hist {
+		format = histogramCounters
+	}
+	return decodeCounterPair(schema, data, group, format)
+}
+
+func decodeCounterPair(schema, data []byte, group string, format counterFormat) ([]CounterRow, error) {
+	hist := format == histogramCounters
+	descriptors, err := counterRows(schema, group, format)
 	if err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	samples, err := counterRows(data, group, hist)
+	samples, err := counterRows(data, group, format)
 	if err != nil {
 		return nil, fmt.Errorf("dump: %w", err)
 	}

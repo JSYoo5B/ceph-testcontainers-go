@@ -127,8 +127,10 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 		return CounterSnapshot{}, err
 	}
 	containerID := ctr.GetContainerID()
+	format := labeledCounters
 	command := []string{"counter"}
 	if hist {
+		format = histogramCounters
 		command = []string{"perf", "histogram"}
 	}
 	read := func(op string) ([]byte, error) {
@@ -139,6 +141,22 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 		return data, nil
 	}
 	schema, err := read("schema")
+	var failure *NativeFailure
+	if !hist && errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 22 && strings.Contains(failure.Reason, "no valid command found") {
+		// A flat perf map cannot establish a per-image identity. Only use
+		// groups whose unlabelled meaning is known for this daemon.
+		kind, _, _ := strings.Cut(daemon, ".")
+		switch {
+		case kind == "rbd-mirror" && (group == "rbd_mirror_snapshot_image" || group == "rbd_mirror_journal_image"):
+			return CounterSnapshot{}, &OperationError{Kind: ErrUnsupported, Op: "read counters", Target: daemon, Capability: "labelled counter schema for " + group}
+		case (kind == "mon" || kind == "mgr" || kind == "osd") && group == "cct",
+			kind == "rgw" && group == "rgw",
+			kind == "rbd-mirror" && (group == "rbd_mirror" || group == "rbd_mirror_snapshot"):
+			format = flatCounters
+			command = []string{"perf"}
+			schema, err = read("schema")
+		}
+	}
 	if err != nil {
 		return CounterSnapshot{}, err
 	}
@@ -153,7 +171,7 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 	if err != nil {
 		return CounterSnapshot{}, err
 	}
-	rows, err := decodeCounters(schema, data, group, hist)
+	rows, err := decodeCounterPair(schema, data, group, format)
 	if err != nil {
 		return CounterSnapshot{}, fmt.Errorf("%s group %q: %w", daemon, group, err)
 	}
@@ -163,7 +181,8 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 	return CounterSnapshot{Daemon: daemon, ContainerID: containerID, StartedAt: startedAt, Group: group, Rows: rows}, nil
 }
 
-// Counters reads one labeled counter group and its schema through AdminSocket.
+// Counters reads one counter group and its schema through AdminSocket.
+// If the daemon lacks counter schema, cct uses an unlabelled perf row.
 // It requires a current owned OSD. A daemon that is not running when the
 // read starts is refused with ErrInvalidRequest, and a restart or stop during
 // the read returns ErrSampleChanged.
@@ -177,7 +196,8 @@ func (d *OSDContainer) Counters(ctx context.Context, group string) (CounterSnaps
 	return collectCounters(ctx, d.Container, kind+"."+id, group, false, d.AdminSocket)
 }
 
-// Counters reads one labeled counter group and its schema through AdminSocket.
+// Counters reads one counter group and its schema through AdminSocket.
+// If the daemon lacks counter schema, cct uses an unlabelled perf row.
 // It requires a current owned Monitor. A daemon that is not running when the
 // read starts is refused with ErrInvalidRequest, and a restart or stop during
 // the read returns ErrSampleChanged.
@@ -191,7 +211,8 @@ func (d *MonitorContainer) Counters(ctx context.Context, group string) (CounterS
 	return collectCounters(ctx, d.Container, kind+"."+id, group, false, d.AdminSocket)
 }
 
-// Counters reads one labeled counter group and its schema through AdminSocket.
+// Counters reads one counter group and its schema through AdminSocket.
+// If the daemon lacks counter schema, cct uses an unlabelled perf row.
 // It requires a current owned Manager. A daemon that is not running when the
 // read starts is refused with ErrInvalidRequest, and a restart or stop during
 // the read returns ErrSampleChanged.
