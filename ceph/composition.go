@@ -131,5 +131,5 @@ func prepareInitialComposition(settings *options) error {
 			return err
 		}
 	}
-	return nil
+	return settings.zones.placeServices(settings.services)
 }
