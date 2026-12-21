@@ -17,7 +17,11 @@ import (
 )
 
 func sizingImages() ceph.Option {
-	const prefix = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-"
+	return sizingRelease("20.2.5")
+}
+
+func sizingRelease(release string) ceph.Option {
+	prefix := "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-" + release + "-"
 	return ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
 		Essential: prefix + "essential", Client: prefix + "client", RGW: prefix + "rgw", CephFS: prefix + "cephfs", RBDAux: prefix + "rbd-aux",
 	}))
@@ -38,21 +42,42 @@ func TestStartupMeasuredPlans(t *testing.T) {
 	storage := ceph.OSDStorage{}.WithBlockSize(768 << 20).WithStartupBenchmark(ceph.OSDBenchmarkSkip)
 	cluster := ceph.ClusterConfig{}.WithOSDCount(3)
 	for _, tc := range []struct {
-		doc          string
-		opts         []testcontainers.ContainerCustomizer
-		pg           int
-		memory, disk int64
+		doc                 string
+		opts                []testcontainers.ContainerCustomizer
+		pg                  int
+		memory, squid, disk int64
 	}{
-		{`{"Version":1}`, nil, 9, 1440, 2688},
+		{`{"Version":1}`, nil, 9, 1440, 1696, 2688},
 		{`{"Version":1,"OSDs":{"Count":3},"OSDStorage":{"InMemory":3221225472,"BlockSize":805306368,"StartupBenchmark":"skip"},"RBD":[{"Name":"data","PGNum":16}]}`,
-			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster), ceph.WithOSDStorage(storage.WithInMemory(3072 << 20)), rbd.WithPools(ceph.PoolConfig{Name: "data", PGNum: 16})}, 17, 4800, 640},
+			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster), ceph.WithOSDStorage(storage.WithInMemory(3072 << 20)), rbd.WithPools(ceph.PoolConfig{Name: "data", PGNum: 16})}, 17, 4800, 5056, 640},
 		{`{"Version":1,"OSDs":{"Count":3},"Monitors":3,"Managers":{"Count":2},"OSDStorage":{"BlockSize":805306368,"StartupBenchmark":"skip"},"Pools":[{"Name":"extra"}],"CephFS":[{"StandbyMDS":1,"StandbyReplay":true}],"RGW":[{}]}`,
-			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster.WithMonitorCount(3).WithManagerCount(2).WithPools(ceph.PoolConfig{Name: "extra"})), ceph.WithOSDStorage(storage), cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1, StandbyReplay: true}), rgw.WithGateways(rgw.Config{})}, 65, 3072, 3200},
+			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster.WithMonitorCount(3).WithManagerCount(2).WithPools(ceph.PoolConfig{Name: "extra"})), ceph.WithOSDStorage(storage), cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1, StandbyReplay: true}), rgw.WithGateways(rgw.Config{})}, 65, 3072, 3584, 3200},
+		{`{"Version":1,"OSDs":{"Count":3},"Managers":{"Count":2},"OSDStorage":{"BlockSize":805306368,"StartupBenchmark":"skip","Volume":true},"MonitorStorage":{"Volume":true},"RBD":[{"Name":"data","PGNum":16}]}`,
+			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster.WithManagerCount(2)), ceph.WithOSDStorage(storage.WithVolume()), ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()), rbd.WithPools(ceph.PoolConfig{Name: "data", PGNum: 16})}, 17, 1856, 2368, 2944},
+		{`{"Version":1,"OSDs":{"Count":3},"Monitors":3,"OSDStorage":{"BlockSize":805306368,"StartupBenchmark":"skip","FilesystemLimit":1342177280},"MonitorStorage":{"FilesystemLimit":134217728},"RBD":[{"Name":"data","PGNum":16}]}`,
+			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster.WithMonitorCount(3)), ceph.WithOSDStorage(storage.WithFilesystemLimit(1280 << 20)), ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithFilesystemLimit(128 << 20)), rbd.WithPools(ceph.PoolConfig{Name: "data", PGNum: 16})}, 17, 6432, 6688, 512},
+		{`{"Version":1,"OSDs":{"Count":3},"OSDStorage":{"BlockSize":201326592,"StartupBenchmark":"skip","ObjectStore":"memstore"},"RBD":[{"Name":"data","PGNum":16}]}`,
+			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster), ceph.WithOSDStorage(storage.WithBlockSize(192 << 20).WithObjectStore(ceph.OSDMemStore)), rbd.WithPools(ceph.PoolConfig{Name: "data", PGNum: 16})}, 17, 1984, 2240, 784},
 	} {
-		a := preflight.EstimateStartup(input, budget, "", append([]testcontainers.ContainerCustomizer{sizingImages()}, tc.opts...)...)
-		b := preflight.EstimateStartup(input, budget, "", sizingImages(), sizingDocument(t, tc.doc))
-		if !reflect.DeepEqual(a, b) || a.Unsupported != "" || a.Plan.TotalPGs != tc.pg || a.Memory.Demand != tc.memory || a.Disk.Demand != tc.disk || a.Memory.Margin == nil || *a.Memory.Margin != 3000-tc.memory {
-			t.Fatalf("%+v vs %+v", a, b)
+		for release, want := range map[string]int64{"20.2.5": tc.memory, "19.2.7": tc.squid} {
+			plan := input
+			if tc.pg != 9 {
+				plan.CumulativeWriteMiB = new(48)
+			}
+			compare := func(memory, disk int64) {
+				t.Helper()
+				images := sizingRelease(release)
+				a := preflight.EstimateStartup(plan, budget, "", append([]testcontainers.ContainerCustomizer{images}, tc.opts...)...)
+				b := preflight.EstimateStartup(plan, budget, "", images, sizingDocument(t, tc.doc))
+				if !reflect.DeepEqual(a, b) || a.Unsupported != "" || a.Plan.TotalPGs != tc.pg || a.Memory.Demand != memory || a.Disk.Demand != disk || a.Memory.Margin == nil || *a.Memory.Margin != 3000-memory {
+					t.Fatalf("%+v vs %+v", a, b)
+				}
+			}
+			compare(want, tc.disk)
+			if tc.memory == 4800 {
+				plan.Clusters = 2
+				compare(2*want-64, 1280)
+			}
 		}
 	}
 }
