@@ -23,8 +23,8 @@ func RBDOutput(t *testing.T, ctx context.Context, client testcontainers.Containe
 }
 
 // RBDMirrorPoolInfo returns `rbd mirror pool info --format json` for pool or
-// pool/namespace. Ceph 19's rbd prints neither mirror_uuid nor
-// remote_namespace, so on that release this adds them the way the fixture
+// pool/namespace. Ceph 17 through 19 print neither mirror_uuid nor
+// remote_namespace, so on those releases this adds them the way the fixture
 // reads them: the rbd_mirroring object's mirror_uuid omap value and the
 // same-named namespace. Other releases are returned unchanged, so a field
 // missing there still fails the caller.
@@ -37,7 +37,7 @@ func RBDMirrorPoolInfo(ctx context.Context, client testcontainers.Container, poo
 	if err != nil {
 		return nil, err
 	}
-	legacy, err := rbdClientCeph19(ctx, client)
+	legacy, err := legacyRBDPoolInfo(ctx, client)
 	if err != nil || !legacy {
 		return data, err
 	}
@@ -67,9 +67,9 @@ func RBDMirrorPoolInfo(ctx context.Context, client testcontainers.Container, poo
 
 var rbdClientReleases sync.Map
 
-// rbdClientCeph19 reports whether client runs Ceph 19, reading rbd --version
+// legacyRBDPoolInfo reports whether client uses the Ceph 17–19 formatter, reading rbd --version
 // once per container.
-func rbdClientCeph19(ctx context.Context, client testcontainers.Container) (bool, error) {
+func legacyRBDPoolInfo(ctx context.Context, client testcontainers.Container) (bool, error) {
 	if legacy, ok := rbdClientReleases.Load(client.GetContainerID()); ok {
 		return legacy.(bool), nil
 	}
@@ -77,7 +77,10 @@ func rbdClientCeph19(ctx context.Context, client testcontainers.Container) (bool
 	if err != nil {
 		return false, err
 	}
-	legacy := strings.HasPrefix(string(data), "ceph version 19.")
+	version := string(data)
+	legacy := strings.HasPrefix(version, "ceph version 17.") ||
+		strings.HasPrefix(version, "ceph version 18.") ||
+		strings.HasPrefix(version, "ceph version 19.")
 	rbdClientReleases.Store(client.GetContainerID(), legacy)
 	return legacy, nil
 }

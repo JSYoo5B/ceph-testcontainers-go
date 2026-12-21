@@ -110,8 +110,8 @@ type rbdFanoutPoolInfo struct {
 	MirrorUUID string `json:"mirror_uuid"`
 	Peers      []struct {
 		UUID, Direction string
-		SiteName        string `json:"site_name"`
-		MirrorUUID      string `json:"mirror_uuid"`
+		SiteName        string  `json:"site_name"`
+		MirrorUUID      *string `json:"mirror_uuid"`
 	} `json:"peers"`
 }
 
@@ -136,14 +136,14 @@ func rbdFanoutWaitPeers(t *testing.T, parent context.Context, a, b, c testcontai
 			seen := make(map[string]bool)
 			for _, peer := range info[0].Peers {
 				index := map[string]int{"b": 1, "c": 2}[peer.SiteName]
-				if index == 0 || seen[peer.SiteName] || peer.UUID == "" || peer.Direction != "tx-only" || peer.MirrorUUID != info[index].MirrorUUID {
+				if index == 0 || seen[peer.SiteName] || peer.UUID == "" || peer.Direction != "tx-only" || peer.MirrorUUID == nil || *peer.MirrorUUID != info[index].MirrorUUID {
 					valid = false
 				}
 				seen[peer.SiteName] = true
 			}
 			for _, destination := range info[1:] {
 				peer := destination.Peers[0]
-				if peer.SiteName != "a" || peer.UUID == "" || peer.Direction != "rx-only" || (peer.MirrorUUID != "" && peer.MirrorUUID != info[0].MirrorUUID) {
+				if peer.SiteName != "a" || peer.UUID == "" || peer.Direction != "rx-only" || peer.MirrorUUID == nil || (*peer.MirrorUUID != "" && *peer.MirrorUUID != info[0].MirrorUUID) {
 					valid = false
 				}
 			}
