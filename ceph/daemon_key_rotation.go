@@ -567,8 +567,22 @@ func (l authLedger) writeDaemonKeyrings(ctx context.Context, ctr testcontainers.
 // content goes to a new file first, which only a Docker exec of mv, whose end
 // RotateKey can confirm, renames into place. An exec that may still run
 // is recorded in the daemon's fence.
-func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) error {
+func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) (result error) {
 	staged := path + ".tc-" + uuid.NewString()
+	// An interrupted admin adoption may be retried on these same containers.
+	// Remove only this attempt's staging path, even after a lost copy reply.
+	if daemon == "client.admin" {
+		defer func() {
+			if result == nil {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+			defer cancel()
+			if err := serviceAdminExec(cleanup, ctr, "rm", "-f", staged); err != nil {
+				result = errors.Join(result, fmt.Errorf("remove staged admin keyring: %w", err))
+			}
+		}()
+	}
 	if err := ctr.CopyToContainer(ctx, keyringEntry(daemon, key), staged, 0o600); err != nil {
 		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
 	}

@@ -573,7 +573,13 @@ err := cluster.AdoptAdminKeyring(ctx, entry, ceph.ImageSet{
 ```
 
 Use `ceph.ImageSet{All: tentacleAll}` for an aggregate image. Keep the entry
-for retry if adoption fails. The 19.2.5 CLI cannot read this key, so adoption
+and images for retry on the same cluster. Verification rejects a stale
+key before changing the bootstrap record. Once verification succeeds,
+a failed call can leave a new connection snapshot, partially replaced
+CLIs or a mix of old and new daemon files. Keep clients quiescent until
+the retry succeeds, or terminate the cluster without retrying.
+
+The 19.2.5 CLI cannot read this key, so adoption
 replaces the control and toolkit containers. Reacquire their handles.
 The same cluster now uses the new key for MON, MGR and OSD admin files,
 connection snapshots and future launches. Existing service containers such

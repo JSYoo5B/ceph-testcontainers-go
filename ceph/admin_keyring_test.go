@@ -92,3 +92,56 @@ func TestAdminCLIStartErrorKeepsCause(t *testing.T) {
 		t.Fatalf("lost cancellation: %v", err)
 	}
 }
+
+// Verification succeeds. Removal fails first at the old toolkit (immediately
+// after publication), then at control on the same fixture after toolkit removal.
+func TestAdoptAdminKeyringInterruptedRemoval(t *testing.T) {
+	c, files := newOSDKeyFileCluster(t)
+	c.Container = adminProbeMon{osdKeyFileMon: files}
+	images := ImageSet{Essential: "example.invalid/essential:test", Client: "example.invalid/client:test"}
+	c.settings.imageSet = &images
+	c.bootstrap.recordKeyring(keyringEntry("client.admin", "b2xk"))
+	const key = "bmV3"
+	entry := keyringEntry("client.admin", key)
+	failure := errors.New("lost removal reply " + key)
+	toolkit := &controlStateFake{id: "toolkit", terminateErr: failure}
+	control := &controlStateFake{id: "control", terminateErr: failure}
+	c.controlPlane.publish(control, nil)
+	c.toolkit.markAttempted()
+	c.toolkit.publish(toolkit)
+	c.toolkit.markReady(true)
+	for i, phase := range []string{"toolkit", "control"} {
+		err := c.AdoptAdminKeyring(t.Context(), entry, images)
+		if !errors.Is(err, ErrEnvironmentUnavailable) || strings.Contains(err.Error(), key) {
+			t.Fatal(phase, "expected redacted engine failure")
+		}
+		_, got := c.bootstrap.clones()
+		if string(got) != string(entry) || c.serviceAdminGeneration().ready || len(files.removed) != i+1 || files.removed[i] != files.copied[i] {
+			t.Fatal(phase, "wrong published state or staging residue")
+		}
+		if control.terminations != i || toolkit.terminations != i+1 || c.controlPlane.current() != control || (i == 0 && c.toolkit.current() != toolkit) || (i == 1 && c.toolkit.current() != nil) {
+			t.Fatal(phase, "incorrect CLI ownership")
+		}
+		toolkit.terminateErr = nil
+	}
+	control.terminateErr = nil
+	if err := c.Terminate(t.Context()); err != nil || control.terminations != 2 || toolkit.terminations != 2 {
+		t.Fatal("termination did not settle retained CLI handles")
+	}
+}
+
+// Model a cancelled copy with an uncertain outcome. The cleanup must
+// still get a live context and report a failed removal alongside cancellation.
+func TestAdoptAdminKeyringStageCleanup(t *testing.T) {
+	c, files := newOSDKeyFileCluster(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	files.rmExit = 1
+	err := c.authLedger().placeDaemonKeyring(ctx, files, "client.admin", "bmV3", serviceAdminPath)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrNativeFailure) || !strings.Contains(err.Error(), "remove staged admin keyring") {
+		t.Fatal("missing original cancellation or independent cleanup failure")
+	}
+	if len(files.copied) != 1 || len(files.removed) != 1 || files.removed[0] != files.copied[0] || !strings.HasPrefix(files.removed[0], serviceAdminPath+".tc-") {
+		t.Fatal("cleanup did not target this attempt's staged file")
+	}
+}
