@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schemas/v1/RGWMultisite.json
+apiVersion: v1
+kind: RGWMultisite
+spec:
+  Realm: "example"
+  MasterZonegroup: "us"
+  Zonegroups:
+    - Name: eu
+      MasterZone: c
+      Zones: [{"Name": "c", "Cluster": "europe"}]
+    - Name: us
+      MasterZone: a
+      Zones: [{"Name": "a", "Cluster": "america"}]

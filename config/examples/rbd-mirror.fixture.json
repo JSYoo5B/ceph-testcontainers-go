@@ -1,0 +1,13 @@
+{
+  "$schema": "../schemas/v1/RBDMirror.json",
+  "apiVersion": "v1",
+  "kind": "RBDMirror",
+  "spec": {
+    "Source": "east",
+    "Destination": "west",
+    "Pool": "tc-rbd-mirror",
+    "Scope": "image",
+    "Mode": "snapshot",
+    "DaemonCount": 1
+  }
+}

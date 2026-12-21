@@ -1,0 +1,122 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
+)
+
+func TestEnvelopeRefusals(t *testing.T) {
+	for input, path := range map[string]string{
+		`{"spec":{"private":null},"kind":"Cluster","apiVersion":"v2"}`:               "$.apiVersion",
+		"spec: {private: null}\nkind: Cluster\napiVersion: v2":                       "$.apiVersion",
+		`{"apiVersion":"v1","spec":{}}`:                                              "$.kind",
+		`{"apiVersion":"v1","kind":"Cluster"}`:                                       "$.spec",
+		`{"apiVersion":"v1","kind":"Cluster","spec":{"Version":1}}`:                  "$.spec",
+		`{"apiVersion":"v1","kind":"Cluster","spec":{},"Version":1}`:                 "$.Version",
+		`{"apiVersion":"v1","kind":"Cluster","spec":{},"private":true}`:              "unknown",
+		`{"apiVersion":"v1","kind":"Cluster","spec":{},"sp\u0065c":{}}`:              "duplicate",
+		`{"apiVersion":"v1","kind":"Cluster","spec":{"OSDs":{"Count":1,"Count":2}}}`: "$.spec.OSDs.Count",
+		`{"Version":1,"$schema":null}`:                                               "$.$schema",
+		`{"Version":1,"$schema":"private","$schema":"private"}`:                      "duplicate",
+		`{"$schema":"Cluster","apiVersion":"v1","kind":"RGWMultisite","spec":{}}`:    "$.kind",
+		"apiVersion: v1\nkind: RBDMirror\nspec: {}":                                  "$.kind",
+	} {
+		_, err := Decode([]byte(input))
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "private") {
+			t.Errorf("%q: %v", input, err)
+		}
+	}
+	for _, input := range []string{`{"Version":1,"$schema":"https://invalid.example/schema"}`, "Version: 1\n$schema: 'local'"} {
+		if _, err := Decode([]byte(input)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestYAMLSubset(t *testing.T) {
+	for _, bad := range []string{
+		"Monitors: 01", "Monitors: 0x1", "Monitors: 1_0", "Monitors: 1.0", "Monitors: +1", "Monitors: 9223372036854775808",
+		"Monitors: &private 1", "Monitors: *private", "Monitors: !private 1", "Monitors: !!int 1", "Monitors: null",
+		"OSDs: {Count: 1, Count: 1}", "OSDs: {<<: {Count: 1}}", "OSDs: {'<<': {Count: 1}}", "OSDs: {1: private}", "OSDs: {None: TRUE}",
+		"Pools: [~]", "---\nVersion: 1", "---", "DefaultCRUSHRoot: 2026-01-01", "DefaultCRUSHRoot: !private secret",
+	} {
+		_, err := Decode([]byte("Version: 1\n" + bad))
+		if !errors.Is(err, ceph.ErrInvalidRequest) || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	for _, input := range []string{`{Version: 1}`, `{"Version":1,}`, `{"Version":1} # comment`, "Version: 1\n\xff"} {
+		if _, err := Decode([]byte(input)); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%q: %v", input, err)
+		}
+	}
+	for style, end := range map[string]string{"|": "\n", "|-": "", "|+": "\n\n"} {
+		d, err := parse([]byte("Version: 1\r\nDefaultCRUSHRoot: '${ROOT} {{.Name}}'\r\nConfigFiles:\r\n  - Text: " + style + "\r\n      [osd]\r\n      key = value\r\n\r\n"))
+		if err != nil || *d.DefaultCRUSHRoot != "${ROOT} {{.Name}}" || *d.ConfigFiles[0].Text != "[osd]\nkey = value"+end {
+			t.Errorf("%s: %+v %v", style, d, err)
+		}
+	}
+}
+
+func TestEquivalentDocuments(t *testing.T) {
+	for _, name := range []string{"regions", "minimal", "volumes"} {
+		want, err := parse(example(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.Version = 0
+		for _, suffix := range []string{"json", "yaml"} {
+			b, err := os.ReadFile("examples/" + name + ".fixture." + suffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := parse(b)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s.%s: %v, different settings", name, suffix, err)
+			}
+		}
+	}
+	clusters := map[string]*ceph.Container{"america": {}, "europe": {}}
+	want, err := DecodeMultisite(example(t, "realm"), clusters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"json", "yaml"} {
+		b, err := os.ReadFile("examples/realm.fixture." + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeMultisite(b, clusters)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: different realm: %v", suffix, err)
+		}
+		if _, err := multisite.Run(t.Context(), "unused", want, got); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("duplicate realm: %v", err)
+		}
+		if _, err := DecodeMultisite(b, map[string]*ceph.Container{"america": clusters["america"], "europe": clusters["america"]}); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("shared cluster: %v", err)
+		}
+	}
+}
+
+func TestEquivalentRefusals(t *testing.T) {
+	for _, spec := range []string{
+		`{"OSDs":{"Count":1,"None":true}}`,
+		`{"ConfigFiles":[{"Ref":"private"}]}`,
+		`{"RGW":[{"TLS":"private"}]}`,
+		`{"Customizers":["private"]}`,
+		`{"StartupTimeout":"private"}`,
+	} {
+		_, a := Decode([]byte(`{"apiVersion":"v1","kind":"Cluster","spec":` + spec + `}`))
+		_, b := Decode([]byte("apiVersion: v1\nkind: Cluster\nspec: " + spec))
+		if !errors.Is(a, ceph.ErrInvalidRequest) || !errors.Is(b, ceph.ErrInvalidRequest) || a.Error() != b.Error() || strings.Contains(a.Error(), "private") {
+			t.Errorf("inconsistent or unsafe errors %v / %v", a, b)
+		}
+	}
+}

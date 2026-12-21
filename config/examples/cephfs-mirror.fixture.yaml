@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../schemas/v1/CephFSMirror.json
+apiVersion: v1
+kind: CephFSMirror
+spec:
+  Source: "east"
+  Destination: "west"
+  SourceFilesystem: "tc-cephfs"
+  DestinationFilesystem: "tc-cephfs"
+  OriginalProcessClientFactory: "observer"
+  Directories: ["/federation"]
+  DaemonCount: 1
