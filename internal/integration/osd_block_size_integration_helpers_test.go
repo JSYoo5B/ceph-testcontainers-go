@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -88,6 +89,19 @@ func testSmallOSDBlockSize(t *testing.T, size int64, ram, skipBenchmark bool) {
 	fsid := q.MonMap.FSID
 	if id, err := uuid.Parse(fsid); err != nil || id == uuid.Nil || id.String() != fsid {
 		t.Fatal("original cluster identity unavailable")
+	}
+	if harness.StaticFacts(cluster).CephVersion == "17.2.8" && upstreamQuincy(image) && (size < 299<<20 || (!skipBenchmark && size <= 690<<20)) {
+		before := harness.MustCeph(t, ctx, cluster, "osd", "ls", "--format", "json")
+		osd, err := cluster.AddOSD(ctx)
+		var detail *ceph.OperationError
+		if osd != nil || !errors.Is(err, ceph.ErrUnsupported) || errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &detail) || detail.Version != "17.2.8" || detail.Capability == "" {
+			t.Fatalf("undersized OSD %d: %v", size, err)
+		}
+		after := harness.MustCeph(t, ctx, cluster, "osd", "ls", "--format", "json")
+		if !slices.Equal(before, after) || len(clusteraccess.OSDs(t, cluster)) != 0 {
+			t.Fatal("refused OSD changed inventory")
+		}
+		return
 	}
 	for range 2 {
 		if _, err := cluster.AddOSD(ctx); err != nil {

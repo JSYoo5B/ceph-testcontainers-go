@@ -25,6 +25,24 @@ MemStore or a different scheduler does not enter this mClock path. A benchmark
 that rejects its measured capacity can leave compiled defaults in effect and
 run again on a later restart.
 
+## Quincy file size checks
+
+`WithBlockSize` rejects sizes below 64 MiB as invalid. Additional checks
+apply to an explicit BlueStore file size when the essential image and the
+OSD image are both `quay.io/ceph/ceph:v17.2.8` and the cluster reports
+17.2.8. Before registering the OSD, `Run` (for initial OSDs) or `AddOSD`
+returns `ErrUnsupported` in either case below.
+
+- BlueFS formatting requires at least 312487936 bytes under every policy,
+  including `OSDBenchmarkSkip` and an omitted policy.
+- Explicit `OSDBenchmarkNative` also rules out sizes up to and including
+  690 MiB. For example, the fixture refuses a 512 MiB file with this policy.
+
+Omitting the policy leaves the calibration decision to Ceph. A 512 MiB
+file then passes the size checks but can still run out of space during
+calibration. The fixture preserves the requested size. Allow extra space
+for the workload even when the OSD starts successfully.
+
 ## Resource and scheduling semantics
 
 The inspected Squid 19.2.5 and Tentacle 20.2.4 automatic workload prefills one

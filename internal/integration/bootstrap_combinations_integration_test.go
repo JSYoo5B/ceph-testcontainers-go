@@ -23,6 +23,7 @@ import (
 // host storage cases exercise startup and I/O only. Cases with a check
 // also verify a specific option effect.
 func TestBootstrapOptionCombinations(t *testing.T) {
+	essential := harness.EssentialImage(t)
 	configFile := filepath.Join(t.TempDir(), "ceph.conf")
 	if err := os.WriteFile(configFile, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -40,14 +41,14 @@ func TestBootstrapOptionCombinations(t *testing.T) {
 		{
 			name:  "host-memory-storage",
 			run:   ceph.Run,
-			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(256 << 20).WithInMemory(1 << 30))},
+			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(capacityBlockSize(essential, 256<<20)).WithInMemory(1 << 30))},
 			pool:  "tc-combo",
 			small: true,
 		},
 		{
 			name:  "host-small-blocks",
 			run:   ceph.Run,
-			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(128 << 20))},
+			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(capacityBlockSize(essential, 128<<20)))},
 			pool:  "tc-combo",
 			small: true,
 		},

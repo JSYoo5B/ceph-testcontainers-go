@@ -159,6 +159,9 @@ func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDCont
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	if err := c.settings.checkOSDFileCapacity(image, c.staticFacts().CephVersion); err != nil {
+		return nil, err
+	}
 	launch, err := c.osdFleet().registerOSD(ctx, config, image, nil)
 	if err != nil {
 		return launch.osd, err
@@ -676,4 +679,23 @@ func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
 		return fmt.Errorf("start ceph osd.%d: %w", skipped.osd.ID, context.Cause(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// checkOSDFileCapacity covers the upstream Quincy file layout in #1641.
+// The mkfs boundary is page-granular. Native calibration was probed in
+// whole MiB only. Neither bound guarantees room for the workload.
+func (o options) checkOSDFileCapacity(image, version string) error {
+	if version != "17.2.8" || image != o.essentialImage || image != "quay.io/ceph/ceph:v17.2.8" || o.objectStore() != OSDBlueStore || o.osdStorageSet&osdStorageBlockSize == 0 {
+		return nil
+	}
+	var feature string
+	switch {
+	case o.blockSize < 312487936:
+		feature = "BlueFS format"
+	case o.osdBenchmark == OSDBenchmarkNative && o.blockSize <= 690<<20:
+		feature = "native mClock startup benchmark"
+	default:
+		return nil
+	}
+	return &OperationError{Kind: ErrUnsupported, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("%s on %d bytes", feature, o.blockSize)}
 }
