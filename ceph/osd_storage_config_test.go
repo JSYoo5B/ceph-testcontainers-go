@@ -1,6 +1,7 @@
 package ceph
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -15,6 +16,43 @@ func storageOptions(t *testing.T, storages ...OSDStorage) (*options, error) {
 		}
 	}
 	return o, nil
+}
+
+func TestQuincyOSDFileCapacity(t *testing.T) {
+	const image = "quay.io/ceph/ceph:v17.2.8"
+	for _, tc := range []struct {
+		size   int64
+		policy OSDBenchmarkPolicy
+		refuse bool
+	}{
+		{312483840, OSDBenchmarkSkip, true}, {312487936, OSDBenchmarkSkip, false},
+		{298 << 20, OSDBenchmarkSkip, true}, {299 << 20, OSDBenchmarkSkip, false},
+		{512 << 20, OSDBenchmarkSkip, false}, {512 << 20, OSDBenchmarkNative, true},
+		{690 << 20, OSDBenchmarkNative, true}, {691 << 20, OSDBenchmarkNative, false},
+	} {
+		for _, ram := range []bool{false, true} {
+			storage := OSDStorage{}.WithBlockSize(tc.size).WithStartupBenchmark(tc.policy)
+			if ram {
+				storage = storage.WithInMemory(4 * tc.size)
+			}
+			o, err := storageOptions(t, storage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.essentialImage = image
+			err = o.checkOSDFileCapacity(image, "17.2.8")
+			if errors.Is(err, ErrUnsupported) != tc.refuse || (!tc.refuse && err != nil) || o.blockSize != tc.size {
+				t.Fatalf("%+v ram=%t: %v", tc, ram, err)
+			}
+			if o.checkOSDFileCapacity("alternate", "17.2.8") != nil || o.checkOSDFileCapacity(image, "18.2.8") != nil {
+				t.Fatal("applied Quincy limit to another image or version")
+			}
+			o.osdObjectStore = OSDMemStore
+			if o.checkOSDFileCapacity(image, "17.2.8") != nil {
+				t.Fatal("applied BlueFS limit to MemStore")
+			}
+		}
+	}
 }
 
 // Zero, one and several values.

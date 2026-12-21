@@ -12,7 +12,7 @@ import (
 )
 
 // Small logical devices use an explicit preparation profile that skips mClock's
-// startup I/O benchmark. The scheduler is unchanged. Separate 512 MiB controls
+// startup I/O benchmark. The scheduler is unchanged. Separate controls
 // retain the native benchmark. Each case owns a fresh bridge cluster and
 // checks only what it owns, so CEPH_TEST_PARALLEL runs cases side by side.
 func TestSmallOSDBlockSizeTopology(t *testing.T) {
@@ -32,6 +32,12 @@ func TestSmallOSDBlockSizeTopology(t *testing.T) {
 		name := "disk"
 		if ram {
 			name = "ram"
+		}
+		if upstreamQuincy(harness.EssentialImage(t)) {
+			t.Run(name+"-1024MiB-native-benchmark", func(t *testing.T) {
+				harness.ParallelWhenEnabled(t)
+				testSmallOSDBlockSize(t, 1<<30, ram, false)
+			})
 		}
 		t.Run(name+"-512MiB-native-benchmark", func(t *testing.T) {
 			harness.ParallelWhenEnabled(t)

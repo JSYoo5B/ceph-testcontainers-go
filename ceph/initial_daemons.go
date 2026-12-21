@@ -26,6 +26,9 @@ func (c *Container) startInitialOSDs(ctx context.Context) error {
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	if err := c.settings.checkOSDFileCapacity(c.settings.essentialImage, c.staticFacts().CephVersion); err != nil {
+		return err
+	}
 	buckets := make(map[string]bool)
 	launches := make([]osdLaunch, 0, c.settings.osds)
 	for i := range c.settings.osds {

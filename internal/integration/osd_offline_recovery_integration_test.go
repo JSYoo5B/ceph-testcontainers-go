@@ -26,7 +26,7 @@ import (
 func recoveryCluster(t *testing.T, ctx context.Context) (*ceph.Container, *ceph.OSDContainer) {
 	t.Helper()
 	image, opts := harness.IntegrationImages(t)
-	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(256<<20)))
+	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(capacityBlockSize(image, 256<<20))))
 	c, err := ceph.Run(ctx, image, opts...)
 	if c != nil {
 		t.Cleanup(func() {
@@ -125,6 +125,7 @@ func TestOSDOfflineGrowth(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 			defer cancel()
+			initial := capacityBlockSize(harness.EssentialImage(t), 256<<20)
 			c, o := recoveryCluster(t, ctx)
 			if mode != "healthy" {
 				exhaustRecoveryOSD(t, ctx, c, o)
@@ -144,7 +145,7 @@ func TestOSDOfflineGrowth(t *testing.T) {
 					"os.rename(p,p+'.saved'); open(p,'wb').truncate(s.st_size)",
 				} {
 					offlineRecoveryRun(t, ctx, tool, "python3", "-c", "import os; p='/store/block'; s=os.stat(p); "+change)
-					if err := tool.GrowBlock(ctx, 512<<20); err == nil || !strings.Contains(err.Error(), "store changed") {
+					if err := tool.GrowBlock(ctx, initial*2); err == nil || !strings.Contains(err.Error(), "store changed") {
 						t.Fatalf("accepted altered block: %v", err)
 					}
 					offlineRecoveryRun(t, ctx, tool, "python3", "-c", `import os
@@ -152,13 +153,13 @@ p="/store/block"
 if os.path.exists(p+".saved"):
     os.replace(p+".saved",p)
 else:
-    os.truncate(p,256<<20)`)
+    os.truncate(p,os.stat(p).st_size-4096)`)
 				}
 			}
 			if err := tool.GrowBlock(ctx, 128<<20); !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Fatal("shrink", err)
 			}
-			if err := tool.GrowBlock(ctx, 512<<20); err != nil {
+			if err := tool.GrowBlock(ctx, initial*2); err != nil {
 				t.Fatal(err)
 			}
 			if err := tool.Close(ctx); err != nil {
@@ -213,7 +214,7 @@ else:
 				for _, node := range result.Nodes {
 					// SIZE follows the file length even without expansion. Only the
 					// healthy fixture has enough free space to exceed the old total.
-					if node.ID == o.ID && node.KB == 512<<10 && (mode != "healthy" || node.Available > 256<<10) {
+					if node.ID == o.ID && node.KB == initial*2>>10 && (mode != "healthy" || node.Available > initial>>10) {
 						t.Logf("total %d KiB, available %d KiB", node.KB, node.Available)
 						return
 					}
@@ -237,6 +238,7 @@ func TestOSDOfflineWorkspace(t *testing.T) {
 	}
 	defer func() { _ = docker.Close() }()
 	before, _ := osdVolumeInventory(t, ctx, docker.Client)
+	initial := capacityBlockSize(harness.EssentialImage(t), 256<<20)
 	c, first := recoveryCluster(t, ctx)
 	second, err := c.AddOSD(ctx)
 	if err != nil {
@@ -294,7 +296,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf",conf={"rados_osd_op_timeout":"30
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tool.GrowBlock(ctx, 512<<20); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if err := tool.GrowBlock(ctx, initial*2); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal("growth with checkpoint", err)
 	}
 	offlineRecoveryRun(t, ctx, tool, "python3", "-c", `import os,sys
