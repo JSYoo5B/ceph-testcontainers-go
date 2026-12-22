@@ -657,6 +657,22 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.invoke(env={"GITHUB_SHA": "a" * 40}), 0)
         self.assertEqual(self.summary()["source"]["declared_github_revision"], "a" * 40)
 
+    def test_manifest_includes_untracked_packages_and_embedded_scripts(self):
+        digest = runner.source_manifest(self.root)["sha256"]
+        for name in ("capture", "config", "dashboard", "fault", "override", "newpackage"):
+            self.write(name + "/extra.go", "package " + name)
+            updated = runner.source_manifest(self.root)["sha256"]
+            self.assertNotEqual(digest, updated, name)
+            digest = updated
+        for path in ("internal/new/embed.py", "scripts/new.sh", ".github/scripts/new.py"):
+            self.write(path, "original")
+            original = runner.source_manifest(self.root)["sha256"]
+            self.write(path, "changed")
+            self.assertNotEqual(original, runner.source_manifest(self.root)["sha256"], path)
+        digest = runner.source_manifest(self.root)["sha256"]
+        self.write("artifacts/generated.go", "ignored")
+        self.assertEqual(digest, runner.source_manifest(self.root)["sha256"])
+
     def test_symlink_source_input_is_rejected_without_running_tools(self):
         path = self.root / "ceph" / "ceph.go"
         path.unlink()

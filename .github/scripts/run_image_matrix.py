@@ -183,8 +183,14 @@ def source_manifest(root):
              root / ".github/scripts/run_image_matrix.py",
              root / ".github/scripts/go_test_log.py",
              root / ".github/scripts/registry_pull.py"}
-    for directory in ("ceph", "cephfs", "rgw", "rbd", "internal"):
-        paths.update((root / directory).rglob("*.go"))
+    # Walk the filesystem so new packages and untracked embedded scripts
+    # are included even when the checkout has no Git metadata.
+    for directory, children, names in os.walk(root):
+        base = Path(directory)
+        if base == root:
+            children[:] = [name for name in children if name not in (".git", "artifacts")]
+        paths.update(base / name for name in names
+                     if name.endswith((".go", ".py", ".sh", ".bash")) or name in ("go.mod", "go.sum"))
     paths.update(path for path in (root / "ceph/internal/scripts").rglob("*") if path.is_file())
     files = []
     for path in sorted(paths, key=lambda value: value.relative_to(root).as_posix()):
