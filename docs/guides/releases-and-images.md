@@ -90,7 +90,7 @@ only what has been run on it is known:
   `subvolume.SnapshotInfo` cannot confirm a snapshot's frozen data path, and
   without the second, `cephfsmirror.Container.RemoveDirectory`,
   `RebalanceDirectories`, `BeginDirectoryAddition` and `BeginDirectoryRemoval`
-  cannot read the directory policy. Each of them returns `ceph.ErrUnsupported`
+  cannot read the directory policy. Each of them returns `ceph.ErrNotImplemented`
   before any change when the active MGR does not list its command. A Periodic
   sample that draws one of these patches asserts that refusal in the tests
   that need the commands, and returns there. The tests expect the refusal
@@ -159,6 +159,12 @@ backports without changing the reported release. The
 build selects such a path; the runtime adaptations described below follow
 the release.
 
+When a fixture path is missing, check for `ceph.ErrNotImplemented`.
+Besides the two CephFS command dependencies above, this covers persistent
+RGW queue observation before Ceph 19, per-image RBD mirror counters without
+`counter schema`, and [small BlueFS files](osd-startup-benchmark.md#quincy-file-size-checks)
+on upstream Quincy 17.2.8. The native benchmark limit is separate.
+
 ## Behaviour that differs on Squid
 
 Most differences are handled inside the module and need no action. The table
@@ -166,14 +172,14 @@ lists every known difference and what you can observe.
 
 | Area | Tentacle 20.2.x | Squid 19.2.x | Effect on your test |
 | --- | --- | --- | --- |
-| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | Only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
+| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | From 19.2.6, `aes256k` is the default and `aes` remains available. Earlier patches have only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
 | CephFS filesystem creation | `fs new` sets `max_mds` and `standby_count_wanted` inline. | Squid does not accept the inline settings, so the fixture runs `fs set` right after `fs new`. | None. Both forms complete before any MDS starts. |
 | RBD mirroring of named namespaces only | The default namespace is put in `init-only` mode. | Squid has no `init-only` mode, so the default namespace is put in `image` mode. | On Squid nothing in the default namespace replicates unless you enable an image explicitly. |
-| RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid has no remote namespaces and its `rbd` no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
+| RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid lacks remote namespace mapping in `rbd-mirror`, `cls_rbd` and `librbd`, and its `rbd` has no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
 | RBD mirror UUID | `rbd mirror pool info` prints `mirror_uuid` and `remote_namespace`. | Neither field is printed. The fixture reads the UUID from the pool's `rbd_mirroring` object and uses the same namespace name as the remote namespace. | None for the typed API. Your own parsing of `rbd mirror pool info` must tolerate the missing fields. |
 | RBD receiver status | The rbd-mirror admin socket's `rbd mirror status` reports `namespace_replayers` with local and remote namespace names. | The default namespace's `image_replayers` sit in the pool entry and named namespaces appear by name only under `namespaces`. | None. `rbdmirror.Container.ReceiverStatus` and `WaitReceiverReady` normalize both forms. |
 | RGW sync pipe records | A system-mode pipe has no `user` in its `params`. | Squid records `"user": ""`. | None. Pipe readback accepts the empty value on Squid. |
-| RGW account root as user-mode pipe principal | Objects replicate between buckets owned by the same account. | Squid resolves no source for such a pipe and replicates nothing. Ordinary-user user-mode pipes work. | `multisite.SyncGroup.CreatePipe` returns `ceph.ErrUnsupported`, naming the Squid zone, before changing anything when any zone runs Ceph 19. |
+| RGW account root as user-mode pipe principal | Objects replicate between buckets owned by the same account. | Squid checks ACL grants by user ID only. Grants to the account ID leave each source fetch failing with EPERM. Ordinary-user user-mode pipes work. | `multisite.SyncGroup.CreatePipe` returns `ceph.ErrUnsupported`, naming the Squid zone, before changing anything when any zone runs Ceph 19. |
 | RGW user-scope rate limit | A user's policy throttles every request that the user's S3 keys sign. | The gateway stores and reports the policy but never applies it to a request signed with the user's S3 key: the authenticated request user carries no stored user attributes, where the policy lives. A bucket's policy is applied. | `rgw.User.OverrideRateLimit` with `rgw.RateLimitScope{}` returns `ceph.ErrUnsupported`, naming the release, before changing anything when the cluster runs Ceph 19. The bucket scope works on both. |
 | RGW bucket sync status | `radosgw-admin bucket sync status --format json` prints JSON. | Squid ignores `--format json` and prints text. | None for `BucketSyncStatus` and `WaitBucketSyncReady`, which parse the text into the same structure and fail on unknown lines. Your own calls get text. |
 
@@ -586,7 +592,7 @@ connection snapshots and future launches. Existing service containers such
 as RGW and MDS retain the old admin file. Commands that use it, including
 `Gateway.Admin`, can fail after rotation. Refresh these services and
 caller-owned copies separately. New services need images that understand
-aes256k. Startup facts and image defaults stay on Squid, so explicitly
+aes256k. Startup facts and image defaults stay on Squid 19.2.5 in this example, so explicitly
 select Tentacle with `WithImage` for new OSDs and MON replacements.
 Other credentials, service tickets and cipher policy are outside this step.
 

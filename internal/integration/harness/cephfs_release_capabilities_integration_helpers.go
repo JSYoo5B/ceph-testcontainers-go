@@ -13,7 +13,7 @@ import (
 )
 
 // CephFSSnapshotPathRefused reports whether cluster runs a release without
-// subvolume snapshot paths (CapabilityCephFSSnapshotPath, Squid 19.2.0 to
+// the fixture's snapshot path command (CapabilityCephFSSnapshotPath, Squid 19.2.0 to
 // 19.2.3). On such a release
 // it proves that volume.CreateSnapshot is refused before any change, with no
 // descriptor and no snapshot of volume, and the caller returns: that refusal
@@ -37,7 +37,7 @@ func CephFSSnapshotPathRefused(t *testing.T, ctx context.Context, cluster *ceph.
 }
 
 // CephFSMirrorDirectoryListRefused reports whether the source cluster runs a
-// release that cannot list the native mirroring policy
+// release without the fixture's directory policy command
 // (CapabilityCephFSMirrorDirectoryList, Squid 19.2.0 to 19.2.3). On such a
 // release it proves that
 // operation, which reads the policy, is refused before any change, with the

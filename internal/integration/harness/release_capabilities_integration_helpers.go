@@ -17,7 +17,7 @@ import (
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is
-// also the Capability of the classified ceph.ErrUnsupported the fixture
+// also the Capability of the classified refusal the fixture
 // returns where the behaviour is missing.
 type capabilityID string
 
@@ -29,14 +29,17 @@ const (
 	CapabilityPGLog capabilityID = "pg log"
 
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
-	// name (Ceph 20 and later, or a patched image that has the option).
-	CapabilityRBDNamespaceMapping capabilityID = "rbd mirror pool enable --remote-namespace"
+	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
+	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
 	// CapabilityMessengerDump is the daemon command "messenger dump" (Ceph
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
 	CapabilityMessengerDump capabilityID = "messenger dump"
+	// CapabilityRGWQueue selects the persistent queue reader.
+	CapabilityRGWQueue capabilityID = "persistent topic queue observation before Ceph 19"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
-	// user-mode sync pipe. Ceph 19 resolves no source for such a pipe.
+	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
+	// fetching an account-owned object fails with EPERM.
 	CapabilityRGWAccountUserModePipe capabilityID = "RGW account principals in user-mode sync pipes"
 	// CapabilityRGWUserRateLimit is a user-scope RGW rate-limit policy that
 	// the gateway applies to requests the user's S3 keys sign. Ceph 19
@@ -56,15 +59,15 @@ const (
 	// CapabilityCephFSSnapshotPath is the MGR command that reads a
 	// subvolume snapshot's frozen data path (observed on Reef 18.2.8 and from Squid 19.2.4).
 	// Without it subvolume.CreateSnapshot and SnapshotInfo are refused.
-	CapabilityCephFSSnapshotPath capabilityID = "fs subvolume snapshot getpath"
+	CapabilityCephFSSnapshotPath capabilityID = "snapshot path lookup without fs subvolume snapshot getpath"
 	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
 	// filesystem's native mirroring policy (observed on Reef 18.2.8 and from Squid 19.2.4).
 	// Without it the mirror fixture refuses the directory operations that
 	// read the policy.
-	CapabilityCephFSMirrorDirectoryList capabilityID = "fs snapshot mirror ls"
+	CapabilityCephFSMirrorDirectoryList capabilityID = "directory policy lookup without fs snapshot mirror ls"
 	// CapabilityCephFSPausePurging is the volumes module option
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
-	// (Squid 19.2.5 and later). Without it, setting the option is refused.
+	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
 	CapabilityCephFSPausePurging capabilityID = "mgr/volumes/pause_purging"
 )
 
@@ -91,7 +94,8 @@ type releaseCapability struct {
 	// refusal is the text of the classified error the fixture returns where
 	// the capability is missing. Empty when the fixture does not refuse and
 	// the contract proves the behaviour another way.
-	refusal string
+	refusal     string
+	refusalKind error // Defaults to ceph.ErrUnsupported.
 }
 
 // ReleaseCapabilities is the inventory of release differences that the
@@ -119,6 +123,13 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:     CapabilityMessengerDump,
 		Detect: detectMessengerDump,
 	},
+	CapabilityRGWQueue: {
+		ID:          CapabilityRGWQueue,
+		Releases:    map[int]bool{19: true, 20: true, 21: true},
+		Observed:    map[string]bool{"17.2.8": false, "18.2.8": false},
+		refusalKind: ceph.ErrNotImplemented,
+		refusal:     "fixture lacks a legacy queue reader",
+	},
 	CapabilityRGWAccountUserModePipe: {
 		ID: CapabilityRGWAccountUserModePipe,
 		// No tool reveals it: the pipe is accepted and replicates nothing.
@@ -145,29 +156,33 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:  "active MGR does not list fs quiesce",
 	},
 	CapabilityCephFSMkdirNotDir: {
-		ID:       CapabilityCephFSMkdirNotDir,
-		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"18.2.8": false},
+		ID:         CapabilityCephFSMkdirNotDir,
+		FirstPatch: map[int]int{19: 4, 20: 1},
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   map[string]bool{"18.2.8": false},
 	},
 	CapabilityCephFSSnapshotPath: {
 		ID: CapabilityCephFSSnapshotPath,
 		// The fixture detects the MGR command; the expectation comes from
 		// the release, so a broken detection fails instead of passing as a
 		// refusal.
-		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		Observed:   map[string]bool{"18.2.8": true},
-		FirstPatch: map[int]int{19: 4},
-		refusal:    "(Squid 19.2.4 and later)",
+		Releases:    map[int]bool{19: true, 20: true, 21: true},
+		Observed:    map[string]bool{"17.2.8": false, "18.2.8": true},
+		FirstPatch:  map[int]int{19: 4},
+		refusal:     "which the active MGR does not list",
+		refusalKind: ceph.ErrNotImplemented,
 	},
 	CapabilityCephFSMirrorDirectoryList: {
-		ID:         CapabilityCephFSMirrorDirectoryList,
-		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		Observed:   map[string]bool{"18.2.8": true},
-		FirstPatch: map[int]int{19: 4},
-		refusal:    "(Squid 19.2.4 and later)",
+		ID:          CapabilityCephFSMirrorDirectoryList,
+		Releases:    map[int]bool{19: true, 20: true, 21: true},
+		Observed:    map[string]bool{"17.2.8": false, "18.2.8": true},
+		FirstPatch:  map[int]int{19: 4},
+		refusal:     "which the active MGR does not list",
+		refusalKind: ceph.ErrNotImplemented,
 	},
 	CapabilityCephFSPausePurging: {
-		ID: CapabilityCephFSPausePurging,
+		ID:       CapabilityCephFSPausePurging,
+		Observed: map[string]bool{"18.2.8": true},
 		// Only setting the option reveals it. The expectation comes from
 		// the release, so a refusal on a release that has it fails instead
 		// of passing as a missing capability.
@@ -252,18 +267,22 @@ func cephMajor(version string) (int, error) {
 }
 
 // RequireCapabilityRefused proves that the fixture refused an operation that
-// needs id as unsupported by cluster, before any change. That refusal is the
+// needs id with the expected kind, before any change. That refusal is the
 // whole contract of the case on such a cluster, so callers return afterwards
 // instead of skipping.
 func RequireCapabilityRefused(t *testing.T, err error, cluster *ceph.Container, id capabilityID, detail string) *ceph.OperationError {
 	t.Helper()
 	row := ReleaseCapabilities[id]
+	kind := row.refusalKind
+	if kind == nil {
+		kind = ceph.ErrUnsupported
+	}
 	var refusal *ceph.OperationError
-	if !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrUnsupported) || refusal.Kind != ceph.ErrUnsupported ||
+	if !errors.As(err, &refusal) || !errors.Is(err, kind) || refusal.Kind != kind || (kind == ceph.ErrNotImplemented && errors.Is(err, ceph.ErrUnsupported)) ||
 		refusal.Capability != string(id) || refusal.Version != StaticFacts(cluster).CephVersion ||
 		!strings.Contains(err.Error(), row.refusal) || !strings.Contains(err.Error(), detail) {
-		t.Fatalf("%s error = %v, want ErrUnsupported %q for capability %q from Ceph %s",
-			detail, err, row.refusal, id, StaticFacts(cluster).CephVersion)
+		t.Fatalf("%s error = %v, want %v %q for capability %q from Ceph %s",
+			detail, err, kind, row.refusal, id, StaticFacts(cluster).CephVersion)
 	}
 	t.Logf("%s (Ceph %s) refused %s before any change", refusal.Target, refusal.Version, detail)
 	return refusal

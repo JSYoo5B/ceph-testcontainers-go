@@ -24,7 +24,7 @@ error.
 | --- | --- | --- |
 | `ceph.ErrInvalidRequest` | Refused: malformed arguments, or an operation that the state of the cluster or of the selected resource forbids | an empty pool name, a terminated cluster, a container that the cluster neither owns nor has attached, a resource that was replaced outside the fixture |
 | `ceph.ErrUnsupported` | The Ceph of the relevant target lacks the feature | an `aes256k` key on an essential image whose `ceph-authtool` has no `--key-type`, RBD namespace mapping to a Squid cluster |
-| `ceph.ErrNotImplemented` | The fixture deliberately leaves a path unimplemented | A decoder deferred for a legacy output format |
+| `ceph.ErrNotImplemented` | The fixture deliberately leaves a path unimplemented | Reading a persistent RGW topic queue before Ceph 19 |
 | `ceph.ErrImageCapability` | The image lacks an executable or runtime, or an optional extension was not selected or does not meet its contract | `RunNativeCommand` on a container without `python3`, a netem helper image without `tc` |
 | `ceph.ErrEnvironmentUnavailable` | The engine, host, kernel or container permissions cannot provide what the operation needs; the image may be valid | host networking disabled on Docker Desktop, a helper without `NET_ADMIN`, a kernel without netem, an engine that cannot be reached |
 | `ceph.ErrNativeFailure` | A native command ran and failed | `ceph osd pool get missing size` exits with `ENOENT` |
@@ -191,6 +191,17 @@ decides what an exit means. Its errors are about running the command:
 | A container that disappeared or stopped after the command was sent | none: the command may have run |
 | A timeout or truncated output (`ErrNativeCommandIncomplete`), a canceled call, a command that could not be confirmed as stopped | none; see below |
 
+## Missing fixture paths
+
+`ErrNotImplemented` names a missing fixture path in `OperationError.Capability`.
+Examples include reading named RBD mirror per-image counters without
+`counter schema`, observing persistent RGW queues without `topic stats`,
+and reading CephFS snapshot paths or mirror policies without their MGR
+commands. On upstream Quincy 17.2.8, formatting a BlueStore file below
+312487936 bytes would require different RocksDB settings. That path also
+returns `ErrNotImplemented`. The separate native mClock benchmark limit
+still returns `ErrUnsupported`.
+
 ## Unsupported features
 
 `ErrUnsupported` means the target lacks a capability the request needs.
@@ -202,10 +213,11 @@ Preflight can establish this from the following evidence:
   image with `--key-type` works, and a stripped newer one without it is
   refused. For RBD namespace mapping, `rbd` must list `--remote-namespace`
   both in each setup client and in each cluster's client toolkit, whose
-  release the cluster's daemons run; a backported Squid image maps
-  namespaces.
+  release the cluster's daemons run. Stock Squid lacks mapping in
+  `rbd-mirror`, `cls_rbd` and `librbd`.
 - **A documented limit of the release** that no tool reveals. Squid RGW
-  resolves no source for a user-mode sync pipe of an account principal.
+  matches ACL grants by user ID only. In a user-mode pipe for an account
+  principal, grants to the account ID leave each source fetch failing with EPERM.
 
 Some checks require a running target. Dual-stack admission checks the
 addresses published after daemons start, during initial cluster startup and
