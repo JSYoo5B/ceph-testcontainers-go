@@ -293,13 +293,23 @@ full pattern.
 ### Oracle recipe: stat2, read and ceph-dencoder
 
 Run oracle commands in a `WithClient` container so the test process needs
-neither Ceph libraries nor cgo. For values that the CLIs and the Python
-binding do not expose, such as the nanosecond modification time of
-`rados_stat2`, call `librados.so.2` through Python `ctypes` and print one JSON
-document. `rados_create` with `None` connects as `client.admin`; pass the
-`User()` of a `ClientConfig.WithIdentity` identity instead. Call `rados_shutdown` in
-`finally`: a client left to interpreter exit sometimes aborts after its work
-is done and turns the result into a nonzero exit.
+neither Ceph libraries nor cgo. Call `librados.so.2` through Python `ctypes`.
+For the default admin identity, pass `None` to `rados_create`. For a client
+configured with `ClientConfig.WithIdentity`, pass its `User()` instead.
+Call `rados_shutdown` in `finally` because a client left to interpreter exit
+can abort after its work is done.
+
+Look up `rados_stat2` with `getattr(lib, "rados_stat2", None)`. When available,
+it returns the object size and a `timespec` with seconds and nanoseconds.
+Only if the symbol is absent, as on Quincy 17.2.8, use `rados_stat` with a
+`time_t` output (`ctypes.c_long` on 64-bit Linux). Report the modification
+time as `[seconds, 0]` in that case. The zero indicates second precision.
+Treat a negative return from either call as an error.
+
+Read the object with `rados_read` and print one JSON document with the stat
+API name, size, modification time and base64-encoded bytes. Check the size
+and decoded bytes against the original write and require a nonzero
+modification time.
 
 `ceph-dencoder`, part of the official images, decodes a native structure from
 a file:

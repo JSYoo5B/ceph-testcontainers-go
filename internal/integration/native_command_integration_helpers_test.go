@@ -421,7 +421,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		}
 	})
 
-	// The recipe of docs/guides/ceph-operations.md: a bounded rados_stat2 and read through
+	// The recipe in docs/guides/native-commands.md: a bounded stat and read through
 	// librados, and ceph-dencoder on the current OSDMap.
 	t.Run("oracle_recipe", func(t *testing.T) {
 		const pool, object = "tc-native", "oracle"
@@ -437,14 +437,20 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		}
 		read, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"python3", "-c", nativeStatReadScript, pool, object},
 			Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 64 << 10, Label: "stat and read object"})
-		var stat struct {
-			Size  int     `json:"size"`
-			MTime [2]int  `json:"mtime"`
-			Data  []byte  `json:"data"`
-			Error *string `json:"error"`
+		if err := nativeSucceeded("stat and read object", read, err); err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || read.ExitCode != 0 || json.Unmarshal(read.Stdout, &stat) != nil || stat.Size != len(data) || !bytes.Equal(stat.Data, data) || stat.MTime[0] == 0 {
-			t.Fatalf("stat and read: exit %d, %d bytes, size %d, %v", read.ExitCode, len(stat.Data), stat.Size, err)
+		var stat struct {
+			API   string `json:"api"`
+			Size  int    `json:"size"`
+			MTime [2]int `json:"mtime"`
+			Data  []byte `json:"data"`
+		}
+		if err := json.Unmarshal(read.Stdout, &stat); err != nil {
+			t.Fatalf("decode stat and read: %v", err)
+		}
+		if stat.Size != len(data) || !bytes.Equal(stat.Data, data) || stat.MTime[0] == 0 {
+			t.Fatalf("%s and read: %d bytes, size %d, mtime %v", stat.API, len(stat.Data), stat.Size, stat.MTime)
 		}
 
 		// The official images, and so the recipe, have ceph-dencoder.
@@ -477,7 +483,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			!slices.ContainsFunc(osdmap.Pools, func(p decodedPool) bool { return p.Name == pool }) {
 			t.Fatalf("decoded OSDMap epoch %d fsid %q: exit %d, %v", osdmap.Epoch, osdmap.FSID, decoded.ExitCode, err)
 		}
-		t.Logf("rados_stat2 and read returned %d bytes; ceph-dencoder decoded OSDMap epoch %d (%d bytes of JSON)", stat.Size, osdmap.Epoch, len(decoded.Stdout))
+		t.Logf("%s and read returned %d bytes; ceph-dencoder decoded OSDMap epoch %d (%d bytes of JSON)", stat.API, stat.Size, osdmap.Epoch, len(decoded.Stdout))
 	})
 
 	// Terminate cancels a running command, also in a caller's container
@@ -678,7 +684,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
         ioctx.write_full(sys.argv[2],base64.b64decode(sys.argv[3]))
 `
 
-// nativeStatReadScript is the stat2 and read recipe of docs/guides/ceph-operations.md.
+// nativeStatReadScript is the stat and read recipe in docs/guides/native-commands.md.
 const nativeStatReadScript = `import base64,ctypes,json,sys
 pool,name=sys.argv[1].encode(),sys.argv[2].encode()
 lib=ctypes.CDLL("librados.so.2")
@@ -693,12 +699,22 @@ try:
     check(lib.rados_conf_read_file(cluster,b"/etc/ceph/ceph.conf"),"rados_conf_read_file")
     check(lib.rados_connect(cluster),"rados_connect")
     check(lib.rados_ioctx_create(cluster,pool,ctypes.byref(ioctx)),"rados_ioctx_create")
-    size,mtime=ctypes.c_uint64(),timespec()
-    check(lib.rados_stat2(ioctx,name,ctypes.byref(size),ctypes.byref(mtime)),"rados_stat2")
+    size=ctypes.c_uint64()
+    stat2=getattr(lib,"rados_stat2",None)
+    if stat2 is not None:
+        api="rados_stat2"
+        ts=timespec()
+        check(stat2(ioctx,name,ctypes.byref(size),ctypes.byref(ts)),api)
+        mtime=[ts.tv_sec,ts.tv_nsec]
+    else:
+        api="rados_stat"
+        seconds=ctypes.c_long()  # time_t on 64-bit Linux
+        check(lib.rados_stat(ioctx,name,ctypes.byref(size),ctypes.byref(seconds)),api)
+        mtime=[seconds.value,0]
     buf=ctypes.create_string_buffer(max(size.value,1))
     read=lib.rados_read(ioctx,name,buf,ctypes.c_size_t(size.value),ctypes.c_uint64(0))
     check(read,"rados_read")
-    print(json.dumps({"size":size.value,"mtime":[mtime.tv_sec,mtime.tv_nsec],"data":base64.b64encode(buf.raw[:read]).decode()}))
+    print(json.dumps({"api":api,"size":size.value,"mtime":mtime,"data":base64.b64encode(buf.raw[:read]).decode()}))
 finally:
     if ioctx.value:
         lib.rados_ioctx_destroy(ioctx)
