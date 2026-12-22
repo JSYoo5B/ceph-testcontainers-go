@@ -102,6 +102,10 @@ func TestRGWLegacyVersionManifest(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("frozen version: %v %v", got, err)
 	}
+	quincy, err := parse("alpha", strings.Replace(simple, "false", `"false"`, 1), head+tail)
+	if err != nil || !slices.Equal(quincy, want) {
+		t.Fatalf("Quincy version: %v %v", quincy, err)
+	}
 	tiny, err := parse("tiny", strings.Replace(simple, "4", "6", 1), "m__:old_tiny|b|tiny[old]")
 	if err != nil || len(tiny) != 1 || tiny[0].Size != 6 {
 		t.Fatalf("tiny: %v %v", tiny, err)
@@ -120,7 +124,10 @@ func TestRGWLegacyVersionManifest(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	for _, bad := range []string{strings.Replace(simple, `"override_prefix":""`, `"override_prefix":"other"`, 1), strings.Replace(simple, "false", "true", 1), strings.Replace(simple, "4", "3", 1), strings.Replace(simple, "6", "5", 1)} {
+	for _, bad := range []string{
+		strings.Replace(simple, "false", `"true"`, 1),
+		strings.Replace(simple, `"explicit_objs":false,`, "", 1),
+		strings.Replace(simple, `"override_prefix":""`, `"override_prefix":"other"`, 1), strings.Replace(simple, "false", "true", 1), strings.Replace(simple, "4", "3", 1), strings.Replace(simple, "6", "5", 1)} {
 		if _, err := parse("alpha", bad, head+tail); err == nil {
 			t.Errorf("accepted %s", bad)
 		}

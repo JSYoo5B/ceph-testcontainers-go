@@ -197,9 +197,9 @@ func parseLegacyVersion(data, list []byte, r versionReceipt, pool string, size i
 	var info struct {
 		Size     int64
 		Manifest struct {
-			Size     int64  `json:"obj_size"`
-			Head     *int64 `json:"head_size"`
-			Explicit *bool  `json:"explicit_objs"`
+			Size     int64           `json:"obj_size"`
+			Head     *int64          `json:"head_size"`
+			Explicit json.RawMessage `json:"explicit_objs"`
 			Prefix   string
 			Rules    []struct {
 				Val struct {
@@ -212,8 +212,12 @@ func parseLegacyVersion(data, list []byte, r versionReceipt, pool string, size i
 		return nil, err
 	}
 	m := info.Manifest
-	if size <= 0 || info.Size != size || m.Size != size || m.Head == nil || m.Explicit == nil || *m.Explicit || m.Prefix == "" {
+	if size <= 0 || info.Size != size || m.Size != size || m.Head == nil || m.Prefix == "" {
 		return nil, errors.New("unsupported object stat manifest")
+	}
+	// Quincy encodes booleans as JSON strings.
+	if string(m.Explicit) != "false" && string(m.Explicit) != `"false"` {
+		return nil, errors.New("expected an implicit object manifest")
 	}
 	for _, rule := range m.Rules {
 		if rule.Val.Override != "" {
