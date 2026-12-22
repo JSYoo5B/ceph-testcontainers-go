@@ -236,7 +236,7 @@ func sortedClone(names []string) []string {
 // the control quorum query supplies the FSID, the monmap and each MON's public
 // address, and every owned MON must then report itself, attributed and in a
 // stable container generation, as part of one full quorum.
-func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, cluster monReplacementCluster, count int, version string) (*majorityBaseline, error) {
+func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, cluster monReplacementCluster, count int, useProcessAge bool) (*majorityBaseline, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, rec.bounds.Query)
 	status, err := cluster.QuorumStatus(queryCtx)
 	cancel()
@@ -274,7 +274,7 @@ func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, c
 		if !slices.Contains(b.Members, mon.DaemonName) {
 			return nil, fmt.Errorf("owned monitor %s is not in the monmap %v", mon.DaemonName, b.Members)
 		}
-		local, problems, process := majorityStatus(ctx, rec, mon, b.FSID, "quorum", version == "17.2.8")
+		local, problems, process := majorityStatus(ctx, rec, mon, b.FSID, "quorum", useProcessAge)
 		switch {
 		case len(problems) > 0:
 			return nil, fmt.Errorf("baseline mon.%s: %s", mon.DaemonName, strings.Join(problems, "; "))

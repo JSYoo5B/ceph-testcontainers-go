@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
 // The storage layers of issue 63 beyond the underlying filesystem. Each judge
@@ -168,7 +170,11 @@ func dbPerfTotals(version string, rawDB, rawWAL, wantDB, wantWAL int64) (int64, 
 	if rawDB != wantDB || rawWAL != wantWAL {
 		return 0, 0, fmt.Errorf("raw DB/WAL sizes %d/%d, want %d/%d", rawDB, rawWAL, wantDB, wantWAL)
 	}
-	if version == "17.2.8" || version == "18.2.8" {
+	reserved, err := harness.ClassifyRelease(harness.ReleaseCapabilities[harness.CapabilityBlueFSReservedLabels], version)
+	if err != nil {
+		return 0, 0, err
+	}
+	if reserved {
 		return rawDB - 8192, rawWAL - 4096, nil
 	}
 	return rawDB, rawWAL, nil
@@ -221,7 +227,14 @@ func monStoreDomain(r *blockBackingReceipt) (string, error) {
 	return monStoreOther, nil
 }
 
-func upstreamQuincy(image string) bool { return image == "quay.io/ceph/ceph:v17.2.8" }
+// Before startup only the exact upstream tag identifies this diagnostic.
+func upstreamQuincy(image string) bool {
+	version, ok := strings.CutPrefix(image, "quay.io/ceph/ceph:v")
+	if !ok {
+		return false
+	}
+	return harness.ReleaseCapabilities[harness.CapabilitySmallOSDRestriction].Observed[version]
+}
 
 // Only the upstream Quincy diagnostic uses the larger file. Other
 // images retain the small-device regression cases.

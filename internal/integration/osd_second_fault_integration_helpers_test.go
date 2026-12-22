@@ -468,8 +468,9 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 			name, want := setting.Name, setting.Value
 			out, err := cluster.Ceph(ctx, "tell", "osd."+strconv.Itoa(osd.ID), "config", "get", name)
 			var effective map[string]string
-			if err != nil || json.Unmarshal(out, &effective) != nil || (name == "osd_op_queue" && effective[name] != want) || (name != "osd_op_queue" && !abruptSameNumber(effective[name], want)) {
-				t.Fatalf("osd.%d effective %s mismatch: %v", osd.ID, name, err)
+			decodeErr := json.Unmarshal(out, &effective)
+			if err != nil || decodeErr != nil || (name == "osd_op_queue" && effective[name] != want) || (name != "osd_op_queue" && !abruptSameNumber(effective[name], want)) {
+				t.Fatalf("osd.%d effective %s=%q, want %q (command=%v decode=%v output=%s)", osd.ID, name, effective[name], want, err, decodeErr, out)
 			}
 		}
 	}

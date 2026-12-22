@@ -98,13 +98,15 @@ print(json.dumps({"total": v.f_blocks * v.f_frsize, "avail": v.f_bavail * v.f_fr
 // cluster's owned tmpfs. The block-device fault test reuses its write,
 // readback and restart steps with its own OSD and pool.
 type logicalEnv struct {
-	cluster *ceph.Container
-	pool    string
-	osd     *ceph.OSDContainer
-	docker  *mobycl.Client
-	keeper  string
-	client  testcontainers.Container
-	acked   []attachMutation
+	largeWAL     bool
+	hexExpansion bool
+	cluster      *ceph.Container
+	pool         string
+	osd          *ceph.OSDContainer
+	docker       *mobycl.Client
+	keeper       string
+	client       testcontainers.Container
+	acked        []attachMutation
 }
 
 func newLogicalEnv(t *testing.T, ctx context.Context) *logicalEnv {
@@ -134,7 +136,12 @@ func newLogicalEnv(t *testing.T, ctx context.Context) *logicalEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &logicalEnv{cluster: cluster, pool: logicalPool, osd: osd, docker: docker.Client, keeper: attachedKeeper(t, ctx, docker.Client, osd), client: harness.ToolkitContainer(t, cluster)}
+	env := &logicalEnv{
+		largeWAL:     harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityLargeWAL),
+		hexExpansion: harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityBlueFSHexExpansion),
+		cluster:      cluster, pool: logicalPool, osd: osd, docker: docker.Client,
+		keeper: attachedKeeper(t, ctx, docker.Client, osd), client: harness.ToolkitContainer(t, cluster),
+	}
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: logicalPool, Application: "rados", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +313,7 @@ func (e *logicalEnv) expand(t *testing.T, ctx context.Context, before, after int
 		}
 	}
 	updated := slices.ContainsFunc(kept, func(line string) bool { return strings.Contains(line, "size updated to") })
-	if harness.StaticFacts(e.cluster).CephVersion == "17.2.8" {
+	if e.hexExpansion {
 		// The older tool reports the old and new byte counts in hex.
 		updated = slices.Contains(kept, fmt.Sprintf("1 : expanding  from %#x to %#x", before, after))
 	}
@@ -333,7 +340,7 @@ func (e *logicalEnv) recover(t *testing.T, ctx context.Context) map[string]any {
 		}
 		dir := attachedKeeperDir + "/ceph-" + strconv.Itoa(e.osd.ID)
 		extra := int64(128 << 20)
-		if harness.StaticFacts(e.cluster).CephVersion == "17.2.8" {
+		if e.largeWAL {
 			// Leave room for another 282 MiB WAL allocation at mount.
 			extra = 384 << 20
 		}

@@ -491,7 +491,7 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		beforeStages = []string{"initial-mon", "initial-mgr", "idle-mon", "before"}
 		after = []string{"mon", "mgr", "renewed-mon", "renewed"}
 		log = "/tmp/recovery.events"
-	} else if harness.StaticFacts(cluster).CephVersion == "17.2.8" {
+	} else if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityHeldReconnect) {
 		probe = profileReconnectClient
 	}
 	var id string

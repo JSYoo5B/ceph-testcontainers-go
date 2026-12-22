@@ -9,14 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -36,6 +37,8 @@ const (
 
 	upgradeFromEssential = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-essential"
 	upgradeFromClient    = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-client"
+	upgradeToCephFS      = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-cephfs"
+	upgradeToRGW         = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rgw"
 	upgradeToEssential   = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential"
 	upgradeToClient      = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client"
 )
@@ -64,7 +67,7 @@ func startUpgradeCluster(t *testing.T, ctx context.Context, host bool, retained 
 	t.Helper()
 	from, fromClient := upgradeFromEssential, upgradeFromClient
 	opts := []testcontainers.ContainerCustomizer{
-		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: from, Client: fromClient, CephFS: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-cephfs", RGW: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rgw"})),
+		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: from, Client: fromClient, CephFS: upgradeToCephFS, RGW: upgradeToRGW})),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)),
 		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithVolume()),
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),

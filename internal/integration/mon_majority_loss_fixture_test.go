@@ -99,7 +99,7 @@ var fastMajorityWait = majorityWait{Window: 30 * time.Millisecond, Interval: 5 *
 func majorityBaselineOf(t *testing.T, s *majorityScript) (*monReplacementRecorder, *majorityBaseline) {
 	t.Helper()
 	rec := s.recorder()
-	b, err := captureMajorityBaseline(t.Context(), rec, s.f, 5, "")
+	b, err := captureMajorityBaseline(t.Context(), rec, s.f, 5, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,13 +135,13 @@ func TestMajorityBaselineRejectsAnUnformedOrUnattributedCluster(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newMajorityScript()
 			prepare(s)
-			if b, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 5, ""); err == nil {
+			if b, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 5, false); err == nil {
 				t.Fatalf("accepted baseline %+v", b)
 			}
 		})
 	}
 	s := newMajorityScript()
-	if _, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 3, ""); err == nil {
+	if _, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 3, false); err == nil {
 		t.Fatal("accepted five members as a baseline of three")
 	}
 }
@@ -342,7 +342,7 @@ func TestMajorityContinuitySurvivesADelayedResponse(t *testing.T) {
 			s := newMajorityScript()
 			c := delayedStatusCluster{s.f, map[string]time.Duration{}}
 			rec := newMonReplacementRecorder("majority", c, delayedMajorityBounds)
-			b, err := captureMajorityBaseline(t.Context(), rec, c, 5, "")
+			b, err := captureMajorityBaseline(t.Context(), rec, c, 5, false)
 			if err != nil {
 				t.Fatal(err)
 			}
