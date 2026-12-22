@@ -413,3 +413,28 @@ func TestRGWPlacementUnconfirmedCreationIsRefusedBeforeNativeCommands(t *testing
 		})
 	}
 }
+
+func TestRGWPlacementRejectsMismatchedNativeIdentities(t *testing.T) {
+	scope := gwbase.NativeScope{GroupID: "group-id", ZoneID: "zone-id", RealmID: "realm-id"}
+	for _, tc := range []struct{ resource, field, value string }{
+		{"zonegroup", "id", "other-group"},
+		{"zone", "id", "other-zone"},
+		{"zonegroup", "realm_id", "other-realm"},
+		{"zone", "realm_id", "other-realm"},
+		{"zone", "realm_id", ""},
+	} {
+		g, f := newRGWPlacementFixture()
+		f.Group["realm_id"], f.Zone["realm_id"] = scope.RealmID, scope.RealmID
+		if _, _, err := nativeScope(t.Context(), g.Core, scope); err != nil {
+			t.Fatal(err)
+		}
+		document := f.Zone
+		if tc.resource == "zonegroup" {
+			document = f.Group
+		}
+		document[tc.field] = tc.value
+		if _, _, err := nativeScope(t.Context(), g.Core, scope); err == nil {
+			t.Errorf("accepted %s %s = %q", tc.resource, tc.field, tc.value)
+		}
+	}
+}

@@ -169,7 +169,7 @@ func TestRGWPairFixtureRecordsEachZonegroupMaster(t *testing.T) {
 }
 
 func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
-	cli := &rgwScriptCLI{}
+	cli := &rgwScriptCLI{replies: map[string]string{"realm get": `{"id":"pulled-id"}`}}
 	f := newPhaseFixture(cli, cli)
 	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", endpoint: "http://b:7480"}); err != nil {
 		t.Fatal(err)
@@ -177,7 +177,8 @@ func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
 	want := []string{
 		"realm pull --url http://a:7480 --access-key ACCESS --secret SECRET",
 		"realm default",
-		"zone create --access-key ACCESS --secret SECRET --endpoints http://b:7480",
+		"realm get",
+		"zone create --realm-id pulled-id --access-key ACCESS --secret SECRET --endpoints http://b:7480",
 		"period update --commit",
 	}
 	if !slices.Equal(cli.ops, want) {
@@ -191,8 +192,9 @@ func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
 	want = []string{
 		"realm pull --url http://a:7480 --access-key ACCESS --secret SECRET",
 		"realm default",
+		"realm get",
 		"zonegroup create --api-name eu",
-		"zone create --access-key ACCESS --secret SECRET --master",
+		"zone create --realm-id pulled-id --access-key ACCESS --secret SECRET --master",
 		"period update --commit",
 	}
 	if !slices.Equal(cli.ops, want) {
@@ -837,5 +839,16 @@ func TestRGWPullPeriodReachesEveryZoneOnThePairsPath(t *testing.T) {
 	}
 	if len(third.ops) != 2 {
 		t.Fatalf("refused pulls ran commands: %q", third.ops)
+	}
+}
+
+func TestRGWJoinRequiresPulledRealmIDBeforeCreatingResources(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		cli := &rgwScriptCLI{fail: map[string]bool{"realm get": fail}, replies: map[string]string{"realm get": "{}"}}
+		f := newPhaseFixture(cli, cli)
+		err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", newGroup: "eu"})
+		if err == nil || len(cli.ops) != 3 || cli.ops[2] != "realm get" {
+			t.Fatalf("join without realm ID: commands %q, error %v", cli.ops, err)
+		}
 	}
 }
