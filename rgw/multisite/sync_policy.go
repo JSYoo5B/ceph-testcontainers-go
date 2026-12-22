@@ -682,15 +682,15 @@ func nativeCommandName(args []string) string {
 
 // rgwNoSuchBucket is the whole stderr of radosgw-admin for a bucket the zone
 // does not know: RGW's ERR_NO_SUCH_BUCKET (2002), which libc does not name,
-// with exit status 2 and no stdout. Squid 19.2.5, Tentacle 20.2.4 and
-// Umbrella 21.2.0 print exactly this line for `bucket stats`.
+// with no stdout. Quincy 17.2.8 exits with the low byte of 2002 (210).
+// Reef through Umbrella return 2 for the same bucket stats diagnostic.
 var rgwNoSuchBucket = regexp.MustCompile(`\Afailure: \(2002\) Unknown error 2002: ?\n?\z`)
 
 // rgwNoSuchBucketAnswer reports whether a failed command's exit status and
 // output are that answer. Any other failure, including exit 2 with another
 // diagnostic such as a missing keyring or configuration, is not.
 func rgwNoSuchBucketAnswer(code int, stdout, stderr []byte) bool {
-	return code == 2 && len(stdout) == 0 && rgwNoSuchBucket.Match(stderr)
+	return (code == 2 || code == 210) && len(stdout) == 0 && rgwNoSuchBucket.Match(stderr)
 }
 
 // noSuchBucketError is the redacted failure of a command that answered

@@ -538,6 +538,9 @@ func TestRGWNoSuchBucketAnswerRecognizesOnlyThatAnswer(t *testing.T) {
 		"ENOENT of another entry":  {2, "", "ERROR: can't get key: (2) No such file or directory\n", false},
 		"extra diagnostic":         {2, "", "warning\nfailure: (2002) Unknown error 2002: \n", false},
 		"output":                   {2, "{}", "failure: (2002) Unknown error 2002: \n", false},
+		"Quincy no such bucket":    {210, "", "failure: (2002) Unknown error 2002: \n", true},
+		"Quincy with output":       {210, "{}", "failure: (2002) Unknown error 2002: \n", false},
+		"Quincy other reason":      {210, "", "failure: (210) Unknown error 210: \n", false},
 		"other status":             {1, "", "failure: (2002) Unknown error 2002: \n", false},
 	} {
 		if got := rgwNoSuchBucketAnswer(test.code, []byte(test.stdout), []byte(test.stderr)); got != test.absent {
