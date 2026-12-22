@@ -51,6 +51,9 @@ type NetworkInterruption struct {
 // The fixture retains the handle and attempts restoration during Terminate.
 // Restore explicitly before destroying caller-owned containers or the cluster.
 //
+// After Restore, stop and start a zoned member to enroll its new endpoint
+// in the zone boundary again.
+//
 // An interrupted MON stays detached when it is stopped and started: its
 // Start refuses with ceph.ErrInvalidRequest until Restore has reattached the
 // endpoint, because the MON can bind only its monmap address. A cut cluster

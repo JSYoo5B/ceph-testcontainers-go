@@ -117,6 +117,19 @@ func (c *Container) zoneMember(zone, name string) testcontainers.CustomizeReques
 
 // quorumMember resolves control daemon overrides before enrollment.
 func (c *Container) quorumMember(name string) testcontainers.CustomizeRequestOption {
+	placement := c.controlPlacement(name)
+	if !strings.HasPrefix(name, "mgr.") {
+		return placement
+	}
+	return func(req *testcontainers.GenericContainerRequest) error {
+		if err := placement(req); err != nil {
+			return err
+		}
+		return managerPeerHooks(c)(req)
+	}
+}
+
+func (c *Container) controlPlacement(name string) testcontainers.CustomizeRequestOption {
 	z := c.settings.zones
 	for _, p := range z.monitors {
 		if name == "mon."+p.Name {

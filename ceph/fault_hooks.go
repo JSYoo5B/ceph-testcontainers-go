@@ -305,14 +305,14 @@ func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string, si
 
 // EnrollZone repairs the route graph for a restarted daemon without Ceph CLI access.
 func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontainers.Container) error {
-	if err := c.boundary.recoverEndpoint(ctx, ctr.GetContainerID(), false); err != nil {
+	if err := c.boundary.enrollID(ctx, ctr.GetContainerID(), false); err != nil {
 		return err
 	}
 	r := residents(c)
 	r.Lock()
 	defer r.Unlock()
 	for b := range r.peers[ctr.GetContainerID()] {
-		if err := b.recoverEndpoint(ctx, ctr.GetContainerID(), true); err != nil {
+		if err := b.enrollID(ctx, ctr.GetContainerID(), true); err != nil {
 			return err
 		}
 	}
