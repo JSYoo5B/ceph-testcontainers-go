@@ -35,6 +35,12 @@ failure; see [CI](ci.md). A plain
 fails instead of passing. An `Example...` that starts a cluster has no
 `// Output:` comment, so it is compiled but not run.
 
+For unit tests of `ceph.Run` admission, use `admit` and `wantRefused` in
+the `ceph` test package. `Run` checks options before it checks cancellation.
+An already canceled context stops valid input before Docker and exposes a
+missing validation as `context.Canceled`. Require `ErrInvalidRequest` for
+invalid input and check the specific reason if another rule could refuse it.
+
 ## Prerequisites
 
 The checks without Docker need:

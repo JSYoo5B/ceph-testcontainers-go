@@ -1,7 +1,6 @@
 package ceph
 
 import (
-	"context"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -25,10 +24,8 @@ func TestInvalidInitialCompositionDoesNotCreateResources(t *testing.T) {
 		{"invalid captured pool", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithPools(PoolConfig{Name: "bad name"}))}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cluster, err := Run(context.Background(), testImage, test.opts...)
-			if err == nil || cluster != nil {
-				t.Fatalf("invalid initial composition allocated resources: cluster=%v error=%v", cluster, err)
-			}
+			_, err := admit(t, testImage, test.opts...)
+			wantRefused(t, err)
 		})
 	}
 }

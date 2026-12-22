@@ -49,15 +49,23 @@ func TestCaptureFileUsesWholeRetrievedIdentityAndPreservesSource(t *testing.T) {
 }
 
 func TestCaptureFileRefusesUnsettledAndUnavailableIdentity(t *testing.T) {
-	for _, s := range []*Session{nil, {}, {finished: true, report: Report{Retrieved: true}}} {
-		if _, _, _, err := s.CaptureFile(context.Background()); err == nil {
-			t.Fatal("unidentified source admitted")
+	for _, tc := range []struct {
+		s    *Session
+		want string
+	}{
+		{nil, "capture file unavailable"},
+		{&Session{report: Report{Retrieved: true, RetrievedSHA256: "digest"}}, "capture file has no settled retrieval identity"},
+		{&Session{finished: true, report: Report{RetrievedSHA256: "digest"}}, "capture file has no settled retrieval identity"},
+		{&Session{finished: true, report: Report{Retrieved: true}}, "capture file has no settled retrieval identity"},
+	} {
+		if _, _, _, err := tc.s.CaptureFile(t.Context()); err == nil || err.Error() != tc.want {
+			t.Fatalf("got %v, want %s", err, tc.want)
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, _, err := (&Session{}).CaptureFile(ctx); err == nil {
-		t.Fatal("expired source opened")
+	if _, _, _, err := (&Session{}).CaptureFile(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled capture: %v", err)
 	}
 }
 

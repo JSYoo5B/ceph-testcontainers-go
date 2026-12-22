@@ -140,7 +140,7 @@ func TestReadOSDFlagsErrors(t *testing.T) {
 		t.Fatalf("command error = %v, %v", got, err)
 	}
 	// A missing flags field must not read as "no flags set".
-	for name, reply := range map[string]string{"missing flags": `{"osds":[]}`, "null flags": `{"epoch":1,"flags":null,"osds":[]}`, "missing osds": `{"epoch":1,"flags":""}`, "empty token": `{"epoch":1,"flags":"noout,,noup","osds":[]}`, "duplicate": `{"epoch":1,"flags":"noout,noout","osds":[]}`} {
+	for name, reply := range map[string]string{"missing flags": `{"epoch":1,"osds":[]}`, "null flags": `{"epoch":1,"flags":null,"osds":[]}`, "missing osds": `{"epoch":1,"flags":""}`, "empty token": `{"epoch":1,"flags":"noout,,noup","osds":[]}`, "duplicate": `{"epoch":1,"flags":"noout,noout","osds":[]}`} {
 		cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(reply)}}
 		if got, err := readOSDFlags(context.Background(), cli.run); got != nil || err == nil {
 			t.Fatalf("%s: got %v, %v", name, got, err)

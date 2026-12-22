@@ -43,7 +43,7 @@ func inMonitorTopologyBinding(file *ast.File, pos token.Pos) bool {
 }
 
 // monitorTopologyBound is the state that Container.monitorTopology binds by
-// address: the topology's own state (membershipState, which Container embeds:
+// address: the topology's own state (membershipState, held in Container.members:
 // the roster and the first-MON flag) and the bootstrap record. The roster and
 // the bootstrap record keep their field guards, which also hold for the
 // topology's methods because they use the same field names;
@@ -53,7 +53,7 @@ var monitorTopologyBound = []string{"bootstrap", "membershipState"}
 // TestMonitorTopologyBindsEachStateOnce guards the topology's construction
 // and back reference: Container.monitorTopology is a single return of one
 // monitorTopology literal that binds each state in monitorTopologyBound once,
-// as &c.<same field>; no other function builds a monitorTopology; and its
+// by address. No other function builds a monitorTopology. Its
 // methods use owner only as the owner of a MON or MGR handle they create.
 func TestMonitorTopologyBindsEachStateOnce(t *testing.T) {
 	bindingAudit{typeName: "monitorTopology", constructor: monitorTopologyBinding, bound: monitorTopologyBound, singleReturn: true,

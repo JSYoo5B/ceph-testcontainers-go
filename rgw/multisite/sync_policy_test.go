@@ -399,11 +399,20 @@ func TestRGWSyncPolicyRefusesForeignPendingStagingAndGroupChanges(t *testing.T) 
 			case "owned-group":
 				syncNativeGroup(cli.group["sync_policy"].(map[string]any), g.ID())["status"] = "enabled"
 			case "foreign-owner":
-				g.owner = &Fixture{}
+				// Match the native IDs so only fixture ownership differs.
+				foreign, foreignCLI, source, destination := newRGWSyncTestFixture()
+				if err := foreign.validateSyncGroup(g, true); err == nil || !strings.Contains(err.Error(), "created by this fixture") {
+					t.Fatalf("foreign group: %v", err)
+				}
+				// Apply follows the handle owner. Check its native identity guard too.
+				g.owner = foreign
+				foreign.RealmID = "different"
+				cli, a, b = foreignCLI, source, destination
 			}
 			beforeStage, beforeGroup := syncJSONClone(cli.staging), syncJSONClone(cli.group)
-			if err := g.Apply(t.Context()); err == nil {
-				t.Fatal("foreign policy publication accepted")
+			err = g.Apply(t.Context())
+			if err == nil || (kind == "foreign-owner" && !strings.Contains(err.Error(), "realm/zonegroup identity changed")) {
+				t.Fatalf("foreign policy publication: %v", err)
 			}
 			if !reflect.DeepEqual(beforeStage, cli.staging) || !reflect.DeepEqual(beforeGroup, cli.group) || a.stops != 0 || b.stops != 0 {
 				t.Fatal("refused publication changed policy or gateways")

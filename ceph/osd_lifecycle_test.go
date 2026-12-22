@@ -75,13 +75,16 @@ func TestOSDRemovalRejectsMissingMalformedAndForeignIdentity(t *testing.T) {
 
 func TestOSDRemovalRejectsMalformedNativeSnapshotBeforeMutation(t *testing.T) {
 	for _, raw := range []string{
-		`null`, `{}`, `{"flags":"","osds":null}`,
-		`{"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":1,"in":1}]}`,
-		`{"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":2,"in":1,"weight":1}]}`,
+		`null`, `{}`, `{"epoch":1,"flags":"","osds":null}`,
+		`{"epoch":1,"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":1,"in":1}]}`,
+		`{"epoch":1,"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":2,"in":1,"weight":1}]}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
 			cluster, control, daemon := newOSDLifecycleFixture()
 			control.raw = raw
+			if _, err := decodeOSDPolicyDump([]byte(raw)); err == nil {
+				t.Fatal("accepted malformed policy dump")
+			}
 			// Even a pending own purge cannot infer absence from malformed data.
 			cluster.fleet.osdHandles.get(3).purgeIssued = true
 			if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err == nil {

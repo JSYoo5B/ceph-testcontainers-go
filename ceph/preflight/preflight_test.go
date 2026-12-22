@@ -509,8 +509,7 @@ func TestOnlyConnectionFailures(t *testing.T) {
 	}
 }
 
-// Every key that a report of all capabilities at the helper level holds is
-// one of the exported check keys, and each of them is reported.
+// A block I/O helper report lists the expected engine and helper keys in order.
 func TestReportedKeysAreExported(t *testing.T) {
 	exported := []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools,
 		CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear, CheckKeyBlockIOTargetDelay, CheckKeyBlockIOTargetError}

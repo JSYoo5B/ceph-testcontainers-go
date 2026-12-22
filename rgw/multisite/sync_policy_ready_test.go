@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -270,40 +271,42 @@ func TestRGWBucketSyncPolicyReadyWaitsForPolicyPeriodAndReferencedBucketImports(
 func TestRGWBucketSyncPolicyReadyRefusesRecreatedForeignAndMalformedMetadata(t *testing.T) {
 	for _, scenario := range []string{"recreated-bucket", "missing-id", "foreign-group", "foreign-period", "staging-period", "metadata-id", "malformed-stats", "repeated-tenant-null", "case-alias-bucket"} {
 		t.Run(scenario, func(t *testing.T) {
-			_, cli, g := newRGWPolicyImportFixture(t)
-			switch scenario {
-			case "recreated-bucket":
-				cli.localBuckets = map[string]string{"bucket": "replacement"}
-			case "missing-id":
-				cli.localBuckets = map[string]string{"bucket": ""}
-			case "foreign-group":
-				cli.localBuckets = map[string]string{"bucket": "bucket-original"}
-				cli.localGroupID = "foreign"
-			case "foreign-period":
-				cli.localPeriod = syncJSONClone(cli.current)
-				cli.localPeriod["realm_id"] = "foreign"
-			case "staging-period":
-				cli.localPeriod = syncJSONClone(cli.current)
-				cli.localPeriod["id"] = "realm:staging"
-			case "metadata-id":
-				cli.localMetadataID = "replacement"
-			case "malformed-stats":
-				cli.malformedStats = true
-			case "repeated-tenant-null":
-				// The later null wins; the earlier valid tenant must not.
-				cli.rawStats = `{"bucket":"bucket","tenant":"","tenant":null,"id":"bucket-original","zonegroup":"group-id"}`
-			case "case-alias-bucket":
-				// Only the exact native key names the bucket.
-				cli.rawStats = `{"bucket":"other","BUCKET":"bucket","tenant":"","id":"bucket-original","zonegroup":"group-id"}`
-			}
-			before := len(cli.calls)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			state, err := g.WaitBucketPolicyReady(ctx, "destination")
-			if err == nil || errors.Is(err, context.DeadlineExceeded) || state.Imported || strings.Contains(err.Error(), "secret-marker") {
-				t.Fatalf("invalid metadata was adopted or treated as ordinary lag: %+v %v", state, err)
-			}
-			requirePolicyImportReadOnly(t, cli.calls[before:])
+			synctest.Test(t, func(t *testing.T) {
+				_, cli, g := newRGWPolicyImportFixture(t)
+				switch scenario {
+				case "recreated-bucket":
+					cli.localBuckets = map[string]string{"bucket": "replacement"}
+				case "missing-id":
+					cli.localBuckets = map[string]string{"bucket": ""}
+				case "foreign-group":
+					cli.localBuckets = map[string]string{"bucket": "bucket-original"}
+					cli.localGroupID = "foreign"
+				case "foreign-period":
+					cli.localPeriod = syncJSONClone(cli.current)
+					cli.localPeriod["realm_id"] = "foreign"
+				case "staging-period":
+					cli.localPeriod = syncJSONClone(cli.current)
+					cli.localPeriod["id"] = "realm:staging"
+				case "metadata-id":
+					cli.localMetadataID = "replacement"
+				case "malformed-stats":
+					cli.malformedStats = true
+				case "repeated-tenant-null":
+					// The later null wins; the earlier valid tenant must not.
+					cli.rawStats = `{"bucket":"bucket","tenant":"","tenant":null,"id":"bucket-original","zonegroup":"group-id"}`
+				case "case-alias-bucket":
+					// Only the exact native key names the bucket.
+					cli.rawStats = `{"bucket":"other","BUCKET":"bucket","tenant":"","id":"bucket-original","zonegroup":"group-id"}`
+				}
+				before := len(cli.calls)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				state, err := g.WaitBucketPolicyReady(ctx, "destination")
+				if err == nil || errors.Is(err, context.DeadlineExceeded) || state.Imported || strings.Contains(err.Error(), "secret-marker") {
+					t.Fatalf("invalid metadata was adopted or treated as ordinary lag: %+v %v", state, err)
+				}
+				requirePolicyImportReadOnly(t, cli.calls[before:])
+			})
 		})
 	}
 }

@@ -346,9 +346,10 @@ func TestVerificationNewCrashesByIdentity(t *testing.T) {
 	})
 	t.Run("pre-existing crash in a new directory listing", func(t *testing.T) {
 		fx := newVerifyFixture()
+		osd := fx.docker.containers["osd0"]
+		osd.crashes = append(osd.crashes, "2026-10-23T00:54:00Z_older")
 		v := fx.activate(t)
-		// The same crash ID is still there, now listed after another file.
-		fx.docker.containers["osd0"].crashes = []string{"2026-10-23T00:55:00Z_pre"}
+		slices.Reverse(osd.crashes)
 		if report := fx.evaluate(t, v); report.Outcome != VerificationClean {
 			t.Fatalf("pre-existing crash counted: %+v", report.Crashes)
 		}
@@ -528,8 +529,6 @@ func TestVerificationLogExpectations(t *testing.T) {
 	})
 }
 
-// A required expectation that nothing matched fails, as does one matched
-// fewer than MinCount times; an unmatched permission does not.
 // Expectations match the whole redacted line, not the bounded text a
 // finding keeps.
 func TestVerificationMatchesBeyondTheFindingText(t *testing.T) {
@@ -579,6 +578,7 @@ func TestVerificationEvaluationWaitIsBounded(t *testing.T) {
 	}
 }
 
+// Required expectations must reach MinCount. Permissions may go unmatched.
 func TestVerificationRequiredExpectations(t *testing.T) {
 	fx := newVerifyFixture()
 	fx.config.Logs = []LogExpectation{{Name: "may-warn", Pattern: `OSD_DOWN`}}

@@ -34,7 +34,7 @@ func inOSDFleetBinding(file *ast.File, pos token.Pos) bool {
 }
 
 // osdFleetBound is the state that Container.osdFleet binds by address: the
-// fleet's own state (osdFleetState, which Container embeds) and the run
+// fleet's own state (osdFleetState, held in Container.fleet) and the run
 // directory and startup identity it reads. The registry, storage and claims
 // inside osdFleetState keep their own field guards, which also hold for the
 // fleet's methods, because they reach the state under the same field names.
@@ -42,9 +42,9 @@ var osdFleetBound = []string{"osdFleetState", "runDir", "startup"}
 
 // TestOSDFleetBindsEachStateOnce guards the fleet's construction and its
 // back reference. Container.osdFleet is a single return of one osdFleet
-// literal that binds each state in osdFleetBound exactly once, as &c.<same
-// field>; no other function builds an osdFleet; and the fleet's methods use
-// owner only as the owner of an OSD handle they create.
+// literal that binds each state in osdFleetBound exactly once by address.
+// No other function builds an osdFleet. Its methods use owner only as the
+// owner of an OSD handle they create.
 func TestOSDFleetBindsEachStateOnce(t *testing.T) {
 	bindingAudit{typeName: "osdFleet", constructor: osdFleetBinding, bound: osdFleetBound, singleReturn: true, recv: "f", handles: []string{"OSDContainer", "DetachedOSD"}}.check(t)
 }

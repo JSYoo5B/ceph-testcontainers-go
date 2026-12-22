@@ -15,10 +15,11 @@ func TestInvalidPoolConfigDoesNotExecuteCeph(t *testing.T) {
 		{Name: "fixture", PGNum: -1}, {Name: "fixture", Replicas: -1},
 		{Name: "fixture", Replicas: 11}, {Name: "fixture", MinSize: -1},
 		{Name: "fixture", Replicas: 2, MinSize: 3}, {Name: "fixture", Application: "bad application"},
-		{Name: "fixture", FailureDomain: "zone"}, {Name: "fixture", FailureDomain: "Host"},
+		{Name: "fixture", FailureDomain: "Host"},
 		{Name: "fixture", CRUSHRoot: "bad root"}, {Name: "fixture", CRUSHRoot: "--option"},
 		{Name: "fixture", DeviceClass: "bad class"}, {Name: "fixture", DeviceClass: "ssd\n"},
-		{Name: "fixture", ErasureCode: &ErasureCodeConfig{}},
+		{Name: "fixture", ErasureCode: &ErasureCodeConfig{K: 0, M: 1}},
+		{Name: "fixture", ErasureCode: &ErasureCodeConfig{K: 2, M: 0}, MinSize: 2},
 		{Name: "fixture", ErasureCode: &ErasureCodeConfig{K: 1, M: 1}},
 		{Name: "fixture", ErasureCode: &ErasureCodeConfig{K: 2, M: -1}},
 		{Name: "fixture", ErasureCode: &ErasureCodeConfig{K: 127, M: 2}},
@@ -28,6 +29,14 @@ func TestInvalidPoolConfigDoesNotExecuteCeph(t *testing.T) {
 		{Name: "fixture", Application: "rbd", ErasureCode: &ErasureCodeConfig{K: 2, M: 1}},
 		{Name: "fixture", Application: "cephfs", ErasureCode: &ErasureCodeConfig{K: 2, M: 1}},
 	} {
+		// Check normalization separately so insufficient domains cannot mask an accepted value.
+		_, err := normalizePoolConfig(config)
+		if err == nil {
+			t.Errorf("normalization accepted %+v", config)
+		}
+		if ec := config.ErasureCode; ec != nil && (ec.K < 2 || ec.M < 1 || ec.K+ec.M > 128) && (err == nil || !strings.Contains(err.Error(), "erasure code requires")) {
+			t.Errorf("K/M %+v: %v", ec, err)
+		}
 		ctr := &poolFixtureContainer{}
 		cluster := poolFixtureCluster(ctr, 3)
 		if pool, err := cluster.CreatePool(t.Context(), config); err == nil || pool != nil || len(ctr.Calls) != 0 {

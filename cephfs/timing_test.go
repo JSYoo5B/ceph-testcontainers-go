@@ -189,6 +189,9 @@ func TestOverrideTimingRefusesUnqualifiedOrUnownedTargetsBeforeWrites(t *testing
 				testhelper.TestSetClosed(fs.base().Cluster(), true)
 			}
 			handles, err := fs.OverrideTiming(t.Context(), TimingProfile{DirectoryPins: true})
+			if reason == "foreign" && (err == nil || !strings.Contains(err.Error(), "healthy original owned MDSs")) {
+				t.Fatalf("foreign rank: %v", err)
+			}
 			if reason == "version" {
 				var op *ceph.OperationError
 				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Target != "mds.fixture-1" || op.Version != "20.2.3" {

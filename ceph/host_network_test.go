@@ -544,11 +544,18 @@ func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
 	if !slices.Equal(ports, []int{port}) {
 		t.Fatalf("a released port was not taken exactly: %v %s", ports, diagnostics)
 	}
-	if _, err := reserveExactHostPorts(t.Context(), "img", "127.0.0.1", []int{port, port}, time.Second); err == nil {
-		t.Fatal("a repeated exact port was accepted")
-	}
-	if _, err := reserveExactHostPorts(t.Context(), "img", "127.0.0.1", nil, time.Second); err == nil {
-		t.Fatal("an empty exact reservation was accepted")
+}
+
+func TestExactHostPortValidationBeforeAllocation(t *testing.T) {
+	const port = 7480
+	// An empty image stops the allocator before Docker even if port validation regresses.
+	for _, tc := range []struct {
+		ports []int
+		want  string
+	}{{[]int{port, port}, "distinct ports"}, {nil, "at least one port"}} {
+		if lease, err := reserveExactHostPorts(t.Context(), "", "127.0.0.1", tc.ports, time.Second); lease != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("ports %v: lease %v, error %v", tc.ports, lease, err)
+		}
 	}
 }
 
@@ -575,9 +582,10 @@ func TestMonitorLeaseRejectsAnotherListenerAndRetainsFailedCleanup(t *testing.T)
 }
 
 func TestHostAddressWithoutHostModeIsInvalidBeforeReservation(t *testing.T) {
-	c, err := Run(t.Context(), testImage, WithNetworkConfig(NetworkConfig{}.WithHostAddress("127.0.0.1")))
-	if c != nil || !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrEnvironmentUnavailable) {
-		t.Fatalf("invalid host options returned %v, %v", c, err)
+	_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithHostAddress("127.0.0.1")))
+	wantRefused(t, err)
+	if errors.Is(err, ErrEnvironmentUnavailable) {
+		t.Fatal(err)
 	}
 }
 

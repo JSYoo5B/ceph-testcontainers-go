@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -147,17 +148,19 @@ func TestContainerFailureKeepsObservationFailuresInconclusive(t *testing.T) {
 		{name: "log-transport-error", state: &container.State{ExitCode: 127}, text: fatal, logError: errors.New("log transport failure")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			source := &initTransition{states: []*container.State{test.state}, texts: []string{test.text}, inspectError: test.inspectError, logError: test.logError}
-			// This is shorter than one retry interval: persistent negatives
-			// must respect the caller's budget without spinning.
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-			defer cancel()
-			if ContainerFailure(ctx, source) {
-				t.Fatal("inconclusive state became missing-entrypoint evidence")
-			}
-			if source.inspections > 1 || source.logReads > 1 {
-				t.Fatalf("observation retried without waiting: %+v", source)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				source := &initTransition{states: []*container.State{test.state}, texts: []string{test.text}, inspectError: test.inspectError, logError: test.logError}
+				// This is shorter than one retry interval: persistent negatives
+				// must respect the caller's budget without spinning.
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+				defer cancel()
+				if ContainerFailure(ctx, source) {
+					t.Fatal("inconclusive state became missing-entrypoint evidence")
+				}
+				if source.inspections != 1 || source.logReads > 1 {
+					t.Fatalf("expected one observation: %+v", source)
+				}
+			})
 		})
 	}
 }

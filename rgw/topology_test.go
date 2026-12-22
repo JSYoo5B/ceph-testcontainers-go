@@ -21,8 +21,7 @@ func TestRGWConfigurationRejectsUnsafeNamesBeforeStarting(t *testing.T) {
 		{Name: "--gateway"}, {Name: "bad/name"}, {Name: "with space"},
 		{Realm: "--realm"}, {Zonegroup: "zone\nother"}, {Zone: " trailing "}, {Region: "region\x00"},
 	} {
-		cluster := testCluster(nil, testhelper.TestConfig{}, nil)
-		if gateway, err := startGateway(t.Context(), cluster, config); err == nil || gateway != nil {
+		if _, err := normalizeRGWConfig(config); err == nil {
 			t.Fatalf("unsafe gateway configuration was accepted: %+v", config)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -553,38 +554,40 @@ func TestCloneWatchHoldsNoGateBetweenReadsOrDuringDelivery(t *testing.T) {
 }
 
 func TestCloneWatchHeldGateIsAGapNotABlockedWatch(t *testing.T) {
-	fs, control, clone := newCloneWatchFixture(t)
-	w, err := clone.Watch(t.Context(), ceph.WatchConfig{Interval: 100 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 16})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	nextCloneEvent(t, w)
-	before := len(control.calls())
-	// A consumer that holds the gate longer than QueryTimeout gets a gap
-	// rather than a blocked watch, and the watch resumes after it.
-	fs.SetupMu.Lock()
-	gap := nextCloneEvent(t, w)
-	fs.SetupMu.Unlock()
-	if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) || gap.Status != nil {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextCloneEvent(t, w); event.Kind != ceph.WatchResumed; event = nextCloneEvent(t, w) {
-		if event.Kind != ceph.WatchGap {
-			t.Fatalf("event after the gate was released = %+v", event)
+	synctest.Test(t, func(t *testing.T) {
+		fs, control, clone := newCloneWatchFixture(t)
+		w, err := clone.Watch(t.Context(), ceph.WatchConfig{Interval: 100 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 16})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if len(control.calls()) == before {
-		t.Fatal("the watch resumed without a read")
-	}
-	// A failed native query is a gap too, never a terminal or empty status.
-	control.edit(func(c *cloneLifecycleFixtureContainer) { c.Fail = cloneStatusQuery })
-	if gap := nextCloneEvent(t, w); gap.Kind != ceph.WatchGap || gap.Err == nil || gap.Status != nil {
-		t.Fatalf("failed status query = %+v", gap)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
+		t.Cleanup(func() { _ = w.Stop() })
+		nextCloneEvent(t, w)
+		before := len(control.calls())
+		// A consumer that holds the gate longer than QueryTimeout gets a gap
+		// rather than a blocked watch, and the watch resumes after it.
+		fs.SetupMu.Lock()
+		gap := nextCloneEvent(t, w)
+		fs.SetupMu.Unlock()
+		if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) || gap.Status != nil {
+			t.Fatalf("gap = %+v", gap)
+		}
+		for event := nextCloneEvent(t, w); event.Kind != ceph.WatchResumed; event = nextCloneEvent(t, w) {
+			if event.Kind != ceph.WatchGap {
+				t.Fatalf("event after the gate was released = %+v", event)
+			}
+		}
+		if len(control.calls()) == before {
+			t.Fatal("the watch resumed without a read")
+		}
+		// A failed native query is a gap too, never a terminal or empty status.
+		control.edit(func(c *cloneLifecycleFixtureContainer) { c.Fail = cloneStatusQuery })
+		if gap := nextCloneEvent(t, w); gap.Kind != ceph.WatchGap || gap.Err == nil || gap.Status != nil {
+			t.Fatalf("failed status query = %+v", gap)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestCloneWatchEndsWhenTheFixtureEndsOrTheTargetChanges(t *testing.T) {

@@ -42,7 +42,7 @@ func TestEveryImageFieldRefusesWhitespaceAndControlCharacters(t *testing.T) {
 			return []testcontainers.ContainerCustomizer{WithImageOptions(ImageOptions{}.WithRGWImage(img))}
 		},
 		"ZoneConfig.WithHelperImage": func(img string) []testcontainers.ContainerCustomizer {
-			return []testcontainers.ContainerCustomizer{WithZoneConfig(ZoneConfig{}.WithHelperImage(img))}
+			return []testcontainers.ContainerCustomizer{WithZoneConfig(regionalZones().WithHelperImage(img)), WithClusterConfig(regionalLayout("a", "a", "b"))}
 		},
 		"ClockConfig.WithHelperImage": func(img string) []testcontainers.ContainerCustomizer {
 			return []testcontainers.ContainerCustomizer{WithClockConfig(ClockConfig{}.WithHelperImage(img))}
@@ -58,11 +58,20 @@ func TestEveryImageFieldRefusesWhitespaceAndControlCharacters(t *testing.T) {
 			return err
 		},
 	}
+	runImage := func(name string) string {
+		if strings.HasPrefix(name, "ImageSet.") {
+			return ""
+		}
+		return testImage
+	}
 	for _, image := range []string{"a b", "a\tb", "a\x01b", "a\x7fb", " core", "core\n"} {
 		for name, opts := range runFields {
 			t.Run(name+" "+image, func(t *testing.T) {
-				_, err := admit(t, "", opts(image)...)
+				_, err := admit(t, runImage(name), opts(image)...)
 				wantRefused(t, err)
+				if !strings.Contains(err.Error(), "whitespace or control characters") {
+					t.Fatal(err)
+				}
 			})
 		}
 		for name, resolve := range operationFields {
@@ -73,13 +82,11 @@ func TestEveryImageFieldRefusesWhitespaceAndControlCharacters(t *testing.T) {
 			})
 		}
 	}
-	// The same fields admit an ordinary reference; another rule of the same
-	// option, such as a zone helper image without zones, may still refuse it.
+	// The same fields admit an ordinary reference.
 	for name, opts := range runFields {
 		t.Run(name+" valid", func(t *testing.T) {
-			if _, err := admit(t, "", opts("quay.io/ceph/ceph:v20.2.4")...); err != nil && strings.Contains(err.Error(), "whitespace or control characters") {
-				t.Fatalf("%s refused a valid reference: %v", name, err)
-			}
+			_, err := admit(t, runImage(name), opts("quay.io/ceph/ceph:v20.2.4")...)
+			wantAdmitted(t, err)
 		})
 	}
 	for name, resolve := range operationFields {
