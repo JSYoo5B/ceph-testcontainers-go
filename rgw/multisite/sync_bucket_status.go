@@ -335,7 +335,7 @@ func (f *Fixture) syncBucketStatus(ctx context.Context, checkpoint *rgwSyncBucke
 
 // bucketSyncStatusDocument is the JSON document that Ceph 20 and later print
 // for bucket sync status, and that legacyBucketSyncStatusJSON rebuilds from
-// Ceph 19's text. decodeBucketSyncStatus reads it by exact member name.
+// earlier releases' text. decodeBucketSyncStatus reads it by exact member name.
 type bucketSyncStatusDocument struct {
 	Realm            string             `json:"realm"`
 	Zonegroup        string             `json:"zonegroup"`
@@ -362,9 +362,9 @@ type behindShard struct {
 	ShardID int `json:"shard_id"`
 }
 
-var errLegacyBucketSyncText = errors.New("RGW Ceph 19 bucket sync status text is malformed")
+var errLegacyBucketSyncText = errors.New("RGW legacy bucket sync status text is malformed")
 
-// legacyBucketSyncStatusJSON converts Ceph 19's bucket sync status, which is
+// legacyBucketSyncStatusJSON converts pre-Tentacle bucket sync status, which is
 // text even with --format json, into the JSON document later releases print.
 // Bucket lines read tenant:name[instance]); the tenants must match result.
 func legacyBucketSyncStatusJSON(data []byte, result BucketSyncStatus) ([]byte, error) {
@@ -419,6 +419,8 @@ func (current *bucketSyncSource) line(line, tenant string, behind *int) error {
 		current.Error = line
 	case strings.HasPrefix(line, "init:"), strings.HasPrefix(line, "stopped:"), strings.HasPrefix(line, "full sync:"):
 		current.Status = line
+	case strings.HasPrefix(line, "incremental sync: "):
+		return current.quincyShards(line)
 	case strings.HasPrefix(line, "incremental sync on "):
 		count, found := strings.CutSuffix(strings.TrimPrefix(line, "incremental sync on "), " shards")
 		shards, convErr := strconv.Atoi(count)
@@ -443,6 +445,40 @@ func (current *bucketSyncSource) line(line, tenant string, behind *int) error {
 		return errLegacyBucketSyncText
 	}
 	return err
+}
+
+// Quincy counts shards in each phase. Empty remote markers need no
+// incremental worker, so the denominator is the shard count. Only a
+// matching zero-full report and the separate remote marker comparison
+// can establish a caught-up checkpoint.
+func (current *bucketSyncSource) quincyShards(line string) error {
+	counts, ok := strings.CutSuffix(strings.TrimPrefix(line, "incremental sync: "), " shards")
+	active, total, found := strings.Cut(counts, "/")
+	n, err := strconv.ParseUint(active, 10, 31)
+	shards, shardErr := strconv.ParseUint(total, 10, 31)
+	if !ok || !found || err != nil || shardErr != nil || shards == 0 || n > shards || current.TotalShards != nil {
+		return errLegacyBucketSyncText
+	}
+	full, ok := strings.CutPrefix(current.Status, "full sync: ")
+	if !ok {
+		return errLegacyBucketSyncText
+	}
+	// An active full sync also reports its object count and remains pending.
+	if strings.HasSuffix(full, " objects completed") {
+		return nil
+	}
+	countText, ok := strings.CutSuffix(full, "/"+total+" shards")
+	pending, err := strconv.ParseUint(countText, 10, 31)
+	if !ok || err != nil || pending+n > shards {
+		return errLegacyBucketSyncText
+	}
+	if pending != 0 {
+		return nil
+	}
+	current.Status = ""
+	count := int(shards)
+	current.TotalShards = &count
+	return nil
 }
 
 // legacyBucketKey splits a tenant:name[instance]) bucket key whose tenant
@@ -478,7 +514,7 @@ func behindShards(line string, behind int) ([]behindShard, error) {
 		shards = append(shards, behindShard{shard})
 	}
 	if behind <= 0 || len(shards) != behind {
-		return nil, errors.New("RGW Ceph 19 bucket sync status lists an incomplete behind shard set")
+		return nil, errors.New("RGW legacy bucket sync status lists an incomplete behind shard set")
 	}
 	return shards, nil
 }
