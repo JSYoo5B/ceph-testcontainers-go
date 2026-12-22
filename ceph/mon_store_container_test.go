@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -246,5 +247,25 @@ func TestFirstMonitorRecipeEnrollsVolumeAndEphemeralGenerations(t *testing.T) {
 	}
 	if req.Labels[zoneLabel] != "a" || req.Labels[zoneMemberLabel] != "mon.a" || len(req.LifecycleHooks) == 0 {
 		t.Fatalf("missing MON a zone enrollment: labels %v, hooks %v", req.Labels, req.LifecycleHooks)
+	}
+}
+
+func TestFreeMonitorIPv4ExcludesDetachedAndAllocatedAddresses(t *testing.T) {
+	var network dockernetwork.Inspect
+	network.IPAM.Config = []dockernetwork.IPAMConfig{{
+		Subnet:     netip.MustParsePrefix("192.0.2.0/29"),
+		Gateway:    netip.MustParseAddr("192.0.2.1"),
+		AuxAddress: map[string]netip.Addr{"reserved": netip.MustParseAddr("192.0.2.4")},
+	}}
+	network.Containers = map[string]dockernetwork.EndpointResource{
+		"live": {IPv4Address: netip.MustParsePrefix("192.0.2.3/29")},
+	}
+	used := map[string]bool{"192.0.2.2": true, "192.0.2.5": true}
+	if ip, err := freeMonitorIPv4(network, used); err != nil || ip.String() != "192.0.2.6" {
+		t.Fatalf("free address = %v, %v", ip, err)
+	}
+	used["192.0.2.6"] = true
+	if ip, err := freeMonitorIPv4(network, used); err == nil {
+		t.Fatalf("selected %v on a full bridge", ip)
 	}
 }
