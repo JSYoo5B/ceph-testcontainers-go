@@ -74,9 +74,15 @@ func affectSite(ctx context.Context, site Site, crash bool) (*SiteLease, error) 
 	if err := validateSites(site); err != nil {
 		return nil, err
 	}
+	// A pause retains cluster-by-cluster partial leases. A crash needs
+	// admission for the entire site before the first destructive operation.
 	var lease *SiteLease
-	for _, c := range site {
-		part, err := affectZone(ctx, c, "", crash, true)
+	for len(site) > 0 {
+		n := 1
+		if crash {
+			n = len(site)
+		}
+		part, err := affectZone(ctx, site[:n], "", crash, true)
 		if part != nil {
 			if lease == nil {
 				lease = &SiteLease{}
@@ -93,6 +99,7 @@ func affectSite(ctx context.Context, site Site, crash bool) (*SiteLease, error) 
 		if err != nil {
 			return lease, err
 		}
+		site = site[n:]
 	}
 	return lease, nil
 }

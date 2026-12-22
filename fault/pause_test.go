@@ -177,7 +177,7 @@ func TestClusterPauseTracksCancelledApplyAndRetriesTeardown(t *testing.T) {
 	}
 	// Overlap returns the same uncertain handle without making another request.
 	again, err := pauseWithDocker(t.Context(), c, d)
-	if err == nil || again != pause || d.pauses != 1 {
+	if !errors.Is(err, ErrPreviousFault) || again != pause || d.pauses != 1 {
 		t.Fatalf("overlap replaced the live handle: %v", err)
 	}
 	pause.ContainerID = "unrelated-container"
@@ -194,6 +194,26 @@ func TestClusterPauseTracksCancelledApplyAndRetriesTeardown(t *testing.T) {
 	}
 	if !slices.Equal(d.inspectIDs, []string{"osd", "osd", "osd"}) || !slices.Equal(d.thawIDs, []string{"osd", "osd"}) {
 		t.Fatalf("edited descriptor redirected cluster teardown: inspect=%v thaw=%v", d.inspectIDs, d.thawIDs)
+	}
+}
+
+func TestPauseRefusesGroupFaultWithoutPreviousHandle(t *testing.T) {
+	c := pauseCluster()
+	ctx := t.Context()
+	p := &zoneProcess{id: "osd", crash: true}
+	err := faulthook.WithTopology(ctx, c, func() error {
+		token, _, err := faulthook.Reserve(ctx, c, faulthook.ContainerPause, p.id)
+		if err != nil {
+			return err
+		}
+		_, err = faulthook.Settle(c, token, faulthook.Held{Handle: p, Complete: p.complete, Undo: p.terminate})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := Pause(ctx, c, pauseTestContainer{id: p.id}); lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ErrPreviousFault) {
+		t.Fatalf("group overlap: %v %v", lease, err)
 	}
 }
 

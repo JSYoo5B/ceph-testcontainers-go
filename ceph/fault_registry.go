@@ -99,7 +99,7 @@ var faultKinds = map[faultKind]faultKindSpec{
 		return invalidRequest("restore the existing endpoint interruption first")
 	}},
 	faultContainerPause: {phase: faultFreeze, undone: "resume paused container", refuse: func(bool) error {
-		return invalidRequest("resume the existing container pause first")
+		return invalidRequest("restore the existing pause or crash fault first")
 	}},
 	faultCPULimit: {phase: faultThrottle, undone: "restore CPU limit", refuse: func(bool) error {
 		return invalidRequest("restore the existing CPU limit of this container first")
