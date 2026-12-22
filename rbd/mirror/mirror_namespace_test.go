@@ -191,8 +191,8 @@ func TestRBDNamespaceMappingRefusalNamesTheSideThatLacksIt(t *testing.T) {
 			}
 			var refusal *ceph.OperationError
 			if !errors.As(err, &refusal) || refusal.Kind != ceph.ErrUnsupported || !errors.Is(err, ceph.ErrUnsupported) || refusal.Target != tc.target ||
-				refusal.Version != tc.version || refusal.Capability != "rbd mirror pool enable --remote-namespace" || refusal.Image != tc.image ||
-				!strings.Contains(err.Error(), `mirroring RBD namespace "ns-`) {
+				refusal.Version != tc.version || refusal.Capability != "RBD remote namespace mapping" || refusal.Image != tc.image ||
+				!strings.Contains(err.Error(), `mirroring RBD namespace "ns-`) || !strings.Contains(err.Error(), "rbd-mirror, cls_rbd and librbd") {
 				t.Fatalf("refusal = %v (%+v)", err, refusal)
 			}
 			if len(source.mutations) != 0 || len(destination.mutations) != 0 {

@@ -70,7 +70,8 @@ def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
             initial += 1
             if initial == 2:
                 kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
-                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
+                    {"case": leaf, "kind": "directory", "capability": original_checker.REFUSAL_CAPABILITY,
+                     "version": version}))
     return "\n".join(kept) + "\n"
 
 
@@ -226,7 +227,8 @@ class RecoveryCoverageTests(unittest.TestCase):
                     full.replace(lost, line + "\n" + lost),
                     line + "\n" + refused.replace(line + "\n", ""),
                     refused.replace(line, line + "\n" + line),
-                    refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
+                    refused.replace(original_checker.REFUSAL_CAPABILITY, "fs snapshot mirror ls"),
+                    refused.replace(original_checker.REFUSAL_CAPABILITY, "snapshot path lookup without fs subvolume snapshot getpath"),
                     refused.replace('"kind": "directory"', '"kind": "peer"')):
             self.assertFalse(checker.validate(log, case)["passed"])
 

@@ -291,7 +291,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // ceph.ErrInvalidRequest before setup changes either cluster.
 //
 // On Ceph 19 (Squid) a different SourceNamespace and DestinationNamespace
-// cannot be mapped, because its rbd has no --remote-namespace: Run fails before
+// cannot be mapped. Its rbd-mirror, cls_rbd and librbd lack remote namespace
+// mapping and rbd has no --remote-namespace. Run fails before
 // any change with ceph.ErrUnsupported, and the *ceph.OperationError names the
 // side whose rbd lacks the option (a cluster, with its version and client
 // toolkit, or a setup client). A backported image that has the option maps

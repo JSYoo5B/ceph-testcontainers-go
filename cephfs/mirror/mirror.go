@@ -1010,8 +1010,8 @@ func (mirror *Container) AddDirectory(ctx context.Context, directory string) err
 // path, even mapped, and succeeds once the path has left it.
 //
 // The native directory policy is read with the MGR command fs snapshot mirror
-// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
-// list it, RemoveDirectory returns ceph.ErrUnsupported before any change.
+// ls. The fixture has no omap fallback. If the active source MGR does not
+// list it, RemoveDirectory returns ceph.ErrNotImplemented before any change.
 //
 //purpose:condition,lifetime
 func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) error {
@@ -1105,8 +1105,8 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // without it.
 //
 // The native directory policy is read with the MGR command fs snapshot mirror
-// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
-// list it, RebalanceDirectories returns ceph.ErrUnsupported before any change.
+// ls. The fixture has no omap fallback. If the active source MGR does not
+// list it, RebalanceDirectories returns ceph.ErrNotImplemented before any change.
 //
 //purpose:condition
 func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
@@ -1204,7 +1204,7 @@ func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory s
 // directory that it still tracks until a daemon acknowledges the release.
 var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
 
-// requireDirectoryList refuses operation with ceph.ErrUnsupported, before
+// requireDirectoryList refuses operation with ceph.ErrNotImplemented, before
 // any change, when the source cluster's active MGR does not list
 // directoryListCommand. The source cluster's command list is read once
 // and reused (see mgrcommand.Listed).
@@ -1216,12 +1216,12 @@ func (mirror *Container) requireDirectoryList(ctx context.Context, operation str
 	if listed {
 		return nil
 	}
-	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "source cluster", Capability: strings.Join(directoryListCommand, " "),
-		Err: errors.New("it reads the native directory policy with the MGR command fs snapshot mirror ls (Squid 19.2.4 and later), which the active MGR does not list")}
+	gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Op: operation, Target: "source cluster", Capability: "directory policy lookup without " + strings.Join(directoryListCommand, " "),
+		Err: errors.New("the fixture reads directory policy with fs snapshot mirror ls (Reef from 18.2.5, Squid 19.2.4 and later), which the active MGR does not list")}
 	if facts, err := ceph.FactsOf(mirror.pair.source); err == nil {
-		unsupported.Version = facts.CephVersion
+		gap.Version = facts.CephVersion
 	}
-	return unsupported
+	return gap
 }
 
 // nativePolicyDirectories lists the directories that the source filesystem's

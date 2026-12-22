@@ -240,8 +240,9 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
   For forwarded bucket creates also select
   [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579).
-  Squid replicates nothing for a user-mode pipe with an
-  account root user, which `CreatePipe` refuses with `ceph.ErrUnsupported`.
+  Squid checks ACL grants by user ID only. Grants to the account ID leave
+  each source fetch failing with EPERM, so `CreatePipe` refuses a user-mode
+  pipe for an account root user with `ceph.ErrUnsupported`.
 - Out of scope: automatic failover, request routing between zones, recovery
   point guarantees and realistic WAN models. A zone link can still be delayed
   or made lossy in one direction with `ApplyZoneLinkProfile`, or cut with

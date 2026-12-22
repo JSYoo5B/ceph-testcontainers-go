@@ -208,18 +208,25 @@ func TestLegacyCounterRefusals(t *testing.T) {
 		failure error
 		want    error
 	}{
-		{"rbd_mirror_snapshot_image", missing, ErrUnsupported},
-		{"rbd_mirror_journal_image", missing, ErrUnsupported},
+		{"rbd_mirror_snapshot_image", missing, ErrNotImplemented},
+		{"rbd_mirror_journal_image", missing, ErrNotImplemented},
 		{"rgw", missing, missing},
 		{"rbd_mirror", nativeFailure("ceph", 22, nil, []byte("invalid argument")), ErrNativeFailure},
 		{"rbd_mirror", nativeFailure("ceph", 1, nil, []byte("no valid command found")), ErrNativeFailure},
 	} {
+		calls := 0
 		_, err := collectCounters(t.Context(), ctr, "rbd-mirror.a", tc.group, false, func(_ context.Context, args ...string) ([]byte, error) {
+			calls++
 			if strings.Join(args, " ") != "counter schema" {
 				t.Fatalf("unexpected fallback: %v", args)
 			}
 			return nil, tc.failure
 		})
+		var op *OperationError
+		if tc.want == ErrNotImplemented && (calls != 1 || errors.Is(err, ErrUnsupported) || !errors.As(err, &op) || op.Kind != tc.want ||
+			op.Target != "rbd-mirror.a" || op.Version != "" || op.Op != "read counters" || op.Capability != "legacy per-image counter lookup for "+tc.group) {
+			t.Fatal(err)
+		}
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", tc.group, err)
 		}

@@ -140,10 +140,9 @@ func (subvolume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
 // A create or metadata-read failure can return an unconfirmed descriptor.
 // Use SnapshotInfo to inspect the native name. Remove and Clone require a
 // confirmed identity. Deleting by name could remove another client's snapshot.
-// The identity includes the frozen data path, which only the MGR command fs
-// subvolume snapshot getpath reports (Squid 19.2.4 and later); when the active
-// MGR does not list it, CreateSnapshot returns ceph.ErrUnsupported, with no
-// descriptor, before the snapshot is created.
+// The fixture reads the frozen data path with fs subvolume snapshot getpath.
+// It has no directory lookup fallback. If the active MGR lacks the command,
+// CreateSnapshot returns ceph.ErrNotImplemented before creation, with no descriptor.
 //
 //purpose:construction
 func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*Snapshot, error) {
@@ -193,7 +192,7 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 
 // SnapshotInfo queries native metadata for any existing snapshot of a
 // subvolume in fs. Reading an external snapshot does not grant mutation
-// ownership. Like CreateSnapshot, it returns ceph.ErrUnsupported when the
+// ownership. Like CreateSnapshot, it returns ceph.ErrNotImplemented when the
 // active MGR does not list fs subvolume snapshot getpath.
 //
 //purpose:observation
@@ -227,7 +226,7 @@ func lookupSnapshot(ctx context.Context, fs *fsbase.Core, subvolumeName, groupNa
 // which includes the incarnation UUID found inside the snapshot.
 var snapshotPathCommand = []string{"fs", "subvolume", "snapshot", "getpath"}
 
-// requireSnapshotPath refuses with ceph.ErrUnsupported, before any change,
+// requireSnapshotPath refuses with ceph.ErrNotImplemented, before any change,
 // when the active MGR does not list snapshotPathCommand. The cluster's
 // command list is read once and reused (see mgrcommand.Listed).
 func requireSnapshotPath(ctx context.Context, cluster *ceph.Container) error {
@@ -235,12 +234,12 @@ func requireSnapshotPath(ctx context.Context, cluster *ceph.Container) error {
 	if err != nil || listed {
 		return err
 	}
-	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Capability: strings.Join(snapshotPathCommand, " "),
-		Err: errors.New("CephFS snapshot identity needs the MGR command fs subvolume snapshot getpath (Squid 19.2.4 and later), which the active MGR does not list")}
+	gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Capability: "snapshot path lookup without " + strings.Join(snapshotPathCommand, " "),
+		Err: errors.New("the fixture reads snapshot paths with fs subvolume snapshot getpath (Reef 18.2.8, Squid 19.2.4 and later), which the active MGR does not list")}
 	if facts, err := ceph.FactsOf(cluster); err == nil {
-		unsupported.Version = facts.CephVersion
+		gap.Version = facts.CephVersion
 	}
-	return unsupported
+	return gap
 }
 
 func decodeSnapshotInfo(data []byte) (*SnapshotMetadata, error) {

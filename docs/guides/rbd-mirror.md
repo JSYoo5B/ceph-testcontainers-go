@@ -127,12 +127,15 @@ timing profile shares.
   namespace or site name is an error. Site names are cluster-wide. Typed
   methods check the policies captured at setup; do not race them with native
   changes from other clients.
+- Without `counter schema`, per-image counter reads return
+  `ceph.ErrNotImplemented`. The fixture lacks a reader for named collections.
 - Replication is asynchronous and there is no automatic failover; split-brain
   recovery discards the losing side. Pool scope supports journal mode only.
 - Both clusters must use the same network mode; `InterruptPeerLink` needs
   bridge mode. Two clusters plus daemons need noticeably more memory; in a small
   Docker VM run multi-cluster tests one at a time.
-- Ceph 19 (Squid) cannot map different source and destination namespaces:
+- Ceph 19 (Squid) lacks remote namespace mapping in `rbd-mirror`, `cls_rbd`
+  and `librbd`. For different source and destination namespaces,
   `Run` fails with `ceph.ErrUnsupported`, which is the contract to assert there.
   Squid's `rbd mirror pool info` prints no `mirror_uuid` or `remote_namespace`,
   and its Python `rbd` binding has no `Group.id()` or `get_snap_info()`.

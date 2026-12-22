@@ -46,8 +46,9 @@ type OSDStorage struct {
 //
 // When the essential image and the OSD image are both quay.io/ceph/ceph:v17.2.8
 // and the cluster reports 17.2.8, [Run] and [Container.AddOSD] return
-// [ErrUnsupported] before registering a BlueStore file OSD if the explicit
-// size is below 312487936 bytes for any policy or at most 690 MiB with
+// [ErrNotImplemented] before registering a BlueStore file OSD below 312487936
+// bytes because the fixture uses default RocksDB settings. At or above this
+// threshold they return [ErrUnsupported] for sizes up to 690 MiB with
 // explicit [OSDBenchmarkNative]. Omitting the policy leaves only the
 // formatting check. The fixture never increases the requested size.
 //

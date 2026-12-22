@@ -682,20 +682,23 @@ func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
 }
 
 // checkOSDFileCapacity covers the upstream Quincy file layout in #1641.
-// The mkfs boundary is page-granular. Native calibration was probed in
-// whole MiB only. Neither bound guarantees room for the workload.
+// With default RocksDB settings the mkfs boundary is page-granular.
+// Native calibration was probed in whole MiB only. Neither bound
+// guarantees room for the workload.
 func (o options) checkOSDFileCapacity(image, version string) error {
 	if version != "17.2.8" || image != o.essentialImage || image != "quay.io/ceph/ceph:v17.2.8" || o.objectStore() != OSDBlueStore || o.osdStorageSet&osdStorageBlockSize == 0 {
 		return nil
 	}
+	kind := ErrUnsupported
 	var feature string
 	switch {
 	case o.blockSize < 312487936:
-		feature = "BlueFS format"
+		kind = ErrNotImplemented
+		feature = "BlueFS format with reduced RocksDB settings"
 	case o.osdBenchmark == OSDBenchmarkNative && o.blockSize <= 690<<20:
 		feature = "native mClock startup benchmark"
 	default:
 		return nil
 	}
-	return &OperationError{Kind: ErrUnsupported, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("%s on %d bytes", feature, o.blockSize)}
+	return &OperationError{Kind: kind, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("%s on %d bytes", feature, o.blockSize)}
 }

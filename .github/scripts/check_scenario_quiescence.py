@@ -32,7 +32,7 @@ EVIDENCE_MARKER = "original process evidence="
 # the whole leaf. Only those releases may shorten the history: on any other
 # release the full history is required.
 REFUSAL_MARKER = "CEPHFS_ORIGINAL_PROCESS_REFUSED "
-REFUSAL_CAPABILITY = "fs snapshot mirror ls"
+REFUSAL_CAPABILITY = "directory policy lookup without fs snapshot mirror ls"
 EVIDENCE = re.compile(
     r"original process evidence=(exited|later-run|container-removed) "
     r"receipt=(peer|directory) engine=(\S+) CID=([0-9a-f]{64}) "

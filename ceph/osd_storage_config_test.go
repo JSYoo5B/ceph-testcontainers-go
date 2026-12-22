@@ -2,7 +2,9 @@ package ceph
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -26,7 +28,7 @@ func TestQuincyOSDFileCapacity(t *testing.T) {
 		refuse bool
 	}{
 		{312483840, OSDBenchmarkSkip, true}, {312487936, OSDBenchmarkSkip, false},
-		{298 << 20, OSDBenchmarkSkip, true}, {299 << 20, OSDBenchmarkSkip, false},
+		{298 << 20, OSDBenchmarkNative, true}, {298 << 20, OSDBenchmarkSkip, true}, {299 << 20, OSDBenchmarkSkip, false},
 		{512 << 20, OSDBenchmarkSkip, false}, {512 << 20, OSDBenchmarkNative, true},
 		{690 << 20, OSDBenchmarkNative, true}, {691 << 20, OSDBenchmarkNative, false},
 	} {
@@ -40,8 +42,28 @@ func TestQuincyOSDFileCapacity(t *testing.T) {
 				t.Fatal(err)
 			}
 			o.essentialImage = image
-			err = o.checkOSDFileCapacity(image, "17.2.8")
-			if errors.Is(err, ErrUnsupported) != tc.refuse || (!tc.refuse && err != nil) || o.blockSize != tc.size {
+			if tc.refuse {
+				o.startupTimeout = time.Second
+				control := &noInitialOSDControl{}
+				cluster := &Container{Container: control, settings: *o}
+				cluster.bootstrap.cephVersion = "17.2.8"
+				osd, err := cluster.AddOSD(t.Context())
+				if osd != nil || len(control.actions) != 0 || control.copies != 0 || cluster.fleet.osdHandles.count() != 0 || cluster.settings.blockSize != tc.size {
+					t.Fatalf("refusal changed OSD state: %+v ram=%t actions=%v", tc, ram, control.actions)
+				}
+				want, other := ErrUnsupported, ErrNotImplemented
+				feature := "native mClock startup benchmark"
+				if tc.size < 312487936 {
+					want, other = other, want
+					feature = "BlueFS format with reduced RocksDB settings"
+				}
+				var op *OperationError
+				if !errors.As(err, &op) || !errors.Is(err, want) || errors.Is(err, other) || op.Kind != want ||
+					op.Version != "17.2.8" || op.Target != "BlueStore block file" || op.Op != "prepare OSD" ||
+					op.Capability != fmt.Sprintf("%s on %d bytes", feature, tc.size) {
+					t.Fatal(err)
+				}
+			} else if err := o.checkOSDFileCapacity(image, "17.2.8"); err != nil || o.blockSize != tc.size {
 				t.Fatalf("%+v ram=%t: %v", tc, ram, err)
 			}
 			if o.checkOSDFileCapacity("alternate", "17.2.8") != nil || o.checkOSDFileCapacity(image, "18.2.8") != nil {

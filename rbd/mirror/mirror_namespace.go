@@ -500,8 +500,8 @@ func rbdNamespaceMappingOption(ctx context.Context, client testcontainers.Contai
 // client.
 func (p *rbdMirrorPair) namespaceMappingUnsupported(ctx context.Context, client testcontainers.Container, cluster *ceph.Container, site, namespace, remote string) error {
 	refusal := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: site + " setup client",
-		Capability: "rbd mirror pool enable --remote-namespace",
-		Err:        fmt.Errorf("mirroring RBD namespace %q to %q needs Ceph 20 or later; Ceph 19 pairs only namespaces with the same name", namespace, remote)}
+		Capability: "RBD remote namespace mapping",
+		Err:        fmt.Errorf("mirroring RBD namespace %q to %q needs Ceph 20 or later; Ceph 19 lacks remote namespace mapping in rbd-mirror, cls_rbd and librbd", namespace, remote)}
 	image := client
 	if p.legacyCluster(cluster) {
 		refusal.Target, refusal.Version = site+" cluster", ""

@@ -131,6 +131,13 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 	t.Run("persistent", func(t *testing.T) {
 		selected := notification.Topic{Name: "tc-persistent"}
 		sample := notification.Sample{MaxEntries: 10}
+		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWQueue) {
+			_, err := notification.Queue(ctx, gateway, selected, sample)
+			if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWQueue, "legacy queue reader"); refusal.Target != "cluster" {
+				t.Fatalf("queue refusal target = %q, want cluster", refusal.Target)
+			}
+			return
+		}
 		queued := []string{"queued/c", "queued/d"}
 		received := []string{"ObjectCreated:Put queued/c", "ObjectCreated:Put queued/d"}
 		native := map[string][]byte{}

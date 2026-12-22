@@ -270,7 +270,7 @@ writes fail with `ENOSPC` instead.
 ### Cephx key types before Tentacle 20.2.4
 
 `ceph-authtool` has no `--key-type` and `monmaptool` no cipher options in
-20.2.0 to 20.2.3, so these releases generate only `aes` keys, as Squid does.
+20.2.0 to 20.2.3, so these releases generate only `aes` keys, as Squid does before 19.2.6.
 `ceph.WithAuth` and `CreateClient` detect the options in the essential image:
 they accept `aes` and refuse `aes256k` before any change with
 `ceph.ErrUnsupported`, naming `ceph-authtool --key-type` as the capability.

@@ -107,7 +107,8 @@ Check queue drain separately because expiry and exhausted retries can also empty
   queue, the error matches both `notification.ErrNotPersistent` and
   `ceph.ErrInvalidRequest` via `errors.Is`.
 - A missing topic matches `fs.ErrNotExist` and a refused read matches
-  `fs.ErrPermission`. A cluster before Ceph 19 matches `ceph.ErrUnsupported`.
+  `fs.ErrPermission`. Before Ceph 19 the queue exists, but the fixture has no
+  reader without `topic stats` and returns `ceph.ErrNotImplemented`.
   An unexpected native reply produces an unclassified error. Check the error
   before interpreting zero entries as an empty queue.
 - Bounds: at most `MaxSampleEntries` entries. `topic dump` writes the whole

@@ -78,7 +78,7 @@ if err != nil {
   their own image. The example's Tentacle 20.2.5 image contains every role.
   Keep every role on the same release. Squid 19.2.7 is supported with no
   visible CephFS difference. On Squid 19.2.0 to 19.2.3, subvolume snapshots
-  and the mirror's directory policy operations return `ceph.ErrUnsupported`
+  and the mirror's directory policy operations return `ceph.ErrNotImplemented`
   (see the [subvolume](cephfs-subvolume.md) and [mirror](cephfs-mirror.md)
   limits). See
   [Releases and images](releases-and-images.md).
@@ -147,7 +147,7 @@ when space becomes available.
 ### Hold a small deletion backlog
 
 Use a dedicated cluster because the volumes purge queue serves multiple filesystems.
-The `volumes` module declares `mgr/volumes/pause_purging` from Squid 19.2.5 on, and in Tentacle and Umbrella.
+The `volumes` module declares `mgr/volumes/pause_purging` in Reef 18.2.8, Squid from 19.2.5, Tentacle and Umbrella.
 Squid 19.2.4 and earlier do not have the option, so `override.SetConfig` returns an error there and no backlog can be held this way.
 Start with a populated disposable subvolume, a known running purge worker and zero pending deletions on each participating filesystem.
 Use `Observer.Configuration` to check for an existing `mgr/volumes/pause_purging` entry.

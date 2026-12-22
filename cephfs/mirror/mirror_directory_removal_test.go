@@ -14,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/pkg/stdcopy"
 
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -1117,11 +1118,13 @@ func TestCephFSDirectoryPolicyOperationsRefuseAManagerWithoutDirectoryList(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			m, source, _, _, _ := newDirectoryRemovalFixture()
 			m.ops.peerGeneration = 1
+			testhelper.TestSetCephVersion(m.pair.source, "19.2.3")
 			source.managerCommands = `{"cmd000":{"sig":["fs","snapshot","mirror","dirmap",{"name":"fs_name","type":"CephString"},{"name":"path","type":"CephString"}],"help":""}}`
 			source.calls = nil
 			receipt, err := tc.mutate(m, t.Context())
 			var refusal *ceph.OperationError
-			if receipt || !errors.As(err, &refusal) || refusal.Kind != ceph.ErrUnsupported || refusal.Capability != "fs snapshot mirror ls" ||
+			if receipt || !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrNotImplemented) || errors.Is(err, ceph.ErrUnsupported) || refusal.Kind != ceph.ErrNotImplemented ||
+				refusal.Target != "source cluster" || refusal.Version != "19.2.3" || refusal.Capability != "directory policy lookup without fs snapshot mirror ls" ||
 				!strings.Contains(err.Error(), "Squid 19.2.4 and later") {
 				t.Fatalf("refusal = %v, receipt %t", err, receipt)
 			}
