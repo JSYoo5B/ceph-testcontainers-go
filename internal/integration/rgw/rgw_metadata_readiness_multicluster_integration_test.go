@@ -47,7 +47,8 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	master := rgwTopologyS3(t, ctx, find("a"))
 	targetZone := find("b")
 	target := rgwTopologyS3(t, ctx, targetZone)
-	source := rgwTopologyS3(t, ctx, find("c"))
+	sourceZone := find("c")
+	source := rgwTopologyS3(t, ctx, sourceZone)
 	const bucket = "/tc-rgw-metadata-scope"
 	master.Request(t, ctx, http.MethodPut, bucket, nil, http.StatusOK)
 	for _, zone := range zones {
@@ -77,7 +78,6 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	}
 	payload := []byte("data written in the isolated third zone")
 	source.Request(t, ctx, http.MethodPut, bucket+"/isolated", payload, http.StatusOK)
-	target.Request(t, ctx, http.MethodGet, bucket+"/isolated", nil, http.StatusNotFound)
 
 	t.Log("checking metadata-only readiness while zone c is isolated")
 	metadataCtx, metadataCancel := context.WithTimeout(ctx, 75*time.Second)
@@ -109,12 +109,18 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	}
 	watchCancel()
 	t.Log("checking selected-source readiness while zone c is isolated")
-	dataCtx, dataCancel := context.WithTimeout(ctx, 15*time.Second)
-	_, err = fixture.WaitSyncReady(dataCtx, "b", "c")
+	// Allow a complete 30-second attempt before the caller deadline.
+	dataCtx, dataCancel := context.WithTimeout(ctx, 45*time.Second)
+	isolated, err := fixture.WaitSyncReady(dataCtx, "b", "c")
 	dataCancel()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("selected isolated source satisfied readiness: %v", err)
+	if !errors.Is(err, context.DeadlineExceeded) || !isolated.Metadata.CaughtUp ||
+		isolated.PeriodID != before.PeriodID || isolated.RealmEpoch != before.RealmEpoch ||
+		!slices.ContainsFunc(isolated.DataSources, func(s multisite.DataSyncStatus) bool {
+			return s.SourceZone == sourceZone.Name && s.SourceZoneID == sourceZone.ID && !s.CaughtUp
+		}) {
+		t.Fatalf("expected current metadata and isolated source c behind: %+v, %v", isolated, err)
 	}
+	target.Request(t, ctx, http.MethodGet, bucket+"/isolated", nil, http.StatusNotFound)
 	// Stop the consumer of fresh metadata without disconnecting its CLI client
 	// from the master. A complete comparison now has to report real lag.
 	grace := 5 * time.Second

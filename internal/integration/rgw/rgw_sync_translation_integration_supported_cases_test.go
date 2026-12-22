@@ -4,11 +4,13 @@ package rgw_test
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
@@ -126,8 +128,8 @@ func rgwSyncTenantSystemUserIsolation(t *testing.T, f *harness.RGWSyncTranslatio
 		}
 		crossTenant := tenantPipe
 		crossTenant.ID, crossTenant.DestinationOwner = "cross-tenant-unproven", tenantUsers[1]
-		if err := tenantGroup.CreatePipe(ctx, crossTenant); err == nil {
-			t.Fatal("unproven cross-tenant principal translation was accepted")
+		if err := tenantGroup.CreatePipe(ctx, crossTenant); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("unproven cross-tenant principal translation was accepted (want invalid request, got %v)", err)
 		}
 		harness.WaitRGWTranslationPolicyReady(t, ctx, tenantGroup)
 		tenantPayload := bytes.Repeat([]byte("same-tenant canonical user and exact bucket instance\n"), 1024)

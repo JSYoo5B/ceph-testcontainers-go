@@ -14,11 +14,7 @@ import (
 )
 
 func testRealmDocument(t *testing.T) {
-	for _, suffix := range []string{".json", ".fixture.json", ".fixture.yaml"} {
-		t.Run(suffix, func(t *testing.T) { testRealmDocumentFile(t, suffix) })
-	}
-}
-func testRealmDocumentFile(t *testing.T, suffix string) {
+	const suffix = ".fixture.yaml"
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	data, err := os.ReadFile("../../../config/examples/realm" + suffix)

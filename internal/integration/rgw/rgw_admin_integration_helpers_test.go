@@ -30,17 +30,6 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 	if err != nil {
 		t.Fatal(err)
 	}
-	sample, err := gateway.Counters(ctx, "rgw")
-	if err != nil || len(sample.Rows) != 1 || sample.ContainerID != gateway.GetContainerID() {
-		t.Fatalf("RGW counters: %v", err)
-	}
-	raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", "ceph --admin-daemon /var/run/ceph/*.asok perf dump rgw")
-	var native map[string]map[string]json.RawMessage
-	var requests uint64
-	req := sample.Rows[0].Values["req"].Integer
-	if json.Unmarshal([]byte(raw), &native) != nil || json.Unmarshal(native["rgw"]["req"], &requests) != nil || req == nil || *req > requests {
-		t.Fatalf("RGW request counter disagrees with native dump: %.200s", raw)
-	}
 	endpoint, err := gateway.S3Endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +57,26 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 	payload := []byte("RGW owned user fixture roundtrip")
 	aliceS3.Request(t, ctx, http.MethodPut, bucket, nil, http.StatusOK)
 	aliceS3.Request(t, ctx, http.MethodPut, bucket+"/payload", payload, http.StatusOK)
+	nativeRequests := func() uint64 {
+		t.Helper()
+		raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", "ceph --admin-daemon /var/run/ceph/*.asok perf dump rgw")
+		var native map[string]map[string]json.RawMessage
+		var requests uint64
+		if json.Unmarshal([]byte(raw), &native) != nil || json.Unmarshal(native["rgw"]["req"], &requests) != nil {
+			t.Fatalf("native RGW request count: %.200s", raw)
+		}
+		return requests
+	}
+	before := nativeRequests()
+	sample, err := gateway.Counters(ctx, "rgw")
+	if err != nil || len(sample.Rows) != 1 || sample.ContainerID != gateway.GetContainerID() {
+		t.Fatalf("RGW counters: %v", err)
+	}
+	after := nativeRequests()
+	req := sample.Rows[0].Values["req"].Integer
+	if before == 0 || req == nil || *req < before || *req > after {
+		t.Fatalf("RGW req outside native bounds [%d,%d]: %+v", before, after, sample.Rows[0].Values["req"])
+	}
 	bobS3.Request(t, ctx, http.MethodGet, bucket+"/payload", nil, http.StatusForbidden)
 	bobS3.Request(t, ctx, http.MethodPut, bobBucket, nil, http.StatusOK)
 	bobS3.Request(t, ctx, http.MethodPut, bobBucket+"/payload", payload, http.StatusOK)
@@ -154,8 +163,8 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 		t.Fatal(err)
 	}
 	rgwFixtureWaitStatus(t, ctx, aliceS3, "/", http.StatusForbidden)
-	if _, err := alice.Info(ctx); err == nil {
-		t.Fatal("removed owned handle still allowed native policy access")
+	if _, err := alice.Info(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("removed owned handle still allowed native policy access (want invalid request, got %v)", err)
 	}
 
 	for _, key := range []string{"payload", "while-alice-suspended"} {
