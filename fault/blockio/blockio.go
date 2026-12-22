@@ -280,6 +280,8 @@ func (b *Container) GetContainerID() string {
 
 // AttachOSD creates and starts one OSD on this backend. It accepts only a ready
 // linear backend and allows one attachment attempt, including partial startup.
+// A zone configuration, MemStore or volume-backed OSD storage (including
+// tmpfs and bounded filesystems) is refused without spending the attempt.
 // The two-minute operation deadline also covers OSD startup. Increasing the
 // cluster startup timeout cannot extend that deadline.
 // The cluster restores its registered block fault before stopping daemons;
@@ -306,6 +308,9 @@ func (b *Container) AttachOSD(ctx context.Context, cluster *ceph.Container) (*ce
 	err = faulthook.WithTopology(ctx, cluster, func() error {
 		if faulthook.Closed(cluster) || !faulthook.BlueStore(cluster) {
 			return failure(ceph.ErrInvalidRequest, "a live BlueStore cluster is required")
+		}
+		if err := faulthook.CheckBlockDeviceOSD(cluster); err != nil {
+			return err
 		}
 		token, _, err := faulthook.Reserve(ctx, cluster, faulthook.BlockIO, b.name)
 		if err != nil {

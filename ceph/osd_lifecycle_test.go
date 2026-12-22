@@ -224,6 +224,7 @@ func TestOSDRemovalCompletedPurgeRetriesOnlyDockerCleanup(t *testing.T) {
 
 func TestOSDRemovalAcceptsAlreadyMissingOwnedDockerContainer(t *testing.T) {
 	cluster, control, daemon := newOSDLifecycleFixture()
+	daemon.stopErr = errdefs.ErrNotFound
 	daemon.terminateErr = errdefs.ErrNotFound
 	if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err != nil || cluster.fleet.osdHandles.get(3) != nil || control.purges != 1 {
 		t.Fatalf("missing acknowledged-purge Docker container prevented cleanup: %v", err)
@@ -447,12 +448,12 @@ func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ .
 
 type osdLifecycleDaemon struct {
 	testcontainers.Container
-	id                  int
-	control             *osdLifecycleControl
-	stops, terminations int
-	terminateErr        error
-	keepUp              bool
-	afterStop           func()
+	id                    int
+	control               *osdLifecycleControl
+	stops, terminations   int
+	stopErr, terminateErr error
+	keepUp                bool
+	afterStop             func()
 }
 
 func (daemon *osdLifecycleDaemon) GetContainerID() string {
@@ -472,7 +473,7 @@ func (daemon *osdLifecycleDaemon) Stop(ctx context.Context, _ *time.Duration) er
 	if daemon.afterStop != nil {
 		daemon.afterStop()
 	}
-	return nil
+	return daemon.stopErr
 }
 
 func (daemon *osdLifecycleDaemon) Terminate(ctx context.Context, _ ...testcontainers.TerminateOption) error {
@@ -512,5 +513,17 @@ func TestOSDSetInQueuedBehindTopologyHonoursTheContext(t *testing.T) {
 	cluster.mu.Unlock()
 	if !errors.Is(err, context.DeadlineExceeded) || len(control.actions) != 0 {
 		t.Fatalf("SetIn behind a held topology lock: %v, actions %v", err, control.actions)
+	}
+}
+
+func TestBlockDeviceRefusalsPrecedeOSDRegistration(t *testing.T) {
+	for _, settings := range []options{{zones: zoneSettings{names: []string{"one", "two"}}}, {osdVolumeStorage: true}, {osdMemorySize: 1 << 30}, {osdCapacity: 1 << 30}, {osdObjectStore: OSDMemStore}} {
+		c := &Container{settings: settings}
+		if err := (faultHooks{}).CheckBlockDeviceOSD(c); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+		if osd, err := c.addBlockDeviceOSD(t.Context(), osdBlockDevice{}, ""); osd != nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatal(osd, err)
+		}
 	}
 }
