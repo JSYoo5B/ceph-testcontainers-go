@@ -1307,7 +1307,7 @@ Periodic neither excludes it nor turns it into a characterization by its
 release: a known refusal needs the preselected characterization described
 above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
 variant fail at the `eu` bucket create with `503` on Squid 19.2.0 to 19.2.2
-([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-on-squid-1920-to-1922)).
+([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)).
 Compare such a failure with the entry before opening an issue: a different
 step, response or release is a new difference.
 

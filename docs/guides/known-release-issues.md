@@ -759,7 +759,7 @@ the current-version `Expiration` (or no header).
 
 ## RGW multisite
 
-### A bucket create forwarded to the metadata master on Squid 19.2.0 to 19.2.2
+### A bucket create forwarded to the metadata master before Squid 19.2.3
 
 A gateway that is not the realm's metadata master forwards an S3 bucket
 create to the master without the request body. It keeps the client's
@@ -769,19 +769,22 @@ the client receives `503 ServiceUnavailable`. A create that sets a
 `LocationConstraint` for the zonegroup of the zone it was sent to, which
 needs a body, cannot succeed.
 
-- Affected: Squid 19.2.1 and 19.2.2. Squid 19.2.0 forwards the create through
-  the same code.
+- Affected: Quincy 17.2.8, Reef 18.2.8 and Squid 19.2.1 and 19.2.2.
+  Squid 19.2.0 forwards the create through the same code.
 - Not affected: Squid 19.2.3 and 19.2.7.
-- Guidance: a test that creates a bucket in a non-master zonegroup of an
-  [`rgw/multisite`](rgw-multisite.md) realm, through that
-  zonegroup's gateway, needs a release that is not affected. On an affected
-  release there is no request that makes such a bucket.
+- Guidance: if a test sets `LocationConstraint` to create a bucket through
+  the gateway of a non-master zonegroup in an [`rgw/multisite`](rgw-multisite.md)
+  realm, use an unaffected release.
+  On Squid 19.2.0 to 19.2.2 there is no request that makes such a bucket.
 - Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
   `eu` bucket create on 19.2.1 and 19.2.2 and passes on 19.2.3 and 19.2.7.
   With `debug_rgw` 20 the 19.2.2 master logs `empty payload checksum mismatch`
   for the forwarded `PUT`; on 19.2.1 the master answers the forwarded `PUT`
   with the same `400`. The release tags show the empty forwarded body in
   19.2.0 to 19.2.2 and the body kept from 19.2.3 on. 19.2.0 has not been run.
+  On 17.2.8 and 18.2.8 the test and its host-network variant fail at the same
+  request: the master answers the forwarded `PUT` with `400`, and the release
+  tags show the same empty forwarded body.
 
 ### A bucket's object lock rule in other zones
 
