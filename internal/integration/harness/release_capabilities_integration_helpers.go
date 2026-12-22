@@ -49,8 +49,8 @@ const (
 	CapabilityRGWUserRateLimit capabilityID = "RGW user-scope rate limits"
 	// CapabilityAlertsRecipientList is a comma-separated
 	// mgr/alerts/smtp_destination delivered as one SMTP envelope recipient
-	// per address. Ceph 19 hands the whole value to smtplib as one
-	// recipient.
+	// per address. Quincy 17.2.8, Reef 18.2.8 and Ceph 19 pass the whole
+	// value to smtplib as one recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
 	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
 	CapabilityCephFSStandbyIsolation capabilityID = "refuse_standby_for_another_fs"
@@ -200,8 +200,9 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
-		// No tool reveals it: the module accepts the list, writes it to the
-		// To header and sends one RCPT TO with the whole value.
+		// The To header preserves the list on every release. Only the SMTP
+		// envelope reveals whether the module sent separate RCPT TO commands.
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 	},
 }

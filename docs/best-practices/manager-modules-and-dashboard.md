@@ -472,10 +472,11 @@ _ = sink // read the receiver's records with run(ctx, sink, ...)
 ```
 
 Ceph 20 and later split a comma-separated `smtp_destination` into one
-envelope recipient per address. Ceph 19 sends the whole value as one
-recipient, so the receiver gets a single address that contains the commas;
-configure one destination there. Both write the value unchanged to the `To`
-header.
+envelope recipient per address. Quincy 17.2.8, Reef 18.2.8 and Ceph 19 send the
+entire list as one envelope recipient, including the comma. Use a single
+destination on those builds for delivery to a mailbox. To test list
+handling, compare the receiver's `RCPT TO` records with the expected
+recipients below. The `To` header contains the original list in both cases.
 
 ```go
 facts, err := ceph.FactsOf(cluster)
@@ -483,7 +484,7 @@ if err != nil {
 	t.Fatal(err)
 }
 recipients := []string{"sut-a@fixture.test", "sut-b@fixture.test"}
-if strings.HasPrefix(facts.CephVersion, "19.") {
+if facts.CephVersion == "17.2.8" || facts.CephVersion == "18.2.8" || strings.HasPrefix(facts.CephVersion, "19.") {
 	recipients = []string{"sut-a@fixture.test,sut-b@fixture.test"}
 }
 t.Logf("expected envelope recipients: %v", recipients)
