@@ -317,12 +317,16 @@ func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontain
 					return err
 				}
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// Docker may commit the start even if its reply is lost. Record
+			// the attempt before dispatch so the next successful inspection
+			// captures the generation before verification or enrollment.
+			p.awaitingStart = true
 			if _, err = docker.ContainerStart(ctx, p.id, mobycl.ContainerStartOptions{}); err != nil {
 				return err
 			}
-			// Remember our generation before pin verification or enrollment
-			// can fail. A failed inspect leaves that observation for retry.
-			p.awaitingStart = true
 			current, err := docker.ContainerInspect(ctx, p.id, mobycl.ContainerInspectOptions{})
 			if err != nil {
 				return err

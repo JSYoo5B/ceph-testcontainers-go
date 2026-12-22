@@ -42,46 +42,68 @@ func TestZoneFaultRequiresCluster(t *testing.T) {
 }
 
 func TestZoneRecoveryRetriesOwnStartOnly(t *testing.T) {
-	var starts atomic.Int32
-	var running atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/osd/json"):
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"Id":"osd","State":{"Running":%t,"StartedAt":"run%d"}}`, running.Load(), starts.Load())
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/osd/start"):
-			starts.Add(1)
-			running.Store(true)
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			t.Errorf("unexpected Docker call %s", r.URL.Path)
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	client, err := mobycl.New(mobycl.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), mobycl.WithAPIVersion("1.51"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close() }()
-	docker := &testcontainers.DockerClient{Client: client}
-	failed := errors.New("post-start verification failed")
-	p := &zoneProcess{cluster: pauseCluster(), ctr: pauseTestContainer{id: "osd"}, id: "osd", crash: true, start: "older", pin: func(_ context.Context, verify bool) error {
-		if verify && starts.Load() == 1 {
-			return failed
-		}
-		return nil
-	}}
-	if err := p.restoreWithDocker(t.Context(), docker); err == nil || starts.Load() != 0 {
-		t.Fatalf("foreign generation accepted: %v", err)
-	}
-	p.start = "run0"
-	if err := p.restoreWithDocker(t.Context(), docker); !errors.Is(err, failed) {
-		t.Fatalf("first restore: %v", err)
-	}
-	running.Store(false)
-	if err := p.restoreWithDocker(t.Context(), docker); err != nil || starts.Load() != 2 || !p.done {
-		t.Fatalf("retry: %v, starts %d", err, starts.Load())
+	for _, tc := range []struct {
+		name              string
+		lostReply, verify bool
+	}{
+		{"acknowledged then verification fails", false, true},
+		{"lost reply then exit", true, false},
+		{"lost reply then verification fails before exit", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var starts atomic.Int32
+			var running atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/osd/json"):
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"Id":"osd","State":{"Running":%t,"StartedAt":"run%d"}}`, running.Load(), starts.Load())
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/osd/start"):
+					starts.Add(1)
+					running.Store(true)
+					if tc.lostReply && starts.Load() == 1 {
+						// Docker committed the start but the caller got no response.
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected Docker call %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			client, err := mobycl.New(mobycl.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), mobycl.WithAPIVersion("1.51"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = client.Close() }()
+			docker := &testcontainers.DockerClient{Client: client}
+			failed := errors.New("post-start verification failed")
+			p := &zoneProcess{cluster: pauseCluster(), ctr: pauseTestContainer{id: "osd"}, id: "osd", crash: true, start: "older", pin: func(_ context.Context, verify bool) error {
+				if verify && starts.Load() == 1 {
+					return failed
+				}
+				return nil
+			}}
+			if err := p.restoreWithDocker(t.Context(), docker); err == nil || starts.Load() != 0 {
+				t.Fatalf("foreign generation accepted: %v", err)
+			}
+			p.start = "run0"
+			if tc.lostReply {
+				if err := p.restoreWithDocker(t.Context(), docker); err == nil || errors.Is(err, failed) || starts.Load() != 1 {
+					t.Fatalf("lost reply: %v, starts %d", err, starts.Load())
+				}
+			}
+			if tc.verify {
+				if err := p.restoreWithDocker(t.Context(), docker); !errors.Is(err, failed) {
+					t.Fatalf("verification: %v", err)
+				}
+			}
+			running.Store(false)
+			if err := p.restoreWithDocker(t.Context(), docker); err != nil || starts.Load() != 2 || !p.done {
+				t.Fatalf("retry: %v, starts %d", err, starts.Load())
+			}
+		})
 	}
 }
 
