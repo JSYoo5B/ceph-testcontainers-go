@@ -3,8 +3,11 @@ package cephfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 )
 
 func TestMaxFileSizeRestoreWaitsForCancelledWrite(t *testing.T) {
@@ -31,4 +34,21 @@ func TestMaxFileSizeRestoreWaitsForCancelledWrite(t *testing.T) {
 			t.Fatalf("Restore: size=%d err=%v", ctr.size, err)
 		}
 	})
+}
+
+func TestMaxFileSizeUncertainExitKeepsOwnership(t *testing.T) {
+	fs, ctr := maxFileSizeFixture(t)
+	ctr.FailReason = "Error ETIMEDOUT: no terminal reply"
+	ctr.refused = fmt.Sprintf("fs set fixture max_file_size %d", MinMaxFileSize)
+	change, err := fs.OverrideMaxFileSize(t.Context(), MinMaxFileSize)
+	if change == nil || !mutation.Uncertain(err) {
+		t.Fatalf("apply: %v", err)
+	}
+	calls := len(ctr.Calls)
+	if err := change.Restore(t.Context()); !mutation.Uncertain(err) || len(ctr.Calls) != calls {
+		t.Fatalf("read past an uncertain exit: %v", err)
+	}
+	if next, err := fs.OverrideMaxFileSize(t.Context(), MinMaxFileSize); next != nil || err == nil {
+		t.Fatal("lost override ownership")
+	}
 }

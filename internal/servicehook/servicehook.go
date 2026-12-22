@@ -31,6 +31,7 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
+	OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
@@ -88,6 +89,12 @@ func get() hooks {
 		panic("servicehook: package ceph did not register its hooks")
 	}
 	return h
+}
+
+// OverrideCommand runs a reversible Ceph write under its own completion
+// bound. The caller records the result in the resource's mutation fence.
+func OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error {
+	return get().OverrideCommand(ctx, c, args...)
 }
 
 // AuthCommand runs a Cephx command with the admin identity and reports a

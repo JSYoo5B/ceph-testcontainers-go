@@ -63,7 +63,7 @@ type sessionCore struct {
 
 func sessionFilesystem(t *testing.T) (*sessionCore, *sessionFixture) {
 	t.Helper()
-	ctr := &sessionFixture{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}}, fsID: 7, timeout: 60, autoclose: 300}
+	ctr := &sessionFixture{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}, FailReason: "Error EINVAL: injected terminal failure"}, fsID: 7, timeout: 60, autoclose: 300}
 	cluster := testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second, OSDs: 1})
 	fs := &sessionCore{setupMu: &sync.Mutex{}, descriptor: "app", rankFSID: 7}
 	fs.Core = fsbase.NewCore(fsbase.Params{Cluster: cluster, Name: "app", DescriptorName: &fs.descriptor, SetupMu: fs.setupMu,

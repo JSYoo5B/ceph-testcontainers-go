@@ -63,7 +63,7 @@ func (ctr *maxFileSizeControl) mutations() []string {
 // with Ceph's default max_file_size of 1 TiB.
 func maxFileSizeFixture(t *testing.T) (*Filesystem, *maxFileSizeControl) {
 	t.Helper()
-	ctr := &maxFileSizeControl{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}}, fsID: 41, size: 1 << 40}
+	ctr := &maxFileSizeControl{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}, FailReason: "Error EINVAL: injected terminal failure"}, fsID: 41, size: 1 << 40}
 	cluster := testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second, OSDs: 1})
 	fs := newFilesystem(cluster, Config{Name: "fixture", MetadataPool: ceph.PoolConfig{Name: "metadata"}, DataPool: ceph.PoolConfig{Name: "data"}}, nil)
 	fs.base().ReplaceNative(&fsbase.NativeIdentity{ID: 41, Attachments: make(map[string]*fsbase.PoolAttachment)})

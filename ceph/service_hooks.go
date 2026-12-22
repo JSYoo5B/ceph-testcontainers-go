@@ -24,6 +24,12 @@ func init() {
 	clusterutil.Quiet = quiet
 }
 
+// OverrideCommand runs a reversible Ceph write under its own completion
+// bound. The caller records the result in the resource's mutation fence.
+func (serviceHooks) OverrideCommand(ctx context.Context, c *Container, args ...string) error {
+	return c.overrideCommand(ctx, args...)
+}
+
 // AuthCommand runs a Cephx command with the admin identity and reports a
 // failure by operation without the native output.
 func (serviceHooks) AuthCommand(ctx context.Context, c *Container, operation string, args ...string) ([]byte, error) {
