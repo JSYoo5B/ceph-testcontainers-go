@@ -193,6 +193,10 @@ def engine_command(job_steps, operation, option=None):
     return commands[0]
 
 
+EDIT_GROUP = "${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}"
+EDIT_GUARD = "(github.event.action != 'edited' || github.event.changes.base) && "
+
+
 class SourceDrivenWorkflowTests(unittest.TestCase):
     # Workflow categories are public check types, never a list of Test names.
     # The runner allocation that each release-matrix workflow asks for.
@@ -472,7 +476,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 elif filename in self.OPT_IN:
                     group += ("${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
                               "github.event.label.name != '" + self.OPT_IN[filename] + "' && format('-{0}', github.run_id) || '' }}")
-                self.assertEqual(scalar(workflow, "group"), group)
+                self.assertEqual(scalar(workflow, "group"), group + EDIT_GROUP)
                 self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
                 self.assertNotRegex(workflow, r"(?m)^    needs:")
                 callers = [job for job_id, job in self.jobs[filename].items()
@@ -489,7 +493,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 # Development pull requests and pushes run the current release.
                 self.assertNotRegex(callers[0], r"(?m)^      release:")
                 if filename in self.SCOPED:
-                    self.assertIn("    if: >-\n      github.event_name != 'push' &&\n"
+                    self.assertIn("    if: >-\n      " + EDIT_GUARD.rstrip() + "\n      github.event_name != 'push' &&\n"
                                   "      (github.event.action != 'labeled' || github.event.label.name == 'ci:full')\n", callers[0])
                     self.assertIn("      changed_since: >-\n        ${{ github.event_name == 'pull_request' &&\n"
                                   "        !contains(github.event.pull_request.labels.*.name, 'ci:full') &&\n"
@@ -503,7 +507,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                     self.assertNotIn("changed_head", callers[0])
                     self.assertIn("select_declarations", callers[0])
                 else:
-                    self.assertNotRegex(callers[0], r"(?m)^    if:")
+                    self.assertEqual(scalar(callers[0], "if"), "github.event.action != 'edited' || github.event.changes.base")
                     self.assertNotIn("changed_since", callers[0])
                     self.assertNotIn("changed_head", callers[0])
                     self.assertNotIn("select_declarations", callers[0])
@@ -637,29 +641,32 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Periodic")
             self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
 
-    def release_matrix_event(self, event_name, action=None, changes=None, ref="refs/pull/7/merge"):
-        """What one event does in the Release matrix, by the workflow's own
+    def workflow_event(self, event_name, action=None, changes=None, ref="refs/pull/7/merge", filename=None):
+        """What one event does in a workflow, by the workflow's own
         expressions: each job's result (every job that runs succeeds), each
         job's name and the run's concurrency group."""
-        workflow = self.workflows[self.RELEASE_MATRIX]
-        github = {"workflow": "Release matrix", "event_name": event_name, "ref": ref, "run_id": "99",
+        filename = filename or self.RELEASE_MATRIX
+        workflow = self.workflows[filename]
+        target = "main" if filename == self.RELEASE_MATRIX else "develop"
+        github = {"workflow": workflow.splitlines()[0].removeprefix("name: "), "event_name": event_name,
+                  "ref": ref, "run_id": "99",
                   "ref_name": "7/merge" if event_name == "pull_request" else ref.rsplit("/", 1)[-1],
-                  "base_ref": "main" if event_name == "pull_request" else "", "event": {}}
+                  "base_ref": target if event_name == "pull_request" else "", "event": {}}
         if event_name == "pull_request":
             github["event"] = {"action": action, "pull_request": {"number": 7}}
             if changes is not None:
                 github["event"]["changes"] = changes
         outputs = {"releases": {"count": "3", "matrix": "{}"}, "reuse": {"reused": "false"}}
         results, names = {}, {}
-        for job, text in self.jobs[self.RELEASE_MATRIX].items():
+        for job, text in self.jobs[filename].items():
             header = text.split("    steps:", 1)[0].split("    strategy:", 1)[0].split("    with:", 1)[0]
             needs = re.search(r"(?m)^    needs:\s*(.*)$", header)
             needs = {need: {"result": results[need], "outputs": outputs.get(need, {}) if results[need] == "success"
                             else {}} for need in (re.findall(r"[a-z_-]+", needs[1]) if needs else [])}
-            context = {"github": github, "needs": needs}
+            context = {"github": github, "needs": needs, "matrix": {"go": "1.26.x"}}
             succeeded = all(need["result"] == "success" for need in needs.values())
             condition = re.search(r"(?m)^    if:\s*(.*)$", header)
-            condition = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", condition[1]) if condition else "success()"
+            condition = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", folded(header, "if")) if condition else "success()"
             if not re.search(r"\b(always|cancelled|success|failure)\(\)", condition):
                 # GitHub's implicit status check.
                 condition = "success() && (" + condition + ")"
@@ -669,6 +676,29 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         group = re.search(r"(?m)^  group:\s*(.*)$", workflow.split("\nconcurrency:\n", 1)[1])[1]
         return results, names, interpolate(group, {"github": github})
 
+    def test_development_edits_preserve_runs_and_required_results(self):
+        for filename in (*self.ENTRY_POINTS, "code.yml", "required-short.yml"):
+            with self.subTest(workflow=filename):
+                def event(action, changes=None):
+                    return self.workflow_event("pull_request", action, changes, filename=filename)
+
+                results, names, group = event("synchronize")
+                self.assertEqual({job for job, result in results.items() if result == "skipped"},
+                                 {"selected-scenarios"} if filename == "short.yml" else set())
+                for changes in ({"base": {}}, {"base": {}, "body": {}}):
+                    self.assertEqual(event("edited", changes), (results, names, group))
+                for changes in ({"title": {}}, {"body": {}}, {"title": {}, "body": {}}):
+                    skipped, edited_names, isolated = event("edited", changes)
+                    self.assertEqual(set(skipped.values()), {"skipped"})
+                    self.assertEqual(isolated, group + "-99")
+                    # A skipped check also satisfies a required status.
+                    if filename == "code.yml":
+                        for job in names.keys() - {"changes"}:
+                            self.assertNotIn(names[job], edited_names.values())
+                    if filename == "required-short.yml":
+                        self.assertEqual(names["required"], "Required Short checks")
+                        self.assertNotIn(names["required"], edited_names.values())
+
     def test_release_matrix_title_and_body_edits_run_nothing(self):
         """A title or body edit runs no job and adds no check of the gate's
         name, skipped or not: a skipped required check counts as passed, and
@@ -677,7 +707,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         for changes in ({"title": {"from": "v1.3.0 candidate"}}, {"body": {"from": ""}},
                         {"title": {"from": "a"}, "body": {"from": "b"}}):
             with self.subTest(changes=sorted(changes)):
-                results, names, group = self.release_matrix_event("pull_request", "edited", changes)
+                results, names, group = self.workflow_event("pull_request", "edited", changes)
                 self.assertEqual(set(results.values()), {"skipped"}, results)
                 self.assertFalse([name for name in names.values() if name.startswith("Release candidate validated")])
                 self.assertEqual(group, "Release matrix-pull_request-7-99")
@@ -689,16 +719,16 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                                 ("edited", {"base": {"ref": {"from": "develop"}}, "title": {"from": "x"}}),
                                 ("opened", None), ("synchronize", None), ("reopened", None)):
             with self.subTest(action=action, changes=changes and sorted(changes)):
-                results, names, group = self.release_matrix_event("pull_request", action, changes)
+                results, names, group = self.workflow_event("pull_request", action, changes)
                 self.assertEqual(results, qualified)
                 self.assertEqual(names["validated"], "Release candidate validated (main)")
                 # It replaces the PR's run in progress.
                 self.assertEqual(group, "Release matrix-pull_request-7")
-        results, names, group = self.release_matrix_event("push", ref="refs/heads/main")
+        results, names, group = self.workflow_event("push", ref="refs/heads/main")
         self.assertEqual(results, dict(qualified, reuse="success", receipt="skipped"))
         self.assertEqual(names["validated"], "Release candidate validated (main)")
         self.assertEqual(group, "Release matrix-push-refs/heads/main")
-        results, names, group = self.release_matrix_event("workflow_dispatch", ref="refs/heads/main")
+        results, names, group = self.workflow_event("workflow_dispatch", ref="refs/heads/main")
         self.assertEqual(results, dict(qualified, receipt="skipped"))
         self.assertEqual(names["validated"], "Manual release matrix (main)")
         self.assertEqual(group, "Release matrix-workflow_dispatch-99")
@@ -1482,14 +1512,15 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         jobs = self.jobs["code.yml"]
         self.assertRegex(workflow, r"(?m)^name: Code checks$")
         self.assertEqual(set(jobs), {"changes", "unit", "race", "static", "tag-coverage", "vulncheck"})
-        self.assertEqual({scalar(job.split("    steps:", 1)[0], "name") for job in jobs.values()},
+        self.assertEqual({scalar(job.split("    steps:", 1)[0], "name").removesuffix(
+            "${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}") for job in jobs.values()},
                          {"Detect documentation-only changes", "Unit tests", "Race detector", "Vet, compile and CI tooling",
                           "Compiled tag coverage and helpers", "Vulnerability check (Go ${{ matrix.go }})"})
         for event in ("push", "pull_request", "workflow_dispatch"):
             self.assertRegex(workflow, r"(?m)^  " + event + r":")
         self.assertIn("  push:\n    branches: [develop, main, 'support/**']\n  pull_request:\n    branches: [develop, main, 'support/**']\n    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:", workflow)
         self.assertEqual(scalar(workflow, "group"),
-                         "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}")
+                         "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}" + EDIT_GROUP)
         self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
         for block in jobs.values():
             self.assertNotIn("./.github/actions/scenario-images", block)
@@ -1501,13 +1532,13 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertIn("    needs: changes\n", jobs[name])
         # The weekly schedule runs only the vulnerability check.
         self.assertRegex(workflow, r"(?m)^  schedule:\n    - cron: '[^']+'$")
-        self.assertEqual(scalar(jobs["unit"], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
+        self.assertEqual(scalar(jobs["unit"], "if"), "${{ " + EDIT_GUARD + "github.event_name != 'schedule' && !cancelled() }}")
         for name in ("race", "static", "tag-coverage"):
-            self.assertIn("    if: ${{ github.event_name != 'schedule' && !cancelled() && "
+            self.assertIn("    if: ${{ " + EDIT_GUARD + "github.event_name != 'schedule' && !cancelled() && "
                           "needs.changes.outputs.docs_only != 'true' }}\n", jobs[name])
-        # The matrix job always runs (so its expanded check name is always reported)
+        # The matrix job runs on non-text events (so its expanded check name is always reported)
         # and skips its steps instead.
-        self.assertIn("    if: ${{ !cancelled() }}\n", jobs["vulncheck"].split("    steps:", 1)[0])
+        self.assertIn("    if: ${{ " + EDIT_GUARD + "!cancelled() }}\n", jobs["vulncheck"].split("    steps:", 1)[0])
         self.assertIn("make vulncheck", jobs["vulncheck"])
         self.assertIn("make test", jobs["unit"])
         self.assertIn("make race", jobs["race"])
@@ -2251,7 +2282,8 @@ class RequiredShortTests(unittest.TestCase):
         self.assertNotIn("paths", workflow.split("\njobs:", 1)[0])
         self.assertEqual(scalar(jobs["scenarios"], "if"), "needs.changes.outputs.docs_only != 'true'")
         self.assertIn("    needs: [changes, scenarios]\n", jobs["required"])
-        self.assertEqual(scalar(jobs["required"].split("    steps:", 1)[0], "if"), "always()")
+        self.assertEqual(scalar(jobs["required"].split("    steps:", 1)[0], "if"),
+                         "always() && (github.event.action != 'edited' || github.event.changes.base)")
         command = run_command(steps(jobs["required"])[0])
         for changes, docs, native, expected in (
                 ("success", "false", "success", 0),

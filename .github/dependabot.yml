@@ -1,6 +1,5 @@
-# Grouped version updates. Each Go module directory gets one pull request
-# that carries every eligible update found in a check, with its go.mod and
-# go.sum changes, so related bumps (for example the AWS SDK core, service
+# Grouped version updates. One pull request can carry go.mod and go.sum
+# changes across several directories. Related bumps (for example the AWS SDK core, service
 # clients and Smithy, or the Testcontainers core library and its modules) are
 # reviewed together. Groups without applies-to cover version updates only, so
 # security updates keep their default behaviour. The Code checks workflow

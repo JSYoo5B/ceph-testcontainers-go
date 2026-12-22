@@ -405,7 +405,7 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertIn("!cancelled()", condition, name)
             self.assertIn(self.GATE, condition, name)
         header = self.job("vulncheck").split("    steps:", 1)[0]
-        self.assertIn("    if: ${{ !cancelled() }}\n", header)
+        self.assertIn("    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && !cancelled() }}\n", header)
 
     def test_only_develop_prs_supply_a_base_for_docs_only(self):
         changes = self.job("changes")
@@ -416,7 +416,7 @@ class WorkflowWiringTests(unittest.TestCase):
         names = re.findall(r"(?m)^    name: (.*)$", self.text)
         for required in ("Unit tests", "Race detector", "Vet, compile and CI tooling",
                          "Compiled tag coverage and helpers"):
-            self.assertIn(required, names)
+            self.assertIn(required + "${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}", names)
 
     def test_every_vulncheck_step_is_gated(self):
         steps = re.split(r"(?m)^      - ", self.job("vulncheck").split("    steps:\n", 1)[1])[1:]

@@ -799,7 +799,7 @@ class TagPlannerTests(unittest.TestCase):
                 ("internal/integration/one_more_test.go",): ["one"],
                 ("internal/integration/one_test.go", "internal/integration/two_test.go"): ["one", "two"],
                 # A shared helper, a public package or docs select nothing:
-                # the periodic matrix runs those batches on main.
+                # scheduled Periodic may sample those batches.
                 ("internal/integration/one_integration_helpers_test.go", "ceph/ceph.go", "docs/ceph.md"): [],
                 (): []}.items():
             with self.subTest(changed=changed):

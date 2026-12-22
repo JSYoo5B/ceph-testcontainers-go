@@ -929,7 +929,7 @@ any prerequisite of its own.
   Every result line must be `REPRODUCED` on the default image. With a fixed
   image the case then runs again with it injected, and every result the
   default run reproduced must be printed again as `NOT_REPRODUCED`.
-  `gh workflow run "Native regressions" -f batch=<batch>` and `/ci run` run
+  `gh workflow run "Native regressions" --ref develop -f batch=<batch>` and `/ci run` run
   the batch and take only its pass or failure.
 
 ##### Experiment result lines

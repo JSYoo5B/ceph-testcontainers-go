@@ -3,8 +3,8 @@
 // keeps every diagnostic, and prints them grouped by source location. Its pair
 // subcommand joins two such raw collections into a base-versus-head delta. It
 // is a reference measurement for triage: it defines no threshold, gate or
-// severity ranking. Code CI collects it for report-only triage. Markdown orders
-// inspection candidates.
+// severity ranking. The Structural review evidence workflow collects it
+// for triage. Markdown orders inspection candidates.
 //
 // # Usage
 //
@@ -157,9 +157,8 @@
 // not specify a column. Missing, null and negative columns are rejected. A
 // dupl block never gains a function identity merely because it has a location.
 //
-// Code CI uses this command for advisory triage, without a quality gate. Locally
-// run it on the packages a
-// change affects, retain output as uncommitted review evidence and follow the
+// Run it locally on the packages a change affects. Retain output as
+// uncommitted review evidence and follow the
 // reported source locations. Test files are labeled; generated files and tagged
 // configurations follow collection scope. Do not extrapolate to unmeasured code.
 //

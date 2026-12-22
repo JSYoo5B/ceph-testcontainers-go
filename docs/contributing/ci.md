@@ -14,7 +14,7 @@ See [pull request scope](#pull-request-scope) for path filters and labels.
 | --- | --- | --- | --- |
 | [ARM64](#native-arm64-cohort) | `arm64.yml` | Wednesday 05:37 UTC, selected PR paths, manual | No |
 | [Block I/O qualification](#block-io-qualification) | `block-io.yml` | Manual | No |
-| [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment | Via requested CI |
+| [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment or manual dispatch | Via requested CI |
 | [Code checks](#code-checks) | `code.yml` | Maintained branch push or PR, manual, Monday 05:17 UTC | Yes |
 | [Docker checks](#docker-checks) | `docker.yml` | Develop push or PR, manual | No |
 | [Experiments](#experiment-case-tiers) | `experiments.yml` | Manual | No |
@@ -43,7 +43,7 @@ The `short` category exercises the current release.
 
 ### Required Short
 
-This independent workflow classifies the diff and checks the critical `daemon_basics` batch.
+Short excludes `daemon_basics` on PRs. This independent workflow classifies the diff and checks the critical `daemon_basics` batch.
 Its gate requires successful classification and either a skipped batch for a documentation-only diff or a successful batch for other changes.
 
 ### Topology
@@ -85,7 +85,8 @@ default [network mode](#network-modes):
   batches whose own test files the pull request changes, and the batches of an
   [experiment case](testing.md#experiment-cases) any of whose files (helpers
   and manual included) it changes. A change to a shared helper or a public
-  package selects none of them; Periodic runs them on the default branch.
+  package selects none of them. Scheduled Periodic samples batches. Dispatch
+  a full Periodic matrix for complete coverage.
 
 The `ci:full` label (adding it starts a run) selects every
 batch of those categories instead. Each `Plan` job's `tag-plan.json` artifact
@@ -262,10 +263,10 @@ lists renames as a deletion and an addition.
 | Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
-| Release matrix | as above, plus the run ID for an `edited` event without a base change | A title or body edit starts a run that skips every job and cancels nothing. A base change replaces the run in progress. |
+| Code checks, Docker checks, Short, Topology, Multicluster, Recovery, Release matrix | as above, plus the run ID for an `edited` event without a base change | A title or body edit starts a run that skips every job and cancels nothing. A base change replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
-| Required Short | `required-short-<PR number>` | A new run cancels the previous run for that PR. |
+| Required Short | `required-short-<PR number>`, plus the run ID for a text edit | Only a new run in the same group cancels the previous run. |
 | Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
 | Native regressions | none | Runs are independent. |
@@ -282,8 +283,11 @@ Consequences:
   identifies the intended base and commit before using its evidence. The
   Release matrix runs again for a base change, which GitHub reports as
   `edited`. GitHub emits `edited` for title and body changes too; those start
-  a Release matrix run that skips every job and leaves the candidate gate as
-  it is (see [Edits, re-runs and duplicate runs](#edits-re-runs-and-duplicate-runs)).
+  isolated runs that skip every job in the workflows listed for edits above.
+  Code checks and Required Short append ` (text edit)` to skipped required
+  check names so they cannot replace a failure or a pending result.
+  The Code checks request still triggers the separate Requested CI gate. Release
+  matrix also preserves the candidate gate (see [Edits, re-runs and duplicate runs](#edits-re-runs-and-duplicate-runs)).
 - Push runs are scoped to their own branch. A change on `develop` cannot
   cancel a support candidate on another branch. A develop merge does update
   its open promotion PR and replaces that PR's candidate run.
@@ -339,9 +343,9 @@ patch release with known standard-library vulnerabilities is not used. The
 weekly scheduled run catches new advisories; the other Code checks jobs skip
 it. Dependabot targets `develop` for version updates. Its security alerts on
 the default branch also need the [maintained-line patch procedure](releasing.md#maintained-line-and-patches).
-`.github/dependabot.yml` proposes Go module updates daily, as one pull
-request per `go.mod` directory, and GitHub Actions updates weekly, as one pull
-request.
+`.github/dependabot.yml` groups daily Go module updates. One pull request
+can update several `go.mod` directories. GitHub Actions updates form a
+separate weekly group.
 
 ## How batches are planned
 
@@ -934,7 +938,7 @@ repositories, 40 jobs ran at once for 48 minutes in total and never more.
 | --- | --- | --- |
 | Release matrix | Every runner except `OTHER_REPOSITORY_RUNNERS` | It gates a release during a merge window, when no other work of this repository should be in flight. |
 | Periodic | At most `PERIODIC_RUNNERS`, and nothing while a Release matrix run is in progress | It searches for flaky tests: slow is fine, taking the account is not. |
-| Pull request | No reserved share; each runtime caller is bounded by `PULL_REQUEST_MAX_PARALLEL` | A pull request validates its own change, and several are open at once. |
+| Pull request | No reserved share. Category callers use `PULL_REQUEST_MAX_PARALLEL`. Required Short runs separately. | A pull request validates its own change, and several are open at once. |
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
@@ -948,7 +952,7 @@ repositories, 40 jobs ran at once for 48 minutes in total and never more.
 | `CAMPAIGN_MAX_PARALLEL` | 3 | `max-parallel` of the representative campaign. |
 | `STORAGE_MAX_PARALLEL` | 5 | `max-parallel` of a storage qualification dispatch. |
 | `PULL_REQUEST_MAX_PARALLEL` | short 8, topology 3, multicluster 2, recovery 2, environment 1 | `max-parallel` of a pull request's runtime caller of each category. |
-| `PULL_REQUESTS_AT_ONCE` | 2 | Pull requests that can each run every category beside the other repositories' runners. |
+| `PULL_REQUESTS_AT_ONCE` | 2 | PRs sharing the category budget, excluding Required Short. |
 
 **Release matrix.** `release_max_parallel` takes the share of 32 runners less
 the environment caller, splits it evenly between the supported releases, and
@@ -985,9 +989,9 @@ chunk of a sample asks again before its native work, because a sample lasts
 hours. A Release matrix run that starts during a chunk, or during a full
 matrix, runs beside it.
 
-**Pull requests.** The entry points pass their category's bound, so a pull
-request that runs every category holds at most 16 runners, and two such pull
-requests fit beside the other repositories' eight.
+**Pull requests.** The category limits allow up to 16 concurrent runtime
+jobs per PR. Required Short can add one more for `daemon_basics`, for a
+total of 17. CI measurements include both Short workflows.
 
 `tag_scenarios.py releases --allocation release` fails when the Release
 matrix callers could exceed `RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS`, and
@@ -1801,7 +1805,7 @@ python3 .github/scripts/tag_scenarios.py vocabulary
 sed -n '/^      batch:/,/^      rgw_image:/p' .github/workflows/native-regressions.yml
 # Inspect a particular case and dispatch it.
 python3 .github/scripts/tag_scenarios.py plan --optional --batch rgw_empty_sse_header
-gh workflow run "Native regressions" --ref main -f batch=rgw_empty_sse_header
+gh workflow run "Native regressions" --ref develop -f batch=rgw_empty_sse_header
 ```
 
 Most choices are [experiment cases](testing.md#experiment-cases).
@@ -1814,7 +1818,7 @@ The workflow never builds the image.
 See [running an experiment](testing.md#running-an-experiment-case).
 
 ```sh
-gh workflow run "Native regressions" --ref main -f batch=native_rgw_translation \
+gh workflow run "Native regressions" --ref develop -f batch=native_rgw_translation \
   -f rgw_image=ghcr.io/example/ceph-rgw:patched
 ```
 
@@ -1908,9 +1912,10 @@ here.
 
 - A cheap deterministic case is a required batch of a non-`short` category,
   so a pull request runs it only when it changes a file of the case's
-  directory (see [Pull request scope](#pull-request-scope)), and periodic runs
-  keep it covered on the default branch. A change to a public package or the harness
-  selects none of these batches; the fixture behaviour they use is covered
+  directory (see [Pull request scope](#pull-request-scope)). Scheduled
+  Periodic may sample it. A manual full matrix includes it. A change to a
+  public package or the harness selects none of these batches. The fixture
+  behaviour they use is covered
   by the ordinary batches of its package (`rbd_schedule_remove` calls no
   fixture API beyond starting the cluster).
 - A known-defect reproducer prints `REPRODUCED` or `NOT_REPRODUCED` and

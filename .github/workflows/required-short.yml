@@ -9,11 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: required-short-${{ github.event.pull_request.number }}
+  group: required-short-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   changes:
+    if: github.event.action != 'edited' || github.event.changes.base
     name: Classify required Short changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -43,9 +44,9 @@ jobs:
       include_batches: daemon_basics
 
   required:
-    name: Required Short checks
+    name: Required Short checks${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
     needs: [changes, scenarios]
-    if: always()
+    if: always() && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
