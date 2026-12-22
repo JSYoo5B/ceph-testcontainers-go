@@ -372,13 +372,13 @@ func TestRGWRateLimitOverrideUserScopeOrdersEnforcement(t *testing.T) {
 
 // On Ceph 19 the user scope is refused as unsupported before any native
 // command, naming the release; the bucket scope still applies there.
-func TestRGWRateLimitOverrideUserScopeNeedsCeph20(t *testing.T) {
+func TestRGWRateLimitOverrideUserScopeRefusesSquid(t *testing.T) {
 	user, f := newRateLimitFixture(t)
 	testhelper.TestSetCephVersion(user.base().Origin.Cluster(), "19.2.5")
 	change, err := user.OverrideRateLimit(t.Context(), RateLimitScope{}, RateLimit{Enabled: true, MaxWriteOps: 1})
 	var refusal *ceph.OperationError
 	if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != "19.2.5" ||
-		refusal.Capability != "RGW user-scope rate limits" || !strings.Contains(err.Error(), "need Ceph 20 or later") {
+		refusal.Capability != "RGW user-scope rate limits" || !strings.Contains(err.Error(), "Squid (Ceph 19)") {
 		t.Fatalf("user scope on Ceph 19: %v", err)
 	}
 	if len(f.mutations()) != 0 || len(f.policies) != 0 || slices.ContainsFunc(f.calls, func(args []string) bool { return slices.Contains(args, "ratelimit") }) {
@@ -1267,5 +1267,19 @@ func TestRedactedRGWReadsRetainSupervision(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireNoSecret(t, err)
+	}
+}
+
+func TestRGWUserRateLimitBeforeSquid(t *testing.T) {
+	for _, version := range []string{"17.2.8", "18.2.8"} {
+		user, _ := newRateLimitFixture(t)
+		testhelper.TestSetCephVersion(user.base().Origin.Cluster(), version)
+		change, err := user.OverrideRateLimit(t.Context(), RateLimitScope{}, RateLimit{Enabled: true, MaxWriteOps: 1})
+		if err != nil {
+			t.Fatalf("Ceph %s: %v", version, err)
+		}
+		if err := change.Restore(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

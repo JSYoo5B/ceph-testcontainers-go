@@ -53,8 +53,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    To pin both overrides to a previously observed instance, pass
    `stats.Identity` from `BucketStats` to `OverrideBucketRateLimit` and
    `OverrideBucketQuota`. The name form binds at the time of the call.
-   The user scope needs Ceph 20: on
-   Squid it returns `ceph.ErrUnsupported`, because a Squid gateway never
+   On Squid the user scope returns `ceph.ErrUnsupported`, because a Squid gateway never
    applies a user's policy to requests its S3 keys sign. A user that stored
    no policy is restored to the stored native default, every budget zero and
    disabled, because `radosgw-admin` cannot delete a policy; on Umbrella,
