@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -717,58 +718,60 @@ func mdsWatchFixtureDump(epoch, id, gid int) string {
 }
 
 func TestMDSWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
-	fs, control := newMDSWatchFixture()
-	cluster := fs.base().Cluster()
-	state := testhelper.TestState(cluster)
-	w, err := fs.WatchMDSs(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireUnlocked := func(phase string) {
-		t.Helper()
-		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			for name, mutex := range map[string]sync.Locker{"topology": state.Mutex, "control": state.ControlMutex, "setup": &filesystems(cluster).setupMu} {
-				if !mutex.(interface{ TryLock() bool }).TryLock() {
-					t.Fatalf("the watch kept the %s lock %s", name, phase)
+	synctest.Test(t, func(t *testing.T) {
+		fs, control := newMDSWatchFixture()
+		cluster := fs.base().Cluster()
+		state := testhelper.TestState(cluster)
+		w, err := fs.WatchMDSs(t.Context(), ceph.WatchConfig{Interval: 500 * time.Millisecond, QueryTimeout: 50 * time.Millisecond, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireUnlocked := func(phase string) {
+			t.Helper()
+			for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				for name, mutex := range map[string]sync.Locker{"topology": state.Mutex, "control": state.ControlMutex, "setup": &filesystems(cluster).setupMu} {
+					if !mutex.(interface{ TryLock() bool }).TryLock() {
+						t.Fatalf("the watch kept the %s lock %s", name, phase)
+					}
+					mutex.Unlock()
 				}
-				mutex.Unlock()
 			}
 		}
-	}
-	requireUnlocked("between reads")
-	// The unread baseline fills the buffer, so the restart waits in
-	// delivery: the consumer can still take the locks and query the fixture.
-	control.set(mdsWatchDumpKey, mdsWatchFixtureDump(6, 41, 202))
-	control.awaitDumps(t, 2)
-	time.Sleep(20 * time.Millisecond)
-	requireUnlocked("during delivery")
-	if status, err := fs.MDSStatus(t.Context()); err != nil || status.Active[0].GID != 202 {
-		t.Fatalf("consumer query during the watch = %+v, %v", status, err)
-	}
-	if baseline := nextMDSEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Epoch != 5 || baseline.Status.Active[0] != (MDSDaemonStatus{Name: "a", Rank: 0, GID: 101, State: "up:active", Owned: true}) {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextMDSEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Epoch != 6 || changed.MDSMapEpoch != 6 || changed.Status.Active[0].GID != 202 {
-		t.Fatalf("changed = %+v", changed)
-	}
-	// A consumer that holds the topology lock longer than QueryTimeout gets a
-	// gap rather than a blocked watch, and the watch resumes after it.
-	state.Mutex.Lock()
-	gap := nextMDSEvent(t, w)
-	state.Mutex.Unlock()
-	if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
-		t.Fatalf("gap = %+v", gap)
-	}
-	for event := nextMDSEvent(t, w); event.Kind != ceph.WatchResumed; event = nextMDSEvent(t, w) {
-		if event.Kind != ceph.WatchGap {
-			t.Fatalf("event after the lock was released = %+v", event)
+		requireUnlocked("between reads")
+		// The unread baseline fills the buffer, so the restart waits in
+		// delivery: the consumer can still take the locks and query the fixture.
+		control.set(mdsWatchDumpKey, mdsWatchFixtureDump(6, 41, 202))
+		control.awaitDumps(t, 2)
+		time.Sleep(20 * time.Millisecond)
+		requireUnlocked("during delivery")
+		if status, err := fs.MDSStatus(t.Context()); err != nil || status.Active[0].GID != 202 {
+			t.Fatalf("consumer query during the watch = %+v, %v", status, err)
 		}
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	requireMDSClosed(t, w)
+		if baseline := nextMDSEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Epoch != 5 || baseline.Status.Active[0] != (MDSDaemonStatus{Name: "a", Rank: 0, GID: 101, State: "up:active", Owned: true}) {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextMDSEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Epoch != 6 || changed.MDSMapEpoch != 6 || changed.Status.Active[0].GID != 202 {
+			t.Fatalf("changed = %+v", changed)
+		}
+		// A consumer that holds the topology lock longer than QueryTimeout gets a
+		// gap rather than a blocked watch, and the watch resumes after it.
+		state.Mutex.Lock()
+		gap := nextMDSEvent(t, w)
+		state.Mutex.Unlock()
+		if gap.Kind != ceph.WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) {
+			t.Fatalf("gap = %+v", gap)
+		}
+		for event := nextMDSEvent(t, w); event.Kind != ceph.WatchResumed; event = nextMDSEvent(t, w) {
+			if event.Kind != ceph.WatchGap {
+				t.Fatalf("event after the lock was released = %+v", event)
+			}
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		requireMDSClosed(t, w)
+	})
 }
 
 // A long setup operation such as ScaleMDS holds the setup gate; the watch
