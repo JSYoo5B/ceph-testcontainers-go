@@ -35,6 +35,7 @@ func TestRGWFixtureCommandsCarryTheBuildSigning(t *testing.T) {
 		t.Fatalf("signing options %q", remoteSigning)
 	}
 	cli := &rgwArgvCLI{}
+	cli.replies = map[string]string{"realm get": `{"id":"pulled-id"}`}
 	f := newPhaseFixture(&cli.rgwScriptCLI, &cli.rgwScriptCLI)
 	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", endpoint: "http://b:7480"}); err != nil {
 		t.Fatal(err)
@@ -46,8 +47,8 @@ func TestRGWFixtureCommandsCarryTheBuildSigning(t *testing.T) {
 	if _, err := f.syncPolicyAdmin(t.Context(), zone, "us", "period", "get"); err != nil {
 		t.Fatal(err)
 	}
-	if len(cli.argv) != 6 {
-		t.Fatalf("commands %q, want six", cli.argv)
+	if len(cli.argv) != 7 {
+		t.Fatalf("commands %q, want seven", cli.argv)
 	}
 	for _, argv := range cli.argv {
 		option := slices.Index(argv, "--rgw-s3-client-max-sig-ver")

@@ -633,11 +633,24 @@ type zoneJoin struct {
 }
 
 func (r *rgwRealmAccess) joinZone(ctx context.Context, join zoneJoin) error {
-	commands := [][]string{
+	if err := r.runZoneCommands(ctx, join.client, join.zone, [][]string{
 		{"realm", "pull", "--url", join.masterURL, "--access-key", r.systemAccess(), "--secret", r.systemSecret()},
 		{"realm", "default"},
+	}); err != nil {
+		return err
 	}
-	create := []string{"zone", "create", "--access-key", r.systemAccess(), "--secret", r.systemSecret()}
+	// Quincy 17.2.8 skips zonegroup realm inheritance when a realm name
+	// is supplied, but zone create stores only the explicit realm ID.
+	// Bind the new zone to the realm we just pulled before committing it.
+	realmID, err := r.nativeID(ctx, join.client, join.zone, "realm")
+	if err != nil {
+		return err
+	}
+	if realmID == "" {
+		return fmt.Errorf("pulled RGW realm has no readable ID")
+	}
+	var commands [][]string
+	create := []string{"zone", "create", "--realm-id", realmID, "--access-key", r.systemAccess(), "--secret", r.systemSecret()}
 	if join.newGroup != "" {
 		commands = append(commands, rgwEndpointArgs([]string{"zonegroup", "create", "--api-name", join.newGroup}, join.endpoint))
 		create = append(create, "--master")
