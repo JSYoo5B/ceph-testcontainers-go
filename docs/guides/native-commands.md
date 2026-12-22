@@ -311,8 +311,13 @@ API name, size, modification time and base64-encoded bytes. Check the size
 and decoded bytes against the original write and require a nonzero
 modification time.
 
-`ceph-dencoder`, part of the official images, decodes a native structure from
-a file:
+Use `ceph-dencoder` to decode the binary OSDMap. The example assumes the
+executable is on `PATH`. If it is missing, Quincy 17.2.8 ships
+`/usr/bin/ceph-dencoder.gz`. Decompress it into a private temporary directory
+in the client, set mode `0700` and use its absolute path for both `version`
+and the decode command. Remove the directory afterwards. Check that the
+version matches the cluster and the decoded map has the cluster FSID, a
+nonzero epoch and the pool you wrote to.
 
 ```golang
 var decoded []byte

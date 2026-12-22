@@ -453,8 +453,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			t.Fatalf("%s and read: %d bytes, size %d, mtime %v", stat.API, len(stat.Data), stat.Size, stat.MTime)
 		}
 
-		// The official images, and so the recipe, have ceph-dencoder.
-		dencoder, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"ceph-dencoder", "version"},
+		dencoder, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: nativeDencoderArgs("version"),
 			Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096})
 		if err := nativeSucceeded("ceph-dencoder version", dencoder, err); err != nil {
 			t.Fatal(err)
@@ -468,7 +467,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			t.Fatal(err)
 		}
 		decoded, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
-			Argv:    []string{"ceph-dencoder", "type", "OSDMap", "import", "/tmp/tc-osdmap", "decode", "dump_json"},
+			Argv:    nativeDencoderArgs("type", "OSDMap", "import", "/tmp/tc-osdmap", "decode", "dump_json"),
 			Timeout: time.Minute, MaxStdout: 4 << 20, MaxStderr: 64 << 10, Label: "decode OSDMap"})
 		type decodedPool struct {
 			Name string `json:"pool_name"`
@@ -683,6 +682,21 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
     with cluster.open_ioctx(sys.argv[1]) as ioctx:
         ioctx.write_full(sys.argv[2],base64.b64decode(sys.argv[3]))
 `
+
+// Quincy ships the decoder compressed. Run the image's own binary in both cases.
+func nativeDencoderArgs(args ...string) []string {
+	const script = `import gzip,os,shutil,subprocess,sys,tempfile
+if shutil.which("ceph-dencoder"):
+    os.execvp("ceph-dencoder",["ceph-dencoder",*sys.argv[1:]])
+with tempfile.TemporaryDirectory() as directory:
+    path=os.path.join(directory,"ceph-dencoder")
+    with gzip.open("/usr/bin/ceph-dencoder.gz","rb") as src, open(path,"wb") as dst:
+        shutil.copyfileobj(src,dst)
+    os.chmod(path,0o700)
+    subprocess.run([path,*sys.argv[1:]],check=True)
+`
+	return append([]string{"python3", "-c", script}, args...)
+}
 
 // nativeStatReadScript is the stat and read recipe in docs/guides/native-commands.md.
 const nativeStatReadScript = `import base64,ctypes,json,sys
