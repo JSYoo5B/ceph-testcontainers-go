@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 453,
+  "count": 455,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -162,6 +162,12 @@
     "ceph.DaemonZone": [
       "DaemonZone.Name field string",
       "DaemonZone.Zone field string"
+    ],
+    "ceph.DetachedMonitors": [
+      "DetachedMonitors embed detachedMonitorsLabel"
+    ],
+    "ceph.DetachedOSD": [
+      "DetachedOSD embed detachedOSDLabel"
     ],
     "ceph.EffectiveConfig": [
       "EffectiveConfig.ContainerID field string",

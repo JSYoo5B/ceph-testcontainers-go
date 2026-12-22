@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 // container on it once. The cluster owns the store: Terminate discards it
 // with the owned volume, and the MONs keep the registration down meanwhile.
 type DetachedOSD struct {
+	detachedOSDLabel
 	cluster     *Container
 	id          int
 	osdUUID     string
@@ -36,6 +38,12 @@ type DetachedOSD struct {
 	// the cluster's topology lock.
 	staleCleanups []rotationRun
 }
+
+// Promote Format to both values and pointers without copying the handle.
+type detachedOSDLabel struct{}
+
+// Format prints only the handle type to keep keyrings out of logs.
+func (detachedOSDLabel) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "DetachedOSD") }
 
 // ID returns the retained numeric OSD ID.
 //
