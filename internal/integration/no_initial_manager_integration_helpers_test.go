@@ -196,6 +196,9 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 	}
 	topologyWait(t, healthCtx, func() bool { return noInitialManagerHealth(t, healthCtx, cluster, "after-provision", true) })
 	health := integrationHealthDetails(t, healthCtx, cluster, fsid, "recovered-manager")
+	if len(health.Mutes) != 0 {
+		t.Fatalf("health mutes after restoration: %+v", health.Mutes)
+	}
 	if result, err := (expect.Health{Status: "HEALTH_OK", Exact: true}).Evaluate(health); err != nil || !result.Matched {
 		t.Fatal("recovered health did not retain strict closure and mute restoration:", result, err)
 	}
@@ -332,12 +335,26 @@ func noInitialManagerAwaitHealth(t *testing.T, ctx context.Context, cluster *cep
 	t.Helper()
 	topologyWait(t, ctx, func() bool {
 		snapshot := integrationHealthDetails(t, ctx, cluster, fsid, phase)
-		for code := range snapshot.Checks {
+		pending := false
+		for code, check := range snapshot.Checks {
+			// Reef can publish the PG digest for .mgr creation just as the
+			// application enable commits. Require both the tag and a fresh digest.
+			if phase == "recovered-sticky" && code == "POOL_APP_NOT_ENABLED" && check.Count == 1 &&
+				slices.Contains(check.Details, "application not enabled on pool '.mgr'") {
+				data, err := cluster.Ceph(ctx, "osd", "pool", "application", "get", ".mgr", "--format", "json")
+				var apps map[string]json.RawMessage
+				if err != nil || json.Unmarshal(data, &apps) != nil || apps["mgr"] == nil {
+					t.Fatalf(".mgr application missing during recovery: %s, %v", data, err)
+				}
+				t.Log("observed .mgr application mgr before health caught up")
+				pending = true
+				continue
+			}
 			if code != "OSDMAP_FLAGS" && code != "MGR_DOWN" && code != "TOO_FEW_OSDS" && code != "PG_AVAILABILITY" && code != "PG_DEGRADED" && code != "POOL_NO_REDUNDANCY" {
 				t.Fatal("unexpected native health check during mute fixture", code)
 			}
 		}
-		return ready(snapshot)
+		return ready(snapshot) && !pending
 	})
 }
 
