@@ -175,4 +175,48 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		}
 	}
 	t.Logf("MON_OFFLINE_RECOVERY tool=%s host=%v fsid=%s monitors=3", toolImage, host, before.MonMap.FSID)
+	if !host {
+		testJoinWhileDetached(t, ctx, cluster)
+	}
+}
+
+func testJoinWhileDetached(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	t.Helper()
+	mons, err := cluster.Monitors(ctx)
+	if err != nil || len(mons) != 3 || mons[0].DaemonName != "a" {
+		t.Fatalf("expected three monitors starting with a: %v %v", mons, err)
+	}
+	old := mons[0].GetContainerID()
+	detached, err := mons[0].Detach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := func(names ...string) {
+		t.Helper()
+		topologyWaitLast(t, ctx, func(ctx context.Context) (bool, error) {
+			status, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
+			if err != nil {
+				return false, err
+			}
+			got := slices.Clone(status.QuorumNames)
+			slices.Sort(got)
+			if !slices.Equal(got, names) {
+				return false, fmt.Errorf("quorum %v, want %v", got, names)
+			}
+			return true, nil
+		})
+	}
+	wait("b", "c")
+	if _, err := cluster.AddMonitor(ctx, "d"); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d")
+	next, err := detached.Reopen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.DaemonName != "a" || next.GetContainerID() == old {
+		t.Fatal("expected a new generation of mon.a")
+	}
+	wait("a", "b", "c", "d")
 }

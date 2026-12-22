@@ -139,6 +139,12 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 	if launch.Mode == monstore.Require {
 		opts = append(opts, testcontainers.WithEnv(map[string]string{"CEPH_MON_STORE_MODE": "require"}))
 	}
+	if !g.host && launch.Endpoint == nil {
+		launch.Endpoint, err = g.joinBridgeEndpoint(ctx)
+		if err != nil {
+			return "", fmt.Errorf("choose bridge address for MON %s: %w", g.name, err)
+		}
+	}
 	if launch.Endpoint != nil && !g.host {
 		ip, err := netip.ParseAddr(launch.Endpoint.IP)
 		if err != nil || !ip.Is4() || launch.Endpoint.Network != g.network() {
@@ -167,6 +173,57 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 		}
 	}
 	return id, err
+}
+
+// Docker releases an address on detach, but the monmap still assigns it to
+// the offline member. Only override automatic allocation during that interval.
+// The caller holds c.mu. Docker rejects a concurrent claim at start.
+func (g *monitorGenerations) joinBridgeEndpoint(ctx context.Context) (*monstore.Endpoint, error) {
+	detached := g.c.monitorTopology().detachedMonitorHandles()
+	if len(detached) == 0 {
+		return nil, nil
+	}
+	docker, err := g.docker(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = docker.Close() }()
+	network, err := docker.NetworkInspect(ctx, g.network(), mobycl.NetworkInspectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[string]bool)
+	for _, d := range detached {
+		used[d.store.Endpoint.IP] = true
+	}
+	ip, err := freeMonitorIPv4(network.Network, used)
+	if err != nil {
+		return nil, err
+	}
+	return &monstore.Endpoint{IP: ip.String(), Network: g.network()}, nil
+}
+
+func freeMonitorIPv4(network dockernetwork.Inspect, used map[string]bool) (netip.Addr, error) {
+	subnet, err := familySubnet(network.IPAM.Config, AddressIPv4)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, config := range network.IPAM.Config {
+		used[config.Gateway.String()] = true
+		for _, addr := range config.AuxAddress {
+			used[addr.String()] = true
+		}
+	}
+	for _, endpoint := range network.Containers {
+		used[endpoint.IPv4Address.Addr().String()] = true
+	}
+	// Skip both the network and broadcast addresses.
+	for ip := subnet.Addr().Next(); subnet.Contains(ip.Next()); ip = ip.Next() {
+		if !used[ip.String()] {
+			return ip, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("no free MON address on %s", subnet)
 }
 
 // hostEndpoint checks that a recorded endpoint is one this cluster's host
