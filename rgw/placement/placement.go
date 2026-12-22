@@ -759,7 +759,8 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 	if p.config.InlineData != nil {
 		inline = *p.config.InlineData
 	}
-	if mapping["inline_data"] != inline {
+	// Quincy writes the boolean as a lowercase string.
+	if got := mapping["inline_data"]; got != inline && got != strconv.FormatBool(inline) {
 		return State{}, errors.New("RGW placement inline data policy changed")
 	}
 	for _, class := range p.config.StorageClasses {
