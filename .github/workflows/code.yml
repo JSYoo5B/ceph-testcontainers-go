@@ -1,11 +1,13 @@
 name: Code checks
 
+# A skipped job can supersede a required result on a text edit.
+# After retargeting, reopen the PR or push a commit to check the new base.
 on:
   push:
     branches: [develop, main, 'support/**']
   pull_request:
     branches: [develop, main, 'support/**']
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
   # A weekly scan catches new advisories without a source change.
   schedule:
@@ -20,7 +22,7 @@ env:
   GOPROXY: 'https://proxy.golang.org|direct'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: true
 
 # Go jobs restore the module cache that the Plan job of tagged-runtime.yml
@@ -33,7 +35,6 @@ jobs:
   # instead, and a skipped job reports success. Anything but an explicit
   # docs_only=true, including a failure of this job, runs every check.
   changes:
-    if: github.event.action != 'edited' || github.event.changes.base
     name: Detect documentation-only changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -56,9 +57,9 @@ jobs:
           python3 .github/scripts/docs_only.py --event "$EVENT" --base "$BASE" --fork "$FORK"
 
   unit:
-    name: Unit tests${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
+    name: Unit tests
     needs: changes
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() }}
+    if: ${{ github.event_name != 'schedule' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -79,9 +80,9 @@ jobs:
         run: make test
 
   race:
-    name: Race detector${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
+    name: Race detector
     needs: changes
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -102,9 +103,9 @@ jobs:
         run: make race
 
   static:
-    name: Vet, compile and CI tooling${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
+    name: Vet, compile and CI tooling
     needs: changes
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -157,9 +158,9 @@ jobs:
         run: python3 -m unittest discover -s internal/integration/goceph -p test_run.py -v
 
   tag-coverage:
-    name: Compiled tag coverage and helpers${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
+    name: Compiled tag coverage and helpers
     needs: changes
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -196,12 +197,12 @@ jobs:
   # govulncheck with the module's minimum and the current Go release, for
   # every platform and tag set that make vulncheck lists. Docker-free.
   vulncheck:
-    name: Vulnerability check (Go ${{ matrix.go }})${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
+    name: Vulnerability check (Go ${{ matrix.go }})
     needs: changes
     # A matrix job skipped by a job-level condition might report under its
     # unexpanded name, which would leave the required check pending. The job
-    # therefore runs on every non-text event, and a documentation-only change skips its steps.
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && !cancelled() }}
+    # therefore runs on every event, and a documentation-only change skips its steps.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
