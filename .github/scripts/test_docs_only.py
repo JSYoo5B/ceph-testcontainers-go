@@ -405,18 +405,19 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertIn("!cancelled()", condition, name)
             self.assertIn(self.GATE, condition, name)
         header = self.job("vulncheck").split("    steps:", 1)[0]
-        self.assertIn("    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && !cancelled() }}\n", header)
+        self.assertIn("    if: ${{ !cancelled() }}\n", header)
 
     def test_only_develop_prs_supply_a_base_for_docs_only(self):
         changes = self.job("changes")
         self.assertIn("BASE: ${{ github.base_ref == 'develop' && github.event.pull_request.base.sha || '' }}", changes)
         self.assertIn('docs_only.py --event "$EVENT" --base "$BASE"', changes)
 
-    def test_required_check_names_are_unchanged(self):
-        names = re.findall(r"(?m)^    name: (.*)$", self.text)
-        for required in ("Unit tests", "Race detector", "Vet, compile and CI tooling",
-                         "Compiled tag coverage and helpers"):
-            self.assertIn(required + "${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}", names)
+    def test_docs_only_skips_report_literal_required_names(self):
+        # GitHub can report a skipped job's name without expanding expressions.
+        for job, required in (("race", "Race detector"), ("static", "Vet, compile and CI tooling"),
+                              ("tag-coverage", "Compiled tag coverage and helpers")):
+            with self.subTest(job=job):
+                self.assertEqual(re.search(r"(?m)^    name: (.*)$", self.job(job))[1], required)
 
     def test_every_vulncheck_step_is_gated(self):
         steps = re.split(r"(?m)^      - ", self.job("vulncheck").split("    steps:\n", 1)[1])[1:]

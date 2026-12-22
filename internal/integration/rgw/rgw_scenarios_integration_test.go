@@ -21,6 +21,12 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 	link, sourceS3, destinationS3 := newRGWScenario(t, ctx, "tc-metadata-failover")
 	sourceAdmin, destinationAdmin := rgwZoneAdmin(link, "source"), rgwZoneAdmin(link, "destination")
 	const originalBucket = "/tc-before-master-change"
+	diagnosticBucket := originalBucket
+	t.Cleanup(func() {
+		if t.Failed() {
+			logMultisiteReplicationState(t, link, diagnosticBucket)
+		}
+	})
 	payload := bytes.Repeat([]byte("RGW planned metadata master transition\n"), 512)
 	sourceS3.Request(t, ctx, http.MethodPut, originalBucket, nil, http.StatusOK)
 	sourceS3.Request(t, ctx, http.MethodPut, originalBucket+"/object", payload, http.StatusOK)
@@ -45,25 +51,31 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 	promotedUser := rgwScenarioUser(t, ctx, destinationAdmin, "tc-promoted-user", destinationS3)
 	const promotedBucket = "/tc-created-after-promotion"
 	promotedUser.Request(t, ctx, http.MethodPut, promotedBucket, nil, http.StatusOK)
-	promotedUser.Request(t, ctx, http.MethodPut, promotedBucket+"/object", payload, http.StatusOK)
-	if got := promotedUser.Request(t, ctx, http.MethodGet, promotedBucket+"/object", nil, http.StatusOK); !bytes.Equal(got, payload) {
-		t.Fatal("promoted metadata master changed its fresh user's payload")
-	}
-	t.Log("with former master gateway fenced and metadata caught up: destination became metadata master and created a new user, bucket and private object")
+	// Quincy can advance the data log past a missing bucket instance while
+	// metadata is still syncing. Exercise outage writes in the known bucket
+	// and wait for metadata before the first write to each new bucket.
+	destinationS3.Request(t, ctx, http.MethodPut, originalBucket+"/during-outage", payload, http.StatusOK)
+	t.Log("with the source fenced, the promoted destination created a user and bucket and wrote to the original bucket")
 
 	if err := link.PullSourcePeriod(ctx); err != nil {
 		t.Fatal(err)
 	}
 	restartRGWScenarioGateway(t, ctx, link.Source, &sourceS3)
 	assertRGWMetadataMaster(t, ctx, sourceAdmin, link.DestinationZoneID)
+	waitRGWMetadataCaughtUp(t, ctx, sourceAdmin)
+	waitMultisiteObject(t, ctx, sourceS3, originalBucket+"/during-outage", http.StatusOK, payload)
+	diagnosticBucket = promotedBucket
+	promotedUser.Request(t, ctx, http.MethodPut, promotedBucket+"/object", payload, http.StatusOK)
+	if got := promotedUser.Request(t, ctx, http.MethodGet, promotedBucket+"/object", nil, http.StatusOK); !bytes.Equal(got, payload) {
+		t.Fatal("promoted metadata master changed its fresh user's payload")
+	}
 	recoveredSourceUser := promotedUser
 	recoveredSourceUser.Endpoint = sourceS3.Endpoint
 	waitMultisiteObject(t, ctx, recoveredSourceUser, promotedBucket+"/object", http.StatusOK, payload)
-	waitRGWMetadataCaughtUp(t, ctx, sourceAdmin)
 	if got := sourceS3.Request(t, ctx, http.MethodGet, originalBucket+"/object", nil, http.StatusOK); !bytes.Equal(got, payload) {
 		t.Fatal("recovering the former master changed its pre-transition data")
 	}
-	t.Log("former master imported the new period and replicated the new master's user, bucket and object before failback")
+	t.Log("recovered source received the outage write and the new user's object after metadata catch-up")
 	fenceRGWScenarioGateway(t, ctx, link.Destination)
 	for _, command := range [][]string{
 		{"zone", "modify", "--master", "--default"},
@@ -78,12 +90,17 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 	failedBackUser := rgwScenarioUser(t, ctx, sourceAdmin, "tc-failed-back-user", sourceS3)
 	const failedBackBucket = "/tc-created-after-failback"
 	failedBackUser.Request(t, ctx, http.MethodPut, failedBackBucket, nil, http.StatusOK)
-	failedBackUser.Request(t, ctx, http.MethodPut, failedBackBucket+"/object", payload, http.StatusOK)
+	diagnosticBucket = originalBucket
+	sourceS3.Request(t, ctx, http.MethodPut, originalBucket+"/during-failback", payload, http.StatusOK)
 	if err := link.PullDestinationPeriod(ctx); err != nil {
 		t.Fatal(err)
 	}
 	restartRGWScenarioGateway(t, ctx, link.Destination, &destinationS3)
 	assertRGWMetadataMaster(t, ctx, destinationAdmin, link.SourceZoneID)
+	waitRGWMetadataCaughtUp(t, ctx, destinationAdmin)
+	waitMultisiteObject(t, ctx, destinationS3, originalBucket+"/during-failback", http.StatusOK, payload)
+	diagnosticBucket = failedBackBucket
+	failedBackUser.Request(t, ctx, http.MethodPut, failedBackBucket+"/object", payload, http.StatusOK)
 	recoveredDestinationUser := failedBackUser
 	recoveredDestinationUser.Endpoint = destinationS3.Endpoint
 	waitMultisiteObject(t, ctx, recoveredDestinationUser, failedBackBucket+"/object", http.StatusOK, payload)
@@ -91,5 +108,5 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 	if got := promotedUser.Request(t, ctx, http.MethodGet, promotedBucket+"/object", nil, http.StatusOK); !bytes.Equal(got, payload) {
 		t.Fatal("failback changed the object created while destination was master")
 	}
-	t.Log("planned failback restored source metadata mastery; a second new user and bucket replicated to the recovered destination, preserving both earlier buckets")
+	t.Log("after failback the recovered destination received the outage write and the new user's object and retained the promotion object")
 }

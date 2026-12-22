@@ -641,7 +641,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Periodic")
             self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
 
-    def workflow_event(self, event_name, action=None, changes=None, ref="refs/pull/7/merge", filename=None):
+    def workflow_event(self, event_name, action=None, changes=None, ref="refs/pull/7/merge",
+                       filename=None, docs_only="false"):
         """What one event does in a workflow, by the workflow's own
         expressions: each job's result (every job that runs succeeds), each
         job's name and the run's concurrency group."""
@@ -657,6 +658,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             if changes is not None:
                 github["event"]["changes"] = changes
         outputs = {"releases": {"count": "3", "matrix": "{}"}, "reuse": {"reused": "false"}}
+        outputs["changes"] = {"docs_only": docs_only}
         results, names = {}, {}
         for job, text in self.jobs[filename].items():
             header = text.split("    steps:", 1)[0].split("    strategy:", 1)[0].split("    with:", 1)[0]
@@ -672,12 +674,24 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 condition = "success() && (" + condition + ")"
             runs = Expression.truthy(Expression(condition, context, succeeded).evaluate())
             results[job] = "success" if runs else "skipped"
-            names[job] = interpolate(re.search(r"(?m)^    name:\s*(.*)$", header)[1], context)
+            name = re.search(r"(?m)^    name:\s*(.*)$", header)[1]
+            # A docs-only skip can expose the raw job name on GitHub.
+            names[job] = name if not runs and filename == "code.yml" else interpolate(name, context)
         group = re.search(r"(?m)^  group:\s*(.*)$", workflow.split("\nconcurrency:\n", 1)[1])[1]
         return results, names, interpolate(group, {"github": github})
 
+    def test_code_checks_on_docs_only_pull_requests(self):
+        for action in ("opened", "synchronize", "reopened"):
+            with self.subTest(action=action):
+                results, names, _ = self.workflow_event("pull_request", action, filename="code.yml", docs_only="true")
+                self.assertEqual({job: names[job] for job, result in results.items() if result == "skipped"},
+                                 {"race": "Race detector", "static": "Vet, compile and CI tooling",
+                                  "tag-coverage": "Compiled tag coverage and helpers"})
+                full, _, _ = self.workflow_event("pull_request", action, filename="code.yml")
+                self.assertEqual(set(full.values()), {"success"})
+
     def test_development_edits_preserve_runs_and_required_results(self):
-        for filename in (*self.ENTRY_POINTS, "code.yml", "required-short.yml"):
+        for filename in (*self.ENTRY_POINTS, "required-short.yml"):
             with self.subTest(workflow=filename):
                 def event(action, changes=None):
                     return self.workflow_event("pull_request", action, changes, filename=filename)
@@ -692,9 +706,6 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                     self.assertEqual(set(skipped.values()), {"skipped"})
                     self.assertEqual(isolated, group + "-99")
                     # A skipped check also satisfies a required status.
-                    if filename == "code.yml":
-                        for job in names.keys() - {"changes"}:
-                            self.assertNotIn(names[job], edited_names.values())
                     if filename == "required-short.yml":
                         self.assertEqual(names["required"], "Required Short checks")
                         self.assertNotIn(names["required"], edited_names.values())
@@ -1039,12 +1050,11 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("\non:\n  workflow_run:\n    workflows: [Code checks]\n    types: [requested]\n"
                       "  workflow_dispatch:\n\npermissions: {}\n", workflow)
         self.assertNotRegex(workflow, r"(?m)^  (?:push|pull_request|pull_request_target|issue_comment):")
-        # Code checks is the workflow that starts for every pull request
-        # event of every maintained branch, documentation-only ones included.
+        # Code checks starts even for documentation-only pull requests.
         code = self.workflows["code.yml"]
         self.assertRegex(code, r"(?m)^name: Code checks$")
         self.assertIn("  pull_request:\n    branches: [develop, main, 'support/**']\n"
-                      "    types: [opened, synchronize, reopened, edited]\n", code)
+                      "    types: [opened, synchronize, reopened]\n", code)
         self.assertNotIn("paths", code.split("\njobs:\n", 1)[0])
         self.assertEqual(set(jobs), {"evaluate"})
         job = jobs["evaluate"]
@@ -1512,15 +1522,16 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         jobs = self.jobs["code.yml"]
         self.assertRegex(workflow, r"(?m)^name: Code checks$")
         self.assertEqual(set(jobs), {"changes", "unit", "race", "static", "tag-coverage", "vulncheck"})
-        self.assertEqual({scalar(job.split("    steps:", 1)[0], "name").removesuffix(
-            "${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}") for job in jobs.values()},
+        self.assertEqual({scalar(job.split("    steps:", 1)[0], "name") for job in jobs.values()},
                          {"Detect documentation-only changes", "Unit tests", "Race detector", "Vet, compile and CI tooling",
                           "Compiled tag coverage and helpers", "Vulnerability check (Go ${{ matrix.go }})"})
         for event in ("push", "pull_request", "workflow_dispatch"):
             self.assertRegex(workflow, r"(?m)^  " + event + r":")
-        self.assertIn("  push:\n    branches: [develop, main, 'support/**']\n  pull_request:\n    branches: [develop, main, 'support/**']\n    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:", workflow)
+        # Even a skipped job with a literal required name can supersede a
+        # pending or failed result. Text edits must not start this workflow.
+        self.assertIn("  push:\n    branches: [develop, main, 'support/**']\n  pull_request:\n    branches: [develop, main, 'support/**']\n    types: [opened, synchronize, reopened]\n  workflow_dispatch:", workflow)
         self.assertEqual(scalar(workflow, "group"),
-                         "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}" + EDIT_GROUP)
+                         "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}")
         self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
         for block in jobs.values():
             self.assertNotIn("./.github/actions/scenario-images", block)
@@ -1532,13 +1543,13 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertIn("    needs: changes\n", jobs[name])
         # The weekly schedule runs only the vulnerability check.
         self.assertRegex(workflow, r"(?m)^  schedule:\n    - cron: '[^']+'$")
-        self.assertEqual(scalar(jobs["unit"], "if"), "${{ " + EDIT_GUARD + "github.event_name != 'schedule' && !cancelled() }}")
+        self.assertEqual(scalar(jobs["unit"], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
         for name in ("race", "static", "tag-coverage"):
-            self.assertIn("    if: ${{ " + EDIT_GUARD + "github.event_name != 'schedule' && !cancelled() && "
+            self.assertIn("    if: ${{ github.event_name != 'schedule' && !cancelled() && "
                           "needs.changes.outputs.docs_only != 'true' }}\n", jobs[name])
-        # The matrix job runs on non-text events (so its expanded check name is always reported)
+        # The matrix job runs on every event (so its expanded check name is always reported)
         # and skips its steps instead.
-        self.assertIn("    if: ${{ " + EDIT_GUARD + "!cancelled() }}\n", jobs["vulncheck"].split("    steps:", 1)[0])
+        self.assertIn("    if: ${{ !cancelled() }}\n", jobs["vulncheck"].split("    steps:", 1)[0])
         self.assertIn("make vulncheck", jobs["vulncheck"])
         self.assertIn("make test", jobs["unit"])
         self.assertIn("make race", jobs["race"])

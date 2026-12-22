@@ -19,6 +19,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -235,6 +236,23 @@ func TestRGWAdminStoppedCommandSaysWhereItWas(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	// Before Squid, a PG with one OSD that receives a request after its read
+	// lease expired stays laggy: no replica acknowledges the renewed lease.
+	// The pause below lasts about as long as the 16 s default lease, so
+	// lengthen the lease to 20 s * 6.
+	lease, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: "osd_pool_default_read_lease_ratio", Value: "6"})
+	if lease != nil {
+		t.Cleanup(func() {
+			restore, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer stop()
+			if err := lease.Restore(restore); err != nil {
+				t.Errorf("restore the read lease ratio: %v", err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	gateway, err := rgw.Start(ctx, cluster, rgw.Config{SkipUserCreation: true})
 	if err != nil {
 		t.Fatal(err)
@@ -297,12 +315,10 @@ func TestRGWAdminStoppedCommandSaysWhereItWas(t *testing.T) {
 	t.Logf("a hung radosgw-admin returned after %s: %v", took, err)
 
 	resume()
-	if _, err := rgwAdminStep(ctx, gateway, "user", "list"); err != nil {
-		t.Fatalf("radosgw-admin after the OSD resumed: %v", err)
-	}
 	if code, reader, err := gateway.Exec(ctx, []string{"ls", "-A", supervised.MarkerDir}, tcexec.Multiplexed()); err != nil || code != 0 {
 		t.Fatalf("list the supervisor's markers: %d, %v", code, err)
 	} else if out, _ := io.ReadAll(reader); strings.TrimSpace(string(out)) != "" {
 		t.Fatalf("the supervisor left markers: %q", out)
 	}
+	rgwRequireAdminStep(t, ctx, cluster, gateway, "user", "list")
 }
