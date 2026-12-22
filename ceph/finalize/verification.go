@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -416,6 +417,7 @@ type VerificationGap struct {
 // Verification is one activated post-test verification of a dedicated
 // cluster. It keeps the baseline that its activation recorded.
 type Verification struct {
+	verificationLabel
 	name    string
 	config  VerificationConfig
 	logs    []*verificationRule
@@ -440,6 +442,12 @@ type Verification struct {
 	// evaluation's own timeout and context.
 	evaluating chan struct{}
 }
+
+// Promote Format to both values and pointers without copying the handle.
+type verificationLabel struct{}
+
+// Format prints only the handle type to keep redaction secrets out of logs.
+func (verificationLabel) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Verification") }
 
 const (
 	defaultVerificationName = "post-test"

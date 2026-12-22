@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
@@ -16,10 +17,19 @@ import (
 // DetachedMonitors owns a single coordinated outage of the cluster's MONs.
 // Use Monitors for exclusive store access and Reopen for the whole group.
 type DetachedMonitors struct {
+	detachedMonitorsLabel
 	members   []*DetachedMonitor
 	prepared  map[*DetachedOSD]osdStoreIdentity
 	keyDigest [sha256.Size]byte
 	monmap    []byte
+}
+
+// Promote Format to both values and pointers without copying the handle.
+type detachedMonitorsLabel struct{}
+
+// Format prints only the handle type to keep keyrings out of logs.
+func (detachedMonitorsLabel) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, "DetachedMonitors")
 }
 
 // Monitors returns a snapshot of the retained handles in name order.

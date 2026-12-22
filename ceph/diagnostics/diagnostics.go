@@ -100,9 +100,11 @@ type Report struct {
 // ends, collection attempts bounded cancellation in the control container.
 // If settlement cannot be confirmed, the query may still run; its artifact
 // and the aggregate error report that uncertainty. Keep the report before
-// terminating the fixture. Known admin and RGW secrets and every client key the cluster
-// generated (also replaced or attempted ones) are masked with RedactValues and
-// named secret patterns. A log window that starts or ends inside a PEM
+// terminating the fixture. Known admin and RGW secrets and recorded client
+// keys (including replaced or attempted ones) are masked along with RedactValues
+// and named secret patterns. For exact matching of RBD and CephFS mirror client
+// keys and RGW multisite realm system credentials, supply them in RedactValues.
+// A log window that starts or ends inside a PEM
 // private key masks the visible key material up to its END delimiter or
 // from its BEGIN delimiter.
 //

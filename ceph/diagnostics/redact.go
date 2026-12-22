@@ -11,10 +11,11 @@ import (
 
 // Redact returns a copy of data in which the secrets that cluster knows, and
 // values, are replaced by [REDACTED], as in Collect: keyring keys, service
-// credentials, every client key the cluster generated, and the private keys,
+// credentials, recorded client keys, and the private keys,
 // secret assignments and bearer tokens that it recognizes. It is meant for
 // output that a test logs or reports; an oracle compares the raw bytes.
-// Redaction is best effort.
+// Redaction is best effort. For exact matching, include RBD and CephFS
+// mirror client keys and RGW multisite realm system credentials in values.
 //
 //purpose:evidence
 func Redact(ctx context.Context, cluster *ceph.Container, data []byte, values ...string) ([]byte, error) {

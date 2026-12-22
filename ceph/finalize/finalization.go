@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,6 +95,7 @@ type Config struct {
 // Cleanup. A check fails the test by returning an error, by panicking or
 // through t. Adding a step after the finalization has started fails the test.
 type Finalization struct {
+	finalizationLabel
 	t      testing.TB
 	config Config
 
@@ -150,6 +152,12 @@ type Finalization struct {
 	secretsMu    sync.Mutex
 	knownSecrets []string
 }
+
+// Promote Format to both values and pointers without copying the handle.
+type finalizationLabel struct{}
+
+// Format prints only the handle type to keep redaction secrets out of logs.
+func (finalizationLabel) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Finalization") }
 
 type finalizationStep struct {
 	name string
