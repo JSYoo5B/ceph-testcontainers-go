@@ -484,12 +484,13 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	beforeStages := []string{"before"}
 	after := []string{"mon", "mgr", "renewed"}
 	log := "/tmp/reconnect.log"
-	if probe != "" {
+	comparison := probe != ""
+	if comparison {
 		// Bound each wait independently. A pair of 60-second commands
 		// plus the idle interval can exceed a single marker deadline.
 		beforeStages = []string{"initial-mon", "initial-mgr", "idle-mon", "before"}
 		after = []string{"mon", "mgr", "renewed-mon", "renewed"}
-		log = "/dev/null"
+		log = "/tmp/recovery.events"
 	} else if harness.StaticFacts(cluster).CephVersion == "17.2.8" {
 		probe = profileReconnectClient
 	}
@@ -508,10 +509,14 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 			t.Logf("librados instance %s at %s", id, stage)
 		}
 	}
-	if probe != "" {
+	if comparison {
+		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c", tentacleLaunch, "sh", probe, client.identity.User(), log, tentacleFilter)
+	} else if probe != "" {
 		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
 			`timeout 480 python3 -u -c "$1" "$2" > "$3" 2>&1 </dev/null &`,
 			"sh", probe, client.identity.User(), log)
+	}
+	if probe != "" {
 		waitStages(beforeStages)
 	}
 
@@ -529,11 +534,21 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	}
 	stopped := time.Now()
 	time.Sleep(monTTL + 3*time.Second)
+	if comparison {
+		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/restarting")
+	}
 	down := time.Since(stopped)
 	for _, name := range []string{"b", "c", "a"} {
 		if err := monitors[name].Start(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if comparison {
+		defer func() {
+			if t.Failed() {
+				reportRecoveryEvents(t, cluster, client.ctr)
+			}
+		}()
 	}
 	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	for name, address := range addresses {
