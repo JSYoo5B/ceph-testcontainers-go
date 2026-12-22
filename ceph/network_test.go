@@ -8,10 +8,8 @@ import (
 )
 
 func TestSeparateClusterNetworkRejectsHostBeforeCreation(t *testing.T) {
-	cluster, err := Run(t.Context(), testImage, WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), WithHostNetwork())
-	if cluster != nil || err == nil {
-		t.Fatal("incompatible traffic planes allocated resources")
-	}
+	_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork()), WithHostNetwork())
+	wantRefused(t, err)
 }
 
 func TestFamilySubnetSelectsThePlaneOfTheAddressFamily(t *testing.T) {

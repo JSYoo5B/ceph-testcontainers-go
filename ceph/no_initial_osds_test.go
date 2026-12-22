@@ -40,9 +40,10 @@ func TestNoInitialOSDsRejectsContradictionsBeforeRuntime(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				var customizers atomic.Int32
 				opts = append(opts, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
-				cluster, err := Run(t.Context(), testImage, opts...)
-				if cluster != nil || err == nil || customizers.Load() != 0 {
-					t.Fatalf("invalid zero-storage setup reached runtime/customizer: cluster=%v err=%v calls=%d", cluster, err, customizers.Load())
+				_, err := admit(t, testImage, opts...)
+				wantRefused(t, err)
+				if customizers.Load() != 0 {
+					t.Fatal("invalid setup reached customizer")
 				}
 			})
 		}
@@ -109,10 +110,8 @@ func TestNoInitialOSDsPreservesOldNetworkAndPlacementValidation(t *testing.T) {
 		{WithClusterConfig(ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(2, 1))},
 		{WithClusterConfig(ClusterConfig{}.WithInitialOSDs(OSDConfig{Root: "storage"}))},
 	} {
-		cluster, err := Run(t.Context(), testImage, opts...)
-		if cluster != nil || err == nil {
-			t.Fatal("existing invalid network or positive placement reached runtime")
-		}
+		_, err := admit(t, testImage, opts...)
+		wantRefused(t, err)
 	}
 }
 

@@ -24,10 +24,8 @@ import (
 
 func TestOSDMemorySizeAdmission(t *testing.T) {
 	for _, size := range []int64{0, -1} {
-		cluster, err := Run(t.Context(), testImage, WithOSDStorage(OSDStorage{}.WithInMemory(size)))
-		if err == nil || cluster != nil {
-			t.Fatalf("invalid RAM ceiling allocated a cluster: size=%d cluster=%v err=%v", size, cluster, err)
-		}
+		_, err := admit(t, testImage, WithOSDStorage(OSDStorage{}.WithInMemory(size)))
+		wantRefused(t, err)
 	}
 	settings := options{blockSize: 1 << 30, osds: 3}
 	if err := WithOSDStorage(OSDStorage{}.WithInMemory(1))(&settings); err != nil || settings.osdMemorySize != 1 || settings.blockSize != 1<<30 || settings.osds != 3 {

@@ -42,17 +42,19 @@ func TestInvalidSettingsDoNotCreateResources(t *testing.T) {
 		{"startup timeout", WithStartupTimeout(0)},
 		{"unknown OSD object store", WithOSDStorage(OSDStorage{}.WithObjectStore("filestore"))},
 		{"host address requires host mode", WithNetworkConfig(NetworkConfig{}.WithHostAddress("127.0.0.1"))},
-		{"host address empty", WithNetworkConfig(NetworkConfig{}.WithHostAddress(""))},
-		{"host address unspecified", WithNetworkConfig(NetworkConfig{}.WithHostAddress("0.0.0.0"))},
-		{"host address broadcast", WithNetworkConfig(NetworkConfig{}.WithHostAddress("255.255.255.255"))},
-		{"host address multicast", WithNetworkConfig(NetworkConfig{}.WithHostAddress("224.0.0.1"))},
-		{"host address IPv6", WithNetworkConfig(NetworkConfig{}.WithHostAddress("::1"))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cluster, err := Run(context.Background(), testImage, test.opt)
-			if err == nil || cluster != nil {
-				t.Fatalf("invalid setting allocated resources: cluster=%v error=%v", cluster, err)
-			}
+			_, err := admit(t, testImage, test.opt)
+			wantRefused(t, err)
+		})
+	}
+}
+
+func TestInvalidHostAddresses(t *testing.T) {
+	for _, address := range []string{"", "0.0.0.0", "255.255.255.255", "224.0.0.1", "::1"} {
+		t.Run("host address "+address, func(t *testing.T) {
+			_, err := admit(t, testImage, WithHostNetwork(), WithNetworkConfig(NetworkConfig{}.WithHostAddress(address)))
+			wantRefused(t, err)
 		})
 	}
 }
@@ -137,9 +139,10 @@ func (c *commandContainer) Exec(context.Context, []string, ...tcexec.ProcessOpti
 }
 
 func TestMemStoreRefusesBlueStoreOnlySettings(t *testing.T) {
-	cluster, err := Run(context.Background(), testImage, WithOSDStorage(OSDStorage{}.WithObjectStore(OSDMemStore).WithInMemory(1<<30)))
-	if err == nil || cluster != nil || !strings.Contains(err.Error(), "OSDMemStore") {
-		t.Fatalf("MemStore with in-memory BlueStore files allocated resources: %v %v", cluster, err)
+	_, err := admit(t, testImage, WithOSDStorage(OSDStorage{}.WithObjectStore(OSDMemStore).WithInMemory(1<<30)))
+	wantRefused(t, err)
+	if !strings.Contains(err.Error(), "OSDMemStore") {
+		t.Fatal(err)
 	}
 	if (options{}).objectStore() != OSDBlueStore {
 		t.Fatal("the default OSD object store is not BlueStore")
