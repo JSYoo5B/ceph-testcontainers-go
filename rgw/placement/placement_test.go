@@ -54,6 +54,45 @@ func TestRGWPlacementValidatesNamesClassesAndCopiesConfig(t *testing.T) {
 	}
 }
 
+func TestRGWPlacementInlineDataReadback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		request *bool
+		want    bool
+	}{
+		{"default", nil, true},
+		{"enabled", new(true), true},
+		{"disabled", new(false), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, _ := newRGWPlacementFixture()
+			config := testConfig()
+			config.InlineData = tc.request
+			p, err := create(t.Context(), g.Core, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mapping := zonePlacement(p.zone, config.Name)
+			for _, value := range []any{tc.want, fmt.Sprint(tc.want)} {
+				mapping["inline_data"] = value
+				if _, err := snapshot(p, p.group, p.zone); err != nil {
+					t.Errorf("inline_data=%#v: %v", value, err)
+				}
+			}
+			for _, value := range []any{!tc.want, fmt.Sprint(!tc.want), nil, "TRUE", "False", " true", "false ", "1", "0", "", json.Number("1"), []any{}, map[string]any{}} {
+				mapping["inline_data"] = value
+				if _, err := snapshot(p, p.group, p.zone); err == nil {
+					t.Errorf("accepted inline_data=%#v", value)
+				}
+			}
+			delete(mapping, "inline_data")
+			if _, err := snapshot(p, p.group, p.zone); err == nil {
+				t.Error("accepted missing inline_data")
+			}
+		})
+	}
+}
+
 func TestRGWPlacementUsesRuntimeIDsAndRetainsDefault(t *testing.T) {
 	g, f := newRGWPlacementFixture()
 	p, err := create(t.Context(), g.Core, testConfig())
