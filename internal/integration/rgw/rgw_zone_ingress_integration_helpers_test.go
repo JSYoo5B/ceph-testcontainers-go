@@ -361,8 +361,10 @@ printf '{"code":"%s","exit":%d,"id":"%s","sha":"%s"}\n' "$code" "$exit" "$id" "$
 	return attempt
 }
 
-// ingressInstance extracts the transaction client ID from tx<counter>-<time>-<instance>-<zone>.
-// process that issued it.
+// ingressInstance returns the instance field of tx<counter>-<time>-<instance>-<zone>.
+// It identifies the RADOS client that names transactions in the gateway
+// process that issued the ID. Before Squid, a different client registers
+// the gateway in the service map.
 func ingressInstance(id string) string {
 	parts := strings.Split(id, "-")
 	if len(parts) < 4 {
