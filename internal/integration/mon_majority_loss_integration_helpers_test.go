@@ -539,9 +539,9 @@ type majorityManagement struct {
 }
 
 func probeMajorityManagement(parent context.Context, cluster monReplacementCluster, bound time.Duration) majorityManagement {
-	ctx, cancel := context.WithTimeout(parent, bound)
-	defer cancel()
 	probe := majorityManagement{Started: time.Now()}
+	ctx, cancel := context.WithDeadline(parent, probe.Started.Add(bound))
+	defer cancel()
 	status, err := cluster.QuorumStatus(ctx)
 	probe.Duration = time.Since(probe.Started)
 	if err != nil {
