@@ -220,7 +220,8 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   realm. If a placement update or commit is uncertain, retry the original
   placement handle successfully before publishing through this fixture.
 - Sync policy: the fixture creates fresh groups only and checks every mutation
-  against the native policy.
+  against the native policy. A command refusal followed by an unchanged
+  policy returns the error and leaves the group available for other changes.
   A zonegroup `Apply` publishes all confirmed pending groups together.
   The fixture tracks its own commits and refuses unrelated edits with
   `ceph.ErrInvalidRequest`.

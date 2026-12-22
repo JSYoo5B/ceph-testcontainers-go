@@ -530,12 +530,6 @@ func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
 		if completed && same {
 			return nil
 		}
-		if !completed {
-			if !same {
-				return errors.New("RGW sync group has an unconfirmed pending mutation; retry the same request")
-			}
-			return g.executePending(ctx, master)
-		}
 	}
 	before, _, err := g.policyDocument(ctx, master)
 	if err != nil {
@@ -582,11 +576,14 @@ func (g *SyncGroup) executePending(ctx context.Context, master *rgwZoneState) er
 		}
 	}
 	if commandErr == nil && readErr == nil {
-		commandErr = errors.New("RGW native mutation is not yet confirmed; retry the same request")
+		commandErr = errors.New("RGW native mutation left the policy unchanged")
 	}
 	return errors.Join(commandErr, readErr)
 }
 
+// reconcile reports whether the intent was applied. A successful read of
+// the unchanged policy clears the intent too, but returns false so a retry
+// still issues the requested change.
 func (g *SyncGroup) reconcile(ctx context.Context, master *rgwZoneState) (bool, error) {
 	pending := g.state.pending
 	if pending == nil {
@@ -597,22 +594,22 @@ func (g *SyncGroup) reconcile(ctx context.Context, master *rgwZoneState) (bool, 
 		return false, err
 	}
 	group, err := syncPendingOutcome(actual, pending.beforePolicy, g.ID(), pending.check)
-	if err != nil || group == nil {
+	if err != nil {
 		return false, err
+	}
+	if group == nil {
+		// Policy reads wait for the writer's terminal reply. The exact
+		// before-state therefore settles the request as unapplied.
+		g.state.pending = nil
+		return false, nil
 	}
 	g.state.group, g.state.pending = group, nil
 	return true, nil
 }
 
 func (g *SyncGroup) finishPending(ctx context.Context, master *rgwZoneState) error {
-	completed, err := g.reconcile(ctx, master)
-	if err != nil {
-		return err
-	}
-	if !completed {
-		return errors.New("RGW sync group has an unconfirmed pending mutation; retry the same request")
-	}
-	return nil
+	_, err := g.reconcile(ctx, master)
+	return err
 }
 
 func (f *Fixture) syncPolicyMaster(ctx context.Context) (*rgwZoneState, map[string]any, error) {
