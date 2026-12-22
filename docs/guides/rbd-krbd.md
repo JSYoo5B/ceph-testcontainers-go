@@ -332,7 +332,9 @@ after owner loss.
 
 `Remount` unmounts and mounts the same device again without formatting it,
 and refuses a device whose filesystem UUID changed. Use it to detach and
-reattach the SUT's data; it is refused while a consumer holds the mount.
+reattach the SUT's data. A consumer holding the mount prevents the unmount.
+If the unmount succeeds but the mount step fails, only `Terminate` remains.
+The fixture has no confirmed mount from which to retry `Remount`.
 
 ### Clone of a snapshot
 
