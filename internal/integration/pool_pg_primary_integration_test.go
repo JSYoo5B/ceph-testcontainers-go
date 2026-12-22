@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ func TestPoolPGPrimaryOverrideServesKnownBytesAndRestores(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t)
+	supported := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityPGUpmapPrimary)
 	pool, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pgPrimaryPool, Application: "rados", Replicas: 2, MinSize: 1, PGNum: 8})
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +67,33 @@ func TestPoolPGPrimaryOverrideServesKnownBytesAndRestores(t *testing.T) {
 
 	// Control: the OSD that already is the primary takes no native write.
 	noop, err := pool.OverridePGPrimary(ctx, ceph.PGPrimary{PG: original.PGID, OSD: current})
+	if !supported {
+		if before.Entries != nil {
+			t.Fatal("unexpected pg_upmap_primaries inventory on Quincy")
+		}
+		help := harness.ExecOutput(t, ctx, client, "timeout", "30", "ceph", "--help")
+		if !strings.Contains(help, "osd pg-upmap-items ") || !strings.Contains(help, "osd rm-pg-upmap-items ") || strings.Contains(help, "pg-upmap-primary") || string(before.Temp) != "[]" {
+			t.Fatal("unexpected Quincy MON commands or primary_temp inventory")
+		}
+		check := func(handle *ceph.PGPrimaryOverrideHandle, err error) {
+			t.Helper()
+			refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityPGUpmapPrimary, "Pool.OverridePGPrimary")
+			if refusal.Target != "MON" {
+				t.Fatalf("unexpected refusal target %q", refusal.Target)
+			}
+			if handle != nil {
+				t.Fatal("refused override returned a handle")
+			}
+			if !reflect.DeepEqual(before, pgPrimaryStoredMap(t, ctx, cluster)) || !reflect.DeepEqual(original, pgPrimaryOracle(t, ctx, client, "record")) {
+				t.Fatal("refusal changed stored overrides, compatibility or serving PG")
+			}
+			pgPrimaryGet(t, ctx, client, "record", seed)
+		}
+		check(noop, err)
+		check(pool.OverridePGPrimary(ctx, ceph.PGPrimary{PG: original.PGID, OSD: target, RaiseMinCompatClient: true}))
+		t.Log("Quincy lacks pg_upmap_primaries and both primary commands, both requests refused without changes")
+		return
+	}
 	if err != nil || noop == nil {
 		t.Fatalf("override to the current primary = %v, %v", noop, err)
 	}

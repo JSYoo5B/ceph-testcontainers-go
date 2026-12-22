@@ -51,12 +51,12 @@ func TestReleaseCapabilityTable(t *testing.T) {
 	}
 	for id, row := range rows {
 		switch id {
-		case harness.CapabilityCephFSStandbyIsolation, harness.CapabilityCephFSSnapshotPath, harness.CapabilityCephFSMirrorDirectoryList, harness.CapabilityCephFSQuiesce, harness.CapabilityCephFSMkdirNotDir:
+		case harness.CapabilityPGUpmapPrimary, harness.CapabilityCephFSStandbyIsolation, harness.CapabilityCephFSSnapshotPath, harness.CapabilityCephFSMirrorDirectoryList, harness.CapabilityCephFSQuiesce, harness.CapabilityCephFSMkdirNotDir:
 			want := id != harness.CapabilityCephFSQuiesce && id != harness.CapabilityCephFSMkdirNotDir
 			if got, err := harness.ClassifyRelease(row, "18.2.8"); err != nil || got != want {
 				t.Fatalf("%s Reef: got %v, %v", id, got, err)
 			}
-			if id == harness.CapabilityCephFSStandbyIsolation {
+			if id == harness.CapabilityCephFSStandbyIsolation || id == harness.CapabilityPGUpmapPrimary {
 				if got, err := harness.ClassifyRelease(row, "17.2.8"); err != nil || got {
 					t.Fatalf("%s Quincy: got %v, %v", id, got, err)
 				}
