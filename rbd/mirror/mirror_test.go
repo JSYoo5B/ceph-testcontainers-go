@@ -220,9 +220,10 @@ func TestEnableRBDImagePreservesExistingModeAndRejectsAmbiguousSpec(t *testing.T
 			t.Errorf("ambiguous image %q reached the CLI: calls=%v error=%v", name, client.calls, err)
 		}
 	}
+	link.pair.config.Mode = ModeJournal
 	client.info = strings.Replace(rbdImageStatusInfo("source", "journal", "global", true), "enabled", "disabling", 1)
 	client.calls = nil
-	if err := link.EnableImage(t.Context(), "volume"); err == nil || len(client.calls) != 1 {
+	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "disabling") || len(client.calls) != 1 {
 		t.Fatal("transitional mirroring state must not be mutated")
 	}
 }
@@ -377,11 +378,11 @@ func TestSetupPoolInfoReadsAreStrict(t *testing.T) {
 }
 
 func TestClosedMirrorRefusesPeerChanges(t *testing.T) {
-	m := &Container{closed: true}
-	if err := m.Rebootstrap(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+	m := &Container{closed: true, pair: rbdMirrorPair{config: Config{Source: &ceph.Container{}}, sourceClient: &rbdEnableFixture{}, destinationClient: &rbdEnableFixture{}}}
+	if err := m.Rebootstrap(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "fixture is unavailable or terminated") {
 		t.Fatal(err)
 	}
-	if _, err := (&Daemon{owner: m}).InterruptPeerLink(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, err := (&Daemon{owner: m}).InterruptPeerLink(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "live bridge") {
 		t.Fatal(err)
 	}
 }

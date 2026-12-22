@@ -180,8 +180,12 @@ func TestCephFSClonePartialCleanupRejectsProtectionAndCompletedTarget(t *testing
 		t.Run(state, func(t *testing.T) {
 			_, c, clone := cloneLifecycleFixture(t)
 			c.Output["fs clone status fixture copy --group_name restores --format json"] = cloneLifecycleStatus(state)
-			if err := clone.RemovePartial(t.Context()); err == nil {
+			err := clone.RemovePartial(t.Context())
+			if err == nil {
 				t.Fatal("running/completed or source-protected clone removed")
+			}
+			if state != "failed" && state != "canceled" && !strings.Contains(err.Error(), "clone is "+state) {
+				t.Fatal(err)
 			}
 			for _, call := range c.Calls {
 				if slices.Contains(call, "--force") {

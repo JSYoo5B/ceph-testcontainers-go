@@ -256,7 +256,7 @@ func TestCephFSScaleRejectsCountsBeforeNativeCommands(t *testing.T) {
 	for _, counts := range [][2]int{{0, 0}, {-1, 0}, {257, 0}, {1, -1}, {1, int(^uint(0) >> 1)}} {
 		control := &poolFixtureContainer{}
 		fs := newFilesystem(poolFixtureCluster(control, 2), Config{}, nil)
-		if err := fs.ScaleMDS(t.Context(), counts[0], counts[1]); err == nil || len(control.Calls) != 0 {
+		if err := fs.ScaleMDS(t.Context(), counts[0], counts[1]); err == nil || !strings.Contains(err.Error(), "active MDS count") || len(control.Calls) != 0 {
 			t.Fatalf("invalid count executed native commands: counts=%v error=%v calls=%v", counts, err, control.Calls)
 		}
 	}

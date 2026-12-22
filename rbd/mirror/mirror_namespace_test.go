@@ -295,14 +295,17 @@ func TestRBDMirrorNamespaceImageEnrollmentAndPoolIdentity(t *testing.T) {
 	}
 	client.calls = nil
 	link.pair.config.Scope = ScopePool
-	if err := link.EnableImage(t.Context(), "volume"); err == nil || len(client.calls) != 0 {
+	link.pair.config.Mode = ModeJournal
+	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "pool-scope") || len(client.calls) != 0 {
 		t.Fatal("pool enrollment should require journal features, without per-image enable")
 	}
+	link.pair.config.Scope = ScopeImage
+	link.pair.destinationClient = &rbdEnableFixture{}
 	link.closed = true
-	if err := link.EnableImage(t.Context(), "volume"); err == nil || len(client.calls) != 0 {
+	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "terminated") || len(client.calls) != 0 {
 		t.Fatal("terminated fixture performed enrollment")
 	}
-	if _, err := link.PolicyStatus(t.Context()); err == nil {
+	if _, err := link.PolicyStatus(t.Context()); err == nil || !strings.Contains(err.Error(), "fixture is unavailable or terminated") {
 		t.Fatal("terminated fixture reported policy")
 	}
 	source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()
