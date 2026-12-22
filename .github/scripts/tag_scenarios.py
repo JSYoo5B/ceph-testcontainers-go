@@ -717,8 +717,8 @@ def partition_runtime_batches(report, available, include, exclude):
 def select_representative_plan(plan):
     """The batches that declare a representative theme, across categories.
 
-    The periodic campaign repeats only these; full coverage stays with the
-    category workflows and the periodic matrix."""
+    The representative campaign repeats only these. Scheduled Periodic
+    samples batches. A manual full matrix covers all required batches."""
     selected = [profile for profile in plan["include"] if profile.get("representative")]
     missing = sorted(set(REPRESENTATIVE_THEMES) - {profile["representative"] for profile in selected})
     if missing:
@@ -806,9 +806,8 @@ REHEARSAL_CATEGORY = "multicluster"
 # and periodic_runner_budget adds the groups up.
 #
 # A pull request has no reserved share. Its runtime caller of each category
-# runs at most PULL_REQUEST_MAX_PARALLEL jobs at once, so that one pull
-# request does not hold the account: PULL_REQUESTS_AT_ONCE pull requests that
-# each run every category fit beside the other repositories' runners.
+# runs at most PULL_REQUEST_MAX_PARALLEL jobs at once. The category budget
+# excludes the separate Required Short job, which can use one more runner.
 RUNNER_LIMIT = 40
 OTHER_REPOSITORY_RUNNERS = 8
 RELEASE_CALLER_RUNNER_MINUTES = {"short": 325, "topology": 335, "multicluster": 195, "recovery": 230}
@@ -933,9 +932,9 @@ def periodic_runner_budget(entries, campaign=None, groups=None, storage=None, ca
 
 
 def pull_request_budget(limits=None):
-    """The runners that one pull request holds at most at once, a runtime
-    caller of every category together, against an equal part of what the
-    other repositories leave for PULL_REQUESTS_AT_ONCE pull requests."""
+    """Check the combined category limits against each PR's share of runners.
+
+    Required Short runs outside these category limits."""
     limits = PULL_REQUEST_MAX_PARALLEL if limits is None else limits
     used = sum(limits.values())
     available = (RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS) // PULL_REQUESTS_AT_ONCE
@@ -1036,8 +1035,8 @@ def select_changed_plan(plan, changed):
 
     This is the pull request scope of the categories that do not gate every
     merge. A change to a shared helper, a public package or anything else
-    selects nothing here; the periodic matrix runs those batches on main. An
-    experiment case is selected by any change inside its directory.
+    selects nothing here. Scheduled Periodic can sample these batches.
+    Any change inside an experiment case directory selects that case.
     """
     changed = {path.strip() for path in changed if path.strip()}
 
@@ -1267,8 +1266,8 @@ def declaration_selection(profiles, base, root=ROOT, runner=None, goarch=DEFAULT
 
 def apply_declaration_selection(plan, selection):
     """Keep only the profiles that the declaration selection selected: the
-    pull request scope of a gating category. Pushes to main run the
-    full plan, so a miss surfaces at the next merge."""
+    pull request scope of a gating category. Short runs its full plan on
+    pushes to develop. The scoped categories skip pushes."""
     selected = [profile for profile in plan["include"] if profile["id"] in selection["selected"]]
     return {**plan, "include": selected, "selected_scope": "declarations", "selected_profiles": len(selected),
             "declaration_selection": {**selection, "advisory": False}}
