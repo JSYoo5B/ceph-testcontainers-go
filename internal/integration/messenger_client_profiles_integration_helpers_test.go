@@ -369,7 +369,7 @@ func profileMonitorAddress(t *testing.T, ctx context.Context, cluster *ceph.Cont
 //   - a paused MON keeps its TCP port open, leaves the quorum and rejoins on
 //     resume;
 //   - MON a stopped for good, with the quorum and clients carrying on.
-func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Container, identities map[string]*ceph.ClientConfig, monTTL time.Duration) {
+func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Container, identities map[string]*ceph.ClientConfig, monTTL time.Duration, probe string) {
 	t.Helper()
 	monitors := map[string]*ceph.MonitorContainer{}
 	for _, mon := range clusteraccess.Monitors(t, cluster) {
@@ -479,17 +479,40 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	expectClient("mon.c restarted")
 
-	// The Quincy timeout needs a held session in addition to the CLI
-	// controls. Other profiles check continuous renewal before the outage
-	// and CLI availability afterwards.
-	quincy := harness.StaticFacts(cluster).CephVersion == "17.2.8"
-	const log = "/tmp/reconnect.log"
+	// Only Quincy runs the held client by default. The Tentacle comparison
+	// supplies its own probe when explicitly selected.
+	beforeStages := []string{"before"}
+	after := []string{"mon", "mgr", "renewed"}
+	log := "/tmp/reconnect.log"
+	if probe != "" {
+		// Bound each wait independently. A pair of 60-second commands
+		// plus the idle interval can exceed a single marker deadline.
+		beforeStages = []string{"initial-mon", "initial-mgr", "idle-mon", "before"}
+		after = []string{"mon", "mgr", "renewed-mon", "renewed"}
+		log = "/dev/null"
+	} else if harness.StaticFacts(cluster).CephVersion == "17.2.8" {
+		probe = profileReconnectClient
+	}
 	var id string
-	if quincy {
+	waitStages := func(stages []string) {
+		t.Helper()
+		for _, stage := range stages {
+			got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
+			if strings.HasPrefix(got, "failed ") {
+				t.Fatal(got)
+			}
+			if got == "" || (id != "" && id != got) {
+				t.Fatalf("%s: missing or changed librados instance", stage)
+			}
+			id = got
+			t.Logf("librados instance %s at %s", id, stage)
+		}
+	}
+	if probe != "" {
 		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
-			`timeout 480 python3 -u -c "$1" "$2" > /tmp/reconnect.log 2>&1 </dev/null &`,
-			"sh", profileReconnectClient, client.identity.User())
-		id = harness.WaitClientFile(t, ctx, client.ctr, "/tmp/before", log)
+			`timeout 480 python3 -u -c "$1" "$2" > "$3" 2>&1 </dev/null &`,
+			"sh", probe, client.identity.User(), log)
+		waitStages(beforeStages)
 	}
 
 	// Stop every MON for longer than a MON ticket lives. MON a's container
@@ -525,15 +548,9 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	t.Logf("all MONs back in quorum after %s offline, active and standby MGRs present", down)
-	if quincy {
+	if probe != "" {
 		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/resume")
-		for _, stage := range []string{"mon", "mgr", "renewed"} {
-			got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
-			if id == "" || got != id {
-				t.Fatalf("%s: librados instance changed from %q to %q", stage, id, got)
-			}
-			t.Logf("librados instance %s after MON restart: %s", id, stage)
-		}
+		waitStages(after)
 	}
 	expectClient("every MON restarted")
 	t.Logf("every MON was down for %s, longer than the %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
@@ -650,6 +667,10 @@ func checkProfileRenewal(t *testing.T, ctx context.Context, cluster *ceph.Contai
 // AES256K keys and 12-second tickets. It checks the native result, creates
 // the suite's identities and runs the daemon controls.
 func testMessengerClientSecureProfile(t *testing.T) {
+	runMessengerClientSecureProfile(t, "")
+}
+
+func runMessengerClientSecureProfile(t *testing.T, probe string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	image, roles := harness.IntegrationImages(t)
@@ -657,6 +678,9 @@ func testMessengerClientSecureProfile(t *testing.T) {
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
 	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	if version := harness.StaticFacts(cluster).CephVersion; probe != "" && version != "20.2.5" {
+		t.Skipf("held-session comparison requires Tentacle 20.2.5, got %s", version)
+	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
@@ -672,7 +696,7 @@ func testMessengerClientSecureProfile(t *testing.T) {
 	checkProfileClientModes(t, ctx, cluster, "mon.a", "secure")
 	// One session outlives two lifetimes of each ticket.
 	checkProfileRenewal(t, ctx, cluster, admin, 30)
-	exerciseProfileControls(t, ctx, cluster, identities, 12*time.Second)
+	exerciseProfileControls(t, ctx, cluster, identities, 12*time.Second, probe)
 }
 
 // testMessengerClientModeRejection starts three MONs and two MGRs on
