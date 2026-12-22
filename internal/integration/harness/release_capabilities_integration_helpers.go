@@ -35,6 +35,8 @@ const (
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
 	CapabilityMessengerDump capabilityID = "messenger dump"
+	// CapabilityRGWAccounts selects native account creation.
+	CapabilityRGWAccounts capabilityID = "RGW accounts"
 	// CapabilityRGWQueue selects the persistent queue reader.
 	CapabilityRGWQueue capabilityID = "persistent topic queue observation before Ceph 19"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
@@ -123,6 +125,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:     CapabilityMessengerDump,
 		Detect: detectMessengerDump,
 	},
+	CapabilityRGWAccounts: {
+		ID:       CapabilityRGWAccounts,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		refusal:  "RGW accounts require Ceph 19 or later",
+	},
 	CapabilityRGWQueue: {
 		ID:          CapabilityRGWQueue,
 		Releases:    map[int]bool{19: true, 20: true, 21: true},
@@ -137,11 +145,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
 	},
 	CapabilityRGWUserRateLimit: {
-		ID: CapabilityRGWUserRateLimit,
+		ID:       CapabilityRGWUserRateLimit,
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
 		// No tool reveals it: the policy is stored and read back, and
 		// requests the user signs are still admitted.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
-		refusal:  "RGW user-scope rate limits need Ceph 20 or later",
+		refusal:  "Squid (Ceph 19)",
 	},
 	CapabilityCephFSStandbyIsolation: {
 		ID:       CapabilityCephFSStandbyIsolation,

@@ -76,6 +76,9 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 		t.Fatal(err)
 	}
 	owned, err := account.Create(ctx, link.Source, account.Config{Name: "tc-sync-account"})
+	if accountCreationRefused(t, ctx, source, owned, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
