@@ -181,7 +181,21 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 		t.Fatal("bucket policy permitted wrong bytes")
 	}
 	req(reader, http.MethodPut, bucket+"/denied-write", []byte("policy excludes write"), nil, http.StatusForbidden)
-	req(owner, http.MethodDelete, bucket+"?policy", nil, nil, http.StatusNoContent)
+	// Quincy reports a successful policy deletion as 200.
+	deleted := http.StatusNoContent
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWPolicyDeleteNoContent) {
+		deleted = http.StatusOK
+	}
+	if body, _ := req(owner, http.MethodDelete, bucket+"?policy", nil, nil, deleted); len(body) != 0 {
+		t.Fatalf("policy deletion returned a body: %s", body)
+	}
+	missing, _ := req(owner, http.MethodGet, bucket+"?policy", nil, nil, http.StatusNotFound)
+	var policyError struct {
+		Code string `xml:"Code"`
+	}
+	if xml.Unmarshal(missing, &policyError) != nil || policyError.Code != "NoSuchBucketPolicy" {
+		t.Fatalf("bucket policy after deletion: %s", missing)
+	}
 	req(reader, http.MethodGet, bucket+"/multipart", nil, nil, http.StatusForbidden)
 	req(owner, http.MethodDelete, bucket+"/multipart", nil, nil, http.StatusNoContent)
 	req(owner, http.MethodDelete, bucket, nil, nil, http.StatusNoContent)
