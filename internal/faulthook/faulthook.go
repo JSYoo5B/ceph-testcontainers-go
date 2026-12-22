@@ -98,6 +98,7 @@ type hooks interface {
 	CheckPoolID(ctx context.Context, c *ceph.Container, expected ceph.PoolState) error
 	OwnedOSD(c *ceph.Container, id int) bool
 	BlueStore(c *ceph.Container) bool
+	CheckBlockDeviceOSD(c *ceph.Container) error
 	OSDIOStore(c *ceph.Container, osd *ceph.OSDContainer) (string, error)
 	StartupTimeout(c *ceph.Container) time.Duration
 	Terminated() (native, cluster error)
@@ -249,6 +250,9 @@ type BlockDevice struct {
 	Major, Minor uint32
 	SizeBytes    int64
 }
+
+// CheckBlockDeviceOSD checks the default placement and storage before reservation.
+func CheckBlockDeviceOSD(c *ceph.Container) error { return get().CheckBlockDeviceOSD(c) }
 
 // AddBlockDeviceOSD adds one OSD whose BlueStore main device is device, in the
 // cluster's default placement, and waits for it to be up and in. The cluster

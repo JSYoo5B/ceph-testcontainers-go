@@ -60,9 +60,6 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if err := c.prepareMonitorCapacity(ctx, "a"); err != nil {
-		return nil, err
-	}
 	if c.settings.monitorVolume {
 		// The first generation of the store starts the MON.
 		gens := c.monitorGenerations("a", func(ports []int) []testcontainers.ContainerCustomizer {
@@ -86,6 +83,11 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 	return c.startMonitorRetryingPorts(ctx, monitorPortStart{
 		host: c.settings.hostNetwork,
 		attempt: func(ctx context.Context) (testcontainers.Container, bool, error) {
+			// A failed bootstrap can persist its lost port in store.db.
+			if err := c.prepareMonitorCapacity(ctx, "a"); err != nil {
+				return nil, false, err
+			}
+
 			if !c.settings.hostNetwork {
 				mon, err := create(ctx, nil)
 				if err != nil {

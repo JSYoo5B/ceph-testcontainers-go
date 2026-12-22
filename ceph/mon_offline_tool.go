@@ -15,9 +15,10 @@ import (
 // compatible official or custom toolkit may also be supplied. Its tools must
 // match the retained store version.
 type MonitorOfflineTool struct {
-	detached *DetachedMonitor
-	tool     *offlineStoreTool
-	closed   bool
+	detached   *DetachedMonitor
+	tool       *offlineStoreTool
+	closed     bool
+	inspection bool // owned by coordinated Reopen
 }
 
 // OpenOfflineTool attaches image to this offline MON's store. At most one tool

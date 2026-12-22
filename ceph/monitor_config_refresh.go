@@ -182,11 +182,11 @@ func (t monitorTopology) monitorConfigTargets(ctx context.Context, control testc
 		}
 	}
 	add("client", client)
-	if t.firstMonitorStands() && removedName != "a" {
+	if t.firstMonitorStands() && removedName != "a" && !t.removedMonitors["a"] {
 		add("mon.a", t.first)
 	}
 	for name, mon := range t.roster.eachMonitor() {
-		if mon != nil && name != removedName {
+		if mon != nil && name != removedName && !t.removedMonitors[name] {
 			add("mon."+name, mon.Container)
 		}
 	}

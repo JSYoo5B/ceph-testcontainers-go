@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
@@ -127,7 +128,11 @@ func TestCoordinatedMonitorOutageFencesPartialGroups(t *testing.T) {
 	last.ready = false
 	_, err = first.OpenOfflineTool(t.Context(), "image")
 	refused(err)
-	refused(g.Reopen(t.Context()))
+	err = g.Reopen(t.Context())
+	refused(err)
+	if !strings.Contains(err.Error(), "Terminate") || strings.Contains(err.Error(), "retry Detach") {
+		t.Fatal(err)
+	}
 	last.ready = true
 	last.tool = &MonitorOfflineTool{}
 	refused(g.Reopen(t.Context()))
@@ -174,5 +179,41 @@ func TestRecoveryOSDRejectsUnpreparedAndChangedGenerations(t *testing.T) {
 	refuse(d)
 	if reads != f.control.keyReads || d.offlineTool != nil || d.reopened {
 		t.Fatal("offline rejection queried the MON key or consumed the OSD")
+	}
+}
+
+func TestRecoveryInspectionFailures(t *testing.T) {
+	for _, reason := range []string{"store.db", "keyring", "kv_backend"} {
+		_, err := inspectionOutput("sh", NativeCommandResult{ExitCode: 64, Stdout: []byte(reason)})
+		if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), reason) {
+			t.Fatal(reason, err)
+		}
+	}
+	for _, code := range []int{1, 2, 3, 64, 139} {
+		_, err := inspectionOutput("sh", NativeCommandResult{ExitCode: code, Stderr: []byte("RocksDB unavailable")})
+		var failure *NativeFailure
+		if errors.Is(err, ErrInvalidRequest) || !errors.As(err, &failure) || failure.ExitCode != code || !strings.Contains(failure.Reason, "RocksDB") {
+			t.Fatal(code, err)
+		}
+	}
+	for _, r := range []NativeCommandResult{{TimedOut: true}, {StdoutTruncated: true}, {StderrTruncated: true}} {
+		if _, err := inspectionOutput("sh", r); !errors.Is(err, ErrNativeCommandIncomplete) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReopenPreservesRefreshedControlBeforeStoreCheck(t *testing.T) {
+	c, control := newMonitorConfigFixture()
+	store, err := c.monStores.Begin("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No endpoint: stop at the offline volume check, before Docker.
+	store.Phase = monstore.Bound
+	d := &DetachedMonitor{cluster: c, name: "b", store: store, ready: true, survivors: "[v2:192.0.2.1:3300]"}
+	c.monitorTopology().recordDetachedMonitor(d)
+	if _, err := d.Reopen(t.Context()); err == nil || !strings.Contains(err.Error(), "not exclusively offline") || control.writes != 0 || control.reads != 0 {
+		t.Fatalf("Reopen touched the current control file before checking the store: reads=%d writes=%d err=%v", control.reads, control.writes, err)
 	}
 }

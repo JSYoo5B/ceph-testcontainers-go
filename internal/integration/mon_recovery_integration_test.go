@@ -223,17 +223,27 @@ with rados.Rados(name="client.drill",conffile="/etc/ceph/ceph.conf",conf={"keyri
 		run(tool.Run, nil, "sh", "-ec", "rm -rf /store/store.db && cp -a /work/db/store.db /store/store.db")
 		check(tool.Close(ctx))
 	}
-	for _, fault := range []struct{ damage, repair string }{
-		{"echo leveldb > /store/kv_backend", "echo rocksdb > /store/kv_backend"},
-		{"mv /store/keyring /store/keyring.orig; echo invalid > /store/keyring", "mv /store/keyring.orig /store/keyring"},
-		{"ceph-kvstore-tool rocksdb /store/store.db rm mkfs monmap", "rm -rf /store/store.db; cp -a /work/db/store.db /store/store.db"},
+	for _, fault := range []struct {
+		damage, repair string
+		want           error
+	}{
+		{"echo leveldb > /store/kv_backend", "echo rocksdb > /store/kv_backend", ceph.ErrInvalidRequest},
+		{"mv /store/keyring /store/keyring.orig; echo invalid > /store/keyring", "mv /store/keyring.orig /store/keyring", ceph.ErrInvalidRequest},
+		{"ceph-kvstore-tool rocksdb /store/store.db rm mkfs monmap", "rm -rf /store/store.db; cp -a /work/db/store.db /store/store.db", ceph.ErrNativeFailure},
 	} {
 		tool, err := members[0].OpenOfflineTool(ctx, toolImage)
 		check(err)
 		run(tool.Run, nil, "sh", "-ec", fault.damage)
 		check(tool.Close(ctx))
-		if err := group.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
-			t.Fatalf("incompatible store not refused: %v", err)
+		err = group.Reopen(ctx)
+		if !errors.Is(err, fault.want) {
+			t.Fatalf("damaged store: got %v, want %v", err, fault.want)
+		}
+		if fault.want == ceph.ErrNativeFailure {
+			var failure *ceph.NativeFailure
+			if !errors.As(err, &failure) || failure.ExitCode == 0 || errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("missing native read failure: %v", err)
+			}
 		}
 		tool, err = members[0].OpenOfflineToolWithWorkspace(ctx, toolImage, "recovery")
 		check(err)

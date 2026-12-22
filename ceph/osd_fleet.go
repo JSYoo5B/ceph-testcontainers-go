@@ -486,7 +486,7 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 	}
 	if osd.Container != nil {
 		stopTimeout := 10 * time.Second
-		if err := osd.Stop(ctx, &stopTimeout); err != nil {
+		if err := osd.Stop(ctx, &stopTimeout); !onlyMissingHostResource(err) {
 			return fmt.Errorf("stop %s: %w", name, err)
 		}
 	}
