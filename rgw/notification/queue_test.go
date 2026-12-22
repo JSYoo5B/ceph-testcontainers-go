@@ -367,7 +367,8 @@ func TestQueueRefusesClustersBeforeSquid(t *testing.T) {
 	g, f := newFixture(persistentReplies(""))
 	testhelper.TestSetCephVersion(g.Cluster, "18.2.4")
 	var failure *ceph.OperationError
-	if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &failure) || failure.Version != "18.2.4" || len(f.calls) != 0 {
+	if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); errors.Is(err, ceph.ErrUnsupported) || !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &failure) ||
+		failure.Kind != ceph.ErrNotImplemented || failure.Target != "cluster" || failure.Capability != "persistent topic queue observation before Ceph 19" || failure.Version != "18.2.4" || len(f.calls) != 0 {
 		t.Fatalf("pre-Squid cluster: %v after %d commands", err, len(f.calls))
 	}
 }

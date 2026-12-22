@@ -68,8 +68,8 @@ type DirectoryAdditionStatus struct {
 // pending receipt remains and no duplicate is dispatched.
 //
 // The native directory policy is read with the MGR command fs snapshot mirror
-// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
-// list it, BeginDirectoryAddition returns ceph.ErrUnsupported before any change.
+// ls. The fixture has no omap fallback. If the active source MGR does not
+// list it, BeginDirectoryAddition returns ceph.ErrNotImplemented before any change.
 //
 //purpose:construction,condition
 func (mirror *Container) BeginDirectoryAddition(ctx context.Context, directory string) (*DirectoryAddition, error) {

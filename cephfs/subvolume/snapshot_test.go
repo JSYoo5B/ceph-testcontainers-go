@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 func snapshotFixture(t *testing.T) (*fstest.Filesystem, *poolFixtureContainer, *Subvolume, *Snapshot) {
@@ -258,11 +259,13 @@ func TestCephFSSnapshotRefusesAManagerWithoutSnapshotPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testhelper.TestSetCephVersion(fs.Core.Cluster(), "19.2.3")
 	ctr.Output[mgrcommand.DescriptionsCommand] = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
 	check := func(name string, err error) {
 		t.Helper()
 		var refusal *ceph.OperationError
-		if !errors.As(err, &refusal) || refusal.Kind != ceph.ErrUnsupported || refusal.Capability != "fs subvolume snapshot getpath" ||
+		if !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrNotImplemented) || errors.Is(err, ceph.ErrUnsupported) || refusal.Kind != ceph.ErrNotImplemented ||
+			refusal.Target != "cluster" || refusal.Version != "19.2.3" || refusal.Capability != "snapshot path lookup without fs subvolume snapshot getpath" ||
 			!strings.Contains(err.Error(), "Squid 19.2.4 and later") {
 			t.Fatalf("%s: %v", name, err)
 		}
