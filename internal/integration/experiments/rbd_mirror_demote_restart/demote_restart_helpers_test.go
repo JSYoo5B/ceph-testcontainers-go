@@ -3,6 +3,7 @@
 package rbd_mirror_demote_restart_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,19 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
+
+const demotionObjectBytes = 256 << 10
+
+// The saved cursor alone does not prove the interruption caught a copy.
+// The prefix must have arrived and the object at the cursor must still be old.
+func interruptedCheckpoint(checkpoint uint64, atKill, before, after []byte) bool {
+	if checkpoint == 0 || len(atKill) != len(before) || len(before) != len(after) || checkpoint >= uint64(len(before)/demotionObjectBytes) {
+		return false
+	}
+	start := int(checkpoint) * demotionObjectBytes
+	end := start + demotionObjectBytes
+	return bytes.Equal(atKill[:start], after[:start]) && bytes.Equal(atKill[start:end], before[start:end]) && !bytes.Equal(before[start:end], after[start:end])
+}
 
 // rbdMirrorSnapshot binds a receiver copy to a local snapshot and the source
 // mirror snapshot it is copying.
