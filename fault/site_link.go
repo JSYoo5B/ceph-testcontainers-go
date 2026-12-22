@@ -2,6 +2,7 @@ package fault
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -50,17 +51,25 @@ type siteSender struct {
 }
 type sitePlan map[siteSender][]NetworkPeer
 
-func (p sitePlan) add(ctx context.Context, sender, receiver siteSender) error {
-	backend := dockerNetemBackend{}
-	state, err := backend.target(ctx, receiver.id, receiver.network)
+func (s siteSender) inspect(ctx context.Context) (nshelper.Target, error) {
+	state, err := (dockerNetemBackend{}).target(ctx, s.id, s.network)
+	return state, s.check(ctx, state, err)
+}
+
+func (s siteSender) check(ctx context.Context, state nshelper.Target, err error) error {
 	if err != nil {
-		return err
+		return faulthook.ClassifyDocker(ctx, fmt.Errorf("inspect site endpoint %s on %s: %w", s.id, s.network, err))
 	}
 	if err := admitNetemTarget(state); err != nil {
-		return err
+		return fmt.Errorf("site endpoint %s on %s: %w", s.id, s.network, err)
 	}
-	if !state.Address.Is4() {
-		return nshelper.InvalidRequest("missing IPv4 peer attachment")
+	return nil
+}
+
+func (p sitePlan) add(ctx context.Context, sender, receiver siteSender) error {
+	state, err := receiver.inspect(ctx)
+	if err != nil {
+		return err
 	}
 	peer := NetworkPeer{Addr: state.Address}
 	if !slices.Contains(p[sender], peer) {
@@ -153,6 +162,7 @@ func (p sitePlan) connect(ctx context.Context, a, b siteSender, direction Networ
 
 // ApplySiteLinkProfile shapes selected replication paths on IPv4 bridges.
 // Outbound means From to To, including replies. Rate is per sending interface.
+// Each sending interface accepts at most MaxNetworkPeers distinct peers.
 // Restore every non-nil lease, including on error. Restore before adding or
 // restarting daemons, then take a new snapshot.
 //
@@ -181,17 +191,12 @@ func ApplySiteLinkProfile(ctx context.Context, link SiteLink, profile NetworkPro
 		}
 	}
 	profile.Direction = Outbound
-	backend := dockerNetemBackend{}
 	for s, peers := range plan {
 		profile.Peers = peers
 		if err := validateProfile(profile, false); err != nil {
 			return nil, err
 		}
-		state, err := backend.target(ctx, s.id, s.network)
-		if err != nil {
-			return nil, err
-		}
-		if err := admitNetemTarget(state); err != nil {
+		if _, err := s.inspect(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -199,6 +204,7 @@ func ApplySiteLinkProfile(ctx context.Context, link SiteLink, profile NetworkPro
 	for s, peers := range plan {
 		profile.Peers = peers
 		part, err := holdEndpoint(ctx, s.cluster, s.network, s.id, func() (*NetworkProfileLease, error) {
+			backend := dockerNetemBackend{label: faulthook.OwnedLabel(s.cluster)}
 			return applyEndpointProfile(ctx, backend, s.id, s.network, profile, false)
 		})
 		if part != nil {

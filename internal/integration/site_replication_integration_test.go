@@ -17,6 +17,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -191,6 +192,7 @@ func siteReplication(t *testing.T, zoned bool) {
 		siteCleanup(t, paced.Restore)
 	}
 	siteCheck(t, err)
+	checkSiteHelperOwners(t, ctx, source, paced)
 	for _, profile := range paced.Profiles {
 		state, err := profile.Status(ctx)
 		siteCheck(t, err)
@@ -280,6 +282,15 @@ func siteReplication(t *testing.T, zoned bool) {
 			siteCleanup(t, held.Restore)
 		}
 		siteCheck(t, err)
+		refused, err := fault.CrashSite(ctx, fault.Site{local, source})
+		if refused != nil || err == nil {
+			t.Fatalf("crash reached an earlier cluster before refusal: %v %v", refused, err)
+		}
+		state, err := local.Container.State(ctx)
+		siteCheck(t, err)
+		if !state.Running {
+			t.Fatal("refused site crash killed the first cluster's MON")
+		}
 		partial, err := fault.PauseSite(ctx, fault.Site{local, source})
 		if partial != nil {
 			siteCleanup(t, partial.Restore)
@@ -344,6 +355,60 @@ func siteReplication(t *testing.T, zoned bool) {
 		}
 		next = remote.write(int(next[0]) + 5)
 		remote.verify(next)
+	}
+	mgr := harness.ManagerHandle(t, ctx, source, "a")
+	id := mgr.GetContainerID()
+	checkPeer := func(want bool) {
+		t.Helper()
+		layout, err := destination.Zones(ctx)
+		siteCheck(t, err)
+		found := false
+		for _, z := range layout.Zones {
+			for _, m := range z.Members {
+				found = found || m.ContainerID == id
+			}
+		}
+		if found != want || len(layout.Unzoned) != 0 {
+			t.Fatalf("peer enrolled %t, want %t, unzoned %v", found, want, layout.Unzoned)
+		}
+	}
+	checkPeer(true)
+	siteCheck(t, mgr.Stop(ctx, nil))
+	checkPeer(false)
+	harness.RegionalClient(t, ctx, destination, "b")
+	siteCheck(t, mgr.Start(ctx))
+	checkPeer(true)
+	_, err = source.AddManager(ctx, "replacement")
+	siteCheck(t, err)
+	siteCheck(t, mgr.Remove(ctx))
+	checkPeer(false)
+}
+
+func checkSiteHelperOwners(t *testing.T, ctx context.Context, source *ceph.Container, lease *fault.SiteLinkLease) {
+	t.Helper()
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	siteCheck(t, err)
+	defer func() { _ = docker.Close() }()
+	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{Filters: mobycl.Filters{}.Add("label", "org.testcontainers.ceph.role=netem-helper")})
+	siteCheck(t, err)
+	// Both outbound paths send from source. The mirror owns its daemon,
+	// so read the cluster label from the source MON.
+	mon, err := docker.ContainerInspect(ctx, source.GetContainerID(), mobycl.ContainerInspectOptions{})
+	siteCheck(t, err)
+	owner := mon.Container.Config.Labels[regionalOwnerLabel]
+	for _, profile := range lease.Profiles {
+		found := false
+		for _, h := range list.Items {
+			if h.HostConfig.NetworkMode == "container:"+profile.ContainerID {
+				found = true
+				if owner == "" || h.Labels[regionalOwnerLabel] != owner {
+					t.Fatal("site helper does not belong to the sender's cluster")
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("no helper for sender %s", profile.ContainerID)
+		}
 	}
 }
 
