@@ -38,9 +38,10 @@ func (detachedMonitorsLabel) Format(f fmt.State, _ rune) {
 func (g *DetachedMonitors) Monitors() []*DetachedMonitor { return slices.Clone(g.members) }
 
 // DetachMonitors stops every volume-backed MON without removing membership.
-// Capture the live monmap and credentials needed for rebuild first. The CLI
-// will be unavailable until Reopen. On partial removal terminate the cluster.
-// Detached OSDs stay detached.
+// The CLI will be unavailable until Reopen. This group cannot open any OSD.
+// For a rebuild from OSDs, use [Container.DetachMonitorsForRecovery] instead.
+// If a group is returned with an error, even on the first stop, the only
+// recovery is [Container.Terminate].
 //
 //purpose:condition,lifetime
 func (c *Container) DetachMonitors(ctx context.Context) (*DetachedMonitors, error) {
@@ -50,7 +51,8 @@ func (c *Container) DetachMonitors(ctx context.Context) (*DetachedMonitors, erro
 // DetachMonitorsForRecovery checks each supplied detached OSD against live
 // quorum before stopping the MONs as in DetachMonitors. Save maps and keys
 // first. Only these handles can open OSD tools through the returned group.
-// Terminate the cluster after partial detach.
+// If a group is returned with an error, even on the first stop, the only
+// recovery is [Container.Terminate].
 //
 //purpose:condition,lifetime
 func (c *Container) DetachMonitorsForRecovery(ctx context.Context, stores ...*DetachedOSD) (*DetachedMonitors, error) {
@@ -121,7 +123,7 @@ func (c *Container) detachMonitors(ctx context.Context, stores []*DetachedOSD) (
 	}
 	for _, d := range g.members {
 		if err := c.stopRetainedMonitor(ctx, d, true); err != nil {
-			return g, err
+			return g, fmt.Errorf("coordinated detach failed at mon.%s; call Terminate on the cluster: %w", d.name, err)
 		}
 	}
 	return g, nil
@@ -149,7 +151,8 @@ func (g *DetachedMonitors) checkGroup(c *Container, requireClosed bool) error {
 
 // Reopen validates all stores, starts retained generations at their original
 // addresses and waits for every member to join the original cluster. Close
-// all tools first. A validation failure permits repair after tool cleanup.
+// all caller-owned tools first. If an internal inspection tool failed to
+// close, retry Reopen to finish its cleanup before validation.
 // After partial startup terminate the cluster. OSD and manager recovery and
 // restoration of lost configuration remain explicit test steps.
 //
@@ -163,6 +166,13 @@ func (g *DetachedMonitors) Reopen(ctx context.Context) error {
 		return err
 	}
 	defer c.mu.Unlock()
+	for _, d := range g.members {
+		if tool := d.tool; tool != nil && tool.inspection {
+			if err := tool.closeLocked(ctx); err != nil {
+				return fmt.Errorf("close previous mon.%s inspection tool: %w", d.name, err)
+			}
+		}
+	}
 	if err := g.checkGroup(c, true); err != nil {
 		return err
 	}
@@ -209,14 +219,20 @@ func (g *DetachedMonitors) Reopen(ctx context.Context) error {
 // first startup. An existing store uses the last committed monmap.
 const recoveryStoreCheck = `set -eu
 cd /store
-test -d store.db && test ! -L store.db || exit 1
-test -f keyring && test ! -L keyring || exit 2
+refuse() { printf '%s' "$1"; exit 64; }
+test -d store.db && test ! -L store.db || refuse store.db
+test -f keyring && test ! -L keyring || refuse keyring
 if test -e kv_backend || test -L kv_backend; then
- test -f kv_backend && test ! -L kv_backend && test "$(cat kv_backend)" = rocksdb || exit 3
+ test -f kv_backend && test ! -L kv_backend || refuse kv_backend
+ backend=$(cat kv_backend)
+ test "$backend" = rocksdb || refuse kv_backend
 fi
-if ceph-kvstore-tool rocksdb store.db exists monmap last_committed >/dev/null; then
+if result=$(ceph-kvstore-tool rocksdb store.db exists monmap last_committed); then
  ceph-monstore-tool /store get monmap -- --out /tmp/map >/dev/null
 else
+ code=$?
+ # Only a confirmed missing key selects the freshly rebuilt store.
+ test "$code" = 1 && test "$result" = "(monmap, last_committed) does not exist" || exit "$code"
  ceph-kvstore-tool rocksdb store.db get mkfs monmap out /tmp/map >/dev/null
 fi
 cat /tmp/map`
@@ -224,6 +240,7 @@ cat /tmp/map`
 func (d *DetachedMonitor) validateRecoveryStore(ctx context.Context) (err error) {
 	tool, err := d.attachTool(ctx, d.image, offlineWorkspace{})
 	if tool != nil {
+		tool.inspection = true
 		defer func() { err = errors.Join(err, tool.closeLocked(context.WithoutCancel(ctx))) }()
 	}
 	if err != nil {
@@ -236,10 +253,7 @@ func (d *DetachedMonitor) validateRecoveryStore(ctx context.Context) (err error)
 		if err != nil {
 			return nil, err
 		}
-		if !r.Complete() || r.ExitCode != 0 {
-			return nil, invalidRequest("MON store inspection failed (exit %d)", r.ExitCode)
-		}
-		return r.Stdout, nil
+		return inspectionOutput(args[0], r)
 	}
 	data, err := run("sh", "-ec", recoveryStoreCheck)
 	if err != nil {
@@ -257,4 +271,26 @@ func (d *DetachedMonitor) validateRecoveryStore(ctx context.Context) (err error)
 		return invalidRequest("MON keyring mismatch")
 	}
 	return nil
+}
+
+// Only the check script emits a refusal token. Never interpret keyring
+// contents or a native exit code alone as a refusal.
+func inspectionOutput(program string, r NativeCommandResult) ([]byte, error) {
+	if !r.Complete() {
+		return nil, ErrNativeCommandIncomplete
+	}
+	if r.ExitCode == 0 {
+		return r.Stdout, nil
+	}
+	if program == "sh" && r.ExitCode == 64 {
+		switch string(r.Stdout) {
+		case "store.db":
+			return nil, invalidRequest("missing or unsafe MON store.db directory")
+		case "keyring":
+			return nil, invalidRequest("missing or unsafe MON keyring file")
+		case "kv_backend":
+			return nil, invalidRequest("unsafe or non-RocksDB MON kv_backend")
+		}
+	}
+	return nil, nativeFailure(program, r.ExitCode, nil, r.Stderr)
 }

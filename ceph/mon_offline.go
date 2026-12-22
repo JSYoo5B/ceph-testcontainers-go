@@ -154,6 +154,9 @@ func (c *Container) currentDetachedMonitor(d *DetachedMonitor) error {
 		return invalidRequest("detached MON handle is stale or belongs to another cluster")
 	}
 	if !d.ready || d.store.Phase != monstore.Bound || d.store.Attachment != nil {
+		if d.group != nil {
+			return invalidRequest("incomplete coordinated detach; call Terminate on the cluster")
+		}
 		return invalidRequest("monitor %s detachment is incomplete or its store has a generation attached; retry Detach or terminate the cluster", d.name)
 	}
 	return nil
@@ -198,9 +201,8 @@ func (d *DetachedMonitor) Reopen(ctx context.Context, opts ...DaemonOptions) (*M
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := c.offlineMonitorControl(ctx, d); err != nil {
-		return nil, err
-	}
+	// Detach already selected survivors. A later membership refresh may
+	// have replaced all of them in the control configuration.
 	if _, err := d.store.OfflineVolume(ctx); err != nil {
 		return nil, err
 	}
