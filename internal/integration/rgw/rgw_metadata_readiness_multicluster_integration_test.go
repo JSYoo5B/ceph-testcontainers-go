@@ -108,25 +108,29 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 		t.Fatalf("stop metadata-only watch: %v", err)
 	}
 	watchCancel()
-	t.Log("checking selected-source readiness while zone c is isolated")
-	// Allow a complete 30-second attempt before the caller deadline.
-	dataCtx, dataCancel := context.WithTimeout(ctx, 45*time.Second)
+	target.Request(t, ctx, http.MethodGet, bucket+"/isolated", nil, http.StatusNotFound)
+	// Freeze b before reconnecting c. The combined native status command
+	// needs c's endpoint to compare logs, while b must not consume the
+	// pending write. Its CLI remains up separately from the gateway.
+	grace := 5 * time.Second
+	if err := targetZone.Gateway.Stop(ctx, &grace); err != nil {
+		t.Fatal(err)
+	}
+	if err := cut.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dataCtx, dataCancel := context.WithTimeout(ctx, 15*time.Second)
 	isolated, err := fixture.WaitSyncReady(dataCtx, "b", "c")
 	dataCancel()
 	if !errors.Is(err, context.DeadlineExceeded) || !isolated.Metadata.CaughtUp ||
 		isolated.PeriodID != before.PeriodID || isolated.RealmEpoch != before.RealmEpoch ||
 		!slices.ContainsFunc(isolated.DataSources, func(s multisite.DataSyncStatus) bool {
-			return s.SourceZone == sourceZone.Name && s.SourceZoneID == sourceZone.ID && !s.CaughtUp
+			return s.SourceZone == sourceZone.Name && s.SourceZoneID == sourceZone.ID && !s.CaughtUp && s.BehindShards > 0
 		}) {
-		t.Fatalf("expected current metadata and isolated source c behind: %+v, %v", isolated, err)
+		t.Fatalf("expected current metadata and pending shards from c: %+v, %v", isolated, err)
 	}
-	target.Request(t, ctx, http.MethodGet, bucket+"/isolated", nil, http.StatusNotFound)
-	// Stop the consumer of fresh metadata without disconnecting its CLI client
-	// from the master. A complete comparison now has to report real lag.
-	grace := 5 * time.Second
-	if err := targetZone.Gateway.Stop(ctx, &grace); err != nil {
-		t.Fatal(err)
-	}
+	t.Logf("selected source lag after the cut: %+v", isolated.DataSources)
+	// A fresh metadata write must now put the stopped consumer behind too.
 	const fresh = "/tc-rgw-metadata-scope-fresh"
 	master.Request(t, ctx, http.MethodPut, fresh, nil, http.StatusOK)
 	staleCtx, staleCancel := context.WithTimeout(ctx, 8*time.Second)
@@ -139,10 +143,6 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	}
 	t.Log("metadata-only readiness reported genuine lag after a new master metadata write")
 	if err := targetZone.Gateway.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Log("restoring zone c and waiting for selected-source convergence")
-	if err := cut.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	after, err := fixture.WaitSyncReady(ctx, "b", "c")
