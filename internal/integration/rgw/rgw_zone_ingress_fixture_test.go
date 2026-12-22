@@ -44,8 +44,8 @@ func TestIngressRejectsDelayOnUnselectedCrossZonePath(t *testing.T) {
 }
 
 func TestIngressWatcherInstance(t *testing.T) {
-	watchers := []ceph.ObjectWatcher{{Address: "172.18.0.8:0/1", ClientID: 4157}, {Address: "172.18.0.9:0/2", ClientID: 4172}}
-	a, b := netip.MustParseAddr("172.18.0.8"), netip.MustParseAddr("172.18.0.9")
+	watchers := []ceph.ObjectWatcher{{Address: "192.0.2.8:0/1", ClientID: 4157}, {Address: "192.0.2.9:0/2", ClientID: 4172}}
+	a, b := netip.MustParseAddr("192.0.2.8"), netip.MustParseAddr("192.0.2.9")
 	for decimal, want := range map[bool][2]string{false: {"103d", "104c"}, true: {"4157", "4172"}} {
 		first, err := ingressWatcherInstance(watchers, a, decimal)
 		if err != nil || first != want[0] {
