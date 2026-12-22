@@ -1330,6 +1330,29 @@ func testRegionalZoneAttachmentDrift(t *testing.T) {
 		}
 	}
 	control()
+	cut, err := fault.InterruptNetwork(ctx, cluster, client, ceph.PublicNetworkPlane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docker can reuse the disconnected address. Release it before Restore.
+	joined := harness.RegionalClient(t, ctx, cluster, "a")
+	if err := joined.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := cut.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	control()
+	inspection, err = docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := docker.NetworkConnect(ctx, facts.ClusterNetworkName, mobycl.NetworkConnectOptions{Container: id}); err != nil {
 		t.Fatal(err)
 	}
@@ -1356,6 +1379,8 @@ func testRegionalZoneAttachmentDrift(t *testing.T) {
 }
 
 func testRegionalZonePoolAndVolumeMonitor(t *testing.T) {
+	t.Run("detached", testZonedMonitorDetach)
+	t.Run("exits", testZonedDaemonExits)
 	ctx := t.Context()
 	cluster := harness.NewRegionalCluster(t, ceph.Run,
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),
@@ -1386,5 +1411,74 @@ func testRegionalZonePoolAndVolumeMonitor(t *testing.T) {
 	state, err := pool.Status(ctx)
 	if err != nil || state.Size != 2 || state.MinSize != 2 {
 		t.Fatalf("regional replication after placement changes: %+v, %v", state, err)
+	}
+}
+
+func testZonedMonitorDetach(t *testing.T) {
+	ctx := t.Context()
+	zones := harness.RegionalZoneConfig(t).WithZones("a", "b", "c").WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"})
+	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()), ceph.WithZoneConfig(zones), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialOSDs()))
+	group, err := c.DetachMonitors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Reopen(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mons, err := c.Monitors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mons {
+		if m.DaemonName != "b" {
+			continue
+		}
+		d, err := m.Detach(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := harness.RegionalClient(t, ctx, c, "b")
+		if err := joined.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Reopen(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatal("missing reopened mon.b")
+}
+
+func testZonedDaemonExits(t *testing.T) {
+	ctx := t.Context()
+	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(harness.RegionalZoneConfig(t)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
+	osds, err := c.OSDs(ctx)
+	if err != nil || len(osds) != 2 {
+		t.Fatalf("OSDs: %v %v", osds, err)
+	}
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = docker.Close() }()
+	for range 2 {
+		for _, o := range osds {
+			if _, err := docker.ContainerKill(ctx, o.GetContainerID(), mobycl.ContainerKillOptions{Signal: "KILL"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, o := range osds {
+			if err := o.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		layout, err := c.Zones(ctx)
+		if err != nil || len(layout.Unzoned) != 0 {
+			t.Fatalf("after restart: %v %v", layout.Unzoned, err)
+		}
+		for _, o := range osds {
+			harness.ZoneMemberByContainer(t, layout, o.GetContainerID())
+		}
+		slices.Reverse(osds)
 	}
 }

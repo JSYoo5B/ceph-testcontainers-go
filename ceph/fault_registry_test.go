@@ -150,7 +150,7 @@ func TestFaultRegistryStaleTokenCannotTouchSuccessor(t *testing.T) {
 func TestFaultRegistryCompletionKindsReturnPreviousHandle(t *testing.T) {
 	for kind, want := range map[faultKind]string{
 		faultNetworkInterruption: "restore the existing endpoint interruption first",
-		faultContainerPause:      "resume the existing container pause first",
+		faultContainerPause:      "restore the existing pause or crash fault first",
 		faultCPULimit:            "restore the existing CPU limit of this container first",
 	} {
 		c := &Container{}

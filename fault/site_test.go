@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 )
 
 func TestSiteRequiresExplicitClusters(t *testing.T) {
@@ -34,5 +36,14 @@ func TestSiteRestoreContinuesAfterFailure(t *testing.T) {
 		if err := restore(t.Context()); !errors.Is(err, uncertain) || !slices.Equal(calls, []int{2, 1}) {
 			t.Fatalf("restore %v: %v", calls, err)
 		}
+	}
+}
+
+func TestSitePlanClassifiesEndpointInspection(t *testing.T) {
+	s := siteSender{id: "daemon", network: "peer-bridge"}
+	cause := errors.New("Docker unavailable")
+	err := s.check(t.Context(), nshelper.Target{}, cause)
+	if !errors.Is(err, cause) || !errors.Is(err, ceph.ErrEnvironmentUnavailable) || !strings.Contains(err.Error(), s.id) || !strings.Contains(err.Error(), s.network) {
+		t.Fatalf("site inspection error: %v", err)
 	}
 }

@@ -419,7 +419,7 @@ func TestZoneBoundaryRetainsUninspectedMemberUntilCleanupRetry(t *testing.T) {
 	daemon.agent, daemon.routes[dest] = monAgent, record
 	b := &zoneBoundary{docker: &testcontainers.DockerClient{Client: client}, enrolled: map[string]*zoneMemberState{id: member, owned: daemon}}
 
-	if err := b.dropStaleMembers(t.Context(), "joining", member.endpoint.addrs); err == nil {
+	if err := b.retireNamespacesLocked(t.Context()); err == nil {
 		t.Fatal("joining member claimed an address after an inconclusive inspection")
 	}
 	cluster := ownedCluster("cluster", docker)

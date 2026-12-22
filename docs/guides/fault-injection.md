@@ -201,10 +201,10 @@ The files are read with `cat` inside the target, so that read counts against
 the limit and the image must provide `cat`. This also works on desktop
 engines, whose cgroups live in a VM the test process cannot read.
 
-`Restore` refuses, and stays retryable, for a paused container (resume it
-first), a container that was restarted while limited, and settings changed
-outside the lease, which it does not overwrite. A stopped container only gets
-its settings back. Restore before stopping, restarting or pausing the target.
+Retry `Restore` after resuming a paused container or undoing outside changes
+to its settings. A stopped container only gets its settings back. After a
+restart under the limit, only removal or replacement of the container
+completes the lease. Restore before stopping, restarting or pausing the target.
 
 ## Limiting a container's memory
 

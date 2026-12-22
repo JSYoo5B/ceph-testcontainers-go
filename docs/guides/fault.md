@@ -22,6 +22,9 @@ after the cluster.
 1. **Start a cluster** with `ceph.Run` (and any service fixture the SUT needs).
 2. **Inject the fault** that the scenario needs:
    - `fault.Pause`: freeze every process of a daemon or client container.
+   - `fault.PauseSite`, `fault.CrashSite` and `fault.ApplySiteLinkProfile`:
+     [freeze or kill resident daemons or shape replication traffic](regional-zones.md#replication-and-site-faults).
+     These operations also work without zones.
    - `fault.ApplyCPULimit`: lower the CPU bandwidth of a running daemon or
      client container, so it answers late instead of not at all.
    - `fault.ApplyIOLimit`: lower read/write IOPS or bandwidth of a running

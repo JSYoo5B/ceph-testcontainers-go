@@ -367,26 +367,17 @@ func (b *zoneBoundary) enrollID(ctx context.Context, id string, peer bool) error
 	if len(addrs) == 0 {
 		return invalidRequest("zone member %s has no IPv4 address on the cluster's bridges", info.name)
 	}
+	if old := b.enrolled[id]; old != nil && old.startedAt == info.startedAt && !old.matchesAttachments(info, addrs) {
+		return invalidRequest("zone member %s changed its network attachments since enrollment: stop and start it to enroll again", old.endpoint.name)
+	}
+	if err := b.retireNamespacesLocked(ctx); err != nil {
+		return err
+	}
 	member := b.enrolled[id]
-	switch {
-	case member != nil && member.startedAt == info.startedAt && !member.matchesAttachments(info, addrs):
-		return invalidRequest("zone member %s changed its network attachments since enrollment: stop and start it to enroll again", member.endpoint.name)
-	case member.enrolledFor(info.startedAt):
+	if member.enrolledFor(info.startedAt) {
 		return nil
-	case member != nil && member.startedAt == info.startedAt:
-		// A retry of a partial enrollment of this start: the namespace keeps
-		// the agent and the routes already installed, and installing them
-		// again is a no-op.
-	default:
-		if member != nil {
-			// The previous start's namespace and its routes are gone.
-			if err := b.dropMember(ctx, id); err != nil {
-				return err
-			}
-		}
-		if err := b.dropStaleMembers(ctx, id, addrs); err != nil {
-			return err
-		}
+	}
+	if member == nil {
 		member = info.trackMember(id, b.owner, addrs)
 		b.enrolled[id] = member
 	}
@@ -455,73 +446,39 @@ func (b *zoneBoundary) routerAddrs() map[string]map[NetworkPlane]netip.Addr {
 	return out
 }
 
-// dropStaleMembers removes the records of members that share an address with
-// a joining container: Docker gives a stopped or removed container's address
-// to the next one, so such a member no longer has it.
-func (b *zoneBoundary) dropStaleMembers(ctx context.Context, joining string, addrs map[NetworkPlane]netip.Addr) error {
-	for _, id := range slices.Sorted(maps.Keys(b.enrolled)) {
-		if id == joining {
-			continue
-		}
-		member := b.enrolled[id]
-		shares := false
-		for _, addr := range member.endpoint.addrs {
-			shares = shares || slices.Contains(slices.Collect(maps.Values(addrs)), addr)
-		}
-		if !shares {
-			continue
-		}
-		_, info, err := b.inspectEndpoint(ctx, id)
-		if !onlyMissingHostResource(err) {
-			return err
-		}
-		if err == nil && info.running && info.startedAt == member.startedAt {
-			return fmt.Errorf("zone member %s is still running with an enrollment for an address of the joining container", member.endpoint.name)
-		}
-		if err := b.dropMember(ctx, id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// recoverEndpoint retires the entire set of vanished namespaces before
-// planning routes for the first restart. A stopped member's route agent
-// can still run after Docker has removed all its interfaces. Only surviving
-// namespaces need withdrawals. Retain each failed withdrawal for retry.
-func (b *zoneBoundary) recoverEndpoint(ctx context.Context, id string, peer bool) error {
-	if b == nil {
-		return nil
-	}
-	if err := b.retireNamespaces(ctx); err != nil {
-		return err
-	}
-	return b.enrollID(ctx, id, peer)
-}
-
-func (b *zoneBoundary) retireNamespaces(ctx context.Context) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return errClusterTerminated
-	}
+// retireNamespacesLocked invalidates the entire set before withdrawing any
+// route. A stopped container's agent may still run without its interfaces.
+// A disconnected plane loses its routes, but another plane can survive.
+func (b *zoneBoundary) retireNamespacesLocked(ctx context.Context) error {
 	var stale []string
 	for id, m := range b.enrolled {
-		_, info, err := b.inspectEndpoint(ctx, id)
+		addrs, info, err := b.inspectEndpoint(ctx, id)
 		if !onlyMissingHostResource(err) {
 			return err
 		}
-		if err != nil || !info.running || info.startedAt != m.startedAt {
-			stale = append(stale, id)
+		if err == nil && info.running && info.startedAt == m.startedAt {
+			if m.matchesAttachments(info, addrs) {
+				continue
+			}
+			// Drain only routes on interfaces that still exist.
+			maps.DeleteFunc(m.routes, func(_ netip.Addr, r zoneRouteRecord) bool {
+				return addrs[r.plane] != m.endpoint.addrs[r.plane] || info.endpointIDs[r.plane] != m.endpointIDs[r.plane]
+			})
+			m.routeCheckPending = len(m.routes) > 0
+		} else {
+			clear(m.routes)
+			m.routeCheckPending = false
 		}
-	}
-	for _, id := range stale {
-		m := b.enrolled[id]
 		m.complete = false
-		clear(m.routes)
 		clear(m.ifaces)
+		stale = append(stale, id)
 	}
 	slices.Sort(stale)
+	for _, id := range stale {
+		if err := b.drainMemberRoutesLocked(ctx, id, b.enrolled[id]); err != nil {
+			return err
+		}
+	}
 	for _, id := range stale {
 		if err := b.dropMember(ctx, id); err != nil {
 			return err

@@ -99,3 +99,39 @@ func (faultHooks) MirrorPeer(home, peer *Container, id string) bool {
 	defer r.Unlock()
 	return r.mirrors[id] == peer
 }
+
+// A source MGR can acquire peer bridges after creation, even without
+// zones at home. Keep those attachments across stops until detach or removal.
+func managerPeerHooks(home *Container) testcontainers.CustomizeRequestOption {
+	r := residents(home)
+	start := func(ctx context.Context, ctr testcontainers.Container) error {
+		r.Lock()
+		defer r.Unlock()
+		id := ctr.GetContainerID()
+		for b := range r.peers[id] {
+			if err := b.enrollID(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	withdraw := func(remove bool) testcontainers.ContainerHook {
+		return func(ctx context.Context, ctr testcontainers.Container) error {
+			r.Lock()
+			defer r.Unlock()
+			id := ctr.GetContainerID()
+			for b := range r.peers[id] {
+				b.withdraw(ctx, ctr)
+			}
+			if remove {
+				delete(r.peers, id)
+			}
+			return nil
+		}
+	}
+	return testcontainers.WithAdditionalLifecycleHooks(testcontainers.ContainerLifecycleHooks{
+		PostStarts:    []testcontainers.ContainerHook{start},
+		PreStops:      []testcontainers.ContainerHook{withdraw(false)},
+		PreTerminates: []testcontainers.ContainerHook{withdraw(true)},
+	})
+}

@@ -274,9 +274,9 @@ func (lease *CPULimitLease) isComplete(ctx context.Context) (bool, error) {
 // Docker's unlimited quota, -1, since Docker cannot clear a setting to zero;
 // the kernel then reads "max" again. A removed container needs nothing. A
 // stopped container whose limited run ended only gets its settings back,
-// which it runs with when started. Restore refuses, and stays retryable, for
-// a paused container, one that was restarted under the limit, and settings
-// that were changed outside the lease, which it does not overwrite. An
+// which it runs with when started. Retry after resuming a paused container
+// or undoing outside changes to its settings. After a restart under the
+// limit, only removal or replacement of the container completes the lease. An
 // earlier Restore whose update reached the engine but not the kernel is
 // retried, not taken for an outside change. A nil lease has nothing to
 // restore.

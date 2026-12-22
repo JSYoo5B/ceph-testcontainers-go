@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -119,7 +120,7 @@ func IsolateZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLeas
 //
 //purpose:condition
 func PauseZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error) {
-	return affectZone(ctx, c, zone, false, false)
+	return affectZone(ctx, Site{c}, zone, false, false)
 }
 
 // CrashZone sends SIGKILL to running resident daemons without removing
@@ -130,84 +131,127 @@ func PauseZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease,
 //
 //purpose:condition
 func CrashZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease, error) {
-	return affectZone(ctx, c, zone, true, false)
+	return affectZone(ctx, Site{c}, zone, true, false)
 }
 
-func affectZone(ctx context.Context, c *ceph.Container, zone string, crash, site bool) (*ZoneLease, error) {
-	if err := requireCluster(c, "zone process fault"); err != nil {
+// Lock overlapping sites in bridge order, independent of selection order.
+// Site validation has already established distinct bridge names.
+func withProcessLocks(ctx context.Context, clusters Site, fn func() error) error {
+	if len(clusters) == 0 {
+		return fn()
+	}
+	return faulthook.WithTopology(ctx, clusters[0], func() error {
+		return withProcessLocks(ctx, clusters[1:], fn)
+	})
+}
+
+type processReservation struct {
+	effect *zoneProcess
+	token  faulthook.Token
+}
+
+func affectZone(ctx context.Context, clusters Site, zone string, crash, site bool) (*ZoneLease, error) {
+	if err := requireCluster(clusters[0], "zone process fault"); err != nil {
 		return nil, err
 	}
+	locks := slices.Clone(clusters)
+	slices.SortFunc(locks, func(a, b *ceph.Container) int {
+		left, _ := ceph.FactsOf(a)
+		right, _ := ceph.FactsOf(b)
+		return strings.Compare(left.NetworkName, right.NetworkName)
+	})
 	var lease *ZoneLease
-	err := faulthook.WithTopology(ctx, c, func() error {
-		_, _, targets, err := faulthook.ZoneTargets(ctx, c, zone, site, false)
-		if err != nil {
-			return err
-		}
+	err := withProcessLocks(ctx, locks, func() error {
 		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = docker.Close() }()
-		for _, ctr := range targets {
-			id := ctr.GetContainerID()
-			info, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
-			if err != nil {
-				return err
-			}
-			state := info.Container.State
-			if state == nil || state.Restarting || info.Container.ID != id {
-				return nshelper.InvalidRequest("unstable zone daemon %s", id)
-			}
-			if site && (!state.Running || state.Paused) {
-				return nshelper.InvalidRequest("site daemon %s is already stopped or paused", id)
-			}
-			if !state.Running || state.Paused {
-				continue
-			}
-			var pin func(ctx context.Context, verify bool) error
-			if crash {
-				pin, err = faulthook.CheckZoneCrash(ctx, c, id)
-				if err != nil {
-					return err
-				}
-			}
-			token, _, err := faulthook.Reserve(ctx, c, faulthook.ContainerPause, id)
-			if err != nil {
-				return err
-			}
-			effect := &zoneProcess{cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash, pin: pin}
-			if lease == nil {
-				lease = &ZoneLease{}
-			}
-			if site {
-				lease.processes = append(lease.processes, effect)
-			}
-			lease.undo = append(lease.undo, effect.restore)
-			if crash {
-				_, err = docker.ContainerKill(ctx, id, mobycl.ContainerKillOptions{Signal: "KILL"})
-			} else {
-				_, err = docker.ContainerPause(ctx, id, mobycl.ContainerPauseOptions{})
-			}
-			_, settleErr := faulthook.Settle(c, token, faulthook.Held{Handle: effect, Undo: effect.terminate, Complete: effect.complete})
-			if err != nil || settleErr != nil {
-				return errors.Join(err, settleErr)
-			}
-		}
-		if lease == nil {
-			return nshelper.InvalidRequest("zone %q has no running daemons", zone)
-		}
-		return nil
+		lease, err = applyProcesses(ctx, docker, clusters, zone, crash, site)
+		return err
 	})
 	return lease, err
 }
 
+// applyProcesses holds all selected topology locks through admission and dispatch.
+func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, clusters Site, zone string, crash, site bool) (*ZoneLease, error) {
+	var pending []processReservation
+	// Cancel only unsent operations, preserving any replaced handle.
+	defer func() {
+		for _, r := range pending {
+			_, _ = faulthook.Settle(r.effect.cluster, r.token, faulthook.Held{})
+		}
+	}()
+	for _, c := range clusters {
+		_, _, targets, err := faulthook.ZoneTargets(ctx, c, zone, site, false)
+		if err != nil {
+			return nil, err
+		}
+		before := len(pending)
+		for _, ctr := range targets {
+			id := ctr.GetContainerID()
+			info, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
+			if err != nil {
+				return nil, err
+			}
+			state := info.Container.State
+			if state == nil || state.Restarting || info.Container.ID != id {
+				return nil, nshelper.InvalidRequest("unstable zone daemon %s", id)
+			}
+			if !state.Running || state.Paused {
+				if site {
+					return nil, nshelper.InvalidRequest("site daemon %s is already stopped or paused", id)
+				}
+				continue
+			}
+			effect := &zoneProcess{cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash}
+			if crash {
+				effect.pin, err = faulthook.CheckZoneCrash(ctx, c, id)
+				if err != nil {
+					return nil, err
+				}
+			}
+			token, _, err := faulthook.Reserve(ctx, c, faulthook.ContainerPause, id)
+			if err != nil {
+				return nil, err
+			}
+			pending = append(pending, processReservation{effect, token})
+		}
+		if len(pending) == before {
+			return nil, nshelper.InvalidRequest("zone %q has no running daemons", zone)
+		}
+	}
+	lease := &ZoneLease{}
+	var err error
+	for len(pending) > 0 {
+		r := pending[0]
+		pending = pending[1:]
+		effect := r.effect
+		if site {
+			lease.processes = append(lease.processes, effect)
+		}
+		lease.undo = append(lease.undo, effect.restore)
+		if crash {
+			_, err = docker.ContainerKill(ctx, effect.id, mobycl.ContainerKillOptions{Signal: "KILL"})
+		} else {
+			_, err = docker.ContainerPause(ctx, effect.id, mobycl.ContainerPauseOptions{})
+		}
+		_, settleErr := faulthook.Settle(effect.cluster, r.token, faulthook.Held{Handle: effect, Undo: effect.terminate, Complete: effect.complete})
+		if err != nil || settleErr != nil {
+			return lease, errors.Join(err, settleErr)
+		}
+	}
+	return lease, nil
+}
+
 type zoneProcess struct {
-	mu          sync.Mutex
-	cluster     *ceph.Container
-	ctr         testcontainers.Container
-	id, start   string
-	crash, done bool
-	pin         func(ctx context.Context, verify bool) error
+	mu            sync.Mutex
+	cluster       *ceph.Container
+	ctr           testcontainers.Container
+	id, start     string
+	crash, done   bool
+	awaitingStart bool
+	pin           func(ctx context.Context, verify bool) error
 }
 
 func (p *zoneProcess) complete(ctx context.Context) (bool, error) {
@@ -244,6 +288,10 @@ func (p *zoneProcess) restore(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = docker.Close() }()
+	return p.restoreWithDocker(ctx, docker)
+}
+
+func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontainers.DockerClient) error {
 	info, err := docker.ContainerInspect(ctx, p.id, mobycl.ContainerInspectOptions{})
 	if err != nil {
 		if faulthook.OnlyMissingHostResource(err) {
@@ -257,6 +305,9 @@ func (p *zoneProcess) restore(ctx context.Context) error {
 		return fmt.Errorf("lost zone daemon identity %s", p.id)
 	}
 	if p.crash {
+		if p.awaitingStart {
+			p.start, p.awaitingStart = state.StartedAt, false
+		}
 		if !state.Running {
 			if state.StartedAt != p.start {
 				return fmt.Errorf("zone daemon %s stopped after another start", p.id)
@@ -266,8 +317,26 @@ func (p *zoneProcess) restore(ctx context.Context) error {
 					return err
 				}
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// Docker may commit the start even if its reply is lost. Record
+			// the attempt before dispatch so the next successful inspection
+			// captures the generation before verification or enrollment.
+			p.awaitingStart = true
 			if _, err = docker.ContainerStart(ctx, p.id, mobycl.ContainerStartOptions{}); err != nil {
 				return err
+			}
+			current, err := docker.ContainerInspect(ctx, p.id, mobycl.ContainerInspectOptions{})
+			if err != nil {
+				return err
+			}
+			if current.Container.ID != p.id || current.Container.State == nil {
+				return fmt.Errorf("lost zone daemon identity %s after start", p.id)
+			}
+			p.start, p.awaitingStart = current.Container.State.StartedAt, false
+			if !current.Container.State.Running {
+				return fmt.Errorf("zone daemon %s stopped during recovery", p.id)
 			}
 		}
 		if p.pin != nil {

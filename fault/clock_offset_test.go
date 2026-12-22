@@ -143,6 +143,20 @@ func TestClockOffsetAppliesReportsAndRestores(t *testing.T) {
 	if held := testhelper.TestFaults(c, faulthook.ClockOffset); held["mon-a"] != lease {
 		t.Fatalf("lease is not held for Terminate: %v", held)
 	}
+	lease.ContainerID, lease.Daemon = "edited", "mon.edited"
+	run := lease.engine.run
+	lease.engine.run = func(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
+		if args[0] == "measure" && args[1] != "/var/run/ceph/ceph-mon.a.asok" {
+			t.Fatalf("used edited daemon selector %q", args[1])
+		}
+		return run(ctx, ctr, args...)
+	}
+	lease.engine.status = func(_ context.Context, id string) (clockContainerState, error) {
+		if id != "mon-a" {
+			t.Fatalf("used edited clock selector %q", id)
+		}
+		return d.state, nil
+	}
 	status, err := lease.Status(t.Context())
 	if err != nil || status.State != ClockOffsetApplied || status.Replaced ||
 		status.MeasuredMin > 2*time.Second || status.MeasuredMax < 2*time.Second {
