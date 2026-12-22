@@ -57,7 +57,8 @@ clears the flag only on the pool that `CreatePool` creates, and Ceph creates
 `osd_pool_default_flag_hashpspool = false`. Check every pool's flags with
 `Observer.Pools` and `Pool.Status`.
 
-An image without `ceph-authtool --key-type`, such as Tentacle 20.2.3 or Squid,
+Squid from 19.2.6 and Tentacle from 20.2.4 default to `aes256k`. An image
+without `ceph-authtool --key-type`, such as Tentacle 20.2.3 or Squid 19.2.5,
 makes only AES keys. `Run` refuses a profile that needs `aes256k` with
 `ceph.ErrUnsupported` before any daemon starts; it does not fall back to AES.
 

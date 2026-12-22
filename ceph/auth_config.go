@@ -15,12 +15,12 @@ import (
 type CephxCipher string
 
 const (
-	// CipherAES is AES-128-CBC, the only key type of Squid and of Tentacle
+	// CipherAES is AES-128-CBC, the only key type of Squid before 19.2.6 and Tentacle
 	// before 20.2.4.
 	CipherAES CephxCipher = "aes"
 	// CipherAES256K is AES-256 with Kerberos-style key derivation
 	// (AES256KRB5). It needs an image whose ceph-authtool has --key-type and
-	// whose monmaptool has the cipher options, as in Ceph 20.2.4 and later,
+	// whose monmaptool has the cipher options, as in Squid from 19.2.6 and Tentacle from 20.2.4,
 	// where it is the default.
 	CipherAES256K CephxCipher = "aes256k"
 )
@@ -63,12 +63,12 @@ type AuthConfig struct {
 // lifetimes of a new cluster. The settings are part of the bootstrap: the key
 // type and ciphers apply from the first MON, and the lifetimes are written to
 // every daemon's and WithClient container's ceph.conf, so override.SetConfig
-// cannot change them later. An image without key type support, such as Squid
+// cannot change them later. An image without key type support, such as Squid before 19.2.6
 // or Tentacle before 20.2.4, accepts a configuration in which every cipher is
 // CipherAES, and Run fails before any daemon starts when one is not; Run checks
 // the ceph-authtool --key-type and monmaptool cipher options themselves, not
-// the release number. On Tentacle 20.2.4 and later every default key and cipher
-// is aes256k. A PreferredCipher of aes also sets mon_auth_allow_insecure_key in
+// the release number. Squid from 19.2.6 and Tentacle from 20.2.4 default to
+// aes256k keys. A PreferredCipher of aes also sets mon_auth_allow_insecure_key in
 // [mon], which Tentacle requires before its MONs generate AES keys. WithConfigFile
 // rejects auth_* keys, so set the lifetimes here. The MonMap ciphers can change
 // on a running Tentacle cluster with ceph mon set (for example
@@ -206,7 +206,7 @@ func resolveClientOptions(keyType CephxCipher, configs []ClientOptions) (CephxCi
 
 // generateKeyArgs returns the ceph-authtool command that prints a fresh key
 // of keyType, or of the release default when keyType is empty. A
-// ceph-authtool without --key-type, as in Squid and Tentacle before 20.2.4,
+// ceph-authtool without --key-type, as in Squid before 19.2.6 and Tentacle before 20.2.4,
 // generates only AES keys.
 func (c *Container) generateKeyArgs(keyType CephxCipher) ([]string, error) {
 	args := []string{"ceph-authtool", "--gen-print-key"}

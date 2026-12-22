@@ -129,7 +129,7 @@ func runningOption(t *testing.T, ctx context.Context, cluster *ceph.Container, d
 }
 
 // keyTypeOption reports whether the cluster's essential image has
-// ceph-authtool --key-type, which Squid and Tentacle before 20.2.4 lack.
+// ceph-authtool --key-type, available from Squid 19.2.6 and Tentacle 20.2.4.
 func keyTypeOption(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
 	t.Helper()
 	_, reader, err := clusteraccess.ControlContainer(t, cluster).Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
@@ -251,5 +251,5 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 		}
 	}
 	t.Logf(`{"parent":%q,"capability":"ceph-authtool --key-type","supported":true}`, t.Name())
-	t.Logf("Ceph %s with --key-type: AES-only cluster refuses AES256K clients until mon set allows them; AES256K keys with an AES service cipher accept both key types", harness.StaticFacts(cluster).CephVersion)
+	t.Logf("Ceph %s with --key-type (available from Squid 19.2.6 and Tentacle 20.2.4): AES-only cluster refuses AES256K clients until mon set allows them; AES256K keys with an AES service cipher accept both key types", harness.StaticFacts(cluster).CephVersion)
 }
