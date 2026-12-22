@@ -288,8 +288,11 @@ a container, then apply again with the new selection.
 For process loss use `fault.PauseSite(ctx, local)` to freeze both clusters
 or `fault.CrashSite(ctx, local)` to kill their daemons. This includes
 every AZ, the nearby receiver and any MON sharing the CLI. External clients,
-routers and the remote receiver keep running. A stopped or paused resident
-can cause partial failure. Restore every returned lease, including on error.
+routers and the remote receiver keep running. If a resident is already
+stopped or paused, `PauseSite` may have frozen earlier clusters. For the
+same condition, `CrashSite` refuses the entire selection before the first
+kill and returns a nil lease. A failure during dispatch can still leave a
+partial crash. Restore every returned lease, including on error.
 Recovery resumes or starts the original containers. After a crash, all selected monitors recover before
 dynamically addressed daemons can claim their bridge addresses. Check quorum,
 PGs, service readiness and native replication progress separately. Read the
@@ -341,5 +344,6 @@ cluster, whose Terminate releases what was created.
 - A container that joins the bridges outside the fixture (for example with
   `docker network connect`) bypasses the boundary. `ZoneLayout.Unzoned` lists
   it and `ApplyZoneProfile` refuses to shape while it is there.
-- Docker reuses the address of a stopped or removed container; enrollment
-  drops the stale record of a member whose address a new one received.
+- Before installing routes, enrollment retires records for removed or
+  stopped containers, previous starts and changed network attachments.
+  This cleanup also runs when Docker has not reused any address.
