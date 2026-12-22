@@ -20,7 +20,7 @@ env:
   GOPROXY: 'https://proxy.golang.org|direct'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 # Go jobs restore the module cache that the Plan job of tagged-runtime.yml
@@ -33,6 +33,7 @@ jobs:
   # instead, and a skipped job reports success. Anything but an explicit
   # docs_only=true, including a failure of this job, runs every check.
   changes:
+    if: github.event.action != 'edited' || github.event.changes.base
     name: Detect documentation-only changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -55,9 +56,9 @@ jobs:
           python3 .github/scripts/docs_only.py --event "$EVENT" --base "$BASE" --fork "$FORK"
 
   unit:
-    name: Unit tests
+    name: Unit tests${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
     needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -78,9 +79,9 @@ jobs:
         run: make test
 
   race:
-    name: Race detector
+    name: Race detector${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
     needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -101,9 +102,9 @@ jobs:
         run: make race
 
   static:
-    name: Vet, compile and CI tooling
+    name: Vet, compile and CI tooling${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
     needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -156,9 +157,9 @@ jobs:
         run: python3 -m unittest discover -s internal/integration/goceph -p test_run.py -v
 
   tag-coverage:
-    name: Compiled tag coverage and helpers
+    name: Compiled tag coverage and helpers${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
     needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -195,12 +196,12 @@ jobs:
   # govulncheck with the module's minimum and the current Go release, for
   # every platform and tag set that make vulncheck lists. Docker-free.
   vulncheck:
-    name: Vulnerability check (Go ${{ matrix.go }})
+    name: Vulnerability check (Go ${{ matrix.go }})${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
     needs: changes
     # A matrix job skipped by a job-level condition might report under its
     # unexpanded name, which would leave the required check pending. The job
-    # therefore always runs, and a documentation-only change skips its steps.
-    if: ${{ !cancelled() }}
+    # therefore runs on every non-text event, and a documentation-only change skips its steps.
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base) && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
