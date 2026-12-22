@@ -5,8 +5,10 @@
 package rgw_test
 
 import (
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"net/http"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -38,5 +40,25 @@ func TestIngressRejectsDelayOnUnselectedCrossZonePath(t *testing.T) {
 	shaped.unselected = slow
 	if err := shaped.check(base, 40*time.Millisecond); err == nil {
 		t.Fatal("accepted delay on all cross-zone traffic")
+	}
+}
+
+func TestIngressWatcherInstance(t *testing.T) {
+	watchers := []ceph.ObjectWatcher{{Address: "172.18.0.8:0/1", ClientID: 4157}, {Address: "172.18.0.9:0/2", ClientID: 4172}}
+	a, b := netip.MustParseAddr("172.18.0.8"), netip.MustParseAddr("172.18.0.9")
+	for decimal, want := range map[bool][2]string{false: {"103d", "104c"}, true: {"4157", "4172"}} {
+		first, err := ingressWatcherInstance(watchers, a, decimal)
+		if err != nil || first != want[0] {
+			t.Fatalf("first gateway: %s, %v", first, err)
+		}
+		second, err := ingressWatcherInstance(watchers, b, decimal)
+		if err != nil || second != want[1] || second == first {
+			t.Fatalf("second gateway: %s, %v", second, err)
+		}
+	}
+	for _, bad := range [][]ceph.ObjectWatcher{watchers[1:], {watchers[0], watchers[0]}, {{Address: "invalid"}}} {
+		if _, err := ingressWatcherInstance(bad, a, false); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
 	}
 }
