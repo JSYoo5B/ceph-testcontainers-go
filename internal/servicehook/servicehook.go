@@ -31,17 +31,16 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
-	OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
 	ClassifyExec(ctx context.Context, err error) error
 	ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]byte, error)
-	ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
 	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
 	ClientRemoved(client *ceph.ClientConfig) bool
+	ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig
 	ClonePool(config ceph.PoolConfig) ceph.PoolConfig
 	Closed(c *ceph.Container) bool
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
@@ -61,6 +60,7 @@ type hooks interface {
 	NativeInputClaimed(input *ceph.NativeInput) bool
 	NormalizePool(config ceph.PoolConfig) (ceph.PoolConfig, error)
 	OnlyMissingHostResource(err error) bool
+	OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error
 	PoolMissing(err error) bool
 	PoolPlacementDomains(c *ceph.Container, config ceph.PoolConfig) int
 	PoolPolicyReady(c *ceph.Container) error
@@ -91,12 +91,6 @@ func get() hooks {
 	return h
 }
 
-// OverrideCommand runs a reversible Ceph write under its own completion
-// bound. The caller records the result in the resource's mutation fence.
-func OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error {
-	return get().OverrideCommand(ctx, c, args...)
-}
-
 // AuthCommand runs a Cephx command with the admin identity and reports a
 // failure by operation without the native output.
 func AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error) {
@@ -120,11 +114,6 @@ func ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]by
 	return get().ClientCommand(ctx, c, args...)
 }
 
-// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
-func ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig {
-	return get().ClientSuccessor(client)
-}
-
 // ClientConfirmed reports a client identity that c created and confirmed.
 func ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool {
 	return get().ClientConfirmed(client, c)
@@ -139,6 +128,11 @@ func ClientKeyring(client *ceph.ClientConfig) []byte { return get().ClientKeyrin
 
 // ClientRemoved reports a client identity known to be deleted.
 func ClientRemoved(client *ceph.ClientConfig) bool { return get().ClientRemoved(client) }
+
+// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
+func ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig {
+	return get().ClientSuccessor(client)
+}
 
 // ClonePool returns a copy of config that shares no storage with it, so a
 // service never aliases a pool configuration that ceph clones.
@@ -224,6 +218,12 @@ func NormalizePool(config ceph.PoolConfig) (ceph.PoolConfig, error) {
 // OnlyMissingHostResource reports an error that only says a container or
 // network is already gone.
 func OnlyMissingHostResource(err error) bool { return get().OnlyMissingHostResource(err) }
+
+// OverrideCommand runs a reversible Ceph write under its own completion
+// bound. The caller records the result in the resource's mutation fence.
+func OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error {
+	return get().OverrideCommand(ctx, c, args...)
+}
 
 // PoolMissing reports a RemovePool error for a name with nothing to remove.
 func PoolMissing(err error) bool { return get().PoolMissing(err) }

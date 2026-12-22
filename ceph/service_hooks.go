@@ -24,12 +24,6 @@ func init() {
 	clusterutil.Quiet = quiet
 }
 
-// OverrideCommand runs a reversible Ceph write under its own completion
-// bound. The caller records the result in the resource's mutation fence.
-func (serviceHooks) OverrideCommand(ctx context.Context, c *Container, args ...string) error {
-	return c.overrideCommand(ctx, args...)
-}
-
 // AuthCommand runs a Cephx command with the admin identity and reports a
 // failure by operation without the native output.
 func (serviceHooks) AuthCommand(ctx context.Context, c *Container, operation string, args ...string) ([]byte, error) {
@@ -56,9 +50,6 @@ func (serviceHooks) ClientCommand(ctx context.Context, c *Container, args ...str
 	return command(ctx, target, args...)
 }
 
-// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
-func (serviceHooks) ClientSuccessor(client *ClientConfig) *ClientConfig { return client.replacedBy }
-
 // ClientConfirmed reports a client identity that c created and confirmed.
 func (serviceHooks) ClientConfirmed(client *ClientConfig, c *Container) bool {
 	return client.owner == c && client.created && client.ready
@@ -75,6 +66,9 @@ func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.k
 
 // ClientRemoved reports a client identity known to be deleted.
 func (serviceHooks) ClientRemoved(client *ClientConfig) bool { return client.removed }
+
+// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
+func (serviceHooks) ClientSuccessor(client *ClientConfig) *ClientConfig { return client.replacedBy }
 
 // ClonePool returns a copy of config that shares no storage with it.
 func (serviceHooks) ClonePool(config PoolConfig) PoolConfig { return clonePoolConfig(config) }
@@ -154,6 +148,12 @@ func (serviceHooks) NormalizePool(config PoolConfig) (PoolConfig, error) {
 // OnlyMissingHostResource reports an error that only says a container or
 // network is already gone.
 func (serviceHooks) OnlyMissingHostResource(err error) bool { return onlyMissingHostResource(err) }
+
+// OverrideCommand runs a reversible Ceph write under its own completion
+// bound. The caller records the result in the resource's mutation fence.
+func (serviceHooks) OverrideCommand(ctx context.Context, c *Container, args ...string) error {
+	return c.overrideCommand(ctx, args...)
+}
 
 // PoolMissing reports a RemovePool error for a name with nothing to remove.
 func (serviceHooks) PoolMissing(err error) bool { return errors.Is(err, errPoolMissing) }
