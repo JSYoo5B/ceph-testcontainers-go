@@ -36,6 +36,7 @@ type hooks interface {
 	CephBefore(c *ceph.Container, major int) bool
 	ClassifyExec(ctx context.Context, err error) error
 	ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]byte, error)
+	ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
 	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
@@ -110,6 +111,11 @@ func ClassifyExec(ctx context.Context, err error) error { return get().ClassifyE
 // ClientCommand executes feature tools in the selected toolkit runtime.
 func ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]byte, error) {
 	return get().ClientCommand(ctx, c, args...)
+}
+
+// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
+func ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig {
+	return get().ClientSuccessor(client)
 }
 
 // ClientConfirmed reports a client identity that c created and confirmed.

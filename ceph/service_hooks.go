@@ -50,6 +50,9 @@ func (serviceHooks) ClientCommand(ctx context.Context, c *Container, args ...str
 	return command(ctx, target, args...)
 }
 
+// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
+func (serviceHooks) ClientSuccessor(client *ClientConfig) *ClientConfig { return client.replacedBy }
+
 // ClientConfirmed reports a client identity that c created and confirmed.
 func (serviceHooks) ClientConfirmed(client *ClientConfig, c *Container) bool {
 	return client.owner == c && client.created && client.ready

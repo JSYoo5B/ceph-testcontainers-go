@@ -297,6 +297,7 @@ finally:
 			t.Fatal(err)
 		}
 	}
+	testGrantCleanupAfterClientChange(t, ctx, source)
 	for _, volume := range volumes {
 		if err := volume.Remove(ctx); err != nil {
 			t.Fatal(err)
