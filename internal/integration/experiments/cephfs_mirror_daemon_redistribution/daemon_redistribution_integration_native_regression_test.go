@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -293,6 +294,10 @@ func testDaemonRedistribution(t *testing.T, network string, host bool) {
 			t.Fatalf("redistribution membership after distribution: %v", err)
 		}
 		spread, err = judgeRedistribution(distribution, expectedMembership, before, after, survivor, replacementID, len(directories))
+		if errors.Is(err, errRedistributionInFlight) && !redistributionWindowElapsed(sampled.Sub(started)) {
+			waitRedistributionSample(t, ctx)
+			continue
+		}
 		if err != nil {
 			t.Fatalf("redistribution evidence unavailable: %v; distribution: %s", err, distribution)
 		}
