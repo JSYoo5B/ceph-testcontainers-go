@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -461,11 +462,14 @@ func (blockingQuorumCluster) QuorumStatus(ctx context.Context) (ceph.QuorumStatu
 // stall is retained within its bound, and a success is retained as well.
 func TestMajorityManagementProbeIsBoundedEvidence(t *testing.T) {
 	s := newMajorityScript()
-	started := time.Now()
-	blocked := probeMajorityManagement(t.Context(), blockingQuorumCluster{s.f}, 30*time.Millisecond)
-	if !strings.Contains(blocked.Error, context.DeadlineExceeded.Error()) || blocked.Duration < 30*time.Millisecond || time.Since(started) > time.Second {
-		t.Fatalf("blocked probe %+v after %v", blocked, time.Since(started))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const bound = 30 * time.Millisecond
+		started := time.Now()
+		blocked := probeMajorityManagement(t.Context(), blockingQuorumCluster{s.f}, bound)
+		if !strings.Contains(blocked.Error, context.DeadlineExceeded.Error()) || blocked.Duration != bound || time.Since(started) != bound {
+			t.Fatalf("blocked probe %+v after %v, want deadline after %v", blocked, time.Since(started), bound)
+		}
+	})
 	failed := probeMajorityManagement(t.Context(), quorumlessMonCluster{s.f}, time.Second)
 	if failed.Error != "quorum_status: timed out" || failed.Quorum != nil {
 		t.Fatalf("failed probe %+v", failed)
