@@ -229,8 +229,10 @@ func monStoreDomain(r *blockBackingReceipt) (string, error) {
 
 // Before startup only the exact upstream tag identifies this diagnostic.
 func upstreamQuincy(image string) bool {
-	version, ok := strings.CutPrefix(image, "quay.io/ceph/ceph:v")
-	if !ok {
+	// This is a comparison of the caller's image. A tagged literal here
+	// would also declare a pull dependency to batchselect.
+	repository, version, ok := strings.Cut(image, ":v")
+	if !ok || repository != "quay.io/ceph/ceph" {
 		return false
 	}
 	return harness.ReleaseCapabilities[harness.CapabilitySmallOSDRestriction].Observed[version]
