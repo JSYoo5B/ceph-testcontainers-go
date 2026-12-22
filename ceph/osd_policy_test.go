@@ -75,7 +75,14 @@ func TestOSDMembershipRejectsAbsentAndPostMutationReplacement(t *testing.T) {
 }
 
 func TestOSDFlagMalformedDump(t *testing.T) {
-	for _, raw := range []string{`null`, `{}`, `{"flags":[],"osds":[]}`, `{"flags":"noout,noout","osds":[]}`, `{"flags":"noout,","osds":[]}`, `{"flags":"","osds":[{"osd":3,"up":1,"in":2,"weight":1}]}`, `{"flags":"","osds":[{"osd":3,"up":1,"in":1,"weight":1},{"osd":3,"up":1,"in":1,"weight":1}]}`} {
+	for _, raw := range []string{
+		`null`, `{}`,
+		`{"epoch":1,"flags":[],"osds":[]}`,
+		`{"epoch":1,"flags":"noout,noout","osds":[]}`,
+		`{"epoch":1,"flags":"noout,","osds":[]}`,
+		osdDumpFor(osdEntry("3", osdPolicyUUID, 1, 2)),
+		osdDumpFor(osdEntry("3", osdPolicyUUID, 1, 1), osdEntry("3", osdLifecycleOtherUUID, 1, 1)),
+	} {
 		ctr := &osdPolicyFixture{raw: raw}
 		if _, err := (&Observer{target: osdPolicyCluster(ctr)}).OSDFlags(t.Context()); err == nil {
 			t.Fatal("malformed native dump accepted", raw)
