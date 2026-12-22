@@ -53,9 +53,24 @@ func (g *SyncGroup) pipeConfig(ctx context.Context, master *rgwZoneState, config
 	args = append(args, bucketArgs...)
 	destParams := map[string]any{}
 	params := map[string]any{"source": map[string]any{"filter": filter}, "dest": destParams, "priority": json.Number(strconv.FormatInt(int64(config.Priority), 10)), "mode": "system"}
-	// Ceph 19 stores system-mode pipes with an explicit empty user.
+	// Before Tentacle the user field is always present. Quincy and Reef
+	// default it to the policy bucket's owner even in system mode, independent
+	// of a pipe's destination selector or translated owner.
 	if master != nil && master.cluster != nil && multicluster.CephBefore(master.cluster, 20) {
 		params["user"] = ""
+		if config.User == nil && g.scope.Bucket != "" && multicluster.CephBefore(master.cluster, 19) {
+			bucket := destinationInfo
+			if config.DestinationBucket != nil {
+				_, bucket, err = g.policyDocument(ctx, master)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			if !bucket.Owner.set || bucket.Owner.value == "" {
+				return nil, nil, errors.New("RGW sync policy bucket has no confirmed owner")
+			}
+			params["user"] = bucket.Owner.value
+		}
 	}
 	if config.Priority != 0 {
 		args = append(args, "--priority", strconv.FormatInt(int64(config.Priority), 10))
@@ -136,7 +151,7 @@ func (g *SyncGroup) pipeBuckets(ctx context.Context, master *rgwZoneState, confi
 	}
 	if destinationInfo == nil && g.scope.Bucket != "" {
 		var err error
-		if _, destinationInfo, err = g.selectedBucket(ctx, master, SyncBucketSelector{Name: g.scope.Bucket, Tenant: g.scope.Tenant}); err != nil {
+		if _, destinationInfo, err = g.policyDocument(ctx, master); err != nil {
 			return nil, nil, nil, err
 		}
 	}
