@@ -35,6 +35,12 @@ const (
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
 	CapabilityMessengerDump capabilityID = "messenger dump"
+	// CapabilityRGWDecimalTransactionID identifies releases with RGW transaction instance in decimal.
+	CapabilityRGWDecimalTransactionID capabilityID = "RGW transaction instance in decimal"
+	// CapabilityRGWObjectManifest identifies releases with radosgw-admin object manifest.
+	CapabilityRGWObjectManifest capabilityID = "radosgw-admin object manifest"
+	// CapabilityRGWPolicyDeleteNoContent identifies releases where RGW DeleteBucketPolicy returns 204.
+	CapabilityRGWPolicyDeleteNoContent capabilityID = "RGW DeleteBucketPolicy returns 204"
 	// CapabilityRGWAccounts selects native account creation.
 	CapabilityRGWAccounts capabilityID = "RGW accounts"
 	// CapabilityRGWQueue selects the persistent queue reader.
@@ -124,6 +130,21 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityMessengerDump: {
 		ID:     CapabilityMessengerDump,
 		Detect: detectMessengerDump,
+	},
+	CapabilityRGWDecimalTransactionID: {
+		ID:       CapabilityRGWDecimalTransactionID,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+	},
+	CapabilityRGWObjectManifest: {
+		ID:       CapabilityRGWObjectManifest,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+	},
+	CapabilityRGWPolicyDeleteNoContent: {
+		ID:       CapabilityRGWPolicyDeleteNoContent,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
 	},
 	CapabilityRGWAccounts: {
 		ID:       CapabilityRGWAccounts,
