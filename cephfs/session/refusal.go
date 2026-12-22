@@ -72,7 +72,7 @@ func overrideRefusal(ctx context.Context, fs *fsbase.Core) (*RefusalOverrideHand
 	state := &refusalState{OverrideRecord: fsbase.OverrideRecord{FSID: fsID}}
 	overrides.refusals[fs] = state
 	change := &RefusalOverrideHandle{filesystem: fs, state: state}
-	return change, writeRefusal(ctx, fs.Volumes(), fsID, true)
+	return change, writeRefusal(ctx, &state.OverrideRecord, fs.Volumes(), fsID, true)
 }
 
 // Restore clears refuse_client_session again, so new sessions are admitted.
@@ -95,7 +95,7 @@ func (change *RefusalOverrideHandle) Restore(ctx context.Context) error {
 			if err != nil || !refused {
 				return err
 			}
-			return writeRefusal(ctx, fs.Volumes(), fsID, false)
+			return writeRefusal(ctx, &state.OverrideRecord, fs.Volumes(), fsID, false)
 		},
 		Forget: func() { delete(overridesOf(fs).refusals, fs) },
 	})
@@ -142,8 +142,8 @@ func unsupported(cluster *ceph.Container, capability string, cause error) error 
 
 // writeRefusal sets the flag and confirms it with a readback that survives
 // cancellation of the caller's context.
-func writeRefusal(ctx context.Context, v fsbase.VolumeCommands, fsID int64, refuse bool) error {
-	if _, err := v.Cluster().Ceph(ctx, "fs", "set", v.Name(), "refuse_client_session", fmt.Sprint(refuse)); err != nil {
+func writeRefusal(ctx context.Context, record *fsbase.OverrideRecord, v fsbase.VolumeCommands, fsID int64, refuse bool) error {
+	if err := record.Write(ctx, v, "fs", "set", v.Name(), "refuse_client_session", fmt.Sprint(refuse)); err != nil {
 		return fmt.Errorf("set CephFS %q refuse_client_session: %w", v.Name(), err)
 	}
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readbackTimeout)

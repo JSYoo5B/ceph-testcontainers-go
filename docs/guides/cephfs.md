@@ -201,6 +201,8 @@ The handle binds the filesystem's FSMap ID and the captured previous value.
 that is neither the applied nor the captured one, and a filesystem recreated
 under the same name. One override per filesystem may be active. Keep a non-nil
 handle returned with an error, since a lost reply can leave the value changed.
+`Restore` waits for the earlier write before reading the limit. If the
+transport loses the terminal reply, the override stays active until disposal.
 
 ```golang
 limit, err := fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize)

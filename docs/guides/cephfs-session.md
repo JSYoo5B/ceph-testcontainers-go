@@ -136,6 +136,10 @@ if err := required.Restore(ctx); err != nil {
 - One override handle per filesystem may be active. The native CLI changes one
   value per command, so apply and restore are not atomic: keep a non-nil handle
   returned with an error, since a lost reply can leave either value changed.
+- After cancellation, `Restore` waits for the previous write before reading
+  the MDSMap. This also applies to refusal and required feature overrides.
+  If the transport loses the terminal reply, the handle keeps ownership
+  until the fixture is disposed of.
 - `Restore` refuses a value that is neither the applied nor the captured one,
   and a filesystem recreated under the same name.
 - `OverrideRefusal` owns only the change from admitting to refusing: on a

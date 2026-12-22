@@ -189,14 +189,15 @@ func TestCephFSMaxFileSizeKeepsOwnershipAfterAnUncertainApply(t *testing.T) {
 	}
 }
 
-// The caller's cancellation during the native write does not hide the
-// outcome: the readback survives it, and the handle keeps ownership.
+// Cancellation before the reply keeps ownership until Restore.
 func TestCephFSMaxFileSizeCancellationKeepsRestoreOwnership(t *testing.T) {
 	fs, ctr := maxFileSizeFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	ctr.afterSet = cancel
+	reply := make(chan struct{})
+	ctr.afterSet = func() { cancel(); <-reply }
 	change, err := fs.OverrideMaxFileSize(ctx, MinMaxFileSize)
-	if change == nil || err != nil || ctr.size != MinMaxFileSize {
+	close(reply)
+	if change == nil || !errors.Is(err, context.Canceled) || ctr.size != MinMaxFileSize {
 		t.Fatalf("canceled after the write: handle=%v error=%v size=%d", change, err, ctr.size)
 	}
 	ctr.afterSet = nil

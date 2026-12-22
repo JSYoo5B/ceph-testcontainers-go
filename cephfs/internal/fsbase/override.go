@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -17,6 +19,18 @@ type OverrideRecord struct {
 	FSID      int64
 	Restored  bool
 	displaced error
+	writes    mutation.Fence
+}
+
+// Write keeps a dispatched CLI owned across cancellation. A transport
+// failure leaves the fence closed even when the local call has returned.
+func (r *OverrideRecord) Write(ctx context.Context, v VolumeCommands, args ...string) error {
+	c := v.Cluster()
+	return r.writes.Record(mutation.Run(ctx, servicehook.StartupTimeout(c), func(run context.Context) (bool, error) {
+		_, err := c.Ceph(run, args...)
+		var failure *ceph.NativeFailure
+		return err == nil || errors.As(err, &failure), err
+	}))
 }
 
 // Displace records a confirmed outside edit while the setup gate is held.
@@ -92,6 +106,9 @@ func (c *Core) RestoreOverride(ctx context.Context, o Override) error {
 	}
 	if fsID != o.Record.FSID {
 		return servicehook.Invalid(errors.New("CephFS filesystem identity changed since the " + o.Subject))
+	}
+	if err := o.Record.writes.Wait(ctx); err != nil {
+		return err
 	}
 	if err := o.Restore(ctx, fsID); err != nil {
 		if o.Record.displaced != nil {
