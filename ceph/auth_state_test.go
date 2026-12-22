@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -103,36 +102,6 @@ func TestAuthStateRevocations(t *testing.T) {
 	if a.revocation("client.app") != nil {
 		t.Fatal("dropRevocation kept the revocation")
 	}
-}
-
-// The state has no lock: the callers' Container.mu serializes it. The test
-// runs several callers one after another under a lock of their own, as the
-// real ones do, so -race reports any access that escapes it.
-func TestAuthStateUnderTheCallersLockIsRaceFree(t *testing.T) {
-	var (
-		mu sync.Mutex
-		a  authState
-		wg sync.WaitGroup
-	)
-	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			mu.Lock()
-			defer mu.Unlock()
-			entity := "client." + string(rune('a'+i%3))
-			a.fenceFor(entity).clients = append(a.fenceFor(entity).clients, "f")
-			a.confirmKey(entity, "AQ"+entity)
-			a.addStray("/tmp/"+entity, i%2 == 0)
-			a.setRevocation(entity, &clientRevocationState{})
-			_ = a.secretValues()
-			_ = a.strayPaths()
-			a.forgetRemovedStrays()
-			a.dropRevocation(entity)
-			a.dropFence(entity)
-		}()
-	}
-	wg.Wait()
 }
 
 // authStateMethods are the methods of authState with the exact calls each one

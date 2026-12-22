@@ -13,10 +13,8 @@ import (
 // fakeDebugWindow is a DebugLevelReceipter that records the receipt of a
 // window the way the override package does, with a fixed clock so that two
 // windows on one daemon, option and generation have identical receipts apart
-// from their registration order. Package ceph cannot build the real handle,
-// because the override package imports ceph, so the manifest tests use this
-// stand-in. Pairing a real override.DebugLevelHandle with a real Finalization
-// is covered only by the native debug level scenario.
+// from their registration order. This lets the test vary restore outcomes
+// independently for otherwise identical windows.
 type fakeDebugWindow struct {
 	mu      sync.Mutex
 	receipt override.DebugLevelReceipt
