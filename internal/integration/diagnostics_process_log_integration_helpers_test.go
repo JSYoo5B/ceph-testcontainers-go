@@ -14,6 +14,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -292,15 +293,24 @@ func testManagerReclaimRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := harness.ManagerHandle(t, ctx, cluster, "a")
-	status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
-	if err != nil || status.ActiveName != "a" || status.ActiveGID == 0 {
-		t.Fatalf("manager status = %+v, %v", status, err)
-	}
-	// The freeze outlasts the default beacon grace: without a longer one the
-	// MONs drop the MGR from the MgrMap, and on resume it respawns as a fresh
-	// process, which authenticates anew, before its MonClients renew.
-	if _, err := cluster.Ceph(ctx, "config", "set", "mon", "mon_mgr_beacon_grace", "600"); err != nil {
+	// Quincy and Reef subtract the grace from an unsigned monotonic
+	// clock. On a young host the cutoff can wrap and evict a live MGR.
+	// Wait on the daemon host before setting twice the freeze duration.
+	const graceSeconds = "120"
+	harness.ExecCommand(t, ctx, clusteraccess.ControlContainer(t, cluster), "python3", "-c",
+		"import sys,time; time.sleep(max(0, int(sys.argv[1])+1-time.monotonic()))", graceSeconds)
+	harness.CephCommand(t, ctx, cluster, "config", "set", "mon", "mon_mgr_beacon_grace", graceSeconds)
+	version, err := manager.Version(ctx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	legacy := strings.HasPrefix(version, "17.") || strings.HasPrefix(version, "18.")
+	if legacy {
+		harness.CephCommand(t, ctx, cluster, "config", "set", "mgr", "debug_monc", "10")
+	}
+	status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
+	if err != nil || !status.Available || status.ActiveName != "a" || status.ActiveGID == 0 {
+		t.Fatalf("manager status = %+v, %v", status, err)
 	}
 	frozenProcess, err := diagnostics.CollectProcessLog(ctx, cluster, manager, diagnostics.LogConfig{})
 	if err != nil || frozenProcess.Status != diagnostics.LogComplete {
@@ -339,6 +349,9 @@ func testManagerReclaimRefusal(t *testing.T) {
 	}
 	reclaim := func(r diagnostics.MonitorRefusal) bool { return r.GlobalID != 0 && !r.Line.Time.Before(frozen) }
 	refused := awaitRefusals(t, "reclaim", read, processLog, func(result *diagnostics.ManagerRefusals) bool {
+		if result.Start != frozenProcess.Start || !result.ContainerStartedAt.Equal(frozenProcess.ContainerStartedAt) {
+			t.Fatalf("mgr.a process changed before observing refusal of GID %d: %v -> %v", status.ActiveGID, frozenProcess.Start, result.Start)
+		}
 		if result.Status != diagnostics.LogComplete || len(result.Monitors) != 2 {
 			return false
 		}
@@ -347,16 +360,14 @@ func testManagerReclaimRefusal(t *testing.T) {
 			if monitor.Status != diagnostics.LogComplete {
 				return false
 			}
-			found = found || slices.ContainsFunc(monitor.Refusals, reclaim)
+			found = found || slices.ContainsFunc(monitor.Refusals, func(r diagnostics.MonitorRefusal) bool {
+				return reclaim(r) && r.GlobalID == status.ActiveGID
+			})
 		}
 		return found
 	})
-	if refused.Start != frozenProcess.Start || !refused.ContainerStartedAt.Equal(frozenProcess.ContainerStartedAt) {
-		t.Fatalf("the refusals belong to process %+v, not to the frozen one from %+v", refused.Start, frozenProcess.Start)
-	}
 	// Every MonClient of the process reclaims its own global ID: the beacon's
 	// is the MgrMap GID, the module clients' are others.
-	beacon := map[string]bool{}
 	var ids []string
 	for _, monitor := range refused.Monitors {
 		for _, refusal := range monitor.Refusals {
@@ -366,21 +377,58 @@ func testManagerReclaimRefusal(t *testing.T) {
 			if refusal.Line.Time.Before(refused.Start.Time) || !slices.Contains([]string{"without presenting ticket", "using bad ticket", "using mismatching ticket"}, refusal.Reason) {
 				t.Fatalf("mon.%s reclaim refusal %+v outside mgr.a's process from %+v", monitor.Name, refusal, refused.Start)
 			}
-			beacon[monitor.Name] = beacon[monitor.Name] || refusal.GlobalID == status.ActiveGID
 			ids = append(ids, fmt.Sprintf("mon.%s %s %d", monitor.Name, refusal.Reason, refusal.GlobalID))
 		}
 	}
-	if !beacon["a"] && !beacon["b"] {
-		t.Fatalf("no MON refused the reclaim of mgr.a's GID %d: %s", status.ActiveGID, strings.Join(ids, ", "))
+	if legacy {
+		// The public collector matches lines ending in Permission denied.
+		// Quincy and Reef append the allowed methods to the same error.
+		awaitProcessLog(t, ctx, "frozen mgr.a MonClient denial", processLog, func(log *diagnostics.ProcessLog) bool {
+			if log.Start != frozenProcess.Start || !log.ContainerStartedAt.Equal(frozenProcess.ContainerStartedAt) {
+				t.Fatal("mgr.a process changed before its MonClient denial was observed")
+			}
+			return log.Status == diagnostics.LogComplete && slices.ContainsFunc(log.Lines, func(line diagnostics.LogLine) bool {
+				return !line.Time.Before(frozen) && strings.Contains(line.Text, " monclient(hunting): handle_auth_bad_method old_auth_method 2 result (13) Permission denied allowed_methods [2]")
+			})
+		})
+	} else if !strings.HasPrefix(version, "19.") && !slices.ContainsFunc(refused.Refusals, func(l diagnostics.LogLine) bool { return !l.Time.Before(frozen) }) {
+		t.Fatalf("mgr.a %s logged no MonClient refusal after the freeze", version)
 	}
-	// Tentacle's MonClient logs its refusal at level -1; Squid's only at 10.
-	version, err := manager.Version(ctx)
-	if err != nil {
+	t.Logf("native reclaim refusal: mgr.a %s GID %d, process from %s; MON refusals %s", version, status.ActiveGID, refused.Start.Time.Format(time.RFC3339Nano), strings.Join(ids, ", "))
+
+	// A denied beacon can leave the old process running without a session.
+	// Recover explicitly and require a read served by a new registration.
+	grace := 5 * time.Second
+	if err := manager.Stop(ctx, &grace); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(version, "19.") && len(refused.Refusals) == 0 {
-		t.Fatalf("mgr.a %s logged no MonClient refusal in its process", version)
+	if _, err := cluster.Ceph(ctx, "mgr", "fail", "a"); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("native reclaim refusal: mgr.a %s GID %d, process from %s; MON refusals %s; %d MGR refusal lines",
-		version, status.ActiveGID, refused.Start.Time.Format(time.RFC3339Nano), strings.Join(ids, ", "), len(refused.Refusals))
+	if err := manager.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := harness.Observe(ctx, time.Minute, 5*time.Second, time.Second, func(probe context.Context) (ceph.ManagerStatus, bool, error) {
+		current, err := harness.ObserveCluster(cluster).ManagerStatus(probe)
+		return current, current.Available && current.ActiveName == "a" && current.ActiveGID != 0 && current.ActiveGID != status.ActiveGID, err
+	})
+	if err != nil {
+		t.Fatalf("manager registration after restart: %+v, %v", recovered.Value, err)
+	}
+	data, err := cluster.Ceph(ctx, "balancer", "status", "--format", "json")
+	var result struct{ Mode string }
+	if err != nil || json.Unmarshal(data, &result) != nil || result.Mode == "" {
+		t.Fatalf("balancer read after restart: %s, %v", data, err)
+	}
+	fresh := read("after restart")
+	if fresh.Status != diagnostics.LogComplete || !fresh.Running || !fresh.ContainerStartedAt.After(frozenProcess.ContainerStartedAt) ||
+		!fresh.Start.Time.After(frozen) || len(fresh.Refusals) != 0 || len(fresh.Monitors) != 2 {
+		t.Fatalf("expected a clean manager process after restart: %+v", fresh.LogSource)
+	}
+	for _, monitor := range fresh.Monitors {
+		if monitor.Status != diagnostics.LogComplete || !monitor.Since.Equal(fresh.Start.Time) || len(monitor.Refusals) != 0 {
+			t.Fatalf("unexpected refusal window after restart: %+v", monitor)
+		}
+	}
+	t.Logf("mgr.a GID %d served balancer status after restart: %s", recovered.Value.ActiveGID, result.Mode)
 }
