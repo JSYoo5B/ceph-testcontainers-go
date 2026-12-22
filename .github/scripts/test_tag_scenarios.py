@@ -554,6 +554,39 @@ class TagPlannerTests(unittest.TestCase):
             self.assertEqual([entry["network"] for entry in matrix["include"]], networks, scope)
             self.assertEqual(outputs["count"], str(len(networks)))
 
+    def test_diagnostic_run_keeps_positive_dashboard_checks_and_full_binary_inventory(self):
+        eligible = ["TestDashboardOwnedHTTPS", "TestDashboardRGWGateway"]
+        negative = "TestDashboardEssentialMGRRefused"
+        compiled = sorted([negative, *eligible])
+        file = fixture(tests=compiled)
+        file["metadata"][0] += " image-roles=essential"
+        plan = engine.discover([file])
+        env = {"CEPH_TEST_DIAGNOSTIC_RELEASE": "18.2.8", "CEPH_TEST_ESSENTIAL_IMAGE": "quay.io/ceph/ceph:v18.2.8"}
+        profile = plan["include"][0]
+        self.assertEqual(engine.diagnostic_selection(compiled, {}, profile), (compiled, None))
+        with self.assertRaisesRegex(ValueError, "complete checker"):
+            engine.diagnostic_selection(compiled, env, profile | {"checker": "strict"})
+        with self.assertRaisesRegex(ValueError, "requires .* for essential"):
+            engine.diagnostic_selection(compiled, env | {"CEPH_TEST_ESSENTIAL_IMAGE": "other"}, profile)
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, env), \
+                patch.object(engine, "compile_inventory", return_value=compiled), \
+                patch.object(engine.subprocess, "Popen") as child, patch("sys.stdout", new=io.StringIO()):
+            root = Path(temporary)
+            (root / "go.mod").write_text("module example\n")
+            child.return_value.stdout = io.StringIO(native_log(eligible))
+            child.return_value.wait.return_value = 0
+            with self.assertRaisesRegex(ValueError, negative):
+                engine.run_profile([file], plan, "short", "basic", None, root / "empty", root,
+                                   selected_tests_text=negative)
+            child.assert_not_called()
+            report = engine.run_profile([file], plan, "short", "basic", None, root / "native", root)
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["source_tests"], compiled)
+            self.assertEqual(report["compiled_tests"], eligible)
+            self.assertIn("^(" + "|".join(eligible) + ")$", report["command"])
+            self.assertEqual(report["selection_scope"], "aggregate_diagnostic")
+            self.assertIn(negative, report["diagnostic"]["excluded"])
+
     def test_run_selects_only_tests_that_declare_network_modes(self):
         file = fixture(tests=("TestNetworked", "TestModeless"))
         file["networks"], file["network_tests"] = ["host", "bridge"], ["TestNetworked"]

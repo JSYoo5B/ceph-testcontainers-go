@@ -40,9 +40,9 @@ type RateLimit struct {
 // are unaffected. Bucket is at most 255 ASCII letters, digits, dots,
 // underscores and hyphens and starts with a letter or a digit.
 //
-// The user scope needs Ceph 20 or later. A Ceph 19 gateway stores and reports
+// A Squid (Ceph 19) gateway stores and reports
 // a user's policy but never applies it to a request that the user's S3 keys
-// sign, so OverrideRateLimit refuses it there; the bucket scope works on both.
+// sign, so OverrideRateLimit refuses it there. Bucket limits still apply.
 type RateLimitScope struct {
 	Bucket string
 }
@@ -174,7 +174,7 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 	var handle *RateLimitOverrideHandle
 	var applyErr error
 	err := u.withGateway(ctx, func(ctx context.Context, g *gwbase.Core, user *gwbase.User, native *gwbase.NativeUser) error {
-		if scope.Bucket == "" && servicehook.CephBefore(g.Cluster(), 20) {
+		if scope.Bucket == "" && !servicehook.CephBefore(g.Cluster(), 19) && servicehook.CephBefore(g.Cluster(), 20) {
 			return userRateLimitUnsupported(g.Cluster())
 		}
 		user, err := resolveRateLimitUser(ctx, g, user, scope.Bucket)
@@ -321,7 +321,7 @@ func userRateLimitUnsupported(cluster *ceph.Container) error {
 	}
 	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion,
 		Capability: "RGW user-scope rate limits",
-		Err:        errors.New("RGW user-scope rate limits need Ceph 20 or later; a Ceph 19 gateway does not apply a user's policy to requests its S3 keys sign")}
+		Err:        errors.New("RGW user-scope rate limits are ineffective on Squid (Ceph 19): the gateway does not apply a user's policy to requests its S3 keys sign")}
 }
 
 // owns reports whether policy is one that this override can have left.

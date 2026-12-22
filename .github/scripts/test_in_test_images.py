@@ -77,7 +77,8 @@ class PreparationTests(unittest.TestCase):
 
     def compile_report(self, package, tests, passed=True, goarch="amd64"):
         self.compile.mkdir(exist_ok=True)
-        report = {"passed": passed, "profile": {"package": package, "tags": "integration,ci"}}
+        report = {"passed": passed, "profile": {"package": package, "tags": "integration,ci",
+                                               "image_roles": "essential", "checker": "none"}}
         if passed:
             report["binary"] = {"tests": tests, "build_key": {"goos": "linux", "goarch": goarch}}
         (self.compile / "compile-report.json").write_text(json.dumps(report))
@@ -89,18 +90,51 @@ class PreparationTests(unittest.TestCase):
             use["role_fallback"] = role_fallback
         self.engine.analysis.append(use)
 
-    def run_preparation(self, tests="", release="20.2.5", layout="roles", discovery=False):
+    def run_preparation(self, tests="", release="20.2.5", layout="roles", discovery=False, diagnostic=False):
         arguments = argparse.Namespace(compile=self.compile, tests=tests, release=release, directory=self.output,
                                        discovery=discovery)
         sleeps = []
+        environment = {"SCENARIO_IMAGE_LAYOUT": layout} if layout else {}
+        if diagnostic:
+            environment.update(CEPH_TEST_DIAGNOSTIC_RELEASE=release,
+                               CEPH_TEST_ESSENTIAL_IMAGE="quay.io/ceph/ceph:v" + release)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = prepare.prepare(arguments, environ={"SCENARIO_IMAGE_LAYOUT": layout} if layout else {},
+            code = prepare.prepare(arguments, environ=environment,
                                    runner=self.engine, sleep=sleeps.append)
         self.sleeps = sleeps
         return code, json.loads((self.output / "summary.json").read_text())
 
     def references(self, summary):
         return [image["reference"] for image in summary["images"]]
+
+    def test_aggregate_diagnostic_filters_before_analysis_and_keeps_release_prefix(self):
+        eligible = ["TestMessengerClientProfileAddressFamilies", "TestMessengerClientProfileCRC"]
+        self.compile_report("./internal/integration", eligible + ["TestMessengerClientProfileWithoutKeyTypes"])
+        self.use("prefix", "quay.io/ceph/ceph:v", tests=eligible)
+        code, summary = self.run_preparation(release="17.2.8", diagnostic=True)
+        self.assertEqual(code, 0, summary)
+        self.assertEqual(summary["tests"], eligible)
+        command = self.engine.commands[0]
+        self.assertEqual(command[command.index("-tests") + 1], ",".join(eligible))
+        self.assertIn("quay.io/ceph/ceph:v17.2.8", self.references(summary))
+
+    def test_pinned_diagnostic_selection_never_launches_analysis(self):
+        for name in ("TestCephFSAuthorizationIsolation", "TestRGWSinglePartMultipartNumberedRead",
+                     "TestMessengerClientProfileWithoutKeyTypes", "TestAuthCiphersWithoutKeyTypeOption"):
+            with self.subTest(name=name):
+                self.output = self.root / name
+                self.compile_report("./internal/integration", [name, "TestOther"])
+                code, summary = self.run_preparation(name, release="18.2.8", diagnostic=True)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(summary["classification"], "contract_inapplicable")
+                self.assertIn(name, summary["error"])
+                self.assertEqual(self.engine.commands, [])
+
+    def test_diagnostic_still_refuses_an_unexpected_pin(self):
+        self.use("image", OLD)
+        code, summary = self.run_preparation(release="18.2.8", diagnostic=True)
+        self.assertNotEqual(code, 0)
+        self.assertIn("foreign diagnostic Ceph image", summary["error"])
 
     def test_reaper_and_named_images_are_prepared_and_the_role_fallback_is_skipped(self):
         self.use("image", OLD)

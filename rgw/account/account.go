@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
@@ -134,7 +135,8 @@ func normalizeConfig(config Config) (Config, error) {
 // operation deadline, with at least ten seconds for readback. Inspect uncertain
 // results through Gateway.Admin or terminate the disposable cluster; do not migrate
 // users into them or blindly delete an identity whose creation was not
-// confirmed.
+// confirmed. Before Ceph 19, Create returns ceph.ErrUnsupported before
+// running any native command.
 //
 //purpose:construction,handoff
 func Create(ctx context.Context, g *rgw.Gateway, config Config) (*Account, error) {
@@ -159,6 +161,13 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*gwbase.Account
 	ctx = admission.Ctx
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if servicehook.CephBefore(g.Cluster(), 19) {
+		facts, err := ceph.FactsOf(g.Cluster())
+		if err != nil {
+			return nil, err
+		}
+		return nil, &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion, Capability: "RGW accounts", Err: errors.New("RGW accounts require Ceph 19 or later")}
 	}
 	scope, err := g.RuntimeScope(ctx)
 	if err != nil {
