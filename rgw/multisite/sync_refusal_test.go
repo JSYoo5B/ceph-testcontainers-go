@@ -19,6 +19,14 @@ func TestSyncRefusalReleasesUnchangedPolicy(t *testing.T) {
 	if err := g.Apply(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	cli.failBeforeMutation = true
+	if err := g.SetStatus(t.Context(), SyncEnabled); err == nil || g.state.pending != nil {
+		t.Fatal("second refusal did not release pending intent")
+	}
+	cli.failBeforeMutation = false
+	if err := g.SetStatus(t.Context(), SyncEnabled); err != nil || g.state.group["status"] != "enabled" {
+		t.Fatalf("retry of the refused request: %v", err)
+	}
 	if err := g.Remove(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -536,43 +536,26 @@ func TestRGWSyncMutationReadbackOutageCanBeReconciledByRemoval(t *testing.T) {
 	}
 }
 
-func TestRGWSyncPendingMutationRefusesForeignDeltasAndBeforeStatePublication(t *testing.T) {
-	for _, foreign := range []bool{true, false} {
-		t.Run(map[bool]string{true: "foreign-delta", false: "not-applied"}[foreign], func(t *testing.T) {
-			f, cli, a, b := newRGWSyncTestFixture()
-			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "guarded", Status: SyncAllowed})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if foreign {
-				cli.completedFailure, cli.readFailuresAfterMutation = true, 1
-			} else {
-				cli.failBeforeMutation = true
-			}
-			if err := g.SetStatus(t.Context(), SyncEnabled); err == nil || g.state.pending == nil {
-				t.Fatal("failure did not retain pending intent")
-			}
-			if foreign {
-				syncNativeGroup(cli.group["sync_policy"].(map[string]any), g.ID())["foreign"] = "edited"
-			}
-			before := syncJSONClone(cli.group)
-			if err := g.Apply(t.Context()); err == nil || a.stops != 0 || b.stops != 0 {
-				t.Fatal("unresolved/foreign pending mutation was published")
-			}
-			if err := g.Remove(t.Context()); err == nil || !reflect.DeepEqual(before, cli.group) {
-				t.Fatal("unresolved/foreign pending mutation was removed")
-			}
-			if foreign {
-				if err := g.SetStatus(t.Context(), SyncEnabled); err == nil {
-					t.Fatal("foreign delta adopted by retry")
-				}
-			} else {
-				cli.failBeforeMutation = false
-				if err := g.SetStatus(t.Context(), SyncEnabled); err != nil || g.state.pending != nil {
-					t.Fatal("unchanged before-state did not permit same request retry")
-				}
-			}
-		})
+func TestRGWSyncPendingMutationRefusesForeignDeltas(t *testing.T) {
+	f, cli, a, b := newRGWSyncTestFixture()
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "guarded", Status: SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.completedFailure, cli.readFailuresAfterMutation = true, 1
+	if err := g.SetStatus(t.Context(), SyncEnabled); err == nil || g.state.pending == nil {
+		t.Fatal("failed readback did not retain pending intent")
+	}
+	syncNativeGroup(cli.group["sync_policy"].(map[string]any), g.ID())["foreign"] = "edited"
+	before := syncJSONClone(cli.group)
+	if err := g.Apply(t.Context()); err == nil || a.stops != 0 || b.stops != 0 {
+		t.Fatal("foreign pending mutation was published")
+	}
+	if err := g.Remove(t.Context()); err == nil || !reflect.DeepEqual(before, cli.group) {
+		t.Fatal("foreign pending mutation was removed")
+	}
+	if err := g.SetStatus(t.Context(), SyncEnabled); err == nil {
+		t.Fatal("foreign delta adopted by retry")
 	}
 }
 
