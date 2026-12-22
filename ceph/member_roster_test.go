@@ -194,7 +194,7 @@ func TestContainerDeclaresNoRosterFields(t *testing.T) {
 			t.Errorf("Container declares %s again; it belongs to memberRoster in membershipState", old)
 		}
 	}
-	if got := fields("membershipState"); !slices.Equal(got, []string{"detachedMonitors", "monitorTerminated", "roster"}) {
+	if got := fields("membershipState"); !slices.Equal(got, []string{"detachedMonitors", "monitorTerminated", "removedMonitors", "roster"}) {
 		t.Errorf("membershipState fields = %v, want retained MONs, the roster and the first-MON flag", got)
 	}
 	if got := fields("memberRoster"); !slices.Equal(got, []string{"firstMgr", "managers", "monitors", "services"}) {

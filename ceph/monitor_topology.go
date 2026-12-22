@@ -59,6 +59,8 @@ type membershipState struct {
 	// monitorTerminated records that the embedded first MON was terminated.
 	// It is read or written only through monitorTopology's accessors.
 	monitorTerminated bool
+	// removedMonitors tracks confirmed deletions awaiting refresh or store retirement.
+	removedMonitors map[string]bool
 	// detachedMonitors retains offline store handles until a new generation starts.
 	detachedMonitors map[string]*DetachedMonitor
 }

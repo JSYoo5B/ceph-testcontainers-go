@@ -200,9 +200,6 @@ func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, 
 // any other failure, or the last attempt's, returns with mon still owned. The
 // caller holds c.mu.
 func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContainer, join monitorJoin) error {
-	if err := c.prepareMonitorCapacity(ctx, join.name); err != nil {
-		return err
-	}
 	if c.settings.monitorVolume {
 		// The first generation of the MON's own store volume. The admin
 		// socket is cleared before every creation, so that a socket a MON
@@ -228,6 +225,11 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 	ctr, err := c.startMonitorRetryingPorts(ctx, monitorPortStart{
 		host: c.settings.hostNetwork,
 		attempt: func(ctx context.Context) (testcontainers.Container, bool, error) {
+			// A failed bootstrap can persist its lost port in store.db.
+			if err := c.prepareMonitorCapacity(ctx, join.name); err != nil {
+				return nil, false, err
+			}
+
 			if !c.settings.hostNetwork {
 				ctr, err := create(ctx, nil)
 				return ctr, false, err
@@ -360,6 +362,10 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 			return fmt.Errorf("terminate removed monitor %s container: %w", name, err)
 		}
 	}
+	if t.removedMonitors == nil {
+		t.removedMonitors = make(map[string]bool)
+	}
+	t.removedMonitors[name] = true
 	// Removing a MON can elect a new leader after the membership command has
 	// committed. Keep cleanup ownership until a fresh native view confirms the
 	// remaining quorum and the control client's bootstrap addresses are copied.
@@ -372,6 +378,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	if err := t.monStores.Retire(ctx, name); err != nil {
 		return fmt.Errorf("release the store of removed monitor %s: %w", name, err)
 	}
+	delete(t.removedMonitors, name)
 	// MON a is the embedded first container until a replacement moved it
 	// into the roster (replaceMonitor).
 	if t.roster.monitor(name) == mon {
