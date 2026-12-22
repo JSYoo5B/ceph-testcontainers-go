@@ -59,7 +59,7 @@ SCHEMA = "ceph-ci-measurements/v1"
 # and the optional regressions are measured as jobs (peak concurrency) only.
 # Runs are matched by these display names, so a run that started while the
 # workflows still carried their earlier names is not counted.
-FAMILY = ("Code checks", "Docker checks", "Short", "Topology", "Multicluster",
+FAMILY = ("Code checks", "Docker checks", "Short", "Required Short", "Topology", "Multicluster",
           "Recovery", "Release matrix")
 EVENTS = ("pull_request", "push")
 # Step name prefixes of each phase of a tagged runtime job, in job order,
@@ -161,7 +161,8 @@ def profile_key(run_name, job_name):
     """(release codename, batch) of a runtime job.
 
     A release caller's job is "<Codename> <category> / <batch>"; the entry
-    workflows' jobs are "Scenarios / <batch>" on the current release, and
+    workflows' jobs use "Scenarios / <batch>" or
+    "Required scenarios / <batch>" on the current release, and
     Docker checks need no release. A repetition suffix is dropped so that
     attempts of one batch share a key."""
     caller, _, batch = job_name.rpartition(" / ")
