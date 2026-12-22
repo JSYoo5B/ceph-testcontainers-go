@@ -349,8 +349,8 @@ func (g *SyncGroup) destinationClass(ctx context.Context, config SyncPipeConfig,
 }
 
 // accountPipeUnsupported refuses a user-mode pipe of an account principal
-// for zone, which runs Ceph 19. That is a documented limit of the release: no
-// tool reveals it.
+// for zone, which runs Ceph 19. RGWUserPermHandler matches grants only by
+// user ID, so it misses the account ID on the object's ACL.
 func accountPipeUnsupported(zone *rgwZoneState) error {
 	facts, err := ceph.FactsOf(zone.cluster)
 	if err != nil {
@@ -358,12 +358,11 @@ func accountPipeUnsupported(zone *rgwZoneState) error {
 	}
 	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "zone " + zone.Name, Version: facts.CephVersion,
 		Capability: "RGW account principals in user-mode sync pipes",
-		Err:        errors.New("RGW user-mode sync with an account principal needs Ceph 20 or later; Ceph 19 resolves no source for such a pipe")}
+		Err:        errors.New("RGW user-mode sync with an account principal needs Ceph 20 or later; Ceph 19 matches ACL grants by user ID only, so each account-owned source object fetch fails with EPERM")}
 }
 
 // zoneBefore returns an owned zone whose cluster runs a release older than
-// major, or nil. Any such zone may resolve the pipe, so one is enough to
-// refuse.
+// major, or nil. The fixture requires all zones to support the principal.
 func (f *Fixture) zoneBefore(major int) *rgwZoneState {
 	states := f.zoneStates()
 	index := slices.IndexFunc(states, func(zone *rgwZoneState) bool {
