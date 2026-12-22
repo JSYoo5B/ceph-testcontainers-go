@@ -365,7 +365,8 @@ See [Releases and images](releases-and-images.md) for details.
   startup timeout. For small functional fixtures, select
   `WithStartupBenchmark(OSDBenchmarkSkip)`. This still leaves the BlueFS
   formatting requirement. On upstream Quincy 17.2.8, `Run` or `AddOSD` can
-  return `ErrUnsupported` before OSD registration. See the
+  return `ErrNotImplemented` for formatting or `ErrUnsupported` for native
+  calibration before OSD registration. See the
   [Quincy file size checks](osd-startup-benchmark.md#quincy-file-size-checks)
   for the exact image and `OSDStorage.WithBlockSize` limits.
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`

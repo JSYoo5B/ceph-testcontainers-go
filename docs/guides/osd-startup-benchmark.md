@@ -31,11 +31,12 @@ run again on a later restart.
 apply to an explicit BlueStore file size when the essential image and the
 OSD image are both `quay.io/ceph/ceph:v17.2.8` and the cluster reports
 17.2.8. Before registering the OSD, `Run` (for initial OSDs) or `AddOSD`
-returns `ErrUnsupported` in either case below.
+checks the explicit file size in this order.
 
-- BlueFS formatting requires at least 312487936 bytes under every policy,
+- Below 312487936 bytes the fixture returns `ErrNotImplemented`. It uses
+  default RocksDB settings for BlueFS formatting under every policy,
   including `OSDBenchmarkSkip` and an omitted policy.
-- Explicit `OSDBenchmarkNative` also rules out sizes up to and including
+- At or above that threshold, explicit `OSDBenchmarkNative` returns `ErrUnsupported` up to and including
   690 MiB. For example, the fixture refuses a 512 MiB file with this policy.
 
 Omitting the policy leaves the calibration decision to Ceph. A 512 MiB

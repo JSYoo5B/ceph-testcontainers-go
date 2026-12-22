@@ -11,7 +11,8 @@ import (
 )
 
 // Counters reads a native counter group on this owned receiver, including
-// labeled rows for other images. The fixture gate waits for ctx, then the
+// labeled rows for other images. Per-image groups without counter schema
+// return ceph.ErrNotImplemented. The fixture gate waits for ctx, then the
 // socket read has at most 30 seconds. Removed or substituted handles fail.
 //
 //purpose:observation
@@ -73,6 +74,8 @@ type ImageCounters struct {
 // Discard a baseline after an identity change, reset or possible replayer
 // recreation. A surviving daemon may recreate a row without exposing a new
 // generation, even when the new totals have already overtaken the old.
+// Without counter schema, the fixture cannot decode legacy per-image rows
+// and returns ceph.ErrNotImplemented.
 //
 //purpose:observation
 func (m *Container) ImageCounters(ctx context.Context, imageName string) (ImageCounters, error) {

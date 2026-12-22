@@ -143,12 +143,12 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 	schema, err := read("schema")
 	var failure *NativeFailure
 	if !hist && errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 22 && strings.Contains(failure.Reason, "no valid command found") {
-		// A flat perf map cannot establish a per-image identity. Only use
+		// The fixture does not decode named per-image collections. Only use
 		// groups whose unlabelled meaning is known for this daemon.
 		kind, _, _ := strings.Cut(daemon, ".")
 		switch {
 		case kind == "rbd-mirror" && (group == "rbd_mirror_snapshot_image" || group == "rbd_mirror_journal_image"):
-			return CounterSnapshot{}, &OperationError{Kind: ErrUnsupported, Op: "read counters", Target: daemon, Capability: "labelled counter schema for " + group}
+			return CounterSnapshot{}, &OperationError{Kind: ErrNotImplemented, Op: "read counters", Target: daemon, Capability: "legacy per-image counter lookup for " + group}
 		case (kind == "mon" || kind == "mgr" || kind == "osd") && group == "cct",
 			kind == "rgw" && group == "rgw",
 			kind == "rbd-mirror" && (group == "rbd_mirror" || group == "rbd_mirror_snapshot"):
