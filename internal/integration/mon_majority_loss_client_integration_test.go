@@ -78,7 +78,7 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 		Operation: 4 * time.Minute, Quorum: 90 * time.Second, QuorumInterval: 500 * time.Millisecond,
 		Query: 8 * time.Second, Snapshot: 30 * time.Second, Bundle: 3 * time.Minute,
 	})
-	baseline, err := captureMajorityBaseline(ctx, rec, withSockets(t, cluster), 5)
+	baseline, err := captureMajorityBaseline(ctx, rec, withSockets(t, cluster), 5, harness.StaticFacts(cluster).CephVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

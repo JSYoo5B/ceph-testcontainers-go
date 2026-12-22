@@ -6,11 +6,14 @@ package integration_test
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
@@ -95,7 +98,7 @@ var fastMajorityWait = majorityWait{Window: 30 * time.Millisecond, Interval: 5 *
 func majorityBaselineOf(t *testing.T, s *majorityScript) (*monReplacementRecorder, *majorityBaseline) {
 	t.Helper()
 	rec := s.recorder()
-	b, err := captureMajorityBaseline(t.Context(), rec, s.f, 5)
+	b, err := captureMajorityBaseline(t.Context(), rec, s.f, 5, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +134,13 @@ func TestMajorityBaselineRejectsAnUnformedOrUnattributedCluster(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newMajorityScript()
 			prepare(s)
-			if b, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 5); err == nil {
+			if b, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 5, ""); err == nil {
 				t.Fatalf("accepted baseline %+v", b)
 			}
 		})
 	}
 	s := newMajorityScript()
-	if _, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 3); err == nil {
+	if _, err := captureMajorityBaseline(t.Context(), s.recorder(), s.f, 3, ""); err == nil {
 		t.Fatal("accepted five members as a baseline of three")
 	}
 }
@@ -338,7 +341,7 @@ func TestMajorityContinuitySurvivesADelayedResponse(t *testing.T) {
 			s := newMajorityScript()
 			c := delayedStatusCluster{s.f, map[string]time.Duration{}}
 			rec := newMonReplacementRecorder("majority", c, delayedMajorityBounds)
-			b, err := captureMajorityBaseline(t.Context(), rec, c, 5)
+			b, err := captureMajorityBaseline(t.Context(), rec, c, 5, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -470,5 +473,62 @@ func TestMajorityManagementProbeIsBoundedEvidence(t *testing.T) {
 	passed := probeMajorityManagement(t.Context(), s.f, time.Second)
 	if passed.Error != "" || len(passed.Quorum) != 5 {
 		t.Fatalf("successful probe %+v", passed)
+	}
+}
+
+// processMonitor supplies the two PID 1 observations around a real recorder query.
+type processMonitor struct {
+	*fakeDaemonContainer
+	observations []string
+}
+
+func (m *processMonitor) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	result := m.observations[0]
+	m.observations = m.observations[1:]
+	return 0, strings.NewReader(result), nil
+}
+
+func TestMajorityQuincyProcessObservation(t *testing.T) {
+	for _, tc := range []struct {
+		name, after string
+		valid       bool
+	}{
+		{"continuous", "[123,5010]", true},
+		{"restart during status", "[124,5010]", false},
+		{"age went backwards", "[123,4999]", false},
+		{"missing age", "[123,null]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newMajorityScript()
+			s.noUptime["a"] = true
+			mon := s.f.monitors()[0]
+			mon.Container = &processMonitor{&fakeDaemonContainer{cluster: s.f, daemon: "mon.a"}, []string{"[123,5000]", tc.after}}
+			local, problems, process := majorityStatus(t.Context(), s.recorder(), mon, "fsid-1", "quorum", true)
+			if !tc.valid {
+				if len(problems) == 0 || local.Error == "" || process.start != 0 {
+					t.Fatalf("accepted broken generation: %+v", process)
+				}
+				return
+			}
+			if len(problems) != 0 || process.start != 123 || process.age != 5010 {
+				t.Fatalf("process %+v: %v", process, problems)
+			}
+			if _, ok := parseMonStatusUptime(local); ok {
+				t.Fatal("modified retained mon_status")
+			}
+		})
+	}
+}
+
+func TestMajorityProcessRestartWithinUptimeSlack(t *testing.T) {
+	s := newMajorityScript()
+	rec, b := majorityBaselineOf(t, s)
+	round := observeMajorityRound(t.Context(), rec, s.f, b)
+	m := b.Mons["a"]
+	m.ProcessStart = 123
+	b.Mons["a"] = m
+	round.Samples[0].ProcessStart = 124
+	if problems, _ := checkMajorityContinuity(b, round); len(problems) != 1 || !strings.Contains(problems[0], "process start changed") {
+		t.Fatalf("missed generation change: %v", problems)
 	}
 }
