@@ -239,7 +239,7 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 	}
 	waitAdmitted(func(callCtx context.Context) harness.RGWBackendResponse { return get(callCtx, sut, limited) })
 
-	t.Log("user scope: writes the SUT signs throttled")
+	t.Log("user scope: check signed writes")
 	write := rgw.RateLimit{Enabled: true, MaxWriteOps: 1}
 	userSupported := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWUserRateLimit)
 	userChange, err := users[0].OverrideRateLimit(ctx, rgw.RateLimitScope{}, write)
@@ -291,6 +291,7 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 			t.Fatalf("Restore did not put back the exact prior user policy: %+v, want %+v", restored, userBefore)
 		}
 		waitAdmitted(func(callCtx context.Context) harness.RGWBackendResponse { return put(callCtx, sut, control) })
+		t.Log("signed user write returned SlowDown, user read and other user write succeeded, signed write succeeded after restore")
 	}
 
 	t.Log("bucket scope: a bucket the SUT replaces is refused")

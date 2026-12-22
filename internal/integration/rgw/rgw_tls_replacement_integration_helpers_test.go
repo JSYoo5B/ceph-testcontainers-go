@@ -51,6 +51,9 @@ func testRGWTLSReplacement(t *testing.T, opts ...testcontainers.ContainerCustomi
 			createCtx, stop := context.WithTimeout(ctx, 40*time.Second)
 			a, err := account.Create(createCtx, g, account.Config{Name: name})
 			stop()
+			if accountCreationRefused(t, ctx, cluster, a, err) {
+				continue
+			}
 			if err != nil {
 				t.Fatalf("create account %s: %v", name, err)
 			}
