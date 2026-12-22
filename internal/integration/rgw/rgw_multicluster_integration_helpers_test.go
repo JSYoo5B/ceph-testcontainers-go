@@ -55,7 +55,7 @@ func runMultisitePair(t *testing.T, source, destination *ceph.Container, regiona
 	if multisite != nil {
 		t.Cleanup(func() {
 			if t.Failed() {
-				logMultisiteReplicationState(t, multisite)
+				logMultisiteReplicationState(t, multisite, multisiteDiagnosticBucket)
 			}
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -337,9 +337,9 @@ func createMultisiteBucket(t *testing.T, ctx context.Context, multisite *multisi
 // report caught up while an object is missing. The bucket and data logs, the
 // sync markers, the zone endpoints and the gateways' sync warnings show which
 // of these happened.
-func logMultisiteReplicationState(t *testing.T, multisite *multisite.Fixture) {
+func logMultisiteReplicationState(t *testing.T, multisite *multisite.Fixture, bucket string) {
 	t.Helper()
-	bucket := strings.TrimPrefix(multisiteDiagnosticBucket, "/")
+	bucket = strings.TrimPrefix(bucket, "/")
 	zones := multisite.Zones()
 	for _, zone := range zones {
 		inspect, stop := context.WithTimeout(context.Background(), 35*time.Second)
