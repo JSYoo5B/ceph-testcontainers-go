@@ -62,7 +62,12 @@ func TestMGRConfigRestoreAfterMissedSession(t *testing.T) {
 	const option = "mgr/balancer/mode"
 	const marker = "mon_lease_ack_timeout_factor"
 	waitMode("upmap")
-	cmd("config", "set", "mon", "mon_mgr_beacon_grace", "600")
+	// Avoid wrapping the unsigned MON beacon cutoff on a young host.
+	// Leave enough grace for the MON restart and interrupted restore.
+	const graceSeconds = "60"
+	harness.ExecCommand(t, ctx, clusteraccess.ControlContainer(t, cluster), "python3", "-c",
+		"import sys,time; time.sleep(max(0, int(sys.argv[1])+1-time.monotonic()))", graceSeconds)
+	cmd("config", "set", "mon", "mon_mgr_beacon_grace", graceSeconds)
 	managers := clusteraccess.Managers(t, cluster)
 	if len(managers) != 2 {
 		t.Fatal("expected two owned managers")
@@ -76,7 +81,7 @@ func TestMGRConfigRestoreAfterMissedSession(t *testing.T) {
 	waitMode("none")
 	initial, err := harness.Observe(ctx, 30*time.Second, 5*time.Second, 250*time.Millisecond, func(probe context.Context) (ceph.ManagerStatus, bool, error) {
 		status, err := observer.ManagerStatus(probe)
-		return status, status.Available && status.ActiveGID != 0 && len(status.Standbys) == 1, err
+		return status, status.Available && status.ActiveGID != 0 && len(status.Standbys) == 1 && status.Standbys[0].GID != 0, err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -138,14 +143,26 @@ func TestMGRConfigRestoreAfterMissedSession(t *testing.T) {
 		t.Fatal("retry did not restore the prior marker setting")
 	}
 	after, err := observer.ManagerStatus(ctx)
-	if err != nil || after.ActiveGID != before.ActiveGID || len(after.Standbys) != 1 || after.Standbys[0] != before.Standbys[0] {
-		t.Fatal("retry was observed on a different manager generation")
+	if err != nil {
+		t.Fatalf("read manager map after restore: %v", err)
 	}
+	if after.ActiveName != before.ActiveName || after.ActiveGID != before.ActiveGID {
+		t.Errorf("active changed during restore: %s/%d -> %s/%d", before.ActiveName, before.ActiveGID, after.ActiveName, after.ActiveGID)
+	}
+	if len(after.Standbys) != 1 {
+		t.Errorf("standby count after restore = %d, want one: %+v", len(after.Standbys), after.Standbys)
+	} else if after.Standbys[0] != before.Standbys[0] {
+		t.Errorf("standby changed during restore: %+v -> %+v", before.Standbys[0], after.Standbys[0])
+	}
+	if t.Failed() {
+		return
+	}
+	t.Logf("restore retained active %s/%d and standby %+v", after.ActiveName, after.ActiveGID, after.Standbys[0])
 	waitMode("upmap")
 	cmd("mgr", "fail", before.ActiveName)
 	_, err = harness.Observe(ctx, 30*time.Second, 5*time.Second, 250*time.Millisecond, func(probe context.Context) (ceph.ManagerStatus, bool, error) {
 		status, err := observer.ManagerStatus(probe)
-		return status, status.ActiveGID == before.Standbys[0].GID, err
+		return status, status.Available && status.ActiveName == before.Standbys[0].Name && status.ActiveGID == before.Standbys[0].GID, err
 	})
 	if err != nil {
 		t.Fatalf("original standby was not promoted: %v", err)
