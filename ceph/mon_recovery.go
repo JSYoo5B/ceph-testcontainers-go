@@ -230,7 +230,9 @@ func (d *DetachedMonitor) validateRecoveryStore(ctx context.Context) (err error)
 		return err
 	}
 	run := func(args ...string) ([]byte, error) {
-		r, err := tool.tool.run(ctx, NativeCommand{Argv: args, Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 4096})
+		// Successful offline store reads can emit tens of KiB of RocksDB
+		// diagnostics. Bound them separately from the binary monmap.
+		r, err := tool.tool.run(ctx, NativeCommand{Argv: args, Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20})
 		if err != nil {
 			return nil, err
 		}
