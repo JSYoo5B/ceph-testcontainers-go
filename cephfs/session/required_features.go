@@ -11,6 +11,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -175,7 +176,7 @@ func overrideRequiredFeatures(ctx context.Context, fs *fsbase.Core, names []stri
 		owned := &ownedFeature{feature: feature}
 		state.owned = append(state.owned, owned)
 		step.Sent = true
-		present, err := changeRequired(ctx, v, fsID, feature, "add")
+		present, err := changeRequired(ctx, &state.OverrideRecord, v, fsID, feature, "add")
 		owned.confirmed = present
 		step.Confirmed = present
 		steps = append(steps, step)
@@ -206,9 +207,10 @@ func (change *RequiredFeaturesOverrideHandle) Steps() []RequirementStep {
 // before the override. It is idempotent across handle copies. A feature that
 // the handle confirmed as added but that is no longer required is an outside
 // edit and is refused, with ceph.ErrInvalidRequest, before any change; a
-// filesystem recreated under the same name is refused too. A feature whose
-// add was sent but never confirmed is removed when it is required and
-// otherwise accepted as not applied.
+// filesystem recreated under the same name is refused too. Restore waits for
+// earlier writes to finish before reading the requirements. It removes an
+// unconfirmed addition if present. If completion cannot be established,
+// the handle keeps its slot.
 //
 // Restore restores the policy only. A session that the requirement evicted
 // stays closed and its blocklist entry stays; a client must mount again. The
@@ -264,7 +266,7 @@ func removeOwnedFeatures(ctx context.Context, v fsbase.VolumeCommands, fsID int6
 			continue
 		}
 		owned.removalSent = true
-		present, err := changeRequired(ctx, v, fsID, owned.feature, "rm")
+		present, err := changeRequired(ctx, &state.OverrideRecord, v, fsID, owned.feature, "rm")
 		if err == nil && present {
 			err = fmt.Errorf("CephFS required client feature %s is still required after it was removed", owned.feature.Name)
 		}
@@ -294,12 +296,15 @@ func validateFeatureNames(names []string) error {
 
 // changeRequired sends one add or rm and reports whether the feature is
 // required afterwards, from a readback that survives cancellation of the
-// caller's context and runs even when the command failed. A failed readback
+// caller's context and runs even after a terminal command failure. A failed readback
 // reports the feature as not required.
-func changeRequired(ctx context.Context, v fsbase.VolumeCommands, fsID int64, feature Feature, op string) (bool, error) {
-	_, sendErr := v.Cluster().Ceph(ctx, "fs", "required_client_features", v.Name(), op, feature.Name)
+func changeRequired(ctx context.Context, record *fsbase.OverrideRecord, v fsbase.VolumeCommands, fsID int64, feature Feature, op string) (bool, error) {
+	sendErr := record.Write(ctx, v, "fs", "required_client_features", v.Name(), op, feature.Name)
 	if sendErr != nil {
 		sendErr = fmt.Errorf("%s CephFS %q required client feature %s: %w", op, v.Name(), feature.Name, sendErr)
+		if mutation.Uncertain(sendErr) {
+			return false, sendErr
+		}
 	}
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readbackTimeout)
 	defer cancel()

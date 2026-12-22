@@ -261,9 +261,20 @@ func authorizationClientCaps(ctx context.Context, v fsbase.VolumeCommands, ident
 	}
 	// A key replacement or capability change that may still apply would
 	// race the subvolume grants.
-	if err := servicehook.SettleClient(ctx, c, client); err != nil {
-		return nil, err
+	for {
+		// Settlement itself can confirm a replacement. Follow only the
+		// descriptor chain recorded by the fixture, never a matching name.
+		err := servicehook.SettleClient(ctx, c, client)
+		next := servicehook.ClientSuccessor(client)
+		if next == nil {
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+		client = next
 	}
+	identity.client = client
 	data, err := servicehook.AuthCommand(ctx, c, "inspect owned subvolume principal", "auth", "ls", "--format", "json")
 	if err != nil {
 		return nil, err
@@ -283,7 +294,7 @@ func authorizationClientCaps(ctx context.Context, v fsbase.VolumeCommands, ident
 		if entry.Entity != client.Name() {
 			continue
 		}
-		if result != nil || entry.Key == "" || entry.Caps == nil || entry.Key != clusterutil.KeyringKey(servicehook.ClientKeyring(client), client.Name()) {
+		if servicehook.ClientRemoved(client) || result != nil || entry.Key == "" || entry.Caps == nil || entry.Key != clusterutil.KeyringKey(servicehook.ClientKeyring(client), client.Name()) {
 			return nil, errors.New("subvolume principal was duplicated or its key was replaced")
 		}
 		result = maps.Clone(entry.Caps)
@@ -422,8 +433,10 @@ func (identity *authorizationRecord) withoutOwnedClauses(caps map[string]string,
 }
 
 // Deauthorize removes only this native path/pool/namespace grant and
-// volumes metadata. It verifies the original volume, layout and principal key;
-// unrelated capabilities and the key are preserved unless native Ceph deletes
+// volumes metadata. It follows fixture key replacements and can clean up
+// metadata after Client.Remove. It verifies the volume, layout and any
+// remaining principal against the fixture's last confirmed key.
+// Unrelated capabilities and the key are preserved unless native Ceph deletes
 // an identity with no remaining rights. It does not revoke overlapping grants
 // added separately, remove files or evict established sessions. Use a fresh
 // client to observe changed permissions, then Authorization.EvictClients when needed.
@@ -471,7 +484,7 @@ func (grant *Authorization) Deauthorize(ctx context.Context) error {
 	if identity.authorized && !identity.deauthAttempted && !present {
 		return errors.New("owned grant disappeared outside this fixture")
 	}
-	remaining, err := identity.withoutOwnedClauses(current, identity.authorized || present)
+	remaining, err := identity.withoutOwnedClauses(current, !servicehook.ClientRemoved(identity.client) && (identity.authorized || present))
 	if err != nil {
 		return err
 	}

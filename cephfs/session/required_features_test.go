@@ -367,12 +367,14 @@ func TestOverrideRequiredFeaturesKeepsAUsableHandleAfterPartialOrUncertainSteps(
 func TestOverrideRequiredFeaturesKeepsOwnershipAfterCancellation(t *testing.T) {
 	fs, ctr := featuresFilesystem(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	ctr.afterChange = cancel
+	reply := make(chan struct{})
+	ctr.afterChange = func() { cancel(); <-reply }
 	change, err := overrideRequiredFeatures(ctx, fs.Core, []string{"metric_collect", "alternate_name"})
+	close(reply)
 	if change == nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled after the first step: handle=%v error=%v", change, err)
 	}
-	if got := change.Steps(); len(got) != 2 || !got[0].Confirmed || !got[1].Sent || got[1].Confirmed || ctr.required[15] != "" {
+	if got := change.Steps(); len(got) != 1 || !got[0].Sent || got[0].Confirmed || ctr.required[15] != "" {
 		t.Fatalf("canceled after the first step: steps %+v, required %v", got, ctr.required)
 	}
 	ctr.afterChange = nil

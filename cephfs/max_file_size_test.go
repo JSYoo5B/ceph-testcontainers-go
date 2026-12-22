@@ -63,7 +63,7 @@ func (ctr *maxFileSizeControl) mutations() []string {
 // with Ceph's default max_file_size of 1 TiB.
 func maxFileSizeFixture(t *testing.T) (*Filesystem, *maxFileSizeControl) {
 	t.Helper()
-	ctr := &maxFileSizeControl{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}}, fsID: 41, size: 1 << 40}
+	ctr := &maxFileSizeControl{CannedCommandContainer: &clustertest.CannedCommandContainer{Output: map[string]string{}, FailReason: "Error EINVAL: injected terminal failure"}, fsID: 41, size: 1 << 40}
 	cluster := testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second, OSDs: 1})
 	fs := newFilesystem(cluster, Config{Name: "fixture", MetadataPool: ceph.PoolConfig{Name: "metadata"}, DataPool: ceph.PoolConfig{Name: "data"}}, nil)
 	fs.base().ReplaceNative(&fsbase.NativeIdentity{ID: 41, Attachments: make(map[string]*fsbase.PoolAttachment)})
@@ -189,14 +189,15 @@ func TestCephFSMaxFileSizeKeepsOwnershipAfterAnUncertainApply(t *testing.T) {
 	}
 }
 
-// The caller's cancellation during the native write does not hide the
-// outcome: the readback survives it, and the handle keeps ownership.
+// Cancellation before the reply keeps ownership until Restore.
 func TestCephFSMaxFileSizeCancellationKeepsRestoreOwnership(t *testing.T) {
 	fs, ctr := maxFileSizeFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	ctr.afterSet = cancel
+	reply := make(chan struct{})
+	ctr.afterSet = func() { cancel(); <-reply }
 	change, err := fs.OverrideMaxFileSize(ctx, MinMaxFileSize)
-	if change == nil || err != nil || ctr.size != MinMaxFileSize {
+	close(reply)
+	if change == nil || !errors.Is(err, context.Canceled) || ctr.size != MinMaxFileSize {
 		t.Fatalf("canceled after the write: handle=%v error=%v size=%d", change, err, ctr.size)
 	}
 	ctr.afterSet = nil

@@ -91,7 +91,10 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   holds the setup gate and can exhaust another caller's deadline.
 - `Authorize` needs a namespace-isolated subvolume and creates a fresh
   principal; it never adopts an existing one. Deauthorize a grant before
-  removing its subvolume.
+  removing its subvolume. If you already removed the client, call
+  `Deauthorize` to clear the remaining grant metadata. After `ReplaceKey`,
+  the grant follows the replacement for cleanup. Use the returned client
+  descriptor for subsequent client operations.
 - Snapshots do not pause writers: use [`cephfs/quiesce`](cephfs-quiesce.md)
   or application synchronisation. Quota enforcement and usage accounting are
   native and can lag writes; removal moves data to Ceph's trash and purges

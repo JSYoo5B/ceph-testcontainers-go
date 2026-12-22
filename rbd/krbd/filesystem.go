@@ -854,7 +854,9 @@ func (c *Container) WithMount(target string) testcontainers.CustomizeRequestOpti
 // uses it to detach and reattach the SUT's data. While a consumer holds the
 // mount, the unmount is refused with an error that matches
 // kernelclient.ErrUnresolved and nothing changes. On success Mount
-// describes the new mount.
+// describes the new mount. If the unmount succeeds but the next mount
+// fails, only Terminate remains. Remount cannot retry without a confirmed
+// mount.
 //
 //purpose:condition,lifetime
 func (c *Container) Remount(ctx context.Context) error {
