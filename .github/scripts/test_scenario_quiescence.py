@@ -77,11 +77,18 @@ def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
             initial += 1
             if initial == 2:
                 kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
-                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
+                    {"case": leaf, "kind": "directory", "capability": original_checker.REFUSAL_CAPABILITY,
+                     "version": version}))
     return "\n".join(kept) + "\n"
 
 
 class QuiescenceCoverageTests(unittest.TestCase):
+    def test_directory_refusal_matches_the_go_producer(self):
+        harness = Path(__file__).resolve().parents[2] / "internal/integration/harness"
+        source = (harness / "release_capabilities_integration_helpers.go").read_text()
+        values = re.findall(r'(?m)^\s*CapabilityCephFSMirrorDirectoryList\s+capabilityID\s*=\s*"([^"]+)"', source)
+        self.assertEqual(values, [checker.REFUSAL_CAPABILITY])
+
     def test_retained_producer_source_and_actual_preorder_are_bound(self):
         provenance = json.loads(PROVENANCE.read_text())
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(), provenance["fixture_sha256"])
@@ -253,7 +260,8 @@ class QuiescenceCoverageTests(unittest.TestCase):
                     full.replace(evidence, evidence + "\n" + line),
                     line + "\n" + refused.replace(line + "\n", ""),
                     refused.replace(line, line + "\n" + line),
-                    refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
+                    refused.replace(original_checker.REFUSAL_CAPABILITY, "fs snapshot mirror ls"),
+                    refused.replace(original_checker.REFUSAL_CAPABILITY, "snapshot path lookup without fs subvolume snapshot getpath"),
                     refused.replace('"19.2.3"', '"squid"'),
                     refused.replace('"kind": "directory"', '"kind": "peer"')):
             self.assertFalse(checker.validate(log, case)["passed"])
