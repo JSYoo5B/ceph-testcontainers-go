@@ -1721,6 +1721,38 @@ def matrix_tags(profile, tags):
                          + tags + " != " + profile["tags"])
 
 
+# Local upstream aggregate diagnostics only. These versions do not belong
+# to the release matrix. Keep exclusions at parent granularity: other tests
+# in the same binary can still exercise the selected release.
+DIAGNOSTIC_EXCLUSIONS = {
+    "TestAuthCiphersWithoutKeyTypeOption": "pins Tentacle 20.2.3",
+    "TestMessengerClientProfileWithoutKeyTypes": "pins Tentacle 20.2.3",
+    "TestCephFSAuthorizationIsolation": "pins Squid 19.2.2",
+    "TestRGWSinglePartMultipartNumberedRead": "pins 19.1.0",
+    "TestDashboardEssentialMGRRefused": "requires a minimal essential image without Dashboard",
+}
+
+
+def diagnostic_selection(tests, environ, profile):
+    """Apply the same filter after network or explicit selection in both phases."""
+    release = environ.get("CEPH_TEST_DIAGNOSTIC_RELEASE")
+    if not release:
+        return tests, None
+    if release not in ("17.2.8", "18.2.8"):
+        raise ValueError("unknown aggregate diagnostic release")
+    aggregate = "quay.io/ceph/ceph:v" + release
+    for role in images.parse_roles(profile["image_roles"]):
+        if environ.get(images.DECLARABLE_ROLE_ENV[role]) != aggregate:
+            raise ValueError("diagnostic requires " + aggregate + " for " + role)
+    excluded = {name: DIAGNOSTIC_EXCLUSIONS[name] for name in tests if name in DIAGNOSTIC_EXCLUSIONS}
+    eligible = sorted(name for name in tests if name not in excluded)
+    if not eligible:
+        raise ValueError("no eligible diagnostic parents: " + json.dumps(excluded))
+    if profile["checker"] != "none" and excluded:
+        raise ValueError("diagnostics must preserve complete checker contracts")
+    return eligible, {"release": release, "aggregate": aggregate, "excluded": excluded}
+
+
 def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, tests="", binary=None,
                 profile_tags=None, selected_tests_text="", timeout_seconds=None):
     """Run one profile, or with tests only those of its tests that declare
@@ -1748,6 +1780,9 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
         if (len(selection) != len(set(selection)) or not set(selection) <= set(expected)
                 or (profile["checker"] != "none" and set(selection) != set(expected))):
             raise ValueError("explicit selection must name compiled tests and preserve complete checker contracts")
+    eligible, diagnostic = diagnostic_selection(selection or expected, os.environ, profile)
+    if diagnostic:
+        selection = eligible
     if timeout_seconds is not None and (not isinstance(timeout_seconds, int) or timeout_seconds <= 0
                                         or timeout_seconds > duration_seconds(profile["timeout"])):
         raise ValueError("native timeout must be positive and no larger than the source timeout")
@@ -1837,6 +1872,8 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
               "classification": failure_kind(exit_code, completed, strict, transport),
               "registry_transport": transport["tests"],
               "source": [{"path": file["path"], "sha256": file["sha256"]} for file in catalog]}
+    if diagnostic:
+        result.update(selection_scope="aggregate_diagnostic", diagnostic=diagnostic)
     result["test_artifacts"] = test_artifacts(artifacts)
     if receipt is not None:
         result["binary"] = {"directory": str(binary), "binary": receipt["binary"], "sha256": receipt["sha256"],
