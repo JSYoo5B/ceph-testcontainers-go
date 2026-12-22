@@ -32,13 +32,7 @@ func TestRBDJournalPollingTiming(t *testing.T) {
 	harness.RBDMultiClusterPool(t, ctx, destination, destinationClient, pool)
 	link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, Mode: rbdmirror.ModeJournal}))
 	if link != nil {
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer stop()
-			if err := link.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		cleanupRBDMirror(t, link, 2*time.Minute)
 	}
 	if err != nil {
 		t.Fatal(err)
