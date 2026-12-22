@@ -336,10 +336,10 @@ a helper applies or restores it.
 - Most release-specific behaviour is in the [rbd](rbd.md),
   [cephfs](cephfs.md) and [rgw](rgw.md) packages,
   but two `ceph` operations differ too.
-  `WithAuth`
-  accepts only AES keys and ciphers on an image without key type support
-  (Squid, and Tentacle before 20.2.4) and refuses another requested key type
-  with `ErrUnsupported`. A revoked client
+  `WithAuth` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.
+  It checks the image's `ceph-authtool --key-type` and `monmaptool` cipher
+  options. Earlier patches support only `aes` and return `ErrUnsupported`
+  for `aes256k`. A revoked client
   (`ClientConfig.Revoke`)
   that authenticated before loses its open MON session on Tentacle 20.2.4,
   while Squid 19.2.5 keeps it answering. The open MON session behavior on

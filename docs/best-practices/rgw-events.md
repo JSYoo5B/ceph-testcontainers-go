@@ -229,8 +229,9 @@ eventually(t, 2*time.Minute, func() bool {
   `MaxSampleEntries` entries; one that does not fit in `MaxBytes` is refused,
   not shortened.
 - A topic without a persistent queue returns `notification.ErrNotPersistent`,
-  a missing topic matches `fs.ErrNotExist`, and a cluster before Ceph 19
-  matches `ceph.ErrUnsupported`.
+  and a missing topic matches `fs.ErrNotExist`. Before Ceph 19, persistent
+  queues exist but the fixture has no reader without `topic stats`.
+  `notification.Queue` returns `ceph.ErrNotImplemented` before any command.
 - `PendingEntry` keeps the event, configuration, bucket, key and version
   identity. Push endpoints and their arguments, user identities and object
   metadata are never returned.

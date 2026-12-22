@@ -125,15 +125,20 @@ first MON's essential image. The snapshot returned by `ceph.FactsOf(cluster)`
 includes that release in `CephVersion` (for example, `"20.2.5"`). The fixture
 uses it to choose commands that differ between releases.
 
-Where a tool reveals a feature, the fixture checks the tool instead of the
-release number, so that patched and stripped images behave as they are: the
-essential image's `ceph-authtool` decides Cephx key types, the `rbd` of each
-RBD mirror setup client and each cluster's client toolkit decides namespace
-mapping, and the command list of the active MGR decides CephFS snapshot paths
-and the mirror's directory policy reads. A feature that the relevant
-target lacks fails before any change with `ceph.ErrUnsupported`, whose
-`*ceph.OperationError` names the target, its version and the feature. Assert
-that outcome instead of skipping on the version string; see
+Where tools reveal a feature, the fixture checks them directly so that
+patched and stripped images are classified by their capabilities.
+
+- For Cephx key types the fixture checks the essential image's
+  `ceph-authtool`. For RBD namespace mapping it checks `rbd` in both setup
+  clients and each cluster's client toolkit. Missing native support returns
+  `ceph.ErrUnsupported` before any change.
+- For CephFS snapshot paths and mirror directory policies the fixture
+  checks the active MGR's command list. If the required command is absent,
+  the fixture has no fallback and returns `ceph.ErrNotImplemented` before
+  any change.
+
+Inspect `Target`, `Version` and `Capability` on `*ceph.OperationError`.
+Assert the expected refusal instead of skipping on the version string. See
 [Classified errors](errors.md#tests-across-releases).
 
 - The version describes the image of the first MON and of the fixture's Ceph
