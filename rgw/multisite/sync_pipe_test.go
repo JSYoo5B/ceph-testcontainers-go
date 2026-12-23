@@ -180,3 +180,47 @@ func TestRGWSyncPipeRefusesForeignPlacementWithMatchingNativeIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestRGWBucketSystemPipeRequiresExactNativeUser(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		user    any
+	}{
+		{"17.2.8", "legacy-owner"}, {"18.2.8", "legacy-owner"}, {"19.2.3", ""}, {"20.2.5", nil},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			f, _, _, _ := newRGWSyncTestFixture()
+			testhelper.TestSetCephVersion(f.realm.config.Source, tc.version)
+			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{Bucket: "bucket"}, SyncGroupConfig{ID: "selected", Status: SyncEnabled})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, pipe, err := g.pipeConfig(t.Context(), f.zoneStates()[0], SyncPipeConfig{ID: "p"}, []string{"source-id"}, []string{"dest-id"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := nativeDoc(pipe).object("params")
+			if user, present := params["user"]; user != tc.user || present != (tc.user != nil) || params["mode"] != "system" {
+				t.Fatal("wrong system pipe user representation")
+			}
+			before := g.state.group
+			after := syncJSONClone(before)
+			actual := syncJSONClone(pipe)
+			after["pipes"] = []any{actual}
+			for _, user := range []any{nil, "", "foreign"} {
+				if user == tc.user {
+					continue
+				}
+				got := nativeDoc(actual).object("params")
+				if user == nil {
+					delete(got, "user")
+				} else {
+					got["user"] = user
+				}
+				if syncPipeAdded(before, after, "p", pipe) {
+					t.Fatal("accepted a different system pipe user")
+				}
+			}
+		})
+	}
+}
