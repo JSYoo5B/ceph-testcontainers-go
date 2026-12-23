@@ -5,6 +5,12 @@ import "errors"
 // nativeOSDMap is the shared wire shape for osd dump. Projections check the
 // sections they consume so an unrelated optional section can be absent.
 type nativeOSDMap struct {
+	Stretch *struct {
+		Enabled    *bool `json:"stretch_mode_enabled"`
+		Buckets    *int  `json:"stretch_bucket_count"`
+		Degraded   *int  `json:"degraded_stretch_mode"`
+		Recovering *int  `json:"recovering_stretch_mode"`
+	} `json:"stretch_mode"`
 	FSID  *string `json:"fsid"`
 	Epoch *uint32 `json:"epoch"`
 	Pools *[]struct {
@@ -57,6 +63,8 @@ func decodeOSDMap(data []byte) (nativeOSDMap, error) {
 // nativePoolFields is shared by osd dump and osd pool ls detail. Those
 // commands use different keys for the numeric pool ID.
 type nativePoolFields struct {
+	Stretch            *bool   `json:"is_stretch_pool"`
+	PeeringBuckets     *int    `json:"peering_crush_bucket_count"`
 	Name               *string `json:"pool_name"`
 	Type               *uint8  `json:"type"`
 	Size               *uint8  `json:"size"`
