@@ -482,3 +482,30 @@ func StagingPeriod(ctx context.Context, owner *ceph.Container, target testcontai
 	}
 	return period, nil
 }
+
+// PythonIn runs a fixture script in the admitted gateway under the same
+// command ownership and deadline as AdminCommandIn.
+func (c *Core) PythonIn(ctx context.Context, target testcontainers.Container, script string, args ...string) ([]byte, error) {
+	if servicehook.DiagnosticHandle(target) == nil {
+		return nil, servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	}
+	report, err := multicluster.Run(ctx, multicluster.Command{
+		Owner: c.Cluster(), Target: target, Label: "python3", Limit: multicluster.Limit(ctx),
+		Argv: append([]string{"python3", "-c", script}, args...),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if report.TimedOut {
+		return nil, &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "python3", Err: errors.New("gateway script timed out")}
+	}
+	if report.ExitCode != 0 {
+		err = servicehook.NativeFailure("python3", report.ExitCode, nil, report.Stderr)
+		var failure *ceph.NativeFailure
+		if errors.As(err, &failure) {
+			return nil, &ceph.NativeFailure{Program: failure.Program, ExitCode: failure.ExitCode, Errno: failure.Errno}
+		}
+		return nil, clusterutil.Quiet(errors.New("gateway script failed; native output is redacted"), err)
+	}
+	return report.Stdout, ctx.Err()
+}
