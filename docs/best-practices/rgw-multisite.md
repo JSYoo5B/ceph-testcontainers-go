@@ -324,25 +324,15 @@ endpoints are untouched. The profile names the opt-in netem helper
 `Rate`, packet faults); the fixture fills in the plane and the peer. Restoring
 the returned lease ends the fault, and the fixture restores a held lease when
 it terminates.
-**Verification:** a `WatchSync` that sees the zone fall behind and catch up,
-and `rgw/expect` verdicts on each direction.
+**Verification:** use bounded direct reads for both transitions. Start with
+the shared bucket and S3 clients above. A watch can miss the entire lag
+between samples, and a queued ready event may predate restoration.
 
 ```go
-// ms is started with Timing.SyncLeasePeriod as in the previous scenario.
-watch, err := ms.WatchSync(ctx, ceph.WatchConfig{}, "west", "east")
-if err != nil {
+// Use Timing.SyncLeasePeriod as in the previous scenario.
+if _, err := ms.WaitSyncReady(ctx, "west", "east"); err != nil {
 	t.Fatal(err)
 }
-defer func() {
-	if err := watch.Stop(); err != nil {
-		t.Error(err)
-	}
-}()
-// Receive the baseline before the fault starts.
-if baseline := <-watch.Events(); baseline.Kind != ceph.WatchBaseline || !baseline.Ready {
-	t.Fatalf("west is not caught up with east before the fault: %+v", baseline.Payload)
-}
-
 lease, err := ms.ApplyZoneLinkProfile(ctx, "west", "east", fault.NetworkProfile{
 	HelperImage: fault.NetemHelperImage, Loss: 100,
 })
@@ -353,17 +343,34 @@ if err != nil {
 	t.Fatal(err)
 }
 
-// The SUT writes through east, into a bucket whose metadata reached west
-// before the fault. Each zone reports only what it receives, so the two
-// directions are two expectations against two zones' observations.
-eventually(t, 2*time.Minute, func() bool {
-	status, err := ms.SyncStatus(ctx, "west")
-	if err != nil {
-		return false
+defer func() {
+	if err := lease.Restore(context.WithoutCancel(ctx)); err != nil {
+		t.Error(err)
 	}
-	behind, err := expect.MultisiteDataSync{Zone: "west", Source: "east", State: expect.MultisiteDataSyncBehind}.Evaluate(status)
-	return err == nil && behind.Matched
-})
+}()
+
+if _, err := east.PutObject(ctx, &s3.PutObjectInput{
+	Bucket: aws.String("shared"), Key: aws.String("during-loss"), Body: strings.NewReader("backlog"),
+}); err != nil {
+	t.Fatal(err)
+}
+lagCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+defer cancel()
+want := expect.MultisiteDataSync{Zone: "west", Source: "east", State: expect.MultisiteDataSyncBehind}
+for {
+	status, err := ms.SyncStatus(lagCtx, "west")
+	if err == nil {
+		behind, err := want.Evaluate(status)
+		if err == nil && behind.Matched && lagCtx.Err() == nil {
+			break
+		}
+	}
+	select {
+	case <-lagCtx.Done():
+		t.Fatalf("no east-to-west backlog observed after PUT: %v", lagCtx.Err())
+	case <-time.After(time.Second):
+	}
+}
 statusEast, err := ms.SyncStatus(ctx, "east")
 if err != nil {
 	t.Fatal(err)
@@ -376,17 +383,12 @@ if !fromWest.Matched {
 	t.Error(fromWest)
 }
 
-// End the fault and wait until the watch reports west caught up again.
 if err := lease.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
-for event := range watch.Events() {
-	if event.Ready {
-		break
-	}
-	if event.Kind == ceph.WatchGap {
-		t.Log("sync status read failed:", event.Err)
-	}
+// Start a fresh, bounded observation only after Restore succeeds.
+if _, err := ms.WaitSyncReady(ctx, "west", "east"); err != nil {
+	t.Fatalf("no recovery observed after Restore: %v", err)
 }
 ```
 
