@@ -510,6 +510,7 @@ func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.Native
 	if pending == nil {
 		return nil
 	}
+	gwbase.AlignPromotionMarkers(pending, current)
 	if !reflect.DeepEqual(gwbase.PeriodPolicy(current), gwbase.PeriodPolicy(pending)) {
 		if err := periodChange(current, pending, scope.GroupID, target); err != nil {
 			return servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it"))

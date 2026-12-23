@@ -496,7 +496,7 @@ func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneStat
 	if err := f.checkZonePeriod(period, master, f.zoneStates()); err != nil {
 		return nil, err
 	}
-	if f.syncBase != nil && !syncPeriodPolicyEqual(f.policyBaseline(master, current.native), current.native) {
+	if f.syncBase != nil && !syncPeriodPolicyEqual(f.policyBaseline(current.native), current.native) {
 		return nil, servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
 	}
 	// A lost creation reply can leave a stored change without an owned handle.

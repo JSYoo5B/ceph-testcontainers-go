@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -785,5 +786,69 @@ func TestAdditionRefusesUnconfirmedStoredPolicy(t *testing.T) {
 	}
 	if _, err := f.additionMaster(t.Context(), "third"); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("accepted stored group absent from committed period: %v", err)
+	}
+}
+
+func TestPolicyBaselineAcrossPlacementAndPromotion(t *testing.T) {
+	for _, order := range []string{"placement first", "promotion first", "both masters"} {
+		t.Run(order, func(t *testing.T) {
+			f, cli, _, _ := newRGWSyncTestFixture()
+			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.Apply(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			base := f.syncBase
+			place := func(zone *rgwZoneState) {
+				before := syncJSONClone(cli.current)
+				nextPeriod(cli)
+				targets, _ := cli.group["placement_targets"].([]any)
+				cli.group["placement_targets"] = append(targets, map[string]any{"name": zone.Name})
+				cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
+				gwbase.RecordPlacementCommit(zone.cluster, before, syncJSONClone(cli.current))
+			}
+			states := f.zoneStates()
+			if order != "promotion first" {
+				place(states[0])
+			}
+			cli.current["id"], cli.current["realm_epoch"], cli.current["epoch"] = "promoted", json.Number("2"), json.Number("1")
+			cli.current["master_zone"], cli.current["sync_status"] = "dest-id", []any{"marker"}
+			cli.group["master_zone"], cli.group["endpoints"] = "dest-id", []any{states[1].PeerEndpoint}
+			cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
+			if order != "placement first" {
+				place(states[1])
+			}
+			// The former master can already be detached when RemoveZone
+			// records the topology change. Its verified history still counts.
+			f.topology.removed = map[string]*rgwZoneRemoval{"source": {state: states[0], detached: true}}
+			if !syncPeriodPolicyEqual(f.policyBaseline(cli.current), cli.current) {
+				t.Fatal("detachment lost the former master's verified placement")
+			}
+			f.topology.removed = nil
+			if _, err := f.additionMaster(t.Context(), "third"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.recordTopologyCommit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.syncBase = base
+			if err := g.Apply(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.syncBase = base
+			cli.current["period_config"] = map[string]any{"foreign": true}
+			place(states[1])
+			if err := g.Apply(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("placement adopted a preceding foreign edit: %v", err)
+			}
+			if _, err := f.additionMaster(t.Context(), "third"); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("addition adopted a preceding foreign edit: %v", err)
+			}
+			if err := f.recordTopologyCommit(t.Context()); err == nil {
+				t.Fatal("topology adopted a preceding foreign edit")
+			}
+		})
 	}
 }

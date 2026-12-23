@@ -1,9 +1,11 @@
 package multisite
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -60,7 +62,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if g.scope.Bucket != "" {
 		return nil
 	}
-	base := f.policyBaseline(master, current)
+	base := f.policyBaseline(current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
@@ -115,13 +117,7 @@ func (f *Fixture) publishSyncPeriod(ctx context.Context, master *rgwZoneState, c
 	if err != nil {
 		return nil, err
 	}
-	// The fork that promoted this master predates the commit's new
-	// metadata markers. Only that staging lineage can retain old markers.
-	predecessor, _ := current["predecessor_uuid"].(string)
-	if staging != nil && predecessor != "" && staging["predecessor_uuid"] == predecessor &&
-		reflect.DeepEqual(staging["realm_epoch"], current["realm_epoch"]) {
-		staging["sync_status"] = current["sync_status"]
-	}
+	gwbase.AlignPromotionMarkers(staging, current)
 	if staging != nil && !syncPeriodPolicyOwned(staging, current, want) {
 		return nil, servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing overwrite"))
 	}
@@ -224,11 +220,11 @@ func (f *Fixture) recordTopologyCommit(ctx context.Context) error {
 	if f.syncBase == nil {
 		return nil
 	}
-	master, current, err := f.syncPolicyMaster(ctx)
+	_, current, err := f.syncPolicyMaster(ctx)
 	if err != nil {
 		return err
 	}
-	base := f.policyBaseline(master, current)
+	base := f.policyBaseline(current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
@@ -288,15 +284,57 @@ func (f *Fixture) requireAppliedPolicy() error {
 	return nil
 }
 
+// A placement is recorded on the cluster that was master at publication.
+// Merge the histories by realm epoch, keeping publication order within a
+// single master term. Include a just-detached writer until its topology
+// commit has advanced syncBase.
+func (f *Fixture) policyBaseline(current map[string]any) map[string]any {
+	zones := f.zoneStates()
+	for _, removal := range f.topology.removed {
+		if removal.detached && !removal.converged {
+			zones = append(zones, removal.state)
+		}
+	}
+	var changes [][2]map[string]any
+	for _, zone := range zones {
+		if zone != nil && zone.cluster != nil {
+			changes = append(changes, gwbase.PlacementCommits(zone.cluster)...)
+		}
+	}
+	slices.SortStableFunc(changes, func(a, b [2]map[string]any) int {
+		_, left, _ := syncCommittedPeriodIdentity(a[0])
+		_, right, _ := syncCommittedPeriodIdentity(b[0])
+		return cmp.Compare(left, right)
+	})
+	base := f.syncBase
+	currentID, currentRealm, _ := syncCommittedPeriodIdentity(current)
+	currentEpoch, _ := syncCommittedPeriodEpoch(current)
+	for _, change := range changes {
+		before, after := change[0], change[1]
+		id, realm, err := syncCommittedPeriodIdentity(after)
+		epoch, epochErr := syncCommittedPeriodEpoch(after)
+		if err != nil || epochErr != nil || realm > currentRealm ||
+			realm == currentRealm && (id != currentID || epoch > currentEpoch) {
+			continue
+		}
+		// Never adopt unrelated edits that preceded a verified placement.
+		projected, promoted := promotedBaseline(base, before)
+		if reflect.DeepEqual(base, before) || promoted && syncPeriodPolicyEqual(projected, before) {
+			base = after
+		}
+	}
+	result, _ := promotedBaseline(base, current)
+	return result
+}
+
 // A promotion forks a new period and records metadata log markers, even
 // when the next promotion returns to the original master. Borrow only the
 // validated master fields. Keep all other fields from the owned baseline.
-func (f *Fixture) policyBaseline(master *rgwZoneState, current map[string]any) map[string]any {
-	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+func promotedBaseline(base, current map[string]any) (map[string]any, bool) {
 	oldID, oldEpoch, oldErr := syncCommittedPeriodIdentity(base)
 	id, epoch, err := syncCommittedPeriodIdentity(current)
 	if oldErr != nil || err != nil || epoch <= oldEpoch || id == oldID {
-		return base
+		return base, false
 	}
 	result := syncJSONClone(base)
 	copyFields := func(dst, src map[string]any, fields ...string) {
@@ -318,5 +356,5 @@ func (f *Fixture) policyBaseline(master *rgwZoneState, current map[string]any) m
 			}
 		}
 	}
-	return result
+	return result, true
 }
