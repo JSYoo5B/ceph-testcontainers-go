@@ -55,7 +55,9 @@ const (
 	// CapabilityRGWOwnerTranslation selects replacement of the source ACL.
 	CapabilityRGWOwnerTranslation capabilityID = "RGW sync destination owner translation"
 	// CapabilityRGWQueue selects the persistent queue reader.
-	CapabilityRGWQueue capabilityID = "persistent topic queue observation before Ceph 19"
+	CapabilityRGWQueue capabilityID = "persistent topic queue statistics"
+	// CapabilityRGWPending selects topic dump for pending notification samples.
+	CapabilityRGWPending capabilityID = "persistent topic pending entries before Ceph 18"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
 	// fetching an account-owned object fails with EPERM.
@@ -210,11 +212,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:  "retain source ACL grants",
 	},
 	CapabilityRGWQueue: {
-		ID:          CapabilityRGWQueue,
+		ID:       CapabilityRGWQueue,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
+	},
+	CapabilityRGWPending: {
+		ID:          CapabilityRGWPending,
 		Releases:    map[int]bool{19: true, 20: true, 21: true},
-		Observed:    map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed:    map[string]bool{"17.2.8": false, "18.2.8": true},
 		refusalKind: ceph.ErrNotImplemented,
-		refusal:     "fixture lacks a legacy queue reader",
+		refusal:     "fixture lacks a pending entry reader",
 	},
 	CapabilityRGWAccountUserModePipe: {
 		ID: CapabilityRGWAccountUserModePipe,

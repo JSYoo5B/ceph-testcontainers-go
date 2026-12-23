@@ -176,24 +176,22 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 			}
 			t.Logf("RGW_NOTIFY observed deliveries=%v", counts)
 		}
-		// A missing reader limits only assertions about the queue itself.
 		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWQueue) {
+			t.Fatal("expected persistent queue statistics")
+		}
+		samples := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWPending)
+		if !samples {
 			_, err := notification.Queue(ctx, gateway, selected, sample)
-			if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWQueue, "legacy queue reader"); refusal.Target != "cluster" {
-				t.Fatalf("queue refusal target = %q, want cluster", refusal.Target)
+			if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWPending, "topic dump"); refusal.Target != "cluster" {
+				t.Fatalf("sample refusal target = %q", refusal.Target)
 			}
-			writeWhileStopped()
-			restartNotificationGateway(t, ctx, gateway, &s3)
-			writeAfterRestart()
-			receive()
-			checkDelivery()
-			return
+			sample = notification.Sample{}
 		}
 		native := map[string][]byte{}
 		for _, name := range []string{"tc-persistent", "tc-unrelated", "tc-direct"} {
 			native[name] = nativeTopic(t, ctx, gateway, name)
 		}
-		if empty := observeQueue(t, ctx, gateway, selected, sample); empty.Stats.Entries != 0 || !empty.Sampled || len(empty.Pending) != 0 || empty.Topic.ARN != topics["tc-persistent"] {
+		if empty := observeQueue(t, ctx, gateway, selected, sample); empty.Stats.Entries != 0 || empty.Sampled != samples || len(empty.Pending) != 0 || empty.Topic.ARN != topics["tc-persistent"] {
 			t.Fatalf("persistent queue is not empty before its events: %+v", empty)
 		}
 
@@ -201,7 +199,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		writeWhileStopped()
 		waitQueueEntries(t, ctx, watch, uint64(len(queued)))
 		pending := observeQueue(t, ctx, gateway, selected, sample)
-		if pending.Stats.Entries < uint64(len(queued)) || len(missingPending(pending, queued)) != 0 {
+		if pending.Stats.Entries != uint64(len(queued)) || pending.Sampled != samples || (samples && len(missingPending(pending, queued)) != 0) {
 			t.Fatalf("missing pending events: %+v", pending)
 		}
 		for _, entry := range pending.Pending {
@@ -219,17 +217,19 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		}
 		// Observing neither drains nor delivers: the entries stay pending.
 		again := observeQueue(t, ctx, gateway, selected, sample)
-		if again.Stats.Entries < uint64(len(queued)) || len(missingPending(again, queued)) != 0 {
+		if again.Stats.Entries != uint64(len(queued)) || again.Sampled != samples || (samples && len(missingPending(again, queued)) != 0) {
 			t.Fatalf("queue observation changed the pending entries: %+v", again)
 		}
-		// topic dump writes every queued entry; the sample is the first one.
-		if one := observeQueue(t, ctx, gateway, selected, notification.Sample{MaxEntries: 1}); len(one.Pending) != 1 || one.Pending[0] != again.Pending[0] || one.Stats.Entries < uint64(len(queued)) {
-			t.Fatalf("sample is not the first entry of the queue: %+v", one)
-		}
-		if snapshot, err := notification.Queue(ctx, gateway, selected, notification.Sample{MaxEntries: len(queued), MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "topic dump reply reached the sample's byte limit") || snapshot.Sampled {
-			t.Fatal("oversized sample did not produce the byte-limit refusal")
-		} else if strings.Contains(err.Error(), pushEndpoint) {
-			t.Fatal("refused sample error exposes the push endpoint")
+		if samples {
+			// topic dump writes every queued entry; the sample is the first one.
+			if one := observeQueue(t, ctx, gateway, selected, notification.Sample{MaxEntries: 1}); len(one.Pending) != 1 || one.Pending[0] != again.Pending[0] || one.Stats.Entries < uint64(len(queued)) {
+				t.Fatalf("sample is not the first entry of the queue: %+v", one)
+			}
+			if snapshot, err := notification.Queue(ctx, gateway, selected, notification.Sample{MaxEntries: len(queued), MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "topic dump reply reached the sample's byte limit") || snapshot.Sampled {
+				t.Fatal("oversized sample did not produce the byte-limit refusal")
+			} else if strings.Contains(err.Error(), pushEndpoint) {
+				t.Fatal("refused sample error exposes the push endpoint")
+			}
 		}
 		t.Logf("RGW_NOTIFY pending stats=%+v sampled=%d", pending.Stats, len(pending.Pending))
 
@@ -237,9 +237,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		if unrelated.Stats.Entries != 0 || len(unrelated.Pending) != 0 || unrelated.Topic.ARN != topics["tc-unrelated"] {
 			t.Fatalf("unrelated topic shares the selected queue: %+v", unrelated)
 		}
-		// A refused or denied radosgw-admin read and a release without the
-		// topic commands cannot be produced on the supported images; the unit
-		// tests of rgw/notification cover them.
+		// Unit tests also exercise denied reads and malformed native output.
 		for name, c := range map[string]struct {
 			topic notification.Topic
 			is    error
@@ -276,7 +274,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		}
 		restartNotificationGateway(t, ctx, gateway, &s3)
 		retained := observeQueue(t, ctx, gateway, selected, sample)
-		if retained.Topic != pending.Topic || retained.Stats.Entries != pending.Stats.Entries || len(retained.Pending) != len(pending.Pending) {
+		if retained.Sampled != samples || retained.Topic != pending.Topic || retained.Stats.Entries != pending.Stats.Entries || len(retained.Pending) != len(pending.Pending) {
 			t.Fatalf("pending notifications changed across gateway restart: before=%+v after=%+v", pending, retained)
 		}
 		for _, entry := range pending.Pending {
@@ -290,7 +288,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		writeAfterRestart()
 		waitQueueEntries(t, ctx, replay, uint64(len(queued)))
 		after := observeQueue(t, ctx, gateway, selected, sample)
-		if after.Topic != pending.Topic || after.Stats.Entries != uint64(len(queued)) || len(missingPending(after, queued)) != 0 {
+		if after.Topic != pending.Topic || after.Stats.Entries != uint64(len(queued)) || after.Sampled != samples || (samples && len(missingPending(after, queued)) != 0) {
 			t.Fatalf("incorrect post-restart backlog: %+v", after)
 		}
 		control := observeQueue(t, ctx, gateway, notification.Topic{Name: "tc-unrelated"}, sample)
@@ -302,7 +300,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		// queue. An empty queue alone would not prove the receipt.
 		waitQueueEntries(t, ctx, replay, 0)
 		drained := observeQueue(t, ctx, gateway, selected, sample)
-		if drained.Stats.Entries != 0 || len(drained.Pending) != 0 {
+		if drained.Sampled != samples || drained.Stats.Entries != 0 || len(drained.Pending) != 0 {
 			t.Fatalf("queue still pending: %+v", drained)
 		}
 		t.Logf("RGW_NOTIFY drained stats=%+v", drained.Stats)
