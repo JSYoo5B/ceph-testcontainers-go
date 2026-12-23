@@ -2,7 +2,6 @@ package preflight
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/containerd/errdefs"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -110,7 +108,7 @@ func (c checker) runHelper(ctx context.Context, engine engineClient, image strin
 			errs = append(errs, err)
 		}
 	} else {
-		errs = append(errs, startFailure(ctx, err, report))
+		errs = append(errs, startFailed(ctx, err, report, CheckKeyBlockIOHelperStart, refused, refusedGuidance, "pass a helper image that the engine can pull, such as blockio.HelperImage"))
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
@@ -122,33 +120,6 @@ func (c checker) runHelper(ctx context.Context, engine engineClient, image strin
 		run.Released = true
 	}
 	return errs
-}
-
-// startFailure classifies a helper that did not start. A refusal of the
-// helper's configuration is conclusive for that configuration and leaves
-// the kernel checks not run.
-func startFailure(ctx context.Context, err error, report *Report) error {
-	switch {
-	case interrupted(ctx, err):
-		report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the helper start was interrupted", "")
-		return cause(ctx, err, ceph.ErrEnvironmentUnavailable, "start the helper")
-	case errors.As(err, new(*pullError)):
-		// A registry that refused the pull proves nothing about the
-		// helper's configuration.
-		report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
-		return failure(ceph.ErrImageCapability, "start the helper: the engine could not provide the helper image")
-	case missingInit(err):
-		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine could not find its container init binary", initGuidance)
-		return nil
-	case errdefs.IsNotFound(err):
-		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindImage, SourceHelperStart, "the engine could not find the helper image", "pass a helper image that the engine can pull, such as blockio.HelperImage")
-		return nil
-	case errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err):
-		report.set(CheckKeyBlockIOHelperStart, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine refused the helper's privileged configuration", refusedGuidance)
-		return nil
-	}
-	report.set(CheckKeyBlockIOHelperStart, StateUnknown, "", SourceHelperStart, "the helper did not start", "")
-	return failure(ceph.ErrEnvironmentUnavailable, "start the helper: the helper did not start")
 }
 
 // probeFailure classifies a probe that returned no output. A helper that
