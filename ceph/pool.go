@@ -29,7 +29,7 @@ type PoolConfig struct {
 	MinSize     int
 	Application string
 	// FailureDomain selects distinct osd, host, rack or zone buckets. Empty
-	// uses osd.
+	// uses host in stretch mode and osd otherwise.
 	FailureDomain string
 	// CRUSHRoot selects the hierarchy root; empty uses the cluster's default
 	// root, which is default unless ClusterConfig.WithDefaultCRUSHRoot selects another.
@@ -96,8 +96,8 @@ type poolIdentity struct {
 // any Ceph command. Eligible OSDs completed startup and class assignment and
 // have not entered removal or detach. A stopped daemon retains its placement.
 // This local preflight does not observe external CRUSH changes.
-// Existing pools, profiles and rules are rejected rather than
-// changed. A non-nil Pool returned with an error identifies resources whose
+// Existing pools, profiles and dedicated rules are rejected.
+// A non-nil Pool returned with an error identifies resources whose
 // creation was attempted; inspect them or terminate the disposable cluster.
 // That Pool may not know the native ID of its pool yet: it then binds to the
 // pool of its name at its first successful operation, so use it only to clean
@@ -106,8 +106,10 @@ type poolIdentity struct {
 // application I/O. For RBD, create images in a replicated metadata pool and pass
 // the EC pool as data_pool in the native client (or --data-pool to the RBD CLI).
 //
-// The pool uses a dedicated CRUSH rule tc-<name>-replicated (or tc-<name>-ec
-// with an EC profile of the same name) and is created with the autoscaler off.
+// In stretch mode, replicated pools share tc-stretch with size 4 and normal
+// min_size 2. Create them only while healthy. Otherwise the pool uses a
+// dedicated CRUSH rule tc-<name>-replicated (or tc-<name>-ec with an EC
+// profile of the same name). The autoscaler starts off in either case.
 // The returned Pool embeds the resolved PoolConfig and adds CRUSHRule and
 // ErasureCodeProfile; it describes the requested settings at creation, while
 // Pool.Status reports the current state. The handle identifies its native pool
@@ -118,6 +120,9 @@ type poolIdentity struct {
 //purpose:construction
 func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, error) {
 	config = resolvePoolDefaults(c.settings, config)
+	if err := checkStretchPool(c.settings, config); err != nil {
+		return nil, err
+	}
 	config, err := normalizePoolConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("configure pool: %w", err)
@@ -150,6 +155,10 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 	}{
 		{pool.Name, []string{"osd", "pool", "ls", "--format", "json"}},
 		{pool.CRUSHRule, []string{"osd", "crush", "rule", "ls", "--format", "json"}},
+	}
+	if c.settings.zones.stretch() {
+		pool.CRUSHRule = stretchRuleName
+		checks = checks[:1]
 	}
 	if pool.ErasureCodeProfile != "" {
 		checks = append(checks, struct {
@@ -187,6 +196,8 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		if ec.AllowOverwrites {
 			commands = append(commands, []string{"osd", "pool", "set", pool.Name, "allow_ec_overwrites", "true"})
 		}
+	} else if c.settings.zones.stretch() {
+		commands = append(commands, []string{"osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off"})
 	} else {
 		rule := replicatedCRUSHRuleCommand(config.placement(), pool.CRUSHRule)
 		commands = append(commands,
@@ -200,7 +211,9 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		}
 		commands = append(commands, size)
 	}
-	commands = append(commands, []string{"osd", "pool", "set", pool.Name, "min_size", strconv.Itoa(config.MinSize)})
+	if !c.settings.zones.stretch() {
+		commands = append(commands, []string{"osd", "pool", "set", pool.Name, "min_size", strconv.Itoa(config.MinSize)})
+	}
 	if config.NoHashPSPool {
 		commands = append(commands, []string{"osd", "pool", "set", pool.Name, "hashpspool", "false", "--yes-i-really-mean-it"})
 	}

@@ -226,6 +226,9 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 	}
 	if !settings.poolDefaultsSet {
 		settings.poolReplicas, settings.poolMinSize = min(2, settings.osds), 1
+		if settings.zones.stretch() {
+			settings.poolReplicas, settings.poolMinSize = 4, 2
+		}
 	}
 	if err := prepareInitialComposition(&settings); err != nil {
 		return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure initial ceph topology: %w", err))

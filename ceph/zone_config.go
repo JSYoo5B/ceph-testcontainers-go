@@ -16,6 +16,7 @@ const (
 	zoneManagers
 	zoneMDS
 	zoneGateways
+	zoneStretch
 )
 
 // ZoneConfig is the logical availability zone group of the Ceph
@@ -56,9 +57,24 @@ type ZoneConfig struct {
 	set                               zoneField
 	zones                             []string
 	quorum                            string
+	tiebreaker                        string
 	helperImage                       string
 	monitors, managers, mds, gateways []DaemonZone
 }
+
+// WithStretchMode starts Ceph stretch mode with the named initial MON as
+// tiebreaker in its own OSD-free zone. Each of the two data zones needs
+// a MON and at least two OSD hosts. The pool policy is four replicas,
+// two per zone on separate hosts, with a normal minimum of two.
+//
+//purpose:construction
+func (z ZoneConfig) WithStretchMode(tiebreaker string) ZoneConfig {
+	z.set |= zoneStretch
+	z.tiebreaker = tiebreaker
+	return z
+}
+
+func (z zoneSettings) stretch() bool { return z.set&zoneStretch != 0 }
 
 // WithZones declares the logical availability zones, at least two distinct
 // CRUSH bucket names (letters, digits, underscores, dots or dashes). Each name
@@ -154,6 +170,7 @@ func WithZoneConfig(zones ZoneConfig) Option {
 type zoneSettings struct {
 	names                             []string
 	quorum                            string
+	tiebreaker                        string
 	helperImage                       string
 	monitors, managers, mds, gateways []DaemonZone
 	set                               zoneField
@@ -217,6 +234,9 @@ func (z ZoneConfig) apply(o *options) error {
 	if z.set&zoneGateways != 0 {
 		o.zones.gateways = slices.Clone(z.gateways)
 	}
+	if z.set&zoneStretch != 0 {
+		o.zones.tiebreaker = z.tiebreaker
+	}
 	o.zones.set |= z.set
 	return nil
 }
@@ -230,6 +250,8 @@ func validateZoneName(name string) error {
 
 func zoneFieldName(f zoneField) string {
 	switch {
+	case f&zoneStretch != 0:
+		return "stretch mode"
 	case f&zoneNames != 0:
 		return "names"
 	case f&zoneQuorum != 0:
@@ -264,6 +286,9 @@ func (z zoneSettings) checkOSDZone(zone string) error {
 func validateZones(settings options) error {
 	z := settings.zones
 	if !z.enabled() {
+		if z.stretch() {
+			return fmt.Errorf("ZoneConfig.WithStretchMode requires ZoneConfig.WithZones")
+		}
 		if z.set != 0 {
 			return fmt.Errorf("ZoneConfig.WithQuorumZone and WithHelperImage require ZoneConfig.WithZones")
 		}
@@ -305,7 +330,7 @@ func validateZones(settings options) error {
 			return fmt.Errorf("initial OSD %d is in zone %q, not one of the zones %v", i, osd.Zone, z.names)
 		}
 	}
-	return nil
+	return validateStretch(settings)
 }
 
 type initialDaemonPlacer interface{ PlaceInitialDaemon(string, string) bool }
