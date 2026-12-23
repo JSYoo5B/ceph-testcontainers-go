@@ -235,6 +235,9 @@ cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
 
 The group requires the zones, the default quorum zone and the boundary helper image.
 Optional `WithMonitorZones` and `WithManagerZones` lists place daemons by name.
+`WithStretchMode` names the initial tiebreaker MON. It requires two data
+zones and a third zone for that MON, and fixes the replicated pool policy
+described in [Regional zones](../guides/regional-zones.md#stretch-mode).
 An OSD's zone stays in `OSDConfig`, beside its
 other CRUSH placement. The combination rules live in `Run`: zones need bridge
 mode, IPv4, an explicit initial layout and a declared zone for every OSD, and
