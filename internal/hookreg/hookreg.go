@@ -63,3 +63,6 @@ type DebugGeneration struct {
 	// Running and Paused are the container states that Docker reports.
 	Running, Paused bool
 }
+
+// KRBD is the fixture snapshot function registered by krbd for diagnostics.
+var KRBD any

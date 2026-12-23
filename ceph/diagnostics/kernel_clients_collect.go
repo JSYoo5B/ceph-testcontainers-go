@@ -12,6 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidencehook"
@@ -297,13 +300,6 @@ func (run *kernelRun) target(ctx context.Context, target KernelClientTarget, sel
 		choices++
 		expected, e.RecordID, helper = kernelclient.KindRBDMapping, target.RBDMapping.RecordID, target.RBDMapping.Container
 		e.RBDMountState = KernelClientUnknown
-		if m := target.RBDMapping.Mount; validRBDMount(m, &target.RBDMapping.Device, e.RecordID) {
-			e.RecordedRBDMount = allowRBDMount(m)
-		}
-		if target.RBDMapping.Device.Device != "" {
-			device := target.RBDMapping.Device
-			e.RecordedRBDMapping = &device
-		}
 	}
 	if target.CephFSMount != nil {
 		choices++
@@ -333,6 +329,26 @@ func (run *kernelRun) target(ctx context.Context, target KernelClientTarget, sel
 		return refused
 	}
 	selected[e.RecordID] = e.Name
+	if target.RBDMapping != nil {
+		snapshot := hookreg.KRBD.(func(*krbd.Container, context.Context) (kernelclient.RBDMapping, kernelclient.RBDMount, error))
+		observation := run.observe(ctx, kernelSourceTarget, func(probe context.Context) error {
+			device, m, err := snapshot(target.RBDMapping, probe)
+			if err != nil {
+				return err
+			}
+			if validRBDMount(m, &device, e.RecordID) {
+				e.RecordedRBDMount = allowRBDMount(m)
+			}
+			if device.Device != "" {
+				e.RecordedRBDMapping = &device
+			}
+			return nil
+		})
+		if observation.Status != KernelObserved {
+			e.Observations = append(e.Observations, observation)
+			return e
+		}
+	}
 	live := target.RBDMapping != nil || target.CephFSMount != nil
 	if live {
 		run.liveRecord(ctx, &e, helper, expected)

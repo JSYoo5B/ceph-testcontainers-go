@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
@@ -377,7 +379,9 @@ func (c *Container) locateSession(ctx context.Context) error {
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []kernelclient.Holder, error) {
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return nil, nil, err
+	}
 	defer c.mu.Unlock()
 	const op = "observe kernel CephFS mount"
 	if !c.confirmed || c.released || c.helperOff {
@@ -450,7 +454,9 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if c == nil {
 		return nil
 	}
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
 	if c.helperOff {
 		return c.terminal

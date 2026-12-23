@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
@@ -860,7 +862,9 @@ func (c *Container) WithMount(target string) testcontainers.CustomizeRequestOpti
 //
 //purpose:condition,lifetime
 func (c *Container) Remount(ctx context.Context) error {
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
 	const op = "remount the RBD filesystem"
 	if !c.mounted || c.released || c.helperOff {
@@ -894,7 +898,9 @@ func (c *Container) Remount(ctx context.Context) error {
 //
 //purpose:observation,native
 func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, []kernelclient.Holder, error) {
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return nil, nil, err
+	}
 	defer c.mu.Unlock()
 	const op = "observe the RBD filesystem mount"
 	if !c.mounted || c.released || c.helperOff {

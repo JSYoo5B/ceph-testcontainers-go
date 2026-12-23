@@ -12,6 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	probe "github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelclient"
@@ -453,7 +456,9 @@ var ErrMappingLost = fmt.Errorf("confirmed kernel RBD mapping lost: %w", ceph.Er
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, error) {
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return nil, err
+	}
 	defer c.mu.Unlock()
 	if !c.confirmed || c.released || c.helperOff {
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: errors.New("the fixture holds no confirmed mapping")}
@@ -547,7 +552,9 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if c == nil {
 		return nil
 	}
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
 	if c.helperOff {
 		return c.terminal
@@ -621,4 +628,15 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 // holders converts the holders that owner.py reported.
 func holders(in []kernelowner.Holder) []kernelclient.Holder {
 	return kernelowner.Each(in, func(h kernelowner.Holder) kernelclient.Holder { return kernelclient.Holder(h) })
+}
+
+func init() { hookreg.KRBD = (*Container).recordedMapping }
+
+// recordedMapping copies both identities at the same point in a remount.
+func (c *Container) recordedMapping(ctx context.Context) (kernelclient.RBDMapping, kernelclient.RBDMount, error) {
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return kernelclient.RBDMapping{}, kernelclient.RBDMount{}, err
+	}
+	defer c.mu.Unlock()
+	return c.Device, c.Mount, nil
 }

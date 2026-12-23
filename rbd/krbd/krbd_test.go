@@ -6,8 +6,12 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"testing/synctest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -518,4 +522,55 @@ func TestBtrfsPlan(t *testing.T) {
 			t.Fatalf("accepted %+v", fs)
 		}
 	}
+}
+
+func TestCanceledFixtureQueueKeepsTerminationRetryable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &probeHelper{}
+		c := &Container{Container: h, released: true}
+		c.mu.Lock()
+		var ctx context.Context
+		for _, call := range []func() error{
+			func() error { _, err := c.Observe(ctx); return err },
+			func() error { return c.Remount(ctx) }, func() error { _, _, err := c.ObserveMount(ctx); return err }, func() error { _, _, err := c.recordedMapping(ctx); return err },
+			func() error { return c.Terminate(ctx) },
+		} {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+			err := call()
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("queued call: %v", err)
+			}
+		}
+		c.mu.Unlock()
+		if c.helperOff {
+			t.Fatal("canceled termination consumed the helper")
+		}
+		if err := c.Terminate(t.Context()); err != nil || !slices.Equal(h.calls, []string{"terminate"}) {
+			t.Fatalf("retry: %v", err)
+		}
+	})
+}
+
+func TestRecordedMappingDuringRemount(t *testing.T) {
+	c := &Container{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 1000 {
+			id := strconv.Itoa(i)
+			c.mu.Lock()
+			c.Device.Device = id
+			c.Mount.MountID = id
+			c.mu.Unlock()
+		}
+	}()
+	for range 1000 {
+		d, m, err := c.recordedMapping(t.Context())
+		if err != nil || d.Device != m.MountID {
+			t.Fatalf("inconsistent snapshot: %q %q %v", d.Device, m.MountID, err)
+		}
+	}
+	<-done
 }
