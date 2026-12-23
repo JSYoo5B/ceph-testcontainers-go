@@ -263,10 +263,9 @@ lists renames as a deletion and an addition.
 | Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
-| Code checks, Docker checks, Short, Topology, Multicluster, Recovery, Release matrix | as above, plus the run ID for an `edited` event without a base change | A title or body edit starts a run that skips every job and cancels nothing. A base change replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
-| Required Short | `required-short-<PR number>`, plus the run ID for a text edit | Only a new run in the same group cancels the previous run. |
+| Required Short | `required-short-<PR number>` | Only a new run in the same group cancels the previous run. |
 | Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
 | Native regressions | none | Runs are independent. |
@@ -277,17 +276,14 @@ lists renames as a deletion and an addition.
 Consequences:
 - Different PRs never cancel each other. In a stack, base each PR on the head
   branch of the previous one.
-- Retargeting a PR requires checks for the new target. Topology,
-  Multicluster and Recovery select from a test merge proven for the new base
-  (see [Pull request scope](#pull-request-scope)); for other runs, confirm that the run
-  identifies the intended base and commit before using its evidence. The
-  Release matrix runs again for a base change, which GitHub reports as
-  `edited`. GitHub emits `edited` for title and body changes too; those start
-  isolated runs that skip every job in the workflows listed for edits above.
-  Code checks and Required Short append ` (text edit)` to skipped required
-  check names so they cannot replace a failure or a pending result.
-  The Code checks request still triggers the separate Requested CI gate. Release
-  matrix also preserves the candidate gate (see [Edits, re-runs and duplicate runs](#edits-re-runs-and-duplicate-runs)).
+- Editing a PR title or body starts no CI run and leaves required checks intact.
+  GitHub sends the same `edited` event for a base change, so retargeting also starts no run.
+- After changing the base, close and reopen the PR or push a new commit.
+  Disregard results for the previous base even if the head SHA is unchanged.
+  Verify the new run's base, head and test merge before relying on its checks.
+  Topology, Multicluster and Recovery select from a test merge proven for the new base
+  (see [Pull request scope](#pull-request-scope)).
+  For publication targets, check the [new target's gate](#edits-re-runs-and-duplicate-runs).
 - Push runs are scoped to their own branch. A change on `develop` cannot
   cancel a support candidate on another branch. A develop merge does update
   its open promotion PR and replaces that PR's candidate run.
@@ -705,10 +701,11 @@ branch, and none checks out a pull request:
 | `Gate` of `ci-command.yml` | after `Report` recorded the result of a required selection's run | Evaluates. |
 | `Evaluate` of `requested-ci-gate.yml` | every pull request run of Code checks, when it is requested; manual dispatch | Evaluates. |
 
-Code checks starts for every opened, pushed, reopened or retargeted pull
-request of a maintained branch, documentation-only ones included, so each
-new head gets its status without a command. An evaluation covers every open
-pull request and sets a status only where it changed.
+Code checks runs when a PR to a maintained branch opens, receives a push or reopens, including for documentation-only changes.
+Each new head therefore gets its status without a command.
+Editing the title, body or base triggers neither Code checks nor its Requested CI gate evaluation.
+After retargeting, close and reopen the PR or push a commit to check the new base.
+An evaluation covers every open pull request and sets a status only where it changed.
 
 The three jobs share the concurrency group `required-requested-ci`, so no
 evaluation publishes from a ledger that another job is changing. GitHub
@@ -1566,16 +1563,12 @@ head commit. A later run on a qualified head can therefore replace a passed
 `Release candidate validated (<target>)` result, even when the earlier run
 stays valid.
 
-An edit of a promotion PR's title or body emits `pull_request` `edited`, as a
-change of its base does. A base change runs the full matrix for the new
-target and replaces the run in progress. Any other edit starts a run in a
-concurrency group of its own, so it cancels nothing, and skips `Releases`
-and every job after it. Its gate job is skipped under the name
-`Release matrix not run for a title or body edit`, because a skipped check of
-the gate's name would count as passed. The run adds no check of the gate's
-name, and the head keeps the result of the run that qualified it. Promotion
-reuse ignores such a run: it takes the newest run of the head whose latest
-attempt passed and ran the target's gate.
+Editing a promotion PR's title or body starts no Release matrix run.
+The existing gate and any qualification in progress stay in place.
+A base change also starts no run.
+After retargeting, close and reopen the PR or push a commit to qualify the new target.
+Require a fresh `Release candidate validated (<target>)` for the new base and test merge, even on an unchanged head.
+Promotion reuse selects the newest run of the head whose latest attempt passed and ran the target's gate.
 
 Re-running jobs of a promotion run, the gate alone included, creates a new
 attempt. The jobs that it does not re-run are carried over from the attempt

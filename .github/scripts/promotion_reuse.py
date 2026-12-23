@@ -494,10 +494,8 @@ def promotion_run(api, runs, head, branch):
     whose latest attempt passed and ran the target's gate, with the jobs of
     that attempt; or the newest run, when none did, to explain the refusal.
 
-    The gate is checked because a run can pass without it: an edit of the
-    PR's title or body starts a run of the workflow that skips every job and
-    validates nothing (docs/contributing/ci.md, "Edits, re-runs and duplicate
-    runs")."""
+    A successful run alone does not prove qualification. Older workflows
+    could skip every job on a title or body edit, including the gate."""
     candidates = sorted((run for run in runs if run.get("event") == "pull_request" and run.get("head_sha") == head),
                         key=lambda run: run["run_number"], reverse=True)
     for run in candidates:
