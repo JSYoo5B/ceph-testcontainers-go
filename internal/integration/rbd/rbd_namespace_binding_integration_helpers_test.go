@@ -63,133 +63,23 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 	defer cancel()
 	source, destination, sourceClient, destinationClient := harness.MirrorInitialPair(t, host)
 	const pool = "tc-shared-binding"
-	mappings := [][2]string{{"ns-a", "ns-b"}, {"ns-c", "ns-d"}, {"ns-e", "ns-f"}}
-	for _, cluster := range []*ceph.Container{source, destination} {
-		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 8, Replicas: 1, MinSize: 1}); err != nil {
-			t.Fatal(err)
-		}
-		if err := rbd.InitPool(ctx, cluster, pool); err != nil {
-			t.Fatal(err)
-		}
-		for _, ns := range []string{"ns-a", "ns-b", "ns-c", "ns-d", "ns-e", "ns-f", "isolated"} {
-			if _, err := rbd.CreateNamespace(ctx, cluster, pool, ns); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sourcePool, err := harness.PoolHandle(t, ctx, source, pool).Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	destinationPool, err := harness.PoolHandle(t, ctx, destination, pool).Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceStatus, err := harness.ObserveCluster(source).Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	destinationStatus, err := harness.ObserveCluster(destination).Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	controlPayloads := [2][]byte{harness.RBDMultiClusterPayload(2<<20, 119), harness.RBDMultiClusterPayload(2<<20, 137)}
-	for role, site := range []struct {
-		client testcontainers.Container
-		fsid   string
-	}{{sourceClient, sourceStatus.FSID}, {destinationClient, destinationStatus.FSID}} {
-		for _, ns := range []string{"", "isolated"} {
-			harness.RBDScopeCreate(t, ctx, site.client, pool, ns, "volume", true)
-			harness.RBDScopeIO(t, ctx, site.client, "write", site.fsid, pool, ns, "volume", 0, controlPayloads[role])
-			harness.RBDScopeAssertUnmirrored(t, ctx, site.client, harness.RBDScopeImage(pool, ns, "volume"))
-		}
-	}
-	payloads := make([][]byte, len(mappings))
-	for index, mapping := range mappings {
-		payloads[index] = harness.RBDMultiClusterPayload(2<<20, 23+31*index)
-		harness.RBDScopeCreate(t, ctx, sourceClient, pool, mapping[0], "volume", index == 2)
-		harness.RBDScopeIO(t, ctx, sourceClient, "write", sourceStatus.FSID, pool, mapping[0], "volume", 0, payloads[index])
-		harness.RBDScopeAssertUnmirrored(t, ctx, sourceClient, harness.RBDScopeImage(pool, mapping[0], "volume"))
-	}
-	oracle := harness.MirrorInitialNewDockerOracle(t, ctx)
-	var customizers atomic.Int32
-	owner, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, SourceNamespace: mappings[0][0], DestinationNamespace: mappings[0][1], NoInitialDaemons: true}), testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
-	if owner != nil {
-		cleanupRBDMirror(t, owner, 2*time.Minute)
-	}
-	if harness.RBDNamespaceMappingUnsupported(t, ctx, source) {
-		requireRBDNamespaceMappingRefused(t, err, source, mappings[0])
+	fixture := prepareNamespaces(t, ctx, source, destination, sourceClient, destinationClient, pool, 1, nil, func(index int) []byte { return harness.RBDMultiClusterPayload(2<<20, 23+31*index) })
+	if fixture == nil {
 		return
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}
-	if base[0].Mode != "init-only" || base[1].Mode != "init-only" {
-		t.Fatal("named owner activated an unrequested default policy")
-	}
-	identity := harness.RBDReceiverNativeIdentity(t, ctx, destinationClient, pool)
-	// The caller configures existing sibling namespace policies explicitly. Bind
-	// performs only readback; no second Run or peer/daemon bootstrap is involved.
-	for index, mapping := range mappings {
-		if index == 0 {
-			continue
-		}
-		scope := "image"
-		if index == 2 {
-			scope = "pool"
-		}
-		for _, site := range []struct {
-			command          func(context.Context, ...string) ([]byte, error)
-			ns, remote, site string
-		}{{owner.SourceRBD, mapping[0], mapping[1], "source"}, {owner.DestinationRBD, mapping[1], mapping[0], "destination"}} {
-			if _, err := site.command(ctx, "mirror", "pool", "enable", "--site-name", site.site, rbdReceiverNativeScope(pool, site.ns), scope, "--remote-namespace", site.remote); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	views := make([]*rbdmirror.Namespace, len(mappings))
-	policies := make([][2]harness.RBDReceiverIndependentPolicy, len(mappings))
-	for index, mapping := range mappings {
-		views[index], err = owner.BindNamespace(ctx, mapping[0], mapping[1])
-		if err != nil || views[index] == nil {
-			t.Fatal("bind explicit native sibling", err)
-		}
-		policies[index] = [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, mapping[0]), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, mapping[1])}
-		wantScope := "image"
-		if index == 2 {
-			wantScope = "pool"
-		}
-		if policies[index][0].Mode != wantScope || policies[index][1].Mode != wantScope || policies[index][0].Remote != mapping[1] || policies[index][1].Remote != mapping[0] {
-			t.Fatal("independent sibling original policy is incompatible")
-		}
-		zero, err := views[index].ReceiverStatus(ctx)
-		if err != nil || zero.Ready || len(zero.Daemons) != 0 || zero.PeerID != identity.PeerUUID {
-			t.Fatalf("zero shared owner binding: %+v %v", zero, err)
-		}
-	}
-	if len(owner.Daemons()) != 0 || owner.Container != nil || customizers.Load() != 0 {
-		t.Fatal("binding allocated daemon resources or customized receiver")
-	}
-	oracle.AssertPolicyOnly(t, ctx, 2, "rbd-shared-bindings")
-	checkPolicies := func() {
-		t.Helper()
-		if current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}; current != base {
-			t.Fatal("binding silently rebased original default policies")
-		}
-		for index, mapping := range mappings {
-			current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, mapping[0]), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, mapping[1])}
-			if current != policies[index] {
-				t.Fatalf("original sibling policy changed: mapping=%q before=%+v after=%+v", mapping, policies[index], current)
-			}
-		}
-		harness.RBDReceiverNativeOriginalClusterPool(t, ctx, sourceClient, pool, sourceStatus.FSID, sourcePool.ID)
-		harness.RBDReceiverNativeOriginalClusterPool(t, ctx, destinationClient, pool, destinationStatus.FSID, destinationPool.ID)
-		harness.RBDReceiverNativePeerMatches(t, harness.RBDReceiverNativeIdentity(t, ctx, destinationClient, pool), identity, base[0].MirrorUUID)
-	}
+	sourcePool := fixture.sourcePool
+	destinationPool := fixture.destinationPool
+	sourceStatus := fixture.sourceStatus
+	destinationStatus := fixture.destinationStatus
+	mappings := fixture.mappings
+	controlPayloads := fixture.controlPayloads
+	payloads := fixture.payloads
+	owner := fixture.owner
+	customizers := fixture.customizers
+	base := fixture.base
+	identity := fixture.identity
+	views := fixture.views
+	checkPolicies := fixture.checkPolicies
 	check := func(phase string) []rbdmirror.ReceiverStatus {
 		t.Helper()
 		checkPolicies()
@@ -324,4 +214,154 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 		t.Fatal("rejected default binding changed original base")
 	}
 	t.Logf("RBD_NAMESPACE_BINDING_COMPLETE customizers=%d owned_daemons=%d views=%d same_pool=%s", customizers.Load(), len(owner.Daemons()), len(views), pool)
+}
+
+type namespaceFixture struct {
+	sourcePool, destinationPool     ceph.PoolState
+	sourceStatus, destinationStatus ceph.Status
+	mappings                        [][2]string
+	controlPayloads                 [2][]byte
+	payloads                        [][]byte
+	oracle                          harness.MirrorInitialDockerOracle
+	owner                           *rbdmirror.Container
+	customizers                     *atomic.Int32
+	base                            [2]harness.RBDReceiverIndependentPolicy
+	identity                        harness.RBDReceiverIndependentIdentity
+	views                           []*rbdmirror.Namespace
+	checkPolicies                   func()
+}
+
+func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *ceph.Container, sourceClient, destinationClient testcontainers.Container, pool string, replicas int, afterPools func(), payload func(int) []byte) *namespaceFixture {
+	t.Helper()
+	mappings := [][2]string{{"ns-a", "ns-b"}, {"ns-c", "ns-d"}, {"ns-e", "ns-f"}}
+	for _, cluster := range []*ceph.Container{source, destination} {
+		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 8, Replicas: replicas, MinSize: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := rbd.InitPool(ctx, cluster, pool); err != nil {
+			t.Fatal(err)
+		}
+		for _, ns := range []string{"ns-a", "ns-b", "ns-c", "ns-d", "ns-e", "ns-f", "isolated"} {
+			if _, err := rbd.CreateNamespace(ctx, cluster, pool, ns); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if afterPools != nil {
+		afterPools()
+	}
+	sourcePool, err := harness.PoolHandle(t, ctx, source, pool).Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destinationPool, err := harness.PoolHandle(t, ctx, destination, pool).Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceStatus, err := harness.ObserveCluster(source).Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destinationStatus, err := harness.ObserveCluster(destination).Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlPayloads := [2][]byte{harness.RBDMultiClusterPayload(2<<20, 119), harness.RBDMultiClusterPayload(2<<20, 137)}
+	for role, site := range []struct {
+		client testcontainers.Container
+		fsid   string
+	}{{sourceClient, sourceStatus.FSID}, {destinationClient, destinationStatus.FSID}} {
+		for _, ns := range []string{"", "isolated"} {
+			harness.RBDScopeCreate(t, ctx, site.client, pool, ns, "volume", true)
+			harness.RBDScopeIO(t, ctx, site.client, "write", site.fsid, pool, ns, "volume", 0, controlPayloads[role])
+			harness.RBDScopeAssertUnmirrored(t, ctx, site.client, harness.RBDScopeImage(pool, ns, "volume"))
+		}
+	}
+	payloads := make([][]byte, len(mappings))
+	for index, mapping := range mappings {
+		payloads[index] = payload(index)
+		harness.RBDScopeCreate(t, ctx, sourceClient, pool, mapping[0], "volume", index == 2)
+		harness.RBDScopeIO(t, ctx, sourceClient, "write", sourceStatus.FSID, pool, mapping[0], "volume", 0, payloads[index])
+		harness.RBDScopeAssertUnmirrored(t, ctx, sourceClient, harness.RBDScopeImage(pool, mapping[0], "volume"))
+	}
+	oracle := harness.MirrorInitialNewDockerOracle(t, ctx)
+	var customizers atomic.Int32
+	owner, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, SourceNamespace: mappings[0][0], DestinationNamespace: mappings[0][1], NoInitialDaemons: true}), testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
+	if owner != nil {
+		cleanupRBDMirror(t, owner, 2*time.Minute)
+	}
+	if harness.RBDNamespaceMappingUnsupported(t, ctx, source) {
+		requireRBDNamespaceMappingRefused(t, err, source, mappings[0])
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}
+	if base[0].Mode != "init-only" || base[1].Mode != "init-only" {
+		t.Fatal("named owner activated an unrequested default policy")
+	}
+	identity := harness.RBDReceiverNativeIdentity(t, ctx, destinationClient, pool)
+	// The caller configures existing sibling namespace policies explicitly. Bind
+	// performs only readback; no second Run or peer/daemon bootstrap is involved.
+	for index, mapping := range mappings {
+		if index == 0 {
+			continue
+		}
+		scope := "image"
+		if index == 2 {
+			scope = "pool"
+		}
+		for _, site := range []struct {
+			command          func(context.Context, ...string) ([]byte, error)
+			ns, remote, site string
+		}{{owner.SourceRBD, mapping[0], mapping[1], "source"}, {owner.DestinationRBD, mapping[1], mapping[0], "destination"}} {
+			if _, err := site.command(ctx, "mirror", "pool", "enable", "--site-name", site.site, rbdReceiverNativeScope(pool, site.ns), scope, "--remote-namespace", site.remote); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	views := make([]*rbdmirror.Namespace, len(mappings))
+	policies := make([][2]harness.RBDReceiverIndependentPolicy, len(mappings))
+	for index, mapping := range mappings {
+		views[index], err = owner.BindNamespace(ctx, mapping[0], mapping[1])
+		if err != nil || views[index] == nil {
+			t.Fatal("bind explicit native sibling", err)
+		}
+		policies[index] = [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, mapping[0]), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, mapping[1])}
+		wantScope := "image"
+		if index == 2 {
+			wantScope = "pool"
+		}
+		if policies[index][0].Mode != wantScope || policies[index][1].Mode != wantScope || policies[index][0].Remote != mapping[1] || policies[index][1].Remote != mapping[0] {
+			t.Fatal("independent sibling original policy is incompatible")
+		}
+		zero, err := views[index].ReceiverStatus(ctx)
+		if err != nil || zero.Ready || len(zero.Daemons) != 0 || zero.PeerID != identity.PeerUUID {
+			t.Fatalf("zero shared owner binding: %+v %v", zero, err)
+		}
+	}
+	if len(owner.Daemons()) != 0 || owner.Container != nil || customizers.Load() != 0 {
+		t.Fatal("binding allocated daemon resources or customized receiver")
+	}
+	oracle.AssertPolicyOnly(t, ctx, 2, "rbd-shared-bindings")
+	checkPolicies := func() {
+		t.Helper()
+		if current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}; current != base {
+			t.Fatal("binding silently rebased original default policies")
+		}
+		for index, mapping := range mappings {
+			current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, mapping[0]), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, mapping[1])}
+			if current != policies[index] {
+				t.Fatalf("original sibling policy changed: mapping=%q before=%+v after=%+v", mapping, policies[index], current)
+			}
+		}
+		harness.RBDReceiverNativeOriginalClusterPool(t, ctx, sourceClient, pool, sourceStatus.FSID, sourcePool.ID)
+		harness.RBDReceiverNativeOriginalClusterPool(t, ctx, destinationClient, pool, destinationStatus.FSID, destinationPool.ID)
+		harness.RBDReceiverNativePeerMatches(t, harness.RBDReceiverNativeIdentity(t, ctx, destinationClient, pool), identity, base[0].MirrorUUID)
+	}
+	return &namespaceFixture{sourcePool: sourcePool, destinationPool: destinationPool, sourceStatus: sourceStatus, destinationStatus: destinationStatus, mappings: mappings, controlPayloads: controlPayloads, payloads: payloads, oracle: oracle, owner: owner, customizers: &customizers, base: base, identity: identity, views: views, checkPolicies: checkPolicies}
 }

@@ -28,160 +28,15 @@ func runCephFSOriginalProcessQuiescence(t *testing.T, host bool, kind string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
-	if host {
-		opts = append(opts, ceph.WithHostNetwork())
-	}
-	source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t, opts...)
-	sourceFS, err := cephfs.Start(ctx, source, cephfs.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	destinationFS, err := cephfs.Start(ctx, destination, cephfs.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cluster := range []*ceph.Container{source, destination} {
-		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	expected := harness.CephFSObservedFilesystemIdentity(t, ctx, sourceFS, destinationFS)
-	const directory = "/daemon-a"
-	const script = "/tmp/cephfs-original-process-probe.py"
-	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
-		if err := client.CopyToContainer(ctx, []byte(harness.CephFSOriginalProcessProbeScript), script, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	checkpoint := func(name string) cephfsmirror.Snapshot {
-		t.Helper()
-		harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "checkpoint", directory, name)
-		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name)
-	}
-	initial := checkpoint("before-original-process-removal")
-	const site = "original-process-target"
-	var factoryCalls atomic.Int32
-	var customizerCalls atomic.Int32
-	customizer := testcontainers.CustomizeRequestOption(func(_ *testcontainers.GenericContainerRequest) error {
-		customizerCalls.Add(1)
-		return nil
-	})
-	mirror, err := cephfsmirror.Run(ctx, harness.NativeMirrorImage(t, "cephfs", harness.StaticFacts(source).Images.CephFS), cephfsmirror.WithConfig(cephfsmirror.Config{
-		Source: source, Destination: destination,
-		SourceFilesystem: sourceFS.FilesystemName, DestinationFilesystem: destinationFS.FilesystemName,
-		DestinationSite: site, Directories: []string{directory}, DaemonCount: 1,
-		OriginalProcessClientFactory: func(ctx context.Context) (*mobycl.Client, error) {
-			factoryCalls.Add(1)
-			client, err := testcontainers.NewDockerClientWithOpts(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return client.Client, nil // Fresh raw client ownership transfers to mirror.
-		},
-	}), customizer)
-	if mirror != nil {
-		t.Cleanup(func() {
-			harness.ReleaseAfterDiagnostics(t, 2*time.Minute, func(ctx context.Context) {
-				for _, daemon := range mirror.Daemons() {
-					harness.MultiClusterLogContainer(t, ctx, daemon)
-				}
-			}, func(ctx context.Context) {
-				if err := mirror.Terminate(ctx); err != nil {
-					t.Errorf("terminate original process fixture: %v", err)
-				}
-			})
-		})
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	daemons := mirror.Daemons()
-	if len(daemons) != 1 || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
-		t.Fatal("original process fixture must have exactly one bound daemon")
-	}
-	daemon := daemons[0]
-	binding := daemon.ProcessObserverBindingStatus()
-	if !binding.Available || binding.State != "bound" || binding.EngineID == "" || len(binding.ContainerID) != 64 || binding.ContainerID != daemon.GetContainerID() {
-		t.Fatalf("public original engine/full CID binding unavailable: %+v", binding)
-	}
-	// This client is separate from both TC's cached provider and the production
-	// factory client. Retain it across Stop, Start and membership removal.
-	oracle, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := oracle.Close(); err != nil {
-			t.Errorf("close independent raw Docker oracle: %v", err)
-		}
-	})
-	peers, err := mirror.PeerIDs(ctx)
-	if err != nil || len(peers) != 1 {
-		t.Fatalf("original owned peer: %v %v", peers, err)
-	}
-	expected.PeerID = peers[0]
-	owners := harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{directory}, 1)
-	ready := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial)
-	if ready.InstanceID != owners[directory] {
-		t.Fatal("public checkpoint disagrees with independent mapped owner")
-	}
-	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
-		filesystem := sourceFS.FilesystemName
-		role := "source"
-		if client == destinationClient {
-			filesystem = destinationFS.FilesystemName
-			role = "destination"
-		}
-		harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, initial.Name, role, "initial")
-	}
-	// Without fs snapshot mirror ls the directory receipt is refused, and the
-	// peer receipt is checked with the policy of its one directory.
-	directoryList := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCephFSMirrorDirectoryList)
-	if kind == "directory" && harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory removal", func(ctx context.Context) error {
-		_, err := mirror.BeginDirectoryRemoval(ctx, directory)
-		return err
-	}) {
-		harness.CephFSLogOriginalProcessRefusal(t, source, kind)
+	fixture := prepareOriginalProcess(t, ctx, host, kind)
+	if fixture == nil {
 		return
 	}
-	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: directory, Client: mirror.DestinationClientEntity, Site: site, DirmapOnly: !directoryList}
-	if err := policy.Capture(ctx); err != nil {
-		t.Fatal("capture independent original native policy", err)
-	}
-	if err := policy.Check(ctx, "initial"); err != nil {
-		t.Fatal("positive original native policy", err)
-	}
-	original, err := cephFSOriginalProcessRawInspect(ctx, oracle.Client, binding)
-	if err != nil || original.Missing || !cephFSOriginalProcessLive(original.State) {
-		t.Fatalf("positive original raw process witness: %+v %v", original, err)
-	}
-	watchers, err := harness.CephFSOriginalProcessWatchers(ctx, source, sourceFS.MetadataPool)
-	if err != nil {
-		t.Fatal("positive original complete watcher set", err)
-	}
-	session, err := cephFSOriginalProcessSession(ctx, daemon, expected, true, 1, watchers)
-	if err != nil || len(watchers) != 1 || watchers[session.Gid] != session.Address || ready.InstanceID != session.Gid {
-		t.Fatalf("complete original native watcher/assignment witness: %+v %+v %v", watchers, session, err)
-	}
-	// The binding stays attached to the returned Engine/CID, while Begin must
-	// capture the currently running task. Restart before admission distinguishes
-	// that receipt baseline from the positive creation binding's StartedAt.
-	creationStartedAt, creationGID := original.State.StartedAt, session.Gid
-	stopTimeout := 10 * time.Second
-	if err := daemon.Stop(ctx, &stopTimeout); err != nil {
-		t.Fatal("pre-Begin normal stop", err)
-	}
-	if err := daemon.Start(ctx); err != nil {
-		t.Fatal("pre-Begin start on original binding", err)
-	}
-	original, session = cephFSWaitOriginalProcessFreshSession(t, ctx, daemon, oracle.Client, binding, policy, creationStartedAt, creationGID)
-	owners = harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{directory}, 1)
-	ready = harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial)
-	if ready.InstanceID != session.Gid || owners[directory] != session.Gid || daemon.ProcessObserverBindingStatus() != binding || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
-		t.Fatal("pre-Begin restart changed creation binding/customizer or retained old assignment")
-	}
-	baseline := cephFSOriginalProcessBaseline{StartedAt: original.State.StartedAt, InstanceID: session.Gid}
+	source := fixture.source
+	expected := fixture.expected
+	directory := fixture.directory
+	mirror := fixture.mirror
+	evidence := fixture.evidence
 	var observe func(context.Context) (cephfsmirror.ProcessQuiescenceStatus, error)
 	var legacyComplete func(context.Context) bool
 	if kind == "peer" {
@@ -201,7 +56,7 @@ func runCephFSOriginalProcessQuiescence(t *testing.T, host bool, kind string) {
 	}
 	// Do not call live Status/WaitDrained/WaitReleased before stopping. Those are
 	// separate completion contracts and could legitimately release overlap gates.
-	var pending cephfsmirror.Snapshot
+
 	originalControl := source.Container
 	control, err := source.ControlContainer(ctx)
 	if err != nil || control != originalControl {
@@ -210,59 +65,11 @@ func runCephFSOriginalProcessQuiescence(t *testing.T, host bool, kind string) {
 	counter := &cephFSOriginalProcessCommandCounter{Container: originalControl}
 	source.Container = counter
 	t.Cleanup(func() { source.Container = originalControl })
-	if err := daemon.Stop(ctx, &stopTimeout); err != nil {
-		t.Fatal("normal stop of original daemon", err)
-	}
-	for _, evidence := range []string{"exited", "later-run", "container-removed"} {
-		if evidence == "later-run" {
-			if err := daemon.Start(ctx); err != nil {
-				t.Fatal("start later task in original retained container", err)
-			}
-		}
-		if evidence == "container-removed" {
-			if err := daemon.Remove(ctx); err != nil || len(mirror.Daemons()) != 0 {
-				t.Fatal("remove original member while retaining its process observer", err)
-			}
-		}
-		cephFSWaitOriginalProcessQuiescence(t, ctx, evidence, kind, daemon, oracle.Client, binding, baseline, policy, observe)
-		if evidence == "exited" {
-			// Create new work only after original task/watcher retirement is
-			// positively observed. Begin's policy ACK alone permits an in-flight
-			// original cycle to finish and is not a byte-freeze boundary.
-			pending = checkpoint("after-original-process-quiescence")
-		}
+	evidence(observe, &counter.commands, func(evidence string) {
 		if legacyComplete(ctx) {
 			t.Fatal("original process evidence changed legacy Drained/Released completion")
 		}
-		before := counter.commands.Load()
-		var gateErr error
-		if kind == "peer" {
-			_, gateErr = mirror.RebootstrapPeer(ctx)
-		} else {
-			gateErr = mirror.AddDirectory(ctx, directory)
-		}
-		if gateErr == nil || counter.commands.Load() != before {
-			t.Fatal("ProcessQuiescence released pending overlap gate or reached native CLI")
-		}
-		if current := daemon.ProcessObserverBindingStatus(); current != binding || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
-			t.Fatalf("original observer was rebound/closed after %s: %+v", evidence, current)
-		}
-		for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
-			filesystem := sourceFS.FilesystemName
-			role := "source"
-			if client == destinationClient {
-				filesystem = destinationFS.FilesystemName
-				role = "destination"
-			}
-			data := harness.MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, "verify", directory, initial.Name)
-			harness.CephFSLogOriginalProcessBytes(t, data, filesystem, directory, initial.Name, role, evidence)
-		}
-		if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, initial.Name); current != initial {
-			t.Fatal("original source snapshot identity changed", current, initial)
-		}
-		harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, directory, pending.Name, evidence, 10*time.Second)
-		t.Logf("original process evidence=%s receipt=%s engine=%s CID=%s StartedAt=%s GID=%s; pending gate retained and snapshot bytes frozen", evidence, kind, binding.EngineID, binding.ContainerID, baseline.StartedAt, baseline.InstanceID)
-	}
+	})
 }
 
 type cephFSOriginalProcessBaseline struct{ StartedAt, InstanceID string }
@@ -524,4 +331,238 @@ type cephFSOriginalProcessCommandCounter struct {
 func (c *cephFSOriginalProcessCommandCounter) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	c.commands.Add(1)
 	return c.Container.Exec(ctx, args, opts...)
+}
+
+type originalProcessFixture struct {
+	source                          *ceph.Container
+	sourceClient, destinationClient testcontainers.Container
+	sourceFS, destinationFS         *cephfs.Filesystem
+	expected                        cephfsmirror.DirectoryStatus
+	directory, script               string
+	checkpoint                      func(string) cephfsmirror.Snapshot
+	initial                         cephfsmirror.Snapshot
+	mirror                          *cephfsmirror.Container
+	daemon                          *cephfsmirror.Daemon
+	binding                         cephfsmirror.ProcessBindingStatus
+	baseline                        cephFSOriginalProcessBaseline
+	policy                          harness.CephFSOriginalProcessPolicy
+	factoryCalls, customizerCalls   *atomic.Int32
+	raw                             *mobycl.Client
+	evidence                        func(func(context.Context) (cephfsmirror.ProcessQuiescenceStatus, error), *atomic.Int32, func(string)) cephfsmirror.Snapshot
+}
+
+func prepareOriginalProcess(t *testing.T, ctx context.Context, host bool, kind string) *originalProcessFixture {
+	t.Helper()
+	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
+	if host {
+		opts = append(opts, ceph.WithHostNetwork())
+	}
+	source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t, opts...)
+	sourceFS, err := cephfs.Start(ctx, source, cephfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destinationFS, err := cephfs.Start(ctx, destination, cephfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cluster := range []*ceph.Container{source, destination} {
+		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expected := harness.CephFSObservedFilesystemIdentity(t, ctx, sourceFS, destinationFS)
+	const directory = "/daemon-a"
+	const script = "/tmp/cephfs-original-process-probe.py"
+	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
+		if err := client.CopyToContainer(ctx, []byte(harness.CephFSOriginalProcessProbeScript), script, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkpoint := func(name string) cephfsmirror.Snapshot {
+		t.Helper()
+		harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "checkpoint", directory, name)
+		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name)
+	}
+	initial := checkpoint("before-original-process-removal")
+	const site = "original-process-target"
+	var factoryCalls atomic.Int32
+	var customizerCalls atomic.Int32
+	customizer := testcontainers.CustomizeRequestOption(func(_ *testcontainers.GenericContainerRequest) error {
+		customizerCalls.Add(1)
+		return nil
+	})
+	mirror, err := cephfsmirror.Run(ctx, harness.NativeMirrorImage(t, "cephfs", harness.StaticFacts(source).Images.CephFS), cephfsmirror.WithConfig(cephfsmirror.Config{
+		Source: source, Destination: destination,
+		SourceFilesystem: sourceFS.FilesystemName, DestinationFilesystem: destinationFS.FilesystemName,
+		DestinationSite: site, Directories: []string{directory}, DaemonCount: 1,
+		OriginalProcessClientFactory: func(ctx context.Context) (*mobycl.Client, error) {
+			factoryCalls.Add(1)
+			client, err := testcontainers.NewDockerClientWithOpts(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return client.Client, nil // Fresh raw client ownership transfers to mirror.
+		},
+	}), customizer)
+	if mirror != nil {
+		t.Cleanup(func() {
+			harness.ReleaseAfterDiagnostics(t, 2*time.Minute, func(ctx context.Context) {
+				for _, daemon := range mirror.Daemons() {
+					harness.MultiClusterLogContainer(t, ctx, daemon)
+				}
+			}, func(ctx context.Context) {
+				if err := mirror.Terminate(ctx); err != nil {
+					t.Errorf("terminate original process fixture: %v", err)
+				}
+			})
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemons := mirror.Daemons()
+	if len(daemons) != 1 || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
+		t.Fatal("original process fixture must have exactly one bound daemon")
+	}
+	daemon := daemons[0]
+	binding := daemon.ProcessObserverBindingStatus()
+	if !binding.Available || binding.State != "bound" || binding.EngineID == "" || len(binding.ContainerID) != 64 || binding.ContainerID != daemon.GetContainerID() {
+		t.Fatalf("public original engine/full CID binding unavailable: %+v", binding)
+	}
+	// This client is separate from both TC's cached provider and the production
+	// factory client. Retain it across Stop, Start and membership removal.
+	oracle, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := oracle.Close(); err != nil {
+			t.Errorf("close independent raw Docker oracle: %v", err)
+		}
+	})
+	peers, err := mirror.PeerIDs(ctx)
+	if err != nil || len(peers) != 1 {
+		t.Fatalf("original owned peer: %v %v", peers, err)
+	}
+	expected.PeerID = peers[0]
+	owners := harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{directory}, 1)
+	ready := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial)
+	if ready.InstanceID != owners[directory] {
+		t.Fatal("public checkpoint disagrees with independent mapped owner")
+	}
+	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
+		filesystem := sourceFS.FilesystemName
+		role := "source"
+		if client == destinationClient {
+			filesystem = destinationFS.FilesystemName
+			role = "destination"
+		}
+		harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, initial.Name, role, "initial")
+	}
+	// Without fs snapshot mirror ls the directory receipt is refused, and the
+	// peer receipt is checked with the policy of its one directory.
+	directoryList := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCephFSMirrorDirectoryList)
+	if kind == "directory" && harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory removal", func(ctx context.Context) error {
+		_, err := mirror.BeginDirectoryRemoval(ctx, directory)
+		return err
+	}) {
+		harness.CephFSLogOriginalProcessRefusal(t, source, kind)
+		return nil
+	}
+	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: directory, Client: mirror.DestinationClientEntity, Site: site, DirmapOnly: !directoryList}
+	if err := policy.Capture(ctx); err != nil {
+		t.Fatal("capture independent original native policy", err)
+	}
+	if err := policy.Check(ctx, "initial"); err != nil {
+		t.Fatal("positive original native policy", err)
+	}
+	original, err := cephFSOriginalProcessRawInspect(ctx, oracle.Client, binding)
+	if err != nil || original.Missing || !cephFSOriginalProcessLive(original.State) {
+		t.Fatalf("positive original raw process witness: %+v %v", original, err)
+	}
+	watchers, err := harness.CephFSOriginalProcessWatchers(ctx, source, sourceFS.MetadataPool)
+	if err != nil {
+		t.Fatal("positive original complete watcher set", err)
+	}
+	session, err := cephFSOriginalProcessSession(ctx, daemon, expected, true, 1, watchers)
+	if err != nil || len(watchers) != 1 || watchers[session.Gid] != session.Address || ready.InstanceID != session.Gid {
+		t.Fatalf("complete original native watcher/assignment witness: %+v %+v %v", watchers, session, err)
+	}
+	// The binding stays attached to the returned Engine/CID, while Begin must
+	// capture the currently running task. Restart before admission distinguishes
+	// that receipt baseline from the positive creation binding's StartedAt.
+	creationStartedAt, creationGID := original.State.StartedAt, session.Gid
+	stopTimeout := 10 * time.Second
+	if err := daemon.Stop(ctx, &stopTimeout); err != nil {
+		t.Fatal("pre-Begin normal stop", err)
+	}
+	if err := daemon.Start(ctx); err != nil {
+		t.Fatal("pre-Begin start on original binding", err)
+	}
+	original, session = cephFSWaitOriginalProcessFreshSession(t, ctx, daemon, oracle.Client, binding, policy, creationStartedAt, creationGID)
+	owners = harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{directory}, 1)
+	ready = harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial)
+	if ready.InstanceID != session.Gid || owners[directory] != session.Gid || daemon.ProcessObserverBindingStatus() != binding || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
+		t.Fatal("pre-Begin restart changed creation binding/customizer or retained old assignment")
+	}
+	baseline := cephFSOriginalProcessBaseline{StartedAt: original.State.StartedAt, InstanceID: session.Gid}
+
+	evidence := func(observe func(context.Context) (cephfsmirror.ProcessQuiescenceStatus, error), commands *atomic.Int32, check func(string)) cephfsmirror.Snapshot {
+		t.Helper()
+		var pending cephfsmirror.Snapshot
+		if err := daemon.Stop(ctx, &stopTimeout); err != nil {
+			t.Fatal("normal stop of original daemon", err)
+		}
+		for _, evidence := range []string{"exited", "later-run", "container-removed"} {
+			if evidence == "later-run" {
+				if err := daemon.Start(ctx); err != nil {
+					t.Fatal("start later task in original retained container", err)
+				}
+			}
+			if evidence == "container-removed" {
+				if err := daemon.Remove(ctx); err != nil || len(mirror.Daemons()) != 0 {
+					t.Fatal("remove original member while retaining its process observer", err)
+				}
+			}
+			cephFSWaitOriginalProcessQuiescence(t, ctx, evidence, kind, daemon, oracle.Client, binding, baseline, policy, observe)
+			if evidence == "exited" {
+				// Create new work only after original task/watcher retirement is
+				// positively observed. Begin's policy ACK alone permits an in-flight
+				// original cycle to finish and is not a byte-freeze boundary.
+				pending = checkpoint("after-original-process-quiescence")
+			}
+			check(evidence)
+			before := commands.Load()
+			var gateErr error
+			if kind == "peer" {
+				_, gateErr = mirror.RebootstrapPeer(ctx)
+			} else {
+				gateErr = mirror.AddDirectory(ctx, directory)
+			}
+			if gateErr == nil || commands.Load() != before {
+				t.Fatal("ProcessQuiescence released pending overlap gate or reached native CLI")
+			}
+			if current := daemon.ProcessObserverBindingStatus(); current != binding || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
+				t.Fatalf("original observer was rebound/closed after %s: %+v", evidence, current)
+			}
+			for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
+				filesystem := sourceFS.FilesystemName
+				role := "source"
+				if client == destinationClient {
+					filesystem = destinationFS.FilesystemName
+					role = "destination"
+				}
+				data := harness.MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, "verify", directory, initial.Name)
+				harness.CephFSLogOriginalProcessBytes(t, data, filesystem, directory, initial.Name, role, evidence)
+			}
+			if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, initial.Name); current != initial {
+				t.Fatal("original source snapshot identity changed", current, initial)
+			}
+			harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, directory, pending.Name, evidence, 10*time.Second)
+			t.Logf("original process evidence=%s receipt=%s engine=%s CID=%s StartedAt=%s GID=%s; pending gate retained and snapshot bytes frozen", evidence, kind, binding.EngineID, binding.ContainerID, baseline.StartedAt, baseline.InstanceID)
+		}
+		return pending
+	}
+	return &originalProcessFixture{source: source, sourceClient: sourceClient, destinationClient: destinationClient, sourceFS: sourceFS, destinationFS: destinationFS, expected: expected, directory: directory, script: script, checkpoint: checkpoint, initial: initial, mirror: mirror, daemon: daemon, binding: binding, baseline: baseline, policy: policy, factoryCalls: &factoryCalls, customizerCalls: &customizerCalls, raw: oracle.Client, evidence: evidence}
 }
