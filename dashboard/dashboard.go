@@ -19,10 +19,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
@@ -79,7 +78,7 @@ type Dashboard struct {
 
 // state is the shared state of a Dashboard.
 type state struct {
-	mu       sync.RWMutex
+	mu       lifetimeLock
 	cluster  *ceph.Container
 	registry *registry
 	username string
@@ -478,7 +477,7 @@ func (d *Dashboard) Endpoint(ctx context.Context) (string, error) {
 	if d == nil || d.state == nil {
 		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
-	if err := clusterutil.RLockMutex(ctx, &d.mu); err != nil {
+	if err := d.mu.read(ctx); err != nil {
 		return "", err
 	}
 	defer d.mu.RUnlock()
@@ -623,7 +622,7 @@ func (d *Dashboard) HostEndpoint(ctx context.Context) (string, error) {
 	if d == nil || d.state == nil {
 		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
-	if err := clusterutil.RLockMutex(ctx, &d.mu); err != nil {
+	if err := d.mu.read(ctx); err != nil {
 		return "", err
 	}
 	defer d.mu.RUnlock()
@@ -795,7 +794,7 @@ func (d *Dashboard) Restore(ctx context.Context) error {
 }
 
 func (s *state) restore(ctx context.Context) error {
-	if err := lockWriter(ctx, &s.mu); err != nil {
+	if err := s.mu.write(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
@@ -1100,8 +1099,26 @@ func generatePassword() (string, error) {
 	return string(password), nil
 }
 
-// lockWriter waits for in-flight observations without outliving the caller.
-func lockWriter(ctx context.Context, mu *sync.RWMutex) error {
+// lifetimeLock queues admission, not the observations themselves. A writer
+// waiting for readers to drain must not be starved by new observations.
+type lifetimeLock struct {
+	sync.RWMutex
+	queue sync.Mutex
+}
+
+func (mu *lifetimeLock) read(ctx context.Context) error {
+	if err := clusterutil.LockMutex(ctx, &mu.queue); err != nil {
+		return err
+	}
+	defer mu.queue.Unlock()
+	return clusterutil.RLockMutex(ctx, &mu.RWMutex)
+}
+
+func (mu *lifetimeLock) write(ctx context.Context) error {
+	if err := clusterutil.LockMutex(ctx, &mu.queue); err != nil {
+		return err
+	}
+	defer mu.queue.Unlock()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

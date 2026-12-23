@@ -11,10 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -53,7 +50,7 @@ type GatewayLink struct {
 }
 
 type linkState struct {
-	mu        sync.RWMutex
+	mu        lifetimeLock
 	dashboard *state
 	gateway   *rgw.Gateway
 	user      *rgw.User
@@ -104,7 +101,7 @@ func (d *Dashboard) AddGateway(ctx context.Context, gateway *rgw.Gateway) (*Gate
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the dashboard and the gateway are required")}
 	}
 	s := d.state
-	if err := lockWriter(ctx, &s.mu); err != nil {
+	if err := s.mu.write(ctx); err != nil {
 		return nil, err
 	}
 	defer s.mu.Unlock()
@@ -231,14 +228,14 @@ func (l *GatewayLink) Check(ctx context.Context) error {
 	if l == nil || l.linkState == nil {
 		return servicehook.Invalid(errors.New("dashboard gateway link is unavailable"))
 	}
-	if err := clusterutil.RLockMutex(ctx, &l.dashboard.mu); err != nil {
+	if err := l.dashboard.mu.read(ctx); err != nil {
 		return err
 	}
 	defer l.dashboard.mu.RUnlock()
 	if err := l.dashboard.ready(ctx); err != nil {
 		return err
 	}
-	if err := clusterutil.RLockMutex(ctx, &l.mu); err != nil {
+	if err := l.mu.read(ctx); err != nil {
 		return err
 	}
 	defer l.mu.RUnlock()
@@ -400,7 +397,7 @@ func (l *GatewayLink) Remove(ctx context.Context) error {
 		return servicehook.Invalid(errors.New("dashboard gateway link is unavailable"))
 	}
 	s := l.dashboard
-	if err := lockWriter(ctx, &s.mu); err != nil {
+	if err := s.mu.write(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
@@ -420,7 +417,7 @@ func (l *GatewayLink) Remove(ctx context.Context) error {
 }
 
 func (l *GatewayLink) remove(ctx context.Context) error {
-	if err := lockWriter(ctx, &l.mu); err != nil {
+	if err := l.mu.write(ctx); err != nil {
 		return err
 	}
 	defer l.mu.Unlock()
