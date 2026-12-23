@@ -120,7 +120,7 @@ type ecContributionReceipt struct {
 func testECRecoveredContribution(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
+	cluster, client := harness.NewServiceCluster(t, ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume()), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	pool, err := cluster.CreatePool(ctx, ceph.PoolConfig{
 		Name: "tc-ec-contribution", Application: "rados", PGNum: 1, MinSize: 2,
 		ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1, AllowOverwrites: true},
@@ -136,9 +136,8 @@ func testECRecoveredContribution(t *testing.T) {
 	clean := ecWaitPG(t, ctx, cluster, name, "clean on three OSDs", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, ecFragmentNone)
 	})
-	if !ecHasPGLog(t, ctx, cluster, clean) {
-		return
-	}
+	online := ecHasPGLog(t, ctx, cluster, clean)
+	var pending ecPendingChecks
 	byID := map[int]*ceph.OSDContainer{}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
 		byID[osd.ID] = osd
@@ -233,11 +232,13 @@ func testECRecoveredContribution(t *testing.T) {
 	})
 	overwritten := ecEligiblePhase(t, ctx, cluster, client, name, "overwrite", &written)
 	remember(overwritten)
-	degraded := ecObserve(t, ctx, cluster, name, "degraded")
-	deg, degClone := ecClassify(t, degraded, overwritten.Writer, overwritten.Snap, true)
-	for _, c := range []ecClassification{deg, degClone} {
-		ecExpect(t, "degraded", c, ecSufficient, ecAbsent, []int{restoredIndex})
-	}
+	degraded := ecObserve(t, ctx, cluster, online, name, "degraded")
+	pending.judge(online, degraded, func(degraded ecObservation) {
+		deg, degClone := ecClassify(t, degraded, overwritten.Writer, overwritten.Snap, true)
+		for _, c := range []ecClassification{deg, degClone} {
+			ecExpect(t, "degraded", c, ecSufficient, ecAbsent, []int{restoredIndex})
+		}
+	})
 	recoveredBefore := degraded.After.Info.Stats.StatSum.Recovered
 
 	// Recovery: the holder returns and the PG becomes clean again.
@@ -255,12 +256,14 @@ func testECRecoveredContribution(t *testing.T) {
 	ecWaitPG(t, ctx, cluster, name, "clean on three OSDs again", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && slices.Equal(pg.Acting, clean.Acting)
 	})
-	final := ecObserve(t, ctx, cluster, name, "recovered")
-	head, clone := ecClassify(t, final, overwritten.Writer, overwritten.Snap, true)
-	for _, c := range []ecClassification{head, clone} {
-		ecExpect(t, "recovered", c, ecSufficient, ecEligible, []int{0, 1, 2})
-	}
-	receipt.RequiredHead, receipt.RequiredClone = fmt.Sprint(head.Need), fmt.Sprint(clone.Need)
+	final := ecObserve(t, ctx, cluster, online, name, "recovered")
+	pending.judge(online, final, func(final ecObservation) {
+		head, clone := ecClassify(t, final, overwritten.Writer, overwritten.Snap, true)
+		for _, c := range []ecClassification{head, clone} {
+			ecExpect(t, "recovered", c, ecSufficient, ecEligible, []int{0, 1, 2})
+		}
+		receipt.RequiredHead, receipt.RequiredClone = fmt.Sprint(head.Need), fmt.Sprint(clone.Need)
+	})
 	receipt.RecoveredDelta = final.After.Info.Stats.StatSum.Recovered - recoveredBefore
 	if receipt.RecoveredDelta < 1 {
 		t.Fatalf("num_objects_recovered went from %d to %d across the recovery", recoveredBefore, final.After.Info.Stats.StatSum.Recovered)
@@ -289,7 +292,13 @@ func testECRecoveredContribution(t *testing.T) {
 			t.Fatalf("osd.%d changed instance before the second outage: %+v, then %+v", check.osd.ID, check.want, now)
 		}
 	}
-	if err := second.Stop(ctx, &stopTimeout); err != nil {
+	var detached *ceph.DetachedOSD
+	if online {
+		err = second.Stop(ctx, &stopTimeout)
+	} else {
+		detached, err = second.Detach(ctx)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	exact := ecWaitPG(t, ctx, cluster, name, "active with exactly K fragments", func(pg ceph.PGState) bool {
@@ -313,7 +322,13 @@ func testECRecoveredContribution(t *testing.T) {
 
 	// Restore the second holder independently and close the data.
 	receipt.Stage = "restore"
-	if err := second.Start(ctx); err != nil {
+	if online {
+		err = second.Start(ctx)
+	} else {
+		pending.readShard(t, ctx, cluster, detached, clean, plan.SecondIndex)
+		_, err = detached.Reopen(ctx)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := noout.Restore(ctx); err != nil {

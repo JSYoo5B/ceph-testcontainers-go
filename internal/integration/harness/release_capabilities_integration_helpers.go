@@ -35,6 +35,7 @@ const (
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
 	// CapabilityPGLog exposes individual operations in the live primary PG log.
+// EC tests read a detached shard on Quincy after proving online refusal.
 	CapabilityPGLog capabilityID = "pg log"
 
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
@@ -170,6 +171,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
 		refusal:  "unsupported by the target's Ceph",
 	},
+	// Only the online command is classified here. Quincy uses offline evidence.
 	CapabilityPGLog: {
 		ID:       CapabilityPGLog,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
