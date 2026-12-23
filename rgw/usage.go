@@ -48,7 +48,7 @@ type UserUsage struct {
 //
 // Poll until the expected values appear. For an explicit synchronisation step
 // run gateway.Admin(ctx, "user", "stats", "--uid", user.ID(), "--sync-stats")
-// as separate setup. Redacted identity reads preserve ceph.ErrNativeFailure,
+// as separate setup. Redacted identity reads preserve ceph.ErrInvalidRequest, ceph.ErrNativeFailure,
 // ceph.ErrImageCapability and *ceph.NativeCommandUnstoppedError for Stop.
 //
 //purpose:observation

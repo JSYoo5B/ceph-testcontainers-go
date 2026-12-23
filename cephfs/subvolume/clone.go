@@ -49,20 +49,20 @@ func readCloneIncarnation(ctx context.Context, v fsbase.VolumeCommands, identity
 		return nil, fmt.Errorf("decode native clone incarnation: %w", err)
 	}
 	if metadata.Version != 2 || metadata.Type != "clone" || metadata.Inode == 0 || metadata.BirthTime == "" || path.Dir(metadata.Path) != base {
-		return nil, cloneIdentityRefusal("unsupported or incomplete native clone incarnation")
+		return nil, cloneIdentityError{errors.New("unsupported or incomplete native clone incarnation")}
 	}
 	if _, err := uuid.Parse(path.Base(metadata.Path)); err != nil {
-		return nil, cloneIdentityRefusal("native clone incarnation path is not a UUID")
+		return nil, cloneIdentityError{errors.New("native clone incarnation path is not a UUID")}
 	}
 	if metadata.State != "pending" && metadata.State != "in-progress" && metadata.State != "complete" && metadata.State != "failed" && metadata.State != "canceled" {
-		return nil, cloneIdentityRefusal("unsupported native clone incarnation state")
+		return nil, cloneIdentityError{errors.New("unsupported native clone incarnation state")}
 	}
 	source := identity.source.subvolume
 	if len(metadata.Source) != 0 && (metadata.Source["volume"] != v.Name() || metadata.Source["group"] != source.Group || metadata.Source["subvolume"] != source.Name || metadata.Source["snapshot"] != identity.source.name) {
 		return nil, cloneIdentityRefusal("native clone metadata source does not match this request")
 	}
 	if metadata.State != "complete" && len(metadata.Source) == 0 {
-		return nil, cloneIdentityRefusal("incomplete clone has no native source metadata")
+		return nil, cloneIdentityError{errors.New("incomplete clone has no native source metadata")}
 	}
 	return &metadata.cloneIncarnation, nil
 }
