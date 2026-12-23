@@ -383,10 +383,17 @@ func (c *Core) supervised(ctx context.Context, target testcontainers.Container, 
 	return data, err
 }
 
+func validateCommandTarget(target testcontainers.Container) error {
+	if servicehook.DiagnosticHandle(target) == nil {
+		return servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	}
+	return nil
+}
+
 // supervisedPrefix preserves supervisor tracking while retaining a bounded stdout prefix.
 func (c *Core) supervisedPrefix(ctx context.Context, target testcontainers.Container, maxBytes int, argv []string) ([]byte, bool, error) {
-	if servicehook.DiagnosticHandle(target) == nil {
-		return nil, false, servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	if err := validateCommandTarget(target); err != nil {
+		return nil, false, err
 	}
 	return AdminPrefix(ctx, c.cluster, target, maxBytes, argv)
 }
@@ -486,8 +493,8 @@ func StagingPeriod(ctx context.Context, owner *ceph.Container, target testcontai
 // PythonIn runs a fixture script in the admitted gateway under the same
 // command ownership and deadline as AdminCommandIn.
 func (c *Core) PythonIn(ctx context.Context, target testcontainers.Container, script string, args ...string) ([]byte, error) {
-	if servicehook.DiagnosticHandle(target) == nil {
-		return nil, servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	if err := validateCommandTarget(target); err != nil {
+		return nil, err
 	}
 	report, err := multicluster.Run(ctx, multicluster.Command{
 		Owner: c.Cluster(), Target: target, Label: "python3", Limit: multicluster.Limit(ctx),
