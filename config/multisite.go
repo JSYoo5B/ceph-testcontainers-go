@@ -111,7 +111,7 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 			cfg.MasterZonegroup = *d.MasterZonegroup
 		}
 		for i, g := range d.Zonegroups {
-			members, err := zones(g.Zones, fmt.Sprintf("$.Zonegroups[%d].Zones", i))
+			members, err := zones(g.Zones, fmt.Sprintf("%s.Zonegroups[%d].Zones", root, i))
 			if err != nil {
 				return multisite.Option{}, err
 			}
