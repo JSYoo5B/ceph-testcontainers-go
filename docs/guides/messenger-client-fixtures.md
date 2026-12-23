@@ -801,6 +801,51 @@ alone, so a PG-wide BLOCK never stands in for an object backoff.
 `messenger_backoff_fixture_test.go` tests the parsing and both scopes without
 Docker.
 
+## Read an unfound object
+
+**Use a separate disposable cluster for each outcome.** `osd lost` and
+`mark_unfound_lost` discard data and cannot be undone. The first marks an
+entire OSD lost. The second resolves every unfound object in the PG. Never
+bring a lost OSD back into this test.
+
+`TestOSDUnfoundObjectReceipt` starts with one replicated PG, two replicas
+and `min_size` 1. Call the replica A and the original primary B.
+
+1. Write version 1 and wait for both copies to be clean. Hold `noout`,
+   `norecover` and `nobackfill` with `override.SetOSDFlag`.
+2. Stop A, wait for B to be active alone and write version 2. Restart A.
+   Wait for an **active**, degraded PG with both OSDs acting and B still
+   primary. Skipping this interval can leave the PG down when B stops.
+3. Enable Messenger logging on A and start a python-rados client. Let it
+   stat the object before stopping B. Leave `osd_backoff_on_unfound` at
+   its default.
+4. Stop B. Require an active PG on A with `ObjectsUnfound` equal to one
+   in `Pool.PGs`. Check the name with `ceph pg <pgid> list_unfound`.
+   Restore the recovery and backfill flags.
+5. Submit one asynchronous read on the retained client. Check that it is
+   still pending when A receives the ACK_BLOCK for the object's BLOCK.
+   Match the session, request, PG, backoff ID, range and epoch as above.
+
+For the return path, restart B and restore `noout`. For either loss path,
+keep B stopped, use `Container.Ceph` to run
+`ceph osd lost <B> --yes-i-really-mean-it`, then run
+`ceph pg <pgid> mark_unfound_lost revert` or
+`ceph pg <pgid> mark_unfound_lost delete` once A has the lost mark.
+
+Each `OSD_UNFOUND_OBJECT_RECEIPT` records the fresh read separately from
+the read that was already pending. The payload hashes distinguish the two
+writes even when recovery changes the object's internal version.
+
+| Resolution | Fresh read | Retained read |
+| --- | --- | --- |
+| B returns | Version 2 | A sends UNBLOCK, B replies with version 2 and the PG becomes clean |
+| `revert` | Version 1 | Still pending without UNBLOCK for 30 seconds after the fresh read |
+| `delete` | No such object | A sends UNBLOCK and replies with ENOENT (−2) |
+
+The revert observation ends after 30 seconds. It does not establish when
+the retained read will finish. Open a fresh session to check the reverted
+data independently of that backoff.
+
 ## Held replies
 
 A backoff holds an operation inside the protocol. A consumer that stops
