@@ -46,6 +46,8 @@ func (f *Fixture) Zonegroups() []Zonegroup {
 // unchanged. Metadata is shared across regions; object data replicates within
 // each region. Existing S3 endpoint mappings must be refreshed after reload.
 // On error, any newly created groups/zones/containers remain owned for Terminate.
+// Apply zonegroup sync policy changes first. Unapplied changes cause
+// ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateways. Setup clients use each new cluster's rgw
 // image unless the fixture was configured with SetupImage.
 //
@@ -59,6 +61,9 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 	}
 	defer f.topologyMu.Unlock()
 	if err := f.settleSyncWrite(ctx); err != nil {
+		return nil, err
+	}
+	if err := f.requireAppliedPolicy(); err != nil {
 		return nil, err
 	}
 	if _, exists := f.topology.groupIDs[config.Name]; exists {
@@ -109,6 +114,9 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 // propagates the new period, then removes that zone's owned gateway and CLI.
 // It preserves the original pair fields after removal; use Zones for current
 // membership.
+// Every attached zone, including the leaving zone, must be able to read
+// its committed period. If its storage cluster is unavailable, removal
+// stops before detachment because that zone may hold a newer promotion.
 // The realm, zone configuration, users, pools and stored objects remain in its
 // storage cluster; this is not a destructive zone/pool purge. Detached names and
 // clusters cannot be adopted through AddZone. The final zone of a group and any
@@ -143,15 +151,11 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	if len(states) == 0 {
 		return servicehook.Invalid(errors.New("RGW multisite has no attached zones"))
 	}
-	period, err := f.realm.committedPeriod(ctx, states[0])
+	master, current, err := f.latestPeriod(ctx)
 	if err != nil {
 		return err
 	}
-	master := rgwPeriodMaster(period, states)
-	if master == nil {
-		return servicehook.Invalid(errors.New("current RGW metadata master is not an attached owned zone"))
-	}
-	removal, err := f.zoneRemoval(period, master, states, name)
+	removal, err := f.zoneRemoval(current.topology, master, states, name)
 	if err != nil {
 		return err
 	}

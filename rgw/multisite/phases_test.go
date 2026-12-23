@@ -366,7 +366,7 @@ func TestRGWAdditionMasterRefusesANameInTheCommittedPeriod(t *testing.T) {
 	}
 	f.topology.removed = nil
 	f.SourceZoneID = "renamed"
-	if _, err := f.additionMaster(t.Context(), "d"); err == nil || !strings.Contains(err.Error(), "not an owned zone") {
+	if _, err := f.additionMaster(t.Context(), "d"); err == nil || !strings.Contains(err.Error(), "not attached and owned") {
 		t.Fatalf("an unowned metadata master was accepted: %v", err)
 	}
 }

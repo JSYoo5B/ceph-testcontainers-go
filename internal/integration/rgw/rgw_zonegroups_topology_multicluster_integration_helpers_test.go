@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
@@ -169,6 +170,26 @@ func testRGWInitialZonegroupsTopology(t *testing.T, host bool) {
 			t.Fatalf("last/master zone removed: %s", zone.Name)
 		}
 	}
+	// A realm-wide placement update must retain the other region on Quincy.
+	for _, name := range []string{"tc-region-index", "tc-region-extra", "tc-region-data"} {
+		if _, err := clusters[0].CreatePool(ctx, ceph.PoolConfig{Name: name, PGNum: 1, Application: "rgw"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target, err := placement.Create(ctx, fixture.Source, placement.Config{
+		Name: "tc-regional", IndexPool: "tc-region-index", DataExtraPool: "tc-region-extra",
+		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-region-data"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := target.Apply(ctx, fixture.Source); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.PullPeriod(ctx, "c", "a"); err != nil {
+		t.Fatal(err)
+	}
+	rgwAssertZonegroupPeriod(t, ctx, fixture, host)
 	t.Log("initial two-region realm: named master zonegroup declared last, one local master per independent storage cluster, exact periods and removal guards passed")
 }
 

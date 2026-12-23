@@ -616,47 +616,6 @@ func (g *SyncGroup) finishPending(ctx context.Context, master *rgwZoneState) err
 	return err
 }
 
-func (f *Fixture) syncPolicyMaster(ctx context.Context) (*rgwZoneState, map[string]any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	if f.closed {
-		return nil, nil, servicehook.Invalid(errors.New("RGW multisite is terminated"))
-	}
-	states := f.zoneStates()
-	if len(states) == 0 || states[0].client == nil {
-		return nil, nil, servicehook.Invalid(errors.New("RGW fixture has no initialized owned zones"))
-	}
-	data, err := f.syncPolicyAdmin(ctx, states[0], states[0].Zonegroup, "period", "get")
-	if err != nil {
-		return nil, nil, err
-	}
-	period, err := decodeRGWTopologyPeriod(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	master := rgwPeriodMaster(period, states)
-	if master == nil {
-		return nil, nil, servicehook.Invalid(errors.New("RGW metadata master is not attached and owned"))
-	}
-	// The first attached zone can still expose an older imported version.
-	// Read the selected master's own committed pointer before claiming it is
-	// current, and verify that it still names that master and this topology.
-	data, err = f.syncPolicyAdmin(ctx, master, master.Zonegroup, "period", "get")
-	if err != nil {
-		return nil, nil, err
-	}
-	period, err = decodeRGWTopologyPeriod(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := f.checkZonePeriod(period, master, states); err != nil {
-		return nil, nil, err
-	}
-	native, err := syncJSON(data)
-	return master, native, err
-}
-
 func (f *Fixture) syncPolicyAdmin(ctx context.Context, zone *rgwZoneState, group string, args ...string) ([]byte, error) {
 	if err := f.settleSyncWrite(ctx); err != nil {
 		return nil, err

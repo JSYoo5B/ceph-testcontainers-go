@@ -337,6 +337,8 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 // Refresh S3Endpoint afterwards because bridge-mode published ports may change.
 // A non-nil partial result remains owned on error; terminate the fixture if
 // initialization fails rather than adopting an external zone.
+// Apply zonegroup sync policy changes first. Unapplied changes cause
+// ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateway. Its setup client uses the new cluster's rgw
 // image unless the fixture was configured with SetupImage.
 //
@@ -354,6 +356,9 @@ func (f *Fixture) AddZone(ctx context.Context, image string, config ZoneConfig, 
 
 func (f *Fixture) addZone(ctx context.Context, image string, config ZoneConfig, createGroup bool, opts ...testcontainers.ContainerCustomizer) (*Zone, error) {
 	if err := f.settleSyncWrite(ctx); err != nil {
+		return nil, err
+	}
+	if err := f.requireAppliedPolicy(); err != nil {
 		return nil, err
 	}
 	addition, err := f.admitZoneAddition(ctx, image, config, createGroup)
@@ -483,16 +488,19 @@ func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config Zo
 // and returns the current metadata master. It refuses a zone name that the
 // period already contains.
 func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneState, error) {
-	states := f.zoneStates()
-	period, err := f.realm.committedPeriod(ctx, states[0])
+	master, current, err := f.latestPeriod(ctx)
 	if err != nil {
 		return nil, err
 	}
-	master := rgwPeriodMaster(period, states)
-	if master == nil {
-		return nil, servicehook.Invalid(errors.New("current RGW metadata master is not an owned zone"))
+	period := current.topology
+	if err := f.checkZonePeriod(period, master, f.zoneStates()); err != nil {
+		return nil, err
 	}
-	if err := f.checkZonePeriod(period, master, states); err != nil {
+	if f.syncBase != nil && !syncPeriodPolicyEqual(f.policyBaseline(current.native), current.native) {
+		return nil, servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
+	}
+	// A lost creation reply can leave a stored change without an owned handle.
+	if err := f.checkStoredZonegroups(ctx, master, current.native); err != nil {
 		return nil, err
 	}
 	for _, group := range period.PeriodMap.Zonegroups {

@@ -79,6 +79,7 @@ func TestRGWOuterFreshTopologyCanonicalizesAllOwnedZonesBeforeClosingAdmission(t
 	if err := f.canonicalizeBootstrapStaging(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	cli.addedZoneID = "third-id"
 	f.topology.additional = map[string]*rgwZoneState{"third": {Zone: Zone{Name: "third", ID: "third-id", Zonegroup: "group", PeerEndpoint: "http://third:7480"}, client: cli}}
 	zones := cli.group["zones"].([]any)
 	cli.group["zones"] = append(zones, map[string]any{"id": "third-id", "name": "third", "endpoints": []any{"http://third:7480"}})

@@ -243,6 +243,17 @@ func TestRGWPlacementExistingStagingIsCheckedBeforeOverwrite(t *testing.T) {
 			f.StagingPeriod, _ = gwbase.DecodeObject(data)
 			f.StagingPeriod["id"] = "realm-id:staging"
 		}},
+		{name: "promotion fork", edit: func(f *gwtest.PlacementContainer) {
+			f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+			f.StagingPeriod["id"] = "realm-id:staging"
+			f.StagingPeriod["sync_status"] = []any{"old-marker"}
+		}},
+		{name: "different predecessor", wantFail: true, edit: func(f *gwtest.PlacementContainer) {
+			f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+			f.StagingPeriod["id"] = "realm-id:staging"
+			f.StagingPeriod["sync_status"] = []any{"old-marker"}
+			f.StagingPeriod["predecessor_uuid"] = "another"
+		}},
 		{name: "unrelated pending policy", wantFail: true, edit: func(f *gwtest.PlacementContainer) {
 			data, _ := json.Marshal(f.CurrentPeriod)
 			f.StagingPeriod, _ = gwbase.DecodeObject(data)

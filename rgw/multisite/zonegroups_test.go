@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -57,8 +58,8 @@ func TestRGWZonegroupsNormalizeNamedMastersAndCloneInput(t *testing.T) {
 	}
 }
 
-const rgwTwoGroups = `{"realm_id":"realm","master_zone":"a-id","master_zonegroup":"us-id","period_map":{"zonegroups":[{"id":"us-id","name":"us","master_zone":"a-id","endpoints":["http://a:7480"],"zones":[{"id":"a-id","name":"a","endpoints":["http://a:7480"]},{"id":"b-id","name":"b","endpoints":["http://b:7480"]}]},{"id":"eu-id","name":"eu","master_zone":"c-id","endpoints":["http://c:7480"],"zones":[{"id":"c-id","name":"c","endpoints":["http://c:7480"]}]}]}}`
-const rgwAfterRemoveB = `{"realm_id":"realm","master_zone":"a-id","master_zonegroup":"us-id","period_map":{"zonegroups":[{"id":"us-id","name":"us","master_zone":"a-id","endpoints":["http://a:7480"],"zones":[{"id":"a-id","name":"a","endpoints":["http://a:7480"]}]},{"id":"eu-id","name":"eu","master_zone":"c-id","endpoints":["http://c:7480"],"zones":[{"id":"c-id","name":"c","endpoints":["http://c:7480"]}]}]}}`
+const rgwTwoGroups = `{"id":"period","epoch":1,"realm_epoch":1,"realm_id":"realm","master_zone":"a-id","master_zonegroup":"us-id","period_map":{"zonegroups":[{"id":"us-id","name":"us","master_zone":"a-id","endpoints":["http://a:7480"],"zones":[{"id":"a-id","name":"a","endpoints":["http://a:7480"]},{"id":"b-id","name":"b","endpoints":["http://b:7480"]}]},{"id":"eu-id","name":"eu","master_zone":"c-id","endpoints":["http://c:7480"],"zones":[{"id":"c-id","name":"c","endpoints":["http://c:7480"]}]}]}}`
+const rgwAfterRemoveB = `{"id":"period","epoch":1,"realm_epoch":1,"realm_id":"realm","master_zone":"a-id","master_zonegroup":"us-id","period_map":{"zonegroups":[{"id":"us-id","name":"us","master_zone":"a-id","endpoints":["http://a:7480"],"zones":[{"id":"a-id","name":"a","endpoints":["http://a:7480"]}]},{"id":"eu-id","name":"eu","master_zone":"c-id","endpoints":["http://c:7480"],"zones":[{"id":"c-id","name":"c","endpoints":["http://c:7480"]}]}]}}`
 
 func TestRGWPeriodAndRemovalGuardEveryLocalMasterAndMembership(t *testing.T) {
 	f, _, _, _, _ := rgwRemovalFixture()
@@ -141,6 +142,7 @@ func (c *rgwLifecycleContainer) Terminate(context.Context, ...testcontainers.Ter
 
 type rgwLifecycleCLI struct {
 	testcontainers.Container
+	unavailable        bool
 	removed, committed bool
 	calls              [][]string
 	terminates         int
@@ -156,14 +158,30 @@ func (c *rgwLifecycleCLI) Exec(ctx context.Context, args []string, opts ...tcexe
 	data := ""
 	switch {
 	case strings.Contains(cmd, "period get"):
+		if c.unavailable {
+			return 1, bytes.NewReader(nil), nil
+		}
 		data = rgwTwoGroups
 		if c.committed {
 			data = rgwAfterRemoveB
 		}
 	case strings.Contains(cmd, "zonegroup get"):
-		data = `{"id":"us-id","name":"us","zones":[{"id":"a-id","name":"a"},{"id":"b-id","name":"b"}]}`
+		period := rgwTwoGroups
 		if c.removed {
-			data = `{"id":"us-id","name":"us","zones":[{"id":"a-id","name":"a"}]}`
+			period = rgwAfterRemoveB
+		}
+		doc, err := syncJSON([]byte(period))
+		if err != nil {
+			return 0, nil, err
+		}
+		for _, group := range syncPeriodGroups(doc) {
+			if id := syncTestFlag(args, "--zonegroup-id"); id == group["id"] || id == "" && group["name"] == "us" {
+				raw, err := json.Marshal(group)
+				if err != nil {
+					return 0, nil, err
+				}
+				data = string(raw)
+			}
 		}
 	case strings.Contains(cmd, "zonegroup remove"):
 		c.removed = true
@@ -228,5 +246,21 @@ func TestRGWRemovalRetriesReloadAndCleanupWithoutDeletingData(t *testing.T) {
 	}
 	if _, err := f.AddZone(t.Context(), "image", ZoneConfig{Name: "b"}); err == nil || !strings.Contains(err.Error(), "retain configuration") {
 		t.Fatalf("detached storage was adopted as fresh: %v", err)
+	}
+}
+
+func TestRemovalRequiresLeavingZonePeriod(t *testing.T) {
+	f, master, _, leaving, _ := rgwRemovalFixture()
+	unavailable := &rgwLifecycleCLI{unavailable: true}
+	f.realm.destinationClient = unavailable
+	if err := f.RemoveZone(t.Context(), "b"); err == nil || len(unavailable.calls) == 0 {
+		t.Fatalf("unreadable leaving period: %v", err)
+	}
+	if leaving.stops != 0 || master.removed || master.committed || len(f.topology.removed) != 0 {
+		t.Fatal("removal began without ruling out a newer promotion")
+	}
+	f.realm.destinationClient = master
+	if err := f.RemoveZone(t.Context(), "b"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -213,7 +213,7 @@ func (f *Fixture) syncStatus(ctx context.Context, zoneName string, metadataOnly 
 	if err != nil {
 		return SyncStatus{}, err
 	}
-	master, current, err := f.syncObservationMaster(ctx)
+	master, current, err := f.syncPolicyMaster(ctx)
 	if err != nil {
 		return SyncStatus{}, err
 	}
@@ -280,11 +280,30 @@ func (f *Fixture) syncStatus(ctx context.Context, zoneName string, metadataOnly 
 	return result, nil
 }
 
-// syncObservationMaster chooses the newest complete committed period seen by
-// every attached zone's local CLI, then confirms it at its named master. A
-// former master can still serve an older imported pointer after promotion;
-// one zone's period alone cannot establish the current readiness baseline.
-func (f *Fixture) syncObservationMaster(ctx context.Context) (*rgwZoneState, map[string]any, error) {
+func (f *Fixture) syncPolicyMaster(ctx context.Context) (*rgwZoneState, map[string]any, error) {
+	master, current, err := f.latestPeriod(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := f.checkZonePeriod(current.topology, master, f.zoneStates()); err != nil {
+		return nil, nil, err
+	}
+	return master, current.native, nil
+}
+
+type committedPeriod struct {
+	native                  map[string]any
+	topology                *rgwTopologyPeriod
+	realmEpoch, periodEpoch uint64
+}
+
+// latestPeriod confirms the newest attached period at its named master.
+// Callers validate membership separately because a removal retry can see
+// either side of a commit whose response was lost.
+func (f *Fixture) latestPeriod(ctx context.Context) (*rgwZoneState, *committedPeriod, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if f.closed {
 		return nil, nil, servicehook.Invalid(errors.New("RGW multisite is terminated"))
 	}
@@ -292,12 +311,7 @@ func (f *Fixture) syncObservationMaster(ctx context.Context) (*rgwZoneState, map
 	if len(states) == 0 || states[0].client == nil {
 		return nil, nil, errors.New("RGW fixture has no initialized owned zones")
 	}
-	type candidate struct {
-		native                  map[string]any
-		topology                *rgwTopologyPeriod
-		realmEpoch, periodEpoch uint64
-	}
-	var latest *candidate
+	var latest *committedPeriod
 	for _, zone := range states {
 		if zone.client == nil {
 			return nil, nil, errors.New("RGW attached zone has no CLI client for committed period observation")
@@ -315,14 +329,17 @@ func (f *Fixture) syncObservationMaster(ctx context.Context) (*rgwZoneState, map
 			return nil, nil, err
 		}
 		_, realmEpoch, err := syncCommittedPeriodIdentity(native)
-		if err != nil || topology.RealmID != f.RealmID {
-			return nil, nil, errors.New("RGW attached zone has incomplete or foreign committed period evidence")
+		if err != nil {
+			return nil, nil, err
+		}
+		if topology.RealmID != f.RealmID {
+			return nil, nil, errors.New("committed RGW topology realm/master identity mismatch")
 		}
 		periodEpoch, err := syncCommittedPeriodEpoch(native)
 		if err != nil {
 			return nil, nil, err
 		}
-		observed := &candidate{native: native, topology: topology, realmEpoch: realmEpoch, periodEpoch: periodEpoch}
+		observed := &committedPeriod{native: native, topology: topology, realmEpoch: realmEpoch, periodEpoch: periodEpoch}
 		if latest == nil || realmEpoch > latest.realmEpoch || realmEpoch == latest.realmEpoch && periodEpoch > latest.periodEpoch {
 			latest = observed
 		} else if realmEpoch == latest.realmEpoch && periodEpoch == latest.periodEpoch && !reflect.DeepEqual(native, latest.native) {
@@ -344,14 +361,7 @@ func (f *Fixture) syncObservationMaster(ctx context.Context) (*rgwZoneState, map
 	if !reflect.DeepEqual(current, latest.native) {
 		return nil, nil, errors.New("RGW metadata master did not confirm the observed committed period")
 	}
-	period, err := decodeRGWTopologyPeriod(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := f.checkZonePeriod(period, master, states); err != nil {
-		return nil, nil, err
-	}
-	return master, current, nil
+	return master, latest, nil
 }
 
 func syncCommittedPeriodIdentity(current map[string]any) (string, uint64, error) {
