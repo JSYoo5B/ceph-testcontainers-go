@@ -231,7 +231,7 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 	}
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect %s: %w", daemon, err)
+		return fmt.Errorf("inspect %s: %w", daemon, classifyDocker(ctx, err))
 	}
 	if !state.Running || state.Paused {
 		return invalid(fmt.Errorf("daemon %s must be running to receive a new key", daemon))
@@ -351,7 +351,7 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 	keyPath = "/tmp/tc-rotate-" + uuid.NewString() + ".key"
 	if err := control.CopyToContainer(ctx, []byte(next), keyPath, 0o600); err != nil {
 		r.l.authRecords.addStray(keyPath, true)
-		return nil, "", fmt.Errorf("copy the new key of %s: %w", r.daemon, err)
+		return nil, "", fmt.Errorf("copy the new key of %s: %w", r.daemon, classifyDispatched(ctx, err))
 	}
 	return control, keyPath, nil
 }
@@ -518,10 +518,11 @@ func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error 
 	if err == nil {
 		return nil
 	}
-	if _, stateErr := run.ctr.State(ctx); errdefs.IsNotFound(stateErr) {
+	_, stateErr := run.ctr.State(ctx)
+	if errdefs.IsNotFound(stateErr) {
 		return nil
 	}
-	return err
+	return errors.Join(err, classifyDispatched(ctx, stateErr))
 }
 
 // keys runs ceph auth <verb> daemon, which must not change anything, and
@@ -587,7 +588,7 @@ func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.C
 		}()
 	}
 	if err := ctr.CopyToContainer(ctx, keyringEntry(daemon, key), staged, 0o600); err != nil {
-		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
+		return fmt.Errorf("write %s keyring %s: %w", daemon, path, classifyDispatched(ctx, err))
 	}
 	code, err := l.daemonExec(ctx, ctr, daemon, "mv", "-f", staged, path)
 	if err != nil {

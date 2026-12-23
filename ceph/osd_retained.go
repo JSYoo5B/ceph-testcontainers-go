@@ -212,7 +212,7 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 		}
 		stopTimeout := 10 * time.Second
 		if err := osd.Stop(ctx, &stopTimeout); !onlyMissingHostResource(err) {
-			return nil, fmt.Errorf("stop %s: %w", name, err)
+			return nil, fmt.Errorf("stop %s: %w", name, classifyDispatched(ctx, err))
 		}
 		if err := c.osdFleet().waitOSDRemoval(ctx, id, false); err != nil {
 			return nil, fmt.Errorf("wait for %s down: %w", name, err)
@@ -223,7 +223,7 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 		// A stopped container could still be started through a raw handle;
 		// the store is released only after the container is gone.
 		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return nil, fmt.Errorf("remove %s container: %w", name, err)
+			return nil, fmt.Errorf("remove %s container: %w", name, classifyDispatched(ctx, err))
 		}
 		osd.detachRemoved = true
 	}

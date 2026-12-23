@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
@@ -518,7 +519,7 @@ func (f mdsFleet) checkScalable(ctx context.Context) (*FilesystemStatus, error) 
 	for _, daemon := range daemons {
 		state, err := daemon.State(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, err)
+			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, faulthook.ClassifyDocker(ctx, err))
 		}
 		if state == nil || !state.Running {
 			return nil, servicehook.Invalid(fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID))
@@ -832,7 +833,7 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 	}
 	grace := 5 * time.Second
 	if err := daemon.Stop(ctx, &grace); err != nil {
-		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, err)
+		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
 	}
 	if _, err := c.Ceph(ctx, "mds", "fail", strconv.FormatUint(candidate.GID, 10)); err != nil {
 		return fmt.Errorf("remove surplus mds.%s generation %d: %w", daemon.ID, candidate.GID, err)
@@ -847,7 +848,7 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 		return fmt.Errorf("wait for surplus mds.%s to leave FSMap: %w", daemon.ID, err)
 	}
 	if err := daemon.Terminate(ctx); !servicehook.OnlyMissingHostResource(err) {
-		return fmt.Errorf("terminate surplus mds.%s: %w", daemon.ID, err)
+		return fmt.Errorf("terminate surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
 	}
 	servicehook.Lock(c)
 	f.unpublishMDS(daemon)

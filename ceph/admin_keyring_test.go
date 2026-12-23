@@ -3,9 +3,12 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/containerd/errdefs"
 
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -143,5 +146,20 @@ func TestAdoptAdminKeyringStageCleanup(t *testing.T) {
 	}
 	if len(files.copied) != 1 || len(files.removed) != 1 || files.removed[0] != files.copied[0] || !strings.HasPrefix(files.removed[0], serviceAdminPath+".tc-") {
 		t.Fatal("cleanup did not target this attempt's staged file")
+	}
+}
+
+func TestAdminKeyringStateRefusalsKeepDiagnosticsHidden(t *testing.T) {
+	for _, c := range []*Container{nil, {}} {
+		err := c.AdoptAdminKeyring(t.Context(), []byte("[client.admin]\nkey = YWJj"), ImageSet{All: "example.invalid/ceph:test"})
+		if !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("adoption: %v", err)
+		}
+	}
+	cause := fmt.Errorf("private: %w", errdefs.ErrConflict)
+	for _, err := range []error{serviceAdminError(t.Context(), cause), safeAdminError(t.Context(), cause, "private")} {
+		if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrEnvironmentUnavailable) || errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
+			t.Fatalf("unsafe refusal: %v", err)
+		}
 	}
 }

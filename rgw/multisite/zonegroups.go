@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 
@@ -222,7 +223,7 @@ func (f *Fixture) detachZone(ctx context.Context, master, state *rgwZoneState) e
 	}
 	status, err := state.Gateway.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect leaving RGW zone: %w", err)
+		return fmt.Errorf("inspect leaving RGW zone: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	if status == nil {
 		return errors.New("inspect leaving RGW zone: no gateway state")
@@ -230,7 +231,7 @@ func (f *Fixture) detachZone(ctx context.Context, master, state *rgwZoneState) e
 	if status.Running {
 		stop := 3 * time.Second
 		if err := state.Gateway.Stop(ctx, &stop); err != nil {
-			return err
+			return servicehook.ClassifyExec(ctx, err)
 		}
 	}
 	groupData, err := f.realm.adminInGroup(ctx, master.client, state.Zonegroup, state.Name, "zonegroup", "get")

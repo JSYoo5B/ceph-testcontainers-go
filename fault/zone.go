@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -164,7 +165,7 @@ func affectZone(ctx context.Context, clusters Site, zone string, crash, site boo
 	err := withProcessLocks(ctx, locks, func() error {
 		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 		if err != nil {
-			return err
+			return faulthook.ClassifyDocker(ctx, err)
 		}
 		defer func() { _ = docker.Close() }()
 		lease, err = applyProcesses(ctx, docker, clusters, zone, crash, site)
@@ -192,7 +193,7 @@ func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, cl
 			id := ctr.GetContainerID()
 			info, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 			if err != nil {
-				return nil, err
+				return nil, faulthook.ClassifyDocker(ctx, err)
 			}
 			state := info.Container.State
 			if state == nil || state.Restarting || info.Container.ID != id {
@@ -238,7 +239,7 @@ func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, cl
 		}
 		_, settleErr := faulthook.Settle(effect.cluster, r.token, faulthook.Held{Handle: effect, Undo: effect.terminate, Complete: effect.complete})
 		if err != nil || settleErr != nil {
-			return lease, errors.Join(err, settleErr)
+			return lease, errors.Join(servicehook.ClassifyExec(ctx, err), settleErr)
 		}
 	}
 	return lease, nil
@@ -285,7 +286,7 @@ func (p *zoneProcess) restore(ctx context.Context) error {
 	}
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return err
+		return faulthook.ClassifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	return p.restoreWithDocker(ctx, docker)
@@ -298,7 +299,7 @@ func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontain
 			p.done = true
 			return nil
 		}
-		return err
+		return servicehook.ClassifyExec(ctx, err)
 	}
 	state := info.Container.State
 	if state == nil || info.Container.ID != p.id || p.ctr.GetContainerID() != p.id {
@@ -325,11 +326,11 @@ func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontain
 			// captures the generation before verification or enrollment.
 			p.awaitingStart = true
 			if _, err = docker.ContainerStart(ctx, p.id, mobycl.ContainerStartOptions{}); err != nil {
-				return err
+				return servicehook.ClassifyExec(ctx, err)
 			}
 			current, err := docker.ContainerInspect(ctx, p.id, mobycl.ContainerInspectOptions{})
 			if err != nil {
-				return err
+				return servicehook.ClassifyExec(ctx, err)
 			}
 			if current.Container.ID != p.id || current.Container.State == nil {
 				return fmt.Errorf("lost zone daemon identity %s after start", p.id)
@@ -347,6 +348,7 @@ func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontain
 		err = faulthook.EnrollZone(ctx, p.cluster, p.ctr)
 	} else if state.Paused && state.StartedAt == p.start {
 		_, err = docker.ContainerUnpause(ctx, p.id, mobycl.ContainerUnpauseOptions{})
+		err = servicehook.ClassifyExec(ctx, err)
 	}
 	p.done = err == nil
 	return err

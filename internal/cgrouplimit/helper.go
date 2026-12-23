@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -49,28 +51,31 @@ func HelperOptions(role string) []testcontainers.ContainerCustomizer {
 func Start(ctx context.Context, image, role, name string) (testcontainers.Container, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return nil, err
+		return nil, faulthook.ClassifyDocker(ctx, err)
 	}
 	_, inspectErr := docker.ImageInspect(ctx, image)
 	_ = docker.Close()
 	if inspectErr != nil {
 		if !errdefs.IsNotFound(inspectErr) {
-			return nil, inspectErr
+			return nil, faulthook.ClassifyDocker(ctx, inspectErr)
 		}
 		provider, err := testcontainers.NewDockerProvider()
 		if err != nil {
-			return nil, err
+			return nil, faulthook.ClassifyDocker(ctx, err)
 		}
 		defer func() { _ = provider.Close() }()
 		if err := provider.PullImage(ctx, image); err != nil {
-			return nil, fmt.Errorf("provide %s helper image: %w", name, err)
+			return nil, fmt.Errorf("provide %s helper image: %w", name, faulthook.ClassifyDocker(ctx, err))
 		}
 	}
 	helper, err := testcontainers.Run(ctx, image, HelperOptions(role)...)
+	if ctx.Err() != nil && err != nil {
+		return helper, ctx.Err()
+	}
 	if errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) {
 		err = errors.Join(nshelper.Category("the engine refused the "+name+" helper configuration", ceph.ErrEnvironmentUnavailable), err)
 	}
-	return helper, err
+	return helper, servicehook.ClassifyExec(ctx, err)
 }
 
 // Command passes a single JSON request to the isolated controller.

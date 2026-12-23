@@ -200,7 +200,7 @@ func (b *zoneBoundary) addRouter(ctx context.Context, zone string) error {
 	}
 	for _, plane := range b.sortedPlanes() {
 		if _, err := b.docker.NetworkConnect(ctx, b.planes[plane], mobycl.NetworkConnectOptions{Container: ctr.GetContainerID()}); err != nil {
-			return fmt.Errorf("attach the router of zone %s to the %s plane: %w", zone, plane, err)
+			return fmt.Errorf("attach the router of zone %s to the %s plane: %w", zone, plane, classifyDispatched(ctx, err))
 		}
 	}
 	addrs, _, err := b.inspectEndpoint(ctx, ctr.GetContainerID())
@@ -275,7 +275,7 @@ func zoneAgentConfinement(networkMode container.NetworkMode) testcontainers.Cust
 func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[NetworkPlane]netip.Addr, zoneInspection, error) {
 	inspection, err := b.docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return nil, zoneInspection{}, fmt.Errorf("inspect zone endpoint %.12s: %w", id, err)
+		return nil, zoneInspection{}, fmt.Errorf("inspect zone endpoint %.12s: %w", id, classifyDocker(ctx, err))
 	}
 	info := zoneInspection{name: strings.TrimPrefix(inspection.Container.Name, "/"), endpointIDs: make(map[NetworkPlane]string)}
 	if inspection.Container.Config != nil {
@@ -786,7 +786,7 @@ func (b *zoneBoundary) unzonedLocked(ctx context.Context) ([]string, error) {
 	for _, plane := range b.sortedPlanes() {
 		inspection, err := b.docker.NetworkInspect(ctx, b.planes[plane], mobycl.NetworkInspectOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("inspect the %s plane: %w", plane, err)
+			return nil, fmt.Errorf("inspect the %s plane: %w", plane, classifyDocker(ctx, err))
 		}
 		for id, resource := range inspection.Network.Containers {
 			if known[id] {

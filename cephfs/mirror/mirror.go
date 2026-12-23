@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
@@ -874,7 +875,7 @@ type cephFSManagerNetworking struct {
 func (networking *cephFSManagerNetworking) attached(ctx context.Context, id string) (bool, error) {
 	inspection, err := networking.docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return false, err
+		return false, faulthook.ClassifyDocker(ctx, err)
 	}
 	if inspection.Container.NetworkSettings == nil {
 		return false, errors.New("source CephFS manager has no Docker network settings")
@@ -899,7 +900,7 @@ func (networking *cephFSManagerNetworking) attach(ctx context.Context, ids []str
 		// the endpoint. Retain this previously absent attachment for cleanup.
 		networking.owned[id] = true
 		if _, err := networking.docker.NetworkConnect(ctx, networking.network, mobycl.NetworkConnectOptions{Container: id}); err != nil {
-			return fmt.Errorf("connect source CephFS manager %s to destination network: %w", id, err)
+			return fmt.Errorf("connect source CephFS manager %s to destination network: %w", id, servicehook.ClassifyExec(ctx, err))
 		}
 	}
 	return nil
@@ -933,7 +934,7 @@ func (networking *cephFSManagerNetworking) cleanup(ctx context.Context) error {
 		}
 		if attached {
 			if _, err := networking.docker.NetworkDisconnect(ctx, networking.network, mobycl.NetworkDisconnectOptions{Container: id}); multicluster.IgnoreMissing(err) != nil {
-				errs = append(errs, fmt.Errorf("disconnect source CephFS manager %s: %w", id, err))
+				errs = append(errs, fmt.Errorf("disconnect source CephFS manager %s: %w", id, servicehook.ClassifyExec(ctx, err)))
 				continue
 			}
 		}

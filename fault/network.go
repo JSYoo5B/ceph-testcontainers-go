@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -144,11 +145,11 @@ func interruptLink(ctx context.Context, ctr testcontainers.Container, name strin
 	id := ctr.GetContainerID()
 	docker, err := connect(ctx)
 	if err != nil {
-		return nil, err
+		return nil, faulthook.ClassifyDocker(ctx, err)
 	}
 	inspection, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return nil, errors.Join(err, docker.Close())
+		return nil, errors.Join(faulthook.ClassifyDocker(ctx, err), docker.Close())
 	}
 	var endpoint *dockernetwork.EndpointSettings
 	if inspection.Container.NetworkSettings != nil {
@@ -166,7 +167,7 @@ func interruptLink(ctx context.Context, ctr testcontainers.Container, name strin
 	// Return ownership even after uncertain transport outcomes.
 	_, err = docker.NetworkDisconnect(ctx, name, mobycl.NetworkDisconnectOptions{Container: id})
 	if err != nil {
-		return link, fmt.Errorf("disconnect Ceph network endpoint: %w", err)
+		return link, fmt.Errorf("disconnect Ceph network endpoint: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if link.enrollment != nil {
 		return link, link.enrollment(ctx, false)
@@ -219,7 +220,7 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 	}
 	inspection, err := link.docker.ContainerInspect(ctx, link.id, mobycl.ContainerInspectOptions{})
 	if err != nil && !faulthook.OnlyMissingHostResource(err) {
-		return fmt.Errorf("inspect interrupted endpoint: %w", err)
+		return fmt.Errorf("inspect interrupted endpoint: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if err == nil {
 		var current *dockernetwork.EndpointSettings
@@ -254,10 +255,10 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 				// A missing network is not a restored live caller container. Only
 				// a container removed during reconnect needs no restoration.
 				if !faulthook.OnlyMissingHostResource(err) {
-					return fmt.Errorf("restore Ceph network endpoint: %w", err)
+					return fmt.Errorf("restore Ceph network endpoint: %w", servicehook.ClassifyExec(ctx, err))
 				}
 				if _, inspectErr := link.docker.ContainerInspect(ctx, link.id, mobycl.ContainerInspectOptions{}); inspectErr == nil || !faulthook.OnlyMissingHostResource(inspectErr) {
-					return fmt.Errorf("restore Ceph network endpoint: %w", errors.Join(err, inspectErr))
+					return fmt.Errorf("restore Ceph network endpoint: %w", errors.Join(servicehook.ClassifyExec(ctx, err), servicehook.ClassifyExec(ctx, inspectErr)))
 				}
 			}
 		}
@@ -271,7 +272,7 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 		}
 	}
 	if err := link.docker.Close(); err != nil {
-		return fmt.Errorf("close interruption Docker client: %w", err)
+		return fmt.Errorf("close interruption Docker client: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	link.complete = true
 	return nil

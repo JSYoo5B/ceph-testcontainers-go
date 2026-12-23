@@ -215,13 +215,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	helperOpts := append(append(slices.Clone(opts), config.Client.WithIdentity()), kernelowner.HelperOptions(record)...)
 	helper, err := testcontainers.Run(ctx, img, helperOpts...)
 	if helper == nil {
-		return nil, invalidOrEnvironment(err)
+		return nil, kernelowner.StartError(ctx, operation, "kernel RBD helper", err)
 	}
 	// Until lease acquisition succeeds no map or mount can have been
 	// requested. Terminate only needs to remove the helper on early failure.
 	c := &Container{Container: helper, released: true, RecordID: record, config: config}
 	if err != nil {
-		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
+		return c, kernelowner.StartError(ctx, operation, "kernel RBD helper", err)
 	}
 	leaseCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	err = kernelowner.Leased(leaseCtx, helper, record)
@@ -340,14 +340,6 @@ func validate(img string, config Config) (Config, error) {
 		}
 	}
 	return config, nil
-}
-
-func invalidOrEnvironment(err error) error {
-	var classified *ceph.OperationError
-	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
-		return err
-	}
-	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
 }
 
 // imageIdentity reads the ID of the image, and checks the snapshot, with the

@@ -89,6 +89,9 @@ func serviceAdminError(ctx context.Context, err error) error {
 			return cause
 		}
 	}
+	if errors.Is(err, ErrInvalidRequest) || errors.Is(classifyDocker(ctx, err), ErrInvalidRequest) {
+		return ErrInvalidRequest
+	}
 	if err != nil {
 		return ErrEnvironmentUnavailable
 	}

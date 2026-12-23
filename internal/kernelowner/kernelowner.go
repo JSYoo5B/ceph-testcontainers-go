@@ -200,3 +200,20 @@ func Classify(ctx context.Context, op string, err error) error {
 	}
 	return fmt.Errorf("%s: %w", op, err)
 }
+
+// StartError keeps a canceled helper launch distinct from a host limitation.
+func StartError(ctx context.Context, op, target string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return cause
+		}
+	}
+	var classified *ceph.OperationError
+	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
+		return err
+	}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Target: target, Err: err}
+}

@@ -60,7 +60,7 @@ func (s *osdVolumeStorage) create(ctx context.Context) (err error) {
 	labels[osdVolumeOwnerLabel] = s.owner
 	result, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{Name: s.name, Driver: "local", Labels: labels})
 	if err != nil {
-		return fmt.Errorf("create OSD volume: %w", err)
+		return fmt.Errorf("create OSD volume: %w", classifyDispatched(ctx, err))
 	}
 	if err := s.validate(result.Volume); err != nil {
 		return err
@@ -77,7 +77,7 @@ func (s *osdVolumeStorage) inspect(ctx context.Context) (err error) {
 	defer func() { err = errors.Join(err, docker.Close()) }()
 	result, err := docker.VolumeInspect(ctx, s.name, mobycl.VolumeInspectOptions{})
 	if err != nil {
-		return fmt.Errorf("inspect OSD volume: %w", err)
+		return fmt.Errorf("inspect OSD volume: %w", classifyDocker(ctx, err))
 	}
 	return s.validate(result.Volume)
 }
@@ -112,7 +112,7 @@ func (f osdFleet) ensureOSDVolume(ctx context.Context) error {
 	}
 	state, err := helper.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect new OSD volume helper: %w", err)
+		return fmt.Errorf("inspect new OSD volume helper: %w", classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
 		return errors.New("OSD volume helper has no running process identity")
@@ -130,7 +130,7 @@ func (s *osdVolumeStorage) check(ctx context.Context) error {
 	}
 	state, err := s.helper.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect OSD volume helper: %w", err)
+		return fmt.Errorf("inspect OSD volume helper: %w", classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt != s.helperStarted {
 		return invalid(errors.New("OSD volume helper stopped or changed; new storage operations are refused"))

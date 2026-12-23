@@ -75,7 +75,7 @@ func (d *DetachedMonitor) openOfflineTool(ctx context.Context, image, workspace 
 	}
 	if workspace != "" {
 		if err := checkOSDToolMount(ctx); err != nil {
-			return nil, classify(ErrEnvironmentUnavailable, err)
+			return nil, classifyDocker(ctx, err)
 		}
 	}
 	work, err := c.prepareOfflineWorkspace(ctx, workspace)

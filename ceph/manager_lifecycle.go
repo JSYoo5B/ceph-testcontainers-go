@@ -200,7 +200,7 @@ func (t monitorTopology) probeManagerRelease(ctx context.Context, launch manager
 	}
 	inspect, err := probe.Inspect(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read MGR image release probe image ID: %w", err)
+		return "", fmt.Errorf("read MGR image release probe image ID: %w", classifyDocker(ctx, err))
 	}
 	if inspect == nil || inspect.Image == "" {
 		return "", errors.New("read MGR image release probe image ID: Docker reported none")
@@ -299,7 +299,7 @@ func (t monitorTopology) retireManager(ctx context.Context, handle *ManagerConta
 		}
 		state, err := other.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect replacement manager %s: %w", otherName, err)
+			return fmt.Errorf("inspect replacement manager %s: %w", otherName, classifyDocker(ctx, err))
 		}
 		if state != nil && state.Running && !state.Paused && !state.Restarting {
 			candidates[otherName] = true
@@ -317,7 +317,7 @@ func (t monitorTopology) retireManager(ctx context.Context, handle *ManagerConta
 	// the map. Delete its container first, then remove any remaining map entry.
 	if mgr.Container != nil && !mgr.terminated {
 		if err := mgr.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate manager %s: %w", name, err)
+			return fmt.Errorf("terminate manager %s: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	mgr.terminated = true

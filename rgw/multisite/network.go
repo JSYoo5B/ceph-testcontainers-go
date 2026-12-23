@@ -98,7 +98,7 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	inspection, err := peer.Gateway.Inspect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("inspect the gateway of RGW zone %s: %w", peerZone, err)
+		return nil, fmt.Errorf("inspect the gateway of RGW zone %s: %w", peerZone, faulthook.ClassifyDocker(ctx, err))
 	}
 	var address netip.Addr
 	if inspection.NetworkSettings != nil {
@@ -189,7 +189,7 @@ func (f *Fixture) checkZonePath(ctx context.Context, home, peer string, link fau
 		}
 		info, err := z.Gateway.Inspect(ctx)
 		if err != nil {
-			return err
+			return faulthook.ClassifyDocker(ctx, err)
 		}
 		if info == nil || info.NetworkSettings == nil {
 			return invalid

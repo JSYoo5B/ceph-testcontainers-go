@@ -30,7 +30,7 @@ import (
 //purpose:condition,handoff
 func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, images ImageSet) error {
 	if c == nil {
-		return errors.New("ceph cluster is unavailable")
+		return invalidRequest("ceph cluster is unavailable")
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return err
@@ -62,7 +62,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	topology := c.monitorTopology()
 	mons := topology.monitorsLocked()
 	if len(mons) == 0 || mons[0].Container == nil {
-		return errors.New("need a running monitor to verify client.admin")
+		return invalidRequest("need a running monitor to verify client.admin")
 	}
 	if err := verifyAdminKey(ctx, mons[0].Container, entry); err != nil {
 		return safeAdminError(ctx, err, key)

@@ -719,7 +719,7 @@ func textFile(path string, data []byte, mode int64) testcontainers.ContainerFile
 func readFile(ctx context.Context, ctr testcontainers.Container, path string) ([]byte, error) {
 	r, err := ctr.CopyFileFromContainer(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", path, classifyDocker(ctx, err))
 	}
 	defer func() { _ = r.Close() }()
 	return io.ReadAll(r)

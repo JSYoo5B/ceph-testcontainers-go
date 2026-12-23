@@ -135,7 +135,10 @@ func inspectIOTarget(ctx context.Context, target testcontainers.Container) (moby
 
 func applyIOLimit(ctx context.Context, target testcontainers.Container, path string, limit IOLimit, engine ioLimitEngine) (*IOLimitLease, error) {
 	lease := &IOLimitLease{engine: engine, target: target, cgroup: cgroupHelper{name: "I/O", limit: "an I/O limit", cancel: engine.cancel,
-		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) { return engine.inspect(ctx, target) }}}
+		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) {
+			info, err := engine.inspect(ctx, target)
+			return info, faulthook.ClassifyDocker(ctx, err)
+		}}}
 	before, err := lease.cgroup.admit(ctx)
 	if err != nil {
 		return nil, err

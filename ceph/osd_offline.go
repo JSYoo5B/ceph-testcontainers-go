@@ -119,7 +119,7 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 		}
 	}
 	if err := checkOSDToolMount(ctx); err != nil {
-		return nil, classify(ErrEnvironmentUnavailable, err)
+		return nil, classifyDocker(ctx, err)
 	}
 	if g == nil {
 		if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/google/uuid"
@@ -354,7 +355,7 @@ func replaceTLS(ctx context.Context, cluster *ceph.Container, ctr testcontainers
 	}
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect RGW before replacing its TLS certificate: %w", err)
+		return fmt.Errorf("inspect RGW before replacing its TLS certificate: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.Paused || state.Restarting {
 		return servicehook.Invalid(errors.New("RGW gateway is not running; its TLS certificate is replaced only in a running gateway"))
@@ -378,7 +379,7 @@ func replaceTLS(ctx context.Context, cluster *ceph.Container, ctr testcontainers
 func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener *tlsListener, config *TLSConfig) error {
 	staged := rgwTLSFile + "." + uuid.NewString()
 	if err := ctr.CopyToContainer(ctx, rgwTLSFileContent(config), staged, 0o600); err != nil {
-		return fmt.Errorf("copy the RGW TLS certificate: %w", err)
+		return fmt.Errorf("copy the RGW TLS certificate: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	pending := &tlsInstallation{container: ctr, previous: listener.material(), next: config, receipt: staged + ".done"}
 	listener.mu.Lock()

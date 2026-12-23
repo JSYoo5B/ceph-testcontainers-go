@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrimage"
@@ -687,11 +688,11 @@ func (s *state) publishedURL(ctx context.Context, listener activeListener) (stri
 		}
 		inspect, err := manager.Inspect(ctx)
 		if err != nil {
-			return "", fmt.Errorf("inspect mgr.%s: %w", manager.DaemonName, err)
+			return "", fmt.Errorf("inspect mgr.%s: %w", manager.DaemonName, faulthook.ClassifyDocker(ctx, err))
 		}
 		host, err := manager.Host(ctx)
 		if err != nil {
-			return "", err
+			return "", faulthook.ClassifyDocker(ctx, err)
 		}
 		var ports network.PortMap
 		if inspect.NetworkSettings != nil {

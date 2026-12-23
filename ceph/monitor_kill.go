@@ -32,11 +32,11 @@ func killMonitorProcess(ctx context.Context, ctr testcontainers.Container) error
 	}
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	if _, err := docker.ContainerKill(ctx, id, mobycl.ContainerKillOptions{Signal: "KILL"}); err != nil && !errdefs.IsNotFound(err) && !errdefs.IsConflict(err) {
-		return err
+		return classifyDispatched(ctx, err)
 	}
 	wait := docker.ContainerWait(ctx, id, mobycl.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 	select {
@@ -46,7 +46,7 @@ func killMonitorProcess(ctx context.Context, ctr testcontainers.Container) error
 		if errdefs.IsNotFound(err) {
 			return nil
 		}
-		return err
+		return classifyDispatched(ctx, err)
 	case <-ctx.Done():
 		return errors.Join(ctx.Err(), errors.New("the killed monitor process was not confirmed to have ended"))
 	}

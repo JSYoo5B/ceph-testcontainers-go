@@ -3,10 +3,11 @@ package fault
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
@@ -322,6 +323,17 @@ func TestResumeUsesOriginalPausedContainer(t *testing.T) {
 		if err := lease.Resume(t.Context()); err != nil || !lease.complete ||
 			!slices.Equal(docker.inspectIDs, []string{"paused-container", "paused-container"}) || !slices.Equal(docker.thawIDs, wantThaws) {
 			t.Fatalf("missing=%t inspect=%v thaw=%v err=%v", missing, docker.inspectIDs, docker.thawIDs, err)
+		}
+	}
+}
+
+func TestPauseClassifiesEngineFailureWithoutRefusingUncertainDispatch(t *testing.T) {
+	engine := errors.New("engine offline")
+	for _, cause := range []error{engine, errdefs.ErrNotFound, errdefs.ErrConflict, context.Canceled} {
+		d := &fakePauseDocker{state: &container.State{Running: true}, pauseErr: cause}
+		lease, err := pauseContainer(t.Context(), d, "target")
+		if lease == nil || !errors.Is(err, cause) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) != (cause == engine) {
+			t.Fatalf("dispatched %v: %v", cause, err)
 		}
 	}
 }

@@ -359,7 +359,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	// succeeded but Docker cleanup failed. Neither case changes quorum.
 	if mon.Container != nil {
 		if err := mon.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate removed monitor %s container: %w", name, err)
+			return fmt.Errorf("terminate removed monitor %s container: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	if t.removedMonitors == nil {
