@@ -134,7 +134,7 @@ instead.
 The workflows set `GOPROXY=https://proxy.golang.org|direct`, so a failed
 proxy request falls back to the module's origin. The Go jobs share one module
 cache keyed by `go.sum`, and the runtime jobs share one build cache keyed by
-the installed Go version and `go.sum`. Each runtime `Plan` job fills a missing
+OS, architecture, the installed Go version and `go.sum` under `go-build-runtime-`. Each runtime `Plan` job fills a missing
 module cache with `tag_scenarios.py modules` and a missing build cache with
 `tag_scenarios.py buildcache` (one batch per package); runtime jobs and Code
 checks only restore them. A run of another commit than the workflow's own
@@ -178,7 +178,7 @@ which is why the choice is made by the job condition.
 | Event and path | Checked-out commit | Cache scope | Cache token |
 | --- | --- | --- | --- |
 | `pull_request` (Short, Docker checks, the scoped categories, ARM64, Required Short, Code checks) | The pull request's test merge | The pull request's merge ref, which the base branch never restores | `write` (trigger default); `Plan` saves, runtime jobs `read` |
-| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves a missing build cache on the default branch; runtime jobs `read` |
+| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves only its own `go-build-vuln-` cache on the default branch; runtime jobs `read` |
 | `workflow_dispatch` that runs the dispatched commit (Code checks, Docker checks, the scoped categories, Native regressions, Block I/O qualification, Kernel client qualification, Periodic `full`) | The dispatched commit | The dispatched branch | `write` (trigger default); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with an empty `ref` or the dispatched commit | The dispatched commit | The dispatched branch | `write` in `Scenarios` (the `scenarios` job); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with another `ref` | That `ref` | The dispatched branch | `read` for the whole call (the `selected-scenarios` job); `save_caches: false` |
@@ -331,7 +331,7 @@ listed and pass, and a malformed or incomplete stream fails as a broken scan.
 
 The job runs with the module's minimum Go (`1.26.x`) and the current release
 (`1.27.x`), because standard-library findings depend on the toolchain. It
-restores the shared module cache and the build cache for its Go version; a
+restores the shared module cache and its separate scan build cache for that Go version; a
 successful default-branch scan saves a missing build cache. Caches never skip
 a scan or retain the vulnerability database. Every `setup-go` step sets
 `check-latest: true`, and `go.mod` names a `toolchain` line, so an older

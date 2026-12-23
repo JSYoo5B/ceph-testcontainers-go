@@ -159,7 +159,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Discover only this workflow family from source tags
         id: plan
         env:
@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Save family plan
         if: always()
         uses: actions/upload-artifact@v7
@@ -297,7 +297,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Prepare Go modules
         id: modules
         env:

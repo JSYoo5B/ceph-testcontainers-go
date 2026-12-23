@@ -900,13 +900,17 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(compiled, "SCENARIO_GOARCH"), "${{ matrix.goarch }}")
         prepared = next(step for step in runtime_steps if "uses: ./.github/actions/scenario-images" in step)
         self.assertEqual(scalar(prepared, "platform"), "linux/${{ matrix.goarch }}")
-        # The amd64 build cache key stays the one Code checks shares; another
-        # architecture's objects get their own key.
+        # Plan and runtime share a key per architecture. Scans never populate it.
         workflow = self.workflows["tagged-runtime.yml"]
         keys = re.findall(r"key: (go-build-.*)$", workflow, re.M)
         self.assertEqual(len(keys), 3)
-        self.assertEqual(set(keys), {"go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) "
+        self.assertEqual(set(keys), {"go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) "
                                      "|| '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}"})
+
+        suffix = "${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}"
+        self.assertIn("key: go-build-runtime-" + suffix, self.jobs["periodic.yml"]["sample"])
+        scan = re.findall(r"key: (go-build-.*)$", self.jobs["code.yml"]["vulncheck"], re.M)
+        self.assertEqual(scan, ["go-build-vuln-" + suffix] * 2)
 
     def test_short_storage_control_only_changes_explicit_dispatches(self):
         caller, selected = self.jobs["short.yml"]["scenarios"], self.jobs["short.yml"]["selected-scenarios"]
