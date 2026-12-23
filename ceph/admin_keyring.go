@@ -64,7 +64,17 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	if len(mons) == 0 || mons[0].Container == nil {
 		return invalidRequest("need a running monitor to verify client.admin")
 	}
-	if err := verifyAdminKey(ctx, mons[0].Container, entry); err != nil {
+	// Docker accepts a staged copy even when the monitor is stopped.
+	// Check admission separately from failures after dispatch.
+	mon := mons[0].Container
+	state, err := mon.State(ctx)
+	if err := serviceAdminError(ctx, err); err != nil {
+		return fmt.Errorf("inspect monitor before verifying client.admin: %w", err)
+	}
+	if state == nil || !state.Running || state.Paused {
+		return invalidRequest("need a running monitor to verify client.admin")
+	}
+	if err := verifyAdminKey(ctx, mon, entry); err != nil {
 		return safeDispatchedAdminError(ctx, err, key)
 	}
 	if err := c.toolkit.lock(ctx); err != nil {

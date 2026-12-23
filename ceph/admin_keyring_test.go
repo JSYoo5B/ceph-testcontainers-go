@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
@@ -37,8 +38,14 @@ func TestAdoptAdminKeyringRejectsInvalidInputs(t *testing.T) {
 // Output is deliberately sensitive even when the command fails.
 type adminProbeMon struct {
 	*osdKeyFileMon
-	exit    int
-	execErr error
+	exit     int
+	execErr  error
+	state    *container.State
+	stateErr error
+}
+
+func (m adminProbeMon) State(context.Context) (*container.State, error) {
+	return m.state, m.stateErr
 }
 
 func (m adminProbeMon) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -65,7 +72,7 @@ func TestVerifyAdminKeyFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, files := newOSDKeyFileCluster(t)
 			files.copyErr = tc.copyErr
-			mon := adminProbeMon{files, tc.exit, tc.execErr}
+			mon := adminProbeMon{osdKeyFileMon: files, exit: tc.exit, execErr: tc.execErr}
 			err := verifyAdminKey(t.Context(), mon, []byte("private entry"))
 			if !errors.Is(err, tc.want) || tc.copyErr != nil && !errors.Is(err, tc.copyErr) {
 				t.Fatalf("missing cause or category: %v", err)
@@ -97,11 +104,51 @@ func TestAdminCLIStartErrorKeepsCause(t *testing.T) {
 	}
 }
 
+func TestAdoptAdminKeyringMonitorAdmission(t *testing.T) {
+	running := &container.State{Running: true}
+	const key = "bmV3"
+	for _, tc := range []struct {
+		name       string
+		state      *container.State
+		inspectErr error
+		want       error
+	}{
+		{"stopped", &container.State{}, nil, ErrInvalidRequest},
+		{"paused", &container.State{Running: true, Paused: true}, nil, ErrInvalidRequest},
+		{"missing", nil, fmt.Errorf("%s: %w", key, errdefs.ErrNotFound), ErrInvalidRequest},
+		{"engine", nil, errors.New("engine unavailable " + key), ErrEnvironmentUnavailable},
+		{"canceled", nil, context.Canceled, context.Canceled},
+		{"lost reply", running, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, files := newOSDKeyFileCluster(t)
+			c.Container = adminProbeMon{osdKeyFileMon: files, state: tc.state, stateErr: tc.inspectErr, execErr: fmt.Errorf("%s: %w", key, errdefs.ErrConflict)}
+			images := ImageSet{All: "example.invalid/ceph:test"}
+			c.bootstrap.recordKeyring([]byte("original"))
+			err := c.AdoptAdminKeyring(t.Context(), keyringEntry("client.admin", key), images)
+			if err == nil || strings.Contains(err.Error(), key) || errors.Is(err, errdefs.ErrConflict) || errors.Is(err, errdefs.ErrNotFound) {
+				t.Fatalf("expected a redacted error: %v", err)
+			}
+			if tc.want == nil {
+				if classified(err) || len(files.copied) != 1 || len(files.removed) != 1 || files.removed[0] != files.copied[0] {
+					t.Fatalf("lost verification reply: %v, copies %d, removals %d", err, len(files.copied), len(files.removed))
+				}
+			} else if !errors.Is(err, tc.want) || len(files.copied) != 0 || len(files.removed) != 0 {
+				t.Fatalf("admission: %v, want %v before staging, copies %d, removals %d", err, tc.want, len(files.copied), len(files.removed))
+			}
+			_, got := c.bootstrap.clones()
+			if string(got) != "original" {
+				t.Fatal("failed verification changed the bootstrap keyring")
+			}
+		})
+	}
+}
+
 // Verification succeeds. Removal fails first at the old toolkit (immediately
 // after publication), then at control on the same fixture after toolkit removal.
 func TestAdoptAdminKeyringInterruptedRemoval(t *testing.T) {
 	c, files := newOSDKeyFileCluster(t)
-	c.Container = adminProbeMon{osdKeyFileMon: files}
+	c.Container = adminProbeMon{osdKeyFileMon: files, state: &container.State{Running: true}}
 	images := ImageSet{Essential: "example.invalid/essential:test", Client: "example.invalid/client:test"}
 	c.settings.imageSet = &images
 	c.bootstrap.recordKeyring(keyringEntry("client.admin", "b2xk"))
