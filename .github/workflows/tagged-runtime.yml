@@ -159,11 +159,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Discover only this workflow family from source tags
         id: plan
         env:
           SCENARIO_CATEGORY: ${{ inputs.category }}
+          SCENARIO_MAX_PARALLEL: ${{ inputs.max_parallel }}
           SCENARIO_OPTIONAL_BATCH: ${{ inputs.optional_batch }}
           SCENARIO_PROFILES: ${{ inputs.profiles }}
           SCENARIO_CHANGED_SINCE: ${{ inputs.changed_since }}
@@ -225,7 +226,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Save family plan
         if: always()
         uses: actions/upload-artifact@v7
@@ -296,7 +297,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) || '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Prepare Go modules
         id: modules
         env:
@@ -317,8 +318,8 @@ jobs:
           SCENARIO_PROFILE_TAGS: ${{ matrix.tags }}
           SCENARIO_GOARCH: ${{ matrix.goarch }}
         run: python3 .github/scripts/tag_scenarios.py compile --category "$SCENARIO_CATEGORY" --batch "$SCENARIO_BATCH" --package "$SCENARIO_PACKAGE" --goarch "$SCENARIO_GOARCH" --bug-compatibility "$SCENARIO_BUG_COMPATIBILITY" --profile-tags "$SCENARIO_PROFILE_TAGS" --directory artifacts/scenario/compile
-      # Skip cleanup only for an exact qualified workload on its release and
-      # roles with enough headroom on every actual Docker storage filesystem.
+      # Auto skips cleanup only when every verified Docker filesystem has
+      # enough headroom under the matching budget or conservative allowances.
       - name: Prepare runner storage
         id: storage
         if: matrix.requires_ceph

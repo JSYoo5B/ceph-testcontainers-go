@@ -649,6 +649,10 @@ class MatrixTests(unittest.TestCase):
 
     def test_source_manifest_binds_go_shell_and_target_and_changes_with_input(self):
         manifest = runner.source_manifest(self.root)
+        for name in ("block-io-workflow-source", "kernel-client-workflow-source"):
+            (self.root / name).mkdir()
+            (self.root / name / "go.mod").write_text("module other")
+            self.assertEqual(manifest, runner.source_manifest(self.root))
         paths = {entry["path"] for entry in manifest["files"]}
         self.assertIn(".github/scripts/go_test_log.py", paths)
         self.assertTrue({"Makefile", "go.mod", "go.sum", "ceph/ceph.go", "ceph/internal/scripts/essential.sh"}.issubset(paths))

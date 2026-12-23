@@ -16,7 +16,7 @@ on:
         options: [sample, targeted, full, representative, storage]
         default: sample
       storage_policy:
-        description: Storage qualification only; no current budgets, auto reclaims and pressure modes refuse
+        description: Storage qualification only; no current budgets, auto checks headroom and pressure modes refuse
         type: choice
         options: [auto, always, pressure, pressure-supplemental]
         default: auto
@@ -34,7 +34,7 @@ on:
         options: ['20.2.5', '21.2.1', '19.2.7']
         default: '20.2.5'
       ref:
-        description: Source ref for sampled, representative and storage runs; full uses the dispatched commit; empty uses the dispatched commit
+        description: Source ref for sampled, targeted, representative and storage runs; full uses the dispatched commit; empty uses the dispatched commit
         type: string
         default: ''
       patch:
@@ -148,7 +148,7 @@ jobs:
         id: plan
         env:
           SAMPLE_MODE: ${{ github.event_name == 'schedule' && 'sample' || inputs.mode }}
-          SAMPLE_RELEASE: ${{ inputs.patch || inputs.release }}
+          SAMPLE_RELEASE: ${{ inputs.patch }}
           SAMPLE_SOURCE: ${{ inputs.source || 'pruned' }}
           SAMPLE_PROFILES: ${{ inputs.profiles }}
           SAMPLE_TESTS: ${{ inputs.tests }}
@@ -222,7 +222,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - uses: actions/download-artifact@v8
         if: steps.yield.outputs.clear == 'true'
         with:

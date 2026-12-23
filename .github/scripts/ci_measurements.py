@@ -1319,9 +1319,10 @@ def fetch(cache, repo, since, until, markers, today=None, api=gh_json_lines, com
           cache_logs=0, cache_log_jobs=None, log=job_log):
     """Fill the cache for the runs created on the UTC days since..until.
 
-    A finished day's run list, a completed run's jobs and a head's marker
-    answers are fetched once; today's run list and unfinished runs are
-    fetched again on the next call. Job lists and marker answers are fetched
+    Refresh a day's run list if the UTC day has not ended, the list was
+    written on or before that day, or any listed run is unfinished.
+    Completed runs' jobs and each head's marker answers are fetched once.
+    Job lists and marker answers are fetched
     by workers concurrent requests; a failed request leaves its record
     missing for the next call and is counted.
 
@@ -1341,13 +1342,15 @@ def fetch(cache, repo, since, until, markers, today=None, api=gh_json_lines, com
     day, fetched, runs = since, Counter(), []
     while day <= until:
         path = cache / "runs" / (day.isoformat() + ".json")
-        if not path.exists() or day >= today:
+        listed = json.loads(path.read_text()) if path.exists() else None
+        if (listed is None or day >= today or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).date() <= day
+                or any(run.get("status") != "completed" for run in listed)):
             keys = ",".join(field + ": ." + field for field in RUN_FIELDS)
             listed = api("repos/{}/actions/runs?created={}&per_page=100".format(repo, day.isoformat()),
                          ".workflow_runs[] | {" + keys + "}")
             path.write_text(json.dumps(listed, sort_keys=True) + "\n")
             fetched["run lists"] += 1
-        runs += json.loads(path.read_text())
+        runs += listed
         day += timedelta(days=1)
     keys = ",".join(field + ": ." + field for field in JOB_FIELDS)
     step_keys = ",".join(field + ": ." + field for field in STEP_FIELDS)

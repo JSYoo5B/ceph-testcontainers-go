@@ -900,13 +900,17 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(compiled, "SCENARIO_GOARCH"), "${{ matrix.goarch }}")
         prepared = next(step for step in runtime_steps if "uses: ./.github/actions/scenario-images" in step)
         self.assertEqual(scalar(prepared, "platform"), "linux/${{ matrix.goarch }}")
-        # The amd64 build cache key stays the one Code checks shares; another
-        # architecture's objects get their own key.
+        # Plan and runtime share a key per architecture. Scans never populate it.
         workflow = self.workflows["tagged-runtime.yml"]
         keys = re.findall(r"key: (go-build-.*)$", workflow, re.M)
         self.assertEqual(len(keys), 3)
-        self.assertEqual(set(keys), {"go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) "
+        self.assertEqual(set(keys), {"go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) "
                                      "|| '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}"})
+
+        suffix = "${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}"
+        self.assertIn("key: go-build-runtime-" + suffix, self.jobs["periodic.yml"]["sample"])
+        scan = re.findall(r"key: (go-build-.*)$", self.jobs["code.yml"]["vulncheck"], re.M)
+        self.assertEqual(scan, ["go-build-vuln-" + suffix] * 2)
 
     def test_short_storage_control_only_changes_explicit_dispatches(self):
         caller, selected = self.jobs["short.yml"]["scenarios"], self.jobs["short.yml"]["selected-scenarios"]
@@ -1289,6 +1293,29 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertNotRegex(workflow, r"(?:^|\s)-run(?:=|\s)")
             self.assertNotRegex(workflow, r"(?:^|\s)-short(?:=|\s)")
 
+    def test_only_slot_limited_short_dispatch_changes_order(self):
+        entries = engine.network_matrix([p for p in self.plan["include"] if p["category"] == "short"], "default")
+        expected = sorted(entries, key=lambda entry: -entry["job_timeout"])
+        self.assertNotEqual(entries, expected)
+        self.assertEqual(self.workflows["short.yml"].splitlines()[0], "name: Short")
+        self.assertEqual(engine.dispatch_order(entries, "short", 8, "Short"), expected)
+        self.assertEqual(engine.dispatch_order(entries, "short", 256, "Short"), entries)
+        self.assertEqual(engine.dispatch_order(entries, "topology", 3, "Short"), entries)
+        plan = self.jobs["tagged-runtime.yml"]["plan"]
+        self.assertEqual(scalar(plan, "SCENARIO_MAX_PARALLEL"), "${{ inputs.max_parallel }}")
+
+    def test_full_matrix_callers_keep_short_network_order(self):
+        profiles = [p for p in self.plan["include"] if p["category"] == "short"]
+        entries = engine.network_matrix(profiles, "all")
+        for workflow, allocation in self.ALLOCATION.items():
+            callers = engine.release_matrix("all", workflow, allocation=allocation)
+            short = [row for row in callers if row["category"] == "short"]
+            self.assertTrue(short)
+            for row in short:
+                with self.subTest(workflow=workflow, release=row["release"]):
+                    self.assertLess(row["max_parallel"], len(entries))
+                    self.assertEqual(engine.dispatch_order(entries, "short", row["max_parallel"], workflow), entries)
+
     def test_reusable_plan_filters_category_and_keeps_source_owned_job_budgets(self):
         plan, runtime = self.jobs["tagged-runtime.yml"]["plan"], self.jobs["tagged-runtime.yml"]["runtime"]
         command = engine_command(steps(plan), "plan", "--changed-since")
@@ -1521,7 +1548,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertIn("    needs: changes\n", jobs[name])
         # The weekly schedule runs only the vulnerability check.
         self.assertRegex(workflow, r"(?m)^  schedule:\n    - cron: '[^']+'$")
-        self.assertEqual(scalar(jobs["unit"], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
+        self.assertEqual(scalar(jobs["unit"].split("    steps:", 1)[0], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
         for name in ("race", "static", "tag-coverage"):
             self.assertIn("    if: ${{ github.event_name != 'schedule' && !cancelled() && "
                           "needs.changes.outputs.docs_only != 'true' }}\n", jobs[name])
@@ -1540,7 +1567,12 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         coverage = shlex.split(run_command(engine_step(coverage_steps, "plan")))
         self.assertIn("--verify", coverage)
         self.assertNotIn("--category", coverage)
-        code_step = engine_step(coverage_steps, "code")
+        code_step = engine_step(steps(jobs["unit"]), "code")
+        self.assertIn("needs.changes.outputs.docs_only != 'true'", scalar(code_step, "if"))
+        self.assertEqual(scalar(code_step, "CGO_ENABLED"), "'0'")
+        self.assertNotIn("continue-on-error", code_step)
+        self.assertIn("name: code-tag-helpers", jobs["unit"])
+        self.assertIn("name: code-tag-coverage", jobs["tag-coverage"])
         self.assertNotIn("--batch", run_command(code_step))
         self.assertNotIn("--category", run_command(code_step))
 
@@ -1661,7 +1693,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 for upload in uploads:
                     with self.subTest(workflow=filename, job=name):
                         expected = ("${{ always() && needs.changes.outputs.docs_only != 'true' }}"
-                                    if (filename, name) == ("code.yml", "vulncheck") else "always()")
+                                    if filename == "code.yml" and name in ("unit", "vulncheck") else "always()")
                         if (filename, name) == ("structural-collect.yml", "collect"):
                             # Report-only evidence: nothing to upload when the
                             # change was not eligible and collection was skipped.

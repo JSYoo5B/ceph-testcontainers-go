@@ -134,7 +134,7 @@ instead.
 The workflows set `GOPROXY=https://proxy.golang.org|direct`, so a failed
 proxy request falls back to the module's origin. The Go jobs share one module
 cache keyed by `go.sum`, and the runtime jobs share one build cache keyed by
-the installed Go version and `go.sum`. Each runtime `Plan` job fills a missing
+OS, architecture, the installed Go version and `go.sum` under `go-build-runtime-`. Each runtime `Plan` job fills a missing
 module cache with `tag_scenarios.py modules` and a missing build cache with
 `tag_scenarios.py buildcache` (one batch per package); runtime jobs and Code
 checks only restore them. A run of another commit than the workflow's own
@@ -178,7 +178,7 @@ which is why the choice is made by the job condition.
 | Event and path | Checked-out commit | Cache scope | Cache token |
 | --- | --- | --- | --- |
 | `pull_request` (Short, Docker checks, the scoped categories, ARM64, Required Short, Code checks) | The pull request's test merge | The pull request's merge ref, which the base branch never restores | `write` (trigger default); `Plan` saves, runtime jobs `read` |
-| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves a missing build cache on the default branch; runtime jobs `read` |
+| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves only its own `go-build-vuln-` cache on the default branch; runtime jobs `read` |
 | `workflow_dispatch` that runs the dispatched commit (Code checks, Docker checks, the scoped categories, Native regressions, Block I/O qualification, Kernel client qualification, Periodic `full`) | The dispatched commit | The dispatched branch | `write` (trigger default); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with an empty `ref` or the dispatched commit | The dispatched commit | The dispatched branch | `write` in `Scenarios` (the `scenarios` job); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with another `ref` | That `ref` | The dispatched branch | `read` for the whole call (the `selected-scenarios` job); `save_caches: false` |
@@ -295,10 +295,10 @@ The local commands for these jobs are in
 
 | Job | Timeout | Runs |
 | --- | --- | --- |
-| Unit tests | 15 min | `make test` |
+| Unit tests | 15 min | `make test`; except on documentation-only changes, `tag_scenarios.py code` (Docker-free) and upload of `code-tag-helpers` |
 | Race detector | 15 min | `make race` |
 | Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` and `scripts/desktop` (`test_*.py`), actionlint (which ignores its unknown-key report for `cache-mode`; see [Cache access](#cache-access)) and the go-ceph harness test |
-| Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`, then `tag_scenarios.py code` (the Docker-free `code` batch); uploads `code-tag-coverage` |
+| Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`; uploads `code-tag-coverage` |
 | Vulnerability check (Go 1.26.x and 1.27.x) | 20 min | `make vulncheck`; uploads `vulncheck-go-<version>` |
 
 golangci-lint is the release that `code.yml` pins by version and archive
@@ -331,7 +331,7 @@ listed and pass, and a malformed or incomplete stream fails as a broken scan.
 
 The job runs with the module's minimum Go (`1.26.x`) and the current release
 (`1.27.x`), because standard-library findings depend on the toolchain. It
-restores the shared module cache and the build cache for its Go version; a
+restores the shared module cache and its separate scan build cache for that Go version; a
 successful default-branch scan saves a missing build cache. Caches never skip
 a scan or retain the vulnerability database. Every `setup-go` step sets
 `check-latest: true`, and `go.mod` names a `toolchain` line, so an older
@@ -805,7 +805,7 @@ architecture, because it warms the build cache that the jobs restore.
 | Restore the Go module and build caches | n/a | Restores what a `Plan` job saved. A build-cache miss only slows compilation. |
 | Prepare Go modules | Go module preparation | `tag_scenarios.py modules` runs `go mod download` within 300 seconds. |
 | Compile selected tagged suite | Compilation | `tag_scenarios.py compile` first refuses a runner whose Go toolchain is not natively the matrix entry's `goarch` (host and target), then runs `go test -c` within 180 seconds with `GOPROXY=off`, writes `compile/<package>.test`, and records in `compile-report.json` the binary's sha256, its build key (package, tags, Go environment, version, `GOOS`, `GOARCH`), the sha256 of every source file read, and the listed tests. It first refuses a recomputed profile whose tags differ from the matrix entry's. |
-| Prepare runner storage | Runner storage preparation | Ceph batches only. `runner_storage.py prepare` skips the existing fixed-directory cleanup only when the exact workload, on its qualified release, roles and platform, and the actual storage layout have a qualification and sufficient headroom. Otherwise it removes the unused runner toolchains. Writes `runner-storage/storage-prepare.json` and, when reclamation ran, `storage-free.json`. Cleanup remains GitHub-hosted-only and never removes Docker resources. |
+| Prepare runner storage | Runner storage preparation | Ceph batches only. `runner_storage.py prepare` in auto mode skips cleanup on verified Linux amd64 storage when all devices meet the measured or conservative allowances. Otherwise it removes the unused runner toolchains. Writes `runner-storage/storage-prepare.json` and, when reclamation ran, `storage-free.json`. Cleanup remains GitHub-hosted-only and never removes Docker resources. |
 | Docker baseline and engine identity | Docker baseline | Records the engine identity and every resource labelled `org.testcontainers=true`. |
 | Resolve native published Ceph roles | Published image preparation | Ceph batches only. Pulls the declared role images from `ghcr.io/jsyoo5b/ceph-testcontainers-images` by their `official-<release>-<role>` tags (see [Role images of a run](#role-images-of-a-run)), for the entry's `linux/<goarch>`, refusing a Docker engine of another platform, records the image ID and the platform child that Docker selected from each index and exports the selected `CEPH_TEST_*_IMAGE` variables, which name the tags. A pull that fails on a registry transport error (TLS handshake or DNS timeout, reset, EOF, any 5xx answer to a manifest, blob or token request) is retried twice, after 10 and 30 seconds; a registry refusal (unknown manifest, denied, unauthorized, rate limit, any 4xx answer) is never retried. Never builds. |
 | Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. On a periodic aggregate cell (`--discovery`) the step refuses, as `contract_inapplicable`, a Ceph image that a test names itself or completes at run time (an image of the upstream Ceph repository, or a role or aggregate tag of ceph-testcontainers-images), because the cell keeps one release and source; helper and service images that hold no Ceph, such as the `extension-*` tags and Vault, are pulled as in any other job. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
@@ -995,17 +995,16 @@ matrix callers could exceed `RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS`, and
 exceed `PERIODIC_RUNNERS`. A bound only delays jobs: every entry still runs
 with `fail-fast: false`. Batches are not packed into shared jobs.
 
-The order of matrix entries is not a start order. GitHub creates a matrix's
-jobs in an order of its own, and while every runner of the account is busy,
-queued jobs start roughly in that creation order, so reordering the planner's
-entries does not move a long batch forward. A release caller is bound by its
-summed runner time: replaying measured durations onto a caller's slots
-longest-first shortens the makespan by under 1% and delays the mean
-completion by several minutes. A pull request run ends with its longest batch
-or, when its callers' bounds hold jobs back, with a caller's summed runner time
-over its bound; the batch layout sets its length, not the dispatch order. A
-long batch whose tests are independent opts them into
-`harness.ParallelWhenEnabled` rather than adding a job.
+GitHub does not guarantee start order. When all jobs enter the queue
+together, changing matrix order did not reliably move long batches forward.
+With eight slots, Short jobs historically started in roughly matrix order.
+Only the Short workflow reorders jobs. Release matrix and full Periodic
+keep their original order even for the Short category. When the Short
+workflow has more jobs than slots, the planner dispatches larger declared
+job timeouts first, preserving ties and the original profile inventory.
+Compare actual start times and elapsed time with earlier runs before
+attributing savings to this order. Replaying release callers longest-first
+saved under 1% of wall time and delayed mean completion by several minutes.
 
 To measure runner use, fill a cache from the GitHub API and report offline:
 
@@ -1964,7 +1963,8 @@ here.
 | `runtime-cleanup-<id>-<release>-baseline` | Only when the baseline itself failed |
 | `scenario-images-<id>-<release>` | `summary.json` with each role's tag and what the engine reported for it (image ID, any registry digests, platform), every pull attempt under `pulls`, and the `pull-<role>[-<attempt>].log` files |
 | `plan-<category>-<release>` | `tag-plan.json` (selected profiles) and `tag-dispatch.json` (the expanded matrix with network scope, repetitions, run, attempt, release and category) |
-| `code-tag-coverage` | `tag-plan.json` with compiled coverage and the `code` batch results |
+| `code-tag-coverage` | `tag-plan.json` with compiled coverage |
+| `code-tag-helpers` | Docker-free `code` batch results |
 
 Uploads are retained for 7 days, or 14 days when the job (or the uploading
 composite action) has already failed at upload time.
@@ -2014,9 +2014,17 @@ image-preparation allowance bounds what their pull may take before it, and
 this post-image check is what refuses a job whose images, for example after
 a republished tag grew, left less than the runtime allowance.
 
-Storage cleanup skipping is disabled for all supported releases.
-`.github/runner-storage.json` registers no budget.
-Until a new hosted qualification is recorded, `auto` reclaims space and both pressure modes refuse before allocation.
+With no matching budget, `auto` skips cleanup only on verified Linux amd64
+storage with 100,000 free inodes and 30% plus 16 GiB available on each
+filesystem. The 8 GiB image and 8 GiB runtime allowances each exceed three
+times the largest observed net use (2.2 GiB across pulls and tests in the
+Short, Topology and Release sample in #1782). Endpoints miss transient
+peaks, so these are conservative limits, not measured peaks. The same
+limits gate cleanup and supplemental cleanup. After pulls, 8 GiB above
+the MON floor must remain. A skip records `conservative-headroom` and
+`qualified: false`; a matching budget records `sufficient-headroom`.
+`always` still reclaims. With no budgets in `.github/runner-storage.json`,
+both pressure modes refuse before allocation.
 Measure the exact profile on the default release before registering a budget.
 The catalogue test rejects unsupported releases, missing default coverage and source hashes that no longer match the profile, its listed helpers, go.mod and go.sum.
 At runtime the compiled profile, tests, tags, image roles, platform and release must match a single budget.
@@ -2038,7 +2046,7 @@ Android, .NET, Haskell, CodeQL and Boost. Only if its post-cleanup headroom
 still fails does a second fixed list remove unused Swift, PowerShell and vcpkg
 installations. `storage-free-supplemental.json` records that additional action;
 `storage-prepare.json` retains the standard-cleanup observation and both action
-durations. Qualified sufficient headroom skips all removal; sufficient standard cleanup
+durations. Sufficient verified headroom skips all removal; sufficient standard cleanup
 skips supplemental removal. Go, the system Python interpreter, runner files and
 Docker/containerd data are retained. A smaller hosted filesystem uses the same
 MON reserve and workload allowances: it must recover enough actual space from

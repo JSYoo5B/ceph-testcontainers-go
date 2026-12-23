@@ -675,6 +675,13 @@ def network_matrix(profiles, scope):
     return entries
 
 
+def dispatch_order(entries, category, slots, workflow):
+    """Use declared job budgets as a duration proxy for bounded Short."""
+    if workflow == "Short" and category == "short" and 0 < slots < len(entries):
+        return sorted(entries, key=lambda entry: entry["job_timeout"], reverse=True)
+    return entries
+
+
 def dispatch_inventory(report, runtime, networks, repetitions, environment=None):
     """The expanded matrix that is sent to GitHub, as a versioned document.
 
@@ -981,8 +988,8 @@ def coverage_digest(cells, references):
     """One digest of what a release matrix covers: every required cell
     (release, profile ID) with its multiplicity and every image reference.
     Two matrices with the same digest ran the same profiles on the same
-    releases with the same image references. A profile ID carries the hash
-    of its batch declaration, so a changed batch changes the digest."""
+    releases with the same image references. A profile ID hashes the category,
+    batch name and package only. Tests and budgets can change independently."""
     canonical = {"cells": sorted([release or "", profile, count] for (release, profile), count in cells.items()),
                  "images": references}
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -2428,6 +2435,9 @@ def main(argv=None):
                 runtime = network_matrix([profile for profile in report["include"] if profile["category"] != "code"],
                                          args.networks)
                 runtime = target_matrix(repeat_matrix(runtime, args.repetitions), args.goarch)
+                # GitHub exposes the caller workflow name inside reusable workflows.
+                runtime = dispatch_order(runtime, args.category, int(os.environ.get("SCENARIO_MAX_PARALLEL", "256")),
+                                         os.environ.get("GITHUB_WORKFLOW"))
                 if args.dispatch_output is not None:
                     args.dispatch_output.parent.mkdir(parents=True, exist_ok=True)
                     args.dispatch_output.write_text(json.dumps(

@@ -78,6 +78,19 @@ jobs:
           key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
       - name: Run host unit tests
         run: make test
+      - name: Run code-only tagged helpers
+        if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+        env:
+          CGO_ENABLED: '0'
+        run: python3 .github/scripts/tag_scenarios.py code --directory artifacts/tag-code
+      - name: Save code-only results
+        if: ${{ always() && needs.changes.outputs.docs_only != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: ${{ job.status == 'failure' && 14 || 7 }}
+          name: code-tag-helpers
+          path: artifacts/tag-code/
+          if-no-files-found: warn
 
   race:
     name: Race detector
@@ -181,17 +194,13 @@ jobs:
           key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
       - name: Verify the full compiled all, category and batch partition
         run: python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
-      - name: Run code-only tagged helpers
-        run: python3 .github/scripts/tag_scenarios.py code --directory artifacts/tag-code
-      - name: Save compiled coverage and code-only results
+      - name: Save compiled coverage
         if: always()
         uses: actions/upload-artifact@v7
         with:
           retention-days: ${{ job.status == 'failure' && 14 || 7 }}
           name: code-tag-coverage
-          path: |
-            artifacts/tag-plan.json
-            artifacts/tag-code/
+          path: artifacts/tag-plan.json
           if-no-files-found: warn
 
   # govulncheck with the module's minimum and the current Go release, for
@@ -233,13 +242,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-vuln-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Scan source and required modules
         if: ${{ needs.changes.outputs.docs_only != 'true' }}
         run: make vulncheck VULNCHECK_DIR=artifacts/vulncheck
-      # The minimum Go version normally finds Plan's cache. A scheduled or
-      # main run can fill a cache for the other toolchain without storing a
-      # second copy of the module cache or saving PR-scoped build caches.
+      # Scans save only their own build objects on the default branch.
+      # Plan owns the runtime key, even on a simultaneous cold miss.
       - name: Save the Go build cache
         if: >-
           needs.changes.outputs.docs_only != 'true' &&
@@ -249,7 +257,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-vuln-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Save the scans
         if: ${{ always() && needs.changes.outputs.docs_only != 'true' }}
         uses: actions/upload-artifact@v7

@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       storage_policy:
-        description: auto uses qualified headroom; always is the full-workflow reclamation control
+        description: auto checks measured or conservative headroom on verified storage; always is the full-workflow reclamation control
         type: choice
         options: [auto, always]
         default: auto

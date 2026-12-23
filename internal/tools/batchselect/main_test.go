@@ -102,6 +102,15 @@ func TestSelectBatches(t *testing.T) {
 		selected []string
 		fallback string
 	}{
+		"implicit const dependency": {change: func(t *testing.T, dir string) {
+			edit(t, dir, "pkg/helpers_test.go", "baseKey = 1", "baseKey = 2")
+		}, selected: []string{"a"}},
+		"insert before iota": {change: func(t *testing.T, dir string) {
+			edit(t, dir, "pkg/helpers_test.go", "firstKey  = baseKey", "extraKey = 0\n\tfirstKey  = baseKey")
+		}, selected: []string{"a"}},
+		"remove before iota": {change: func(t *testing.T, dir string) {
+			edit(t, dir, "pkg/helpers_test.go", "unusedKey = 0\n", "")
+		}, selected: []string{"a"}},
 		"nothing changed": {change: func(*testing.T, string) {}, selected: []string{}},
 		"one batch file": {change: func(t *testing.T, dir string) {
 			edit(t, dir, "pkg/a_test.go", `t.Fatal("helperA")`, `t.Fatalf("helperA: %s", helperA())`)
