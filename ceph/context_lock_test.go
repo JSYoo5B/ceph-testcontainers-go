@@ -102,3 +102,28 @@ func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(con
 	mutex.Unlock()
 	locked = false
 }
+
+func TestZoneAndReplicationQueuesHonorCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	b := &zoneBoundary{}
+	home, peer := &Container{}, &Container{boundary: b}
+	r := residents(home)
+	r.Lock()
+	if err := (serviceHooks{}).ManagerPeer(ctx, home, peer, "daemon", true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("resident: %v", err)
+	}
+	r.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.enrollID(ctx, "daemon", false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("enroll: %v", err)
+	}
+	if _, _, err := b.router(ctx, "zone", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("router: %v", err)
+	}
+	errs, _ := b.close(ctx)
+	if !errors.Is(errors.Join(errs...), context.Canceled) || b.closed {
+		t.Fatalf("close: %v", errs)
+	}
+}

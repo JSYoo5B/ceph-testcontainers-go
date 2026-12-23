@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"testing/synctest"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -207,4 +209,28 @@ func TestUnstoppedProbeCannotDeclareServerCompletion(t *testing.T) {
 	if !s.loginUncertain || len(s.probeCommands) != 1 || s.probeCommands[0] != command {
 		t.Fatal("unconfirmed native process was treated as completed server work")
 	}
+}
+
+func TestDashboardLifetimeQueuesRespectContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &state{}
+		d := &Dashboard{s}
+		l := &GatewayLink{&linkState{dashboard: s}}
+		s.link = l
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, call := range []func(context.Context) error{
+			func(ctx context.Context) error { _, err := d.Endpoint(ctx); return err },
+			func(ctx context.Context) error { _, err := d.HostEndpoint(ctx); return err },
+			func(ctx context.Context) error { _, err := d.AddGateway(ctx, &rgw.Gateway{}); return err },
+			d.Restore, l.Check, l.Remove,
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			err := call(ctx)
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) || s.link != l || s.restored {
+				t.Fatalf("queued call: %v", err)
+			}
+		}
+	})
 }

@@ -340,7 +340,9 @@ func (b *zoneBoundary) enrollID(ctx context.Context, id string, peer bool) error
 	if b == nil {
 		return nil
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return err
+	}
 	defer b.mu.Unlock()
 	if b.closed {
 		return errClusterTerminated
@@ -524,7 +526,9 @@ func (b *zoneBoundary) withdraw(ctx context.Context, ctr testcontainers.Containe
 	if b == nil {
 		return
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return
+	}
 	defer b.mu.Unlock()
 	if !b.closed {
 		_ = b.dropMember(ctx, ctr.GetContainerID())
@@ -740,7 +744,9 @@ func (b *zoneBoundary) router(ctx context.Context, zone string, plane NetworkPla
 	if b == nil {
 		return nil, "", invalidRequest("the cluster has no zones: use WithZoneConfig")
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return nil, "", err
+	}
 	defer b.mu.Unlock()
 	if b.closed {
 		return nil, "", errClusterTerminated
@@ -830,7 +836,9 @@ func (b *zoneBoundary) close(ctx context.Context) ([]error, map[string]bool) {
 	if b == nil {
 		return nil, nil
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return []error{err}, nil
+	}
 	defer b.mu.Unlock()
 	b.closed = true
 	if b.docker == nil {
