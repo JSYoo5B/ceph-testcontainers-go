@@ -307,7 +307,12 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		checkDelivery()
 	})
 
-	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"?notification", nil, nil, http.StatusOK)
+	// After restart Reef can wait on an unresponsive cache watcher for
+	// the initial notification and up to ten 10-second invalidations.
+	// Give this single DELETE that budget without replaying the mutation.
+	removal := s3
+	removal.HTTP = &http.Client{Timeout: 2 * time.Minute}
+	harness.S3FeatureRequest(t, ctx, removal, http.MethodDelete, bucket+"?notification", nil, nil, http.StatusOK)
 	if stored, _ := harness.S3FeatureRequest(t, ctx, s3, http.MethodGet, bucket+"?notification", nil, nil, http.StatusOK); strings.Contains(string(stored), "<TopicConfiguration>") {
 		t.Fatalf("notification configuration remained: %s", stored)
 	}
