@@ -82,7 +82,7 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, start 
 		if err != nil {
 			return previous.daemon, err
 		}
-		return previous.daemon, errors.New("attempted MDS replacement is cleanup-only")
+		return previous.daemon, servicehook.Invalid(errors.New("attempted MDS replacement is cleanup-only"))
 	}
 	if err := f.checkMDSReplacementOwner(stopped, i, i.replacement); err != nil {
 		servicehook.Unlock(c)

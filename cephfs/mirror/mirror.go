@@ -1556,7 +1556,7 @@ func normalizeMirrorDirectory(directory string) (string, error) {
 func normalizeCephFSMirrorConfig(config Config) (Config, error) {
 	count, err := multicluster.NormalizeInitialMirrorDaemonCount(config.DaemonCount, config.NoInitialDaemons)
 	if err != nil {
-		return config, fmt.Errorf("CephFS %w", err)
+		return config, servicehook.Invalid(fmt.Errorf("CephFS %w", err))
 	}
 	config.DaemonCount = count
 	for _, name := range []string{config.SourceFilesystem, config.DestinationFilesystem} {

@@ -77,7 +77,7 @@ type cloneIdentityError struct{ error }
 func (e cloneIdentityError) Unwrap() error { return e.error }
 
 func cloneIdentityRefusal(message string) error {
-	return cloneIdentityError{errors.New(message)}
+	return cloneIdentityError{servicehook.Invalid(errors.New(message))}
 }
 
 // cloneIdentityChanged reports a refusal that a later read cannot undo: a
@@ -270,7 +270,7 @@ func (clone *Clone) RemovePartial(ctx context.Context) error {
 			_, err := fs.Cluster().Ceph(ctx, append(args, "--force")...)
 			return err
 		},
-		vanished:    errors.New("partial clone disappeared outside this fixture"),
+		vanished:    cloneIdentityRefusal("partial clone disappeared outside this fixture"),
 		unconfirmed: errors.New("partial clone removal was not confirmed"),
 	}.reconcile()
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
 // RefusalOverrideHandle restores the refuse_client_session flag that
@@ -67,7 +68,7 @@ func overrideRefusal(ctx context.Context, fs *fsbase.Core) (*RefusalOverrideHand
 		return nil, err
 	}
 	if refused {
-		return nil, fmt.Errorf("CephFS %q already refuses new client sessions; the override would own no change", fs.Name())
+		return nil, servicehook.Invalid(fmt.Errorf("CephFS %q already refuses new client sessions; the override would own no change", fs.Name()))
 	}
 	state := &refusalState{OverrideRecord: fsbase.OverrideRecord{FSID: fsID}}
 	overrides.refusals[fs] = state

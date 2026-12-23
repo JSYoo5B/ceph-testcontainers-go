@@ -447,6 +447,9 @@ func TestRBDMirrorImageStatusRejectsUnavailableFixtureBeforeImageReads(t *testin
 				link.pair.config.Mode = "future-mode"
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
+			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {
+				t.Fatalf("expected a classified observation refusal: %v", err)
+			}
 			var observation *rbdImageObservationError
 			if err == nil || status.ReplayReady || !errors.As(err, &observation) || !observation.permanent || len(source.imageCalls)+len(destination.imageCalls) != 0 {
 				t.Fatalf("unavailable %s reached image reads or passed readiness: %+v %v", fault, status, err)
@@ -520,6 +523,9 @@ func TestRBDMirrorImageStatusRechecksNativePoliciesAfterImageStatus(t *testing.T
 				destination.infoHook = func(*rbdImageStatusFixture) { mutate() }
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
+			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {
+				t.Fatalf("expected a classified observation refusal: %v", err)
+			}
 			var observation *rbdImageObservationError
 			if err == nil || status.ReplayReady || !errors.As(err, &observation) || !observation.permanent || status.SourceImageID != "source-local" {
 				t.Fatalf("post-read drift %s adopted or partial report lost: %+v %v", fault, status, err)

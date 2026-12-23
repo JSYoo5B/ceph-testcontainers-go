@@ -195,7 +195,7 @@ func (f mdsFleet) confirmStoppedMDSRemoved(ctx context.Context, daemon *MDS, sco
 // survivor reads.
 func (f mdsFleet) checkOwnedMDS(handle *MDS, i *cephFSMDSIdentity) error {
 	if !f.descriptorIntact() || !i.consistent(f) || !i.handleUnedited(handle, f) {
-		return errors.New("owned MDS ownership changed or its startup is unconfirmed")
+		return servicehook.Invalid(errors.New("owned MDS ownership changed or its startup is unconfirmed"))
 	}
 	if !i.handleUnedited(i.descriptor, f) {
 		return servicehook.Invalid(errors.New("owned MDS descriptor was edited"))
@@ -204,7 +204,7 @@ func (f mdsFleet) checkOwnedMDS(handle *MDS, i *cephFSMDSIdentity) error {
 		return servicehook.Invalid(errors.New("filesystem compatibility container is not an original owned MDS"))
 	}
 	if !f.registryHolds(i) {
-		return errors.New("owned MDS registry ownership changed")
+		return servicehook.Invalid(errors.New("owned MDS registry ownership changed"))
 	}
 	return nil
 }

@@ -128,7 +128,7 @@ func rgwReadError(ctx context.Context, err error, message string) error {
 	} else if errors.Is(err, ceph.ErrNativeFailure) {
 		causes = append(causes, ceph.ErrNativeFailure)
 	}
-	for _, kind := range []error{ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, kind := range []error{ceph.ErrInvalidRequest, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, kind) || ctx.Err() == kind {
 			causes = append(causes, kind)
 		}

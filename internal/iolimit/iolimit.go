@@ -29,6 +29,7 @@ type Snapshot struct {
 	Limits      map[string]string    `json:"limits"`
 	Stat        string               `json:"stat"`
 	Pressure    string               `json:"pressure"`
+	Refused     string               `json:"refused"`
 	Unavailable string               `json:"unavailable"`
 	Error       string               `json:"error"`
 }
@@ -119,7 +120,7 @@ func Parse(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return snapshot, err
 	}
-	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Error); err != nil {
+	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Refused, snapshot.Error); err != nil {
 		return snapshot, err
 	}
 	if snapshot.Identity.PID <= 0 || snapshot.Identity.Inode == 0 || snapshot.Device == "" || len(snapshot.Limits) != 4 {

@@ -139,7 +139,7 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 		return nil, err
 	}
 	if !mirror.directories.owns(directory) || mirror.directories.generation(directory) == 0 {
-		return nil, cephFSObserveGuard("CephFS fixture does not own this original directory registration")
+		return nil, cephFSRefusal("CephFS fixture does not own this original directory registration")
 	}
 	if len(mirror.roster.daemons) == 0 {
 		return nil, cephFSObserveGuard("strict CephFS directory removal requires a live owned daemon cohort")
