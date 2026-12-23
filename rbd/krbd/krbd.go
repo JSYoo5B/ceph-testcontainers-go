@@ -14,6 +14,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -355,7 +356,7 @@ func imageIdentity(ctx context.Context, helper testcontainers.Container, config 
 		return "", kernelowner.Classify(ctx, operation, err)
 	}
 	if info.ExitCode != 0 {
-		return "", &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Err: fmt.Errorf("rbd info %s exited %d: %s", spec, info.ExitCode, lastLine(info.Stderr))}
+		return "", rbdFailure(operation, "info "+spec, info)
 	}
 	var image struct {
 		ID string `json:"id"`
@@ -373,8 +374,11 @@ func imageIdentity(ctx context.Context, helper testcontainers.Container, config 
 	var list []struct {
 		Name string `json:"name"`
 	}
-	if snaps.ExitCode != 0 || json.Unmarshal(snaps.Stdout, &list) != nil {
-		return "", &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Err: fmt.Errorf("rbd snap ls %s failed: %s", spec, lastLine(snaps.Stderr))}
+	if snaps.ExitCode != 0 {
+		return "", rbdFailure(operation, "snap ls "+spec, snaps)
+	}
+	if err := json.Unmarshal(snaps.Stdout, &list); err != nil {
+		return "", fmt.Errorf("decode rbd snap ls %s: %w", spec, err)
 	}
 	if !slices.ContainsFunc(list, func(s struct {
 		Name string `json:"name"`
@@ -406,7 +410,12 @@ func mapFailure(reply kernelowner.Reply) error {
 		Error   string `json:"error"`
 		KeyType *int   `json:"key_type"`
 	}
-	_ = reply.Decode(&failed)
+	if err := reply.Decode(&failed); err != nil {
+		return fmt.Errorf("decode rbd map failure: %w", err)
+	}
+	if failed.Code == 0 {
+		return errors.New("rbd map failure has no exit status")
+	}
 	last := lastLine([]byte(failed.Error))
 	errno := 0
 	if m := mapErrno.FindStringSubmatch(last); m != nil {
@@ -427,7 +436,7 @@ func mapFailure(reply kernelowner.Reply) error {
 		// only in the kernel log.
 		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "kernel RBD client", Err: refused}
 	}
-	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel RBD client", Err: refused}
+	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel RBD client", Err: fmt.Errorf("device map: %w; nothing was mapped", servicehook.NativeFailure("rbd", failed.Code, nil, []byte(last)))}
 }
 
 func lastLine(b []byte) string {

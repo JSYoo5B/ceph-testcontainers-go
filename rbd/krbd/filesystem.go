@@ -308,7 +308,12 @@ func (c *Container) rbd(ctx context.Context, op string, args ...string) (supervi
 	return result, nil
 }
 
-func nativeFailure(op string, format string, args ...any) error {
+func rbdFailure(op, command string, result supervised.Result) error {
+	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: op, Err: fmt.Errorf("%s: %w", command, servicehook.NativeFailure("rbd", result.ExitCode, nil, []byte(lastLine(result.Stderr))))}
+}
+
+// A failed mount or ownership syscall has no command exit status.
+func kernelFailure(op string, format string, args ...any) error {
 	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: op, Err: fmt.Errorf(format, args...)}
 }
 
@@ -347,7 +352,7 @@ func (c *Container) info(ctx context.Context, op, pool, namespace, name, id stri
 		return nil, nil
 	}
 	if result.ExitCode != 0 {
-		return nil, nativeFailure(op, "rbd info %s%s exited %d: %s", imageSpec(pool, namespace, name), id, result.ExitCode, lastLine(result.Stderr))
+		return nil, rbdFailure(op, "info "+imageSpec(pool, namespace, name)+id, result)
 	}
 	var out imageInfo
 	if err := json.Unmarshal(result.Stdout, &out); err != nil || out.ID == "" {
@@ -428,7 +433,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 		return err
 	}
 	if created == nil {
-		return nativeFailure(op, "rbd %s exited 0 but %s does not exist; Terminate reports any image that appears under it", create[0], reserved)
+		return fmt.Errorf("rbd %s exited 0 but %s does not exist; Terminate reports any image that appears under it", create[0], reserved)
 	}
 	if err := c.claim(op, created); err != nil {
 		return err
@@ -442,7 +447,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 			imageSpec(config.Pool, config.Namespace, config.Image), created.ID)
 	}
 	if renamed.ExitCode != 0 {
-		return nativeFailure(op, "rbd rename exited %d: %s; Terminate removes the image by its ID", renamed.ExitCode, lastLine(renamed.Stderr))
+		return fmt.Errorf("%w; Terminate removes the image by its ID", rbdFailure(op, "rename", renamed))
 	}
 	// rbd renames by name: the image now under the destination must be the
 	// owned ID.
@@ -496,6 +501,9 @@ func createFailure(op, verb string, result supervised.Result) error {
 	case result.ExitCode == enoent:
 		kind = ceph.ErrInvalidRequest
 	}
+	if kind == ceph.ErrNativeFailure {
+		return fmt.Errorf("%w; Terminate reports any partial image under the reserved name", rbdFailure(op, verb, result))
+	}
 	return &ceph.OperationError{Kind: kind, Op: op, Err: fmt.Errorf("rbd %s exited %d: %s; Terminate reports any partial image under the reserved name",
 		verb, result.ExitCode, lastLine(result.Stderr))}
 }
@@ -545,9 +553,13 @@ func (c *Container) snapshotID(ctx context.Context, op, pool, namespace, image, 
 		ID   uint64 `json:"id"`
 		Name string `json:"name"`
 	}
-	if result.ExitCode != 0 || json.Unmarshal(result.Stdout, &list) != nil {
-		return 0, nativeFailure(op, "rbd snap ls %s exited %d: %s", spec, result.ExitCode, lastLine(result.Stderr))
+	if result.ExitCode != 0 {
+		return 0, rbdFailure(op, "snap ls", result)
 	}
+	if err := json.Unmarshal(result.Stdout, &list); err != nil {
+		return 0, fmt.Errorf("decode rbd snap ls: %w", err)
+	}
+
 	for _, snap := range list {
 		if snap.Name == name {
 			return snap.ID, nil
@@ -699,7 +711,7 @@ func (c *Container) formatterCapability(ctx context.Context, kind, img string) (
 		return kernelowner.Classify(ctx, "format the filesystem image", err)
 	}
 	if code != 0 && code != krbdconfig.FormatterMissing {
-		return nativeFailure(operation, "formatter lookup failed (exit %d: %s)", code, out)
+		return fmt.Errorf("formatter lookup: %w", servicehook.NativeFailure("sh", code, nil, []byte(out)))
 	}
 	if code != 0 {
 		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: krbdconfig.FormatterTools(kind),
@@ -751,14 +763,14 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 		return kernelowner.Classify(ctx, op, err)
 	}
 	if held != 0 {
-		return nativeFailure(op, "the formatter could not hold the device open; nothing was formatted")
+		return fmt.Errorf("the formatter could not hold the device open: %w; nothing was formatted", servicehook.NativeFailure("sh", held, nil, nil))
 	}
 	inspected, err := ctr.Inspect(ctx)
 	if err != nil {
 		return kernelowner.Classify(ctx, op, err)
 	}
 	if inspected.State == nil || !inspected.State.Running || inspected.State.Pid == 0 {
-		return nativeFailure(op, "the formatter could not hold the device open; nothing was formatted")
+		return errors.New("the formatter could not hold the device open; nothing was formatted")
 	}
 	reply, err := kernelowner.Run(ctx, c.Container, op, lockWait, "blank", c.RecordID, strconv.Itoa(inspected.State.Pid), seconds(lockWait))
 	if err != nil {
@@ -772,7 +784,7 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 		return errors.Join(kernelowner.Classify(ctx, op, err), fmt.Errorf("the outcome of mkfs.%s is unknown; Terminate releases the owned image", f.kind))
 	}
 	if code != 0 {
-		return nativeFailure(op, "mkfs.%s exited %d: %s", f.kind, code, out)
+		return fmt.Errorf("%s: %w", op, servicehook.NativeFailure("mkfs."+f.kind, code, nil, []byte(out)))
 	}
 	return nil
 }
@@ -801,7 +813,7 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 	switch reply.Status {
 	case kernelowner.StatusOK:
 	case kernelowner.StatusFailed:
-		return nativeFailure(op, "%s; nothing is mounted", reply.Message)
+		return kernelFailure(op, "%s; nothing is mounted", reply.Message)
 	case kernelowner.StatusRefused:
 		return kernelowner.Refusal(op, reply)
 	default:
@@ -816,7 +828,7 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 	}
 	c.Mount, c.mounted = kernelclient.RBDMount(mounted.Native), true
 	if mounted.OwnerError != "" {
-		return nativeFailure(op, "the filesystem is mounted, but its root directory's owner and mode were not set: %s", mounted.OwnerError)
+		return kernelFailure(op, "the filesystem is mounted, but its root directory's owner and mode were not set: %s", mounted.OwnerError)
 	}
 	return nil
 }
@@ -971,7 +983,7 @@ func (c *Container) removeImage(ctx context.Context) (err error) {
 		return err
 	}
 	if removed.ExitCode != 0 {
-		return nativeFailure(op, "rbd trash rm %s exited %d: %s; the image stays in the trash", p.ID, removed.ExitCode, lastLine(removed.Stderr))
+		return fmt.Errorf("%w; the image stays in the trash", rbdFailure(op, "trash rm "+p.ID, removed))
 	}
 	o.removed = true
 	return nil
@@ -1000,7 +1012,7 @@ func (c *Container) resolveCreate(ctx context.Context, op string) error {
 		return err
 	}
 	if listed.ExitCode != 0 {
-		return nativeFailure(op, "rbd ls exited %d: %s", listed.ExitCode, lastLine(listed.Stderr))
+		return rbdFailure(op, "ls", listed)
 	}
 	if slices.Contains(strings.Fields(string(listed.Stdout)), o.reserved) {
 		return retained(op, "the name %s is listed without an image that rbd info opens, as an interrupted create leaves it, and no ID ties it to the fixture", spec)
@@ -1021,9 +1033,13 @@ func (c *Container) trash(ctx context.Context, op, pool, namespace string) ([]tr
 		return nil, err
 	}
 	var entries []trashEntry
-	if listed.ExitCode != 0 || json.Unmarshal(listed.Stdout, &entries) != nil {
-		return nil, nativeFailure(op, "rbd trash ls exited %d: %s", listed.ExitCode, lastLine(listed.Stderr))
+	if listed.ExitCode != 0 {
+		return nil, rbdFailure(op, "trash ls", listed)
 	}
+	if err := json.Unmarshal(listed.Stdout, &entries); err != nil {
+		return nil, fmt.Errorf("decode rbd trash ls: %w", err)
+	}
+
 	return entries, nil
 }
 
@@ -1039,7 +1055,7 @@ func trashMoveFailure(op, spec, id string, moved supervised.Result, expired bool
 			spec, moved.ExitCode, lastLine(moved.Stderr), id)
 	}
 	if expired {
-		return false, true, nativeFailure(op, "rbd trash mv %s exited %d: %s; the image %s stays", spec, moved.ExitCode, lastLine(moved.Stderr), id)
+		return false, true, fmt.Errorf("%w; the image %s stays", rbdFailure(op, "trash mv "+spec, moved), id)
 	}
 	return true, true, nil
 }

@@ -158,7 +158,8 @@ func TestMapFailure(t *testing.T) {
 		t.Errorf("unsupported features: %v", err)
 	}
 	other := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 1, "error": "rbd: map failed: (1) Operation not permitted"}`)}
-	if err := mapFailure(other); !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "nothing was mapped") {
+	var exit *ceph.NativeFailure
+	if err := mapFailure(other); !errors.As(err, &exit) || exit.Program != "rbd" || exit.ExitCode != 1 || !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "nothing was mapped") {
 		t.Errorf("other failure: %v", err)
 	}
 	// rbd device map exits with the low byte of ENOTSUPP (524) and prints it
