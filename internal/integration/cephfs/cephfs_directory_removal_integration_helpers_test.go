@@ -294,6 +294,19 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+	// Reconcile the lost reply through the fallback once raw ls confirms
+	// absence. A fresh remove can still be waiting for a daemon release.
+	if listed {
+		restore := mgrcommand.Hide(source, words...)
+		err := mirror.RemoveDirectory(ctx, selected)
+		restore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(comparePolicy("after fallback removal"), selected) {
+			t.Fatal("removed directory is still tracked")
+		}
+	}
 	// A second explicit remove fails before dispatch. Its path remains in the
 	// native policy while rebalance redistributes the other desired paths.
 	undispatched := &cephFSDirectoryRemovalReplyFault{Container: legacyFault, filesystem: sourceFS.FilesystemName, directory: remaining[0], cancelBeforeDispatch: true}
@@ -320,17 +333,6 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	slices.Sort(tracked)
 	if !slices.Equal(tracked, slices.Sorted(slices.Values(remaining))) || !slices.Equal(mirror.RegisteredDirectories(), remaining) || legacyFault.removals.Load() != 1 {
 		t.Fatalf("explicitly removed path %q after rebalance: native %v, fixture %v, expected %v, removes %d", selected, tracked, mirror.RegisteredDirectories(), remaining, legacyFault.removals.Load())
-	}
-	if listed {
-		restore := mgrcommand.Hide(source, words...)
-		err := mirror.RemoveDirectory(ctx, remaining[0])
-		restore()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(comparePolicy("after fallback removal"), remaining[0]) {
-			t.Fatal("removed directory is still tracked")
-		}
 	}
 	t.Logf("public strict directory release: path=%s original peer=%s two original CID/StartedAt/watcher sessions preserved; real lost reply reconciled without another delete; other three paths copied bytes while removed path stayed absent; same-path re-add superseded old receipt and copied independent checkpoints", selected, expected.PeerID)
 }

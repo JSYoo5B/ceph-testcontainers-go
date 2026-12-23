@@ -607,7 +607,7 @@ func cephFSDirectoryAdditionLog(t *testing.T, stage string, status cephfsmirror.
 	t.Logf("CEPHFS_DIRECTORY_ADDITION_NATIVE %s", data)
 }
 
-//testdouble:exec-wrapper
+// Interrupt the policy readback on the separate rados client.
 type directoryKeyFault struct {
 	testcontainers.Container
 	refusal *cephFSRefusedDirectoryAdd
