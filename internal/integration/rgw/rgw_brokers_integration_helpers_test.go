@@ -69,9 +69,9 @@ func startBroker(t *testing.T, ctx context.Context, c *ceph.Container, host bool
 		b.endpoint = "amqp://tester:" + b.password + "@" + addr
 		opts = append(opts, tc.WithExposedPorts("15672/tcp"), binding, tc.WithEnv(map[string]string{"RABBITMQ_DEFAULT_USER": "tester", "RABBITMQ_DEFAULT_PASS": b.password}), tc.WithWaitStrategy(wait.ForHTTP("/api/overview").WithPort("15672/tcp").WithBasicAuth("tester", b.password)))
 	}
-	var err error
-	b.Container, err = tc.Run(ctx, image, opts...)
-	tc.CleanupContainer(t, b.Container)
+	ctr, err := tc.Run(ctx, image, opts...)
+	b.Container = ctr
+	cleanupService(t, ctr, b.password)
 	if err != nil {
 		t.Fatalf("start %s broker: %s", kind, serviceDiagnostic(err.Error(), b.password))
 	}
