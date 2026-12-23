@@ -118,6 +118,9 @@ func (g *SyncGroup) WaitBucketSyncReady(ctx context.Context, pipeID, sourceZone,
 		attempt, stop := context.WithTimeout(ctx, 30*time.Second)
 		if err := clusterutil.LockMutex(attempt, &f.topologyMu); err != nil {
 			stop()
+			if ctx.Err() == nil {
+				continue
+			}
 			return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w", err)
 		}
 		if err := f.checkBucketWaitOwnership(g, checkpoint, policy); err != nil {

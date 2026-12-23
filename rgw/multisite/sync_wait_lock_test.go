@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -30,6 +31,13 @@ func assertRGWReadinessReleasesTopology(t *testing.T, f *Fixture, observed <-cha
 		t.Fatalf("readiness wait retained topology lock between samples: %v (wait: %v)", err, waitErr)
 	}
 	// Termination must invalidate a captured wait on its next sample.
+	time.Sleep(35 * time.Second)
+	select {
+	case err := <-done:
+		f.topologyMu.Unlock()
+		t.Fatalf("lock contention ended wait: %v", err)
+	default:
+	}
 	f.closed = true
 	f.topologyMu.Unlock()
 	select {
@@ -45,7 +53,8 @@ func assertRGWReadinessReleasesTopology(t *testing.T, f *Fixture, observed <-cha
 }
 
 func TestRGWReadinessWaitsReleaseTopologyBetweenSamples(t *testing.T) {
-	t.Run("zone sync", func(t *testing.T) {
+	run := func(name string, fn func(*testing.T)) { t.Run(name, func(t *testing.T) { synctest.Test(t, fn) }) }
+	run("zone sync", func(t *testing.T) {
 		f, cli, _, _ := newRGWSyncTestFixture()
 		cli.metadataOutput = rgwReadyMetadata
 		cli.humanOutput = strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 1 shards", 1)
@@ -63,7 +72,7 @@ func TestRGWReadinessWaitsReleaseTopologyBetweenSamples(t *testing.T) {
 			return err
 		})
 	})
-	t.Run("bucket sync", func(t *testing.T) {
+	run("bucket sync", func(t *testing.T) {
 		f, cli, group := newRGWSyncBucketStatusFixture(t)
 		cli.bucketStatusOutput = strings.Replace(rgwReadyBucketStatus, `"behind_shards":[]`, `"behind_shards":[{"shard_id":0,"shard_marker":"lag"}]`, 1)
 		observed := make(chan struct{}, 1)
@@ -80,7 +89,7 @@ func TestRGWReadinessWaitsReleaseTopologyBetweenSamples(t *testing.T) {
 			return err
 		})
 	})
-	t.Run("bucket policy", func(t *testing.T) {
+	run("bucket policy", func(t *testing.T) {
 		f, cli, group := newRGWPolicyImportFixture(t)
 		cli.policyLagReads = 100
 		observed := make(chan struct{}, 1)

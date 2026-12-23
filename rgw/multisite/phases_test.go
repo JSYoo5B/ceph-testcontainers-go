@@ -535,7 +535,7 @@ func TestRGWMetadataBootstrapWaitsOnlyForRunningSecondaries(t *testing.T) {
 	ready.replies["metadata sync status --format json"] = `{"sync_status":{"info":{"status":"building-full-sync-maps","num_shards":1}}}`
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := f.realm.waitZoneMetadataBootstrap(ctx, states[0], states); err == nil || !strings.Contains(err.Error(), "did not complete") {
+	if err := f.realm.waitZoneMetadataBootstrap(ctx, states[0], states); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "did not complete") {
 		t.Fatalf("an unfinished bootstrap was accepted after cancellation: %v", err)
 	}
 }

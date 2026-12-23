@@ -76,11 +76,16 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		last, fatal, readErr := target.lockedSample(attempt)
 		stop()
 		if errors.Is(readErr, errSampleLock) {
+			if ctx.Err() == nil {
+				continue
+			}
 			return status, fmt.Errorf("wait RGW bucket policy import: %w", readErr)
 		}
-		status = last
+		if readErr == nil || fatal {
+			status = last
+		}
 		if err := ctx.Err(); err != nil {
-			return last, fmt.Errorf("wait RGW bucket policy import: %w", err)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", err)
 		}
 		if fatal {
 			return last, readErr
@@ -90,7 +95,7 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		}
 		select {
 		case <-ctx.Done():
-			return last, fmt.Errorf("wait RGW bucket policy import: %w; period_imported=%t policy_imported=%t buckets_imported=%t", ctx.Err(), last.PeriodImported, last.PolicyImported, last.BucketsImported)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w; period_imported=%t policy_imported=%t buckets_imported=%t", ctx.Err(), status.PeriodImported, status.PolicyImported, status.BucketsImported)
 		case <-time.After(time.Second):
 		}
 	}

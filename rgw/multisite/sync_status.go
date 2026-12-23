@@ -128,6 +128,9 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, 30*time.Second)
 		if err := clusterutil.LockMutex(attemptCtx, &f.topologyMu); err != nil {
 			attemptCancel()
+			if ctx.Err() == nil {
+				continue
+			}
 			return expired(err)
 		}
 		if err := f.checkSyncWaitPins(pins); err != nil {

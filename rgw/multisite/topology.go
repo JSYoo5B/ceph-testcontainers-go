@@ -813,7 +813,7 @@ func (f *Fixture) waitZonePeriods(ctx context.Context, master *rgwZoneState, sta
 		}
 		select {
 		case <-ctx.Done():
-			return last
+			return errors.Join(ctx.Err(), last)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -896,7 +896,7 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 			last = err
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, last)
+				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, errors.Join(ctx.Err(), last))
 			case <-time.After(time.Second):
 			}
 		}
