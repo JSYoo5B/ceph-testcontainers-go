@@ -54,9 +54,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 type result struct {
+	Status    int
+	Code      string
 	Operation string `json:"operation"`
 	// Role, with -role-arn, is assumed when STS issued temporary credentials
 	// for the role and refused when it refused the AssumeRole request;
@@ -94,8 +97,9 @@ func main() {
 	flag.StringVar(&caFile, "ca-file", "", "PEM certificates that alone verify an https endpoint")
 	hold := flag.Bool("hold", false, "read one line per GET using the initial session")
 	flag.Parse()
+	web := os.Getenv("TC_WEB_TOKEN")
 	access, secret := os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY")
-	if endpoint == "" || region == "" || bucket == "" || (object == "" && operation != "create-bucket") || access == "" || secret == "" || (operation != "get" && operation != "put" && operation != "create-bucket") {
+	if endpoint == "" || region == "" || bucket == "" || (object == "" && operation != "create-bucket") || (web == "" && (access == "" || secret == "")) || (operation != "get" && operation != "put" && operation != "create-bucket") {
 		fmt.Fprintln(os.Stderr, "s3 probe: -endpoint, -region, -bucket, -object, -operation create-bucket|get|put and the AWS key environment are required")
 		os.Exit(2)
 	}
@@ -104,11 +108,38 @@ func main() {
 		fmt.Fprintf(os.Stderr, "s3 probe: %v\n", err)
 		os.Exit(2)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	limit := time.Minute
+	if web != "" {
+		limit = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out := result{Operation: operation, SDK: sdkVersion()}
 	token := ""
-	if roleARN != "" {
+	if web != "" {
+		session, err := sts.New(sts.Options{BaseEndpoint: aws.String(endpoint), Region: region, RetryMaxAttempts: 1, HTTPClient: transport}).AssumeRoleWithWebIdentity(ctx, &sts.AssumeRoleWithWebIdentityInput{RoleArn: &roleARN, RoleSessionName: aws.String("service"), WebIdentityToken: &web})
+		if err != nil {
+			var response *smithyhttp.ResponseError
+			var api smithy.APIError
+			if !errors.As(err, &response) || !errors.As(err, &api) {
+				os.Exit(1)
+			}
+			out.Status, out.Code = response.HTTPStatusCode(), api.ErrorCode()
+			if json.NewEncoder(os.Stdout).Encode(out) != nil {
+				os.Exit(1)
+			}
+			return
+		}
+		c := session.Credentials
+		if c == nil {
+			os.Exit(1)
+		}
+		access, secret, token = aws.ToString(c.AccessKeyId), aws.ToString(c.SecretAccessKey), aws.ToString(c.SessionToken)
+		if access == "" || secret == "" || token == "" {
+			os.Exit(1)
+		}
+		out.Role = "assumed"
+	} else if roleARN != "" {
 		assumed, err := sts.New(sts.Options{
 			BaseEndpoint:     aws.String(endpoint),
 			Region:           region,
@@ -163,7 +194,11 @@ func main() {
 		out.Operation = "get"
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
-			request(ctx, client, out, "get", bucket, object, data)
+			key := object
+			if web != "" {
+				key = scanner.Text()
+			}
+			request(ctx, client, out, "get", bucket, key, data)
 		}
 		return
 	}
@@ -196,6 +231,10 @@ func request(ctx context.Context, client *s3.Client, out result, operation, buck
 		out.SHA256 = hex.EncodeToString(sum[:])
 	case errors.As(err, &apiErr) && refusedCodes[apiErr.ErrorCode()] && (out.Role != "assumed" || apiErr.ErrorCode() == "AccessDenied"):
 		out.Outcome = "refused"
+		var response *smithyhttp.ResponseError
+		if errors.As(err, &response) {
+			out.Status = response.HTTPStatusCode()
+		}
 	case untrusted(err):
 		out.Outcome = "untrusted"
 	default:
