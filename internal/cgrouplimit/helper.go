@@ -102,7 +102,7 @@ func Run[T any](ctx context.Context, helper testcontainers.Container, name strin
 	if err != nil {
 		return zero, err
 	}
-	raw, err := result.HelperLine(name + " helper")
+	raw, err := result.HelperLine(name+" helper", servicehook.NativeFailure)
 	if err != nil {
 		return zero, err
 	}

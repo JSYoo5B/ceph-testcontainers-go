@@ -595,7 +595,7 @@ func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.C
 		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
 	}
 	if code != 0 {
-		return fmt.Errorf("write %s keyring %s: mv exited %d", daemon, path, code)
+		return fmt.Errorf("write %s keyring %s: %w", daemon, path, nativeFailure("mv", code, nil, nil))
 	}
 	return nil
 }

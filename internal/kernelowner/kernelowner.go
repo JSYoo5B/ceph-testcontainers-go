@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -119,7 +120,7 @@ func Run(ctx context.Context, helper testcontainers.Container, label string, lim
 	if err != nil {
 		return Reply{}, err
 	}
-	raw, err := result.HelperLine(label)
+	raw, err := result.HelperLine(label, servicehook.NativeFailure)
 	if err != nil {
 		return Reply{}, err
 	}

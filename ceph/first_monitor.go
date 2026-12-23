@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -171,7 +172,7 @@ func (c *Container) monitorEnvironment(fsid string) map[string]string {
 // detectKeyTypeOption reports whether ctr's ceph-authtool accepts --key-type.
 // Its usage text lists the option when it does.
 func detectKeyTypeOption(ctx context.Context, ctr testcontainers.Container) (bool, error) {
-	_, reader, err := ctr.Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
+	code, reader, err := ctr.Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
 	if err != nil {
 		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
 	}
@@ -179,7 +180,17 @@ func detectKeyTypeOption(ctx context.Context, ctr testcontainers.Container) (boo
 	if err != nil {
 		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
 	}
-	return strings.Contains(string(usage), "--key-type"), nil
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	text := strings.TrimSpace(string(usage))
+	if code != 0 && code != 1 || !strings.HasPrefix(text, "usage: ceph-authtool ") {
+		if code != 0 {
+			return false, fmt.Errorf("inspect ceph-authtool options: %w", nativeFailure("ceph-authtool", code, nil, nil))
+		}
+		return false, errors.New("inspect ceph-authtool options: missing usage text")
+	}
+	return strings.Contains(text, "--key-type"), nil
 }
 
 // containerImageID returns the ID of the image that ctr runs, or "" when it

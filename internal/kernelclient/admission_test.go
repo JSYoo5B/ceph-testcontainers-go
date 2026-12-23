@@ -96,8 +96,8 @@ func TestAdmit(t *testing.T) {
 			kind              error
 		}{
 			"ready":                         {valid, 0, 0, "", nil},
-			"nonzero with valid output":     {valid, 0, 7, "probe exited 7", nil},
-			"nonzero with malformed output": {"{", 0, 7, "probe exited 7", nil},
+			"nonzero with valid output":     {valid, 0, 7, "probe: python3 exited 7", ceph.ErrNativeFailure},
+			"nonzero with malformed output": {"{", 0, 7, "probe: python3 exited 7", ceph.ErrNativeFailure},
 			"malformed":                     {"{", 0, 0, "invalid kernel client probe output", nil},
 			"unavailable":                   {report(Unavailable, CauseNoSysAdmin), 0, 0, string(client.Public(GatePrivileges)) + " is unavailable (no-sys-admin)" + refusal, ceph.ErrEnvironmentUnavailable},
 			"unknown":                       {report(Unknown, CauseUnreadable), 0, 0, string(client.Public(GatePrivileges)) + " is unknown (unreadable)" + refusal, ceph.ErrNativeFailure},
@@ -108,6 +108,11 @@ func TestAdmit(t *testing.T) {
 				err := client.Admit(t.Context(), fixture.op, h)
 				if (err == nil) != (tc.want == "") || err != nil && (!strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), fixture.op)) {
 					t.Fatalf("Admit returned %v, want %q", err, tc.want)
+				}
+				if tc.child != 0 {
+					if exit, ok := errors.AsType[*ceph.NativeFailure](err); !ok || exit.ExitCode != tc.child || exit.Program != "python3" {
+						t.Fatalf("missing native exit: %v", err)
+					}
 				}
 				if tc.kind != nil && !errors.Is(err, tc.kind) {
 					t.Errorf("missing %v: %v", tc.kind, err)

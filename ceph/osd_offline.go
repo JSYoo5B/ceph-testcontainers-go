@@ -237,7 +237,10 @@ os.close(fd)`
 		return err
 	}
 	if r.ExitCode != 0 {
-		return fmt.Errorf("grow osd.%d block: exit %d: %s", d.id, r.ExitCode, r.Stderr)
+		if strings.TrimSpace(string(r.Stderr)) == "block identity changed" {
+			return invalidRequest("grow osd.%d block: block identity changed", d.id)
+		}
+		return fmt.Errorf("grow osd.%d block: %w", d.id, nativeFailure("python3", r.ExitCode, nil, r.Stderr))
 	}
 	expected := d.store
 	expected.block = inode + ":" + target

@@ -353,8 +353,13 @@ func nativeFailure(program string, exitCode int, stdout, stderr []byte) *NativeF
 
 // nativeErrno returns the errno that line reports, or "".
 func nativeErrno(line string) string {
-	if match := cephErrnoPattern.FindStringSubmatch(line); match != nil && knownErrno(match[1]) {
-		return match[1]
+	if match := cephErrnoPattern.FindStringSubmatch(line); match != nil {
+		if match[1] == "ENOTSUP" {
+			return "EOPNOTSUPP"
+		}
+		if knownErrno(match[1]) {
+			return match[1]
+		}
 	}
 	// The tools print the errno last, after names of the request that can
 	// look like one.

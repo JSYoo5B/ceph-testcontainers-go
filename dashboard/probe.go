@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
@@ -161,7 +162,7 @@ func runProbe(ctx context.Context, c *ceph.Container, url, want, username, passw
 		return probeReport{LoginPending: admitted && !errors.Is(err, ceph.ErrInvalidRequest) && !errors.Is(err, ceph.ErrImageCapability)}, err
 	}
 	if result.ExitCode != 0 {
-		return probeReport{LoginPending: true}, fmt.Errorf("dashboard readiness probe exited %d", result.ExitCode)
+		return probeReport{LoginPending: true}, fmt.Errorf("dashboard readiness probe: %w", servicehook.NativeFailure("python3", result.ExitCode, nil, nil))
 	}
 	report, err := decodeProbeReport(result.Stdout)
 	if err != nil {

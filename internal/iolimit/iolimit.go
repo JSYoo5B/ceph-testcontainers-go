@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -63,7 +64,7 @@ func Device(ctx context.Context, target testcontainers.Container, path string) (
 	if err != nil {
 		return Request{}, err
 	}
-	raw, err := result.HelperLine("resolve I/O backing device")
+	raw, err := result.HelperLine("resolve I/O backing device", servicehook.NativeFailure)
 	if err != nil {
 		return Request{}, err
 	}
