@@ -105,9 +105,8 @@ type DirectoryRemovalDaemonStatus struct {
 // remove every owned daemon with Daemon.Remove and call the receipt's
 // AcknowledgeProcessQuiescence. This does not establish Released.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls. The fixture has no omap fallback. If the active source MGR does not
-// list it, BeginDirectoryRemoval returns ceph.ErrNotImplemented before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:condition,lifetime
 func (mirror *Container) BeginDirectoryRemoval(ctx context.Context, directory string) (*DirectoryRemoval, error) {
@@ -142,9 +141,6 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	}
 	if len(mirror.roster.daemons) == 0 {
 		return nil, cephFSObserveGuard("strict CephFS directory removal requires a live owned daemon cohort")
-	}
-	if err := mirror.requireDirectoryList(ctx, "begin CephFS directory removal"); err != nil {
-		return nil, err
 	}
 	scope, err := mirror.captureOriginalScope(ctx, "CephFS directory removal", mirror.peer.id, readClusters)
 	if err != nil {
@@ -267,7 +263,7 @@ func (r *DirectoryRemoval) peerPolicy(ctx context.Context) error {
 }
 
 func (r *DirectoryRemoval) policy(ctx context.Context) (bool, error) {
-	seen, err := r.scope.directoryPolicy(ctx, "directory removal")
+	seen, err := r.scope.directoryPolicy(ctx, "directory removal", r.directory)
 	if err != nil {
 		return false, err
 	}
@@ -280,6 +276,9 @@ func decodeCephFSDirectoryPolicy(data []byte) (map[string]bool, error) {
 	if json.Unmarshal(data, &paths) != nil || paths == nil {
 		return nil, cephFSObserveGuard("decode CephFS directory policy array")
 	}
+	return directoryPolicySet(paths)
+}
+func directoryPolicySet(paths []string) (map[string]bool, error) {
 	seen := make(map[string]bool)
 	for _, directory := range paths {
 		canonical, err := normalizeMirrorDirectory(directory)

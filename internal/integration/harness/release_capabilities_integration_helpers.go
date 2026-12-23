@@ -78,11 +78,6 @@ const (
 	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
 	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
 	CapabilityCephFSMkdirNotDir capabilityID = "CephFS mkdir under mode 0640 file returns ENOTDIR"
-	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
-	// filesystem's native mirroring policy (observed on Reef 18.2.8 and from Squid 19.2.4).
-	// Without it the mirror fixture refuses the directory operations that
-	// read the policy.
-	CapabilityCephFSMirrorDirectoryList capabilityID = "directory policy lookup without fs snapshot mirror ls"
 	// CapabilityCephFSPausePurging is the volumes module option
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
 	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
@@ -252,14 +247,6 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		Observed:   map[string]bool{"18.2.8": false},
-	},
-	CapabilityCephFSMirrorDirectoryList: {
-		ID:          CapabilityCephFSMirrorDirectoryList,
-		Releases:    map[int]bool{19: true, 20: true, 21: true},
-		Observed:    map[string]bool{"17.2.8": false, "18.2.8": true},
-		FirstPatch:  map[int]int{19: 4},
-		refusal:     "which the active MGR does not list",
-		refusalKind: ceph.ErrNotImplemented,
 	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,

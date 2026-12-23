@@ -83,12 +83,6 @@ def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
 
 
 class QuiescenceCoverageTests(unittest.TestCase):
-    def test_directory_refusal_matches_the_go_producer(self):
-        harness = Path(__file__).resolve().parents[2] / "internal/integration/harness"
-        source = (harness / "release_capabilities_integration_helpers.go").read_text()
-        values = re.findall(r'(?m)^\s*CapabilityCephFSMirrorDirectoryList\s+capabilityID\s*=\s*"([^"]+)"', source)
-        self.assertEqual(values, [checker.REFUSAL_CAPABILITY])
-
     def test_retained_producer_source_and_actual_preorder_are_bound(self):
         provenance = json.loads(PROVENANCE.read_text())
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(), provenance["fixture_sha256"])
@@ -242,12 +236,12 @@ class QuiescenceCoverageTests(unittest.TestCase):
         self.assertTrue(checker.valid_started_at("0001-01-01T00:00:00.000000001Z"))
         self.assertTrue(checker.valid_started_at("2026-10-08T11:41:03.123456789+23:59"))
 
-    def test_a_directory_release_refusal_is_the_whole_leaf_only_after_the_initial_bytes(self):
+    def test_a_directory_release_refusal_cannot_replace_the_history(self):
         markers = (checker.BYTES_MARKER, checker.ABSENCE_MARKER, checker.EVIDENCE_MARKER)
         case = "process-quiescence-bridge-directory"
         refused = refused_leaf_log(native_leaf_log(case), case, None, markers)
         result = checker.validate(refused, case)
-        self.assertTrue(result["passed"], result)
+        self.assertFalse(result["passed"], result)
         self.assertEqual(len(result["release_refusals"]), 1)
         # A peer receipt is never refused, and the refusal never replaces
         # proofs once the original history has started or before the bytes.
@@ -270,7 +264,7 @@ class QuiescenceCoverageTests(unittest.TestCase):
         markers = (checker.BYTES_MARKER, checker.ABSENCE_MARKER, checker.EVIDENCE_MARKER)
         case = "process-quiescence-bridge-directory"
         for version in ("19.2.0", "19.2.1", "19.2.2"):
-            self.assertTrue(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"])
+            self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"])
         for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
             self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"], version)
 

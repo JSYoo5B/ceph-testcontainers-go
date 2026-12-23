@@ -18,6 +18,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -139,12 +140,38 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	// container, from Begin until the last observational Status. The reply fault
 	// sits in front of the source CLI counter only while Begin is retried.
 	// Neither replaces a native outcome.
-	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory removal", func(ctx context.Context) error {
-		_, err := mirror.BeginDirectoryRemoval(ctx, selected)
-		return err
-	}) {
-		return
+	words := []string{"fs", "snapshot", "mirror", "ls"}
+	listed, err := mgrcommand.Listed(ctx, source, words...)
+	if err != nil {
+		t.Fatal(err)
 	}
+	comparePolicy := func(stage string) []string {
+		t.Helper()
+		if !listed {
+			return nil
+		}
+		decode := func(data []byte, err error) []string {
+			t.Helper()
+			var paths []string
+			if err != nil || json.Unmarshal(data, &paths) != nil || paths == nil {
+				t.Fatalf("%s: %s %v", stage, data, err)
+			}
+			slices.Sort(paths)
+			return paths
+		}
+		for range 5 {
+			before := decode(source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", sourceFS.FilesystemName))
+			keys := decode(harness.CephFSDirectoryKeys(ctx, source, sourceFS))
+			after := decode(source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", sourceFS.FilesystemName))
+			if slices.Equal(before, after) && slices.Equal(keys, after) {
+				t.Logf("%s: ls and omap agree on %q", stage, after)
+				return after
+			}
+		}
+		t.Fatalf("%s: ls and omap did not converge", stage)
+		return nil
+	}
+	comparePolicy("registered")
 	sourceCounters, restoreSource := cephFSInstallMutationCounters(t, ctx, source)
 	destinationCounters, restoreDestination := cephFSInstallMutationCounters(t, ctx, destination)
 	sourceCounter := sourceCounters.control
@@ -161,6 +188,7 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	if receipt == nil || !errors.Is(removeErr, errCephFSDirectoryRemoveReplyLost) || fault.removals.Load() != 1 || !fault.lost.Load() {
 		t.Fatalf("real native lost reply did not retain receipt: calls=%d error=%v", fault.removals.Load(), removeErr)
 	}
+	comparePolicy("remove dispatched")
 	beforeGate := fault.commands.Load()
 	if err := mirror.RebalanceDirectories(ctx); err == nil || fault.commands.Load() != beforeGate {
 		t.Fatal("pending directory release allowed cohort/policy overlap")
@@ -223,6 +251,7 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	waitCheckpoints(remaining, pending)
 	cephFSVerifyDirectoryRemovalSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, probe, "verify", "while-directory-removed", remaining)
 	cephFSAssertRemovedDirectorySnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, probe, selected, "while-directory-removed", 10*time.Second)
+	comparePolicy("purged")
 	if err := mirror.AddDirectory(ctx, selected); err != nil {
 		t.Fatal("released receipt did not release same-path registration gate", err)
 	}
@@ -233,6 +262,7 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	})
 	restoreSource()
 	restoreDestination()
+	comparePolicy("registered again")
 	waitCheckpoints(directories, pending)
 	harness.CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "while-directory-removed")
 	fresh := checkpoint("after-directory-readd")
@@ -250,7 +280,7 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 		t.Fatalf("expected a lost reply to the explicit remove: %v", err)
 	}
 	for {
-		paths, err := source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", sourceFS.FilesystemName)
+		paths, err := harness.CephFSDirectoryList(ctx, source, sourceFS)
 		var tracked []string
 		if err != nil || json.Unmarshal(paths, &tracked) != nil || tracked == nil {
 			t.Fatalf("read native directory policy after explicit remove: %s, %v", paths, err)
@@ -282,7 +312,7 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	if n := undispatched.removals.Load(); n != 1 {
 		t.Fatalf("remove attempts on pending path %q: got %d, want 1", remaining[0], n)
 	}
-	raw, err := source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", sourceFS.FilesystemName)
+	raw, err := harness.CephFSDirectoryList(ctx, source, sourceFS)
 	var tracked []string
 	if err != nil || json.Unmarshal(raw, &tracked) != nil || tracked == nil {
 		t.Fatalf("read rebalanced directory policy: %s, %v", raw, err)
@@ -290,6 +320,17 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	slices.Sort(tracked)
 	if !slices.Equal(tracked, slices.Sorted(slices.Values(remaining))) || !slices.Equal(mirror.RegisteredDirectories(), remaining) || legacyFault.removals.Load() != 1 {
 		t.Fatalf("explicitly removed path %q after rebalance: native %v, fixture %v, expected %v, removes %d", selected, tracked, mirror.RegisteredDirectories(), remaining, legacyFault.removals.Load())
+	}
+	if listed {
+		restore := mgrcommand.Hide(source, words...)
+		err := mirror.RemoveDirectory(ctx, remaining[0])
+		restore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(comparePolicy("after fallback removal"), remaining[0]) {
+			t.Fatal("removed directory is still tracked")
+		}
 	}
 	t.Logf("public strict directory release: path=%s original peer=%s two original CID/StartedAt/watcher sessions preserved; real lost reply reconciled without another delete; other three paths copied bytes while removed path stayed absent; same-path re-add superseded old receipt and copied independent checkpoints", selected, expected.PeerID)
 }

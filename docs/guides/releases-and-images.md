@@ -88,6 +88,8 @@ only what has been run on it is known:
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
   19.2.4. Without the first, the fixture looks up the frozen UUID
   in the [snapshot directory](cephfs-subvolume.md) through libcephfs.
+  Without the second, it reads [mirror policy](cephfs-mirror.md) from
+  the metadata pool and confirms missing known paths with `dirmap`.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.

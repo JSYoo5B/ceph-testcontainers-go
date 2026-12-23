@@ -6,14 +6,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/pkg/stdcopy"
 
@@ -25,6 +26,8 @@ import (
 // seam; public Begin separately rejects missing original templates. No native
 // FSID is adopted in production and no runtime test helper is exported.
 type directoryRemovalControlFake struct {
+	legacy   bool
+	keyError error
 	*peerRemovalControlFake
 	directories                     []string
 	policyOverride, mappingOverride string
@@ -55,6 +58,13 @@ func (f *directoryRemovalControlFake) Exec(ctx context.Context, args []string, o
 	}
 	var out string
 	switch {
+	case len(a) == 5 && a[0] == "rados" && a[3] == "listomapkeys":
+		if f.keyError != nil {
+			return 0, nil, f.keyError
+		}
+		for _, dir := range f.directories {
+			out += "dir_map_" + dir + "\n"
+		}
 	case slices.Equal(a, []string{"fs", "snapshot", "mirror", "ls", "source"}):
 		out = f.policyOverride
 		if out == "" {
@@ -67,7 +77,7 @@ func (f *directoryRemovalControlFake) Exec(ctx context.Context, args []string, o
 			}
 			out += "]"
 		}
-	case len(a) == 6 && slices.Equal(a[:5], []string{"fs", "snapshot", "mirror", "dirmap", "source"}) && a[5] != "/owned" && f.states != nil && !slices.Contains(f.directories, a[5]):
+	case len(a) == 6 && slices.Equal(a[:5], []string{"fs", "snapshot", "mirror", "dirmap", "source"}) && (a[5] != "/owned" || f.legacy) && f.states != nil && !slices.Contains(f.directories, a[5]):
 		f.calls = append(f.calls, slices.Clone(args))
 		return 2, directoryRemovalStderr("Error ENOENT: " + a[5] + " is not tracked\n"), nil
 	case len(a) == 6 && slices.Equal(a[:5], []string{"fs", "snapshot", "mirror", "dirmap", "source"}) && (a[5] == "/owned" || slices.Contains(f.directories, a[5])):
@@ -1095,10 +1105,7 @@ func TestCephFSDirectoryRebalanceRejectsReplacementBeforeDispatch(t *testing.T) 
 	}
 }
 
-// A source MGR whose mirroring module cannot list the directory policy
-// (Squid before 19.2.4) refuses every operation that reads the policy before
-// any native policy command.
-func TestCephFSDirectoryPolicyOperationsRefuseAManagerWithoutDirectoryList(t *testing.T) {
+func TestCephFSDirectoryPolicyOperationsWithoutDirectoryList(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// mutate reports whether the operation returned a receipt.
@@ -1121,21 +1128,63 @@ func TestCephFSDirectoryPolicyOperationsRefuseAManagerWithoutDirectoryList(t *te
 			testhelper.TestSetCephVersion(m.pair.source, "19.2.3")
 			source.managerCommands = `{"cmd000":{"sig":["fs","snapshot","mirror","dirmap",{"name":"fs_name","type":"CephString"},{"name":"path","type":"CephString"}],"help":""}}`
 			source.calls = nil
+			source.legacy = true
+			source.states = map[string]string{}
+			source.applyRemoval = true
+			source.applyAdd = true
 			receipt, err := tc.mutate(m, t.Context())
-			var refusal *ceph.OperationError
-			if receipt || !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrNotImplemented) || errors.Is(err, ceph.ErrUnsupported) || refusal.Kind != ceph.ErrNotImplemented ||
-				refusal.Target != "source cluster" || refusal.Version != "19.2.3" || refusal.Capability != "directory policy lookup without fs snapshot mirror ls" ||
-				!strings.Contains(err.Error(), "Squid 19.2.4 and later") {
-				t.Fatalf("refusal = %v, receipt %t", err, receipt)
-			}
-			if source.adds != 0 || source.removals != 0 || !m.directories.owns("/owned") || m.directories.releasePending("/owned") || m.directories.generation("/owned") != 1 {
-				t.Fatalf("a refused operation changed policy or ownership: adds=%d, removes=%d, ownership=%+v", source.adds, source.removals, m.directories)
-			}
-			for _, call := range source.calls {
-				if slices.Contains(call, "mirror") {
-					t.Fatalf("a refused operation reached a mirroring command: %q", call)
-				}
+			if err != nil || receipt != strings.HasPrefix(tc.name, "begin-") {
+				t.Fatalf("receipt=%v err=%v", receipt, err)
 			}
 		})
+	}
+}
+
+func TestDecodeDirectoryKeys(t *testing.T) {
+	for _, invalid := range []string{"foreign", "dir_map_/a\nb", "dir_map_/a/../b", "dir_map_/a\ndir_map_/a", "dir_map_"} {
+		if _, err := decodeDirectoryKeys([]byte(invalid)); !errors.Is(err, errCephFSObservationGuard) {
+			t.Errorf("accepted %q: %v", invalid, err)
+		}
+	}
+	for raw, count := range map[string]int{"": 0, "instance_42\ndir_map_/a\n": 1} {
+		got, err := decodeDirectoryKeys([]byte(raw))
+		if err != nil || len(got) != count || count == 1 && !got["/a"] {
+			t.Fatalf("%q: %v, %v", raw, got, err)
+		}
+	}
+}
+
+func TestDirectoryPolicyWithoutList(t *testing.T) {
+	m, source, _, _, _ := newDirectoryRemovalFixture()
+	defer mgrcommand.Hide(m.pair.source, directoryListCommand...)()
+	source.directories = []string{"/foreign", "/present"}
+	source.states = map[string]string{}
+	source.calls = nil
+	read := func() (map[string]bool, error) {
+		return readDirectoryPolicy(t.Context(), m.pair, "test policy", []string{"/owned", "/gone", "/present"})
+	}
+	got, err := read()
+	if err != nil || !maps.Equal(got, map[string]bool{"/foreign": true, "/owned": true, "/present": true}) {
+		t.Fatalf("window: %v %v", got, err)
+	}
+	var reads []string
+	for _, a := range source.calls {
+		if slices.Contains(a, "listomapkeys") {
+			reads = append(reads, "omap")
+		}
+		if slices.Contains(a, "dirmap") {
+			reads = append(reads, a[len(a)-1])
+		}
+	}
+	if !slices.Equal(reads, []string{"omap", "/owned", "/gone"}) {
+		t.Fatalf("read order %q", reads)
+	}
+	source.mappingOverride = "malformed"
+	if got, err := read(); err == nil || got != nil {
+		t.Fatalf("mapping failure: %v %v", got, err)
+	}
+	source.keyError = errors.New("index unavailable")
+	if got, err := read(); !errors.Is(err, source.keyError) || got != nil {
+		t.Fatalf("missing index: %v %v", got, err)
 	}
 }

@@ -211,11 +211,11 @@ class RecoveryCoverageTests(unittest.TestCase):
         for key, value in (("original_removals", 2), ("kind", "directory"), ("stage", "unknown")):
             self.assert_rejected(mutate_proof(self.log, checker.REPLAY_MARKER, lambda proof: proof.update({key: value})))
 
-    def test_a_directory_release_refusal_is_the_whole_leaf_only_after_the_initial_bytes(self):
+    def test_a_directory_release_refusal_cannot_replace_the_history(self):
         case = "process-recovery-bridge-directory"
         refused = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS)
         result = checker.validate(refused, case)
-        self.assertTrue(result["passed"], result)
+        self.assertFalse(result["passed"], result)
         self.assertEqual(len(result["release_refusals"]), 1)
         peer = "process-recovery-bridge-peer"
         self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(peer), peer, checker.required_leaf,
@@ -236,7 +236,7 @@ class RecoveryCoverageTests(unittest.TestCase):
         case = "process-recovery-bridge-directory"
         for version in ("19.2.0", "19.2.1", "19.2.2"):
             log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
-            self.assertTrue(checker.validate(log, case)["passed"])
+            self.assertFalse(checker.validate(log, case)["passed"])
         for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
             log = refused_leaf_log(native_leaf_log(case), case, checker.required_leaf, checker.PROOF_MARKERS, version)
             self.assertFalse(checker.validate(log, case)["passed"], version)

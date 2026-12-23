@@ -17,7 +17,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -1010,9 +1009,8 @@ func (mirror *Container) AddDirectory(ctx context.Context, directory string) err
 // retryable error naming the native state while the policy still tracks the
 // path, even mapped, and succeeds once the path has left it.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls. The fixture has no omap fallback. If the active source MGR does not
-// list it, RemoveDirectory returns ceph.ErrNotImplemented before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:condition,lifetime
 func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) error {
@@ -1043,9 +1041,6 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 		return err
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
-		return err
-	}
-	if err := mirror.requireDirectoryList(ctx, fmt.Sprintf("remove CephFS mirror directory %q", directory)); err != nil {
 		return err
 	}
 	if mirror.directories.releasePending(directory) {
@@ -1105,9 +1100,8 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // directories meanwhile. Failover from a dead daemon to a survivor works
 // without it.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls. The fixture has no omap fallback. If the active source MGR does not
-// list it, RebalanceDirectories returns ceph.ErrNotImplemented before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:condition
 func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
@@ -1122,9 +1116,6 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
-		return err
-	}
-	if err := mirror.requireDirectoryList(ctx, "rebalance CephFS mirror directories"); err != nil {
 		return err
 	}
 	if len(mirror.directories.pendingRelease) != 0 {
@@ -1189,11 +1180,11 @@ func (mirror *Container) confirmDirectoryFilesystems(ctx context.Context) error 
 // confirmDirectoryAbsent checks the outcome of a previously dispatched remove
 // before another explicit mutation of the same path.
 func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory string) error {
-	tracked, err := mirror.nativePolicyDirectories(ctx)
+	tracked, err := readDirectoryPolicy(ctx, mirror.pair, "confirm directory absence", mirror.directories.known(directory))
 	if err != nil {
 		return err
 	}
-	if slices.Contains(tracked, directory) {
+	if tracked[directory] {
 		return uncertainRemoval(ctx, mirror, directory)
 	}
 	return mirror.confirmDirectoryFilesystems(ctx)
@@ -1205,34 +1196,10 @@ func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory s
 // directory that it still tracks until a daemon acknowledges the release.
 var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
 
-// requireDirectoryList refuses operation with ceph.ErrNotImplemented, before
-// any change, when the source cluster's active MGR does not list
-// directoryListCommand. The source cluster's command list is read once
-// and reused (see mgrcommand.Listed).
-func (mirror *Container) requireDirectoryList(ctx context.Context, operation string) error {
-	listed, err := mgrcommand.Listed(ctx, mirror.pair.source, directoryListCommand...)
-	if err != nil {
-		return fmt.Errorf("%s: source cluster: %w", operation, err)
-	}
-	if listed {
-		return nil
-	}
-	gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Op: operation, Target: "source cluster", Capability: "directory policy lookup without " + strings.Join(directoryListCommand, " "),
-		Err: errors.New("the fixture reads directory policy with fs snapshot mirror ls (Reef from 18.2.5, Squid 19.2.4 and later), which the active MGR does not list")}
-	if facts, err := ceph.FactsOf(mirror.pair.source); err == nil {
-		gap.Version = facts.CephVersion
-	}
-	return gap
-}
-
 // nativePolicyDirectories lists the directories that the source filesystem's
 // native mirroring policy tracks.
 func (mirror *Container) nativePolicyDirectories(ctx context.Context) ([]string, error) {
-	data, err := mirror.pair.source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", mirror.pair.sourceFilesystem)
-	if err != nil {
-		return nil, fmt.Errorf("list CephFS mirror directories: %w", err)
-	}
-	tracked, err := decodeCephFSDirectoryPolicy(data)
+	tracked, err := readDirectoryPolicy(ctx, mirror.pair, "list CephFS mirror directories", mirror.directories.known())
 	if err != nil {
 		return nil, err
 	}

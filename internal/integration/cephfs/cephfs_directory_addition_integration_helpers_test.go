@@ -19,6 +19,7 @@ import (
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -181,12 +182,6 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 		t.Fatalf("initial exact owned peer: %v %v", peers, err)
 	}
 	expected.PeerID = peers[0]
-	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "begin CephFS directory addition", func(ctx context.Context) error {
-		_, err := mirror.BeginDirectoryAddition(ctx, added)
-		return err
-	}) {
-		return
-	}
 	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: seed, Client: mirror.DestinationClientEntity, Site: site}
 	if err := policy.Capture(ctx); err != nil {
 		t.Fatal(err)
@@ -272,7 +267,21 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	for _, path := range []string{"/refused-add", outside} {
 		refusal := &cephFSRefusedDirectoryAdd{Container: counter, filesystem: sourceFS.FilesystemName, directory: path, keyring: readerKeyring}
 		source.Container = refusal
+		client, err := source.ClientContainer(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrapped := &directoryKeyFault{Container: client, refusal: refusal}
+		swapped, err := testhelper.TestSwapFeatureClient(ctx, source, client, wrapped)
+		if err != nil {
+			t.Fatal(err)
+		}
 		request, err := mirror.BeginDirectoryAddition(ctx, path)
+		if swapped {
+			if ok, restoreErr := testhelper.TestSwapFeatureClient(ctx, source, wrapped, client); restoreErr != nil || !ok {
+				t.Fatalf("restore policy reader: %v", restoreErr)
+			}
+		}
 		var nativeRefusal *ceph.NativeFailure
 		if request == nil || !errors.As(err, &nativeRefusal) || !errors.Is(err, errCephFSRefusalReadback) || nativeRefusal.ExitCode != 13 {
 			t.Fatalf("expected native permission refusal and interrupted readback: %v", err)
@@ -502,7 +511,7 @@ func (f *cephFSRefusedDirectoryAdd) Exec(ctx context.Context, args []string, opt
 		f.failRead.Store(true)
 		args = append(slices.Clone(args), "--name", "client.directory-add-reader", "--keyring", f.keyring)
 	}
-	if slices.Equal(native, []string{"fs", "snapshot", "mirror", "ls", f.filesystem}) && f.failRead.CompareAndSwap(true, false) {
+	if (slices.Equal(native, []string{"fs", "snapshot", "mirror", "ls", f.filesystem}) || slices.Contains(native, "listomapkeys")) && f.failRead.CompareAndSwap(true, false) {
 		return 0, nil, errCephFSRefusalReadback
 	}
 	return f.Container.Exec(ctx, args, opts...)
@@ -596,4 +605,17 @@ func cephFSDirectoryAdditionLog(t *testing.T, stage string, status cephfsmirror.
 		t.Fatal(err)
 	}
 	t.Logf("CEPHFS_DIRECTORY_ADDITION_NATIVE %s", data)
+}
+
+//testdouble:exec-wrapper
+type directoryKeyFault struct {
+	testcontainers.Container
+	refusal *cephFSRefusedDirectoryAdd
+}
+
+func (f *directoryKeyFault) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if slices.Contains(args, "listomapkeys") && f.refusal.failRead.CompareAndSwap(true, false) {
+		return 0, nil, errCephFSRefusalReadback
+	}
+	return f.Container.Exec(ctx, args, opts...)
 }

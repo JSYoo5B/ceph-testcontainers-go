@@ -80,13 +80,8 @@ func testCephFSDirectoryRemovalSerialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "remove CephFS mirror directory", func(ctx context.Context) error {
-		return mirror.RemoveDirectory(ctx, initial[0])
-	}) {
-		return
-	}
 	policy := func(ctx context.Context) ([]string, error) {
-		data, err := source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", sourceFS.FilesystemName)
+		data, err := harness.CephFSDirectoryList(ctx, source, sourceFS)
 		if err != nil {
 			return nil, err
 		}
