@@ -366,4 +366,24 @@ func TestOfflineLookupNeedsPython(t *testing.T) {
 	if err != nil || report.Images[0].Verdict() != StateUnavailable || ctr.terminated != 1 {
 		t.Fatalf("%+v %v", report, err)
 	}
+	for _, check := range report.Images[0].Checks {
+		if check.Key != CheckKeyImagePython && (check.State != StateNotRun || check.Source != SourceHelperProbe || !strings.Contains(check.Reason, "python3") || check.Guidance == "") {
+			t.Fatalf("dependent check: %+v", check)
+		}
+	}
+}
+
+func TestImageStartCategories(t *testing.T) {
+	for _, contract := range []ImageContract{ImageContractBlockIO, ImageContractZoneBoundary} {
+		for _, tc := range []struct{ failure, want, other error }{
+			{&pullError{errors.New("registry denied")}, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable},
+			{errors.New("start failed"), ceph.ErrEnvironmentUnavailable, ceph.ErrImageCapability},
+		} {
+			p := &testProbes{starts: []testStart{{err: tc.failure}, {err: tc.failure}}}
+			_, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "probe", Contract: contract}})
+			if !errors.Is(err, tc.want) || errors.Is(err, tc.other) || errors.Is(err, ceph.ErrNativeFailure) {
+				t.Errorf("%s %v: %v", contract, tc.failure, err)
+			}
+		}
+	}
 }

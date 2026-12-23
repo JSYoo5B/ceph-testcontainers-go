@@ -44,19 +44,25 @@ func (e *pullError) Unwrap() error { return e.err }
 
 // pullImage makes image present on the engine, pulling it when the engine
 // lacks it, so that a helper's start that follows creates and starts a
-// container only. Every failure is a *pullError.
+// container only. Only a failed pull or a still absent image is a *pullError.
 func pullImage(ctx context.Context, docker imageClient, image string) error {
 	_, err := docker.ImageInspect(ctx, image)
 	switch {
 	case err == nil:
 		return nil
 	case !errdefs.IsNotFound(err):
-		return &pullError{err}
+		return err
 	}
 	if err := docker.PullImage(ctx, image); err != nil {
+		if mobycl.IsErrConnectionFailed(err) {
+			return err
+		}
 		return &pullError{err}
 	}
 	if _, err := docker.ImageInspect(ctx, image); err != nil {
+		if !errdefs.IsNotFound(err) {
+			return err
+		}
 		return &pullError{err}
 	}
 	return nil

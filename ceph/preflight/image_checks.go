@@ -79,6 +79,14 @@ func imageOptions(contract ImageContract) []testcontainers.ContainerCustomizer {
 	}
 }
 
+func imageStartError(ctx context.Context, err error, op string) error {
+	kind := ceph.ErrEnvironmentUnavailable
+	if errors.As(err, new(*pullError)) {
+		kind = ceph.ErrImageCapability
+	}
+	return cause(ctx, err, kind, op)
+}
+
 func (c checker) observeImage(ctx context.Context, request ImageRequest, result *ImageResult, report *ImageReport) []error {
 	lifetime := &Report{}
 	r := &resources{report: lifetime}
@@ -90,7 +98,7 @@ func (c checker) observeImage(ctx context.Context, request ImageRequest, result 
 			imageAll(result, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
 		} else {
 			imageAll(result, StateUnknown, "", "the engine could not provide or start the image probe")
-			errs = append(errs, cause(ctx, err, ceph.ErrImageCapability, "start the image probe"))
+			errs = append(errs, imageStartError(ctx, err, "start the image probe"))
 		}
 		for i := range result.Checks {
 			result.Checks[i].Source = SourceHelperStart
@@ -294,6 +302,11 @@ func probeOfflineImage(ctx context.Context, helper probeContainer, result *Image
 	// The lookup itself requires Python. Leave dependent checks unrun.
 	for _, check := range result.Checks {
 		if check.Key == CheckKeyImagePython && check.State == StateUnavailable {
+			for _, dependent := range result.Checks {
+				if dependent.Key != CheckKeyImagePython {
+					imageSet(result, dependent.Key, StateNotRun, "", "executable lookup requires python3", "use an image with python3")
+				}
+			}
 			return nil
 		}
 	}

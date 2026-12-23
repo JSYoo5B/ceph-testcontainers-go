@@ -915,6 +915,10 @@ func (i *testImages) PullImage(context.Context, string) error {
 }
 
 func TestPullImage(t *testing.T) {
+	offline := errors.New("engine unavailable")
+	if err := pullImage(t.Context(), &testImages{inspectErr: offline}, "helper"); !errors.Is(err, offline) || errors.As(err, new(*pullError)) {
+		t.Fatalf("engine inspection: %v", err)
+	}
 	for name, tc := range map[string]struct {
 		images *testImages
 		pull   bool
@@ -923,7 +927,6 @@ func TestPullImage(t *testing.T) {
 		"pulled":            {&testImages{presentAfter: true}, false},
 		"pull refused":      {&testImages{pullErr: errdefs.ErrUnauthenticated.WithMessage("pull access denied")}, true},
 		"absent after pull": {&testImages{}, true},
-		"inspect failed":    {&testImages{inspectErr: errors.New("daemon error")}, true},
 	} {
 		err := pullImage(t.Context(), tc.images, "registry.example/helper:v1")
 		var pull *pullError

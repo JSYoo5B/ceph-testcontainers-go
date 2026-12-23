@@ -172,7 +172,7 @@ func (d dockerBridge) Remove(ctx context.Context) error { return d.bridge.Remove
 func provide(ctx context.Context, image string) error {
 	provider, err := testcontainers.NewDockerProvider()
 	if err != nil {
-		return &pullError{err}
+		return err
 	}
 	defer func() { _ = provider.Close() }()
 	return pullImage(ctx, providerImages{provider}, image)
