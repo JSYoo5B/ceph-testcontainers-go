@@ -57,6 +57,11 @@ See [Messenger client fixtures](messenger-client-fixtures.md).
 
 ## Rechecking a profile
 
+The incremental sync and journal polling profiles accept daemon releases
+19.2.7, 20.2.4, 20.2.5 and 21.2.1. Directory pins also accept 19.2.5.
+Other patches return `ceph.ErrNotImplemented`, except that RGW before
+Ceph 18 lacks the poll options and returns `ceph.ErrUnsupported`.
+
 The opt-in native tests keep the image, topology, data, concurrency and success
 polling fixed. They report phase and complete scenario wall time, actual daemon
 settings or worker consumption receipts, byte-level outcomes and cleanup:
@@ -69,6 +74,10 @@ settings or worker consumption receipts, byte-level outcomes and cleanup:
   poll age, initial enrollment separated from incremental replay.
 - `TestCephFSCloneTimingQualification`: deliberately injected pending windows,
   captured worker delay, cancellation, native collision failure and source data.
+
+The startup checks `TestRGWStartupPollTimingProfile`,
+`TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
+exercise the public profiles separately from the central configuration trials.
 
 Run the selected test with `-tags=all,native_regression` on Linux. These are
 qualification scenarios rather than the default CI workload. A configured value

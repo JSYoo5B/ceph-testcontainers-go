@@ -643,9 +643,9 @@ have mixed releases, and each establishes only what it observed:
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
 `radosgw-admin` cannot fetch the MON configuration of the 20.2.4 cluster. So
-the refusal of the timing profile for a gateway outside its qualified
-releases was not reached natively. It is checked only by the Docker-free
-`TestPollTimingProfileOutcomeFollowsTheGatewayBinary`, which judges the
+the expected `ceph.ErrNotImplemented` for an unqualified 19.2.5 gateway
+was not reached on that pair. The Docker-free
+`TestPollTimingProfileOutcomeFollowsTheGatewayBinary` judges the
 outcome from the release the gateway's `radosgw` reports.
 
 None of these runs makes another pairing, another role or a downgrade supported.
