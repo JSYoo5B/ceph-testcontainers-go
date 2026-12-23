@@ -170,8 +170,8 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 	return id, err
 }
 
-// Docker can recycle a stopped or detached MON's address. Pin only
-// families where a monmap address is absent from the live endpoints.
+// Docker can recycle a stopped or detached MON's address. Reserve the
+// complete endpoint whenever an address is absent from the live endpoints.
 func (c *Container) joinBridgeEndpoint(ctx context.Context, status QuorumStatus) (testcontainers.ContainerCustomizer, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
@@ -183,7 +183,7 @@ func (c *Container) joinBridgeEndpoint(ctx context.Context, status QuorumStatus)
 	if err != nil {
 		return nil, err
 	}
-	ipam, err := monitorJoinIPAM(inspection.Network, status)
+	ipam, err := c.nets.monitorPins.monitorJoinIPAM(inspection.Network, status)
 	if err != nil || ipam == nil {
 		return nil, err
 	}
@@ -195,13 +195,19 @@ func (c *Container) joinBridgeEndpoint(ctx context.Context, status QuorumStatus)
 	}), nil
 }
 
-func monitorJoinIPAM(network dockernetwork.Inspect, status QuorumStatus) (*dockernetwork.EndpointIPAMConfig, error) {
+func (pins monitorPins) monitorJoinIPAM(network dockernetwork.Inspect, status QuorumStatus) (*dockernetwork.EndpointIPAMConfig, error) {
 	used := make(map[netip.Addr]bool)
 	for _, endpoint := range network.Containers {
 		used[endpoint.IPv4Address.Addr()] = true
 		used[endpoint.IPv6Address.Addr()] = true
 	}
-	var pin4, pin6 bool
+	pin := false
+	reserve := func(ip netip.Addr) {
+		if ip.IsValid() && !used[ip] {
+			used[ip] = true
+			pin = true
+		}
+	}
 	for _, member := range status.MonMap.Mons {
 		if len(member.PublicAddrs.Addrvec) == 0 {
 			return nil, fmt.Errorf("MON %s has no public address", member.Name)
@@ -212,19 +218,26 @@ func monitorJoinIPAM(network dockernetwork.Inspect, status QuorumStatus) (*docke
 			if err != nil {
 				return nil, err
 			}
-			ip := ap.Addr().Unmap()
-			if !used[ip] {
-				used[ip] = true
-				if ip.Is4() {
-					pin4 = true
-				} else {
-					pin6 = true
-				}
+			reserve(ap.Addr().Unmap())
+		}
+		if slot := pins[member.Name]; slot != nil {
+			if recorded := slot.Load(); recorded != nil {
+				reserve(recorded.IPv4Address)
+				reserve(recorded.IPv6Address)
 			}
 		}
 	}
-	if !pin4 && !pin6 {
+	if !pin {
 		return nil, nil
+	}
+	// The restart hook compares both families of an explicit request.
+	pin4, pin6 := false, false
+	for _, cfg := range network.IPAM.Config {
+		pin4 = pin4 || cfg.Subnet.Addr().Is4()
+		pin6 = pin6 || cfg.Subnet.Addr().Is6()
+	}
+	if !pin4 && !pin6 {
+		return nil, errors.New("no MON bridge subnet")
 	}
 	var ipam dockernetwork.EndpointIPAMConfig
 	var err error

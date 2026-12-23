@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	dockernetwork "github.com/moby/moby/api/types/network"
@@ -24,6 +25,10 @@ var newMonitorAddressDocker = func(ctx context.Context) (networkLinkClient, erro
 	return testcontainers.NewDockerClientWithOpts(ctx)
 }
 
+// The monmap can advertise only one family on a dual-stack bridge.
+// Keep the complete restart request for each MON generation.
+type monitorPins map[string]*atomic.Pointer[dockernetwork.EndpointIPAMConfig]
+
 // keepMonitorAddress keeps a MON's bridge addresses across Stop and Start.
 // The monmap records the address that the MON had when it joined, and the MON
 // binds exactly that address. Docker allocates an endpoint's address when the
@@ -38,7 +43,12 @@ var newMonitorAddressDocker = func(ctx context.Context) (networkLinkClient, erro
 // a detached endpoint. A network interruption stays in
 // force until its owner restores it, and the MON does not start meanwhile.
 // An endpoint attached with another explicit address is not replaced either.
-func keepMonitorAddress(network string) testcontainers.CustomizeRequestOption {
+func (n *networkState) keepMonitorAddress(network, name string) testcontainers.CustomizeRequestOption {
+	if n.monitorPins == nil {
+		n.monitorPins = make(monitorPins)
+	}
+	pin := new(atomic.Pointer[dockernetwork.EndpointIPAMConfig])
+	n.monitorPins[name] = pin
 	var mu sync.Mutex
 	var recorded *dockernetwork.EndpointSettings
 	var reconnectPending bool
@@ -61,6 +71,7 @@ func keepMonitorAddress(network string) testcontainers.CustomizeRequestOption {
 				return fmt.Errorf("record MON address: %w", err)
 			}
 			recorded = dockerbridge.RestoreEndpoint(endpoint)
+			pin.Store(recorded.IPAMConfig)
 			return nil
 		}},
 		PreStarts: []testcontainers.ContainerHook{func(ctx context.Context, ctr testcontainers.Container) error {

@@ -132,7 +132,7 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 	moduleOpts = append(moduleOpts, c.runDir.mounts()...)
 	if ports == nil {
 		moduleOpts = append(moduleOpts, testcontainers.WithExposedPorts(c.settings.monitorExposedPorts()...), network.WithNetwork([]string{"ceph-mon"}, c.nets.public),
-			keepMonitorAddress(c.nets.public.Name))
+			c.nets.keepMonitorAddress(c.nets.public.Name, "a"))
 	} else {
 		monEnv := c.settings.monitorPortEnvironment(ports)
 		monEnv["CEPH_PUBLIC_ADDRESS"] = c.settings.publicAddress

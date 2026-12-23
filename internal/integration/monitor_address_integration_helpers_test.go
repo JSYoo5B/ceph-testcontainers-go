@@ -100,4 +100,42 @@ func testMonitorAddressAcrossNetworkInterruption(t *testing.T) {
 		}
 		t.Logf("%s: Start refused interrupted mon.%s and left it detached; after Restore it came back at %s and %s", form.name, form.mon, restored.IPAddress, restored.GlobalIPv6Address)
 	}
+
+	// The IPv6 monmap omits the IPv4 address that Docker also restores.
+	b := monitors["b"]
+	before := monitorEndpoint(t, ctx, b.Container, network)
+	if err := b.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitQuorumNames(t, ctx, cluster, "a", "c")
+	d, err := cluster.AddMonitor(ctx, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitQuorumNames(t, ctx, cluster, "a", "c", "d")
+	joined := monitorEndpoint(t, ctx, d.Container, network)
+	if joined == nil || before == nil {
+		t.Fatal("missing MON bridge endpoint")
+	}
+	if joined.IPAddress == before.IPAddress || joined.GlobalIPv6Address == before.GlobalIPv6Address {
+		t.Error("joining MON reused a stopped MON address")
+	}
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("restart stopped MON: %v", err)
+	}
+	waitQuorumNames(t, ctx, cluster, "a", "b", "c", "d")
+	if err := d.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
+	if err := d.Start(ctx); err != nil {
+		t.Fatalf("restart joining MON: %v", err)
+	}
+	waitQuorumNames(t, ctx, cluster, "a", "b", "c", "d")
+	for mon, want := range map[*ceph.MonitorContainer]*dockernetwork.EndpointSettings{b: before, d: joined} {
+		got := monitorEndpoint(t, ctx, mon.Container, network)
+		if got == nil || got.IPAddress != want.IPAddress || got.GlobalIPv6Address != want.GlobalIPv6Address {
+			t.Fatalf("mon.%s changed endpoint: got %+v want %+v", mon.DaemonName, got, want)
+		}
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
@@ -269,11 +270,32 @@ func TestMonitorJoinExcludesStoppedDetachedAndAllocatedAddresses(t *testing.T) {
 		}{"v2", ip + ":3300/0"})
 		status.MonMap.Mons = append(status.MonMap.Mons, m)
 	}
-	if ipam, err := monitorJoinIPAM(network, status); err != nil || ipam == nil || ipam.IPv4Address.String() != "192.0.2.6" {
+	if ipam, err := monitorPins(nil).monitorJoinIPAM(network, status); err != nil || ipam == nil || ipam.IPv4Address.String() != "192.0.2.6" {
 		t.Fatalf("free address = %v, %v", ipam, err)
 	}
 	network.Containers["other"] = dockernetwork.EndpointResource{IPv4Address: netip.MustParsePrefix("192.0.2.6/29")}
-	if ipam, err := monitorJoinIPAM(network, status); err == nil {
+	if ipam, err := monitorPins(nil).monitorJoinIPAM(network, status); err == nil {
 		t.Fatalf("selected %v on a full bridge", ipam)
+	}
+}
+
+func TestMonitorJoinReservesUnadvertisedRestartAddress(t *testing.T) {
+	var network dockernetwork.Inspect
+	network.IPAM.Config = []dockernetwork.IPAMConfig{
+		{Subnet: netip.MustParsePrefix("192.0.2.0/24"), Gateway: netip.MustParseAddr("192.0.2.1")},
+		{Subnet: netip.MustParsePrefix("2001:db8::/64"), Gateway: netip.MustParseAddr("2001:db8::1")},
+	}
+	pins := monitorPins{"b": new(atomic.Pointer[dockernetwork.EndpointIPAMConfig])}
+	pins["b"].Store(&dockernetwork.EndpointIPAMConfig{IPv4Address: netip.MustParseAddr("192.0.2.2"), IPv6Address: netip.MustParseAddr("2001:db8::2")})
+	var status QuorumStatus
+	m := quorumMember{Name: "b"}
+	m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, struct {
+		Type string `json:"type"`
+		Addr string `json:"addr"`
+	}{"v2", "[2001:db8::2]:3300/0"})
+	status.MonMap.Mons = append(status.MonMap.Mons, m)
+	ipam, err := pins.monitorJoinIPAM(network, status)
+	if err != nil || ipam == nil || ipam.IPv4Address.String() != "192.0.2.3" || ipam.IPv6Address.String() != "2001:db8::3" {
+		t.Fatalf("dual-stack request: %+v %v", ipam, err)
 	}
 }

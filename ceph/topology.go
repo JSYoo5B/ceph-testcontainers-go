@@ -285,7 +285,7 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 		portEnv["CEPH_PUBLIC_ADDRESS"] = c.staticFacts().PublicAddress
 		opts = append(opts, testcontainers.WithNoStart(), testcontainers.WithEnv(portEnv))
 	} else {
-		opts = append(opts, keepMonitorAddress(c.staticFacts().NetworkName))
+		opts = append(opts, c.nets.keepMonitorAddress(c.staticFacts().NetworkName, join.name))
 		if join.endpoint != nil {
 			opts = append(opts, join.endpoint)
 		}
