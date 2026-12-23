@@ -153,7 +153,12 @@ func formRequest(t *testing.T, ctx context.Context, endpoint string, form url.Va
 	return req
 }
 
-func (r testRealm) thumbprint(t *testing.T, ctx context.Context) string {
+func (r testRealm) thumbprint(t *testing.T, ctx context.Context, token string) string {
+	var header struct{ Kid string }
+	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[0])
+	if err != nil || json.Unmarshal(raw, &header) != nil || header.Kid == "" {
+		t.Fatal("missing signing key ID")
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", r.local+"/realms/test/protocol/openid-connect/certs", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -161,15 +166,15 @@ func (r testRealm) thumbprint(t *testing.T, ctx context.Context) string {
 	resp := harness.RGWBackendDo(t, http.DefaultClient, req)
 	var jwks struct {
 		Keys []struct {
-			Use string
-			X5C []string
+			Kid, Use string
+			X5C      []string
 		}
 	}
 	if json.Unmarshal(resp.Body, &jwks) != nil {
 		t.Fatal("read JWKS")
 	}
 	for _, key := range jwks.Keys {
-		if key.Use == "sig" && len(key.X5C) > 0 {
+		if key.Kid == header.Kid && key.Use == "sig" && len(key.X5C) > 0 {
 			der, err := base64.StdEncoding.DecodeString(key.X5C[0])
 			if err != nil {
 				t.Fatal("decode signing certificate")
@@ -237,7 +242,8 @@ func testWebIdentity(t *testing.T, host bool) {
 	for _, key := range []string{"allowed", "excluded"} {
 		s.Request(t, ctx, "PUT", "/tc-web/"+key, []byte("data"), 200)
 	}
-	thumb := r.thumbprint(t, ctx)
+	token := r.token(t, ctx, "service")
+	thumb := r.thumbprint(t, ctx, token)
 	create := url.Values{"Url": {r.issuer}, "ClientIDList.member.1": {"service"}, "ThumbprintList.member.1": {thumb}}
 	serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 403)
 	if _, err := g.Admin(ctx, "caps", "add", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
@@ -261,7 +267,7 @@ func testWebIdentity(t *testing.T, host bool) {
 	if !bytes.Contains(readback, []byte("service")) || !strings.Contains(strings.ToLower(string(readback)), thumb) {
 		t.Fatal("provider readback differs")
 	}
-	token := r.token(t, ctx, "service")
+
 	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
 	var claims struct{ Sub, Iss string }
 	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Sub == "" || claims.Iss != r.issuer {
@@ -327,4 +333,99 @@ func testWebIdentity(t *testing.T, host bool) {
 	}
 	service.exchange(t, ctx, short, 403)
 	service.exchange(t, ctx, token, 0)
+
+	service.outage(t, ctx, r, r.token(t, ctx, "service"))
+	r.rotate(t, ctx)
+	fresh := r.token(t, ctx, "service")
+	next := r.thumbprint(t, ctx, fresh)
+	if next == thumb {
+		t.Fatal("realm still signs with original key")
+	}
+	service.exchange(t, ctx, fresh, 403)
+	update := url.Values{"OpenIDConnectProviderArn": {registration.ARN}, "ThumbprintList.member.1": {next}}
+	if strings.HasPrefix(harness.StaticFacts(cluster).CephVersion, "19.") {
+		body := serviceAction(t, ctx, s, "iam", "UpdateOpenIDConnectProviderThumbprint", update, 405)
+		if !bytes.Contains(body, []byte("MethodNotAllowed")) {
+			t.Fatal("expected MethodNotAllowed on Squid")
+		}
+		serviceAction(t, ctx, s, "iam", "DeleteOpenIDConnectProvider", provider, 200)
+		create.Set("ThumbprintList.member.1", next)
+		serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 200)
+	} else {
+		serviceAction(t, ctx, s, "iam", "UpdateOpenIDConnectProviderThumbprint", update, 200)
+	}
+	service.exchange(t, ctx, fresh, 0)
+}
+
+func (s webService) outage(t *testing.T, ctx context.Context, r testRealm, token string) {
+	cmd := s.command(ctx, token, "get", "-hold")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		t.Fatal("start held session")
+	}
+	defer func() {
+		_ = input.Close()
+		if cmd.Wait() != nil {
+			t.Error("held session failed")
+		}
+	}()
+	decoder := json.NewDecoder(output)
+	get := func(key, outcome string, status int) {
+		var result webResult
+		if _, err := fmt.Fprintln(input, key); err != nil || decoder.Decode(&result) != nil || result.Role != "assumed" || result.Outcome != outcome || result.Status != status {
+			t.Fatalf("held session GET %s: expected %s", key, outcome)
+		}
+		if outcome == "accepted" && result.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("data"))) {
+			t.Fatal("held session read wrong object")
+		}
+	}
+	get("allowed", "accepted", 0)
+	if r.Stop(ctx, nil) != nil {
+		t.Fatal("stop provider")
+	}
+	get("allowed", "accepted", 0)
+	get("excluded", "refused", 403)
+	result := s.exchange(t, ctx, token, 400)
+	if result.Code != "InvalidArgument" {
+		t.Fatalf("outage: HTTP 400 %s", result.Code)
+	}
+	t.Log("provider stopped: STS returned HTTP 400 InvalidArgument")
+	if r.Start(ctx) != nil {
+		t.Fatal("restart provider")
+	}
+	s.exchange(t, ctx, r.token(t, ctx, "service"), 0)
+}
+
+func (r testRealm) rotate(t *testing.T, ctx context.Context) {
+	form := url.Values{"client_id": {"admin-cli"}, "grant_type": {"password"}, "username": {"admin"}, "password": {r.secret}}
+	response := harness.RGWBackendDo(t, http.DefaultClient, formRequest(t, ctx, r.local+"/realms/master/protocol/openid-connect/token", form))
+	var admin struct {
+		Token string `json:"access_token"`
+	}
+	if json.Unmarshal(response.Body, &admin) != nil || admin.Token == "" {
+		t.Fatal("authenticate realm administrator")
+	}
+	call := func(method, path, body string, want int) []byte {
+		req, err := http.NewRequestWithContext(ctx, method, r.local+"/admin/realms/test"+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal("build realm request")
+		}
+		req.Header.Set("Authorization", "Bearer "+admin.Token)
+		req.Header.Set("Content-Type", "application/json")
+		reply := harness.RGWBackendDo(t, http.DefaultClient, req)
+		if reply.Code != want {
+			t.Fatalf("realm %s: HTTP %d", method, reply.Code)
+		}
+		return reply.Body
+	}
+	var realm struct{ ID string }
+	if json.Unmarshal(call("GET", "", "", 200), &realm) != nil || realm.ID == "" {
+		t.Fatal("read realm ID")
+	}
+	component := fmt.Sprintf(`{"name":"replacement","parentId":%q,"providerId":"rsa-generated","providerType":"org.keycloak.keys.KeyProvider","config":{"priority":["1000"],"active":["true"],"enabled":["true"],"algorithm":["RS256"],"keySize":["2048"]}}`, realm.ID)
+	call("POST", "/components", component, 201)
 }

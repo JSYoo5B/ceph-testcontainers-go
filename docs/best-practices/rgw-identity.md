@@ -323,3 +323,21 @@ development mode and HTTP only on an isolated test network.
    refusal (wrong subject, unregistered client, damaged signature or
    expired token) with a successful exchange. Remove the roles, delete
    the provider and revoke the capability after the test.
+
+### Stop the provider and replace its signing key
+
+Keep a service process alive with a previously issued session. Stop the
+provider container and repeat both the allowed and denied reads in that
+process. Try a fresh exchange of a still-valid token in a second process.
+RGW reports HTTP 400 `InvalidArgument` during this outage. A shorter client
+deadline can expire first. Restart the same provider and exchange a fresh
+token without restarting RGW.
+
+Add a higher-priority RSA signing component to the realm. Match the new
+token's `kid` to its JWKS entry and check that the certificate thumbprint
+changed. The new token gets 403 while RGW trusts only the previous
+certificate. On Tentacle and Umbrella use
+`UpdateOpenIDConnectProviderThumbprint`. Squid returns HTTP 405
+`MethodNotAllowed`, so delete and recreate the registration with the
+same issuer and client ID and the new thumbprint. Retry the same token
+and read the allowed object to confirm recovery.
