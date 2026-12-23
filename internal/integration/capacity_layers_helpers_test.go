@@ -226,23 +226,3 @@ func monStoreDomain(r *blockBackingReceipt) (string, error) {
 	}
 	return monStoreOther, nil
 }
-
-// Before startup only the exact upstream tag identifies this diagnostic.
-func upstreamQuincy(image string) bool {
-	// This is a comparison of the caller's image. A tagged literal here
-	// would also declare a pull dependency to batchselect.
-	repository, version, ok := strings.Cut(image, ":v")
-	if !ok || repository != "quay.io/ceph/ceph" {
-		return false
-	}
-	return harness.ReleaseCapabilities[harness.CapabilitySmallOSDRestriction].Observed[version]
-}
-
-// Only the upstream Quincy diagnostic uses the larger file. Other
-// images retain the small-device regression cases.
-func capacityBlockSize(image string, usual int64) int64 {
-	if upstreamQuincy(image) {
-		return 512 << 20
-	}
-	return usual
-}

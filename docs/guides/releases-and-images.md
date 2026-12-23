@@ -158,11 +158,13 @@ build selects such a path; the runtime adaptations described below follow
 the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
-This covers persistent
-RGW pending samples before Ceph 18, generic per-image RBD mirror groups without
-`counter schema`, and [small BlueFS files](osd-startup-benchmark.md#quincy-file-size-checks)
-on upstream Quincy 17.2.8. The native benchmark limit is separate. RBD mirror
+This covers persistent RGW pending samples before Ceph 18 and generic
+per-image RBD mirror groups without `counter schema`. RBD mirror
 `ImageCounters` reads named perf collections on Quincy.
+
+On 17.2.8 file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
+the caller supplies RocksDB options or an annex. Explicit native calibration
+[refuses sizes up to 426 MiB](osd-startup-benchmark.md#quincy-file-size-checks).
 
 ## Behaviour that differs on Squid
 

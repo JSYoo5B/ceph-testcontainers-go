@@ -33,12 +33,6 @@ func TestSmallOSDBlockSizeTopology(t *testing.T) {
 		if ram {
 			name = "ram"
 		}
-		if upstreamQuincy(harness.EssentialImage(t)) {
-			t.Run(name+"-1024MiB-native-benchmark", func(t *testing.T) {
-				harness.ParallelWhenEnabled(t)
-				testSmallOSDBlockSize(t, 1<<30, ram, false)
-			})
-		}
 		t.Run(name+"-512MiB-native-benchmark", func(t *testing.T) {
 			harness.ParallelWhenEnabled(t)
 			testSmallOSDBlockSize(t, 512<<20, ram, false)

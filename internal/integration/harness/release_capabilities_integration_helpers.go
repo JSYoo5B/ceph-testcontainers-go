@@ -25,7 +25,6 @@ const (
 	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
 	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
 	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
-	CapabilitySmallOSDRestriction  capabilityID = "upstream small OSD restriction"
 	CapabilityMONProcessAge        capabilityID = "MON uptime requires process age"
 	CapabilityHeldReconnect        capabilityID = "default held reconnect probe"
 	CapabilityServerReef           capabilityID = "SERVER_REEF"
@@ -128,11 +127,6 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityBlueFSHexExpansion: {
 		ID:       CapabilityBlueFSHexExpansion,
-		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
-	},
-	CapabilitySmallOSDRestriction: {
-		ID:       CapabilitySmallOSDRestriction,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
 		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
 	},

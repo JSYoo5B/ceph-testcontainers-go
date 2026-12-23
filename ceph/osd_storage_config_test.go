@@ -2,7 +2,7 @@ package ceph
 
 import (
 	"errors"
-	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,59 +20,33 @@ func storageOptions(t *testing.T, storages ...OSDStorage) (*options, error) {
 	return o, nil
 }
 
-func TestQuincyOSDFileCapacity(t *testing.T) {
-	const image = "quay.io/ceph/ceph:v17.2.8"
+func TestQuincyRocksDBSettings(t *testing.T) {
 	for _, tc := range []struct {
-		size   int64
-		policy OSDBenchmarkPolicy
-		refuse bool
+		config, want string
+		automatic    bool
 	}{
-		{312483840, OSDBenchmarkSkip, true}, {312487936, OSDBenchmarkSkip, false},
-		{298 << 20, OSDBenchmarkNative, true}, {298 << 20, OSDBenchmarkSkip, true}, {299 << 20, OSDBenchmarkSkip, false},
-		{512 << 20, OSDBenchmarkSkip, false}, {512 << 20, OSDBenchmarkNative, true},
-		{690 << 20, OSDBenchmarkNative, true}, {691 << 20, OSDBenchmarkNative, false},
+		{"", "bluestore_rocksdb_options_annex = write_buffer_size=16777216\n", true},
+		{"[osd.1]\nbluestore_rocksdb_options = x", "bluestore_rocksdb_options_annex = write_buffer_size=16777216\n", true},
+		{"[global]\nbluestore rocksdb options = write_buffer_size=8388608", "bluestore_rocksdb_options = write_buffer_size=8388608\n", false},
+		{"[osd]\nbluestore_rocksdb_options_annex = write_buffer_size=8388608", "bluestore_rocksdb_options_annex = write_buffer_size=8388608\n", false},
+		{"[global]\nbluestore_rocksdb_options = a\n[osd]\nbluestore_rocksdb_options_annex = b\n[osd.0]\nbluestore_rocksdb_options = c", "bluestore_rocksdb_options = c\nbluestore_rocksdb_options_annex = b\n", false},
 	} {
-		for _, ram := range []bool{false, true} {
-			storage := OSDStorage{}.WithBlockSize(tc.size).WithStartupBenchmark(tc.policy)
-			if ram {
-				storage = storage.WithInMemory(4 * tc.size)
-			}
-			o, err := storageOptions(t, storage)
-			if err != nil {
+		c := &Container{settings: options{essentialImage: "alternate"}}
+		c.bootstrap.cephVersion = "17.2.8"
+		if tc.config != "" {
+			if err := c.settings.applyUserConfig([]byte(tc.config)); err != nil {
 				t.Fatal(err)
 			}
-			o.essentialImage = image
-			if tc.refuse {
-				o.startupTimeout = time.Second
-				control := &noInitialOSDControl{}
-				cluster := &Container{Container: control, settings: *o}
-				cluster.bootstrap.cephVersion = "17.2.8"
-				osd, err := cluster.AddOSD(t.Context())
-				if osd != nil || len(control.actions) != 0 || control.copies != 0 || cluster.fleet.osdHandles.count() != 0 || cluster.settings.blockSize != tc.size {
-					t.Fatalf("refusal changed OSD state: %+v ram=%t actions=%v", tc, ram, control.actions)
-				}
-				want, other := ErrUnsupported, ErrNotImplemented
-				feature := "native mClock startup benchmark"
-				if tc.size < 312487936 {
-					want, other = other, want
-					feature = "BlueFS format with reduced RocksDB settings"
-				}
-				var op *OperationError
-				if !errors.As(err, &op) || !errors.Is(err, want) || errors.Is(err, other) || op.Kind != want ||
-					op.Version != "17.2.8" || op.Target != "BlueStore block file" || op.Op != "prepare OSD" ||
-					op.Capability != fmt.Sprintf("%s on %d bytes", feature, tc.size) {
-					t.Fatal(err)
-				}
-			} else if err := o.checkOSDFileCapacity(image, "17.2.8"); err != nil || o.blockSize != tc.size {
-				t.Fatalf("%+v ram=%t: %v", tc, ram, err)
-			}
-			if o.checkOSDFileCapacity("alternate", "17.2.8") != nil || o.checkOSDFileCapacity(image, "18.2.8") != nil {
-				t.Fatal("applied Quincy limit to another image or version")
-			}
-			o.osdObjectStore = OSDMemStore
-			if o.checkOSDFileCapacity(image, "17.2.8") != nil {
-				t.Fatal("applied BlueFS limit to MemStore")
-			}
+		}
+		if got := string(c.settings.offlineRocksDB(0, "17.2.8")); got != "[global]\n"+tc.want {
+			t.Errorf("offline config: %q", got)
+		}
+		if got := c.newOSDLaunchRecipe(&OSDContainer{}, nil).quincyCandidate; got != tc.automatic {
+			t.Errorf("automatic=%t for %q", got, tc.config)
+		}
+		c.bootstrap.cephVersion = "18.2.8"
+		if c.newOSDLaunchRecipe(&OSDContainer{}, nil).quincyCandidate || len(c.settings.offlineRocksDB(0, "18.2.8")) != 0 {
+			t.Fatal("changed Reef")
 		}
 	}
 }
@@ -213,5 +187,47 @@ func TestRunOSDStorageRefusesBeforeEffectsAndKeepsOtherSettings(t *testing.T) {
 	wantAdmitted(t, err)
 	if effective.blockSize != 128<<20 || !effective.osdVolumeStorage || effective.rgwOverride != "selected-gateway" || effective.osds != 3 || calls != 0 {
 		t.Fatalf("a setting was dropped or reached a container: %+v calls=%d", effective, calls)
+	}
+}
+
+func TestQuincyOSDFileCapacity(t *testing.T) {
+	for _, size := range []int64{64 << 20, 426 << 20, 426<<20 + 1, 427 << 20, 512 << 20} {
+		for _, policy := range []OSDBenchmarkPolicy{OSDBenchmarkSkip, OSDBenchmarkNative} {
+			for _, ram := range []bool{false, true} {
+				storage := OSDStorage{}.WithBlockSize(size).WithStartupBenchmark(policy)
+				if ram {
+					storage = storage.WithInMemory(4 * size)
+				}
+				o, err := storageOptions(t, storage)
+				if err != nil {
+					t.Fatal(err)
+				}
+				o.essentialImage = "alternate"
+				o.startupTimeout = time.Second
+				if size <= 426<<20 && policy == OSDBenchmarkNative {
+					control := &noInitialOSDControl{}
+					c := &Container{Container: control, settings: *o}
+					c.bootstrap.cephVersion = "17.2.8"
+					osd, err := c.AddOSD(t.Context())
+					var op *OperationError
+					if osd != nil || len(control.actions) != 0 || control.copies != 0 || c.fleet.osdHandles.count() != 0 || !errors.As(err, &op) || op.Kind != ErrUnsupported || op.Version != "17.2.8" || op.Target != "BlueStore block file" || !strings.Contains(op.Capability, "426 MiB failed, 427 MiB started") {
+						t.Fatalf("size %d: %v", size, err)
+					}
+				} else if err := o.checkOSDFileCapacity("alternate", "17.2.8"); err != nil {
+					t.Fatal(err)
+				}
+				if o.checkOSDFileCapacity("other", "17.2.8") != nil || o.checkOSDFileCapacity("alternate", "18.2.8") != nil {
+					t.Fatal("guard applied to another binary")
+				}
+				if err := o.applyUserConfig([]byte("[osd]\nbluestore_rocksdb_options_annex = write_buffer_size=4194304")); err != nil || o.checkOSDFileCapacity("alternate", "17.2.8") != nil {
+					t.Fatalf("caller tuning: %v", err)
+				}
+				o.userConfig = nil
+				o.osdObjectStore = OSDMemStore
+				if o.checkOSDFileCapacity("alternate", "17.2.8") != nil {
+					t.Fatal("guard applied to MemStore")
+				}
+			}
+		}
 	}
 }

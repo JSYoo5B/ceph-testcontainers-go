@@ -31,6 +31,7 @@ type osdLaunchRecipe struct {
 	timeout                                 time.Duration
 	memstore                                bool
 	benchmark                               OSDBenchmarkPolicy
+	quincyCandidate                         bool
 	// zone enrolls the OSD in its zone of a cluster with zones.
 	zone testcontainers.CustomizeRequestOption
 	// blockDevice is set by attachBlockDevice before the recipe is started and
@@ -53,6 +54,7 @@ func (c *Container) newOSDLaunchRecipe(osd *OSDContainer, keyring []byte) *osdLa
 		owner: c.startup.ownerID(), timeout: c.settings.startupTimeout,
 		memstore: c.settings.objectStore() == OSDMemStore, benchmark: c.settings.osdBenchmark,
 		zone: c.zoneMember(osd.placement.Zone, fmt.Sprintf("osd.%d", osd.ID))}
+	r.quincyCandidate = c.settings.objectStore() == OSDBlueStore && len(c.settings.osdRocksDB(osd.ID)) == 0 && (image != c.settings.essentialImage || c.staticFacts().CephVersion == "17.2.8")
 	if c.nets.cluster != nil {
 		r.clusterNetwork = c.nets.cluster.Name
 	}
@@ -83,6 +85,9 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 		}),
 		testcontainers.WithFiles(scriptFile("osd"), textFile("/etc/ceph/osd.keyring", []byte(r.osdKeyring), 0o600)),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", adminSocketPath(fmt.Sprintf("osd.%d", r.id))}).WithStartupTimeout(r.timeout)),
+	}
+	if r.quincyCandidate && r.blockDevice.Load() == nil {
+		opts = append(opts, testcontainers.WithEnv(map[string]string{"CEPH_OSD_QUINCY_ANNEX": quincyAnnex}))
 	}
 	if r.memoryVolume != "" {
 		opts = append(opts, osdLaunchVolume(r.memoryVolume, "/var/lib/ceph/osd", true))
@@ -123,4 +128,42 @@ func osdLaunchVolume(name, target string, noCopy bool) testcontainers.CustomizeR
 		}},
 		Target: testcontainers.ContainerMountTarget(target),
 	})
+}
+
+const quincyAnnex = "write_buffer_size=16777216"
+
+// Select only the options applicable to this OSD, in native precedence
+// order. The offline tool needs no other cluster configuration.
+func (o options) osdRocksDB(id int) []userConfigEntry {
+	values := make(map[string]string)
+	for _, name := range []string{"global", "osd", "osd." + strconv.Itoa(id)} {
+		for _, section := range o.userConfig {
+			if section.name != name {
+				continue
+			}
+			for _, entry := range section.entries {
+				if entry.key == "bluestore_rocksdb_options" || entry.key == "bluestore_rocksdb_options_annex" {
+					values[entry.key] = entry.value
+				}
+			}
+		}
+	}
+	var entries []userConfigEntry
+	for _, key := range []string{"bluestore_rocksdb_options", "bluestore_rocksdb_options_annex"} {
+		if value, ok := values[key]; ok {
+			entries = append(entries, userConfigEntry{key: key, value: value})
+		}
+	}
+	return entries
+}
+
+func (o options) offlineRocksDB(id int, version string) []byte {
+	if o.objectStore() != OSDBlueStore || version != "17.2.8" {
+		return nil
+	}
+	entries := o.osdRocksDB(id)
+	if len(entries) == 0 {
+		entries = []userConfigEntry{{key: "bluestore_rocksdb_options_annex", value: quincyAnnex}}
+	}
+	return renderUserConfig([]userConfigSection{{name: "global", entries: entries}})
 }
