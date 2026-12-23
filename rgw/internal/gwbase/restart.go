@@ -117,7 +117,7 @@ func (t RestartTarget) Resume(ctx context.Context) (Resumed, error) {
 	if record.observedStart != "" {
 		if !state.Running {
 			delete(t.records(), id)
-			return result, errors.New("RGW was stopped outside its restart; leaving it stopped")
+			return result, servicehook.Invalid(errors.New("RGW was stopped outside its restart; leaving it stopped"))
 		}
 		result.Running = true
 		if state.StartedAt != record.observedStart {
@@ -137,7 +137,7 @@ func (t RestartTarget) Resume(ctx context.Context) (Resumed, error) {
 		return result, nil
 	case !original || record.startConfirmed:
 		delete(t.records(), id)
-		return result, errors.New("RGW was stopped outside its restart; leaving it stopped")
+		return result, servicehook.Invalid(errors.New("RGW was stopped outside its restart; leaving it stopped"))
 	}
 	if record.BeforeStart != nil {
 		if err := record.BeforeStart(ctx); err != nil {
@@ -171,7 +171,7 @@ func (t RestartTarget) Restart(ctx context.Context, r Restart) error {
 		return servicehook.Invalid(errors.New("RGW restart requires a running gateway"))
 	}
 	if earlier := t.records()[id]; earlier != nil && earlier.observedStart == "" {
-		return errors.New("an earlier RGW restart is unsettled")
+		return servicehook.Invalid(errors.New("an earlier RGW restart is unsettled"))
 	}
 	if err := ctx.Err(); err != nil {
 		return err

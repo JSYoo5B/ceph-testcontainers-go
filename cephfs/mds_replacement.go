@@ -217,7 +217,7 @@ func (f mdsFleet) completeMDSReplacement(ctx context.Context, stopped *MDS, r *c
 // The core original-owner checker deliberately stays usable by observation.
 func completedMDSReplacementAuthority(i *cephFSMDSIdentity) error {
 	if i != nil && (i.createdByReplacement != nil && !i.createdByReplacement.completed || i.replacement != nil && !i.replacement.completed) {
-		return errors.New("attempted MDS replacement is cleanup-only")
+		return servicehook.Invalid(errors.New("attempted MDS replacement is cleanup-only"))
 	}
 	return nil
 }

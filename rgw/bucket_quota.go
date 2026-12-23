@@ -72,7 +72,7 @@ func (u *User) OverrideBucketQuota(ctx context.Context, id BucketIdentity, q Quo
 		}
 		changes := b.overrides()
 		if changes[id.quotaKey()] != nil {
-			return errors.New("restore the existing RGW bucket quota override first")
+			return servicehook.Invalid(errors.New("restore the existing RGW bucket quota override first"))
 		}
 		h.state = &bucketQuotaState{id: id, prior: prior, current: prior, possible: prior}
 		changes[id.quotaKey()] = h.state
@@ -112,7 +112,7 @@ func (h *BucketQuotaOverrideHandle) Restore(ctx context.Context) error {
 		}
 		changes := b.overrides()
 		if changes[s.id.quotaKey()] != s {
-			return errors.New("untracked RGW bucket quota override")
+			return servicehook.Invalid(errors.New("untracked RGW bucket quota override"))
 		}
 		stats, err := b.check(s.id)
 		if err != nil {

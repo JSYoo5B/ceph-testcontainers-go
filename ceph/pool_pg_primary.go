@@ -439,7 +439,7 @@ func (h *PGPrimaryOverrideHandle) ready(ctx context.Context) (bool, error) {
 //purpose:condition,lifetime
 func (h *PGPrimaryOverrideHandle) Restore(ctx context.Context) error {
 	if h == nil || h.owner == nil || h.state == nil {
-		return errors.New("PG primary override is unavailable")
+		return invalid(errors.New("PG primary override is unavailable"))
 	}
 	c, s := h.owner, h.state
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)

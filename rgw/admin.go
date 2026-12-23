@@ -435,7 +435,7 @@ func (u *User) Remove(ctx context.Context) error {
 	}
 	defer servicehook.Unlock(cluster)
 	if user.State == nil {
-		return errors.New("RGW user has no creation state")
+		return servicehook.Invalid(errors.New("RGW user has no creation state"))
 	}
 	if user.State.Removed {
 		return nil
@@ -467,7 +467,7 @@ func (u *User) Remove(ctx context.Context) error {
 		return nil
 	}
 	if !user.Confirmed() {
-		return errors.New("RGW user exists but its creation was not confirmed; refusing removal")
+		return servicehook.Invalid(errors.New("RGW user exists but its creation was not confirmed; refusing removal"))
 	}
 	if _, err := g.OwnedUser(ctx, user); err != nil {
 		return err

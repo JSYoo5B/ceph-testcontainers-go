@@ -480,7 +480,7 @@ func (f mdsFleet) scale(ctx context.Context, active, standby int) (returnErr err
 // is incomplete. Owner held: the caller holds the cluster mutex.
 func (f mdsFleet) checkScaleOwner() error {
 	if !f.core.Registered() || *f.first == nil || f.core.Native() == nil {
-		return errors.New("cephfs must be an initialized filesystem owned by a running cluster")
+		return servicehook.Invalid(errors.New("cephfs must be an initialized filesystem owned by a running cluster"))
 	}
 	return f.completedMDSReplacementCohort()
 }
@@ -513,7 +513,7 @@ func (f mdsFleet) checkScalable(ctx context.Context) (*FilesystemStatus, error) 
 		return nil, err
 	}
 	if !cephFSMDSSettled(status, status.MaxMDS, len(daemons)) {
-		return nil, errors.New("cephfs owned MDSs must be active or registered standbys before scaling")
+		return nil, servicehook.Invalid(errors.New("cephfs owned MDSs must be active or registered standbys before scaling"))
 	}
 	for _, daemon := range daemons {
 		state, err := daemon.State(ctx)
@@ -521,7 +521,7 @@ func (f mdsFleet) checkScalable(ctx context.Context) (*FilesystemStatus, error) 
 			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, err)
 		}
 		if state == nil || !state.Running {
-			return nil, fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID)
+			return nil, servicehook.Invalid(fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID))
 		}
 	}
 	return status, nil
@@ -1156,7 +1156,7 @@ func validatePoolPlacement(ctx context.Context, c *ceph.Container, config Config
 			needed = ec.K + ec.M
 		}
 		if count < needed {
-			return fmt.Errorf("cephfs pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", pool.Name, needed, pool.FailureDomain, pool.CRUSHRoot, pool.DeviceClass, count)
+			return servicehook.Invalid(fmt.Errorf("cephfs pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", pool.Name, needed, pool.FailureDomain, pool.CRUSHRoot, pool.DeviceClass, count))
 		}
 	}
 	return nil

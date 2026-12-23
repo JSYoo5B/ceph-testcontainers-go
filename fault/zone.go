@@ -302,7 +302,7 @@ func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontain
 	}
 	state := info.Container.State
 	if state == nil || info.Container.ID != p.id || p.ctr.GetContainerID() != p.id {
-		return fmt.Errorf("lost zone daemon identity %s", p.id)
+		return nshelper.InvalidRequest("lost zone daemon identity %s", p.id)
 	}
 	if p.crash {
 		if p.awaitingStart {
@@ -310,7 +310,7 @@ func (p *zoneProcess) restoreWithDocker(ctx context.Context, docker *testcontain
 		}
 		if !state.Running {
 			if state.StartedAt != p.start {
-				return fmt.Errorf("zone daemon %s stopped after another start", p.id)
+				return nshelper.InvalidRequest("zone daemon %s stopped after another start", p.id)
 			}
 			if p.pin != nil {
 				if err := p.pin(ctx, false); err != nil {

@@ -54,7 +54,7 @@ func (n cephConn) cliContainer() testcontainers.Container {
 // for a concurrent control-plane publication or termination.
 func (n cephConn) controlContainer(ctx context.Context) (testcontainers.Container, error) {
 	if n.control == nil {
-		return nil, errors.New("ceph cluster is unavailable")
+		return nil, invalid(errors.New("ceph cluster is unavailable"))
 	}
 	control, err := n.control.currentContext(ctx)
 	if err != nil {

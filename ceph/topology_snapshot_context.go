@@ -24,7 +24,7 @@ import (
 //purpose:handoff
 func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, error) {
 	if c == nil {
-		return ConnectionConfig{}, errors.New("ceph cluster is unavailable")
+		return ConnectionConfig{}, invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return ConnectionConfig{}, err
@@ -38,7 +38,7 @@ func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, err
 		return ConnectionConfig{}, err
 	}
 	if !complete {
-		return ConnectionConfig{}, errors.New("ceph cluster bootstrap is incomplete")
+		return ConnectionConfig{}, invalid(errors.New("ceph cluster bootstrap is incomplete"))
 	}
 	return ConnectionConfig{Conf: config, Keyring: keyring}, nil
 }
@@ -53,7 +53,7 @@ func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, err
 //purpose:observation
 func (c *Container) Managers(ctx context.Context) ([]*ManagerContainer, error) {
 	if c == nil {
-		return nil, errors.New("ceph cluster is unavailable")
+		return nil, invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func (c *Container) Managers(ctx context.Context) ([]*ManagerContainer, error) {
 //purpose:observation
 func (c *Container) Monitors(ctx context.Context) ([]*MonitorContainer, error) {
 	if c == nil {
-		return nil, errors.New("ceph cluster is unavailable")
+		return nil, invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (c *Container) Monitors(ctx context.Context) ([]*MonitorContainer, error) {
 //purpose:observation
 func (c *Container) OSDs(ctx context.Context) ([]*OSDContainer, error) {
 	if c == nil {
-		return nil, errors.New("ceph cluster is unavailable")
+		return nil, invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return nil, err

@@ -227,7 +227,7 @@ func (f *Fixture) recordTopologyCommit(ctx context.Context) error {
 		return err
 	}
 	if !samePoliciesAfterTopology(base, current) && !samePoliciesAfterTopology(want, current) {
-		return servicehook.Invalid(errors.New("RGW topology commit changed unrelated policy"))
+		return errors.New("RGW topology commit changed unrelated policy")
 	}
 	f.syncBase = current
 	return nil

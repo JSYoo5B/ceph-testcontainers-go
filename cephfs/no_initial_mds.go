@@ -76,7 +76,7 @@ func (f mdsFleet) captureColdMDS(ctx context.Context, originalFSID string) error
 // nil embedded Container; successful first startup then uses ordinary scaling.
 func (f mdsFleet) scaleColdMDS(parent context.Context, active, standby int, start func(context.Context) error) error {
 	if active != 1 || standby != 0 {
-		return errors.New("first cold MDS scale requires one active and zero standby")
+		return servicehook.Invalid(errors.New("first cold MDS scale requires one active and zero standby"))
 	}
 	c := f.core.Cluster()
 	ctx, cancel := context.WithTimeout(parent, servicehook.StartupTimeout(c))
@@ -118,12 +118,12 @@ func (f mdsFleet) scaleColdMDS(parent context.Context, active, standby int, star
 		return clusterutil.OperationError(ctx, "read initialized cold filesystem", err)
 	}
 	if !slices.Equal(state.DataPools, cap.dataPools) {
-		return errors.New("original cold filesystem attachments changed")
+		return servicehook.Invalid(errors.New("original cold filesystem attachments changed"))
 	}
 	for name, id := range cap.pools {
 		pool, err := state.PoolByName(name)
 		if err != nil || pool.ID != id {
-			return errors.New("original cold filesystem pool was replaced")
+			return servicehook.Invalid(errors.New("original cold filesystem pool was replaced"))
 		}
 	}
 	if _, err := readColdFSID(ctx, f.core.Volumes(), cap); err != nil {
@@ -156,7 +156,7 @@ func (f mdsFleet) verifyColdMDS(ctx context.Context, cap *cephFSColdMDS) error {
 	for name, id := range cap.pools {
 		pool, err := state.PoolByName(name)
 		if err != nil || pool.ID != id {
-			return errors.New("original cold filesystem pool was replaced")
+			return servicehook.Invalid(errors.New("original cold filesystem pool was replaced"))
 		}
 	}
 	for index, config := range append([]ceph.PoolConfig{f.config.DataPool}, f.config.AdditionalDataPools...) {

@@ -607,7 +607,7 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 		return nil, err
 	}
 	if mirror.pair.source == nil || mirror.pair.destination == nil || !mirror.roster.configured() {
-		return nil, errors.New("CephFS mirror is not initialized")
+		return nil, servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.roster.admit(daemonName); err != nil {
 		return nil, err
@@ -736,7 +736,7 @@ func (mirror *Container) AttachManagers(ctx context.Context) error {
 // cannot close while a topology reconciliation is using it.
 func (mirror *Container) attachManagers(ctx context.Context) error {
 	if mirror.pair.source == nil || mirror.pair.destination == nil {
-		return errors.New("CephFS mirror is not initialized")
+		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	sourceFacts, err := ceph.FactsOf(mirror.pair.source)
 	if err != nil {
@@ -1118,7 +1118,7 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		return err
 	}
 	if mirror.peer.id == "" {
-		return errors.New("CephFS mirror is not initialized")
+		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
 		return err
@@ -1391,7 +1391,7 @@ func (mirror *Container) PeerIDs(ctx context.Context) ([]string, error) {
 
 func (mirror *Container) peerRecords(ctx context.Context) (map[string]cephFSPeerIdentity, error) {
 	if mirror.pair.source == nil {
-		return nil, errors.New("CephFS mirror is not initialized")
+		return nil, servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	return readPeerList(ctx, mirror.pair, "list CephFS mirror peers")
 }
@@ -1476,7 +1476,7 @@ func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
 	}
 	if len(peers) != 0 {
 		if mirror.peer.pendingImport == nil {
-			return "", errors.New("remove the existing CephFS mirror peer before bootstrapping")
+			return "", servicehook.Invalid(errors.New("remove the existing CephFS mirror peer before bootstrapping"))
 		}
 		return mirror.reconcilePendingPeer(peers)
 	}

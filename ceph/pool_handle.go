@@ -283,7 +283,7 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 		return PoolUsageSnapshot{}, err
 	}
 	if afterID != id {
-		return PoolUsageSnapshot{}, fmt.Errorf("pool %q was replaced during usage observation", name)
+		return PoolUsageSnapshot{}, invalid(fmt.Errorf("pool %q was replaced during usage observation", name))
 	}
 	if err := session.checkFSID(ctx); err != nil {
 		return PoolUsageSnapshot{}, err
@@ -439,7 +439,7 @@ func (p *Pool) SetPGCount(ctx context.Context, pgNum int) error {
 func (admitted admittedPool) setPGCount(pgNum int) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.AutoscaleMode == "on" {
-		return fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name)
+		return invalid(fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name))
 	}
 	// pg_num first: native pgp_num targets cannot exceed the pg_num target.
 	for i, setting := range []string{"pg_num", "pgp_num"} {
@@ -481,7 +481,7 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 			return false, nil, err
 		}
 		if err == nil && poolID >= 0 && pool.ID != poolID {
-			return false, nil, fmt.Errorf("pool %q was replaced while waiting for its PG count", name)
+			return false, nil, invalid(fmt.Errorf("pool %q was replaced while waiting for its PG count", name))
 		}
 		reported := 0
 		if err == nil && poolPGCountReached(pool, pgNum) {
@@ -557,7 +557,7 @@ type placementPlan struct {
 func (admitted admittedPool) planPlacement(desired PoolPlacement) (placementPlan, error) {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
-		return placementPlan{}, errors.New("placement changes require a replicated pool")
+		return placementPlan{}, invalid(errors.New("placement changes require a replicated pool"))
 	}
 	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRuleID); err == nil && current == desired {
 		return placementPlan{desired: desired}, nil
@@ -567,7 +567,7 @@ func (admitted admittedPool) planPlacement(desired PoolPlacement) (placementPlan
 		return placementPlan{}, err
 	}
 	if domains < pool.Size {
-		return placementPlan{}, fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains)
+		return placementPlan{}, invalid(fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains))
 	}
 	rule, exists, err := poolCatalog{c.conn()}.placementRule(ctx, name, desired)
 	if err != nil {
@@ -660,7 +660,7 @@ func (p *Pool) SetReplication(ctx context.Context, replicas, minSize int) error 
 	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetReplication", state: true,
 		check: func(*Container) error {
 			if replicas < 1 || replicas > 10 || minSize < 1 || minSize > replicas {
-				return errors.New("pool replicas must be 1..10 and min size must be 1..replicas")
+				return invalid(errors.New("pool replicas must be 1..10 and min size must be 1..replicas"))
 			}
 			return nil
 		}})
@@ -683,14 +683,14 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 // The caller holds Container.mu.
 func (admitted admittedPool) checkReplicationDomains(replicas int) error {
 	if admitted.state.Type != "replicated" {
-		return errors.New("replication policy requires a replicated pool")
+		return invalid(errors.New("replication policy requires a replicated pool"))
 	}
 	placement, domains, err := admitted.replicationDomains()
 	if err != nil {
 		return err
 	}
 	if domains < replicas {
-		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", admitted.state.Name, replicas, placement.FailureDomain, domains)
+		return invalid(fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", admitted.state.Name, replicas, placement.FailureDomain, domains))
 	}
 	return nil
 }

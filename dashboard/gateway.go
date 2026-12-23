@@ -229,7 +229,7 @@ func (l *GatewayLink) User() *rgw.User {
 //purpose:observation
 func (l *GatewayLink) Check(ctx context.Context) error {
 	if l == nil || l.linkState == nil {
-		return errors.New("dashboard gateway link is unavailable")
+		return servicehook.Invalid(errors.New("dashboard gateway link is unavailable"))
 	}
 	if err := clusterutil.RLockMutex(ctx, &l.dashboard.mu); err != nil {
 		return err
@@ -397,7 +397,7 @@ func backendError(result probeResult) error {
 //purpose:condition,lifetime
 func (l *GatewayLink) Remove(ctx context.Context) error {
 	if l == nil || l.linkState == nil {
-		return errors.New("dashboard gateway link is unavailable")
+		return servicehook.Invalid(errors.New("dashboard gateway link is unavailable"))
 	}
 	s := l.dashboard
 	if err := lockWriter(ctx, &s.mu); err != nil {

@@ -200,7 +200,7 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 			return nil, err
 		}
 		if osd.Container == nil {
-			return nil, fmt.Errorf("%s has no container to detach", name)
+			return nil, invalid(fmt.Errorf("%s has no container to detach", name))
 		}
 		containerID := osd.GetContainerID()
 		if err := c.faults.refuseInstanceFaults(ctx, id, containerID); err != nil {
@@ -304,7 +304,7 @@ func (f osdFleet) checkOfflineHandle(detached *DetachedOSD) error {
 		return invalid(fmt.Errorf("osd.%d was already reopened", id))
 	}
 	if f.osdHandles.get(id) != nil {
-		return fmt.Errorf("osd.%d is owned by another handle", id)
+		return invalid(fmt.Errorf("osd.%d is owned by another handle", id))
 	}
 	if !f.stores.hasVolume() {
 		return errors.New("OSD volume storage is unavailable")
@@ -392,7 +392,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 		return err
 	}
 	if store != detached.store {
-		return fmt.Errorf("retained osd.%d store changed since it was detached", id)
+		return invalid(fmt.Errorf("retained osd.%d store changed since it was detached", id))
 	}
 	fsid, err := osdMap{f.conn}.fsid(ctx)
 	if err != nil {
@@ -407,13 +407,13 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 	}
 	state, exists := dump.osds[id]
 	if !exists {
-		return fmt.Errorf("retained osd.%d is no longer registered", id)
+		return invalid(fmt.Errorf("retained osd.%d is no longer registered", id))
 	}
 	if actual, ok := naming.ParseUUID(state.UUID, naming.UUIDRule{AnySpelling: true, AdmitNil: true}); !ok || detached.osdUUID != actual.String() {
-		return fmt.Errorf("native osd.%d UUID no longer matches its retained registration", id)
+		return invalid(fmt.Errorf("native osd.%d UUID no longer matches its retained registration", id))
 	}
 	if state.Up {
-		return fmt.Errorf("retained osd.%d is up; another instance uses its registration", id)
+		return invalid(fmt.Errorf("retained osd.%d is up; another instance uses its registration", id))
 	}
 	key, err := f.conn.ceph(ctx, "auth", "get-key", fmt.Sprintf("osd.%d", id))
 	if err != nil {
@@ -424,7 +424,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 		return err
 	}
 	if strings.TrimSpace(string(key)) != stored {
-		return fmt.Errorf("the MON key of osd.%d differs from its retained keyring", id)
+		return invalid(fmt.Errorf("the MON key of osd.%d differs from its retained keyring", id))
 	}
 	return nil
 }

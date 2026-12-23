@@ -234,7 +234,7 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 		return fmt.Errorf("inspect %s: %w", daemon, err)
 	}
 	if !state.Running || state.Paused {
-		return fmt.Errorf("daemon %s must be running to receive a new key", daemon)
+		return invalid(fmt.Errorf("daemon %s must be running to receive a new key", daemon))
 	}
 	if err := l.settleEarlierRotation(ctx, daemon, daemonIdentity(ctr, state)); err != nil {
 		return err

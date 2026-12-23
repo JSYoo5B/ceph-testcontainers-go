@@ -135,7 +135,7 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		needed = config.ErasureCode.K + config.ErasureCode.M
 	}
 	if domains < needed {
-		return nil, fmt.Errorf("pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", config.Name, needed, config.FailureDomain, config.CRUSHRoot, config.DeviceClass, domains)
+		return nil, invalid(fmt.Errorf("pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", config.Name, needed, config.FailureDomain, config.CRUSHRoot, config.DeviceClass, domains))
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()

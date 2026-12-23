@@ -120,7 +120,7 @@ func start(ctx context.Context, fs *fsbase.Core, volumes []*volbase.Volume, conf
 	names := make([]string, 0, len(volumes))
 	for _, identity := range volumes {
 		if !identity.Ready || identity.Removed {
-			return nil, errors.New("quiesce member is not live and confirmed")
+			return nil, servicehook.Invalid(errors.New("quiesce member is not live and confirmed"))
 		}
 		info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
 		if err != nil {
@@ -214,7 +214,7 @@ func (q *Set) admit(ctx context.Context, begin func(context.Context, *fsbase.Cor
 	}
 	if fsID != q.state.filesystemID {
 		done()
-		return ctx, nil, ownershipError("quiesce filesystem was replaced")
+		return ctx, nil, servicehook.Invalid(ownershipError("quiesce filesystem was replaced"))
 	}
 	return ctx, done, nil
 }
@@ -250,7 +250,7 @@ func (q *Set) Release(ctx context.Context) error {
 		return nil
 	}
 	if !q.state.confirmed {
-		return errors.New("quiesce creation was not confirmed; inspect native state or await expiration")
+		return servicehook.Invalid(errors.New("quiesce creation was not confirmed; inspect native state or await expiration"))
 	}
 	current, err := q.read(ctx)
 	if err != nil {
@@ -259,7 +259,7 @@ func (q *Set) Release(ctx context.Context) error {
 	if q.state.releaseAttempted {
 		switch current.State {
 		case "RELEASING":
-			return errors.New("native release is still in progress; retry Release")
+			return servicehook.Invalid(errors.New("native release is still in progress; retry Release"))
 		case "RELEASED":
 			q.state.released = true
 			return nil

@@ -133,7 +133,7 @@ func (s *osdVolumeStorage) check(ctx context.Context) error {
 		return fmt.Errorf("inspect OSD volume helper: %w", err)
 	}
 	if state == nil || !state.Running || state.StartedAt != s.helperStarted {
-		return errors.New("OSD volume helper stopped or changed; new storage operations are refused")
+		return invalid(errors.New("OSD volume helper stopped or changed; new storage operations are refused"))
 	}
 	return ctx.Err()
 }

@@ -403,7 +403,7 @@ func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener 
 //purpose:handoff
 func (g *Gateway) S3SecureEndpoint(ctx context.Context) (string, error) {
 	if g == nil || g.Container == nil || g.tlsPort == 0 {
-		return "", errors.New("RGW native TLS listener is not configured")
+		return "", servicehook.Invalid(errors.New("RGW native TLS listener is not configured"))
 	}
 	if g.publicAddress != "" && g.publicAddress != "127.0.0.1" {
 		return "https://" + net.JoinHostPort(g.publicAddress, strconv.Itoa(g.tlsPort)), nil

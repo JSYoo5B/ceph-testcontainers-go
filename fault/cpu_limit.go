@@ -228,11 +228,11 @@ func updateFailure(step string, err error, warnings []string) error {
 func (lease *CPULimitLease) sameGeneration(now cpuObservation) error {
 	switch {
 	case now.missing:
-		return errors.New("the CPU limited container was removed")
+		return nshelper.InvalidRequest("the CPU limited container was removed")
 	case now.restarting || now.generation.StartedAt != lease.generation.StartedAt || now.generation.RestartCount != lease.generation.RestartCount:
-		return errors.New("the CPU limited container was restarted; its configuration may still hold the limit")
+		return nshelper.InvalidRequest("the CPU limited container was restarted; its configuration may still hold the limit")
 	case now.up && now.generation.PID != lease.generation.PID:
-		return errors.New("the CPU limited container runs another init process")
+		return nshelper.InvalidRequest("the CPU limited container runs another init process")
 	}
 	return nil
 }

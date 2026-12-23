@@ -94,7 +94,7 @@ func (u *User) CreateS3Key(ctx context.Context) (*S3Key, error) {
 //purpose:handoff
 func (k *S3Key) Credentials() (accessKey, secretKey string, err error) {
 	if k == nil || k.key == nil || k.key.SecretKey == "" {
-		return "", "", errors.New("RGW S3 credentials are unavailable")
+		return "", "", servicehook.Invalid(errors.New("RGW S3 credentials are unavailable"))
 	}
 	return k.key.AccessKey, k.key.SecretKey, nil
 }

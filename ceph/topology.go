@@ -410,7 +410,7 @@ func (t monitorTopology) refreshMonitorConfig(ctx context.Context) error {
 //purpose:condition,handoff
 func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
 	if c == nil {
-		return errors.New("ceph cluster is unavailable")
+		return invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopologyStep(ctx); err != nil {
 		return err

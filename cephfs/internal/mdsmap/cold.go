@@ -1,6 +1,10 @@
 package mdsmap
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+)
 
 // ColdExpectation is every value the cold-start decoder compares the
 // native global map with; the decoder keeps no reference to their source.
@@ -44,7 +48,7 @@ func DecodeCold(data []byte, want ColdExpectation) error {
 			return errors.New("original cold filesystem policy or identity changed")
 		}
 		if m.Up == nil || m.In == nil || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Info) != 0 || len(*m.Up) != 0 || len(*m.In) != 0 || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || len(*m.Stopped) != 0 {
-			return errors.New("cold filesystem already has MDS rank or worker state")
+			return servicehook.Invalid(errors.New("cold filesystem already has MDS rank or worker state"))
 		}
 	}
 	if found != 1 {
@@ -55,7 +59,7 @@ func DecodeCold(data []byte, want ColdExpectation) error {
 			return errors.New("native standby map is incomplete or conflicting")
 		}
 		if foreignStandbyCanJoin(s, row, want.Native.ID) {
-			return errors.New("foreign standby can join the cold filesystem")
+			return servicehook.Invalid(errors.New("foreign standby can join the cold filesystem"))
 		}
 	}
 	return nil

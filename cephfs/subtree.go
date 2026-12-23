@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -82,7 +83,7 @@ func (fs *Filesystem) SubtreeAuthority(ctx context.Context, directory string) (*
 		return nil, err
 	}
 	if !sameSubtreeScope(before, after, chain, again) {
-		return nil, errors.New("directory or active MDS membership changed during subtree observation")
+		return nil, fmt.Errorf("directory or active MDS membership changed during subtree observation: %w", ceph.ErrSampleChanged)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

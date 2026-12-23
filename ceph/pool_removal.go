@@ -47,7 +47,7 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 	}
 	index := slices.IndexFunc(pools, func(pool PoolState) bool { return pool.Name == name })
 	if index < 0 && !slices.Contains(ruleNames, replicated) && !slices.Contains(ruleNames, erasure) && !slices.Contains(profiles, erasure) {
-		return fmt.Errorf("pool %q: %w", name, errPoolMissing)
+		return invalid(fmt.Errorf("pool %q: %w", name, errPoolMissing))
 	}
 	if index >= 0 {
 		pool := pools[index]
@@ -142,7 +142,7 @@ func (p *poolDeletePermission) restore(ctx context.Context, c *Container) error 
 		return err
 	}
 	if current == nil || current.Value != "true" {
-		return errors.New("configuration entry changed outside the temporary pool removal override")
+		return invalid(errors.New("configuration entry changed outside the temporary pool removal override"))
 	}
 	args := []string{"config", "rm", configWho(setting), setting.Name}
 	if p.previous != nil {
@@ -164,7 +164,7 @@ func (p *poolDeletePermission) restore(ctx context.Context, c *Container) error 
 // even when deletion fails.
 func (c *Container) deletePool(ctx context.Context, pool PoolState) (err error) {
 	if c.faults.poolDeleteOverride() != nil {
-		return errors.New("restore the override.SetConfig override of mon_allow_pool_delete before Pool.Remove")
+		return invalid(errors.New("restore the override.SetConfig override of mon_allow_pool_delete before Pool.Remove"))
 	}
 	entries, err := readConfiguration(ctx, c.conn().ceph)
 	if err != nil {

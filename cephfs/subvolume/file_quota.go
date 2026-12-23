@@ -100,7 +100,7 @@ func (h *FileQuotaOverrideHandle) Restore(ctx context.Context) error {
 		return s.displaced
 	}
 	if v.fileQuota != s {
-		return errors.New("untracked file quota override")
+		return servicehook.Invalid(errors.New("untracked file quota override"))
 	}
 	if s.pending != nil {
 		if err := s.pending.Stop(ctx); err != nil {
@@ -113,7 +113,7 @@ func (h *FileQuotaOverrideHandle) Restore(ctx context.Context) error {
 		return err
 	}
 	if current.Inode != s.prior.Inode {
-		return errors.New("file quota directory replaced")
+		return servicehook.Invalid(errors.New("file quota directory replaced"))
 	}
 	if current.Value != s.prior.Value {
 		if current.Value != s.limit {

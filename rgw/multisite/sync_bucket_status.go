@@ -184,14 +184,14 @@ func (g *SyncGroup) bucketCheckpoint(ctx context.Context, pipeID, sourceZone, de
 		return nil, err
 	}
 	if !reflect.DeepEqual(syncNativeGroup(policy, g.ID()), g.state.group) {
-		return nil, errors.New("RGW owned sync policy changed before bucket observation")
+		return nil, servicehook.Invalid(errors.New("RGW owned sync policy changed before bucket observation"))
 	}
 	if err := checkPublishedSyncBucketGroup(current, g); err != nil {
 		return nil, err
 	}
 	pipe := syncNativePipe(g.state.group, pipeID)
 	if pipe == nil {
-		return nil, errors.New("RGW bucket checkpoint pipe is absent from the owned group")
+		return nil, servicehook.Invalid(errors.New("RGW bucket checkpoint pipe is absent from the owned group"))
 	}
 	checkpoint := &rgwSyncBucketCheckpoint{group: g}
 	for _, zone := range f.zoneStates() {
@@ -205,7 +205,7 @@ func (g *SyncGroup) bucketCheckpoint(ctx context.Context, pipeID, sourceZone, de
 		}
 	}
 	if checkpoint.source == nil || checkpoint.destination == nil {
-		return nil, errors.New("RGW bucket checkpoint requires attached owned zones in the policy group")
+		return nil, servicehook.Invalid(errors.New("RGW bucket checkpoint requires attached owned zones in the policy group"))
 	}
 	for _, side := range []struct {
 		key    string
@@ -215,7 +215,7 @@ func (g *SyncGroup) bucketCheckpoint(ctx context.Context, pipeID, sourceZone, de
 		entity, _ := pipe[side.key].(map[string]any)
 		zones, _ := entity["zones"].([]any)
 		if !slices.Contains(zones, any("*")) && !slices.Contains(zones, any(side.zone.ID)) {
-			return nil, errors.New("RGW bucket checkpoint zone is outside the selected pipe")
+			return nil, servicehook.Invalid(errors.New("RGW bucket checkpoint zone is outside the selected pipe"))
 		}
 		key, _ := entity["bucket"].(string)
 		*side.bucket, err = syncPipeBucketIdentity(g, key)
@@ -233,7 +233,7 @@ func checkPublishedSyncBucketGroup(current map[string]any, g *SyncGroup) error {
 	if g.scope.Bucket == "" {
 		published, err := syncPeriodWithGroup(current, g.groupID, g.ID(), g.state.group)
 		if err != nil || !syncPeriodPolicyEqual(current, published) {
-			return errors.New("RGW bucket checkpoint pipe has not been published in the current period")
+			return servicehook.Invalid(errors.New("RGW bucket checkpoint pipe has not been published in the current period"))
 		}
 	}
 	return nil
@@ -242,7 +242,7 @@ func checkPublishedSyncBucketGroup(current map[string]any, g *SyncGroup) error {
 func syncPipeBucketIdentity(g *SyncGroup, key string) (SyncBucketIdentity, error) {
 	if key == "*" {
 		if g.scope.Bucket == "" || g.bucketID == "" {
-			return SyncBucketIdentity{}, errors.New("RGW wildcard checkpoint requires a bucket-scoped owned group")
+			return SyncBucketIdentity{}, servicehook.Invalid(errors.New("RGW wildcard checkpoint requires a bucket-scoped owned group"))
 		}
 		return SyncBucketIdentity{Name: g.scope.Bucket, Tenant: g.scope.Tenant, ID: g.bucketID}, nil
 	}
@@ -267,7 +267,7 @@ func (g *SyncGroup) checkBucketInstance(ctx context.Context, zone *rgwZoneState,
 		return err
 	}
 	if id != bucket.ID {
-		return errSyncBucketRecreated
+		return servicehook.Invalid(errSyncBucketRecreated)
 	}
 	return nil
 }

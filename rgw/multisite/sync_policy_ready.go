@@ -9,6 +9,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
@@ -127,11 +129,11 @@ func (g *SyncGroup) admitPolicyImport(ctx context.Context, destinationZone strin
 		return nil, BucketSyncPolicyStatus{}, err
 	}
 	if g.scope.Bucket == "" || g.bucketID == "" || g.state.pending != nil {
-		return nil, BucketSyncPolicyStatus{}, errors.New("RGW policy import requires an owned bucket-scoped group without pending mutations")
+		return nil, BucketSyncPolicyStatus{}, servicehook.Invalid(errors.New("RGW policy import requires an owned bucket-scoped group without pending mutations"))
 	}
 	destination := f.policyImportDestination(g, destinationZone)
 	if destination == nil {
-		return nil, BucketSyncPolicyStatus{}, errors.New("RGW policy import requires an explicit attached destination in the owned zonegroup")
+		return nil, BucketSyncPolicyStatus{}, servicehook.Invalid(errors.New("RGW policy import requires an explicit attached destination in the owned zonegroup"))
 	}
 	buckets, err := syncPolicyReadyBuckets(g, destination.ID)
 	if err != nil {
@@ -372,7 +374,7 @@ func (g *SyncGroup) policyReadyBucket(ctx context.Context, zone *rgwZoneState, b
 		return false, true, errors.New("RGW destination bucket namespace or zonegroup identity differs")
 	}
 	if stats.ID != bucket.ID {
-		return false, true, errors.New("RGW destination bucket was recreated; refusing another native instance")
+		return false, true, servicehook.Invalid(errors.New("RGW destination bucket was recreated; refusing another native instance"))
 	}
 	return true, false, nil
 }

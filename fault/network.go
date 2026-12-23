@@ -239,14 +239,14 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 				}
 			}
 			if ipv4 != link.endpoint.IPAMConfig.IPv4Address || current.GwPriority != link.endpoint.GwPriority {
-				return errors.New("interrupted endpoint was externally reattached with a different address or gateway priority")
+				return nshelper.InvalidRequest("interrupted endpoint was externally reattached with a different address or gateway priority")
 			}
 			if original := link.endpoint.IPAMConfig.IPv6Address; original.IsValid() && ipv6 != original {
-				return fmt.Errorf("interrupted endpoint was externally reattached without its original IPv6 address %s", original)
+				return nshelper.InvalidRequest("interrupted endpoint was externally reattached without its original IPv6 address %s", original)
 			}
 			for _, alias := range link.endpoint.Aliases {
 				if !slices.Contains(current.Aliases, alias) {
-					return errors.New("interrupted endpoint was externally reattached without its original aliases")
+					return nshelper.InvalidRequest("interrupted endpoint was externally reattached without its original aliases")
 				}
 			}
 		} else {

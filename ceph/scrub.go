@@ -177,7 +177,7 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 		}
 	}
 	if name == "" {
-		return time.Time{}, "", fmt.Errorf("pool of PG %s does not exist", pgid)
+		return time.Time{}, "", invalid(fmt.Errorf("pool of PG %s does not exist", pgid))
 	}
 	data, err := c.conn().ceph(ctx, "pg", "ls-by-pool", name, "--format", "json")
 	if err != nil {
@@ -198,7 +198,7 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 		}
 		return stamp, pg.State, nil
 	}
-	return time.Time{}, "", fmt.Errorf("PG %s is not reported", pgid)
+	return time.Time{}, "", invalid(fmt.Errorf("PG %s is not reported", pgid))
 }
 
 func decodeInconsistentObjects(data []byte) ([]InconsistentObject, error) {

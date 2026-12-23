@@ -480,7 +480,7 @@ func (s *Session) checkOutputIdentity() error {
 		}
 	}
 	if !os.SameFile(info, s.outputInfo) {
-		return errors.New("capture output path no longer names the reserved file")
+		return nshelper.InvalidRequest("capture output path no longer names the reserved file")
 	}
 	return nil
 }

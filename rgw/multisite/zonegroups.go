@@ -134,14 +134,14 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	}
 	for pendingName, pending := range f.topology.removed {
 		if pendingName != name && (!pending.converged || !pending.gatewayRemoved || !pending.clientRemoved) {
-			return errors.New("finish the pending RGW zone removal before detaching another zone")
+			return servicehook.Invalid(errors.New("finish the pending RGW zone removal before detaching another zone"))
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	states := f.zoneStates()
 	if len(states) == 0 {
-		return errors.New("RGW multisite has no attached zones")
+		return servicehook.Invalid(errors.New("RGW multisite has no attached zones"))
 	}
 	period, err := f.realm.committedPeriod(ctx, states[0])
 	if err != nil {
@@ -149,7 +149,7 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	}
 	master := rgwPeriodMaster(period, states)
 	if master == nil {
-		return errors.New("current RGW metadata master is not an attached owned zone")
+		return servicehook.Invalid(errors.New("current RGW metadata master is not an attached owned zone"))
 	}
 	removal, err := f.zoneRemoval(period, master, states, name)
 	if err != nil {
@@ -197,11 +197,11 @@ func (f *Fixture) zoneRemoval(period *rgwTopologyPeriod, master *rgwZoneState, s
 	}
 	state := removal.state
 	if state.ID == period.MasterZone {
-		return nil, errors.New("cannot finish removal of the current RGW realm metadata master")
+		return nil, servicehook.Invalid(errors.New("cannot finish removal of the current RGW realm metadata master"))
 	}
 	for _, group := range period.PeriodMap.Zonegroups {
 		if group.MasterZone == state.ID {
-			return nil, errors.New("cannot finish removal of the current RGW zonegroup master")
+			return nil, servicehook.Invalid(errors.New("cannot finish removal of the current RGW zonegroup master"))
 		}
 	}
 	if err := f.checkZonePeriod(period, master, states); err != nil {
@@ -218,7 +218,7 @@ func (f *Fixture) zoneRemoval(period *rgwTopologyPeriod, master *rgwZoneState, s
 // first, so a removal whose earlier response was lost is not repeated.
 func (f *Fixture) detachZone(ctx context.Context, master, state *rgwZoneState) error {
 	if state.Gateway == nil || state.client == nil {
-		return errors.New("cannot detach a partially initialized RGW zone")
+		return servicehook.Invalid(errors.New("cannot detach a partially initialized RGW zone"))
 	}
 	status, err := state.Gateway.State(ctx)
 	if err != nil {
@@ -294,18 +294,18 @@ func (f *Fixture) removableZone(period *rgwTopologyPeriod, master *rgwZoneState,
 		}
 	}
 	if target == nil {
-		return nil, fmt.Errorf("RGW zone %s is not attached and owned", name)
+		return nil, servicehook.Invalid(fmt.Errorf("RGW zone %s is not attached and owned", name))
 	}
 	if target.ID == master.ID {
-		return nil, errors.New("cannot remove the current RGW realm metadata master")
+		return nil, servicehook.Invalid(errors.New("cannot remove the current RGW realm metadata master"))
 	}
 	for _, group := range period.PeriodMap.Zonegroups {
 		if group.Name == target.Zonegroup {
 			if group.MasterZone == target.ID {
-				return nil, errors.New("cannot remove the current RGW zonegroup master")
+				return nil, servicehook.Invalid(errors.New("cannot remove the current RGW zonegroup master"))
 			}
 			if len(group.Zones) < 2 {
-				return nil, errors.New("cannot remove the final RGW zonegroup zone")
+				return nil, servicehook.Invalid(errors.New("cannot remove the final RGW zonegroup zone"))
 			}
 		}
 	}

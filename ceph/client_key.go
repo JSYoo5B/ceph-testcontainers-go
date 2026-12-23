@@ -281,7 +281,7 @@ func (l authLedger) restoreClient(ctx context.Context, state *clientRevocationSt
 	}
 	// Settling may have confirmed a permanent removal.
 	if state.deleted {
-		return fmt.Errorf("cephx client %s was deleted for good", state.client.name)
+		return invalid(fmt.Errorf("cephx client %s was deleted for good", state.client.name))
 	}
 	current, err := authStore{l.conn}.readRecord(ctx, state.client.name)
 	if err != nil {

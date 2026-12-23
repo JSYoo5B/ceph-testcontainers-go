@@ -475,7 +475,7 @@ func (d *Dashboard) Credentials() (username, password string) {
 //purpose:observation,handoff
 func (d *Dashboard) Endpoint(ctx context.Context) (string, error) {
 	if d == nil || d.state == nil {
-		return "", errors.New("dashboard is unavailable")
+		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
 	if err := clusterutil.RLockMutex(ctx, &d.mu); err != nil {
 		return "", err
@@ -620,7 +620,7 @@ func sameActive(ctx context.Context, observer *ceph.Observer, listener activeLis
 //purpose:observation,handoff
 func (d *Dashboard) HostEndpoint(ctx context.Context) (string, error) {
 	if d == nil || d.state == nil {
-		return "", errors.New("dashboard is unavailable")
+		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
 	if err := clusterutil.RLockMutex(ctx, &d.mu); err != nil {
 		return "", err
@@ -788,7 +788,7 @@ func presentsCertificate(ctx context.Context, target, want string) error {
 //purpose:construction,handoff,lifetime
 func (d *Dashboard) Restore(ctx context.Context) error {
 	if d == nil || d.state == nil {
-		return errors.New("dashboard is unavailable")
+		return servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
 	return d.restore(ctx)
 }

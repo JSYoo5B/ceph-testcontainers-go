@@ -46,7 +46,7 @@ func (c *Container) featureClient() featureClient {
 // uses its own mutex: service callers can already hold the topology mutex.
 func (f featureClient) startedContainer(ctx context.Context) (testcontainers.Container, error) {
 	if f.facts == nil {
-		return nil, fmt.Errorf("ceph cluster is unavailable")
+		return nil, invalid(fmt.Errorf("ceph cluster is unavailable"))
 	}
 	images := f.facts().Images
 	if images.Client == images.Essential {

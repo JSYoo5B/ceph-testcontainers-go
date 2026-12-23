@@ -312,7 +312,7 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 	}
 	f.topologyMu.Unlock()
 	if client == nil {
-		return nil, fmt.Errorf("RGW zone %s has no running owned CLI client", name)
+		return nil, servicehook.Invalid(fmt.Errorf("RGW zone %s has no running owned CLI client", name))
 	}
 	return f.realm.admin(ctx, client, name, args...)
 }
@@ -462,7 +462,7 @@ func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config Zo
 			return zoneAddition{}, err
 		}
 		if zone.ID == "" || zone.client == nil || zone.Gateway == nil {
-			return zoneAddition{}, errors.New("finish initializing existing RGW zones before adding another")
+			return zoneAddition{}, servicehook.Invalid(errors.New("finish initializing existing RGW zones before adding another"))
 		}
 	}
 	facts, err := ceph.FactsOf(config.Cluster)
@@ -490,7 +490,7 @@ func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneStat
 	}
 	master := rgwPeriodMaster(period, states)
 	if master == nil {
-		return nil, errors.New("current RGW metadata master is not an owned zone")
+		return nil, servicehook.Invalid(errors.New("current RGW metadata master is not an owned zone"))
 	}
 	if err := f.checkZonePeriod(period, master, states); err != nil {
 		return nil, err

@@ -241,14 +241,14 @@ func placementPoolIDs(ctx context.Context, g *gwbase.Core, config Config) (map[s
 	for _, name := range []string{config.IndexPool, config.DataExtraPool} {
 		state, exists := pools[name]
 		if !exists || state.Type != "replicated" {
-			return nil, fmt.Errorf("RGW index and multipart metadata pool %q must exist and be replicated", name)
+			return nil, servicehook.Invalid(fmt.Errorf("RGW index and multipart metadata pool %q must exist and be replicated", name))
 		}
 		poolIDs[name] = state.ID
 	}
 	for _, class := range config.StorageClasses {
 		state, exists := pools[class.DataPool]
 		if !exists {
-			return nil, fmt.Errorf("RGW data pool %q does not exist", class.DataPool)
+			return nil, servicehook.Invalid(fmt.Errorf("RGW data pool %q does not exist", class.DataPool))
 		}
 		poolIDs[class.DataPool] = state.ID
 	}
@@ -426,7 +426,7 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 		return servicehook.Invalid(errors.New("RGW current period changed since placement creation; refusing publication"))
 	}
 	if current["master_zone"] != p.scope.ZoneID {
-		return errors.New("RGW placement period publication requires its realm metadata master")
+		return servicehook.Invalid(errors.New("RGW placement period publication requires its realm metadata master"))
 	}
 	if err := checkStagingPeriod(ctx, g, p.scope, current, target); err != nil {
 		return err
@@ -648,7 +648,7 @@ func (p *Placement) checkPools(ctx context.Context, g *gwbase.Core) error {
 	}
 	for name, id := range p.poolIDs {
 		if !slices.ContainsFunc(states, func(state ceph.PoolState) bool { return state.Name == name && state.ID == id }) {
-			return fmt.Errorf("RGW placement pool %q disappeared or was replaced", name)
+			return servicehook.Invalid(fmt.Errorf("RGW placement pool %q disappeared or was replaced", name))
 		}
 	}
 	return nil
@@ -676,7 +676,7 @@ func nativeScopeIn(ctx context.Context, g *gwbase.Core, target testcontainers.Co
 		return nil, nil, err
 	}
 	if group["id"] != scope.GroupID || zone["id"] != scope.ZoneID || group["realm_id"] != scope.RealmID || zone["realm_id"] != scope.RealmID {
-		return nil, nil, errors.New("RGW native zone/zonegroup identities changed")
+		return nil, nil, servicehook.Invalid(errors.New("RGW native zone/zonegroup identities changed"))
 	}
 	for _, list := range []struct {
 		values any
@@ -707,7 +707,7 @@ func nativeScopeIn(ctx context.Context, g *gwbase.Core, target testcontainers.Co
 	}
 	zones, ok := group["zones"].([]any)
 	if !ok || !slices.ContainsFunc(zones, func(value any) bool { item, ok := value.(map[string]any); return ok && item["id"] == scope.ZoneID }) {
-		return nil, nil, errors.New("RGW native zonegroup no longer contains the gateway zone")
+		return nil, nil, servicehook.Invalid(errors.New("RGW native zonegroup no longer contains the gateway zone"))
 	}
 	return group, zone, nil
 }

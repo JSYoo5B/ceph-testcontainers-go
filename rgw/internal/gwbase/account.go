@@ -159,7 +159,7 @@ func (g *Core) OwnedAccount(ctx context.Context, a *Account) (*NativeAccount, er
 		return nil, err
 	}
 	if native.Info.ID != a.ID || native.Info.Tenant != a.Tenant || native.Tag != a.State.VersionTag {
-		return nil, errors.New("RGW account identity or native metadata lifetime changed")
+		return nil, servicehook.Invalid(errors.New("RGW account identity or native metadata lifetime changed"))
 	}
 	return native, nil
 }
