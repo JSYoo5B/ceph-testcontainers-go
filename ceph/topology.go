@@ -98,6 +98,8 @@ func (c *Container) waitForQuorum(ctx context.Context) error {
 // essential image. Options are validated before the topology lock is taken or
 // anything is created.
 //
+// In stretch mode, declare a data zone for each additional MON with
+// ZoneConfig.WithMonitorZones. Other placements return ErrInvalidRequest.
 // Names already in the monmap are refused, and a can never be reused. The
 // first call also starts the independent control container. After joining, it
 // copies the new quorum's addresses into the mon_host of every owned daemon's
@@ -108,6 +110,17 @@ func (c *Container) waitForQuorum(ctx context.Context) error {
 //
 //purpose:construction,condition
 func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonOptions) (*MonitorContainer, error) {
+	if z := c.settings.zones; z.stretch() {
+		declared := slices.ContainsFunc(z.monitors, func(p DaemonZone) bool { return p.Name == name })
+		if !declared || z.monitorZone(name) == z.monitorZone(z.tiebreaker) {
+			return nil, invalidRequest("stretch mode requires a data zone for monitor %q in WithMonitorZones", name)
+		}
+	}
+	return c.addMonitor(ctx, name, opts...)
+}
+
+// Run has already validated the initial MONs, including the tiebreaker.
+func (c *Container) addMonitor(ctx context.Context, name string, opts ...DaemonOptions) (*MonitorContainer, error) {
 	if err := validateDaemonName("monitor", name); err != nil {
 		return nil, err
 	}
@@ -319,6 +332,15 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	}
 	member := status.hasMonitor(name)
 	if member {
+		if t.settings.zones.stretch() {
+			membership, err := readStretchMonMap(ctx, t.conn)
+			if err != nil {
+				return err
+			}
+			if err := membership.checkRemoval(name); err != nil {
+				return err
+			}
+		}
 		if _, safe := status.quorumWithout(name); !safe {
 			return invalidRequest("removing this monitor would lose quorum; add a replacement first")
 		}

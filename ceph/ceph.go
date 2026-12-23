@@ -380,7 +380,7 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 // A failure leaves what started owned for Terminate.
 func (c *Container) startInitialTopology(ctx context.Context) error {
 	for i := 1; i < c.settings.monitors; i++ {
-		if _, err := c.AddMonitor(ctx, daemonName(i), c.settings.clockDaemonOption(daemonName(i))...); err != nil {
+		if _, err := c.addMonitor(ctx, daemonName(i), c.settings.clockDaemonOption(daemonName(i))...); err != nil {
 			return err
 		}
 	}
@@ -475,6 +475,9 @@ func runContainer(ctx context.Context, image string, opts ...testcontainers.Cont
 func (o options) monitorJoinEnvironment(name string) map[string]string {
 	env := map[string]string{"CEPH_MON_ID": name, addressFamilyEnvironment: o.addressFamily.String()}
 	maps.Copy(env, o.messengerEnvironment())
+	if o.zones.stretch() {
+		env["CEPH_MON_LOCATION"] = "zone=" + o.zones.monitorZone(name)
+	}
 	return env
 }
 
