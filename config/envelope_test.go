@@ -181,3 +181,26 @@ func TestSourceDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestServiceEnvelopePaths(t *testing.T) {
+	bindings := MirrorBindings{Clusters: map[string]*ceph.Container{"a": {}, "b": {}}}
+	for kind, tc := range map[string]struct{ spec, path string }{
+		"RBDMirror":    {"Source: a, Destination: b, Pool: data, Mode: private", "Mode"},
+		"CephFSMirror": {"Source: a, Destination: private", "Destination"},
+		"RGWMultisite": {"Pair: {Source: a, Destination: private}", "Pair.Destination"},
+	} {
+		data := []byte("apiVersion: v1\nkind: " + kind + "\nspec: {" + tc.spec + "}")
+		var err error
+		switch kind {
+		case "RBDMirror":
+			_, err = DecodeRBDMirror(data, bindings)
+		case "CephFSMirror":
+			_, err = DecodeCephFSMirror(data, bindings)
+		case "RGWMultisite":
+			_, err = DecodeMultisite(data, MultisiteBindings{Clusters: bindings.Clusters})
+		}
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.spec."+tc.path) || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+}

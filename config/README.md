@@ -67,8 +67,8 @@ For exact CRLF content use double-quoted escapes in either format.
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
 All decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
 The decoder selects the version before validating settings regardless of key order.
-Decoder errors omit input values. JSON byte offsets refer to the original document, including the envelope.
-YAML syntax checks can report source lines. Typed checks use field paths without offsets into converted JSON.
+Decoder errors omit input values. Settings paths start at `$.spec` for envelopes and `$` for legacy documents. JSON byte offsets refer to the original document, including the envelope.
+YAML syntax errors and unknown root fields report source lines. Typed checks use field paths without offsets into converted JSON.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
 Omit any optional field to leave its grouped setting available to other options.
@@ -164,7 +164,7 @@ Run derives FSIDs, runtime IDs, addresses, ports and credentials.
 ## RGW multisite
 
 Use DecodeMultisite for a separate RGWMultisite document.
-It returns one option for multisite.Run and takes a map of cluster names to live handles.
+Pass MultisiteBindings with Clusters mapping names to live handles. The decoder returns one option for multisite.Run.
 Each reference must resolve to a different fresh storage cluster with the same network mode.
 Leave standalone RGW off these clusters.
 Pass the gateway image to multisite.Run.

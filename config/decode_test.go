@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -44,6 +45,16 @@ func TestDocuments(t *testing.T) {
 		}
 	}
 	b := []byte(`{"Version":1,"Pools":[],"RBD":[],"OSDs":{"Layout":[{"Host":"a"},{"Host":"b"},{"Host":"c"}]},"CephFS":[{"AdditionalDataPools":[{"Name":"archive","ErasureCode":{"K":2,"M":1,"AllowOverwrites":true}}]}],"RGW":[{"SkipUserCreation":true}]}`)
+	opt, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run resolves all service and pool options before checking cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ceph.Run(ctx, "unused", opt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("sample rejected during option resolution: %v", err)
+	}
 	a, _, err := parse(b)
 	if err != nil {
 		t.Fatal(err)
