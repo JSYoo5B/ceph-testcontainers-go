@@ -1164,6 +1164,9 @@ func testOSDUnfoundObject(t *testing.T, outcome string) {
 	pending := 0
 	select {
 	case <-reader.done:
+		if outcome == "revert" {
+			t.Fatalf("retained read completed after revert, want pending for %s: %v %s %s", window, reader.err, reader.result.Stdout, reader.result.Stderr)
+		}
 		if reader.err != nil || !reader.result.Complete() || reader.result.ExitCode != 0 ||
 			json.Unmarshal([]byte(harness.LastJSONLine(string(reader.result.Stdout))), &result) != nil || result.RC == nil {
 			t.Fatalf("retained read: %v %s %s", reader.err, reader.result.Stdout, reader.result.Stderr)
