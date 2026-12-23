@@ -90,7 +90,7 @@ func CephFSDirectoryAdditionCheckScope(ctx context.Context, p CephFSOriginalProc
 	if err := p.checkIdentity(ctx, true); err != nil {
 		return err
 	}
-	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
+	data, err := CephFSDirectoryList(ctx, p.Source, p.SourceFS)
 	if err != nil {
 		return err
 	}

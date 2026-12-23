@@ -111,10 +111,11 @@ shares (baseline, gaps, overflow and `Stop`) is in
   recovers a hung MGR.
 - `RemoveDirectory`, `RebalanceDirectories`, `BeginDirectoryAddition` and
   `BeginDirectoryRemoval` read the whole native directory policy with the MGR
-  command `fs snapshot mirror ls`. Squid 19.2.0 to 19.2.3 lack it, so on a
-  source MGR that does not list it these calls return `ceph.ErrNotImplemented`
-  before any change. The fixture cannot read the policy directly from omap.
-  `Run`, `AddDirectory` and the peer operations do not need the command.
+  command `fs snapshot mirror ls`. On older releases without it the fixture
+  needs `rados` in the client image to read the mirroring module's internal
+  omap keys in the metadata pool. It checks missing known paths with
+  `dirmap`. A foreign path is invisible between key deletion and the MGR
+  forgetting it. The daemon has already acknowledged release at that point.
 - Plain calls only change Ceph's policy; tracked calls return receipts whose
   `Released` or `Drained` proves the daemons' side. Neither proves remote
   unlock, checkpoint completion or unchanged destination metadata.

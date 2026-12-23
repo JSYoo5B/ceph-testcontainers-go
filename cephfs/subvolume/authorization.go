@@ -482,6 +482,10 @@ func (grant *Authorization) Deauthorize(ctx context.Context) error {
 		return nil
 	}
 	if identity.authorized && !identity.deauthAttempted && !present {
+		if servicehook.ClientRemoved(identity.client) {
+			identity.deauthorized = true
+			return nil
+		}
 		return servicehook.Invalid(errors.New("owned grant disappeared outside this fixture"))
 	}
 	remaining, err := identity.withoutOwnedClauses(current, !servicehook.ClientRemoved(identity.client) && (identity.authorized || present))

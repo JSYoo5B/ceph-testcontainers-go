@@ -99,15 +99,16 @@ type DirectoryRemovalDaemonStatus struct {
 // lock was released, a checkpoint completed or destination metadata is
 // unchanged.
 //
-// If the original processes are lost, the removal stays pending. To unblock
+// A permanent guard before dispatch discards the receipt if no release is
+// pending. Retry BeginDirectoryRemoval to capture the new owner.
+// If the original processes are lost after dispatch, the removal stays pending. To unblock
 // the fixture, configure OriginalProcessClientFactory and verify each daemon's
 // ProcessObserverBindingStatus before starting removal. After an interruption,
 // remove every owned daemon with Daemon.Remove and call the receipt's
 // AcknowledgeProcessQuiescence. This does not establish Released.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls. The fixture has no omap fallback. If the active source MGR does not
-// list it, BeginDirectoryRemoval returns ceph.ErrNotImplemented before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:condition,lifetime
 func (mirror *Container) BeginDirectoryRemoval(ctx context.Context, directory string) (*DirectoryRemoval, error) {
@@ -129,7 +130,7 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 		return nil, err
 	}
 	if r := mirror.ops.directoryRemoval; r != nil && r.directory == directory && r.generation == mirror.directories.generation(directory) && !r.superseded {
-		return r, r.resumeRetained(ctx)
+		return r.result(r.resumeRetained(ctx))
 	}
 	if err := mirror.ops.guardAnyPending(); err != nil {
 		return nil, err
@@ -143,9 +144,6 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	if len(mirror.roster.daemons) == 0 {
 		return nil, cephFSObserveGuard("strict CephFS directory removal requires a live owned daemon cohort")
 	}
-	if err := mirror.requireDirectoryList(ctx, "begin CephFS directory removal"); err != nil {
-		return nil, err
-	}
 	scope, err := mirror.captureOriginalScope(ctx, "CephFS directory removal", mirror.peer.id, readClusters)
 	if err != nil {
 		return nil, err
@@ -157,7 +155,21 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	// Store the immutable identity and live witnesses BEFORE native mutation.
 	mirror.ops.supersedeDirectoryAddition(directory)
 	mirror.ops.directoryRemoval = r
-	return r, r.resume(ctx)
+	return r.result(r.resume(ctx))
+}
+
+// A permanent guard before dispatch leaves no native release to reconcile.
+// Discard only the current receipt under the mirror lock.
+func (r *DirectoryRemoval) result(err error) (*DirectoryRemoval, error) {
+	m := r.scope.mirror
+	if IsObservationGuard(err) && !r.requestAttempted && !r.requestAcknowledged &&
+		!r.completed && !r.processQuiescenceAcknowledged && m.ops.directoryRemoval == r &&
+		!m.directories.releasePending(r.directory) {
+		r.superseded = true
+		m.ops.directoryRemoval = nil
+		return nil, err
+	}
+	return r, err
 }
 
 // resumeRetained continues the directory removal already registered for this
@@ -267,7 +279,7 @@ func (r *DirectoryRemoval) peerPolicy(ctx context.Context) error {
 }
 
 func (r *DirectoryRemoval) policy(ctx context.Context) (bool, error) {
-	seen, err := r.scope.directoryPolicy(ctx, "directory removal")
+	seen, err := r.scope.directoryPolicy(ctx, "directory removal", r.directory)
 	if err != nil {
 		return false, err
 	}
@@ -280,6 +292,9 @@ func decodeCephFSDirectoryPolicy(data []byte) (map[string]bool, error) {
 	if json.Unmarshal(data, &paths) != nil || paths == nil {
 		return nil, cephFSObserveGuard("decode CephFS directory policy array")
 	}
+	return directoryPolicySet(paths)
+}
+func directoryPolicySet(paths []string) (map[string]bool, error) {
 	seen := make(map[string]bool)
 	for _, directory := range paths {
 		canonical, err := normalizeMirrorDirectory(directory)

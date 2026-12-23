@@ -8,7 +8,7 @@ import (
 )
 
 func ExampleTimingProfile() {
-	// The journal polling profile is qualified only for Ceph 20.2.4 and 20.2.5
+	// The journal polling profile is qualified only for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1
 	// and refuses other releases, so this example names the official 20.2.5
 	// image.
 	const image = "quay.io/ceph/ceph:v20.2.5"

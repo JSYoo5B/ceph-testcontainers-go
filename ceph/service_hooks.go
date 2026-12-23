@@ -155,6 +155,11 @@ func (serviceHooks) OverrideCommand(ctx context.Context, c *Container, args ...s
 	return c.overrideCommand(ctx, args...)
 }
 
+// PerfCollection reads one exact named perf collection on the receiver.
+func (serviceHooks) PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (CounterSnapshot, error) {
+	return collectCounterFormat(ctx, ctr, daemon, group, namedCounters, run)
+}
+
 // PoolMissing reports a RemovePool error for a name with nothing to remove.
 func (serviceHooks) PoolMissing(err error) bool { return errors.Is(err, errPoolMissing) }
 

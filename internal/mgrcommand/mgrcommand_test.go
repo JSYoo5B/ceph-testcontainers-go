@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
@@ -61,4 +63,24 @@ func TestListedReadsTheCommandListOncePerCluster(t *testing.T) {
 	if listed, err := mgrcommand.Listed(t.Context(), testhelper.TestCluster(other, testhelper.TestConfig{StartupTimeout: time.Second}), "fs", "subvolume", "snapshot", "getpath"); err != nil || !listed || reads(other) != 1 {
 		t.Fatalf("other cluster: listed = %t, %v, reads %d", listed, err, reads(other))
 	}
+}
+
+func TestHideAffectsOneCommandOnOneCluster(t *testing.T) {
+	makeCluster := func() *ceph.Container {
+		return testhelper.TestCluster(&clustertest.CannedCommandContainer{Output: map[string]string{mgrcommand.DescriptionsCommand: `{"a":{"sig":["fs","one"]},"b":{"sig":["fs","two"]}}`}}, testhelper.TestConfig{StartupTimeout: time.Second})
+	}
+	a, b := makeCluster(), makeCluster()
+	check := func(c *ceph.Container, word string, want bool) {
+		t.Helper()
+		got, err := mgrcommand.Listed(t.Context(), c, "fs", word)
+		if err != nil || got != want {
+			t.Fatalf("%s listed=%v want %v: %v", word, got, want, err)
+		}
+	}
+	restore := mgrcommand.Hide(a, "fs", "one")
+	check(a, "one", false)
+	check(a, "two", true)
+	check(b, "one", true)
+	restore()
+	check(a, "one", true)
 }

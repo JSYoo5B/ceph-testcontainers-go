@@ -117,6 +117,14 @@ func counterProcess(ctx context.Context, ctr testcontainers.Container) (string, 
 }
 
 func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, group string, hist bool, run counterCommand) (CounterSnapshot, error) {
+	format := labeledCounters
+	if hist {
+		format = histogramCounters
+	}
+	return collectCounterFormat(ctx, ctr, daemon, group, format, run)
+}
+
+func collectCounterFormat(ctx context.Context, ctr testcontainers.Container, daemon, group string, format counterFormat, run counterCommand) (CounterSnapshot, error) {
 	if strings.TrimSpace(group) == "" {
 		return CounterSnapshot{}, invalidRequest("empty counter group")
 	}
@@ -127,10 +135,11 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 		return CounterSnapshot{}, err
 	}
 	containerID := ctr.GetContainerID()
-	format := labeledCounters
 	command := []string{"counter"}
-	if hist {
-		format = histogramCounters
+	if format == namedCounters {
+		command = []string{"perf"}
+	}
+	if format == histogramCounters {
 		command = []string{"perf", "histogram"}
 	}
 	read := func(op string) ([]byte, error) {
@@ -142,8 +151,8 @@ func collectCounters(ctx context.Context, ctr testcontainers.Container, daemon, 
 	}
 	schema, err := read("schema")
 	var failure *NativeFailure
-	if !hist && errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 22 && strings.Contains(failure.Reason, "no valid command found") {
-		// The fixture does not decode named per-image collections. Only use
+	if format == labeledCounters && errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 22 && strings.Contains(failure.Reason, "no valid command found") {
+		// A generic group read lacks the destination image identity. Use
 		// groups whose unlabelled meaning is known for this daemon.
 		kind, _, _ := strings.Cut(daemon, ".")
 		switch {

@@ -297,7 +297,7 @@ stopped, `ImageStatus` reports `ReplayReady == false` with the same image IDs,
 and `WaitReplayReady` gives up after four minutes, or at the caller's earlier
 deadline, and returns the last observation.
 
-On qualified Ceph 20.2.4 and 20.2.5 journal receivers, `Timing:
+On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 journal receivers, `Timing:
 rbdmirror.TimingProfile{JournalPolling: true}` in the `Config` sets
 `rbd_mirror_journal_poll_age` to one second as an argument of the link's own
 daemons before replay instances start. Default links keep native timing, the

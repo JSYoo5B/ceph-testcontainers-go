@@ -26,11 +26,7 @@ BACKLOG_SNAPSHOT = "after-original-process-quiescence"
 BYTES_MARKER = "CEPHFS_ORIGINAL_PROCESS_BYTES "
 ABSENCE_MARKER = "CEPHFS_ORIGINAL_PROCESS_ABSENCE "
 EVIDENCE_MARKER = "original process evidence="
-# A directory receipt needs the MGR command that lists the directory policy;
-# where the active MGR lacks it (Squid before 19.2.4) the fixture refuses the
-# receipt before any change; the initial byte proofs and that refusal are then
-# the whole leaf. Only those releases may shorten the history: on any other
-# release the full history is required.
+# Reject historical refusal records even when mixed with a full history.
 REFUSAL_MARKER = "CEPHFS_ORIGINAL_PROCESS_REFUSED "
 REFUSAL_CAPABILITY = "directory policy lookup without fs snapshot mirror ls"
 EVIDENCE = re.compile(
@@ -195,10 +191,7 @@ def validate(log, case, execution="go-test"):
         if event_positions and (min(event_positions) <= run_positions[leaf]
                                 or max(event_positions) >= min(pass_positions.values())):
             errors.append("quiescence native proof is outside the selected running fixture")
-    if refusals:
-        if events != expected_events[:2] + [("refused",)]:
-            errors.append("quiescence release refusal is not the whole selected fixture")
-    elif events != expected_events or len(bytes_proofs) != 8 or len(absence_proofs) != 3 or len(evidence_proofs) != 3:
+    if events != expected_events or len(bytes_proofs) != 8 or len(absence_proofs) != 3 or len(evidence_proofs) != 3:
         errors.append("quiescence native proof inventory/order lacks the complete original history")
     if evidence_proofs and len({tuple(proof[key] for key in ("receipt", "engine", "CID", "StartedAt", "GID"))
                                for proof in evidence_proofs}) != 1:

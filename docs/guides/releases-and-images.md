@@ -86,16 +86,10 @@ only what has been run on it is known:
   been run on 19.2.6, so its other behaviour is untested.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
-  19.2.4. Without the first, `subvolume.Subvolume.CreateSnapshot` and
-  `subvolume.SnapshotInfo` cannot confirm a snapshot's frozen data path, and
-  without the second, `cephfsmirror.Container.RemoveDirectory`,
-  `RebalanceDirectories`, `BeginDirectoryAddition` and `BeginDirectoryRemoval`
-  cannot read the directory policy. Each of them returns `ceph.ErrNotImplemented`
-  before any change when the active MGR does not list its command. A Periodic
-  sample that draws one of these patches asserts that refusal in the tests
-  that need the commands, and returns there. The tests expect the refusal
-  from the release number, not from the fixture's own detection, so on any
-  other release a refusal fails them.
+  19.2.4. Without the first, the fixture looks up the frozen UUID
+  in the [snapshot directory](cephfs-subvolume.md) through libcephfs.
+  Without the second, it reads [mirror policy](cephfs-mirror.md) from
+  the metadata pool and confirms missing known paths with `dirmap`.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
@@ -132,10 +126,9 @@ patched and stripped images are classified by their capabilities.
   `ceph-authtool`. For RBD namespace mapping it checks `rbd` in both setup
   clients and each cluster's client toolkit. Missing native support returns
   `ceph.ErrUnsupported` before any change.
-- For CephFS snapshot paths and mirror directory policies the fixture
-  checks the active MGR's command list. If the required command is absent,
-  the fixture has no fallback and returns `ceph.ErrNotImplemented` before
-  any change.
+- The CephFS snapshot path reader selects its source from the active
+  MGR's command list. A client image without Python 3 cannot run the
+  fallback (`ceph.ErrImageCapability`).
 
 Inspect `Target`, `Version` and `Capability` on `*ceph.OperationError`.
 Assert the expected refusal instead of skipping on the version string. See
@@ -165,10 +158,13 @@ build selects such a path; the runtime adaptations described below follow
 the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
-Besides the two CephFS command dependencies above, this covers persistent
-RGW pending samples before Ceph 18, per-image RBD mirror counters without
-`counter schema`, and [small BlueFS files](osd-startup-benchmark.md#quincy-file-size-checks)
-on upstream Quincy 17.2.8. The native benchmark limit is separate.
+This covers persistent RGW pending samples before Ceph 18 and generic
+per-image RBD mirror groups without `counter schema`. RBD mirror
+`ImageCounters` reads named perf collections on Quincy.
+
+On 17.2.8 file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
+the caller supplies RocksDB options or an annex. Explicit native calibration
+[refuses sizes up to 426 MiB](osd-startup-benchmark.md#quincy-file-size-checks).
 
 ## Behaviour that differs on Squid
 
@@ -647,9 +643,9 @@ have mixed releases, and each establishes only what it observed:
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
 `radosgw-admin` cannot fetch the MON configuration of the 20.2.4 cluster. So
-the refusal of the timing profile for a gateway outside its qualified
-releases was not reached natively. It is checked only by the Docker-free
-`TestPollTimingProfileOutcomeFollowsTheGatewayBinary`, which judges the
+the expected `ceph.ErrNotImplemented` for an unqualified 19.2.5 gateway
+was not reached on that pair. The Docker-free
+`TestPollTimingProfileOutcomeFollowsTheGatewayBinary` judges the
 outcome from the release the gateway's `radosgw` reports.
 
 None of these runs makes another pairing, another role or a downgrade supported.

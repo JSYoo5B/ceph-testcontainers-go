@@ -118,7 +118,7 @@ func newLogicalEnv(t *testing.T, ctx context.Context) *logicalEnv {
 	t.Cleanup(func() { _ = docker.Close() })
 	image, opts := harness.IntegrationImages(t)
 	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
-		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithInMemory(logicalCeiling).WithBlockSize(capacityBlockSize(image, 256<<20))))
+		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithInMemory(logicalCeiling).WithBlockSize(int64(256<<20))))
 	cluster, err := ceph.Run(ctx, image, opts...)
 	if cluster != nil {
 		t.Cleanup(func() {
@@ -349,7 +349,7 @@ func (e *logicalEnv) recover(t *testing.T, ctx context.Context) map[string]any {
 			RC            int
 			Before, After int64
 		}
-		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(out))), &grow); err != nil || grow.RC != 0 || grow.Before != capacityBlockSize(harness.EssentialImage(t), 256<<20) || grow.After != grow.Before+extra {
+		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(out))), &grow); err != nil || grow.RC != 0 || grow.Before != int64(256<<20) || grow.After != grow.Before+extra {
 			t.Fatalf("grow the block: %v: %s", err, out)
 		}
 		record["grow"] = json.RawMessage(harness.LastJSONLine(string(out)))
@@ -473,7 +473,7 @@ func logicalDFSummary(df []byte) any {
 // file is grown and expanded with ceph-bluestore-tool, the OSD boots, and
 // every acknowledged write reads back.
 func TestBlueStoreLogicalCapacity(t *testing.T) {
-	receipt := map[string]any{"ceiling": logicalCeiling, "block_size": capacityBlockSize(harness.EssentialImage(t), 256<<20)}
+	receipt := map[string]any{"ceiling": logicalCeiling, "block_size": int64(256 << 20)}
 	defer func() {
 		data, _ := json.Marshal(receipt)
 		t.Logf("BLUESTORE_LOGICAL_CAPACITY_RECEIPT %s", data)

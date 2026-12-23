@@ -27,6 +27,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 // testCephFSDirectoryRemovalSerialization maps four directories to one mirror
@@ -80,13 +81,8 @@ func testCephFSDirectoryRemovalSerialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if harness.CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "remove CephFS mirror directory", func(ctx context.Context) error {
-		return mirror.RemoveDirectory(ctx, initial[0])
-	}) {
-		return
-	}
 	policy := func(ctx context.Context) ([]string, error) {
-		data, err := source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", sourceFS.FilesystemName)
+		data, err := harness.CephFSDirectoryList(ctx, source, sourceFS)
 		if err != nil {
 			return nil, err
 		}
@@ -156,6 +152,21 @@ func testCephFSDirectoryRemovalSerialization(t *testing.T) {
 	}
 	original := source.Container
 	dispatch := &cephFSRemovalDispatchProbe{Container: original, filesystem: sourceFS.FilesystemName, logf: t.Logf}
+	client, err := source.ClientContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client != original {
+		wrapped := &cephFSDispatchClient{Container: client, probe: dispatch}
+		if ok, err := testhelper.TestSwapFeatureClient(ctx, source, client, wrapped); !ok || err != nil {
+			t.Fatalf("install dispatch client: %v", err)
+		}
+		defer func() {
+			if ok, err := testhelper.TestSwapFeatureClient(ctx, source, wrapped, client); !ok || err != nil {
+				t.Errorf("restore dispatch client: %v", err)
+			}
+		}()
+	}
 	source.Container = dispatch
 	defer func() { source.Container = original }()
 	paths := append(slices.Clone(initial), added)
@@ -229,6 +240,9 @@ type cephFSRemovalDispatchProbe struct {
 }
 
 func (p *cephFSRemovalDispatchProbe) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if len(argv) > 0 && argv[0] == "python3" && slices.Contains(argv, "listomapkeys") {
+		return p.readKeys(ctx, p.Container, argv, opts...)
+	}
 	args := argv
 	if len(args) >= 3 && args[0] == "ceph" && args[1] == "--connect-timeout" {
 		args = args[3:]
@@ -299,5 +313,46 @@ func (p *cephFSRemovalDispatchProbe) Exec(ctx context.Context, argv []string, op
 			p.states[args[5]] = ""
 		}
 	}
+	return code, bytes.NewReader(raw), nil
+}
+
+// The split client runs rados while the control handle runs the MGR commands.
+type cephFSDispatchClient struct {
+	testcontainers.Container
+	probe *cephFSRemovalDispatchProbe
+}
+
+func (c *cephFSDispatchClient) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if len(argv) > 0 && argv[0] == "python3" && slices.Contains(argv, "listomapkeys") {
+		return c.probe.readKeys(ctx, c.Container, argv, opts...)
+	}
+	return c.Container.Exec(ctx, argv, opts...)
+}
+
+// Observe the actual supervised rados reply and forward its original bytes.
+func (p *cephFSRemovalDispatchProbe) readKeys(ctx context.Context, client testcontainers.Container, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	code, reader, err := client.Exec(ctx, argv, opts...)
+	if err != nil || code != 0 {
+		return code, reader, err
+	}
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		return code, nil, err
+	}
+	// The supervisor requests tcexec.Multiplexed, which already yields
+	// the JSON envelope without Docker stream headers.
+	var report struct{ Stdout []byte }
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return code, nil, err
+	}
+	states := make(map[string]string)
+	for line := range strings.Lines(string(report.Stdout)) {
+		if path, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "dir_map_"); ok {
+			states[path] = ""
+		}
+	}
+	p.mu.Lock()
+	p.states = states
+	p.mu.Unlock()
 	return code, bytes.NewReader(raw), nil
 }

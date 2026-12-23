@@ -27,22 +27,25 @@ run again on a later restart.
 
 ## Quincy file size checks
 
-`WithBlockSize` rejects sizes below 64 MiB as invalid. Additional checks
-apply to an explicit BlueStore file size when the essential image and the
-OSD image are both `quay.io/ceph/ceph:v17.2.8` and the cluster reports
-17.2.8. Before registering the OSD, `Run` (for initial OSDs) or `AddOSD`
-checks the explicit file size in this order.
+`WithBlockSize` rejects sizes below 64 MiB. On Ceph 17.2.8 the fixture
+sets `bluestore_rocksdb_options_annex = write_buffer_size=16777216` for
+every file-backed BlueStore OSD. This reduces the native 256 MiB buffer
+to 16 MiB for formatting, startup and offline tools. The reported version
+selects the behavior independently of the registry and tag. A physical
+block device and MemStore do not use this setting.
 
-- Below 312487936 bytes the fixture returns `ErrNotImplemented`. It uses
-  default RocksDB settings for BlueFS formatting under every policy,
-  including `OSDBenchmarkSkip` and an omitted policy.
-- At or above that threshold, explicit `OSDBenchmarkNative` returns `ErrUnsupported` up to and including
-  690 MiB. For example, the fixture refuses a 512 MiB file with this policy.
+On upstream 17.2.8 with this annex, native mClock calibration exhausted
+a 426 MiB file and completed at 427 MiB, twice at each size. The probe
+used whole MiB. For an explicit `OSDBenchmarkNative` and explicit size,
+`Run` and `AddOSD` return `ErrUnsupported` before registration at or below
+426 MiB. The check does not predict the result for an overridden OSD image
+or caller tuning. An omitted policy leaves calibration to Ceph. Allow
+extra space for workload data even when startup succeeds.
 
-Omitting the policy leaves the calibration decision to Ceph. A 512 MiB
-file then passes the size checks but can still run out of space during
-calibration. The fixture preserves the requested size. Allow extra space
-for the workload even when the OSD starts successfully.
+Set `bluestore_rocksdb_options` or `bluestore_rocksdb_options_annex` in
+`WithConfigFile` to take control. The fixture preserves those values and
+copies only the applicable RocksDB settings to the offline tool. Larger
+buffers can exhaust a small file even when calibration is skipped.
 
 ## Resource and scheduling semantics
 

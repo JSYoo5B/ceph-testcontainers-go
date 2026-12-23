@@ -20,6 +20,8 @@ const (
 // accepted, and so is an image that also serves the wanted role (an aggregate
 // selection). Only the recorded selection is compared; nothing runs.
 func RequireRoleImage(image, role string, clusters ...*ceph.Container) error {
+	var mismatch error
+	var matched bool
 	for _, cluster := range clusters {
 		if cluster == nil {
 			continue
@@ -41,15 +43,20 @@ func RequireRoleImage(image, role string, clusters ...*ceph.Container) error {
 			return invalid(fmt.Errorf("unknown image role %q", role))
 		}
 		if image == wanted {
+			matched = true
 			continue
 		}
 		for name, other := range map[string]string{"essential": images.Essential, "client": images.Client, RoleCephFS: images.CephFS, RoleRBDAux: images.RBDAux, RoleRGW: images.RGW} {
 			if name != role && other != "" && image == other {
-				return invalid(fmt.Errorf("image %q is the %s image of a cluster, not its %s image; use ClusterFacts.Images.%s", image, name, role, roleField(role)))
+				mismatch = invalid(fmt.Errorf("image %q is the %s image of a cluster, not its %s image; use ClusterFacts.Images.%s", image, name, role, roleField(role)))
+				break
 			}
 		}
 	}
-	return nil
+	if matched {
+		return nil
+	}
+	return mismatch
 }
 
 func roleField(role string) string {

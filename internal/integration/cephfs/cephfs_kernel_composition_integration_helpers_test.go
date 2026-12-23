@@ -477,9 +477,6 @@ func testCephFSKernelMountSeededClone(t *testing.T) {
 	defer cancel()
 	cluster, admin, fs := kernelFilesystemCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES}, cephfs.Config{Name: "kmount"})
 	source, grants := kernelTenant(t, ctx, fs, "seed-source", subvolume.AuthorizationConfig{ClientID: "seed-writer", Access: "rw"})
-	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, source) {
-		return
-	}
 	sourceMount := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grants[0].Client, Root: source.Path})
 	checkKernelMountIdentity(t, ctx, admin, fs, sourceMount, source.Path, grants[0].AuthID)
 	seeder := startMountConsumer(t, ctx, sourceMount)

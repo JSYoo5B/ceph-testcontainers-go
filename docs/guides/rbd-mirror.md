@@ -85,7 +85,7 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
 
 ## Journal polling timing
 
-On qualified Ceph 20.2.4 and 20.2.5 journal receivers, opt in at construction:
+On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 journal receivers, opt in at construction:
 
 ```golang
 rbdmirror.WithConfig(rbdmirror.Config{
@@ -95,7 +95,7 @@ rbdmirror.WithConfig(rbdmirror.Config{
 })
 ```
 
-An unqualified daemon release returns an error matching `ceph.ErrUnsupported`.
+An unqualified daemon release returns an error matching `ceph.ErrNotImplemented`.
 The `*ceph.OperationError` identifies the daemon in `Target` and the observed
 release in `Version`. An unreadable version does not establish that the release
 is unsupported.
@@ -127,8 +127,9 @@ timing profile shares.
   namespace or site name is an error. Site names are cluster-wide. Typed
   methods check the policies captured at setup; do not race them with native
   changes from other clients.
-- Without `counter schema`, per-image counter reads return
-  `ceph.ErrNotImplemented`. The fixture lacks a reader for named collections.
+- Without `counter schema`, `ImageCounters` uses the receiver's named
+  perf collection. Generic `Daemon.Counters` still returns
+  `ceph.ErrNotImplemented` for per-image groups.
 - Replication is asynchronous and there is no automatic failover; split-brain
   recovery discards the losing side. Pool scope supports journal mode only.
 - Both clusters must use the same network mode; `InterruptPeerLink` needs

@@ -77,10 +77,9 @@ if err != nil {
   `ceph.ImageOptions.WithCephFSImage` or the `Run` image; mirror daemons take
   their own image. The example's Tentacle 20.2.5 image contains every role.
   Keep every role on the same release. Squid 19.2.7 is supported with no
-  visible CephFS difference. On Squid 19.2.0 to 19.2.3, subvolume snapshots
-  and the mirror's directory policy operations return `ceph.ErrNotImplemented`
-  (see the [subvolume](cephfs-subvolume.md) and [mirror](cephfs-mirror.md)
-  limits). See
+  visible CephFS difference. On Squid 19.2.0 to 19.2.3 the
+  [snapshot path reader](cephfs-subvolume.md) needs a libcephfs session.
+  See
   [Releases and images](releases-and-images.md).
 - Handles are owned by the cluster and bound to the native resource they
   created; a handle of another filesystem, or of a replaced resource, is
@@ -280,10 +279,10 @@ For a fixture that prepares several directory-pin handoffs on two or more
 active MDS ranks, opt in with
 `fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})`. The ordinary
 fixture keeps Ceph's default timing. The profile is qualified for MDS releases
-19.2.5, 19.2.7, 20.2.4 and 20.2.5 with an effective five-second
+19.2.5, 19.2.7, 20.2.4, 20.2.5 and 21.2.1 with an effective five-second
 `mds_tick_interval`; it checks each target's native version and value before
 changing anything. An unqualified release returns an error matching
-`ceph.ErrUnsupported`. Inspect `Target` and `Version` on the
+`ceph.ErrNotImplemented`. Inspect `Target` and `Version` on the
 `*ceph.OperationError` for the MDS and its observed release. It applies a
 one-second interval to the current healthy owned active MDSs and verifies their
 effective readback. Other filesystems and future scaled or replaced daemons are

@@ -515,6 +515,14 @@ that `perf dump` omits. The methods select one group locally and match
 schema and dump by the entire label set. A group can appear only after
 the corresponding service, peer or image starts.
 
+On Quincy, RBD mirror `ImageCounters` matches the exact destination
+`pool/[namespace/]image` in both `perf schema` and `perf dump`. For
+`rbd_mirror_image_` it reads replay as entries, and for
+`rbd_mirror_snapshot_image_` it reads snapshots_time and replay_bytes as
+sync time and bytes. It rejects pointer-suffixed duplicates even if the
+exact name is present. Only this image-specific read derives labels.
+Generic per-image groups still return `ceph.ErrNotImplemented`.
+
 | Handle | Access path | Example group and interpretation |
 | --- | --- | --- |
 | MonitorContainer, ManagerContainer, OSDContainer | Counters via the shared admin socket | `cct.total_workers` is a worker count gauge |

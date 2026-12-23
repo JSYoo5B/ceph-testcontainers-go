@@ -363,12 +363,11 @@ See [Releases and images](releases-and-images.md) for details.
   clean.
 - Native mClock calibration can fill a small BlueStore file and cause a
   startup timeout. For small functional fixtures, select
-  `WithStartupBenchmark(OSDBenchmarkSkip)`. This still leaves the BlueFS
-  formatting requirement. On upstream Quincy 17.2.8, `Run` or `AddOSD` can
-  return `ErrNotImplemented` for formatting or `ErrUnsupported` for native
-  calibration before OSD registration. See the
-  [Quincy file size checks](osd-startup-benchmark.md#quincy-file-size-checks)
-  for the exact image and `OSDStorage.WithBlockSize` limits.
+  `WithStartupBenchmark(OSDBenchmarkSkip)`. On Ceph 17.2.8 file OSDs the fixture
+  adds `bluestore_rocksdb_options_annex = write_buffer_size=16777216`
+  unless `WithConfigFile` provides that key or `bluestore_rocksdb_options`.
+  The setting also reaches offline tools. See the
+  [Quincy file size checks](osd-startup-benchmark.md#quincy-file-size-checks).
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`
   stores and reads back another entry. `Observer.Configuration` reports the
   stored entry. `ceph config show <daemon> <key>` shows the daemon's report.

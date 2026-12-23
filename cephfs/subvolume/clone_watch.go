@@ -121,7 +121,8 @@ type cloneStatusRead func(context.Context) (*CloneStatus, error)
 // check the status of the last event. These end the watch with an error
 // instead: ctx ending, a terminated cluster, a filesystem
 // that is no longer the active one created by this cluster or whose FSMap ID
-// or original pools changed, a target removed by Clone.RemovePartial, a target
+// or original pools changed, a target removed by Clone.RemovePartial,
+// Subvolume.Remove or Subvolume.RemoveRetainingSnapshots, a target
 // with a changed native incarnation or changed source names, and a full buffer
 // (ceph.ErrWatchOverflow). A missing native target produces a read gap. Samples
 // do not revalidate the source snapshot incarnation under unchanged names, so

@@ -419,7 +419,7 @@ if err != nil {
 `IncrementalSync` sets `rgw_meta_sync_poll_interval` and
 `rgw_data_sync_poll_interval` to one second, instead of the twenty-second
 caught-up default, as arguments of the owned gateways, including zones added
-later. It is qualified for Ceph 20.2.4 and 20.2.5. Other releases return a
+later. It is qualified for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1. Other releases return a
 qualification error after startup, and the partial fixture still needs
 termination. It does not accelerate initial full sync, new-bucket initial
 sync, lease ownership, failure backoff or retries, and sets no persistent

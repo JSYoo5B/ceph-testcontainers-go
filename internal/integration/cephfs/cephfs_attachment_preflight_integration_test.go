@@ -29,9 +29,6 @@ func TestCephFSUnusedAttachmentAfterPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, volume) {
-		return
-	}
 	snapshot, err := volume.CreateSnapshot(ctx, "source")
 	if err != nil {
 		t.Fatal(err)

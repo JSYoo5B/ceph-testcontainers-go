@@ -44,13 +44,12 @@ type OSDStorage struct {
 // file or the capacity of each MemStore OSD in bytes. The default is 1 GiB.
 // An explicit size below 64 MiB, including zero, is invalid.
 //
-// When the essential image and the OSD image are both quay.io/ceph/ceph:v17.2.8
-// and the cluster reports 17.2.8, [Run] and [Container.AddOSD] return
-// [ErrNotImplemented] before registering a BlueStore file OSD below 312487936
-// bytes because the fixture uses default RocksDB settings. At or above this
-// threshold they return [ErrUnsupported] for sizes up to 690 MiB with
-// explicit [OSDBenchmarkNative]. Omitting the policy leaves only the
-// formatting check. The fixture never increases the requested size.
+// On Ceph 17.2.8 the fixture sets a 16 MiB RocksDB write buffer for
+// file-backed BlueStore unless WithConfigFile supplies RocksDB options
+// or an annex. With this tuning and explicit [OSDBenchmarkNative], [Run]
+// and [Container.AddOSD] refuse files up to 426 MiB with [ErrUnsupported]
+// before registration. The measured startup succeeded at 427 MiB.
+// The fixture never increases the requested size.
 //
 // Native mClock calibration can exhaust a small file even without client
 // data. WithStartupBenchmark(OSDBenchmarkSkip) skips calibration for small

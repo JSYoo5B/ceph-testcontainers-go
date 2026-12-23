@@ -28,7 +28,7 @@ func testMonitorStoreRebuild(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
-	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3)), ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(capacityBlockSize(image, 256<<20))))
+	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3)), ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(int64(256<<20))))
 	if host {
 		opts = append(opts, ceph.WithHostNetwork())
 	}

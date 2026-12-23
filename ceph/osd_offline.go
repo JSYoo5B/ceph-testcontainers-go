@@ -133,6 +133,7 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 	t := &OSDOfflineTool{detached: d, tool: newOfflineStoreTool()}
 	d.offlineTool = t
 	t.tool.workspace = work
+	t.tool.rocksDB = c.settings.offlineRocksDB(d.id, c.staticFacts().CephVersion)
 	err = t.tool.start(ctx, c, image, volume.name, fmt.Sprintf("ceph-%d", d.id), "/store")
 	return t, err
 }

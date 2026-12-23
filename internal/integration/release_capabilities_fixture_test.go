@@ -45,13 +45,13 @@ func TestReleaseCapabilityTable(t *testing.T) {
 		}
 	}
 	rows := harness.ReleaseCapabilities
-	if rows[harness.CapabilityCephFSMkdirNotDir].FirstPatch[19] != 4 || rows[harness.CapabilityCephFSSnapshotPath].FirstPatch[19] != 4 || rows[harness.CapabilityCephFSMirrorDirectoryList].FirstPatch[19] != 4 ||
+	if rows[harness.CapabilityCephFSMkdirNotDir].FirstPatch[19] != 4 ||
 		rows[harness.CapabilityCephFSPausePurging].FirstPatch[19] != 5 {
 		t.Fatal("the CephFS rows are not classified by their first Squid patch")
 	}
 	for id, row := range rows {
 		switch id {
-		case harness.CapabilityBlueFSReservedLabels, harness.CapabilityLargeWAL, harness.CapabilityBlueFSHexExpansion, harness.CapabilitySmallOSDRestriction, harness.CapabilityMONProcessAge, harness.CapabilityHeldReconnect, harness.CapabilityServerReef, harness.CapabilityServerSquid:
+		case harness.CapabilityBlueFSReservedLabels, harness.CapabilityLargeWAL, harness.CapabilityBlueFSHexExpansion, harness.CapabilityMONProcessAge, harness.CapabilityHeldReconnect, harness.CapabilityServerReef, harness.CapabilityServerSquid:
 			modern := id == harness.CapabilityServerReef || id == harness.CapabilityServerSquid
 			for version, want := range map[string]bool{"17.2.8": !modern, "18.2.8": id == harness.CapabilityBlueFSReservedLabels || id == harness.CapabilityServerReef, "19.2.7": modern, "20.2.5": modern, "21.2.1": modern} {
 				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
@@ -85,12 +85,12 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s inferred %s", id, version)
 				}
 			}
-		case harness.CapabilityRGWPolicyDeleteNoContent, harness.CapabilityCephFSPausePurging, harness.CapabilityPGUpmapPrimary, harness.CapabilityCephFSStandbyIsolation, harness.CapabilityCephFSSnapshotPath, harness.CapabilityCephFSMirrorDirectoryList, harness.CapabilityCephFSQuiesce, harness.CapabilityCephFSMkdirNotDir:
+		case harness.CapabilityRGWPolicyDeleteNoContent, harness.CapabilityCephFSPausePurging, harness.CapabilityPGUpmapPrimary, harness.CapabilityCephFSStandbyIsolation, harness.CapabilityCephFSQuiesce, harness.CapabilityCephFSMkdirNotDir:
 			want := id != harness.CapabilityCephFSQuiesce && id != harness.CapabilityCephFSMkdirNotDir
 			if got, err := harness.ClassifyRelease(row, "18.2.8"); err != nil || got != want {
 				t.Fatalf("%s Reef: got %v, %v", id, got, err)
 			}
-			if id == harness.CapabilityRGWPolicyDeleteNoContent || id == harness.CapabilityCephFSSnapshotPath || id == harness.CapabilityCephFSMirrorDirectoryList || id == harness.CapabilityCephFSStandbyIsolation || id == harness.CapabilityPGUpmapPrimary {
+			if id == harness.CapabilityRGWPolicyDeleteNoContent || id == harness.CapabilityCephFSStandbyIsolation || id == harness.CapabilityPGUpmapPrimary {
 				if got, err := harness.ClassifyRelease(row, "17.2.8"); err != nil || got {
 					t.Fatalf("%s Quincy: got %v, %v", id, got, err)
 				}

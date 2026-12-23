@@ -99,11 +99,12 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   or application synchronisation. Quota enforcement and usage accounting are
   native and can lag writes; removal moves data to Ceph's trash and purges
   asynchronously.
-- A snapshot's identity includes its frozen data path, which the MGR
-  command `fs subvolume snapshot getpath` reports. Squid 19.2.0 to 19.2.3
-  lack it, so on an active MGR that does not list it `CreateSnapshot` and
-  `SnapshotInfo` return `ceph.ErrNotImplemented` before any change. The
-  fixture has no fallback that reads the snapshot directory.
+- The fixture reads the frozen path with `fs subvolume snapshot getpath`.
+  Without it, the client image needs Python 3 and the CephFS module to
+  mount a new session. An active `session.OverrideRefusal` prevents that
+  mount. Creation checks access before writing. The reader requires exactly
+  one canonical UUID directory under the snapshot, even after retention
+  and recreation. Zero or multiple matches return `ceph.ErrNotImplemented`.
 - Live grants, file quota overrides and pin overrides block removal.
   Deauthorize grants and restore overrides before removing the resource.
   A live override blocks removal with `ceph.ErrInvalidRequest`. If Restore

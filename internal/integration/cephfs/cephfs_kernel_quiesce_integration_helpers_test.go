@@ -30,9 +30,6 @@ func testCephFSKernelMountQuiesce(t *testing.T) {
 	var actors []*kernelActor
 	for _, name := range []string{"first", "second", "outside"} {
 		v, grants := kernelTenant(t, ctx, fs, name, subvolume.AuthorizationConfig{ClientID: name, Access: "rw"})
-		if len(volumes) == 0 && harness.CephFSSnapshotPathRefused(t, ctx, cluster, v) {
-			return
-		}
 		m := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grants[0].Client, Root: v.Path})
 		session := checkKernelMountIdentity(t, ctx, admin, fs, m, v.Path, grants[0].AuthID)
 		a := startKernelActor(t, ctx, startKernelActorSUT(t, ctx, m), name, "/data/file")

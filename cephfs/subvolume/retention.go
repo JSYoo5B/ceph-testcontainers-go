@@ -79,9 +79,6 @@ func (volume *Subvolume) RemoveRetainingSnapshots(ctx context.Context) error {
 		if err := checkSnapshotSubvolume(ctx, fs, id, v); err != nil {
 			return err
 		}
-		if err := requireSnapshotPath(ctx, fs.Cluster()); err != nil {
-			return err
-		}
 		set, err := v.frozenSet(ctx)
 		if err != nil {
 			return err

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -90,23 +89,6 @@ func testSmallOSDBlockSize(t *testing.T, size int64, ram, skipBenchmark bool) {
 	if id, err := uuid.Parse(fsid); err != nil || id == uuid.Nil || id.String() != fsid {
 		t.Fatal("original cluster identity unavailable")
 	}
-	if upstreamQuincy(image) && harness.CapabilitySupported(t, ctx, cluster, harness.CapabilitySmallOSDRestriction) && (size < 312487936 || (!skipBenchmark && size <= 690<<20)) {
-		before := harness.MustCeph(t, ctx, cluster, "osd", "ls", "--format", "json")
-		osd, err := cluster.AddOSD(ctx)
-		var detail *ceph.OperationError
-		want, other := ceph.ErrUnsupported, ceph.ErrNotImplemented
-		if size < 312487936 {
-			want, other = other, want
-		}
-		if osd != nil || !errors.Is(err, want) || errors.Is(err, other) || !errors.As(err, &detail) || detail.Version != harness.StaticFacts(cluster).CephVersion || detail.Capability == "" {
-			t.Fatalf("undersized OSD %d: %v", size, err)
-		}
-		after := harness.MustCeph(t, ctx, cluster, "osd", "ls", "--format", "json")
-		if !slices.Equal(before, after) || len(clusteraccess.OSDs(t, cluster)) != 0 {
-			t.Fatal("refused OSD changed inventory")
-		}
-		return
-	}
 	for range 2 {
 		if _, err := cluster.AddOSD(ctx); err != nil {
 			t.Fatal("small-device OSD setup failed", err)
@@ -115,6 +97,14 @@ func testSmallOSDBlockSize(t *testing.T, size int64, ram, skipBenchmark bool) {
 	initial := clusteraccess.OSDs(t, cluster)
 	if len(initial) != 2 {
 		t.Fatal("two original OSDs unavailable")
+	}
+	if harness.StaticFacts(cluster).CephVersion == "17.2.8" {
+		for _, osd := range initial {
+			annex, err := osd.EffectiveConfig(ctx, "bluestore_rocksdb_options_annex")
+			if err != nil || annex.Value() != "write_buffer_size=16777216" {
+				t.Fatalf("unexpected Quincy file OSD annex: %q %v", annex.Value(), err)
+			}
+		}
 	}
 	owned[cluster.GetContainerID()] = true
 	for _, mgr := range clusteraccess.Managers(t, cluster) {

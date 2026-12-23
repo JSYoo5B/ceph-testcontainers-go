@@ -26,6 +26,9 @@
 //     recorded a receipt. BeginDirectoryAddition also returns (nil, err) after
 //     a native refusal and a successful policy readback. A present path
 //     remains caller-owned. An uncertain transport outcome retains the receipt.
+//   - BeginDirectoryRemoval returns (nil, err) on a permanent guard such as
+//     a changed owner before dispatch when no release is pending. It drops
+//     that receipt, including on retry. A retryable error keeps it.
 //   - When Begin* returns a receipt with an error, call the same Begin* again
 //     with the same path or peer UUID and a fresh context. The retry checks
 //     Ceph before sending another request. A directory remove that was
@@ -43,7 +46,7 @@
 //     each wait to two minutes, or the caller's earlier deadline. Receipts own
 //     no cluster, container, directory, data or cleanup.
 //
-// A removal can finish only while the original daemons keep running. When a
+// A dispatched removal can finish only while the original daemons keep running. When a
 // test stops, restarts or removes them first, the receipt stays pending and
 // blocks the fixture until it is acknowledged: set
 // Config.OriginalProcessClientFactory, check that every daemon's

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
@@ -45,13 +47,16 @@ type counterFormat int
 const (
 	labeledCounters counterFormat = iota
 	flatCounters
+	namedCounters
 	histogramCounters
 )
+
+var renamedCollection = regexp.MustCompile(`^(-0x[0-9a-f]+)+$`)
 
 // Reef MGR repeats client.rdops. Walk the envelope without interpreting
 // sibling rows, retaining the document depth limit and unique group names.
 // The selected value still goes through strictjson in counterRows.
-func counterGroup(data []byte, group string) (json.RawMessage, error) {
+func counterGroup(data []byte, group string, named bool) (json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
@@ -63,6 +68,9 @@ func counterGroup(data []byte, group string) (json.RawMessage, error) {
 		tok, err := d.Token()
 		name, ok := tok.(string)
 		if err != nil || !ok || seen[name] {
+			return nil, ErrCounterMalformed
+		}
+		if named && renamedCollection.MatchString(strings.TrimPrefix(name, group)) && strings.HasPrefix(name, group) {
 			return nil, ErrCounterMalformed
 		}
 		seen[name] = true
@@ -106,7 +114,7 @@ func counterRows(data []byte, group string, format counterFormat) ([]nativeCount
 	var raw json.RawMessage
 	if format != histogramCounters {
 		var err error
-		raw, err = counterGroup(data, group)
+		raw, err = counterGroup(data, group, format == namedCounters)
 		if err != nil {
 			return nil, err
 		}
@@ -128,7 +136,7 @@ func counterRows(data []byte, group string, format counterFormat) ([]nativeCount
 			return nil, ErrCounterMalformed
 		}
 		if len(row.Counters) == 0 {
-			if format == flatCounters {
+			if format == flatCounters || format == namedCounters {
 				return nil, ErrCounterMalformed
 			}
 			return nil, nil

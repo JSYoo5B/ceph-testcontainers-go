@@ -137,7 +137,7 @@ overflow and `Stop`) is in
 
 ## Incremental sync timing
 
-On qualified Ceph 20.2.4 and 20.2.5 gateways, opt in before the realm starts:
+On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 gateways, opt in before the realm starts:
 
 ```golang
 multisite.WithConfig(multisite.Config{
@@ -153,6 +153,8 @@ gateways, including later zones. Native notifications can wake these loops
 earlier, so the saving per operation is not fixed. Default fixtures keep native timing. The command-line values take
 precedence over central and local configuration; the gateway lifetime owns the
 condition, so termination ends it without a persistent configuration override.
+Other gateway releases return `ceph.ErrNotImplemented`, except before Ceph 18
+where the options are missing (`ceph.ErrUnsupported`).
 A partial fixture returned with an error still needs termination.
 
 This targets already-caught-up incremental polling. Keep metadata readiness and

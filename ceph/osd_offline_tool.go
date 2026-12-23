@@ -23,6 +23,7 @@ const offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
 // untracked tool writer. Only a returned handle is ever started.
 type offlineStoreTool struct {
 	workspace                    offlineWorkspace
+	rocksDB                      []byte
 	cluster                      *Container
 	invocation                   *nativeInvocation
 	container                    testcontainers.Container
@@ -62,7 +63,11 @@ func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volum
 	if w := t.workspace.generation; w != nil {
 		w.users[t] = true
 	}
-	ctr, err := runContainer(ctx, image, WithIdleEntrypoint(), testcontainers.WithNoStart(),
+	var files []testcontainers.ContainerFile
+	if len(t.rocksDB) > 0 {
+		files = append(files, textFile("/etc/ceph/ceph.conf", t.rocksDB, 0o600))
+	}
+	ctr, err := runContainer(ctx, image, testcontainers.WithFiles(files...), WithIdleEntrypoint(), testcontainers.WithNoStart(),
 		testcontainers.WithName(t.name), c.startup.ownedLabel(),
 		testcontainers.WithLabels(map[string]string{offlineToolOwnerLabel: t.owner}),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {

@@ -26,7 +26,7 @@ import (
 func recoveryCluster(t *testing.T, ctx context.Context) (*ceph.Container, *ceph.OSDContainer) {
 	t.Helper()
 	image, opts := harness.IntegrationImages(t)
-	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(capacityBlockSize(image, 256<<20))))
+	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(int64(256<<20))))
 	c, err := ceph.Run(ctx, image, opts...)
 	if c != nil {
 		t.Cleanup(func() {
@@ -125,7 +125,7 @@ func TestOSDOfflineGrowth(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 			defer cancel()
-			initial := capacityBlockSize(harness.EssentialImage(t), 256<<20)
+			initial := int64(256 << 20)
 			c, o := recoveryCluster(t, ctx)
 			if mode != "healthy" {
 				exhaustRecoveryOSD(t, ctx, c, o)
@@ -238,7 +238,7 @@ func TestOSDOfflineWorkspace(t *testing.T) {
 	}
 	defer func() { _ = docker.Close() }()
 	before, _ := osdVolumeInventory(t, ctx, docker.Client)
-	initial := capacityBlockSize(harness.EssentialImage(t), 256<<20)
+	initial := int64(256 << 20)
 	c, first := recoveryCluster(t, ctx)
 	second, err := c.AddOSD(ctx)
 	if err != nil {
