@@ -592,7 +592,11 @@ func TestDirectSyncObservationsWithMissedLagAndBufferedReady(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer w.Stop()
+		defer func() {
+			if err := w.Stop(); err != nil {
+				t.Error(err)
+			}
+		}()
 		underTopology(f, func() {
 			cli.humanOutput = strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 3 shards", 1)
 		})
