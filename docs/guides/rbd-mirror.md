@@ -127,8 +127,9 @@ timing profile shares.
   namespace or site name is an error. Site names are cluster-wide. Typed
   methods check the policies captured at setup; do not race them with native
   changes from other clients.
-- Without `counter schema`, per-image counter reads return
-  `ceph.ErrNotImplemented`. The fixture lacks a reader for named collections.
+- Without `counter schema`, `ImageCounters` uses the receiver's named
+  perf collection. Generic `Daemon.Counters` still returns
+  `ceph.ErrNotImplemented` for per-image groups.
 - Replication is asynchronous and there is no automatic failover; split-brain
   recovery discards the losing side. Pool scope supports journal mode only.
 - Both clusters must use the same network mode; `InterruptPeerLink` needs

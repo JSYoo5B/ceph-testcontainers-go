@@ -11,6 +11,8 @@ Umbrella register per-image rows in `rbd_mirror_journal_image` or
 `rbd_mirror_snapshot_image` on the assigned receiver. The lookup matches
 the destination pool, namespace (including the empty default) and image.
 Use `Daemon.Counters` to inspect all labeled rows and their schema.
+On Quincy, only `ImageCounters` selects a named collection. It rejects
+pointer-suffixed duplicates and leaves timestamps and last-sync fields nil.
 A missing row fails the read. Nil fields are unavailable, while a pointer
 to zero records a measured zero.
 

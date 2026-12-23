@@ -46,6 +46,7 @@ type hooks interface {
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
 	Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error)
 	Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
+	PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
 	Extension(c *ceph.Container, kind string, create func() any) any
@@ -155,6 +156,11 @@ func Command(ctx context.Context, ctr testcontainers.Container, args ...string) 
 // Counters brackets the service's native schema and dump commands with process checks.
 func Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
 	return get().Counters(ctx, ctr, daemon, group, run)
+}
+
+// PerfCollection reads one exact named perf collection on the receiver.
+func PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
+	return get().PerfCollection(ctx, ctr, daemon, group, run)
 }
 
 // DeleteService forgets a service container. The caller holds the mutex.

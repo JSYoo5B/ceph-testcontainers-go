@@ -158,10 +158,11 @@ build selects such a path; the runtime adaptations described below follow
 the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
-Besides the two CephFS command dependencies above, this covers persistent
-RGW pending samples before Ceph 18, per-image RBD mirror counters without
+This covers persistent
+RGW pending samples before Ceph 18, generic per-image RBD mirror groups without
 `counter schema`, and [small BlueFS files](osd-startup-benchmark.md#quincy-file-size-checks)
-on upstream Quincy 17.2.8. The native benchmark limit is separate.
+on upstream Quincy 17.2.8. The native benchmark limit is separate. RBD mirror
+`ImageCounters` reads named perf collections on Quincy.
 
 ## Behaviour that differs on Squid
 

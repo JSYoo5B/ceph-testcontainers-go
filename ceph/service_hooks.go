@@ -96,6 +96,11 @@ func (serviceHooks) Counters(ctx context.Context, ctr testcontainers.Container, 
 	return collectCounters(ctx, ctr, daemon, group, false, run)
 }
 
+// PerfCollection reads one exact named perf collection on the receiver.
+func (serviceHooks) PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (CounterSnapshot, error) {
+	return collectCounterFormat(ctx, ctr, daemon, group, namedCounters, run)
+}
+
 // DeleteService forgets a service container. The caller holds the mutex.
 func (serviceHooks) DeleteService(c *Container, name string) { c.members.roster.dropService(name) }
 

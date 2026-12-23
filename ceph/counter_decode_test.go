@@ -237,3 +237,36 @@ func TestLegacyCounterRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestPerfCollectionSelection(t *testing.T) {
+	const schema = `{"image":{"n":{"type":10}},"other":{}}`
+	const dump = `{"image":{"n":7},"other":{}}`
+	for _, tc := range []struct {
+		schema, dump string
+		change       func(*debugLevelOSD)
+		want         error
+	}{
+		{schema, dump, nil, nil},
+		{"{}", "{}", nil, ErrCounterMissing},
+		{schema, "{}", nil, ErrSampleChanged},
+		{schema, `{"image-0x1":{}}`, nil, ErrCounterMalformed},
+		{`{"image-0xab-0x1":{}}`, dump, nil, ErrCounterMalformed},
+		{schema, `{"image":{"n":7},"image-0xf":{}}`, nil, ErrCounterMalformed},
+		{schema, dump, func(c *debugLevelOSD) { c.id = "new" }, ErrSampleChanged},
+		{schema, dump, func(c *debugLevelOSD) { c.state.StartedAt = "b" }, ErrSampleChanged},
+	} {
+		ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
+		got, err := collectCounterFormat(t.Context(), ctr, "rbd-mirror.a", "image", namedCounters, func(_ context.Context, args ...string) ([]byte, error) {
+			if strings.Join(args, " ") == "perf schema" {
+				return []byte(tc.schema), nil
+			}
+			if tc.change != nil {
+				tc.change(ctr)
+			}
+			return []byte(tc.dump), nil
+		})
+		if !errors.Is(err, tc.want) || err == nil && *got.Rows[0].Values["n"].Integer != 7 {
+			t.Fatalf("%+v %v want %v", got, err, tc.want)
+		}
+	}
+}

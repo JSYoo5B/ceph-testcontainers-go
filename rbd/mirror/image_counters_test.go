@@ -94,3 +94,42 @@ func TestDaemonCountersWaitsForCallerAtFixtureGate(t *testing.T) {
 		}
 	})
 }
+
+func TestImageCountersReadsLegacyCollections(t *testing.T) {
+	for _, mode := range []Mode{ModeJournal, ModeSnapshot} {
+		for _, ns := range []string{"", "local"} {
+			link, _, _, fake := newRBDImageStatusFixture(t, mode, ns, ns)
+			daemon := link.Daemons()[0]
+			daemon.owner = link
+			prefix, count, avg := "rbd_mirror_image_", "replay", "replay_latency"
+			if mode == ModeSnapshot {
+				prefix, count, avg = "rbd_mirror_snapshot_image_", "snapshots", "snapshots_time"
+			}
+			name := prefix + "images/" + map[bool]string{true: "local/"}[ns != ""] + "volume"
+			schema := `{"other":{},"` + name + `":{"` + count + `":{"type":10},"replay_bytes":{"type":10},"` + avg + `":{"type":5}}}`
+			dump := `{"other":{},"` + name + `":{"` + count + `":3,"replay_bytes":4096,"` + avg + `":{"avgcount":3,"sum":0.5}}}`
+			fake.counters = map[string]string{"perf schema": schema, "perf dump": dump}
+			if _, err := daemon.Counters(t.Context(), "rbd_mirror_"+string(mode)+"_image"); !errors.Is(err, ceph.ErrNotImplemented) {
+				t.Fatal(err)
+			}
+			got, err := link.ImageCounters(t.Context(), "volume")
+			if err != nil || got.LastSyncTime != nil || got.LastSyncBytes != nil || got.LocalTimestamp != nil || got.RemoteTimestamp != nil {
+				t.Fatalf("%s/%s: %+v %v", mode, ns, got, err)
+			}
+			n, size, duration := got.Entries, got.ReplayBytes, got.ReplayLatency
+			if mode == ModeSnapshot {
+				n, size, duration = got.Snapshots, got.SyncBytes, got.SyncTime
+			}
+			if *n != 3 || *size != 4096 || duration.Count != 3 || duration.Sum != "0.5" {
+				t.Fatal(got)
+			}
+			for suffix, want := range map[string]error{"-0xff": ceph.ErrCounterMalformed, "-other": ceph.ErrCounterMissing} {
+				fake.counters["perf schema"] = strings.ReplaceAll(schema, name, name+suffix)
+				fake.counters["perf dump"] = strings.ReplaceAll(dump, name, name+suffix)
+				if sample, err := link.ImageCounters(t.Context(), "volume"); !errors.Is(err, want) || sample.ContainerID != "" {
+					t.Fatalf("%+v %v", sample, err)
+				}
+			}
+		}
+	}
+}
