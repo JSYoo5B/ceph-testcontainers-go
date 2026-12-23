@@ -714,7 +714,7 @@ func (admitted admittedPool) replicationDomains() (PoolPlacement, int, error) {
 }
 
 // writeReplication applies a policy checked under the same topology lock.
-func (admitted admittedPool) writeReplication(replicas, minSize int, pending *replicationReset) error {
+func (admitted admittedPool) writeReplication(replicas, minSize int, pending map[replicationReset]bool) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	// Setting size resets min_size on the MON, even when the requested
 	// minimum is unchanged. Always write it last after a size change.
@@ -732,22 +732,25 @@ func (admitted admittedPool) writeReplication(replicas, minSize int, pending *re
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 			return unwrittenIf(err, wrote)
 		}
-		if pending != nil && setting.name == "size" {
-			// A lost reply can also leave this intermediate pair visible.
-			*pending = replicationReset{size: replicas, minimum: min(replicas, max(1, c.settings.poolMinSize))}
-		}
 		wrote = true
 		args := []string{"osd", "pool", "set", name, setting.name, strconv.Itoa(setting.desired)}
 		if setting.name == "size" && setting.desired == 1 {
 			args = append(args, "--yes-i-really-mean-it")
 		}
-		if _, err := c.conn().ceph(ctx, args...); err != nil {
+		_, err := c.conn().ceph(ctx, args...)
+		if pending != nil && setting.name == "size" {
+			// Until the write is confirmed, either the previous reset or
+			// the new one can be visible on the next Restore.
+			if err == nil {
+				clear(pending)
+			}
+			pending[replicationReset{replicas, min(replicas, max(1, c.settings.poolMinSize))}] = true
+		}
+		if err != nil {
 			return fmt.Errorf("set pool %q %s (earlier settings may have changed): %w", name, setting.name, err)
 		}
 	}
-	if pending != nil {
-		*pending = replicationReset{}
-	}
+	clear(pending)
 	return nil
 }
 

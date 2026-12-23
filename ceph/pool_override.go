@@ -191,12 +191,27 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 	if err := a.checkReplicationDomains(max(size, old.Size)); err != nil {
 		return nil, err
 	}
-	var pending replicationReset
+	pending := make(map[replicationReset]bool)
+	var displacedMinimum int
 	return p.overridePolicyLocked(a, "replication", func(a admittedPool) error {
-		return a.writeReplication(size, minSize, &pending)
+		return a.writeReplication(size, minSize, pending)
 	}, func(a admittedPool) error {
 		v := a.state
-		reset := pending.size == v.Size && pending.minimum == v.MinSize
+		// The fresh read settles which side of a lost size reply survived.
+		current := replicationReset{v.Size, v.MinSize}
+		reset := pending[current]
+		clear(pending)
+		if !reset {
+			displacedMinimum = 0
+		} else {
+			pending[current] = true
+			if displacedMinimum != 0 {
+				if err := a.writeReplication(v.Size, displacedMinimum, pending); err != nil {
+					return err
+				}
+				return displacePolicy("pool replication")
+			}
+		}
 		if !policyValue(v.Size, old.Size, size) || (!reset && !policyValue(v.MinSize, old.MinSize, minSize)) {
 			// Write back the value that still holds the applied one when
 			// min_size stays within 1..size and the current rule still has
@@ -217,7 +232,12 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 				valid = domains >= backSize
 			}
 			if valid {
-				if err := a.writeReplication(backSize, backMin, nil); err != nil {
+				// A size write also resets an outside minimum. Remember
+				// that value if the second command needs a retry.
+				if backSize != v.Size {
+					displacedMinimum = backMin
+				}
+				if err := a.writeReplication(backSize, backMin, pending); err != nil {
 					return err
 				}
 			}
@@ -229,7 +249,7 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 		if err := a.checkReplicationDomains(old.Size); err != nil {
 			return err
 		}
-		return a.writeReplication(old.Size, old.MinSize, &pending)
+		return a.writeReplication(old.Size, old.MinSize, pending)
 	})
 }
 
