@@ -52,6 +52,8 @@ const (
 	CapabilityRGWPolicyDeleteNoContent capabilityID = "RGW DeleteBucketPolicy returns 204"
 	// CapabilityRGWAccounts selects native account creation.
 	CapabilityRGWAccounts capabilityID = "RGW accounts"
+	// CapabilityRGWOwnerTranslation selects replacement of the source ACL.
+	CapabilityRGWOwnerTranslation capabilityID = "RGW sync destination owner translation"
 	// CapabilityRGWQueue selects the persistent queue reader.
 	CapabilityRGWQueue capabilityID = "persistent topic queue observation before Ceph 19"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
@@ -200,6 +202,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
 		refusal:  "RGW accounts require Ceph 19 or later",
+	},
+	CapabilityRGWOwnerTranslation: {
+		ID:       CapabilityRGWOwnerTranslation,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		refusal:  "retain source ACL grants",
 	},
 	CapabilityRGWQueue: {
 		ID:          CapabilityRGWQueue,

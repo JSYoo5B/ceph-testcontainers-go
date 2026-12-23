@@ -63,7 +63,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s inferred %s", id, version)
 				}
 			}
-		case harness.CapabilityRGWAccounts, harness.CapabilityRGWUserRateLimit, harness.CapabilityRGWQueue, harness.CapabilityRGWDecimalTransactionID, harness.CapabilityRGWObjectManifest:
+		case harness.CapabilityRGWOwnerTranslation, harness.CapabilityRGWAccounts, harness.CapabilityRGWUserRateLimit, harness.CapabilityRGWQueue, harness.CapabilityRGWDecimalTransactionID, harness.CapabilityRGWObjectManifest:
 			for version, want := range map[string]bool{"17.2.8": id == harness.CapabilityRGWUserRateLimit, "18.2.8": id == harness.CapabilityRGWUserRateLimit, "19.2.7": id != harness.CapabilityRGWUserRateLimit, "20.2.5": true, "21.2.1": true} {
 				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)

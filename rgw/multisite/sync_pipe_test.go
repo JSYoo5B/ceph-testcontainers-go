@@ -224,3 +224,20 @@ func TestRGWBucketSystemPipeRequiresExactNativeUser(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnerTranslationRequiresACLReplacementAtEachDestination(t *testing.T) {
+	f, _, _, _ := newRGWSyncTestFixture()
+	g := &SyncGroup{owner: f, scope: SyncPolicyScope{Zonegroup: "group"}}
+	testhelper.TestSetCephVersion(f.realm.config.Source, "17.2.8")
+	testhelper.TestSetCephVersion(f.realm.config.Destination, "19.2.7")
+	if err := g.checkOwnerDestinations([]string{"destination"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{{"*"}, {"destination", "source"}, {"source"}} {
+		err := g.checkOwnerDestinations(names)
+		var refusal *ceph.OperationError
+		if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "zone source" || refusal.Version != "17.2.8" {
+			t.Fatalf("destinations %v: %v", names, err)
+		}
+	}
+}
