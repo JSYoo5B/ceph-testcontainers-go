@@ -164,6 +164,10 @@ func (p *Pool) OverrideQuota(ctx context.Context, q PoolQuota) (*PoolPolicyOverr
 	})
 }
 
+// replicationReset identifies the MON default between the size and
+// min_size commands of an unfinished override or restore.
+type replicationReset struct{ size, minimum int }
+
 // OverrideReplication applies SetReplication and records size and min_size
 // for Restore. The current rule must have enough eligible owned domains
 // for both sizes. A call that fails before its first write returns a nil
@@ -187,9 +191,13 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 	if err := a.checkReplicationDomains(max(size, old.Size)); err != nil {
 		return nil, err
 	}
-	return p.overridePolicyLocked(a, "replication", func(a admittedPool) error { return a.writeReplication(size, minSize) }, func(a admittedPool) error {
+	var pending replicationReset
+	return p.overridePolicyLocked(a, "replication", func(a admittedPool) error {
+		return a.writeReplication(size, minSize, &pending)
+	}, func(a admittedPool) error {
 		v := a.state
-		if !policyValue(v.Size, old.Size, size) || !policyValue(v.MinSize, old.MinSize, minSize) {
+		reset := pending.size == v.Size && pending.minimum == v.MinSize
+		if !policyValue(v.Size, old.Size, size) || (!reset && !policyValue(v.MinSize, old.MinSize, minSize)) {
 			// Write back the value that still holds the applied one when
 			// min_size stays within 1..size and the current rule still has
 			// enough eligible owned domains for a raised size.
@@ -209,7 +217,7 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 				valid = domains >= backSize
 			}
 			if valid {
-				if err := a.writeReplication(backSize, backMin); err != nil {
+				if err := a.writeReplication(backSize, backMin, nil); err != nil {
 					return err
 				}
 			}
@@ -218,7 +226,10 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 		if v.Size == old.Size && v.MinSize == old.MinSize {
 			return nil
 		}
-		return a.setReplication(old.Size, old.MinSize)
+		if err := a.checkReplicationDomains(old.Size); err != nil {
+			return err
+		}
+		return a.writeReplication(old.Size, old.MinSize, &pending)
 	})
 }
 

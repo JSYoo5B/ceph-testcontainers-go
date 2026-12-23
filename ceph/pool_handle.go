@@ -679,7 +679,7 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 	if err := admitted.checkReplicationDomains(replicas); err != nil {
 		return err
 	}
-	return admitted.writeReplication(replicas, minSize)
+	return admitted.writeReplication(replicas, minSize, nil)
 }
 
 // checkReplicationDomains counts eligible domains under the current rule.
@@ -714,25 +714,27 @@ func (admitted admittedPool) replicationDomains() (PoolPlacement, int, error) {
 }
 
 // writeReplication applies a policy checked under the same topology lock.
-func (admitted admittedPool) writeReplication(replicas, minSize int) error {
+func (admitted admittedPool) writeReplication(replicas, minSize int, pending *replicationReset) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
-	// Lower min_size before lowering size; raise size before raising min_size.
+	// Setting size resets min_size on the MON, even when the requested
+	// minimum is unchanged. Always write it last after a size change.
 	settings := []struct {
 		name             string
 		current, desired int
 	}{
 		{"size", pool.Size, replicas}, {"min_size", pool.MinSize, minSize},
 	}
-	if minSize < pool.MinSize {
-		settings[0], settings[1] = settings[1], settings[0]
-	}
 	wrote := false
 	for _, setting := range settings {
-		if setting.current == setting.desired {
+		if !wrote && setting.current == setting.desired {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 			return unwrittenIf(err, wrote)
+		}
+		if pending != nil && setting.name == "size" {
+			// A lost reply can also leave this intermediate pair visible.
+			*pending = replicationReset{size: replicas, minimum: min(replicas, max(1, c.settings.poolMinSize))}
 		}
 		wrote = true
 		args := []string{"osd", "pool", "set", name, setting.name, strconv.Itoa(setting.desired)}
@@ -742,6 +744,9 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 		if _, err := c.conn().ceph(ctx, args...); err != nil {
 			return fmt.Errorf("set pool %q %s (earlier settings may have changed): %w", name, setting.name, err)
 		}
+	}
+	if pending != nil {
+		*pending = replicationReset{}
 	}
 	return nil
 }

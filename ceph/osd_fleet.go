@@ -472,8 +472,15 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 		return nil
 	}
 	// Reweight avoids the small-cluster active+remapped case documented by Ceph.
-	if err := f.removalOSDMutation(ctx, id, "osd", "crush", "reweight", name, "0"); err != nil {
+	if _, err := f.removalOSDState(ctx, id); err != nil {
 		return err
+	}
+	// An OSD registered by osd new may never have booted into CRUSH.
+	if _, err := f.conn.ceph(ctx, "osd", "crush", "reweight", name, "0"); err != nil {
+		var failure *NativeFailure
+		if !errors.As(err, &failure) || failure.Errno != "ENOENT" {
+			return err
+		}
 	}
 	if err := f.removalOSDMutation(ctx, id, "osd", "out", strconv.Itoa(id)); err != nil {
 		return err
