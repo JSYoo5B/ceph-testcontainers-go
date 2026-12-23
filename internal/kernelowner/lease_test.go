@@ -39,3 +39,13 @@ func TestLeaseFailurePrefersConfirmedExit(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperLaunchCancellationHasNoEnvironmentCategory(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, err := range []error{StartError(ctx, "launch", "helper", errors.New("connection closed")), StartError(t.Context(), "launch", "helper", context.DeadlineExceeded)} {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+			t.Fatalf("helper launch: %v", err)
+		}
+	}
+}

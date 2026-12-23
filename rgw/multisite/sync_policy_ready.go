@@ -9,9 +9,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
 

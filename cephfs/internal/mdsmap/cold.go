@@ -1,8 +1,6 @@
 package mdsmap
 
-import (
-	"errors"
-)
+import "errors"
 
 // ColdExpectation is every value the cold-start decoder compares the
 // native global map with; the decoder keeps no reference to their source.

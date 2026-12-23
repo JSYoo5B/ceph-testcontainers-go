@@ -10,10 +10,9 @@ import (
 	"strings"
 	"time"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 )

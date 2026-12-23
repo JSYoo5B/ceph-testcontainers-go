@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/containerd/errdefs"
-
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
