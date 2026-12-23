@@ -15,18 +15,18 @@ func ExampleEstimateResources() {
 		BlockMiB: 768, SharedTmpfsMiB: 3072, CumulativeWriteMiB: new(48),
 	}
 	b := preflight.ResourceBudget{
-		FreeMemory: new(int64(10000)), MemoryLimit: new(int64(8192)),
-		FreeDisk: new(int64(4096)), DiskLimit: new(int64(4096)),
-		MissingImages: new(int64(0)),
+		FreeMemoryMiB: new(int64(10000)), MemoryLimitMiB: new(int64(8192)),
+		FreeDiskMiB: new(int64(4096)), DiskLimitMiB: new(int64(4096)),
+		MissingImagesMiB: new(int64(0)),
 	}
 	for _, count := range []int{1, 2} {
 		p.Clusters = count
 		r := preflight.EstimateResources(p, b)
-		if r.Unsupported != "" || r.Memory.Margin == nil || r.Disk.Margin == nil {
+		if r.Unsupported != "" || r.Memory.MarginMiB == nil || r.Disk.MarginMiB == nil {
 			fmt.Println(r.Unsupported, r.Memory.Unknown, r.Disk.Unknown)
 			continue
 		}
-		fmt.Printf("clusters=%d: memory %+d MiB, disk %+d MiB\n", p.Clusters, *r.Memory.Margin, *r.Disk.Margin)
+		fmt.Printf("clusters=%d: memory %+d MiB, disk %+d MiB\n", p.Clusters, *r.Memory.MarginMiB, *r.Disk.MarginMiB)
 	}
 	// Output:
 	// clusters=1: memory +3392 MiB, disk +3456 MiB

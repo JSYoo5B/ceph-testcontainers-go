@@ -26,13 +26,13 @@ func regionalOptions(count int) []testcontainers.ContainerCustomizer {
 
 func ExampleEstimateRBDResources() {
 	p := preflight.RBDPlan{Architecture: "amd64", Idle: true, Source: regionalOptions(2), Destination: regionalOptions(3), MirrorImage: receiverImage}
-	b := preflight.ResourceBudget{FreeMemory: new(int64(4096)), MemoryLimit: new(int64(700)), FreeDisk: new(int64(8000)), DiskLimit: new(int64(8000)), MissingImages: new(int64(100))}
+	b := preflight.ResourceBudget{FreeMemoryMiB: new(int64(4096)), MemoryLimitMiB: new(int64(700)), FreeDiskMiB: new(int64(8000)), DiskLimitMiB: new(int64(8000)), MissingImagesMiB: new(int64(100))}
 	r := preflight.EstimateRBDResources(p, b)
-	if r.Unsupported != "" || r.Peak.Margin == nil || r.Resident.Margin == nil || r.Disk.Margin == nil {
+	if r.Unsupported != "" || r.Peak.MarginMiB == nil || r.Resident.MarginMiB == nil || r.Disk.MarginMiB == nil {
 		fmt.Println(r.Unsupported, r.Peak.Unknown, r.Disk.Unknown)
 		return
 	}
-	fmt.Println(*r.Resident.Margin, *r.Peak.Margin, *r.Disk.Margin)
+	fmt.Println(*r.Resident.MarginMiB, *r.Peak.MarginMiB, *r.Disk.MarginMiB)
 	// Output: 252 -132 1500
 }
 
@@ -51,11 +51,11 @@ func TestRBDResourceProfiles(t *testing.T) {
 	} {
 		p := preflight.RBDPlan{Source: tc.source, Destination: tc.destination, MirrorImage: tc.mirror, Architecture: "amd64", Idle: true}
 		r := preflight.EstimateRBDResources(p, preflight.ResourceBudget{})
-		if r.Unsupported != "" || r.Resident.Demand != tc.resident || r.Peak.Demand != tc.peak || r.Disk.Demand != tc.disk || r.Peak.Margin != nil || r.Peak.Parts["reaper"] != 16 {
+		if r.Unsupported != "" || r.Resident.DemandMiB != tc.resident || r.Peak.DemandMiB != tc.peak || r.Disk.DemandMiB != tc.disk || r.Peak.MarginMiB != nil || r.Peak.PartsMiB["reaper"] != 16 {
 			t.Fatal(r)
 		}
 	}
-	if r := preflight.EstimateStartup(preflight.StartupPlan{Package: "rbd", Architecture: "amd64", ShortWorkload: true}, preflight.ResourceBudget{}, "", source...); r.Unsupported == "" || r.Memory.Demand != 0 {
+	if r := preflight.EstimateStartup(preflight.StartupPlan{Package: "rbd", Architecture: "amd64", ShortWorkload: true}, preflight.ResourceBudget{}, "", source...); r.Unsupported == "" || r.Memory.DemandMiB != 0 {
 		t.Fatal(r)
 	}
 	for _, p := range []preflight.RBDPlan{
@@ -68,7 +68,7 @@ func TestRBDResourceProfiles(t *testing.T) {
 		{Source: append(regionalOptions(2), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork())), Architecture: "amd64", Idle: true},
 		{Source: []testcontainers.ContainerCustomizer{ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-essential", Client: "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-client"})), plain[1]}, Architecture: "amd64", Idle: true},
 	} {
-		if r := preflight.EstimateRBDResources(p, preflight.ResourceBudget{}); r.Unsupported == "" || r.Peak.Demand != 0 {
+		if r := preflight.EstimateRBDResources(p, preflight.ResourceBudget{}); r.Unsupported == "" || r.Peak.DemandMiB != 0 {
 			t.Fatal(r)
 		}
 	}

@@ -57,6 +57,9 @@ func resolveDemand(image string, opts []testcontainers.ContainerCustomizer) (fix
 			return s, "unmeasured service configuration"
 		}
 	}
+	if p := o.messengerPolicy; o.messengerMode != MessengerDefault || len(p.Monitors)+len(p.Managers)+len(p.OSDs) > 0 {
+		return s, "unmeasured Messenger mode or policy"
+	}
 	if o.hostNetwork || o.separateClusterNetwork || o.addressFamily != AddressIPv4 {
 		return s, "unmeasured network layout or regional overhead"
 	}

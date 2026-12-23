@@ -32,24 +32,24 @@ p := preflight.FixturePlan{
 	BlockMiB: 768, SharedTmpfsMiB: 3072, CumulativeWriteMiB: new(48),
 }
 b := preflight.ResourceBudget{
-	FreeMemory: new(int64(10000)), MemoryLimit: new(int64(8192)),
-	FreeDisk: new(int64(4096)), DiskLimit: new(int64(4096)),
-	MissingImages: new(int64(0)),
+	FreeMemoryMiB: new(int64(10000)), MemoryLimitMiB: new(int64(8192)),
+	FreeDiskMiB: new(int64(4096)), DiskLimitMiB: new(int64(4096)),
+	MissingImagesMiB: new(int64(0)),
 }
 for _, count := range []int{1, 2} {
 	p.Clusters = count
 	r := preflight.EstimateResources(p, b)
-	if r.Unsupported != "" || r.Memory.Margin == nil || r.Disk.Margin == nil {
+	if r.Unsupported != "" || r.Memory.MarginMiB == nil || r.Disk.MarginMiB == nil {
 		fmt.Println(r.Unsupported, r.Memory.Unknown, r.Disk.Unknown)
 		continue
 	}
-	fmt.Printf("clusters=%d: memory %+d MiB, disk %+d MiB\n", p.Clusters, *r.Memory.Margin, *r.Disk.Margin)
+	fmt.Printf("clusters=%d: memory %+d MiB, disk %+d MiB\n", p.Clusters, *r.Memory.MarginMiB, *r.Disk.MarginMiB)
 }
 ```
 
 One cluster leaves 3392 MiB memory and 3456 MiB disk. Two fall short by
-1344 MiB memory and leave 2816 MiB disk. Inspect `Memory.Parts` and
-`Disk.Parts` for the contributions in MiB. One reaper serves the engine.
+1344 MiB memory and leave 2816 MiB disk. Inspect `Memory.PartsMiB` and
+`Disk.PartsMiB` for the contributions in MiB. One reaper serves the engine.
 Each cluster gets its own toolkit, cache and kernel allowance, daemon costs,
 storage helpers and writable layers. Shared tmpfs counts once per cluster.
 Limited filesystems count once per daemon. Disk BlueStore uses each full
@@ -102,8 +102,11 @@ normal error handling and cleanup even with a positive margin.
 
 ### Use the selected engine
 
-Replace the estimate call with `r, err := preflight.ObserveResources(ctx,
-essentialImage, p, b)` and handle the error before using the comparison.
+Call `sample, err := preflight.ObserveResources(ctx, essentialImage, "amd64", b)`
+before any of the three estimators. Use "arm64" for Docker Desktop.
+Handle the error before passing sample as the budget. The probe has a
+two-minute deadline. Cancellation matches the context error. A failed pull
+or missing python3 matches ceph.ErrImageCapability.
 The call can pull the helper image and starts and removes a temporary
 container. It replaces both free values with Linux MemAvailable and space
 available on the helper's root filesystem, rounded down to MiB. These are
@@ -113,21 +116,48 @@ No client-host capacity or engine total substitutes for an unavailable sample.
 
 Supply remaining headroom under effective limits, including VM, parent
 cgroup and quota constraints. For an explicitly unconstrained resource
-use its free value or `math.MaxInt64` as the limit. Use disk comparisons
+use `math.MaxInt64` as the limit. Use disk comparisons
 only for a common backing filesystem. For separate stores, leave the
 disk limit nil and compare the parts against each filesystem separately.
-Subtract only outstanding reservations via `ReservedMemory` and
-`ReservedDisk`. Set `MissingImages` to the measured space for missing
+Subtract only outstanding reservations via `ReservedMemoryMiB` and
+`ReservedDiskMiB`. Set `MissingImagesMiB` to the measured space for missing
 layers plus unpack scratch once across all clusters, after helper startup.
 Use zero for warm images. Leave unknown inputs nil. The corresponding
 margin stays nil with an explanation in `Unknown`, even when demand is known.
 
 ### Measurement limits
 
-Set `ShortWorkload` only for the [measured cases](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1542#issuecomment-7864544435).
+Set `ShortWorkload` only for the combinations below. EstimateResources
+and EstimateStartup use the same rows. Zero clusters means one. The
+ceph, cephfs and rgw defaults fall outside these rows. Use the default
+Messenger mode and policy. Sizes are MiB per OSD for blocks and per
+cluster for shared tmpfs. Both volumes means MON and OSD volumes.
+Separate tmpfs means 128 per MON and 1280 per OSD. All rows support
+Linux amd64. The last column lists the Desktop subset.
+
+| Clusters | MON/MGR/OSD | PGs | Store and backing | Block | Benchmark | Services | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1/1/2 | 9 | BlueStore local, both volumes or separate tmpfs | 1024 | native or skip | none | no |
+| 1 | 1/1/2 | 9 | BlueStore shared 3072 | 1024 | native or skip | none | skip only |
+| 1 | 1/1/3 | 9 | BlueStore shared 3072 | 1024 | native | none | yes |
+| 1 | 1/1/2 | 9 | MemStore local | 128 | native or skip | none | no |
+| 1 | 1/1/3 | 17 | MemStore local | 192 | skip | none | no |
+| 1 or 2 | 1/1/3 | 17 | BlueStore shared 3072 | 768 | skip | none | one only |
+| 1 | 1/2/3 | 17 | BlueStore both volumes | 768 | skip | none | no |
+| 1 | 3/1/3 | 17 | BlueStore separate tmpfs | 768 | skip | none | no |
+| 1 | 1/1/4 | 9 or 33 | BlueStore local | 1024 | skip | none | no |
+| 1 | 3/2/3 | 65 | BlueStore local | 768 | skip | active and replay MDS, one RGW | no |
+| 1 | 3/2/4 | 81 | BlueStore local | 1024 | skip | active, replay and standby MDS, one RGW | yes |
+
+For plain Tentacle RBD with skipped calibration, the same options can
+yield 1440 MiB for a short workload and 192 MiB resident with a 448 MiB
+setup peak for idle RBD. Choose EstimateStartup for the former, including
+cache, kernel and toolkit allowances. Choose EstimateRBDResources for
+the idle joint measurements described below. The peak includes residency.
+
 These used official split role images, default bridge, two replicas,
 minimum size one, short administrative work and 4 MiB puts cycling four
-keys (up to 32 MiB for calibration or 48 MiB for validation). Include
+keys (up to 48 MiB for 17 or 65 PGs, otherwise 32 MiB). Include
 system and service PGs. Count active, replay and idle standby MDS separately.
 Services were idle after bootstrap. Use `CumulativeWriteMiB` for MemStore.
 The model covers Linux amd64 Squid 19.2.7 and Tentacle 20.2.5, with a

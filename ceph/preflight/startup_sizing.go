@@ -14,6 +14,7 @@ import (
 // StartupPlan supplies the facts missing from one Run call. Package is
 // "ceph", "rbd", "cephfs" or "rgw". Clusters counts identical copies on
 // one engine (zero selects one). Workload fields follow FixturePlan.
+// The defaults of ceph, cephfs and rgw fall outside the measured combinations.
 type StartupPlan struct {
 	Package, Architecture string
 	Clusters              int
@@ -24,6 +25,10 @@ type StartupPlan struct {
 // EstimateStartup compares a budget with the effective options of Run,
 // including wrapper defaults and config.Decode documents. It performs Run's
 // local configuration reads but never invokes container customizers or Docker.
+// For the same plain rbd.Run options (Tentacle split images, skipped calibration),
+// use this conservative allowance for short workloads including daemon, cache,
+// kernel, toolkit and reaper costs. Use EstimateRBDResources for measured idle
+// resident memory and the sequential setup peak. Both reserve full local blocks.
 // Check Unsupported before using Plan or either margin.
 //
 //purpose:construction
@@ -45,9 +50,6 @@ func EstimateStartup(input StartupPlan, b ResourceBudget, image string, opts ...
 	}
 	if s.Regional {
 		return SizingReport{Budget: b, Unsupported: "regional overhead requires the measured RBD profile"}
-	}
-	if input.Clusters == 0 {
-		input.Clusters = 1
 	}
 	const mib = 1 << 20
 	for _, v := range []int64{s.Block, s.Shared, s.PerOSD, s.PerMonitor} {

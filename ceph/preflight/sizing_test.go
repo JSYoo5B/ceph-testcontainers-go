@@ -3,6 +3,7 @@ package preflight
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -36,15 +37,15 @@ func TestSizingMeasurements(t *testing.T) {
 			p := tc.p
 			p.Release = release
 			r := EstimateResources(p, ResourceBudget{})
-			if r.Memory.Demand != want || r.Disk.Demand != tc.disk || r.Memory.Margin != nil || r.Disk.Margin != nil {
+			if r.Memory.DemandMiB != want || r.Disk.DemandMiB != tc.disk || r.Memory.MarginMiB != nil || r.Disk.MarginMiB != nil {
 				t.Fatalf("%+v", r)
 			}
 			for _, e := range []ResourceEstimate{r.Memory, r.Disk} {
 				var total int64
-				for _, part := range e.Parts {
+				for _, part := range e.PartsMiB {
 					total += part
 				}
-				if total != e.Demand || e.Unknown == "" {
+				if total != e.DemandMiB || e.Unknown == "" {
 					t.Fatal(e)
 				}
 			}
@@ -52,7 +53,7 @@ func TestSizingMeasurements(t *testing.T) {
 	}
 	mem.CumulativeWriteMiB = nil
 	shared.Architecture = "arm64"
-	if EstimateResources(shared, ResourceBudget{}).Memory.Demand != 4800 {
+	if EstimateResources(shared, ResourceBudget{}).Memory.DemandMiB != 4800 {
 		t.Fatal("Desktop example")
 	}
 	shared.Release = "19.2.7"
@@ -61,28 +62,28 @@ func TestSizingMeasurements(t *testing.T) {
 	services.TotalPGs = 17
 	volume.ShortWorkload = false
 	for _, p := range []FixturePlan{mem, shared, pair, limited, services, volume, {}} {
-		if r := EstimateResources(p, ResourceBudget{}); r.Unsupported == "" || r.Memory.Margin != nil || r.Disk.Margin != nil {
+		if r := EstimateResources(p, ResourceBudget{}); r.Unsupported == "" || r.Memory.MarginMiB != nil || r.Disk.MarginMiB != nil {
 			t.Fatal(r)
 		}
 	}
 }
 
 func TestSizingSupply(t *testing.T) {
-	b := ResourceBudget{FreeMemory: new(int64(6000)), MemoryLimit: new(int64(5000)), ReservedMemory: 300, FreeDisk: new(int64(900)), DiskLimit: new(int64(1000)), ReservedDisk: 60, MissingImages: new(int64(300))}
+	b := ResourceBudget{FreeMemoryMiB: new(int64(6000)), MemoryLimitMiB: new(int64(5000)), ReservedMemoryMiB: 300, FreeDiskMiB: new(int64(900)), DiskLimitMiB: new(int64(1000)), ReservedDiskMiB: 60, MissingImagesMiB: new(int64(300))}
 	r := EstimateResources(sharedPlan(), b)
-	if *r.Memory.Margin != -100 || *r.Disk.Margin != -100 {
+	if *r.Memory.MarginMiB != -100 || *r.Disk.MarginMiB != -100 {
 		t.Fatal(r)
 	}
-	b.MissingImages = nil
-	b.ReservedMemory = 0
+	b.MissingImagesMiB = nil
+	b.ReservedMemoryMiB = 0
 	r = EstimateResources(sharedPlan(), b)
-	if *r.Memory.Margin != 200 || r.Disk.Margin != nil || r.Disk.Unknown == "" {
+	if *r.Memory.MarginMiB != 200 || r.Disk.MarginMiB != nil || r.Disk.Unknown == "" {
 		t.Fatal(r)
 	}
-	b.MissingImages = new(int64(1000))
-	b.MemoryLimit = nil
+	b.MissingImagesMiB = new(int64(1000))
+	b.MemoryLimitMiB = nil
 	r = EstimateResources(sharedPlan(), b)
-	if r.Memory.Margin != nil || *r.Disk.Margin != -800 || *r.Disk.Usable != 0 {
+	if r.Memory.MarginMiB != nil || *r.Disk.MarginMiB != -800 || *r.Disk.UsableMiB != 0 {
 		t.Fatal(r)
 	}
 }
@@ -92,9 +93,10 @@ func TestSizingEnginePartialSample(t *testing.T) {
 		return supervised.Report{Stdout: []byte("?\n900\n")}, nil
 	}}
 	c := probeChecker(linuxEngine(), &testProbes{starts: []testStart{{ctr: ctr}}}, nil)
-	b := ResourceBudget{FreeMemory: new(int64(6000)), MemoryLimit: new(int64(5000)), FreeDisk: new(int64(200)), DiskLimit: new(int64(1000)), MissingImages: new(int64(0))}
-	r, err := c.observeResources(t.Context(), "essential", sharedPlan(), b)
-	if err == nil || r.Memory.Margin != nil || r.Memory.Demand != 4800 || *r.Disk.Margin != 260 || ctr.terminated != 1 {
+	b := ResourceBudget{FreeMemoryMiB: new(int64(6000)), MemoryLimitMiB: new(int64(5000)), FreeDiskMiB: new(int64(200)), DiskLimitMiB: new(int64(1000)), MissingImagesMiB: new(int64(0))}
+	sample, err := c.observeResources(t.Context(), "essential", "amd64", b)
+	r := EstimateResources(sharedPlan(), sample)
+	if err == nil || r.Memory.MarginMiB != nil || r.Memory.DemandMiB != 4800 || *r.Disk.MarginMiB != 260 || ctr.terminated != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -105,9 +107,41 @@ func TestSizingRejectsBlankImageBeforeEngineSelection(t *testing.T) {
 		return nil, nil
 	}}
 	for _, image := range []string{"", " \t"} {
-		r, err := c.observeResources(t.Context(), image, sharedPlan(), ResourceBudget{})
-		if !errors.Is(err, ceph.ErrInvalidRequest) || r.Memory.Demand != 4800 || r.Disk.Demand != 640 {
+		sample, err := c.observeResources(t.Context(), image, "amd64", ResourceBudget{})
+		r := EstimateResources(sharedPlan(), sample)
+		if !errors.Is(err, ceph.ErrInvalidRequest) || r.Memory.DemandMiB != 4800 || r.Disk.DemandMiB != 640 {
 			t.Fatalf("image %q: report %+v, error %v", image, r, err)
+		}
+	}
+}
+
+func TestSizingDefaultsAndRefusal(t *testing.T) {
+	p := sharedPlan()
+	p.Clusters = 0
+	if r := EstimateResources(p, ResourceBudget{}); r.Plan.Clusters != 1 || r.Memory.DemandMiB != 4800 {
+		t.Fatal(r)
+	}
+	p.TotalPGs = 12
+	if r := EstimateResources(p, ResourceBudget{}); !strings.Contains(r.Unsupported, "TotalPGs") {
+		t.Fatal(r)
+	}
+}
+
+func TestSamplingCauses(t *testing.T) {
+	for _, tc := range []struct {
+		start testStart
+		want  error
+	}{
+		{testStart{err: &pullError{errors.New("denied")}}, ceph.ErrImageCapability},
+		{testStart{ctr: &testContainer{run: reply("", 127, "")}}, ceph.ErrImageCapability},
+		{testStart{ctr: &testContainer{run: func(context.Context, []string) (supervised.Report, error) {
+			return supervised.Report{}, context.Canceled
+		}}}, context.Canceled},
+	} {
+		c := probeChecker(linuxEngine(), &testProbes{starts: []testStart{tc.start}}, nil)
+		b, err := c.observeResources(t.Context(), "essential", "amd64", ResourceBudget{FreeDiskMiB: new(int64(99))})
+		if !errors.Is(err, tc.want) || b.FreeDiskMiB != nil {
+			t.Fatalf("%+v %v", b, err)
 		}
 	}
 }

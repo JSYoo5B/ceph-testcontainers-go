@@ -7,54 +7,62 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 // ObserveResources samples Linux MemAvailable and writable-layer filesystem
 // space on the selected Docker engine with a temporary essential image.
-// It replaces both Free fields. Supply remaining effective limits separately,
-// including ancestor cgroups and volume quotas. Specify image costs still
-// outstanding after helper startup. Probe failures retain demand.
+// Pass "amd64" for Linux or "arm64" for Docker Desktop. The two-minute
+// probe replaces both free values in a copy of budget. Failed samples leave
+// unavailable values nil. Supply remaining limits and image costs separately.
+// Pass the returned budget to any estimator. Cancellation preserves the context
+// error. Failed pulls and missing python3 match ceph.ErrImageCapability.
 //
 //purpose:observation
-func ObserveResources(ctx context.Context, image string, plan FixturePlan, budget ResourceBudget) (SizingReport, error) {
-	return checker{}.observeResources(ctx, image, plan, budget)
+func ObserveResources(ctx context.Context, image, architecture string, budget ResourceBudget) (ResourceBudget, error) {
+	return checker{}.observeResources(ctx, image, architecture, budget)
 }
 
-func (c checker) observeResources(ctx context.Context, image string, p FixturePlan, b ResourceBudget) (SizingReport, error) {
-	b.FreeMemory, b.FreeDisk = nil, nil
-	r := EstimateResources(p, b)
-	if r.Unsupported != "" {
-		return r, nil
-	}
+func (c checker) observeResources(ctx context.Context, image, architecture string, b ResourceBudget) (ResourceBudget, error) {
+	b.FreeMemoryMiB, b.FreeDiskMiB = nil, nil
 	if strings.TrimSpace(image) == "" {
-		return r, failure(ceph.ErrInvalidRequest, "sizing requires an essential image")
+		return b, failure(ceph.ErrInvalidRequest, "sizing requires an essential image")
 	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	info, err := c.check(ctx, Request{})
 	if err != nil {
-		return r, err
+		return b, err
 	}
-	if info.Verdict(CapabilityEngine) != StateObserved || !matchesPlatform(info.Engine, p.Architecture) {
-		return r, failure(ceph.ErrEnvironmentUnavailable, "selected engine unavailable or outside planned platform")
+	if info.Verdict(CapabilityEngine) != StateObserved || !matchesPlatform(info.Engine, architecture) {
+		return b, failure(ceph.ErrEnvironmentUnavailable, "selected engine unavailable or outside planned platform")
 	}
 	resources := resources{report: &Report{}}
 	helper, err := resources.container(ctx, c.prober(), "sizing", image, ceph.WithIdleEntrypoint())
 	if err != nil {
-		err = cause(ctx, err, ceph.ErrEnvironmentUnavailable, "start sizing helper")
+		kind := ceph.ErrEnvironmentUnavailable
+		if errors.As(err, new(*pullError)) {
+			kind = ceph.ErrImageCapability
+		}
+		err = cause(ctx, err, kind, "start sizing helper")
 	} else {
 		result, probeErr := helper.Run(ctx, "sizing", "python3", "-I", "-c", sizingProbe)
-		if probeErr != nil || result.ExitCode != 0 {
-			err = failure(ceph.ErrEnvironmentUnavailable, "sample sizing resources")
-		} else {
-			b.FreeMemory, b.FreeDisk = parseSupply(string(result.Stdout))
-			r = EstimateResources(p, b)
-			if b.FreeMemory == nil || b.FreeDisk == nil {
+		switch {
+		case interrupted(ctx, probeErr):
+			err = cause(ctx, probeErr, ceph.ErrNativeFailure, "sample sizing resources")
+		case probeErr != nil && supervised.MissingPython(probeErr), result.ExitCode == 126, result.ExitCode == 127:
+			err = failure(ceph.ErrImageCapability, "sizing helper cannot run python3")
+		case probeErr != nil || commandFailed(result) || result.ExitCode != 0:
+			err = failure(ceph.ErrNativeFailure, "sample sizing resources")
+		default:
+			b.FreeMemoryMiB, b.FreeDiskMiB = parseSupply(string(result.Stdout))
+
+			if b.FreeMemoryMiB == nil || b.FreeDiskMiB == nil {
 				err = failure(ceph.ErrEnvironmentUnavailable, "incomplete sizing sample")
 			}
 		}
 	}
-	return r, errors.Join(append(resources.release(ctx, 0), err)...)
+	return b, errors.Join(append(resources.release(ctx, 0), err)...)
 }
 
 func matchesPlatform(e EngineFacts, arch string) bool {
