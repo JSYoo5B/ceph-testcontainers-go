@@ -63,7 +63,18 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s inferred %s", id, version)
 				}
 			}
-		case harness.CapabilityRGWAccounts, harness.CapabilityRGWUserRateLimit, harness.CapabilityRGWQueue, harness.CapabilityRGWDecimalTransactionID, harness.CapabilityRGWObjectManifest:
+		case harness.CapabilityRGWQueue, harness.CapabilityRGWPending:
+			for version, want := range map[string]bool{"17.2.8": id == harness.CapabilityRGWQueue, "18.2.8": true, "19.2.7": true, "20.2.5": true, "21.2.1": true} {
+				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
+					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
+				}
+			}
+			for _, version := range []string{"17.2.7", "17.2.9", "18.2.7", "18.2.9"} {
+				if _, err := harness.ClassifyRelease(row, version); err == nil {
+					t.Fatalf("%s inferred %s", id, version)
+				}
+			}
+		case harness.CapabilityRGWOwnerTranslation, harness.CapabilityRGWAccounts, harness.CapabilityRGWUserRateLimit, harness.CapabilityRGWDecimalTransactionID, harness.CapabilityRGWObjectManifest:
 			for version, want := range map[string]bool{"17.2.8": id == harness.CapabilityRGWUserRateLimit, "18.2.8": id == harness.CapabilityRGWUserRateLimit, "19.2.7": id != harness.CapabilityRGWUserRateLimit, "20.2.5": true, "21.2.1": true} {
 				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)

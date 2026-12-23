@@ -166,7 +166,7 @@ the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
 Besides the two CephFS command dependencies above, this covers persistent
-RGW queue observation before Ceph 19, per-image RBD mirror counters without
+RGW pending samples before Ceph 18, per-image RBD mirror counters without
 `counter schema`, and [small BlueFS files](osd-startup-benchmark.md#quincy-file-size-checks)
 on upstream Quincy 17.2.8. The native benchmark limit is separate.
 

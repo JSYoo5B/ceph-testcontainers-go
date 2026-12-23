@@ -24,7 +24,7 @@ error.
 | --- | --- | --- |
 | `ceph.ErrInvalidRequest` | Refused: malformed arguments, or an operation that the state of the cluster or of the selected resource forbids | an empty pool name, a terminated cluster, a container that the cluster neither owns nor has attached, a resource that was replaced outside the fixture |
 | `ceph.ErrUnsupported` | The Ceph of the relevant target lacks the feature | an `aes256k` key on an essential image whose `ceph-authtool` has no `--key-type`, RBD namespace mapping to a Squid cluster |
-| `ceph.ErrNotImplemented` | The fixture deliberately leaves a path unimplemented | Reading a persistent RGW topic queue before Ceph 19 |
+| `ceph.ErrNotImplemented` | The fixture deliberately leaves a path unimplemented | Sampling pending RGW notifications before Ceph 18 |
 | `ceph.ErrImageCapability` | The image lacks an executable or runtime, or an optional extension was not selected or does not meet its contract | `RunNativeCommand` on a container without `python3`, a netem helper image without `tc` |
 | `ceph.ErrEnvironmentUnavailable` | The engine, host, kernel or container permissions cannot provide what the operation needs; the image may be valid | host networking disabled on Docker Desktop, a helper without `NET_ADMIN`, a kernel without netem, an engine that cannot be reached |
 | `ceph.ErrNativeFailure` | A native command ran and failed | `ceph osd pool get missing size` exits with `ENOENT` |
@@ -195,7 +195,7 @@ decides what an exit means. Its errors are about running the command:
 
 `ErrNotImplemented` names a missing fixture path in `OperationError.Capability`.
 Examples include reading named RBD mirror per-image counters without
-`counter schema`, observing persistent RGW queues without `topic stats`,
+`counter schema`, sampling pending RGW notifications without `topic dump`,
 and reading CephFS snapshot paths or mirror policies without their MGR
 commands. On upstream Quincy 17.2.8, formatting a BlueStore file below
 312487936 bytes would require different RocksDB settings. That path also

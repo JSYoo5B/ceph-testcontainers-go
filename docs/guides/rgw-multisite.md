@@ -235,6 +235,10 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   reliable effect, and S3 `PutBucketReplication` rejects account-owned requests
   with `NotImplemented`. IAM non-root principals and cross-account or
   cross-tenant principal translation are refused by the helpers.
+  When a selected destination runs Ceph before 19, `CreatePipe` refuses
+  `DestinationOwner` with `ceph.ErrUnsupported` before creating the pipe.
+  Those gateways change the replica owner but retain the source ACL grants.
+  Omitting `DestinationOwner` preserves the source ACL and owner.
 - Releases: Tentacle 20.2.5 is the default. On Squid use 19.2.7; 19.2.6
   starts a secondary zone only in a test binary built with the
   `ceph_bug_79803` tag (see

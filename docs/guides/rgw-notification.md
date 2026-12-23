@@ -31,7 +31,8 @@ starts no container and adds no client or receiver. See
 ## Watch the backlog during an outage
 
 Start [the watch](contexts-and-cleanup.md#watching-state) before triggering the write.
-Each poll runs `topic get`, `topic stats` and `topic get` on the same registered gateway in its configured scope.
+Each poll brackets statistics with two `topic get` calls on the same registered gateway in its configured scope.
+The example also samples events after stopping the watch, which requires Ceph 18 or later.
 The baseline fixes the tenant, name, ARN and reported owner and queue name.
 A missing topic or queue, a changed identity or a switch to synchronous delivery ends the watch.
 A recreation with identical metadata between polls can go undetected.
@@ -107,8 +108,8 @@ Check queue drain separately because expiry and exhausted retries can also empty
   queue, the error matches both `notification.ErrNotPersistent` and
   `ceph.ErrInvalidRequest` via `errors.Is`.
 - A missing topic matches `fs.ErrNotExist` and a refused read matches
-  `fs.ErrPermission`. Before Ceph 19 the queue exists, but the fixture has no
-  reader without `topic stats` and returns `ceph.ErrNotImplemented`.
+  `fs.ErrPermission`. On Quincy a positive `MaxEntries` returns
+  `ceph.ErrNotImplemented` before any command. Use a zero `Sample` for statistics.
   An unexpected native reply produces an unclassified error. Check the error
   before interpreting zero entries as an empty queue.
 - Bounds: at most `MaxSampleEntries` entries. `topic dump` writes the whole
@@ -123,9 +124,30 @@ Check queue drain separately because expiry and exhausted retries can also empty
   Push endpoints and their arguments, user and request identities, source
   addresses, object metadata, tags and opaque data are never returned, and no
   error contains native output.
-- `Queue` only reads (`topic get`, `topic stats`, `topic dump`): it never
+- `Queue` only reads. It never
   changes, purges or removes a topic, its policy or its queue, and the result
   is plain data, so observing a SUT-created topic adopts nothing.
+
+## Queue fields by release
+
+| Field | Quincy 17.2.8 | Reef 18.2.8 | Squid and later |
+| --- | --- | --- | --- |
+| Entries, Reservations, SizeBytes | RADOS queue reads | RADOS queue reads | `topic stats` |
+| Pending | Unavailable | `topic dump`, empty CreationTime | `topic dump` |
+| Owner, Queue | `user`, `dest.push_endpoint_topic` | `user`, `dest.push_endpoint_topic` | `owner`, `dest.persistent_queue` |
+| TimeToLive, MaxRetries, RetrySleepDuration | Empty | Empty | Native values when reported |
+
+Before Squid, the gateway needs Python 3 with the `rados` module.
+Each observation, including each watch poll, looks up `notif_pool` with
+`zone get`, counts all committed entries in pages and computes bytes
+from the circular queue head. If the front or tail moves during the read,
+the reader retries within the command deadline. Reservations are a separate
+read. A busy or large queue can exhaust that deadline.
+
+**Tenant scope matters.** Before Squid the native queue name omits the
+tenant. Two tenants using the same topic name can share statistics and,
+on Reef, pending events. Use distinct names across tenants when asserting
+delivery for a single topic.
 
 ## Related guides
 

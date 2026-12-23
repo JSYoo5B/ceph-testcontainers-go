@@ -78,9 +78,13 @@ type SyncFlowConfig struct {
 //
 // ID is unique in the group and required. In system mode (no User) concrete
 // source and destination buckets may belong to different tenants when no owner
-// or user translation is requested. RGW preserves source object ACLs, so the
-// destination bucket owner may not be the principal that can read the
-// replicated objects.
+// or user translation is requested. Without DestinationOwner, RGW preserves
+// source object ACLs, so the destination bucket owner may lack read access.
+//
+// With DestinationOwner, Ceph 19 and later replace the source ACL with the
+// new owner's default ACL. If any selected destination runs an earlier
+// release, CreatePipe returns ceph.ErrUnsupported before creating the pipe.
+// The *ceph.OperationError identifies the destination zone and its version.
 //
 // On the default image (Ceph 20.2.4) two stored parameters have no reliable
 // effect, so a stored policy and a caught-up checkpoint are no evidence that

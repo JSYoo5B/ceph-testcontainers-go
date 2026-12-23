@@ -181,6 +181,9 @@ func (g *SyncGroup) pipePrincipals(ctx context.Context, config SyncPipeConfig, s
 		if config.User != nil && !destinationInfo.Owner.is(info.ID) {
 			return nil, servicehook.Invalid(errors.New("RGW user-mode owner translation must select the destination bucket owner"))
 		}
+		if err := g.checkOwnerDestinations(config.DestinationZones); err != nil {
+			return nil, err
+		}
 		destParams["acl_translation"] = map[string]any{"owner": info.ID}
 		args = append(args, "--dest-owner", info.ID)
 	}
@@ -387,4 +390,23 @@ func (f *Fixture) zoneBefore(major int) *rgwZoneState {
 		return nil
 	}
 	return states[index]
+}
+
+// The fetching zone installs the replica ACL. Quincy and Reef change the
+// owner on a decoded source ACL but retain its grants. Even a matching
+// bucket owner does not establish who wrote each source object.
+func (g *SyncGroup) checkOwnerDestinations(names []string) error {
+	for _, zone := range g.owner.zoneStates() {
+		if zone.Zonegroup != g.scope.Zonegroup || (!slices.Contains(names, "*") && !slices.Contains(names, zone.Name)) || !multicluster.CephBefore(zone.cluster, 19) {
+			continue
+		}
+		facts, err := ceph.FactsOf(zone.cluster)
+		if err != nil {
+			return err
+		}
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "zone " + zone.Name, Version: facts.CephVersion,
+			Capability: "RGW sync destination owner translation",
+			Err:        errors.New("RGW destination owner translation requires Ceph 19 or later because earlier destinations retain source ACL grants")}
+	}
+	return nil
 }

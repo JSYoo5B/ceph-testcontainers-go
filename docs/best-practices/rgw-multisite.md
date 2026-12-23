@@ -596,10 +596,12 @@ Variations:
 - Different destination bucket: `SourceBucket` and `DestinationBucket` with
   concrete names (`&multisite.SyncBucketSelector{Name: ...}`). Both buckets
   must exist; their instance IDs are captured.
-- Destination owner: `DestinationOwner: someUser` makes replicated objects
-  owned by an ordinary user created with `CreateUser`. RGW preserves source
-  object ACLs, so the destination owner may not be the principal that can read
-  them.
+- Set `DestinationOwner` to an ordinary user created with `CreateUser`.
+  On Ceph 19 and later, RGW gives that user ownership of each replica and
+  replaces the source ACL with the new owner's default ACL. The source owner
+  loses access unless separately authorized. If any selected destination runs
+  an earlier release, `CreatePipe` returns `ceph.ErrUnsupported` before
+  creating the pipe. Omit `DestinationOwner` to preserve the source ACL.
 - Storage class: `DestinationStorageClass: "STANDARD_IA"` with
   `DestinationPlacements: map[string]*placement.Placement{"west": westPlacement}`
   and a concrete destination bucket. Create, publish, import and reload the
