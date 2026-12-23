@@ -167,6 +167,8 @@ func (t *OSDOfflineTool) Run(ctx context.Context, command NativeCommand) (Native
 // store, retries incomplete removal, and is idempotent after success. ctx
 // bounds this attempt; an error retains ownership for retry or Terminate.
 //
+// Close the original handle. A copy cannot remove an attachment.
+//
 //purpose:condition,native,lifetime
 func (t *OSDOfflineTool) Close(ctx context.Context) error {
 	if t == nil || t.detached == nil || t.detached.cluster == nil {
@@ -181,18 +183,24 @@ func (t *OSDOfflineTool) Close(ctx context.Context) error {
 }
 
 func (t *OSDOfflineTool) closeLocked(ctx context.Context) error {
+	return t.closeWith(ctx, t.tool.close)
+}
+
+// closeWith keeps the reservation until removal succeeds under the topology lock.
+func (t *OSDOfflineTool) closeWith(ctx context.Context, remove func(context.Context) error) error {
 	if t.closed {
 		return nil
 	}
+	if t.detached.offlineTool != t {
+		return invalidRequest("offline tool is stale")
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if err := t.tool.close(ctx); err != nil {
+	if err := remove(ctx); err != nil {
 		return err
 	}
 	t.closed = true
-	if t.detached.offlineTool == t {
-		t.detached.offlineTool = nil
-	}
+	t.detached.offlineTool = nil
 	return nil
 }
 
