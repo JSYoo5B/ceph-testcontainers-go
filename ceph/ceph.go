@@ -260,8 +260,9 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 // remaining MGRs (the first stays active), waits for an available active MGR (or, with
 // ClusterConfig.WithNoInitialManagers, for quorum and the OSDs), and finally
 // creates the ClusterConfig.WithPools pools and the resources of the service
-// options. Run does not wait for clean placement groups; call
-// Observer.WaitForClean before client I/O.
+// options. With ZoneConfig.WithStretchMode, Run enables stretch mode before
+// creating requested pools and waits for clean placement groups before
+// returning. Otherwise call Observer.WaitForClean before client I/O.
 //
 // Contradictory options fail before any Docker resource exists, regardless of
 // their order. In host mode Run
@@ -398,6 +399,11 @@ func (c *Container) startInitialTopology(ctx context.Context) error {
 	if err := c.checkDualStackAddresses(ctx); err != nil {
 		return err
 	}
+	if c.settings.zones.stretch() {
+		if err := c.enableStretchMode(ctx); err != nil {
+			return fmt.Errorf("enable stretch mode: %w", err)
+		}
+	}
 	for _, pool := range c.settings.pools {
 		if _, err := c.CreatePool(ctx, pool); err != nil {
 			return err
@@ -407,6 +413,9 @@ func (c *Container) startInitialTopology(ctx context.Context) error {
 		if err := service.Start(ctx, c); err != nil {
 			return err
 		}
+	}
+	if c.settings.zones.stretch() {
+		return c.waitForPGClean(ctx)
 	}
 	return nil
 }
