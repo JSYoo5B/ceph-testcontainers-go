@@ -134,6 +134,98 @@ Record an `override.SetDebugLevel` window in the manifest with
 test. The archive layout and the manifest fields are in
 [Ceph operations](../guides/ceph-operations.md#failure-archive-and-post-test-verification).
 
+## Deep-scrub one pool at cleanup
+
+A successful read can hide a bad replica. Log and crash verification alone
+cannot detect that difference. To check only `app-data`, opt in with a
+`Check` on the same finalization. In the example above, set `PGNum: 8`
+on the pool and replace the registration block with this one.
+
+```go
+final, finalErr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{
+	Archive:      true,
+	CheckTimeout: 3 * time.Minute,
+})
+if err != nil {
+	t.Fatal(err)
+}
+if finalErr != nil {
+	t.Fatal(finalErr)
+}
+final.Check("deep scrub app-data", func(ctx context.Context) error {
+	return deepScrubPool(ctx, cluster, "app-data")
+})
+```
+
+Restore faults and let recovery finish before the checks start. Use
+`WaitForClean` after restoring availability in the test body. A later
+`t.Cleanup` also runs before finalization, whereas `final.Cleanup` runs
+after checks. Register the scrub before any general clean-state check.
+If a background scrub has already found damage, waiting for exactly
+`active+clean` can exhaust the budget before the check reports the object.
+The helper accepts `active+clean+inconsistent`. Keep the pool layout stable
+while it runs.
+
+```go
+// deepScrubPool deep-scrubs every PG of one pool in turn and returns an error
+// that names each inconsistent object. It repairs nothing.
+func deepScrubPool(ctx context.Context, cluster *ceph.Container, name string) error {
+	pool, err := cluster.Pool(ctx, name)
+	if err != nil {
+		return err
+	}
+	observer, err := ceph.Observe(cluster)
+	if err != nil {
+		return err
+	}
+	snapshot, err := pool.PGs(ctx)
+	if err != nil {
+		return err
+	}
+	if !snapshot.PGReady || len(snapshot.PGs) == 0 ||
+		len(snapshot.PGs) != snapshot.PoolBefore.PGNum || len(snapshot.PGs) != snapshot.PoolAfter.PGNum {
+		return fmt.Errorf("pool %s: no complete PG report", name)
+	}
+	for _, pg := range snapshot.PGs {
+		if pg.StatsInvalid || !strings.HasPrefix(pg.State, "active+clean") {
+			return fmt.Errorf("PG %s is %s: restore faults and wait for a clean pool first", pg.PGID, pg.State)
+		}
+	}
+	var found []error
+	for _, pg := range snapshot.PGs {
+		if err := cluster.DeepScrubPG(ctx, pg.PGID); err != nil {
+			return errors.Join(append(found, fmt.Errorf("deep scrub PG %s: %w", pg.PGID, err))...)
+		}
+		objects, err := observer.PGInconsistencies(ctx, pg.PGID)
+		if err != nil {
+			return errors.Join(append(found, fmt.Errorf("read inconsistencies of PG %s: %w", pg.PGID, err))...)
+		}
+		for _, object := range objects {
+			found = append(found, fmt.Errorf("PG %s object %q namespace %q: object errors %v, shard errors %v, shards %+v",
+				pg.PGID, object.Name, object.Namespace, object.Errors, object.UnionShardErrors, object.Shards))
+		}
+	}
+	return errors.Join(found...)
+}
+```
+
+A failed scrub or observation fails the check. Each inconsistency names
+the PG, object and shard errors, including the OSD that reported them.
+The check never calls `RepairPG`. To exercise it, inject a data error with
+`fault.InjectObjectDataError` on a non-primary replica of a replicated
+object. A read can repair a primary error before the scrub sees it.
+
+All checks share one `Config.CheckTimeout` (default 2 minutes, maximum
+10 minutes). They run in order, and this helper scrubs one PG at a time.
+Allow 15 seconds per small PG as a starting budget for the scrub, MGR
+report and read. Eight PGs then leave one minute for other checks in this
+example. Measure with your data and keep the PG count small. Each
+`DeepScrubPG` also respects the startup timeout (default 3 minutes) and
+the remaining check deadline. An unavailable primary or ongoing recovery
+can prevent progress. `noscrub` and `nodeep-scrub` restrict scheduled
+scrubs. An explicit deep scrub completed with both flags set on Squid,
+Tentacle and Umbrella.
+
 ## Collect diagnostics without a finalization
 
 Goal: log a report of a failed test when the cluster is terminated with

@@ -854,6 +854,66 @@ kernel; Docker Desktop's VM provides one. `messenger_held_reply_fixture_test.go`
 tests the socket table parser, the pairing of both ends and the delivery
 judgement, including a write that has not run yet, without Docker.
 
+## Catch up after OSDMap trimming
+
+Run this on a dedicated cluster. Trimming changes the history available
+to every client. Restoring the settings cannot recover discarded epochs.
+`TestPausedClientOSDMapCatchUp` uses one OSD and a clean one-PG pool.
+It runs the same pause twice, first at the defaults and then with these
+`override.SetConfig` values.
+
+| Section | Setting | Default | Trim run |
+| --- | --- | ---: | ---: |
+| `mon` | `mon_min_osdmap_epochs` | 500 | 10 |
+| `mon` | `paxos_service_trim_min` | 250 | 10 |
+| `osd` | `osd_beacon_report_interval` (seconds) | 300 | 5 |
+
+At the defaults, a fresh cluster needs roughly 750 epochs before it can
+discard the first batch. The MON also needs the last clean epoch of every
+PG, including those in `.mgr`. Shortening the beacon interval lets the OSD
+report progress during the test. Register each handle's `Restore` with
+`t.Cleanup` immediately, even when the change returns an error. Give each
+cleanup a fresh bounded context.
+
+1. Start a separate `WithClient` container for each round. `fault.Pause`
+   refuses the container running the control CLI. Run a single librados
+   process with `RunNativeCommand`, an admin socket and a `NativeInput`
+   for step commands. Keep the librados handle and IO context open. Write
+   a known object and record the PID.
+2. Change the pool's `max_objects` quota once and call
+   `wait_for_latest_osdmap()` in the client. The first map alone can leave
+   the epoch gauge at zero. Read `map_epoch` (E), `map_full` and `map_inc`
+   from `ceph --admin-daemon <socket> perf dump objecter`. Require E > 0.
+3. Call `fault.Pause(ctx, cluster, client)`. Register `Resume` for any
+   returned lease before checking the error. It must run before stopping
+   the process, removing the container or restoring settings on failure.
+   From the control CLI, run `ceph osd pool set-quota <pool> max_objects <n>`
+   60 times, changing the value each time well above the object count.
+   This exceeds the 40 epochs an OSD can share by default
+   (`osd_map_share_max_epochs`). A smaller gap can close with incrementals
+   even after the MON trims.
+4. Read `osdmap_first_committed` and `osdmap_last_committed` from
+   `ceph report`. Require last ≥ E + 60. For the control, require first ≤ E + 1.
+   For the trim run, wait up to two minutes for first > E + 2 before
+   resuming. E + 1 might already be queued in the socket. If the wait
+   expires, fail the test and inspect PG cleanliness and the live settings.
+5. Resume and have the same PID read and compare the original bytes,
+   write a round-specific value and wait for the latest map. Read the
+   counters again. A second client in another container must read back
+   the new value with `rados get`.
+
+In `PAUSED_OSDMAP_RECEIPT`, `after` must reach at least `last`. The
+`full` and `inc` fields are deltas. The control requires zero full maps
+and one incremental per epoch advanced. After trimming, require at least
+one full map and fewer incrementals than the epoch difference. These
+counters distinguish a full map from successful I/O alone. They do not
+identify which daemon delivered it.
+
+A pause can also trigger a reconnect. The client can reopen its MON
+session after `mon_client_ping_timeout` (30 seconds by default). Beyond
+`mon_session_timeout` (300 seconds by default), the MON itself can expire
+the session. Keep the process alive across any such reconnect.
+
 ## Authentication refusal causes
 
 A client sees most refusals as the same `[errno 13] RADOS permission denied`,
