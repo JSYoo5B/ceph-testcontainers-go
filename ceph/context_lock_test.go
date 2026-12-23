@@ -108,6 +108,7 @@ func TestZoneAndReplicationQueuesHonorCancellation(t *testing.T) {
 	home, peer := &Container{}, &Container{boundary: b}
 	r := residents(home)
 	assertContextLockQueued(t, &r.Mutex, func(ctx context.Context) error { return (serviceHooks{}).ManagerPeer(ctx, home, peer, "daemon", true) })
+	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, err := b.layout(ctx); return err })
 	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { return b.enrollID(ctx, "daemon", false) })
 	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, _, err := b.router(ctx, "zone", ""); return err })
 	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { errs, _ := b.close(ctx); return errors.Join(errs...) })

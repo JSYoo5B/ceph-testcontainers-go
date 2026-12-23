@@ -246,7 +246,9 @@ func reporterSubtrees(zone, level string, osds []osdZonePlacement) int {
 
 // layout returns the zones, members and routes without the Ceph settings.
 func (b *zoneBoundary) layout(ctx context.Context) (ZoneLayout, error) {
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return ZoneLayout{}, err
+	}
 	defer b.mu.Unlock()
 	if b.closed {
 		return ZoneLayout{}, errClusterTerminated

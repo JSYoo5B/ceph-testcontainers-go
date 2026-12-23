@@ -47,7 +47,7 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 	for {
 		state, err := manager.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect mgr.%s for configuration delivery: %w", name, errors.Join(err, lastProbe))
+			return fmt.Errorf("inspect mgr.%s for configuration delivery: %w", name, errors.Join(ctx.Err(), err, lastProbe))
 		}
 		if state != nil && !state.Paused {
 			if !state.Running && !state.Restarting {
@@ -55,9 +55,12 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 			}
 			matched, probeErr, err := c.probeMGRConfigDelivery(ctx, manager, key, want)
 			if err != nil {
+				if ctx.Err() != nil {
+					return errors.Join(ctx.Err(), err, lastProbe)
+				}
 				return err
 			}
-			if probeErr != nil {
+			if probeErr != nil && (lastProbe == nil || ctx.Err() == nil) {
 				lastProbe = probeErr
 			}
 			if matched {

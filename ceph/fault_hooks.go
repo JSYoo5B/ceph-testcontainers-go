@@ -281,7 +281,9 @@ func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string, si
 	// mirror clients and gateways are never servers for those sessions.
 	if !mirrorTargets {
 		r := residents(c)
-		r.Lock()
+		if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+			return ZoneLayout{}, "", nil, err
+		}
 		maps.Copy(roster, r.daemons)
 		r.Unlock()
 	}
@@ -312,7 +314,9 @@ func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontaine
 		return err
 	}
 	r := residents(c)
-	r.Lock()
+	if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+		return err
+	}
 	defer r.Unlock()
 	for b := range r.peers[ctr.GetContainerID()] {
 		if err := b.enrollID(ctx, ctr.GetContainerID(), true); err != nil {
@@ -347,7 +351,9 @@ func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) (
 			return nil, nil
 		}
 	} else {
-		b.mu.Lock()
+		if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+			return nil, err
+		}
 		defer b.mu.Unlock()
 		m := b.enrolled[id]
 		if m == nil {
