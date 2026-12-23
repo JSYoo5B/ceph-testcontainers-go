@@ -185,7 +185,7 @@
                 }
               },
               "DataPool": {
-                "description": "First data pool. Name defaults to the filesystem name plus -data.",
+                "description": "Replicated first data pool. Name defaults to the filesystem name plus -data.",
                 "type": "object",
                 "properties": {
                   "Application": {
@@ -638,7 +638,7 @@
           "type": "object",
           "properties": {
             "BlockSize": {
-              "description": "Sparse BlueStore block size in bytes. Defaults to 1 GiB.",
+              "description": "Sparse BlueStore block size or MemStore capacity per OSD in bytes. Defaults to 1 GiB.",
               "type": "integer",
               "minimum": 67108864,
               "maximum": 9223372036854775807
@@ -656,7 +656,7 @@
               "maximum": 9223372036854775807
             },
             "ObjectStore": {
-              "description": "OSD backend. Defaults to bluestore.",
+              "description": "OSD backend. Defaults to bluestore. MemStore conflicts with InMemory, FilesystemLimit and Volume.",
               "type": "string",
               "enum": [
                 "bluestore",
