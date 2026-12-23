@@ -48,8 +48,8 @@ func HelperOptions() []testcontainers.ContainerCustomizer {
 }
 
 // Start provisions the controller outside the target cgroup.
-func Start(ctx context.Context, image string) (testcontainers.Container, error) {
-	return cgrouplimit.Start(ctx, image, "memory-limit-helper", "memory")
+func Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	return cgrouplimit.Start(ctx, image, "memory-limit-helper", "memory", opts...)
 }
 
 // Command builds the shared helper command, also used by preflight probes.

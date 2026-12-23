@@ -250,6 +250,25 @@ func TestMemoryAlignmentBeforeHelper(t *testing.T) {
 	}
 }
 
+func TestMemoryLimitCreateFailureAllowsRetry(t *testing.T) {
+	c, e := cpuCluster(), newMemoryTestEngine()
+	b := e.backend()
+	failed := errors.New("creation refused")
+	b.start = func(context.Context, string) (testcontainers.Container, error) { return nil, failed }
+	target := pauseTestContainer{id: "control"}
+	limit := MemoryLimit{MaxBytes: 33554432}
+	if lease, err := applyMemoryLimitInCluster(t.Context(), c, target, limit, b); lease != nil || !errors.Is(err, failed) {
+		t.Fatalf("lease %v, err %v", lease, err)
+	}
+	lease, err := applyMemoryLimitInCluster(t.Context(), c, target, limit, e.backend())
+	if err != nil || lease == nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if err := lease.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMemoryLimitClusterTeardownRetainsFailedRestoration(t *testing.T) {
 	c := cpuCluster()
 	e := newMemoryTestEngine()

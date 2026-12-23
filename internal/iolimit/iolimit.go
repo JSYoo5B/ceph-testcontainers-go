@@ -54,8 +54,8 @@ func HelperOptions() []testcontainers.ContainerCustomizer {
 }
 
 // Start provisions the controller outside the target cgroup.
-func Start(ctx context.Context, image string) (testcontainers.Container, error) {
-	return cgrouplimit.Start(ctx, image, "io-limit-helper", "I/O")
+func Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	return cgrouplimit.Start(ctx, image, "io-limit-helper", "I/O", opts...)
 }
 
 // Device resolves the target's store using the target's mount namespace.

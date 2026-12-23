@@ -216,4 +216,8 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 			write()
 		})
 	}
+	if _, err := fault.ApplyMemoryLimit(ctx, cluster, osd, fault.MemoryLimit{HighBytes: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	checkLimitHelperRemoval(t, ctx, cluster, client, osd, "memory-limit-helper")
 }
