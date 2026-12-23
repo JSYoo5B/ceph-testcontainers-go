@@ -508,7 +508,7 @@ func (p rgwTLSProbe) attempt(ctx context.Context, target wait.StrategyTarget, ad
 	if code != 0 {
 		return errors.New("RGW does not yet own its TLS listener"), nil
 	}
-	if _, err := servicehook.Command(ctx, servicehook.CLI(p.cluster), "python3", "-c", rgwTLSReady, address, p.port, p.fingerprint); err != nil {
+	if _, err := servicehook.Command(ctx, servicehook.CLI(p.cluster), "python3", "-I", "-c", rgwTLSReady, address, p.port, p.fingerprint); err != nil {
 		return err, nil
 	}
 	return nil, nil
