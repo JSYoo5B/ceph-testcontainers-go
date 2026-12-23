@@ -2014,9 +2014,17 @@ image-preparation allowance bounds what their pull may take before it, and
 this post-image check is what refuses a job whose images, for example after
 a republished tag grew, left less than the runtime allowance.
 
-Storage cleanup skipping is disabled for all supported releases.
-`.github/runner-storage.json` registers no budget.
-Until a new hosted qualification is recorded, `auto` reclaims space and both pressure modes refuse before allocation.
+With no matching budget, `auto` skips cleanup only on verified Linux amd64
+storage with 100,000 free inodes and 30% plus 16 GiB available on each
+filesystem. The 8 GiB image and 8 GiB runtime allowances each exceed three
+times the largest observed net use (2.2 GiB across pulls and tests in the
+Short, Topology and Release sample in #1782). Endpoints miss transient
+peaks, so these are conservative limits, not measured peaks. The same
+limits gate cleanup and supplemental cleanup. After pulls, 8 GiB above
+the MON floor must remain. A skip records `conservative-headroom` and
+`qualified: false`; a matching budget records `sufficient-headroom`.
+`always` still reclaims. With no budgets in `.github/runner-storage.json`,
+both pressure modes refuse before allocation.
 Measure the exact profile on the default release before registering a budget.
 The catalogue test rejects unsupported releases, missing default coverage and source hashes that no longer match the profile, its listed helpers, go.mod and go.sum.
 At runtime the compiled profile, tests, tags, image roles, platform and release must match a single budget.

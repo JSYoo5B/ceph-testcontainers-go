@@ -164,9 +164,20 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(report["headroom"]["requirements"][0]["required_bytes"], 42 * GIB)
             self.assertFalse((Path(directory) / "storage-free.json").exists())
 
+    def test_unmeasured_allowances_apply_before_and_after_pulls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = storage.prepare(directory, None, snapshot=lambda: snapshot(46 * GIB),
+                                     reclaim=lambda: self.fail("enough space"))
+            self.assertEqual((report["decision"], report["reason"], report["qualified"]),
+                             ("skip", "conservative-headroom", False))
+            self.assertTrue(report["passed"])
+            ready = storage.ready(directory, None, snapshot=lambda: snapshot(38 * GIB - 1))
+            self.assertFalse(ready["passed"])
+
     def test_low_space_unknown_work_and_unknown_layout_keep_cleanup(self):
         for budget, before, reason in ((BUDGET, snapshot(40 * GIB), "insufficient-headroom"),
-                                       (None, snapshot(80 * GIB), "unknown-workload"),
+                                       (None, snapshot(80 * GIB, other=45 * GIB), "insufficient-headroom"),
+                                       (None, snapshot(80 * GIB, verified=False), "unknown-storage-layout"),
                                        (BUDGET, snapshot(80 * GIB, verified=False), "unknown-storage-layout")):
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
                 calls, states = [], iter([before, snapshot(65 * GIB)])
@@ -190,7 +201,7 @@ class PreparationTests(unittest.TestCase):
                                      reclaim_supplemental=lambda: self.fail("standard cleanup already suffices"))
             self.assertTrue(report["passed"])
             self.assertEqual((report["qualified"], report["budget_refused"]), (False, "engine-platform-differs"))
-            self.assertEqual((report["decision"], report["reason"], calls), ("reclaim", "unknown-workload", [True]))
+            self.assertEqual((report["decision"], report["reason"], calls), ("reclaim", "unqualified-platform", [True]))
             self.assertEqual(report["headroom"]["qualification"], "conservative-minimum-only")
             ready = storage.ready(Path(directory) / "ready", BUDGET, snapshot=lambda: arm(60 * GIB))
             self.assertEqual((ready["budget_refused"], ready["headroom"]["qualification"]),
@@ -208,6 +219,15 @@ class PreparationTests(unittest.TestCase):
                                      reclaim_supplemental=lambda: self.fail("no standard cleanup was attempted"))
             self.assertFalse(report["passed"])
             self.assertEqual(report["decision"], "skip")
+
+    def test_unmeasured_small_runner_needs_both_cleanups(self):
+        states = iter(snapshot(n, total=76887154688) for n in (12944617472, 36299243520, 40246015591))
+        with tempfile.TemporaryDirectory() as directory:
+            report = storage.prepare(directory, None, snapshot=lambda: next(states),
+                                     reclaim=lambda: {"seconds": 80, "removed": ["standard"]},
+                                     reclaim_supplemental=lambda: {"seconds": 10, "removed": ["extra"]})
+            self.assertTrue(report["passed"])
+            self.assertEqual(report["removed"], ["standard", "extra"])
 
     def test_smaller_hosted_filesystem_retains_the_qualified_budget(self):
         # Observed smaller hosted root filesystem and post-original-cleanup

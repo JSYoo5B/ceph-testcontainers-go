@@ -16,7 +16,7 @@ on:
         options: [sample, targeted, full, representative, storage]
         default: sample
       storage_policy:
-        description: Storage qualification only; no current budgets, auto reclaims and pressure modes refuse
+        description: Storage qualification only; no current budgets, auto checks headroom and pressure modes refuse
         type: choice
         options: [auto, always, pressure, pressure-supplemental]
         default: auto
