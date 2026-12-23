@@ -56,7 +56,6 @@ func (c checker) observeResources(ctx context.Context, image, architecture strin
 			err = failure(ceph.ErrNativeFailure, "sample sizing resources")
 		default:
 			b.FreeMemoryMiB, b.FreeDiskMiB = parseSupply(string(result.Stdout))
-
 			if b.FreeMemoryMiB == nil || b.FreeDiskMiB == nil {
 				err = failure(ceph.ErrEnvironmentUnavailable, "incomplete sizing sample")
 			}

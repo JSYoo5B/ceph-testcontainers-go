@@ -9,7 +9,8 @@ import (
 
 // FixturePlan describes identical resident clusters. Zero Clusters selects one.
 // Counts, shared tmpfs and writes are per cluster. BlockMiB and PerOSDMiB
-// apply to each OSD, PerMonitorMiB to each monitor. ShortWorkload confirms the light, two-replica workload,
+// apply to each OSD and PerMonitorMiB to each monitor.
+// ShortWorkload confirms the light, two-replica workload,
 // official split images and default bridge described in the preflight guide.
 // TotalPGs includes system and service pools. Architecture is amd64 (Linux)
 // or arm64 (Docker Desktop). Use zero limits for disk, including volumes.

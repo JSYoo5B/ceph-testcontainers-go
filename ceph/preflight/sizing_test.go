@@ -96,7 +96,7 @@ func TestSizingEnginePartialSample(t *testing.T) {
 	b := ResourceBudget{FreeMemoryMiB: new(int64(6000)), MemoryLimitMiB: new(int64(5000)), FreeDiskMiB: new(int64(200)), DiskLimitMiB: new(int64(1000)), MissingImagesMiB: new(int64(0))}
 	sample, err := c.observeResources(t.Context(), "essential", "amd64", b)
 	r := EstimateResources(sharedPlan(), sample)
-	if err == nil || r.Memory.MarginMiB != nil || r.Memory.DemandMiB != 4800 || *r.Disk.MarginMiB != 260 || ctr.terminated != 1 {
+	if err == nil || sample.FreeMemoryMiB != nil || sample.FreeDiskMiB == nil || *sample.FreeDiskMiB != 900 || sample.MemoryLimitMiB != b.MemoryLimitMiB || *b.FreeMemoryMiB != 6000 || *b.FreeDiskMiB != 200 || r.Memory.MarginMiB != nil || r.Memory.DemandMiB != 4800 || *r.Disk.MarginMiB != 260 || ctr.terminated != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
 }

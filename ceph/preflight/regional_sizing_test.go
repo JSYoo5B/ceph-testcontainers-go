@@ -38,6 +38,10 @@ func ExampleEstimateRBDResources() {
 
 func TestRBDResourceProfiles(t *testing.T) {
 	plain := regionalOptions(2)[:2]
+	startup := preflight.EstimateStartup(preflight.StartupPlan{Package: "rbd", Architecture: "amd64", ShortWorkload: true}, preflight.ResourceBudget{}, "", plain...)
+	if startup.Unsupported != "" || startup.Memory.DemandMiB != 1440 || startup.Disk.DemandMiB != 2688 {
+		t.Fatal(startup)
+	}
 	source := regionalOptions(2)
 	destination := regionalOptions(3)
 	for _, tc := range []struct {

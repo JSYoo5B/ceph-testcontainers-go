@@ -121,7 +121,15 @@ func TestStartupComposition(t *testing.T) {
 	if _, err := rbd.Run(ctx, "", sizingImages(), conflict, rbd.WithPools()); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal(err)
 	}
-	for _, opts := range [][]testcontainers.ContainerCustomizer{{ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure))}, {ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerPolicy(ceph.MessengerPolicy{Managers: []ceph.MessengerConnectionMode{ceph.MessengerSecure}}))}, {cb}, {bound}, {conflict, rbd.WithPools()}, {ceph.WithHostNetwork()}, {ceph.WithConfigFile("private")}, {ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "private", Replicas: 1}))}} {
+	for _, network := range []ceph.NetworkConfig{
+		ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure),
+		ceph.NetworkConfig{}.WithMessengerPolicy(ceph.MessengerPolicy{Managers: []ceph.MessengerConnectionMode{ceph.MessengerSecure}}),
+	} {
+		if r := estimate(ceph.WithNetworkConfig(network)); !strings.Contains(r.Unsupported, "Messenger") || r.Memory.DemandMiB != 0 {
+			t.Fatal(r)
+		}
+	}
+	for _, opts := range [][]testcontainers.ContainerCustomizer{{cb}, {bound}, {conflict, rbd.WithPools()}, {ceph.WithHostNetwork()}, {ceph.WithConfigFile("private")}, {ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "private", Replicas: 1}))}} {
 		if r := estimate(opts...); r.Unsupported == "" || strings.Contains(r.Unsupported, "private") || r.Memory.DemandMiB != 0 {
 			t.Fatal(r)
 		}
