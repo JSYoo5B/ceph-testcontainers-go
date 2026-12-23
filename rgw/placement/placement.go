@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
@@ -391,6 +392,10 @@ func apply(ctx context.Context, g *gwbase.Core, p *Placement) error {
 type periodWriters map[string]*ceph.NativeCommandUnstoppedError
 
 func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, operation string) ([]byte, error) {
+	// Quincy resolves every listed zonegroup to the pinned ID during update.
+	if operation == "update" && multicluster.CephBefore(g.Cluster(), 18) {
+		scope.GroupID = ""
+	}
 	data, err := g.Command(ctx, scope, "period", operation)
 	var pending *ceph.NativeCommandUnstoppedError
 	if errors.As(err, &pending) {
