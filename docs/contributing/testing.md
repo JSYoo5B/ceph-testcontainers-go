@@ -551,8 +551,9 @@ even when Docker exits zero and container cleanup succeeds.
 The harness compares the probe's linked go-ceph version with the probe
 module's `go.mod`, so rebuild the client image after a go-ceph update.
 
-`TestRGWS3KeyRotation`, `TestRGWOwnedRole`, `TestRGWPublicSDKConsumer` and
-`TestRGWStableEndpoint` (`internal/integration/rgw`) play the S3 and STS SUT
+`TestRGWS3KeyRotation`, `TestRGWOwnedRole`, `TestRGWWebIdentity`,
+`TestRGWPublicSDKConsumer` and `TestRGWStableEndpoint`
+(`internal/integration/rgw`) play the S3 and STS SUT
 with the AWS SDK probe in `internal/integration/awssdk/probe`, a separate
 pure-Go module. The test builds it with the `go` command that runs the test,
 outside the workspace, so the runner needs that toolchain and access to the

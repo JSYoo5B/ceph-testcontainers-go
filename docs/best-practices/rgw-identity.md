@@ -283,8 +283,61 @@ Notes:
   with status 2. Do not use `role list` with more than 100 roles: on Tentacle
   20.2.4 it never ends.
 - The principal of a tenant user is `arn:aws:iam::<tenant>:user/<id>`.
-- OIDC/WebIdentity, Keycloak, LDAP and Keystone need separate identity
+- LDAP and Keystone need separate identity
   providers and are not covered here.
 
 See the Ceph [STS](https://docs.ceph.com/en/tentacle/radosgw/STS/) and
 [role](https://docs.ceph.com/en/tentacle/radosgw/role/) documentation.
+
+## Exchange a Keycloak token for an S3 session
+
+[WebIdentity test](../../internal/integration/rgw/rgw_web_identity_integration_helpers_test.go)
+runs a private Keycloak 26.8.4 realm and a separate AWS SDK process. Use
+development mode and HTTP only on an isolated test network.
+
+1. Set `rgw_sts_key` and `rgw_s3_auth_use_sts=true` with
+   `override.SetConfig` before `rgw.Start`. Keep the STS key private.
+2. Import the realm at startup. Configure a service account and an audience
+   mapper for the registered client. Fix `KC_HOSTNAME` to the origin RGW
+   can reach. On a bridge use the container alias and internal port, even
+   when the test fetches tokens through a mapped port. For host networking
+   use the published loopback address for both. Check the token's `iss`.
+3. Grant the registering user `oidc-provider=*` with `Gateway.Admin`
+   (`caps add`). Without it, registration returns 403. Sign
+   `CreateOpenIDConnectProvider` with that user's key and supply the exact
+   issuer URL, client ID and thumbprint. Read the registration back with
+   `GetOpenIDConnectProvider`.
+4. With the default `rgw_enable_jwks_url_verification=false`, hash the
+   DER signing certificate (base64 decode the signing key's first `x5c`
+   entry in the JWKS) with SHA-1. This works over HTTP. With verification
+   enabled RGW connects to port 443 and does not split an explicit port
+   from the host name. An issuer on another port can yield 403.
+5. Call `Gateway.CreateRole` with the returned ARN as the `Federated`
+   principal, action `sts:AssumeRoleWithWebIdentity` and a `StringEquals`
+   condition. Use the issuer without its scheme followed by `:app_id`
+   for the audience or `:sub` for the subject. Grant `s3:GetObject` on
+   one object and inspect the trust policy with `role get`.
+6. Pass the token privately to the service. Exchange it with
+   `AssumeRoleWithWebIdentity` and use all three temporary credential
+   fields. Check the object's contents and a refused write. Pair each
+   refusal (wrong subject, unregistered client, damaged signature or
+   expired token) with a successful exchange. Remove the roles, delete
+   the provider and revoke the capability after the test.
+
+### Stop the provider and replace its signing key
+
+Keep a service process alive with a previously issued session. Stop the
+provider container and repeat both the allowed and denied reads in that
+process. Try a fresh exchange of a still-valid token in a second process.
+RGW reports HTTP 400 `InvalidArgument` during this outage. A shorter client
+deadline can expire first. Restart the same provider and exchange a fresh
+token without restarting RGW.
+
+Add a higher-priority RSA signing component to the realm. Match the new
+token's `kid` to its JWKS entry and check that the certificate thumbprint
+changed. The new token gets 403 while RGW trusts only the previous
+certificate. On Tentacle and Umbrella use
+`UpdateOpenIDConnectProviderThumbprint`. Squid returns HTTP 405
+`MethodNotAllowed`, so delete and recreate the registration with the
+same issuer and client ID and the new thumbprint. Retry the same token
+and read the allowed object to confirm recovery.
