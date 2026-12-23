@@ -60,7 +60,9 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 				}
 				return err
 			}
-			if probeErr != nil && (lastProbe == nil || ctx.Err() == nil) {
+			// A successful read supersedes a socket error even while the marker
+			// is missing. A canceled probe cannot establish recovery.
+			if probeErr == nil || lastProbe == nil || ctx.Err() == nil {
 				lastProbe = probeErr
 			}
 			if matched {

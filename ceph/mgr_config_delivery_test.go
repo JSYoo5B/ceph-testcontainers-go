@@ -106,3 +106,23 @@ func TestMGRDeliveryDeadlineRetainsProbeFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestMGRDeliveryDropsRecoveredProbeFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := adminSocketCluster()
+		control := &adminLifetimeModel{id: "control", stdout: `{"marker":{"mon":2}}`}
+		probes := 0
+		control.during = func() { probes++; control.fail = probes == 1 }
+		c.Container = control
+		m := c.members.roster.manager("a")
+		m.owner, m.Container = c, &adminLifetimeModel{id: "manager"}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		err := (overrideHooks{}).WaitMGRConfigDelivery(ctx, c, "a", "marker", "1")
+		if probes < 2 || !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "transport unavailable") {
+			t.Fatalf("%d probes: %v", probes, err)
+		}
+	})
+}
