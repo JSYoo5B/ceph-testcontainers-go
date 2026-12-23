@@ -273,6 +273,8 @@ func zoneFieldName(f zoneField) string {
 // admit: none in a cluster with zones, any in one without.
 func (z zoneSettings) checkOSDZone(zone string) error {
 	switch {
+	case z.stretch() && (!z.declares(zone) || zone == z.monitorZone(z.tiebreaker)):
+		return invalidRequest("stretch mode requires an OSD in a data zone, got %q", zone)
 	case !z.enabled() && zone != "":
 		return invalidRequest("OSD zone %q requires a cluster with WithZoneConfig", zone)
 	case z.enabled() && !z.declares(zone):

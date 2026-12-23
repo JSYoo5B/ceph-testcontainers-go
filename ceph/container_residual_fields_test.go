@@ -32,6 +32,7 @@ var residualFieldVerdicts = map[string]string{
 	"settings":                 "options",
 	"ledger":                   "owner",
 	"members":                  "owner",
+	"stretchPools":             "owner",
 	"fleet":                    "owner",
 	"extensions":               "owner",
 	"nets":                     "owner",
@@ -286,7 +287,7 @@ var lifecycleWriters = []string{
 // review of whether it holds mu. retireMonitor only writes the flag, so it is
 // in lifecycleWriters and not here.
 var monitorTerminatedReaders = []string{
-	"Container.AddMonitor",
+	"Container.addMonitor",
 	"monitorTopology.currentMonitor",
 	"monitorTopology.diagnosticDaemons",
 	"monitorTopology.firstMonitorStands",

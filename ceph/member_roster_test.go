@@ -276,7 +276,7 @@ var memberRosterCallers = map[string]stateCaller{
 	"WaitMGRConfigDelivery":    {"holds", []string{"manager"}},
 	"admitAdminSocketLocked":   {"holds", nil},
 	"probeMGRConfigDelivery":   {"holds", nil},
-	"AddMonitor":               {"takes", []string{"addMonitor", "monitor"}},
+	"addMonitor":               {"takes", []string{"addMonitor", "monitor"}},
 	"replaceMonitor":           {"takes", nil},
 	"detachMonitor":            {"holds", nil},
 	"stopRetainedMonitor":      {"holds", []string{"dropMonitor"}},

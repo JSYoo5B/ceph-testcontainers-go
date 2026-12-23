@@ -138,4 +138,8 @@ exec_daemon() {
     exec "$@"
 }
 # END mon-clock
-exec_daemon ceph-mon -f -i "$id"
+set -- ceph-mon -f -i "$id"
+if [ -n "${CEPH_MON_LOCATION:-}" ]; then
+    set -- "$@" --set-crush-location "$CEPH_MON_LOCATION"
+fi
+exec_daemon "$@"

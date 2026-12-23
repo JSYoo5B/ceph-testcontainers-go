@@ -387,10 +387,41 @@ readback or another outage. The flags can clear while PGs are still
 peering. Both stretch waits use the earlier of the context deadline and
 the startup timeout and refuse disabled mode with `ErrInvalidRequest`.
 
-This scenario excludes changes to MONs or OSDs after startup, replacing
-the tiebreaker, disabling or re-enabling the mode, additional data sites,
-pool creation during degradation or recovery, and removal or placement
-changes of shared-rule pools. Terminate the cluster for cleanup.
+### Changes after startup
+
+Wait for both healthy stretch mode and clean PGs after each change.
+The fixture returns `ErrInvalidRequest` for the stretch restrictions below
+before changing membership, registering an OSD or creating a pool.
+
+| Operation | How to use it in stretch mode |
+| --- | --- |
+| Add a MON | Include its name and data zone in `WithMonitorZones` at startup. For example, add `ceph.DaemonZone{Name: "d", Zone: "a"}` to the list above before calling `cluster.AddMonitor(ctx, "d")`. The first join carries the location. An undeclared name or the tiebreaker's zone is refused. |
+| Replace a data MON | Start with `ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume())`. `MonitorContainer.Replace` keeps the name, address, store and zone and waits for quorum. |
+| Remove a MON | Add its successor in the same zone first. `MonitorContainer.Remove` refuses the tiebreaker and the last MON of a data zone before stopping either. |
+| Add an OSD | Give `AddOSD` a placement in a data zone. Missing, unknown and tiebreaker zones are refused. Keep the tiebreaker available during registration. |
+| Create a pool | Use the replicated policy above. `CreatePool` refuses creation while degraded or recovering. On Squid and Tentacle a pool created natively during degradation can stay at size 2 after recovery. |
+| Remove a pool | `Pool.Remove` checks the name and native ID of the fixture-created pool. It keeps the shared rule and refuses other pools on it, including `.mgr`. |
+
+If `CreatePool` returns a handle with an error before the native ID is
+known, use that handle or its copy for cleanup. A fresh lookup cannot
+claim a pending creation. Keep the name reserved until cleanup finishes.
+If deletion succeeds but its reply or the permission restoration fails,
+retry `Remove` on the same handle to finish cleanup.
+
+Adding d before removing a leaves four MONs. Losing site a at that point
+leaves only two votes. Remove a before testing the outage so that b and c
+can still form a majority.
+
+A single new OSD can trigger `STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE` even
+with healthy stretch flags and clean PGs. Add a matching OSD on a new host
+in the other data zone to balance the weights and clear the warning.
+The first session of new OSDs was observed at the tiebreaker on all three
+releases. Registration without it was not tested.
+
+Keep the shared pool policy intact. `Pool.SetReplication` expects a simple
+placement rule and `Pool.SetPlacement` can move a pool off the shared rule.
+Changing those policies, replacing the tiebreaker, disabling or re-enabling
+stretch mode and adding more data sites are outside this scenario.
 
 ## Limits of one Docker engine
 

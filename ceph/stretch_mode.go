@@ -74,16 +74,47 @@ type stretchMonMap struct {
 	} `json:"mons"`
 }
 
-func (c *Container) stretchMaps(ctx context.Context) (stretchMonMap, nativeOSDMap, error) {
+func readStretchMonMap(ctx context.Context, conn cephConn) (stretchMonMap, error) {
 	var mon stretchMonMap
-	data, err := c.conn().ceph(ctx, "mon", "dump", "--format", "json")
+	data, err := conn.ceph(ctx, "mon", "dump", "--format", "json")
+	if err != nil {
+		return mon, err
+	}
+	if err := decodeInventory(data, &mon); err != nil {
+		return mon, fmt.Errorf("decode stretch monmap: %w", err)
+	}
+	return mon, nil
+}
+
+func (mon stretchMonMap) checkRemoval(name string) error {
+	if mon.Enabled == nil || !*mon.Enabled || mon.Tiebreaker == "" {
+		return invalidRequest("cannot verify stretch mode membership")
+	}
+	if name == mon.Tiebreaker {
+		return invalidRequest("stretch mode requires tiebreaker monitor %q", name)
+	}
+	zones := make(map[string]string)
+	for _, member := range mon.Mons {
+		for _, location := range member.Location {
+			if location.Key == "zone" {
+				zones[member.Name] = location.Value
+			}
+		}
+	}
+	for other, zone := range zones {
+		if other != name && other != mon.Tiebreaker && zone != "" && zone == zones[name] {
+			return nil
+		}
+	}
+	return invalidRequest("stretch mode requires another monitor in the same zone before removing %q", name)
+}
+
+func (c *Container) stretchMaps(ctx context.Context) (stretchMonMap, nativeOSDMap, error) {
+	mon, err := readStretchMonMap(ctx, c.conn())
 	if err != nil {
 		return mon, nativeOSDMap{}, err
 	}
-	if err := decodeInventory(data, &mon); err != nil {
-		return mon, nativeOSDMap{}, fmt.Errorf("decode stretch monmap: %w", err)
-	}
-	data, err = c.conn().ceph(ctx, "osd", "dump", "--format", "json")
+	data, err := c.conn().ceph(ctx, "osd", "dump", "--format", "json")
 	if err != nil {
 		return mon, nativeOSDMap{}, err
 	}
