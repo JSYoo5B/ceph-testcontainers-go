@@ -217,3 +217,20 @@ func TestReopenPreservesRefreshedControlBeforeStoreCheck(t *testing.T) {
 		t.Fatalf("Reopen touched the current control file before checking the store: reads=%d writes=%d err=%v", control.reads, control.writes, err)
 	}
 }
+
+func TestDetachRetryUsesCurrentSurvivorsAndMajority(t *testing.T) {
+	c, control := newMonitorConfigFixture()
+	d := &DetachedMonitor{name: "b", survivors: "old"}
+	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil || !strings.Contains(d.survivors, ":3313") || strings.Contains(d.survivors, ":3312") {
+		t.Fatalf("current survivors %q: %v", d.survivors, err)
+	}
+	last := d.survivors
+	control.native = []byte(strings.Replace(string(control.native), `"a","b","c"`, `"a","b"`, 1))
+	if err := c.refreshDetachSurvivors(t.Context(), d, false); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("retry without majority: %v", err)
+	}
+	control.native = nil
+	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil || d.survivors != last {
+		t.Fatalf("gone without quorum: %q %v", d.survivors, err)
+	}
+}

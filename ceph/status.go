@@ -34,16 +34,34 @@ type Status struct {
 func (c *Container) waitForClean(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	expected := c.fleet.osdHandles.count()
 	c.mu.Unlock()
-	return clusterutil.Poll(ctx, func() (bool, error) {
+	return c.pollCluster(ctx, func() (bool, error) {
 		s, err := readStatus(ctx, c.conn().ceph)
 		if err != nil {
 			return false, err
 		}
 		return s.OSDMap.NumOSDs == expected && s.OSDMap.NumUpOSDs == expected && s.OSDMap.NumInOSDs == expected && pgsAreClean(s), nil
 	})
+}
+
+// pollCluster admits each observation under the topology lock but leaves
+// the lock free during the query, including while Terminate stops daemons.
+// Poll retries all errors, so signal termination separately from query errors.
+func (c *Container) pollCluster(ctx context.Context, observe func() (bool, error)) error {
+	var stopped error
+	err := clusterutil.Poll(ctx, func() (bool, error) {
+		if stopped = c.lockTopologyStep(ctx); stopped != nil {
+			return true, nil
+		}
+		c.mu.Unlock()
+		return observe()
+	})
+	if err != nil {
+		return err
+	}
+	return stopped
 }

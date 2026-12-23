@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
+
+	"github.com/containerd/errdefs"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
@@ -43,6 +46,10 @@ func (d *DetachedMonitor) ClusterFSID() string { return d.fsid }
 // surviving majority quorum. No store is formatted and membership is not
 // removed. The returned handle supports exclusive offline tools and Reopen.
 //
+// On a bridge, a non-MON container started during detachment can take
+// this MON's address. Stop that container, Reopen the MON, then start
+// the other container again.
+//
 // If removal is uncertain, the handle is returned with the error and remains
 // owned, but tools and Reopen refuse it. Retry Detach on this original MON
 // handle to finish removal, or terminate the cluster.
@@ -76,6 +83,17 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 		if d.source != handle && !(handle.DaemonName == "a" && d.source.Container == handle.Container) {
 			return nil, invalidRequest("monitor %s is already detached by another handle", handle.DaemonName)
 		}
+		gone := d.ready
+		if !gone {
+			_, err := d.source.State(ctx)
+			if err != nil && !errdefs.IsNotFound(err) {
+				return d, fmt.Errorf("inspect retained MON %s: %w", d.name, err)
+			}
+			gone = errdefs.IsNotFound(err)
+		}
+		if err := c.refreshDetachSurvivors(ctx, d, gone); err != nil {
+			return d, err
+		}
 		if d.ready {
 			return d, c.offlineMonitorControl(ctx, d)
 		}
@@ -102,7 +120,7 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 		if err != nil {
 			return nil, err
 		}
-		survivors, err := monitorBootstrapAddresses(status.withoutMonitor(cur.DaemonName))
+		survivors, err := detachSurvivors(status, cur.DaemonName)
 		if err != nil {
 			return nil, err
 		}
@@ -116,6 +134,40 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 		t.recordDetachedMonitor(d)
 	}
 	return d, c.stopRetainedMonitor(ctx, d, false)
+}
+
+// Once removal is certain, a lost quorum must not prevent finishing
+// cleanup. Bound the refresh and retain the last confirmed survivors
+// when the control container can no longer read the map.
+func (c *Container) refreshDetachSurvivors(ctx context.Context, d *DetachedMonitor, gone bool) error {
+	if gone {
+		query, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ctx = query
+	}
+	status, err := (daemonMaps{c.conn()}).quorum(ctx)
+	if err != nil {
+		if gone {
+			return nil
+		}
+		return err
+	}
+	survivors, err := detachSurvivors(status, d.name)
+	if err != nil {
+		if gone {
+			return nil
+		}
+		return err
+	}
+	d.survivors = survivors
+	return nil
+}
+
+func detachSurvivors(status QuorumStatus, name string) (string, error) {
+	if _, safe := status.quorumWithout(name); !safe {
+		return "", invalidRequest("detaching monitor %s would leave no majority quorum", name)
+	}
+	return monitorBootstrapAddresses(status.withoutMonitor(name))
 }
 
 // stopRetainedMonitor runs while the caller holds c.mu.

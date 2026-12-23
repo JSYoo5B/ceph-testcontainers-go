@@ -211,6 +211,9 @@ func testJoinWhileDetached(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		t.Fatal(err)
 	}
 	wait("b", "c", "d")
+	if again, err := mons[0].Detach(ctx); err != nil || again != detached {
+		t.Fatalf("repeat detach after join: %v", err)
+	}
 	next, err := detached.Reopen(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -219,4 +222,17 @@ func testJoinWhileDetached(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		t.Fatal("expected a new generation of mon.a")
 	}
 	wait("a", "b", "c", "d")
+	// A stopped member still owns its monmap address without a Detach.
+	if err := next.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d")
+	if _, err := cluster.AddMonitor(ctx, "e"); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d", "e")
+	if err := next.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wait("a", "b", "c", "d", "e")
 }

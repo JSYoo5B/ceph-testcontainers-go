@@ -196,7 +196,7 @@ func TestWaitContextAlreadyCanceledOrExpiredDoesNotQuery(t *testing.T) {
 }
 
 func TestWaitContextHeldOwnerAdmissionDoesNotQuery(t *testing.T) {
-	for _, name := range []string{"Clean", "PGClean", "Module"} {
+	for _, name := range []string{"Clean", "Quorum", "PGClean", "Module"} {
 		t.Run(name, func(t *testing.T) {
 			f := newWaitContextFixture(t, name)
 			waitContextHeldGate(t, f.cluster.mu.Lock, f.cluster.mu.Unlock, f.cluster.mu.TryLock, f.wait)
@@ -440,5 +440,31 @@ func TestWaitForCleanPinsOwnedCountAtEntry(t *testing.T) {
 	f.control.after = nil
 	if err := f.wait(t.Context()); err != nil {
 		t.Fatalf("wait started after membership change: %v", err)
+	}
+}
+
+func TestWaitStopsOnClusterTermination(t *testing.T) {
+	for _, name := range []string{"Clean", "Quorum"} {
+		t.Run(name, func(t *testing.T) {
+			f := newWaitContextFixture(t, name)
+			f.control.failureQuery = f.finalQuery
+			f.control.failure = errors.New("transient query failure")
+			queries := 0
+			f.control.after = func(args []string) {
+				if strings.Join(monitorQuorumTestModuleArgs(args), " ") != f.finalQuery {
+					return
+				}
+				queries++
+				f.cluster.mu.Lock()
+				f.cluster.closed = true
+				f.cluster.mu.Unlock()
+			}
+			for range 2 {
+				err := f.wait(t.Context())
+				if !errors.Is(err, errClusterTerminated) || !errors.Is(err, ErrInvalidRequest) || queries != 1 {
+					t.Fatalf("termination: %v, queries=%d", err, queries)
+				}
+			}
+		})
 	}
 }

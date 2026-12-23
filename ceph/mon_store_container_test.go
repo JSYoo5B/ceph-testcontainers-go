@@ -250,7 +250,7 @@ func TestFirstMonitorRecipeEnrollsVolumeAndEphemeralGenerations(t *testing.T) {
 	}
 }
 
-func TestFreeMonitorIPv4ExcludesDetachedAndAllocatedAddresses(t *testing.T) {
+func TestMonitorJoinExcludesStoppedDetachedAndAllocatedAddresses(t *testing.T) {
 	var network dockernetwork.Inspect
 	network.IPAM.Config = []dockernetwork.IPAMConfig{{
 		Subnet:     netip.MustParsePrefix("192.0.2.0/29"),
@@ -260,12 +260,20 @@ func TestFreeMonitorIPv4ExcludesDetachedAndAllocatedAddresses(t *testing.T) {
 	network.Containers = map[string]dockernetwork.EndpointResource{
 		"live": {IPv4Address: netip.MustParsePrefix("192.0.2.3/29")},
 	}
-	used := map[string]bool{"192.0.2.2": true, "192.0.2.5": true}
-	if ip, err := freeMonitorIPv4(network, used); err != nil || ip.String() != "192.0.2.6" {
-		t.Fatalf("free address = %v, %v", ip, err)
+	var status QuorumStatus
+	for _, ip := range []string{"192.0.2.2", "192.0.2.5"} {
+		m := quorumMember{Name: ip}
+		m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, struct {
+			Type string `json:"type"`
+			Addr string `json:"addr"`
+		}{"v2", ip + ":3300/0"})
+		status.MonMap.Mons = append(status.MonMap.Mons, m)
 	}
-	used["192.0.2.6"] = true
-	if ip, err := freeMonitorIPv4(network, used); err == nil {
-		t.Fatalf("selected %v on a full bridge", ip)
+	if ipam, err := monitorJoinIPAM(network, status); err != nil || ipam == nil || ipam.IPv4Address.String() != "192.0.2.6" {
+		t.Fatalf("free address = %v, %v", ipam, err)
+	}
+	network.Containers["other"] = dockernetwork.EndpointResource{IPv4Address: netip.MustParsePrefix("192.0.2.6/29")}
+	if ipam, err := monitorJoinIPAM(network, status); err == nil {
+		t.Fatalf("selected %v on a full bridge", ipam)
 	}
 }
