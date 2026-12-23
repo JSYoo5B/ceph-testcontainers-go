@@ -278,9 +278,18 @@ func (g *Gateway) OverrideTLS(ctx context.Context, config TLSConfig) (*TLSOverri
 		if err := l.reconcile(ctx); err != nil {
 			return err
 		}
-		l.override = &tlsOverride{gateway: *owned, prior: l.material(), next: next}
+		prior := l.material()
+		err := replaceTLS(ctx, c, owned.Container, l, next)
+		// A pending install may still replace the file. Once settled, the
+		// listener retains the original config pointer if nothing changed.
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if err != nil && l.pending == nil && l.config == prior {
+			return err
+		}
+		l.override = &tlsOverride{gateway: *owned, prior: prior, next: next}
 		h = &TLSOverrideHandle{state: l.override}
-		return replaceTLS(ctx, c, owned.Container, l, next)
+		return err
 	})
 	return h, err
 }
@@ -499,7 +508,7 @@ func (p rgwTLSProbe) attempt(ctx context.Context, target wait.StrategyTarget, ad
 	if code != 0 {
 		return errors.New("RGW does not yet own its TLS listener"), nil
 	}
-	if _, err := servicehook.Command(ctx, servicehook.CLI(p.cluster), "python3", "-c", rgwTLSReady, address, p.port, p.fingerprint); err != nil {
+	if _, err := servicehook.Command(ctx, servicehook.CLI(p.cluster), "python3", "-I", "-c", rgwTLSReady, address, p.port, p.fingerprint); err != nil {
 		return err, nil
 	}
 	return nil, nil

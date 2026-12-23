@@ -388,3 +388,30 @@ func TestTLSOverrideOutsideReplacementReleasesTheOverride(t *testing.T) {
 		t.Fatalf("override after displacement: %v", err)
 	}
 }
+
+func TestTLSOverrideReservation(t *testing.T) {
+	for _, failure := range []string{"stopped", "rename-before", "rename-pending", "start"} {
+		t.Run(failure, func(t *testing.T) {
+			ctr := &rgwTLSGatewayContainer{state: container.State{Running: failure != "stopped"}, fail: failure}
+			g := tlsReplacementGateway(t, ctr, testRGWTLSMaterial(t))
+			next := testRGWTLSMaterial(t)
+			h, err := g.OverrideTLS(t.Context(), *next)
+			if err == nil {
+				t.Fatal("expected failure")
+			}
+			if failure == "rename-pending" || failure == "start" {
+				if h == nil || g.tls.override != h.state {
+					t.Fatal("lost handle after possible installation")
+				}
+				return
+			}
+			if h != nil {
+				t.Error("retained handle without installation")
+			}
+			ctr.state.Running, ctr.fail = true, ""
+			if _, err := g.OverrideTLS(t.Context(), *next); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

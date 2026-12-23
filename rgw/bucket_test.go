@@ -301,3 +301,27 @@ func TestAccountBucketSelectors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBucketGatewayAdmission(t *testing.T) {
+	g, ctr := newRGWAdminTestGateway(Config{Name: "only-gateway"}, rgwAdminResponse{code: 5, data: "PRIVATE"})
+	u := rgwAdminOwnedTestUser(g)
+	ctx := t.Context()
+	ctr.stopped = true
+	id := BucketIdentity{Name: "one"}
+	h := &BucketQuotaOverrideHandle{user: u, state: &bucketQuotaState{id: id}}
+	_, stats := u.BucketStats(ctx, id.Name)
+	_, reshard := u.BucketReshard(ctx, id.Name)
+	_, quota := u.OverrideBucketQuota(ctx, id, Quota{MaxObjects: 1, MaxSizeBytes: -1})
+	for name, err := range map[string]error{"stats": stats, "reshard": reshard, "quota": quota, "restore": h.Restore(ctx)} {
+		if err == nil || !strings.Contains(err.Error(), "only-gateway") || !strings.Contains(err.Error(), "stopped") || errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s lost gateway state: %v", name, err)
+		}
+	}
+	if len(ctr.calls) != 0 {
+		t.Fatal("command reached stopped gateway")
+	}
+	ctr.stopped = false
+	if _, err := u.BucketStats(ctx, id.Name); err == nil || !strings.Contains(err.Error(), "redacted") || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatalf("unsafe user read: %v", err)
+	}
+}

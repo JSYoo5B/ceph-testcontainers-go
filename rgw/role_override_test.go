@@ -179,3 +179,54 @@ func TestRoleOverrideDisplacementReleasesTheRole(t *testing.T) {
 		})
 	}
 }
+
+func TestRoleOverrideRetryUnappliedRestore(t *testing.T) {
+	ctx := t.Context()
+	g, ctr := newRoleTestGateway()
+	role, err := g.CreateRole(ctx, testRoleConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := role.OverridePolicy(ctx, RolePolicy{"read", testList})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctr.faults["role-policy put"] = keyFault{code: 5}
+	if err := h.Restore(ctx); err == nil || errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "restoration did not apply") {
+		t.Fatalf("expected retryable restore failure: %v", err)
+	}
+	if err := role.Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatal("lost reservation")
+	}
+	if err := h.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := role.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRoleOverrideDriftDuringRestore(t *testing.T) {
+	ctx := t.Context()
+	g, ctr := newRoleTestGateway()
+	role, err := g.CreateRole(ctx, testRoleConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := role.OverridePolicy(ctx, RolePolicy{"read", testList})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctr.mutate = func(op string, r *testRole) {
+		if op == "role-policy put" {
+			r.trust = testList
+		}
+	}
+	copyHandle := *h
+	if err := h.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || role.state.override != nil {
+		t.Fatalf("outside edit did not release reservation: %v", err)
+	}
+	if err := copyHandle.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("lost refusal: %v", err)
+	}
+}

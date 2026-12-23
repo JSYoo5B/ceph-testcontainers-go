@@ -295,15 +295,22 @@ func (g *Gateway) CreateUser(ctx context.Context, config UserConfig) (*User, err
 	return newUser(user), err
 }
 
+// admitGateway checks ownership and selects a gateway before any native user read.
+// The caller must call Done on a successful admission.
+func (u *User) admitGateway(ctx context.Context) (*gwbase.User, *gwbase.Admission, error) {
+	user := u.base()
+	if !user.Owned() {
+		return nil, nil, servicehook.Invalid(errors.New("RGW user is not owned by a Ceph cluster"))
+	}
+	admission, err := gwbase.Admit(ctx, user.Origin)
+	return user, admission, err
+}
+
 // withGateway runs fn through the gateway that serves this user's scope,
 // holding the owning cluster's mutex, once the user is confirmed to be the
 // active identity it created.
 func (u *User) withGateway(ctx context.Context, fn func(context.Context, *gwbase.Core, *gwbase.User, *gwbase.NativeUser) error) error {
-	user := u.base()
-	if !user.Owned() {
-		return servicehook.Invalid(errors.New("RGW user is not owned by a Ceph cluster"))
-	}
-	admission, err := gwbase.Admit(ctx, user.Origin)
+	user, admission, err := u.admitGateway(ctx)
 	if err != nil {
 		return err
 	}
