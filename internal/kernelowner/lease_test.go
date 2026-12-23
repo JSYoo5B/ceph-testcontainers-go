@@ -3,6 +3,7 @@ package kernelowner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -46,6 +47,23 @@ func TestHelperLaunchCancellationHasNoEnvironmentCategory(t *testing.T) {
 	for _, err := range []error{StartError(ctx, "launch", "helper", errors.New("connection closed")), StartError(t.Context(), "launch", "helper", context.DeadlineExceeded)} {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 			t.Fatalf("helper launch: %v", err)
+		}
+	}
+}
+
+func TestHelperOwnDeadlineKeepsDiagnosis(t *testing.T) {
+	for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
+		diagnostic := fmt.Errorf("wait until ready: %w", cause)
+		for _, input := range []error{diagnostic, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Err: diagnostic}} {
+			err := StartError(t.Context(), "map image", "kernel helper", input)
+			if !errors.Is(err, cause) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+				t.Fatalf("launch: %v", err)
+			}
+			for _, part := range []string{"map image", "kernel helper", "wait until ready"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Fatalf("missing %q in %v", part, err)
+				}
+			}
 		}
 	}
 }

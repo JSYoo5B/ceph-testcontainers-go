@@ -209,7 +209,12 @@ func StartError(ctx context.Context, op, target string, err error) error {
 	}
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, cause) {
-			return cause
+			// Preserve the launch diagnostic without forwarding a helper's
+			// environment classification for a timeout.
+			if errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+				err = fmt.Errorf("%s: %w", err, cause)
+			}
+			return &ceph.OperationError{Op: op, Target: target, Err: err}
 		}
 	}
 	var classified *ceph.OperationError
