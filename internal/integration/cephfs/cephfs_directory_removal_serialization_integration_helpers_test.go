@@ -240,7 +240,7 @@ type cephFSRemovalDispatchProbe struct {
 }
 
 func (p *cephFSRemovalDispatchProbe) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
-	if slices.Contains(argv, "listomapkeys") {
+	if len(argv) > 0 && argv[0] == "python3" && slices.Contains(argv, "listomapkeys") {
 		return p.readKeys(ctx, p.Container, argv, opts...)
 	}
 	args := argv
@@ -323,7 +323,7 @@ type cephFSDispatchClient struct {
 }
 
 func (c *cephFSDispatchClient) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
-	if slices.Contains(argv, "listomapkeys") {
+	if len(argv) > 0 && argv[0] == "python3" && slices.Contains(argv, "listomapkeys") {
 		return c.probe.readKeys(ctx, c.Container, argv, opts...)
 	}
 	return c.Container.Exec(ctx, argv, opts...)
