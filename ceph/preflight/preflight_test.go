@@ -248,6 +248,15 @@ func TestHelperVerdicts(t *testing.T) {
 			if got := report.Verdict(CapabilityBlockIOEIO); got != tc.eio {
 				t.Errorf("EIO verdict %s, want %s\n%s", got, tc.eio, report)
 			}
+			if check, ok := report.Lookup(CheckKeyBlockIOHelperStart); ok && check.State == StateUnknown {
+				want := ""
+				if errors.Is(err, ceph.ErrImageCapability) {
+					want = blockPullGuidance
+				}
+				if check.Guidance != want {
+					t.Fatalf("start guidance %q, want %q", check.Guidance, want)
+				}
+			}
 			got := states(report)
 			for key, want := range tc.checks {
 				if got[key] != want {

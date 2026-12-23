@@ -77,10 +77,11 @@ func (h *dockerHelper) Terminate(ctx context.Context) error {
 }
 
 const (
-	toolsGuidance   = "use a helper image that meets contract 1 of the blockio extension, such as blockio.HelperImage"
-	kernelGuidance  = "make the engine kernel provide loop devices and device-mapper; on Docker Desktop, prepare the engine kernel as the desktop setup guide of this module describes"
-	targetGuidance  = "register the device-mapper %s target in the engine kernel (kernel feature %s of the desktop setup guide); the library loads no kernel module"
-	refusedGuidance = "allow privileged containers with the engine host's /dev on this engine; rootless engines and authorization plugins can refuse them"
+	blockPullGuidance = "pass a helper image that the engine can pull, such as blockio.HelperImage"
+	toolsGuidance     = "use a helper image that meets contract 1 of the blockio extension, such as blockio.HelperImage"
+	kernelGuidance    = "make the engine kernel provide loop devices and device-mapper; on Docker Desktop, prepare the engine kernel as the desktop setup guide of this module describes"
+	targetGuidance    = "register the device-mapper %s target in the engine kernel (kernel feature %s of the desktop setup guide); the library loads no kernel module"
+	refusedGuidance   = "allow privileged containers with the engine host's /dev on this engine; rootless engines and authorization plugins can refuse them"
 )
 
 // runHelper runs the helper level checks of block I/O and records the
@@ -108,7 +109,7 @@ func (c checker) runHelper(ctx context.Context, engine engineClient, image strin
 			errs = append(errs, err)
 		}
 	} else {
-		errs = append(errs, startFailed(ctx, err, report, CheckKeyBlockIOHelperStart, refused, refusedGuidance, "pass a helper image that the engine can pull, such as blockio.HelperImage"))
+		errs = append(errs, startFailed(ctx, err, report, CheckKeyBlockIOHelperStart, refused, refusedGuidance, blockPullGuidance))
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()

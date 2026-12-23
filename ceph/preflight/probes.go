@@ -292,6 +292,10 @@ func startFailed(ctx context.Context, err error, report *Report, key CheckKey, i
 		report.set(key, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine refused the helper's configuration", refusedGuidance)
 		return nil
 	}
+	// Block IO recommends changing the image only for a failed pull.
+	if key == CheckKeyBlockIOHelperStart {
+		imageGuidance = ""
+	}
 	report.set(key, StateUnknown, "", SourceHelperStart, "the helper did not start", imageGuidance)
 	return failure(ceph.ErrEnvironmentUnavailable, "start the helper of %s: the helper did not start", key)
 }
