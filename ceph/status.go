@@ -58,7 +58,14 @@ func (c *Container) pollCluster(ctx context.Context, observe func() (bool, error
 			return true, nil
 		}
 		c.mu.Unlock()
-		return observe()
+		done, err := observe()
+		// Terminate closes native admission before taking the topology
+		// lock. A late ready reply must not outlive that decision.
+		if c.native.calls.isClosed() {
+			stopped = errClusterTerminated
+			return true, nil
+		}
+		return done, err
 	})
 	if err != nil {
 		return err

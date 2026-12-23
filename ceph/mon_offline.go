@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
-
-	"github.com/containerd/errdefs"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -141,7 +139,7 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 // when the control container can no longer read the map.
 func (c *Container) refreshDetachSurvivors(ctx context.Context, d *DetachedMonitor, gone bool) error {
 	if gone {
-		query, cancel := context.WithTimeout(ctx, 5*time.Second)
+		query, cancel := context.WithTimeout(ctx, monitorQuorumProcessTimeout)
 		defer cancel()
 		ctx = query
 	}
@@ -194,9 +192,15 @@ func (c *Container) stopRetainedMonitor(ctx context.Context, d *DetachedMonitor,
 // offlineMonitorControl pins the independent CLI to the confirmed survivors
 // while the detached MON remains a monmap member. It does not change membership.
 func (c *Container) offlineMonitorControl(ctx context.Context, d *DetachedMonitor) error {
+	if d.survivors == "" {
+		return nil
+	}
 	if err := cephconf.CopyMonitorHost(ctx, c.conn().cliContainer(), d.survivors, ""); err != nil {
 		return fmt.Errorf("select surviving MON bootstrap addresses: %w", err)
 	}
+	// Only an unfinished copy needs a fallback. A later membership
+	// refresh may replace every address that we just installed.
+	d.survivors = ""
 	return nil
 }
 

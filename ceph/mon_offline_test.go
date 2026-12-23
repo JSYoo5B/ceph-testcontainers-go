@@ -233,6 +233,16 @@ func TestDetachRetryUsesCurrentSurvivorsAndMajority(t *testing.T) {
 	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil || d.survivors != last {
 		t.Fatalf("gone without quorum: %q %v", d.survivors, err)
 	}
+	if err := c.offlineMonitorControl(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	writes := control.writes
+	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.offlineMonitorControl(t.Context(), d); err != nil || control.writes != writes {
+		t.Fatalf("replayed obsolete addresses: writes=%d err=%v", control.writes, err)
+	}
 }
 
 func TestOfflineToolCloseOwnership(t *testing.T) {

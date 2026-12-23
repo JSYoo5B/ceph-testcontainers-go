@@ -468,3 +468,13 @@ func TestWaitStopsOnClusterTermination(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitRejectsReadyReplyDuringTermination(t *testing.T) {
+	for _, name := range []string{"Clean", "Quorum"} {
+		f := newWaitContextFixture(t, name)
+		f.control.after = func([]string) { f.cluster.native.cancelAll() }
+		if err := f.wait(t.Context()); !errors.Is(err, errClusterTerminated) {
+			t.Fatalf("%s late reply: %v", name, err)
+		}
+	}
+}
