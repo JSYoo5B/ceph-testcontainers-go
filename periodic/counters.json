@@ -31,10 +31,10 @@
    "timed_attempts": 3
   },
   "multicluster-mirror_initial_daemons-bc804276@bridge": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 1242.93,
-   "timed_attempts": 3
+   "native_seconds": 2608.92,
+   "timed_attempts": 6
   },
   "multicluster-mirror_initial_daemons-bc804276@host": {
    "attempts": 3,
@@ -103,10 +103,10 @@
    "timed_attempts": 9
   },
   "multicluster-multicluster_topology_rgw_three_zone_bridge-ba2cd72b@default": {
-   "attempts": 6,
+   "attempts": 9,
    "baseline": 2,
-   "native_seconds": 1449.83,
-   "timed_attempts": 6
+   "native_seconds": 2231.384,
+   "timed_attempts": 9
   },
   "multicluster-multicluster_topology_rgw_three_zone_host-4e263383@default": {
    "attempts": 6,
@@ -139,10 +139,10 @@
    "timed_attempts": 5
   },
   "multicluster-rgw_sync_fixtures_policy_owned_host-4e8af13c@default": {
-   "attempts": 6,
+   "attempts": 9,
    "baseline": 0,
-   "native_seconds": 2888.106,
-   "timed_attempts": 6
+   "native_seconds": 4406.874,
+   "timed_attempts": 9
   },
   "multicluster-rgw_sync_fixtures_policy_selective-15f21c41@default": {
    "attempts": 6,
@@ -193,9 +193,21 @@
    "timed_attempts": 14
   },
   "recovery-cephfs_removal_peer_drain-ea7546cb@bridge": {
+   "attempts": 6,
+   "baseline": 2,
+   "native_seconds": 1478.549,
+   "timed_attempts": 6
+  },
+  "recovery-cephfs_removal_peer_drain-ea7546cb@host": {
    "attempts": 3,
    "baseline": 2,
-   "native_seconds": 766.407,
+   "native_seconds": 753.611,
+   "timed_attempts": 3
+  },
+  "recovery-cephfs_removal_process_quiescence_directory-c03cc194@bridge": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 529.128,
    "timed_attempts": 3
   },
   "recovery-cephfs_removal_process_quiescence_directory-c03cc194@host": {
@@ -223,10 +235,10 @@
    "timed_attempts": 12
   },
   "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@host": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 1291.656,
-   "timed_attempts": 3
+   "native_seconds": 2112.467,
+   "timed_attempts": 6
   },
   "recovery-cephfs_removal_process_recovery_peer-d180b4f1@bridge": {
    "attempts": 8,
@@ -469,10 +481,10 @@
    "timed_attempts": 3
   },
   "short-daemon_operations-51a1bb92@host": {
-   "attempts": 9,
+   "attempts": 12,
    "baseline": 0,
-   "native_seconds": 3917.795,
-   "timed_attempts": 9
+   "native_seconds": 5108.101,
+   "timed_attempts": 12
   },
   "short-default-0b24074f@host": {
    "attempts": 5,
@@ -499,10 +511,10 @@
    "timed_attempts": 6
   },
   "short-layout_receipts-2e097c6f@default": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 100.404,
-   "timed_attempts": 3
+   "native_seconds": 191.292,
+   "timed_attempts": 6
   },
   "short-layout_receipts-f9a9c17b@default": {
    "attempts": 6,
@@ -571,10 +583,10 @@
    "timed_attempts": 2
   },
   "short-rbd_fixtures_mirror_scope-4d955f0f@bridge": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 948.357,
-   "timed_attempts": 3
+   "native_seconds": 2156.107,
+   "timed_attempts": 6
   },
   "short-rbd_fixtures_mirror_scope-4d955f0f@host": {
    "attempts": 3,
@@ -601,10 +613,10 @@
    "timed_attempts": 4
   },
   "short-rgw_fixtures-1b87492c@host": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 951.415,
-   "timed_attempts": 3
+   "native_seconds": 2546.215,
+   "timed_attempts": 6
   },
   "short-rgw_kms-ab22f2d0@bridge": {
    "attempts": 3,
@@ -625,10 +637,10 @@
    "timed_attempts": 12
   },
   "topology-bootstrap_combinations-04c41d18@default": {
-   "attempts": 13,
+   "attempts": 16,
    "baseline": 0,
-   "native_seconds": 1154.522,
-   "timed_attempts": 13
+   "native_seconds": 1432.96,
+   "timed_attempts": 16
   },
   "topology-correlated_outage-cb5fb3ab@default": {
    "attempts": 14,
@@ -731,6 +743,12 @@
    "baseline": 2,
    "native_seconds": 37.746,
    "timed_attempts": 1
+  },
+  "topology-mon_majority_loss-0b8eea6b@default": {
+   "attempts": 3,
+   "baseline": 2,
+   "native_seconds": 531.812,
+   "timed_attempts": 3
   },
   "topology-mon_majority_loss_client-8615800e@default": {
    "attempts": 3,
@@ -835,10 +853,10 @@
    "timed_attempts": 5
   },
   "topology-rgw_topology-b06f1cc3@bridge": {
-   "attempts": 3,
+   "attempts": 6,
    "baseline": 2,
-   "native_seconds": 127.69,
-   "timed_attempts": 3
+   "native_seconds": 268.884,
+   "timed_attempts": 6
   },
   "topology-rgw_topology-b06f1cc3@host": {
    "attempts": 3,
@@ -932,16 +950,16 @@
   }
  },
  "directed_seconds": {
-  "19.2.2/pruned/topology-discovery_schedule-b4b3c09d-6e966e9998": 24.873,
+  "19.2.2/pruned/topology-discovery_schedule-b4b3c09d-6e966e9998": 27.255,
   "19.2.2/upstream/topology-discovery_schedule-b4b3c09d-6e966e9998": 26.071,
   "19.2.3/pruned/topology-discovery_schedule-b4b3c09d-6e966e9998": 26.614,
-  "19.2.3/upstream/topology-discovery_schedule-b4b3c09d-6e966e9998": 26.835,
-  "19.2.5/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 221.339,
+  "19.2.3/upstream/topology-discovery_schedule-b4b3c09d-6e966e9998": 26.694,
+  "19.2.5/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 228.023,
   "19.2.5/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 235.03,
   "19.2.6/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 221.547,
   "19.2.6/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 223.716,
   "19.2.7/pruned/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 238.311,
-  "19.2.7/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 226.393
+  "19.2.7/upstream/multicluster-multicluster_topology_rgw_multisite_bridge-ed579334-d8650a215c": 232.373
  },
  "meaning": "native starts of a periodic draw candidate on any release and image source",
  "recent_seconds": {
@@ -950,7 +968,7 @@
   "environment-sdk_network-2956058c@default": 30.374,
   "multicluster-cephfs_mirror_path_fault-583577b6@bridge": 228.593,
   "multicluster-messenger_secure_mix-21b8d797@default": 418.307,
-  "multicluster-mirror_initial_daemons-bc804276@bridge": 414.31,
+  "multicluster-mirror_initial_daemons-bc804276@bridge": 435.046,
   "multicluster-mirror_initial_daemons-bc804276@host": 395.791,
   "multicluster-multicluster_control_admission-82788a62@bridge": 61.061,
   "multicluster-multicluster_control_admission-82788a62@host": 63.904,
@@ -962,13 +980,13 @@
   "multicluster-multicluster_topology_rgw_master_failover-5c08687d@default": 150.384,
   "multicluster-multicluster_topology_rgw_multisite_bridge-ed579334@default": 201.309,
   "multicluster-multicluster_topology_rgw_multisite_host-06b1212d@default": 181.154,
-  "multicluster-multicluster_topology_rgw_three_zone_bridge-ba2cd72b@default": 242.644,
+  "multicluster-multicluster_topology_rgw_three_zone_bridge-ba2cd72b@default": 263.255,
   "multicluster-multicluster_topology_rgw_three_zone_host-4e263383@default": 236.846,
   "multicluster-rbd_mirror_bandwidth-2d96e920@bridge": 186.534,
   "multicluster-rbd_mirror_path_fault-6c16eabb@bridge": 211.977,
   "multicluster-rgw_sync_fixtures_account-b2b41bb7@default": 503.321,
   "multicluster-rgw_sync_fixtures_policy_owned_bridge-9b6bfd7a@default": 837.452,
-  "multicluster-rgw_sync_fixtures_policy_owned_host-4e8af13c@default": 469.833,
+  "multicluster-rgw_sync_fixtures_policy_owned_host-4e8af13c@default": 495.806,
   "multicluster-rgw_sync_fixtures_policy_selective-15f21c41@default": 241.128,
   "multicluster-rgw_sync_fixtures_translation-7b6db000@default": 681.536,
   "multicluster-site_replication-a0f9f54c@bridge": 786.426,
@@ -977,12 +995,14 @@
   "recovery-cephfs_removal_directory_intent-69433cbb@bridge": 452.817,
   "recovery-cephfs_removal_directory_release-817fea49@bridge": 280.929,
   "recovery-cephfs_removal_directory_serialization-c311fb5f@default": 119.229,
-  "recovery-cephfs_removal_peer_drain-ea7546cb@bridge": 255.469,
+  "recovery-cephfs_removal_peer_drain-ea7546cb@bridge": 243.833,
+  "recovery-cephfs_removal_peer_drain-ea7546cb@host": 251.204,
+  "recovery-cephfs_removal_process_quiescence_directory-c03cc194@bridge": 176.376,
   "recovery-cephfs_removal_process_quiescence_directory-c03cc194@host": 335.308,
   "recovery-cephfs_removal_process_quiescence_peer-4a5c5c4b@bridge": 266.438,
   "recovery-cephfs_removal_process_quiescence_peer-4a5c5c4b@host": 307.05,
   "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@bridge": 279.817,
-  "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@host": 430.552,
+  "recovery-cephfs_removal_process_recovery_directory-ddfd7e7f@host": 337.21,
   "recovery-cephfs_removal_process_recovery_peer-d180b4f1@bridge": 323.205,
   "recovery-clock_offset-8f11a137@default": 137.176,
   "recovery-container_pause-b288784c@bridge": 196.724,
@@ -1023,12 +1043,12 @@
   "short-cluster_fixtures-a45ee335@host": 483.495,
   "short-daemon_basics-10e33cde@default": 592.036,
   "short-daemon_operations-51a1bb92@bridge": 86.476,
-  "short-daemon_operations-51a1bb92@host": 386.984,
+  "short-daemon_operations-51a1bb92@host": 395.892,
   "short-default-0b24074f@host": 176.783,
   "short-default-192c51f2@default": 209.452,
   "short-default-32feb160@default": 103.374,
   "short-default-a488da21@host": 353.769,
-  "short-layout_receipts-2e097c6f@default": 33.468,
+  "short-layout_receipts-2e097c6f@default": 31.44,
   "short-layout_receipts-f9a9c17b@default": 39.606,
   "short-messenger_policy-09c1080d@default": 218.378,
   "short-network_faults-fe3dceb6@default": 344.079,
@@ -1040,16 +1060,16 @@
   "short-rados_fixtures_watchers-52f45dc3@host": 60.588,
   "short-rbd_fixtures_basic-34624383@bridge": 173.723,
   "short-rbd_fixtures_mirror-1da472ec@host": 352.396,
-  "short-rbd_fixtures_mirror_scope-4d955f0f@bridge": 316.119,
+  "short-rbd_fixtures_mirror_scope-4d955f0f@bridge": 381.8,
   "short-rbd_fixtures_mirror_scope-4d955f0f@host": 382.139,
   "short-rbd_namespaces-b9a3d504@bridge": 300.757,
   "short-rbd_namespaces-b9a3d504@host": 149.522,
   "short-rgw_fixtures-1b87492c@bridge": 683.95,
-  "short-rgw_fixtures-1b87492c@host": 317.138,
+  "short-rgw_fixtures-1b87492c@host": 443.02,
   "short-rgw_kms-ab22f2d0@bridge": 74.752,
   "short-rgw_notifications-86874b7e@bridge": 64.081,
   "short-rgw_notifications-86874b7e@host": 64.055,
-  "topology-bootstrap_combinations-04c41d18@default": 80.326,
+  "topology-bootstrap_combinations-04c41d18@default": 88.423,
   "topology-correlated_outage-cb5fb3ab@default": 133.077,
   "topology-diagnostics-2673a40d@bridge": 72.604,
   "topology-diagnostics-2673a40d@host": 206.634,
@@ -1067,6 +1087,7 @@
   "topology-mgr_dashboard-36bf1be5@bridge": 262.442,
   "topology-mgr_dashboard-36bf1be5@host": 98.801,
   "topology-mgr_image-3f94c165@bridge": 37.746,
+  "topology-mon_majority_loss-0b8eea6b@default": 177.271,
   "topology-mon_majority_loss_client-8615800e@default": 238.688,
   "topology-mon_store_replace-f326c9ab@bridge": 188.867,
   "topology-osd_abrupt_write-a28798e1@default": 48.192,
@@ -1084,7 +1105,7 @@
   "topology-rbd_namespace_observation-bed555a1@bridge": 594.029,
   "topology-rbd_zone_locality-f1b93223@default": 61.229,
   "topology-regional_zones-2d8b9b9d@default": 296.562,
-  "topology-rgw_topology-b06f1cc3@bridge": 42.563,
+  "topology-rgw_topology-b06f1cc3@bridge": 44.963,
   "topology-rgw_topology-b06f1cc3@host": 39.748,
   "topology-rgw_zone_ingress-eaae4f15@default": 60.582,
   "topology-topology-070a6672@bridge": 424.147,
