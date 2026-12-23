@@ -675,9 +675,9 @@ def network_matrix(profiles, scope):
     return entries
 
 
-def dispatch_order(entries, category, slots):
+def dispatch_order(entries, category, slots, workflow):
     """Use declared job budgets as a duration proxy for bounded Short."""
-    if category == "short" and 0 < slots < len(entries):
+    if workflow == "Short" and category == "short" and 0 < slots < len(entries):
         return sorted(entries, key=lambda entry: entry["job_timeout"], reverse=True)
     return entries
 
@@ -2435,7 +2435,9 @@ def main(argv=None):
                 runtime = network_matrix([profile for profile in report["include"] if profile["category"] != "code"],
                                          args.networks)
                 runtime = target_matrix(repeat_matrix(runtime, args.repetitions), args.goarch)
-                runtime = dispatch_order(runtime, args.category, int(os.environ.get("SCENARIO_MAX_PARALLEL", "256")))
+                # GitHub exposes the caller workflow name inside reusable workflows.
+                runtime = dispatch_order(runtime, args.category, int(os.environ.get("SCENARIO_MAX_PARALLEL", "256")),
+                                         os.environ.get("GITHUB_WORKFLOW"))
                 if args.dispatch_output is not None:
                     args.dispatch_output.parent.mkdir(parents=True, exist_ok=True)
                     args.dispatch_output.write_text(json.dumps(

@@ -1297,11 +1297,24 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         entries = engine.network_matrix([p for p in self.plan["include"] if p["category"] == "short"], "default")
         expected = sorted(entries, key=lambda entry: -entry["job_timeout"])
         self.assertNotEqual(entries, expected)
-        self.assertEqual(engine.dispatch_order(entries, "short", 8), expected)
-        self.assertEqual(engine.dispatch_order(entries, "short", 256), entries)
-        self.assertEqual(engine.dispatch_order(entries, "topology", 3), entries)
+        self.assertEqual(self.workflows["short.yml"].splitlines()[0], "name: Short")
+        self.assertEqual(engine.dispatch_order(entries, "short", 8, "Short"), expected)
+        self.assertEqual(engine.dispatch_order(entries, "short", 256, "Short"), entries)
+        self.assertEqual(engine.dispatch_order(entries, "topology", 3, "Short"), entries)
         plan = self.jobs["tagged-runtime.yml"]["plan"]
         self.assertEqual(scalar(plan, "SCENARIO_MAX_PARALLEL"), "${{ inputs.max_parallel }}")
+
+    def test_full_matrix_callers_keep_short_network_order(self):
+        profiles = [p for p in self.plan["include"] if p["category"] == "short"]
+        entries = engine.network_matrix(profiles, "all")
+        for workflow, allocation in self.ALLOCATION.items():
+            callers = engine.release_matrix("all", workflow, allocation=allocation)
+            short = [row for row in callers if row["category"] == "short"]
+            self.assertTrue(short)
+            for row in short:
+                with self.subTest(workflow=workflow, release=row["release"]):
+                    self.assertLess(row["max_parallel"], len(entries))
+                    self.assertEqual(engine.dispatch_order(entries, "short", row["max_parallel"], workflow), entries)
 
     def test_reusable_plan_filters_category_and_keeps_source_owned_job_budgets(self):
         plan, runtime = self.jobs["tagged-runtime.yml"]["plan"], self.jobs["tagged-runtime.yml"]["runtime"]

@@ -998,7 +998,9 @@ with `fail-fast: false`. Batches are not packed into shared jobs.
 GitHub does not guarantee start order. When all jobs enter the queue
 together, changing matrix order did not reliably move long batches forward.
 With eight slots, Short jobs historically started in roughly matrix order.
-When Short has more jobs than slots, the planner dispatches larger declared
+Only the Short workflow reorders jobs. Release matrix and full Periodic
+keep their original order even for the Short category. When the Short
+workflow has more jobs than slots, the planner dispatches larger declared
 job timeouts first, preserving ties and the original profile inventory.
 Compare actual start times and elapsed time with earlier runs before
 attributing savings to this order. Replaying release callers longest-first
