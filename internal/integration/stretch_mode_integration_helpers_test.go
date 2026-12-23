@@ -100,7 +100,7 @@ func testStretchModeSiteOutage(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{before, during} {
-			got := harness.MultiClusterExecOutput(t, ctx, site.restored, "rados", "-p", pool.Name, "get", name, "-")
+			got := harness.TopologyExecOutput(t, ctx, site.restored, "rados", "-p", pool.Name, "get", name, "-")
 			if string(got) != name {
 				t.Fatalf("restored %s read %q for %q", site.zone, got, name)
 			}
