@@ -195,17 +195,24 @@ timeout := 3 * time.Second
 if err := ms.Source.Stop(ctx, &timeout); err != nil {
 	t.Fatal(err)
 }
-// 3. Promote the destination.
-for _, args := range [][]string{
-	{"zone", "modify", "--master", "--default"},
-	{"zonegroup", "modify", "--master"},
-	{"period", "update"},
-	{"period", "commit"},
-} {
-	if _, err := ms.ZoneAdmin(ctx, "west", args...); err != nil {
-		t.Fatal(err)
+// 3. Promote the destination. Move the zonegroup endpoint with its master.
+peers := make(map[string]string)
+for _, zone := range ms.Zones() {
+	peers[zone.Name] = zone.PeerEndpoint
+}
+promote := func(name string) {
+	for _, args := range [][]string{
+		{"zone", "modify", "--master", "--default"},
+		{"zonegroup", "modify", "--master", "--endpoints", peers[name]},
+		{"period", "update"},
+		{"period", "commit"},
+	} {
+		if _, err := ms.ZoneAdmin(ctx, name, args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
+promote("west")
 restart(ms.Destination)
 // New users and buckets are now created through west.
 
@@ -217,9 +224,21 @@ if err := ms.Source.Start(ctx); err != nil {
 	t.Fatal(err)
 }
 
-// Failback is the same sequence in the other direction: wait for metadata in
-// east, fence west, promote with ZoneAdmin(ctx, "east", ...), restart east,
-// PullPeriod(ctx, "west", "east"), start west.
+// Quiesce writes again before failback.
+if _, err := ms.WaitSyncReady(ctx, "east"); err != nil {
+	t.Fatal(err)
+}
+if err := ms.Destination.Stop(ctx, &timeout); err != nil {
+	t.Fatal(err)
+}
+promote("east")
+restart(ms.Source)
+if err := ms.PullPeriod(ctx, "west", "east"); err != nil {
+	t.Fatal(err)
+}
+if err := ms.Destination.Start(ctx); err != nil {
+	t.Fatal(err)
+}
 ```
 
 **Verification:** `period get` in a zone (`master_zone` equals the new
@@ -432,6 +451,10 @@ configuration. The same `Timing` field exists in `TopologyConfig`, and
 zonegroups. **Fixture:** `multisite.WithTopology`. The initial metadata master
 becomes `Source` and the first remaining zone `Destination`; `Zones()` and
 `Zonegroups()` list every site.
+
+Apply zonegroup sync changes before calling `AddZone` or `AddZonegroup`.
+Both return `ceph.ErrInvalidRequest` while changes are unpublished because
+a joining zone builds its period from the last commit.
 
 ```go
 // One zonegroup, three zones, "a" is the metadata master.

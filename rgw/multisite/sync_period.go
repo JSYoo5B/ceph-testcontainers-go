@@ -60,7 +60,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if g.scope.Bucket != "" {
 		return nil
 	}
-	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	base := f.policyBaseline(master, current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
@@ -114,6 +114,13 @@ func (f *Fixture) publishSyncPeriod(ctx context.Context, master *rgwZoneState, c
 	staging, err := f.syncStagingPeriod(ctx, master)
 	if err != nil {
 		return nil, err
+	}
+	// The fork that promoted this master predates the commit's new
+	// metadata markers. Only that staging lineage can retain old markers.
+	predecessor, _ := current["predecessor_uuid"].(string)
+	if staging != nil && predecessor != "" && staging["predecessor_uuid"] == predecessor &&
+		reflect.DeepEqual(staging["realm_epoch"], current["realm_epoch"]) {
+		staging["sync_status"] = current["sync_status"]
 	}
 	if staging != nil && !syncPeriodPolicyOwned(staging, current, want) {
 		return nil, servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing overwrite"))
@@ -221,7 +228,7 @@ func (f *Fixture) recordTopologyCommit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	base := f.policyBaseline(master, current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
@@ -259,4 +266,57 @@ func samePoliciesAfterTopology(before, after map[string]any) bool {
 		delete(pm, "short_zone_ids")
 	}
 	return reflect.DeepEqual(old, next)
+}
+
+// Joining zones publish from the committed period and overwrite local edits.
+// Compare confirmed intent (including removals) to the last publication.
+func (f *Fixture) requireAppliedPolicy() error {
+	for _, state := range f.syncOwned {
+		if state.pending != nil {
+			return servicehook.Invalid(errors.New("resolve pending RGW sync policy before adding zones"))
+		}
+	}
+	if f.syncBase != nil {
+		want, err := f.ownedPeriod(f.syncBase)
+		if err != nil {
+			return err
+		}
+		if !syncPeriodPolicyEqual(want, f.syncBase) {
+			return servicehook.Invalid(errors.New("apply RGW sync policy before adding zones"))
+		}
+	}
+	return nil
+}
+
+// A promotion forks a new period and records metadata log markers, even
+// when the next promotion returns to the original master. Borrow only the
+// validated master fields. Keep all other fields from the owned baseline.
+func (f *Fixture) policyBaseline(master *rgwZoneState, current map[string]any) map[string]any {
+	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	oldID, oldEpoch, oldErr := syncCommittedPeriodIdentity(base)
+	id, epoch, err := syncCommittedPeriodIdentity(current)
+	if oldErr != nil || err != nil || epoch <= oldEpoch || id == oldID {
+		return base
+	}
+	result := syncJSONClone(base)
+	copyFields := func(dst, src map[string]any, fields ...string) {
+		for _, key := range fields {
+			if value, ok := src[key]; ok {
+				dst[key] = value
+			} else {
+				delete(dst, key)
+			}
+		}
+	}
+	copyFields(result, current, "master_zone", "master_zonegroup", "sync_status")
+	actualGroups := syncPeriodGroups(current)
+	for _, group := range syncPeriodGroups(result) {
+		for _, actual := range actualGroups {
+			if group["id"] == actual["id"] {
+				copyFields(group, actual, "master_zone", "endpoints", "is_master")
+				break
+			}
+		}
+	}
+	return result
 }

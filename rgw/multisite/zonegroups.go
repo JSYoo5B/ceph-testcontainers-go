@@ -46,6 +46,8 @@ func (f *Fixture) Zonegroups() []Zonegroup {
 // unchanged. Metadata is shared across regions; object data replicates within
 // each region. Existing S3 endpoint mappings must be refreshed after reload.
 // On error, any newly created groups/zones/containers remain owned for Terminate.
+// Apply zonegroup sync policy changes first. Unapplied changes cause
+// ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateways. Setup clients use each new cluster's rgw
 // image unless the fixture was configured with SetupImage.
 //
@@ -59,6 +61,9 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 	}
 	defer f.topologyMu.Unlock()
 	if err := f.settleSyncWrite(ctx); err != nil {
+		return nil, err
+	}
+	if err := f.requireAppliedPolicy(); err != nil {
 		return nil, err
 	}
 	if _, exists := f.topology.groupIDs[config.Name]; exists {
@@ -143,15 +148,11 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	if len(states) == 0 {
 		return servicehook.Invalid(errors.New("RGW multisite has no attached zones"))
 	}
-	period, err := f.realm.committedPeriod(ctx, states[0])
+	master, current, err := f.latestPeriod(ctx)
 	if err != nil {
 		return err
 	}
-	master := rgwPeriodMaster(period, states)
-	if master == nil {
-		return servicehook.Invalid(errors.New("current RGW metadata master is not an attached owned zone"))
-	}
-	removal, err := f.zoneRemoval(period, master, states, name)
+	removal, err := f.zoneRemoval(current.topology, master, states, name)
 	if err != nil {
 		return err
 	}

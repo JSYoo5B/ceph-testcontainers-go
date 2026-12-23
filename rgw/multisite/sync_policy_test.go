@@ -649,6 +649,9 @@ func TestSyncGroupAfterAddedZoneCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := g.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	// Model the completed join at the point where AddZone has verified all zones.
 	state := &rgwZoneState{Zone: Zone{Name: "third", ID: "third-id", Zonegroup: "group", PeerEndpoint: "http://third:7480", Gateway: &rgw.Gateway{Container: &rgwLifecycleContainer{running: true}}}, cluster: zoneCluster(), client: cli}
 	cli.addedZoneID = state.ID
@@ -666,5 +669,121 @@ func TestSyncGroupAfterAddedZoneCommit(t *testing.T) {
 		if err := pull(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestZoneAdditionsRequireAppliedGroupChanges(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		before := len(cli.calls)
+		zone := ZoneConfig{Name: "third", Cluster: zoneCluster()}
+		if z, err := f.AddZone(t.Context(), "image", zone); z != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply RGW sync policy") {
+			t.Fatalf("AddZone with unapplied policy: %v %v", z, err)
+		}
+		if zg, err := f.AddZonegroup(t.Context(), "image", ZonegroupConfig{Name: "other", Zones: []ZoneConfig{zone}}); zg != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply RGW sync policy") {
+			t.Fatalf("AddZonegroup with unapplied policy: %v %v", zg, err)
+		}
+		if len(cli.calls) != before || len(f.Zones()) != 2 || len(f.topology.groupIDs) != 1 {
+			t.Fatal("refusal ran commands or registered a zone")
+		}
+		if err := g.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.requireAppliedPolicy(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+	if err := g.SetStatus(t.Context(), SyncEnabled); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := g.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestPolicyAndTopologyFollowPromotionAndFailback(t *testing.T) {
+	f, cli, source, _ := newRGWSyncTestFixture()
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	promote := func(zone *rgwZoneState, epoch string) {
+		cli.current["predecessor_uuid"] = cli.current["id"]
+		cli.current["id"], cli.current["realm_epoch"] = "period-"+epoch, json.Number(epoch)
+		cli.current["master_zone"], cli.current["sync_status"] = zone.ID, []any{"marker-" + epoch}
+		cli.group["master_zone"], cli.group["endpoints"] = zone.ID, []any{zone.PeerEndpoint}
+		cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
+		cli.staging = syncJSONClone(cli.current)
+		cli.staging["id"] = "realm:staging"
+		cli.current["sync_status"] = []any{"marker-" + epoch}
+	}
+	states := f.zoneStates()
+	source.running = false
+	cli.periodByZone = map[string]map[string]any{"source-id": syncJSONClone(cli.current)}
+	promote(states[1], "2")
+	cli.calls = nil
+	if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "metadata master") {
+		t.Fatalf("removal did not protect promoted master: %v", err)
+	}
+	if master, err := f.additionMaster(t.Context(), "third"); err != nil || master.ID != "dest-id" {
+		t.Fatalf("addition selected %v: %v", master, err)
+	}
+	if _, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "second", Status: SyncAllowed}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range cli.calls {
+		if syncTestFlag(args, "--zone-id") == "source-id" && !syncTestCommand(args, "period", "get") {
+			t.Fatalf("operation reached fenced former master: %v", args)
+		}
+	}
+	cli.periodByZone = nil
+	source.running = true
+	cli.staging["foreign"] = true
+	if err := g.Apply(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("foreign staging edit survived promotion check: %v", err)
+	}
+	delete(cli.staging, "foreign")
+	if err := g.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	promote(states[0], "3")
+	if err := f.recordTopologyCommit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	promote(states[1], "4")
+	promote(states[0], "5")
+	cli.current["period_config"] = map[string]any{"foreign": true}
+	if err := g.Apply(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("foreign period edit accepted: %v", err)
+	}
+	if err := f.recordTopologyCommit(t.Context()); err == nil {
+		t.Fatal("topology adopted foreign edit during promotion")
+	}
+	cli.current["period_config"] = map[string]any{}
+	if err := g.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdditionRefusesUnconfirmedStoredPolicy(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	cli.readFailuresAfterMutation = 1
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "lost", Status: SyncAllowed})
+	if err == nil || g == nil || f.syncBase != nil {
+		t.Fatalf("expected an unconfirmed creation: %v", err)
+	}
+	if _, err := f.additionMaster(t.Context(), "third"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("accepted stored group absent from committed period: %v", err)
 	}
 }

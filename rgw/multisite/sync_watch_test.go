@@ -310,7 +310,7 @@ func TestRGWWatchBucketSyncEndsOnAPeriodThatDropsThePipe(t *testing.T) {
 func TestRGWWatchBucketPolicyReportsStagesUntilImported(t *testing.T) {
 	f, cli, g := newRGWPolicyImportFixture(t)
 	cli.localPeriod = syncJSONClone(cli.current)
-	cli.localPeriod["epoch"] = json.Number("0")
+	cli.current["epoch"] = json.Number("2")
 	before := len(cli.calls)
 	w, err := g.WatchBucketPolicy(t.Context(), syncWatchTestConfig, "destination")
 	if err != nil {
@@ -579,5 +579,31 @@ func TestCommittedPeriodEpochRequiresPositiveNativeEvidence(t *testing.T) {
 	}
 	if epoch, err := syncCommittedPeriodEpoch(map[string]any{"epoch": json.Number("7")}); epoch != 7 || err != nil {
 		t.Fatalf("valid epoch: %d %v", epoch, err)
+	}
+}
+
+func TestBucketWatchEndsBeforeReadingDetachedZone(t *testing.T) {
+	for _, name := range []string{"source", "destination"} {
+		f, cli, g := newRGWSyncBucketStatusFixture(t)
+		w, err := g.WatchBucketSync(t.Context(), syncWatchTestConfig, "selected", "source", "destination")
+		if err != nil {
+			t.Fatal(err)
+		}
+		nextSyncEvent(t, w.Events())
+		underTopology(f, func() {
+			f.topology.removed = map[string]*rgwZoneRemoval{name: {detached: true}}
+			cli.calls = nil
+		})
+		select {
+		case e, ok := <-w.Events():
+			if ok {
+				t.Fatalf("event after detachment: %+v", e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch continued after detachment")
+		}
+		if err := w.Stop(); err == nil || !strings.Contains(err.Error(), "no longer attached") || len(cli.calls) != 0 {
+			t.Fatalf("detached %s: %v, %d native commands", name, err, len(cli.calls))
+		}
 	}
 }

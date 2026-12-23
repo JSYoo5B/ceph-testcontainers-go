@@ -20,6 +20,10 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 	defer cancel()
 	link, sourceS3, destinationS3 := newRGWScenario(t, ctx, "tc-metadata-failover")
 	sourceAdmin, destinationAdmin := rgwZoneAdmin(link, "source"), rgwZoneAdmin(link, "destination")
+	peers := make(map[string]string)
+	for _, zone := range link.Zones() {
+		peers[zone.ID] = zone.PeerEndpoint
+	}
 	const originalBucket = "/tc-before-master-change"
 	diagnosticBucket := originalBucket
 	t.Cleanup(func() {
@@ -36,7 +40,7 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 
 	for _, command := range [][]string{
 		{"zone", "modify", "--master", "--default"},
-		{"zonegroup", "modify", "--master"},
+		{"zonegroup", "modify", "--master", "--endpoints", peers[link.DestinationZoneID]},
 		// Stage and commit separately. On Ceph 20.2.4 the combined command
 		// initializes its driver from the already modified local zonegroup,
 		// so its native promotion check can see an empty master sync status.
@@ -76,10 +80,13 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 		t.Fatal("recovering the former master changed its pre-transition data")
 	}
 	t.Log("recovered source received the outage write and the new user's object after metadata catch-up")
+	if _, err := link.WaitSyncReady(ctx, "source"); err != nil {
+		t.Fatal(err)
+	}
 	fenceRGWScenarioGateway(t, ctx, link.Destination)
 	for _, command := range [][]string{
 		{"zone", "modify", "--master", "--default"},
-		{"zonegroup", "modify", "--master"},
+		{"zonegroup", "modify", "--master", "--endpoints", peers[link.SourceZoneID]},
 		{"period", "update"},
 		{"period", "commit"},
 	} {
