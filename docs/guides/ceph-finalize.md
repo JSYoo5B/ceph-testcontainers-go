@@ -20,7 +20,7 @@ fits.
 
    | Step | Method |
    | --- | --- |
-   | A post-test check | `Check` |
+   | A post-test check | `Check`, for example [deep-scrubbing one pool](../best-practices/verification-and-diagnostics.md#deep-scrub-one-pool-at-cleanup) |
    | Log and crash expectations for the test window | `Verify` |
    | A packet capture to settle (metadata, or with its raw file) | `Capture`, `CaptureWithFile` |
    | An `override.SetDebugLevel` window to record in the manifest | `TrackDebugLevel` |

@@ -938,7 +938,7 @@ if err != nil {
 | A frozen OSD stays up so clients hit their own timeouts | `nodown` with `fault.Pause` |
 | A stopped OSD stays in so no data moves | `noout` with `Stop` |
 | Placement change or recovery stays incomplete | `nobackfill` and `norecover` together (`nobackfill` alone does not stop log-based recovery of small PGs) |
-| No background scrub interferes | `noscrub`, `nodeep-scrub` (they also keep `DeepScrubPG` from finishing) |
+| No background scrub interferes | `noscrub`, `nodeep-scrub` (explicit `DeepScrubPG` requests still run) |
 
 `noout` suppresses only automatic out marking. `OSDContainer.SetIn(ctx, false)`
 still marks the OSD out. To protect one owned OSD, call
@@ -1119,9 +1119,9 @@ Traps:
   keeps every object in one PG.
 - The injection lives in OSD memory until repair or an OSD restart. Nothing
   undoes it at `Terminate`, and there is no handle.
-- With `noscrub` or `nodeep-scrub` set, or no PG primary, `DeepScrubPG` and
-  `RepairPG` wait until the startup timeout or your deadline. `RepairPG` fails
-  when no authoritative copy exists.
+- Without a PG primary, `DeepScrubPG` and `RepairPG` can wait until the
+  startup timeout or your deadline. `RepairPG` fails when no authoritative
+  copy exists.
 - `PGInconsistencies` reads the last deep scrub; it does not start one.
 
 ## Removing an OSD or marking it out

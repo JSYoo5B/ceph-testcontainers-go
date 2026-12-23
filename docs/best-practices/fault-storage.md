@@ -152,6 +152,6 @@ inconsistency.
 - The pool must be replicated and use BlueStore OSDs.
 - The injection lives in OSD memory until repair or an OSD restart. There is
   no handle, and `Terminate` does not undo it.
-- With `noscrub` or `nodeep-scrub` held, `DeepScrubPG` and `RepairPG` wait
-  until their deadline. `PGInconsistencies` reads the last deep scrub; it does
-  not start one.
+- `noscrub` and `nodeep-scrub` restrict scheduled scrubs. `DeepScrubPG`
+  still requests a deep scrub with both set. `PGInconsistencies` only reads
+  the last result.

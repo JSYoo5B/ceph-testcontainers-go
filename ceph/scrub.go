@@ -94,8 +94,9 @@ func (p PGID) String() string { return string(p) }
 
 // DeepScrubPG requests a native deep scrub of one PG and waits until the PG
 // reports a deep-scrub stamp newer than before the request. Inconsistencies
-// are reported, not repaired. The noscrub and nodeep-scrub flags or an
-// unavailable primary can keep the wait from finishing before its deadline.
+// are reported, not repaired. An unavailable primary can delay completion
+// until the deadline. The noscrub and nodeep-scrub flags restrict scheduled
+// scrubs but allow this explicit request.
 //
 // fault.InjectObjectDataError creates a damaged replica to observe with
 // DeepScrubPG, Observer.PGInconsistencies and RepairPG; ceph osd map <pool>
