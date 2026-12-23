@@ -180,7 +180,7 @@ func decodePoolStates(data []byte) ([]PoolState, error) {
 	seenIDs := make(map[int64]bool)
 	seenNames := make(map[string]bool)
 	for _, pool := range native {
-		state, err := pool.state()
+		state, err := pool.state(pool.ID)
 		if err != nil {
 			return nil, err
 		}

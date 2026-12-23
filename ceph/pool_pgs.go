@@ -72,7 +72,7 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 	var result PoolState
 	found := false
 	for _, pool := range *native.Pools {
-		if !pool.validIdentity() || seenIDs[*pool.ID] || seenNames[*pool.Name] {
+		if !pool.validIdentity(pool.ID) || seenIDs[*pool.ID] || seenNames[*pool.Name] {
 			return failure()
 		}
 		seenIDs[*pool.ID], seenNames[*pool.Name] = true, true
@@ -80,7 +80,7 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 			continue
 		}
 		var err error
-		result, err = pool.state()
+		result, err = pool.state(pool.ID)
 		if err != nil {
 			return failure()
 		}

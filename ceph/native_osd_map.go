@@ -74,19 +74,19 @@ type nativePoolFields struct {
 	MaxObjects         *uint64 `json:"quota_max_objects"`
 }
 
-func (pool nativePoolFields) validIdentity() bool {
-	return pool.Name != nil && *pool.Name != "" && pool.ID != nil && *pool.ID >= 0
+func (pool nativePoolFields) validIdentity(id *int64) bool {
+	return pool.Name != nil && *pool.Name != "" && id != nil && *id >= 0
 }
 
-func (pool nativePoolFields) state() (PoolState, error) {
-	if !pool.validIdentity() || pool.Type == nil || pool.Size == nil || *pool.Size == 0 || pool.MinSize == nil || *pool.MinSize == 0 || pool.PGNum == nil || int(*pool.PGNum) < 1 || pool.CRUSHRule == nil || pool.AutoscaleMode == nil || pool.ErasureCodeProfile == nil || pool.Flags == nil || pool.MaxBytes == nil || pool.MaxObjects == nil {
+func (pool nativePoolFields) state(id *int64) (PoolState, error) {
+	if !pool.validIdentity(id) || pool.Type == nil || pool.Size == nil || *pool.Size == 0 || pool.MinSize == nil || *pool.MinSize == 0 || pool.PGNum == nil || int(*pool.PGNum) < 1 || pool.CRUSHRule == nil || pool.AutoscaleMode == nil || pool.ErasureCodeProfile == nil || pool.Flags == nil || pool.MaxBytes == nil || pool.MaxObjects == nil {
 		return PoolState{}, errors.New("incomplete native pool policy")
 	}
 	kind, err := poolKind(int(*pool.Type))
 	if err != nil {
 		return PoolState{}, errors.New("incomplete native pool policy")
 	}
-	result := PoolState{ID: *pool.ID, Name: *pool.Name, Type: kind, Size: int(*pool.Size), MinSize: int(*pool.MinSize), PGNum: int(*pool.PGNum),
+	result := PoolState{ID: *id, Name: *pool.Name, Type: kind, Size: int(*pool.Size), MinSize: int(*pool.MinSize), PGNum: int(*pool.PGNum),
 		CRUSHRuleID: int(*pool.CRUSHRule), CRUSHRule: int(*pool.CRUSHRule), AutoscaleMode: *pool.AutoscaleMode, ErasureCodeProfile: *pool.ErasureCodeProfile,
 		Flags: *pool.Flags, Quota: PoolQuota{MaxBytes: *pool.MaxBytes, MaxObjects: *pool.MaxObjects}}
 	// Progress fields are optional; an omitted value remains zero.
