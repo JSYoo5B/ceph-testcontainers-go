@@ -716,3 +716,36 @@ func TestCloneWatchMetadataReadFailureIsAGap(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCloneWatchEndsAfterCompletedTargetRemoval(t *testing.T) {
+	for _, retained := range []bool{false, true} {
+		fs, control, clone := newCloneWatchFixture(t)
+		w, err := clone.Watch(t.Context(), ceph.WatchConfig{Interval: 100 * time.Millisecond, Buffer: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = w.Stop() }()
+		nextCloneEvent(t, w)
+		// Model completion and fixture removal between samples. The metadata
+		// lookup would now fail, just as for an external deletion.
+		fs.SetupMu.Lock()
+		record := &volumeRecord{}
+		record.Removed = true
+		if retained {
+			record.retention = &retention{}
+		}
+		clone.identity.subvolume = &Subvolume{identity: record}
+		control.edit(func(c *cloneLifecycleFixtureContainer) { c.Fail = "fixture /volumes/restores/copy" })
+		fs.SetupMu.Unlock()
+		if status, err := clone.Status(t.Context()); status != nil || !cloneIdentityChanged(err) {
+			t.Fatalf("status after removal: %v %v", status, err)
+		}
+		awaitCloneWatchDone(t, w)
+		if err := w.Stop(); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+		if rest := requireCloneWatchClosed(t, w); len(rest) != 0 {
+			t.Fatalf("unexpected events %v", rest)
+		}
+	}
+}

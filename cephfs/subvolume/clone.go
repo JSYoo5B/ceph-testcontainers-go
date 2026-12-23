@@ -114,6 +114,9 @@ func (identity *cloneRecord) checkedStatus(ctx context.Context, fs *fsbase.Core,
 	if identity.removed {
 		return nil, cloneIdentityRefusal("partial clone target was removed by Clone.RemovePartial")
 	}
+	if identity.subvolume != nil && identity.subvolume.identity.Removed {
+		return nil, cloneIdentityRefusal("completed clone subvolume has been removed")
+	}
 	if err := checkCloneIncarnation(ctx, fs, identity); err != nil {
 		return nil, err
 	}

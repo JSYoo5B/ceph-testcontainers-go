@@ -550,9 +550,6 @@ func cloneStatus(ctx context.Context, fs *fsbase.Core, fsID int64, identity *clo
 		return nil, cloneIdentityRefusal("native clone source was replaced outside this fixture")
 	}
 	if identity.subvolume != nil {
-		if identity.subvolume.identity.Removed {
-			return nil, cloneIdentityRefusal("completed clone subvolume has been removed")
-		}
 		info, err := fs.Volumes().SubvolumeInfo(ctx, identity.name, identity.group)
 		if err != nil {
 			return nil, err
