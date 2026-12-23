@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
 // removalShutdownState uses the explicit up map, not a count of up:active
@@ -49,7 +50,7 @@ func parseRemovalShutdownState(data []byte, name string) (removalShutdownState, 
 // unhealthy daemon to fail nor changes the filesystem back to up on error.
 func drainFilesystemForRemoval(ctx context.Context, c *ceph.Container, fs *Filesystem) error {
 	if fs.base().Native() == nil {
-		return errors.New("filesystem creation identity is unconfirmed; refusing removal")
+		return servicehook.Invalid(errors.New("filesystem creation identity is unconfirmed; refusing removal"))
 	}
 	read := func() (removalShutdownState, error) {
 		data, err := c.Ceph(ctx, "fs", "get", fs.base().Name(), "--format", "json")
@@ -63,7 +64,7 @@ func drainFilesystemForRemoval(ctx context.Context, c *ceph.Container, fs *Files
 		return fmt.Errorf("read target before shutdown: %w", err)
 	}
 	if before.id != fs.base().Native().ID {
-		return errors.New("filesystem identity changed before shutdown")
+		return servicehook.Invalid(errors.New("filesystem identity changed before shutdown"))
 	}
 	if _, err := c.Ceph(ctx, "fs", "set", fs.base().Name(), "down", "true"); err != nil {
 		return fmt.Errorf("request graceful shutdown: %w", err)

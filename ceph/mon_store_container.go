@@ -277,7 +277,7 @@ func (g *monitorGenerations) Observe(ctx context.Context, id string) (monstore.E
 	defer func() { _ = docker.Close() }()
 	inspect, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return monstore.Endpoint{}, err
+		return monstore.Endpoint{}, classifyDocker(ctx, err)
 	}
 	if inspect.Container.NetworkSettings == nil || inspect.Container.NetworkSettings.Networks[g.network()] == nil {
 		return monstore.Endpoint{}, fmt.Errorf("MON %s container is not attached to %s", g.name, g.network())
@@ -315,7 +315,7 @@ func (g *monitorGenerations) Hold(ctx context.Context, address monstore.Endpoint
 	defer func() { _ = docker.Close() }()
 	network, err := docker.NetworkInspect(ctx, address.Network, mobycl.NetworkInspectOptions{})
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	for id, endpoint := range network.Network.Containers {
 		if endpoint.IPv4Address.Addr().String() == address.IP {

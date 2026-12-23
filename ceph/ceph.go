@@ -564,10 +564,10 @@ func (c *Container) startServiceLocked(ctx context.Context, name, image string, 
 		return nil, false, invalidRequest("image is required for service %s", name)
 	}
 	if c.members.roster.hasService(name) {
-		return nil, false, fmt.Errorf("ceph service %s already started", name)
+		return nil, false, invalid(fmt.Errorf("ceph service %s already started", name))
 	}
 	if !c.bootstrap.isComplete() {
-		return nil, false, errors.New("ceph cluster bootstrap is incomplete")
+		return nil, false, invalid(errors.New("ceph cluster bootstrap is incomplete"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
@@ -719,7 +719,7 @@ func textFile(path string, data []byte, mode int64) testcontainers.ContainerFile
 func readFile(ctx context.Context, ctr testcontainers.Container, path string) ([]byte, error) {
 	r, err := ctr.CopyFileFromContainer(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", path, classifyDocker(ctx, err))
 	}
 	defer func() { _ = r.Close() }()
 	return io.ReadAll(r)

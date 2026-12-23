@@ -227,7 +227,7 @@ func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
 		return nil, err
 	}
 	if ranks.FilesystemID != fsID {
-		return nil, fmt.Errorf("the FSMap reports FSMap ID %d for CephFS %q instead of %d: the filesystem was recreated under the same name", ranks.FilesystemID, fs.Name(), fsID)
+		return nil, servicehook.Invalid(fmt.Errorf("the FSMap reports FSMap ID %d for CephFS %q instead of %d: the filesystem was recreated under the same name", ranks.FilesystemID, fs.Name(), fsID))
 	}
 	var sessions []Session
 	for _, mds := range ranks.Active {

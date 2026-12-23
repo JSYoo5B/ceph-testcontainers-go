@@ -93,7 +93,7 @@ func checkSnapshotSubvolume(ctx context.Context, fs *fsbase.Core, fsID int64, id
 		return err
 	}
 	if identity.Removed || identity.retention != nil {
-		return errors.New("snapshot source subvolume has been removed")
+		return servicehook.Invalid(errors.New("snapshot source subvolume has been removed"))
 	}
 	info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
 	if err != nil {
@@ -295,7 +295,7 @@ func snapshotInfo(ctx context.Context, v fsbase.VolumeCommands, subvolumeName, g
 
 func checkSnapshotIdentity(ctx context.Context, fs *fsbase.Core, fsID int64, identity *snapshotRecord) (*SnapshotMetadata, error) {
 	if identity.removed {
-		return nil, errors.New("subvolume snapshot has been removed")
+		return nil, servicehook.Invalid(errors.New("subvolume snapshot has been removed"))
 	}
 	if err := identity.checkSource(ctx, fsID); err != nil {
 		return nil, err
@@ -310,10 +310,10 @@ func checkSnapshotIdentity(ctx context.Context, fs *fsbase.Core, fsID int64, ide
 			return nil, err
 		}
 		if got != v.retention.snapshots[identity.name] {
-			return nil, errors.New("retained snapshot replaced")
+			return nil, servicehook.Invalid(errors.New("retained snapshot replaced"))
 		}
 	} else if info.Path != identity.path || info.CreatedAt != identity.createdAt || info.DataPool != identity.dataPool {
-		return nil, errors.New("CephFS snapshot was replaced outside this fixture; refusing mutation")
+		return nil, servicehook.Invalid(errors.New("CephFS snapshot was replaced outside this fixture; refusing mutation"))
 	}
 	return info, nil
 }

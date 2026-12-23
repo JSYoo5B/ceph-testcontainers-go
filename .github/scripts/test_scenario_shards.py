@@ -193,10 +193,6 @@ def engine_command(job_steps, operation, option=None):
     return commands[0]
 
 
-EDIT_GROUP = "${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}"
-EDIT_GUARD = "(github.event.action != 'edited' || github.event.changes.base) && "
-
-
 class SourceDrivenWorkflowTests(unittest.TestCase):
     # Workflow categories are public check types, never a list of Test names.
     # The runner allocation that each release-matrix workflow asks for.
@@ -465,9 +461,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 workflow = self.workflows[filename]
                 self.assertRegex(workflow, r"(?m)^name: " + re.escape(name) + r"$")
-                types = ("    types: [opened, synchronize, reopened, edited, labeled]\n" if filename in self.SCOPED
-                         else "    types: [opened, synchronize, reopened, edited, labeled, unlabeled]\n" if filename in self.OPT_IN
-                         else "    types: [opened, synchronize, reopened, edited]\n")
+                types = ("    types: [opened, synchronize, reopened, labeled]\n" if filename in self.SCOPED
+                         else "    types: [opened, synchronize, reopened, labeled, unlabeled]\n" if filename in self.OPT_IN
+                         else "    types: [opened, synchronize, reopened]\n")
                 self.assertIn("\non:\n  push:\n    branches: [develop]\n    paths-ignore:\n" + ignored +
                               "  pull_request:\n    branches: [develop]\n" + types + "    paths-ignore:\n" + ignored + "  workflow_dispatch:\n", workflow)
                 group = "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}"
@@ -476,7 +472,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 elif filename in self.OPT_IN:
                     group += ("${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
                               "github.event.label.name != '" + self.OPT_IN[filename] + "' && format('-{0}', github.run_id) || '' }}")
-                self.assertEqual(scalar(workflow, "group"), group + EDIT_GROUP)
+                self.assertEqual(scalar(workflow, "group"), group)
                 self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
                 self.assertNotRegex(workflow, r"(?m)^    needs:")
                 callers = [job for job_id, job in self.jobs[filename].items()
@@ -493,7 +489,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 # Development pull requests and pushes run the current release.
                 self.assertNotRegex(callers[0], r"(?m)^      release:")
                 if filename in self.SCOPED:
-                    self.assertIn("    if: >-\n      " + EDIT_GUARD.rstrip() + "\n      github.event_name != 'push' &&\n"
+                    self.assertIn("    if: >-\n      github.event_name != 'push' &&\n"
                                   "      (github.event.action != 'labeled' || github.event.label.name == 'ci:full')\n", callers[0])
                     self.assertIn("      changed_since: >-\n        ${{ github.event_name == 'pull_request' &&\n"
                                   "        !contains(github.event.pull_request.labels.*.name, 'ci:full') &&\n"
@@ -507,7 +503,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                     self.assertNotIn("changed_head", callers[0])
                     self.assertIn("select_declarations", callers[0])
                 else:
-                    self.assertEqual(scalar(callers[0], "if"), "github.event.action != 'edited' || github.event.changes.base")
+                    self.assertNotIn("    if:", callers[0])
                     self.assertNotIn("changed_since", callers[0])
                     self.assertNotIn("changed_head", callers[0])
                     self.assertNotIn("select_declarations", callers[0])
@@ -641,7 +637,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Periodic")
             self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
 
-    def workflow_event(self, event_name, action=None, changes=None, ref="refs/pull/7/merge",
+    def workflow_event(self, event_name, action=None, ref="refs/pull/7/merge",
                        filename=None, docs_only="false"):
         """What one event does in a workflow, by the workflow's own
         expressions: each job's result (every job that runs succeeds), each
@@ -655,8 +651,6 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                   "base_ref": target if event_name == "pull_request" else "", "event": {}}
         if event_name == "pull_request":
             github["event"] = {"action": action, "pull_request": {"number": 7}}
-            if changes is not None:
-                github["event"]["changes"] = changes
         outputs = {"releases": {"count": "3", "matrix": "{}"}, "reuse": {"reused": "false"}}
         outputs["changes"] = {"docs_only": docs_only}
         results, names = {}, {}
@@ -690,47 +684,33 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 full, _, _ = self.workflow_event("pull_request", action, filename="code.yml")
                 self.assertEqual(set(full.values()), {"success"})
 
-    def test_development_edits_preserve_runs_and_required_results(self):
-        for filename in (*self.ENTRY_POINTS, "required-short.yml"):
+    def test_pull_request_edits_never_start_a_run(self):
+        # A job condition is too late. Even an all-skipped run can hide
+        # required checks on the same head.
+        for filename in ("code.yml", *self.ENTRY_POINTS, "required-short.yml", self.RELEASE_MATRIX):
             with self.subTest(workflow=filename):
-                def event(action, changes=None):
-                    return self.workflow_event("pull_request", action, changes, filename=filename)
+                workflow = self.workflows[filename]
+                self.assertNotRegex(workflow, r"(?m)^[^#\n]*\bedited\b")
+                self.assertNotIn("github.event.changes.base", workflow)
+                self.assertNotIn("(text edit)", workflow)
 
-                results, names, group = event("synchronize")
-                self.assertEqual({job for job, result in results.items() if result == "skipped"},
-                                 {"selected-scenarios"} if filename == "short.yml" else set())
-                for changes in ({"base": {}}, {"base": {}, "body": {}}):
-                    self.assertEqual(event("edited", changes), (results, names, group))
-                for changes in ({"title": {}}, {"body": {}}, {"title": {}, "body": {}}):
-                    skipped, edited_names, isolated = event("edited", changes)
-                    self.assertEqual(set(skipped.values()), {"skipped"})
-                    self.assertEqual(isolated, group + "-99")
-                    # A skipped check also satisfies a required status.
+    def test_development_pull_request_jobs(self):
+        for filename in (*self.ENTRY_POINTS, "required-short.yml"):
+            for action in ("opened", "synchronize", "reopened"):
+                with self.subTest(workflow=filename, action=action):
+                    results, names, group = self.workflow_event("pull_request", action, filename=filename)
+                    self.assertEqual({job for job, result in results.items() if result == "skipped"},
+                                     {"selected-scenarios"} if filename == "short.yml" else set())
                     if filename == "required-short.yml":
                         self.assertEqual(names["required"], "Required Short checks")
-                        self.assertNotIn(names["required"], edited_names.values())
+                        self.assertEqual(group, "required-short-7")
 
-    def test_release_matrix_title_and_body_edits_run_nothing(self):
-        """A title or body edit runs no job and adds no check of the gate's
-        name, skipped or not: a skipped required check counts as passed, and
-        a new one would replace the head's result. Its own concurrency group
-        keeps it from cancelling a qualification in progress."""
-        for changes in ({"title": {"from": "v1.3.0 candidate"}}, {"body": {"from": ""}},
-                        {"title": {"from": "a"}, "body": {"from": "b"}}):
-            with self.subTest(changes=sorted(changes)):
-                results, names, group = self.workflow_event("pull_request", "edited", changes)
-                self.assertEqual(set(results.values()), {"skipped"}, results)
-                self.assertFalse([name for name in names.values() if name.startswith("Release candidate validated")])
-                self.assertEqual(group, "Release matrix-pull_request-7-99")
-
-    def test_release_matrix_qualifies_a_new_head_or_target(self):
+    def test_release_matrix_qualifies_pull_requests_and_pushes(self):
         qualified = {"releases": "success", "reuse": "skipped", "runtime": "success", "environment": "success",
                      "validated": "success", "receipt": "success"}
-        for action, changes in (("edited", {"base": {"ref": {"from": "develop"}, "sha": {"from": "1" * 40}}}),
-                                ("edited", {"base": {"ref": {"from": "develop"}}, "title": {"from": "x"}}),
-                                ("opened", None), ("synchronize", None), ("reopened", None)):
-            with self.subTest(action=action, changes=changes and sorted(changes)):
-                results, names, group = self.workflow_event("pull_request", action, changes)
+        for action in ("opened", "synchronize", "reopened"):
+            with self.subTest(action=action):
+                results, names, group = self.workflow_event("pull_request", action)
                 self.assertEqual(results, qualified)
                 self.assertEqual(names["validated"], "Release candidate validated (main)")
                 # It replaces the PR's run in progress.
@@ -752,7 +732,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             # Only publication targets run release qualification.
             pushed = "    branches: [main, 'support/**', rehearsal/promotion]\n"
             self.assertIn("\non:\n  push:\n" + pushed + "  pull_request:\n" + branches +
-                          "    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:\n", workflow)
+                          "    types: [opened, synchronize, reopened]\n  workflow_dispatch:\n", workflow)
             self.assertNotIn("paths", workflow)
             self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
             jobs = self.jobs[self.RELEASE_MATRIX]
@@ -767,18 +747,16 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             gate = jobs["validated"]
             self.assertEqual(scalar(gate, "needs"), "[releases, reuse, runtime, environment]")
             self.assertEqual(scalar(gate.split("    steps:", 1)[0], "if"),
-                             "always() && (github.event.action != 'edited' || github.event.changes.base)")
+                             "always()")
             name = scalar(gate.split("    steps:", 1)[0], "name")
-            edited = {"action": "edited", "changes": {"body": {"from": ""}}}
-            for event, base, ref, payload, want in (
-                ("pull_request", "support/1.0", "7/merge", {}, "Release candidate validated (support/1.0)"),
-                ("pull_request", "main", "7/merge", {"action": "edited", "changes": {"base": {}}},
-                 "Release candidate validated (main)"),
-                ("pull_request", "main", "7/merge", edited, "Release matrix not run for a title or body edit"),
-                ("push", "", "main", {}, "Release candidate validated (main)"),
-                ("workflow_dispatch", "", "main", {}, "Manual release matrix (main)"),
+            for event, base, ref, want in (
+                ("pull_request", "rehearsal/promotion", "7/merge", "Release candidate validated (rehearsal/promotion)"),
+                ("pull_request", "support/1.0", "7/merge", "Release candidate validated (support/1.0)"),
+                ("pull_request", "main", "7/merge", "Release candidate validated (main)"),
+                ("push", "", "main", "Release candidate validated (main)"),
+                ("workflow_dispatch", "", "main", "Manual release matrix (main)"),
             ):
-                github = {"event_name": event, "base_ref": base, "ref_name": ref, "event": payload}
+                github = {"event_name": event, "base_ref": base, "ref_name": ref}
                 self.assertEqual(interpolate(name, {"github": github}), want)
             check = run_command(steps(gate)[0])
             success = dict(PLANNER="success", RUNTIME="success", ENVIRONMENT="success", COUNT="1",
@@ -2290,11 +2268,12 @@ class RequiredShortTests(unittest.TestCase):
     def test_only_successful_required_native_work_or_confirmed_docs_passes(self):
         workflow = (ROOT / ".github/workflows/required-short.yml").read_text()
         jobs = dict(blocks(workflow.split("\njobs:\n", 1)[1], r"^  ([\w-]+):$"))
+        self.assertIn("  pull_request:\n    branches: [develop]\n    types: [opened, synchronize, reopened]\n", workflow)
         self.assertNotIn("paths", workflow.split("\njobs:", 1)[0])
         self.assertEqual(scalar(jobs["scenarios"], "if"), "needs.changes.outputs.docs_only != 'true'")
         self.assertIn("    needs: [changes, scenarios]\n", jobs["required"])
         self.assertEqual(scalar(jobs["required"].split("    steps:", 1)[0], "if"),
-                         "always() && (github.event.action != 'edited' || github.event.changes.base)")
+                         "always()")
         command = run_command(steps(jobs["required"])[0])
         for changes, docs, native, expected in (
                 ("success", "false", "success", 0),

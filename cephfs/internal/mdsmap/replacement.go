@@ -129,7 +129,7 @@ func replacementMDSScope(id int64, m *mapFields, want ReplacementExpectation) (*
 func replacementMDSRankReady(m *mapFields, want ReplacementExpectation) (bool, error) {
 	if !want.WorkerExists {
 		if len(*m.Info) != 0 || len(*m.Up) != 0 || !slices.Equal(*m.Failed, []int{0}) {
-			return false, errors.New("original MDS replacement requires failed rank zero without a worker")
+			return false, errReplacementRank
 		}
 		return false, nil
 	}
@@ -165,12 +165,18 @@ func checkReplacementMDSStandbys(s seen, standbys []Row, want ReplacementExpecta
 		}
 		if *row.Name == want.ReservedName {
 			if !want.WorkerExists || *row.Join != want.Native.ID || len(row.Laggy) != 0 {
-				return false, errors.New("reserved MDS replacement name is already registered")
+				return false, errReservedName
 			}
 			reserved = true
 		} else if foreignStandbyCanJoin(s, row, want.Native.ID) {
-			return false, errors.New("foreign standby can replace the failed original MDS rank")
+			return false, errReplacementStandby
 		}
 	}
 	return reserved, nil
 }
+
+var (
+	errReplacementRank    = errors.New("original MDS replacement requires failed rank zero without a worker")
+	errReservedName       = errors.New("reserved MDS replacement name is already registered")
+	errReplacementStandby = errors.New("foreign standby can replace the failed original MDS rank")
+)

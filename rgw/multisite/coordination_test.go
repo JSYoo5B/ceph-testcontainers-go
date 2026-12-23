@@ -152,3 +152,13 @@ func TestRGWImportSyncPeriodRequiresTheExactPeriodInEveryZone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTopologyCommitMismatchIsNotARefusal(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	f.syncBase = syncJSONClone(cli.current)
+	cli.current["period_config"] = map[string]any{"unrelated": true}
+	err := f.recordTopologyCommit(t.Context())
+	if err == nil || errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "changed unrelated policy") {
+		t.Fatalf("commit mismatch: %v", err)
+	}
+}

@@ -3,18 +3,17 @@ name: Required Short
 on:
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 concurrency:
-  group: required-short-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}
+  group: required-short-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   changes:
-    if: github.event.action != 'edited' || github.event.changes.base
     name: Classify required Short changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -44,9 +43,9 @@ jobs:
       include_batches: daemon_basics
 
   required:
-    name: Required Short checks${{ github.event.action == 'edited' && !github.event.changes.base && ' (text edit)' || '' }}
+    name: Required Short checks
     needs: [changes, scenarios]
-    if: always() && (github.event.action != 'edited' || github.event.changes.base)
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

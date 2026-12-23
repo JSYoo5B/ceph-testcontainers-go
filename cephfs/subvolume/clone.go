@@ -196,7 +196,7 @@ func (clone *Clone) cancelStep(ctx context.Context, fs *fsbase.Core, request boo
 		return cloneSourceDetached(ctx, fs, fsID, identity)
 	}
 	if status.State != "pending" && status.State != "in-progress" {
-		return false, fmt.Errorf("clone is %s; cannot cancel", status.State)
+		return false, servicehook.Invalid(fmt.Errorf("clone is %s; cannot cancel", status.State))
 	}
 	if _, err := checkSnapshotIdentity(ctx, fs, fsID, identity.source); err != nil {
 		return false, err
@@ -234,7 +234,7 @@ func (clone *Clone) RemovePartial(ctx context.Context) error {
 		return err
 	}
 	if !clone.identity.submitted {
-		return errors.New("partial clone must have been submitted by this filesystem")
+		return servicehook.Invalid(errors.New("partial clone must have been submitted by this filesystem"))
 	}
 	ctx, fsID, done, err := volbase.Begin(ctx, fs)
 	if err != nil {
@@ -251,14 +251,14 @@ func (clone *Clone) RemovePartial(ctx context.Context) error {
 				return err
 			}
 			if status.State != "failed" && status.State != "canceled" {
-				return fmt.Errorf("clone is %s; only failed or canceled targets support partial cleanup", status.State)
+				return servicehook.Invalid(fmt.Errorf("clone is %s; only failed or canceled targets support partial cleanup", status.State))
 			}
 			detached, err := cloneSourceDetached(ctx, fs, fsID, identity)
 			if err != nil {
 				return err
 			}
 			if !detached {
-				return errors.New("clone source snapshot is still protected; await cancellation/worker detachment before cleanup")
+				return servicehook.Invalid(errors.New("clone source snapshot is still protected; await cancellation/worker detachment before cleanup"))
 			}
 			return nil
 		},

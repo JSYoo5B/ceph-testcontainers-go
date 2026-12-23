@@ -23,14 +23,14 @@ import (
 //purpose:condition
 func (f *Fixture) InterruptZoneLink(ctx context.Context, zoneName string) (*fault.NetworkInterruption, error) {
 	if f == nil {
-		return nil, errors.New("RGW multisite is unavailable")
+		return nil, servicehook.Invalid(errors.New("RGW multisite is unavailable"))
 	}
 	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return nil, err
 	}
 	defer f.topologyMu.Unlock()
 	if f.closed || f.httpNetwork == nil {
-		return nil, errors.New("zone link interruption requires a live bridge RGW topology")
+		return nil, servicehook.Invalid(errors.New("zone link interruption requires a live bridge RGW topology"))
 	}
 	for _, zone := range f.zoneStates() {
 		if zone.Name == zoneName && zone.Gateway != nil {
@@ -57,7 +57,7 @@ func (f *Fixture) InterruptZoneLink(ctx context.Context, zoneName string) (*faul
 //purpose:condition
 func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone string, delay fault.NetworkProfile) (*fault.NetworkProfileLease, error) {
 	if f == nil {
-		return nil, errors.New("RGW multisite is unavailable")
+		return nil, servicehook.Invalid(errors.New("RGW multisite is unavailable"))
 	}
 	if delay.Direction != fault.Outbound {
 		return nil, servicehook.Invalid(errors.New("RGW zone link profiles shape only the named zone's outbound traffic; Direction must be Outbound"))
@@ -73,7 +73,7 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	defer f.topologyMu.Unlock()
 	if f.closed || f.httpNetwork == nil {
-		return nil, errors.New("a zone link delay requires a live bridge RGW topology")
+		return nil, servicehook.Invalid(errors.New("a zone link delay requires a live bridge RGW topology"))
 	}
 	var zone, peer *rgwZoneState
 	for _, state := range f.zoneStates() {
@@ -98,7 +98,7 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	inspection, err := peer.Gateway.Inspect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("inspect the gateway of RGW zone %s: %w", peerZone, err)
+		return nil, fmt.Errorf("inspect the gateway of RGW zone %s: %w", peerZone, faulthook.ClassifyDocker(ctx, err))
 	}
 	var address netip.Addr
 	if inspection.NetworkSettings != nil {
@@ -189,7 +189,7 @@ func (f *Fixture) checkZonePath(ctx context.Context, home, peer string, link fau
 		}
 		info, err := z.Gateway.Inspect(ctx)
 		if err != nil {
-			return err
+			return faulthook.ClassifyDocker(ctx, err)
 		}
 		if info == nil || info.NetworkSettings == nil {
 			return invalid

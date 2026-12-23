@@ -325,3 +325,14 @@ func TestResumeUsesOriginalPausedContainer(t *testing.T) {
 		}
 	}
 }
+
+func TestPauseClassifiesEngineFailureWithoutRefusingUncertainDispatch(t *testing.T) {
+	engine := errors.New("engine offline")
+	for _, cause := range []error{engine, errdefs.ErrNotFound, errdefs.ErrConflict, context.Canceled} {
+		d := &fakePauseDocker{state: &container.State{Running: true}, pauseErr: cause}
+		lease, err := pauseContainer(t.Context(), d, "target")
+		if lease == nil || !errors.Is(err, cause) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) != (cause == engine) {
+			t.Fatalf("dispatched %v: %v", cause, err)
+		}
+	}
+}

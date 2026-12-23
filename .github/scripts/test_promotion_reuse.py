@@ -772,7 +772,7 @@ class RerunTests(unittest.TestCase):
                 self.assert_refused(facts, "1 evidence entries belong to no runtime job of the run")
 
     def test_a_run_of_an_edit_does_not_stand_for_the_promotion_run(self):
-        """A title or body edit starts a run that skips every job. Whatever
+        """Older workflows skipped all jobs on a title or body edit. Whatever
         its conclusion, the run that validated the head stays the evidence."""
         for conclusion in ("success", "skipped"):
             with self.subTest(conclusion=conclusion):

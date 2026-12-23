@@ -174,7 +174,7 @@ func (m monitorSettling) barrier(ctx context.Context, mon monitorRoute, mons []m
 		return err
 	}
 	if result.ExitCode != 0 {
-		return fmt.Errorf("auth add exited %d", result.ExitCode)
+		return fmt.Errorf("auth add: %w", nativeFailure("ceph", result.ExitCode, nil, nil))
 	}
 	if _, err := m.command(ctx, "ceph", "--connect-timeout", "5", "auth", "rm", entity); err != nil {
 		return fmt.Errorf("remove MON barrier identity %s: %w", entity, err)

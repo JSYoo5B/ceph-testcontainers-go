@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
@@ -690,4 +692,28 @@ func TestBtrfsMountEvidence(t *testing.T) {
 			t.Fatalf("accepted %+v", changed)
 		}
 	}
+}
+
+func TestBusyMappingKeepsIndependentObservations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		old := hookreg.KRBD
+		defer func() { hookreg.KRBD = old }()
+		hookreg.KRBD = func(_ *krbd.Container, ctx context.Context) (kernelclient.RBDMapping, kernelclient.RBDMount, error) {
+			<-ctx.Done()
+			return kernelclient.RBDMapping{}, kernelclient.RBDMount{}, ctx.Err()
+		}
+		fake := presentEngine()
+		fake.replies[mapRecord] = `{"status":"refused","kind":"pending","message":"engine lock held"}`
+		fake.inventory = &kernelclient.Inventory{Resources: []kernelclient.Resource{{
+			ID: mapRecord, Kind: kernelclient.KindRBDMapping, RBDMapping: &recordedDevice,
+			Request: kernelclient.Request{ClusterFSID: fsid, Pool: "krbd", Image: "volume"},
+		}}}
+		report, err := collectWith(t, fake, liveTargets()[:1], KernelClientConfig{InspectionImage: "example.invalid/client", OperationTimeout: time.Second})
+		e := report.Targets[0]
+		if err == nil || e.Complete || e.State != KernelClientPending || e.HelperID != "helper-map" || e.Verdict == nil ||
+			observation(t, e, kernelSourceTarget).Status != KernelFailed || observation(t, e, kernelSourceRecord).Status != KernelFailed ||
+			observation(t, e, kernelSourceRBDClients).Status != KernelObserved || len(e.Watchers) == 0 {
+			t.Fatalf("busy mapping lost evidence: %+v", e)
+		}
+	})
 }

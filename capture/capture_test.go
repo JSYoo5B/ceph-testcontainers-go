@@ -67,7 +67,8 @@ func goodProbe() map[string]any {
 // fakeBackend models one target and one helper. Its helper becomes ready
 // after readyAfter state reads, and ends on SIGTERM unless ignoreTerm.
 type fakeBackend struct {
-	mu sync.Mutex
+	blockReady string
+	mu         sync.Mutex
 
 	inspected       nshelper.Target
 	targetErr       error
@@ -162,7 +163,12 @@ func (f *fakeBackend) run(_ context.Context, image, networkMode string, argv []s
 	return helperID, nil
 }
 
-func (f *fakeBackend) state(context.Context, string) (helperState, error) {
+func (f *fakeBackend) state(ctx context.Context, _ string) (helperState, error) {
+	if f.blockReady == "state" {
+		<-ctx.Done()
+		return helperState{}, ctx.Err()
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.selfEnded && f.running && len(f.signals) == 0 && f.targetCalls > 1 {
@@ -171,7 +177,12 @@ func (f *fakeBackend) state(context.Context, string) (helperState, error) {
 	return helperState{running: f.running, exitCode: f.exitCode, finishedAt: time.Unix(10, 0).UTC()}, nil
 }
 
-func (f *fakeBackend) logs(context.Context, string, int) ([]byte, []byte, error) {
+func (f *fakeBackend) logs(ctx context.Context, _ string, _ int) ([]byte, []byte, error) {
+	if f.blockReady == "logs" {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	text := f.readyLine + "\n" + f.stderrExtra
@@ -185,7 +196,13 @@ func (f *fakeBackend) logs(context.Context, string, int) ([]byte, []byte, error)
 	return nil, []byte(text), nil
 }
 
-func (f *fakeBackend) exists(context.Context, string, string) (bool, error) { return !f.noFile, nil }
+func (f *fakeBackend) exists(ctx context.Context, _ string, _ string) (bool, error) {
+	if f.blockReady == "exists" {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return !f.noFile, nil
+}
 
 func (f *fakeBackend) signal(_ context.Context, _ string, signal string) error {
 	f.mu.Lock()
@@ -1027,6 +1044,20 @@ func TestSessionReleasesItsBackendAtStopOrFailedStart(t *testing.T) {
 		}
 		if f.closes != 1 {
 			t.Fatalf("a failed Start released the backend %d times, want once", f.closes)
+		}
+	})
+}
+
+func TestReadyTimeoutDuringDockerCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, call := range []string{"state", "logs", "exists"} {
+			f := newFakeBackend()
+			f.blockReady = call
+			s := &Session{backend: f, request: request(t)}
+			s.report.HelperImageID = imageID
+			if err := s.startHelper(t.Context(), "target"); !errors.Is(err, ErrFailed) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s: %v", call, err)
+			}
 		}
 	})
 }

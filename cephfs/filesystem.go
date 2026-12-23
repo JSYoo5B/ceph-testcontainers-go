@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
@@ -480,7 +481,7 @@ func (f mdsFleet) scale(ctx context.Context, active, standby int) (returnErr err
 // is incomplete. Owner held: the caller holds the cluster mutex.
 func (f mdsFleet) checkScaleOwner() error {
 	if !f.core.Registered() || *f.first == nil || f.core.Native() == nil {
-		return errors.New("cephfs must be an initialized filesystem owned by a running cluster")
+		return servicehook.Invalid(errors.New("cephfs must be an initialized filesystem owned by a running cluster"))
 	}
 	return f.completedMDSReplacementCohort()
 }
@@ -513,15 +514,15 @@ func (f mdsFleet) checkScalable(ctx context.Context) (*FilesystemStatus, error) 
 		return nil, err
 	}
 	if !cephFSMDSSettled(status, status.MaxMDS, len(daemons)) {
-		return nil, errors.New("cephfs owned MDSs must be active or registered standbys before scaling")
+		return nil, servicehook.Invalid(errors.New("cephfs owned MDSs must be active or registered standbys before scaling"))
 	}
 	for _, daemon := range daemons {
 		state, err := daemon.State(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, err)
+			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, faulthook.ClassifyDocker(ctx, err))
 		}
 		if state == nil || !state.Running {
-			return nil, fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID)
+			return nil, servicehook.Invalid(fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID))
 		}
 	}
 	return status, nil
@@ -832,7 +833,7 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 	}
 	grace := 5 * time.Second
 	if err := daemon.Stop(ctx, &grace); err != nil {
-		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, err)
+		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
 	}
 	if _, err := c.Ceph(ctx, "mds", "fail", strconv.FormatUint(candidate.GID, 10)); err != nil {
 		return fmt.Errorf("remove surplus mds.%s generation %d: %w", daemon.ID, candidate.GID, err)
@@ -847,7 +848,7 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 		return fmt.Errorf("wait for surplus mds.%s to leave FSMap: %w", daemon.ID, err)
 	}
 	if err := daemon.Terminate(ctx); !servicehook.OnlyMissingHostResource(err) {
-		return fmt.Errorf("terminate surplus mds.%s: %w", daemon.ID, err)
+		return fmt.Errorf("terminate surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
 	}
 	servicehook.Lock(c)
 	f.unpublishMDS(daemon)
@@ -1156,7 +1157,7 @@ func validatePoolPlacement(ctx context.Context, c *ceph.Container, config Config
 			needed = ec.K + ec.M
 		}
 		if count < needed {
-			return fmt.Errorf("cephfs pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", pool.Name, needed, pool.FailureDomain, pool.CRUSHRoot, pool.DeviceClass, count)
+			return servicehook.Invalid(fmt.Errorf("cephfs pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", pool.Name, needed, pool.FailureDomain, pool.CRUSHRoot, pool.DeviceClass, count))
 		}
 	}
 	return nil

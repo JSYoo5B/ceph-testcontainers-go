@@ -295,7 +295,7 @@ func (lease *ClockOffsetLease) Status(ctx context.Context) (ClockOffsetStatus, e
 		return ClockOffsetStatus{}, nshelper.InvalidRequest("the container of %s is %s; only a running daemon can be measured", lease.daemon, running)
 	}
 	if !lease.step.AckKnown {
-		return ClockOffsetStatus{}, errors.New("the offset write was not acknowledged; restore the lease")
+		return ClockOffsetStatus{}, nshelper.InvalidRequest("the offset write was not acknowledged; restore the lease")
 	}
 	step := lease.step
 	sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)

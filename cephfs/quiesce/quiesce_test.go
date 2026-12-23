@@ -197,8 +197,8 @@ func TestReleaseRetryWhileNativeReleaseIsInProgress(t *testing.T) {
 	if err := q.Release(t.Context()); err == nil {
 		t.Fatal("missing lost reply")
 	}
-	if err := q.Release(t.Context()); err == nil || errors.Is(err, ceph.ErrInvalidRequest) {
-		t.Fatalf("in-flight release should be retryable: %v", err)
+	if err := q.Release(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || control.mutations != 2 {
+		t.Fatalf("a duplicate release must be refused while the first is in progress: %v", err)
 	}
 	control.state = "RELEASED"
 	if err := q.Release(t.Context()); err != nil || control.mutations != 2 {

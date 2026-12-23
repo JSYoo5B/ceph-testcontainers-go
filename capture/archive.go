@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 )
 
 // CaptureFile opens the settled session's original, caller-owned output for
@@ -50,14 +52,14 @@ func (s *Session) OpenCaptureFile(ctx context.Context) (ArchiveFile, error) {
 		return ArchiveFile{}, err
 	}
 	if s == nil {
-		return ArchiveFile{}, errors.New("capture file unavailable")
+		return ArchiveFile{}, nshelper.InvalidRequest("capture file unavailable")
 	}
 	if !s.mu.TryLock() {
-		return ArchiveFile{}, errors.New("capture source is busy")
+		return ArchiveFile{}, nshelper.InvalidRequest("capture source is busy")
 	}
 	defer s.mu.Unlock()
 	if !s.finished || !s.report.Retrieved || s.report.RetrievedSHA256 == "" {
-		return ArchiveFile{}, errors.New("capture file has no settled retrieval identity")
+		return ArchiveFile{}, nshelper.InvalidRequest("capture file has no settled retrieval identity")
 	}
 	// Lstat plus SameFile refuses symlinks and replacements between inspection
 	// and open. The archive independently checks size and digest on this handle.

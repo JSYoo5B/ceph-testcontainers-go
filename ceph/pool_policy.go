@@ -203,7 +203,7 @@ func (pc poolCatalog) state(ctx context.Context, name string) (PoolState, error)
 			return pool, nil
 		}
 	}
-	return PoolState{}, fmt.Errorf("pool %q does not exist", name)
+	return PoolState{}, invalid(fmt.Errorf("pool %q does not exist", name))
 }
 
 func (pc poolCatalog) checkID(ctx context.Context, expected PoolState) error {
@@ -212,7 +212,7 @@ func (pc poolCatalog) checkID(ctx context.Context, expected PoolState) error {
 		return err
 	}
 	if pool.ID != expected.ID {
-		return fmt.Errorf("pool %q was replaced; refusing policy mutation", expected.Name)
+		return invalid(fmt.Errorf("pool %q was replaced; refusing policy mutation", expected.Name))
 	}
 	return nil
 }

@@ -101,7 +101,7 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 	for id, osd := range f.osdHandles.each() {
 		if osd.Container != nil {
 			if err := osd.Terminate(ctx, opts...); !onlyMissingHostResource(err) {
-				errs = append(errs, err)
+				errs = append(errs, classifyDispatched(ctx, err))
 				continue
 			}
 		}
@@ -208,7 +208,7 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 	}()
 	if err := control.CopyToContainer(ctx, keys, keyPath, 0o600); err != nil {
 		f.addStray(keyPath, true)
-		return nil, fmt.Errorf("copy osd registration key: %w", err)
+		return nil, fmt.Errorf("copy osd registration key: %w", classifyDispatched(ctx, err))
 	}
 	return f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
 }
@@ -409,7 +409,7 @@ func (f osdFleet) retireOSD(ctx context.Context, osd *OSDContainer) error {
 	}
 	if osd.Container != nil {
 		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate osd.%d: %w", osd.ID, err)
+			return fmt.Errorf("terminate osd.%d: %w", osd.ID, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.stores.discard(ctx, osd.ID); err != nil {
@@ -487,7 +487,7 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 	if osd.Container != nil {
 		stopTimeout := 10 * time.Second
 		if err := osd.Stop(ctx, &stopTimeout); !onlyMissingHostResource(err) {
-			return fmt.Errorf("stop %s: %w", name, err)
+			return fmt.Errorf("stop %s: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.waitOSDRemoval(ctx, id, false); err != nil {

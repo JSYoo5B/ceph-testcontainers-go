@@ -36,7 +36,7 @@ func poolUsageID(data []byte, name string) (int64, error) {
 			return state.ID, nil
 		}
 	}
-	return 0, fmt.Errorf("pool %q does not exist", name)
+	return 0, invalid(fmt.Errorf("pool %q does not exist", name))
 }
 
 func decodePoolUsage(data []byte, fsid, name string, id int64) (PoolUsageSnapshot, error) {

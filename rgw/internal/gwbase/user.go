@@ -203,7 +203,7 @@ func (g *Core) CreateUser(ctx context.Context, spec UserSpec) (*User, error) {
 			return nil, err
 		}
 		if spec.Tenant != spec.Account.Tenant || !iamUserName.MatchString(spec.DisplayName) {
-			return nil, errors.New("account root requires its account's tenant and an IAM-compatible display name")
+			return nil, servicehook.Invalid(errors.New("account root requires its account's tenant and an IAM-compatible display name"))
 		}
 		value := spec.Account.Scope
 		nativeScope = &value
@@ -357,11 +357,11 @@ func (g *Core) ValidateCreationIdentity(ctx context.Context, u *User, native *Na
 		return err
 	}
 	if u.State.Identity == nil {
-		return errors.New("RGW user creation identity was not confirmed")
+		return servicehook.Invalid(errors.New("RGW user creation identity was not confirmed"))
 	}
 	identity := u.State.Identity
 	if native.Info.Type != identity.OriginalType || native.Info.AccountID != identity.AccountID || native.Info.Namespace != "" {
-		return errors.New("RGW user's original type or account association changed")
+		return servicehook.Invalid(errors.New("RGW user's original type or account association changed"))
 	}
 	if identity.Account == nil {
 		if identity.AccountID != "" || (identity.OriginalType != "" && identity.OriginalType != "rgw") {
@@ -377,7 +377,7 @@ func (g *Core) ValidateCreationIdentity(ctx context.Context, u *User, native *Na
 		return err
 	}
 	if account.Info.ID != identity.AccountID || account.Tag != identity.AccountVersionTag || native.Info.Tenant != account.Info.Tenant {
-		return errors.New("RGW account root's original account lifetime or tenant changed")
+		return servicehook.Invalid(errors.New("RGW account root's original account lifetime or tenant changed"))
 	}
 	return nil
 }

@@ -97,7 +97,7 @@ func (pc poolCatalog) placementRule(ctx context.Context, pool string, desired Po
 			return name, true, nil
 		}
 		if name == hashed {
-			return "", false, fmt.Errorf("native CRUSH rule %q exists with a different placement", name)
+			return "", false, invalid(fmt.Errorf("native CRUSH rule %q exists with a different placement", name))
 		}
 	}
 	return hashed, false, nil

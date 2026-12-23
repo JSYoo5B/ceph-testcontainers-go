@@ -98,7 +98,7 @@ func (h *cgroupHelper) track(err error) {
 // settled refuses an observation while a command is unsettled.
 func (h *cgroupHelper) settled() error {
 	if h.pending != nil {
-		return fmt.Errorf("restore the unsettled %s operation before reading status", h.name)
+		return nshelper.InvalidRequest("restore the unsettled %s operation before reading status", h.name)
 	}
 	return nil
 }
