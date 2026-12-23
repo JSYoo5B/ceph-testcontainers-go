@@ -27,7 +27,7 @@ type TimingProfile struct {
 	// enrolled image captures the startup value in its JournalPlayer; an
 	// existing replay cannot be retimed by central config readback. Terminating
 	// the daemon ends all of its captured intervals. A later AddDaemon uses
-	// this fixture's same profile.
+	// this fixture's same profile. Unqualified versions return ceph.ErrNotImplemented.
 	//
 	// The flag has precedence over local and central configuration. Actual native
 	// version and effective daemon readback are checked, so customizers that
@@ -77,8 +77,8 @@ func (p TimingProfile) verify(parent context.Context, daemon testcontainers.Cont
 	}
 	if observed := match[1]; observed != "20.2.4" && observed != "20.2.5" {
 		return &ceph.OperationError{
-			Kind: ceph.ErrUnsupported, Target: "rbd-mirror." + name, Version: observed,
-			Err: fmt.Errorf("journal polling timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", observed),
+			Kind: ceph.ErrNotImplemented, Capability: "journal polling timing qualification", Target: "rbd-mirror." + name, Version: observed,
+			Err: fmt.Errorf("journal polling timing is not qualified for %s", observed),
 		}
 	}
 	data, err := multicluster.Exec(ctx, daemon, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "config", "get", "rbd_mirror_journal_poll_age")

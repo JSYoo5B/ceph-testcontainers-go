@@ -27,7 +27,7 @@ type TimingProfile struct {
 }
 
 // OverrideTiming applies profile to this filesystem's current owned active
-// MDSs. An unqualified release returns ceph.ErrUnsupported with the MDS
+// MDSs. An unqualified release returns ceph.ErrNotImplemented with the MDS
 // target and observed Version in a *ceph.OperationError.
 // DirectoryPins requires their effective mds_tick_interval to be five
 // seconds and sets a separate central entry for each selected daemon to one.
@@ -152,7 +152,7 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 		return fmt.Errorf("could not identify the native version of %s", target)
 	}
 	if !directoryPinTimingRelease(version.Version) {
-		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: target, Version: version.Version, Op: "qualify directory-pin timing"}
+		return &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: target, Version: version.Version, Op: "qualify directory-pin timing", Capability: "directory-pin timing qualification"}
 	}
 	value, err := readTimingInterval(ctx, cluster, target)
 	if err != nil {

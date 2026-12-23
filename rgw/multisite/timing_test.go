@@ -95,6 +95,8 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 	}{
 		{name: "qualified", version: "ceph version 20.2.4 (build) tentacle (stable)", args: good},
 		{name: "qualified later patch", version: "ceph version 20.2.5 (build) tentacle (stable)", args: good},
+		{name: "unqualified Quincy", version: "ceph version 17.2.8 (build)", args: good, wantErr: true},
+		{name: "unqualified Reef", version: "ceph version 18.2.8 (build)", args: good, wantErr: true},
 		{name: "unqualified earlier patch", version: "ceph version 20.2.3 (build) tentacle (stable)", args: good, wantErr: true},
 		{name: "unreadable", version: "ceph version not-a-release (build)", args: good, wantErr: true},
 		{name: "unqualified", version: "ceph version 19.2.5 (build) squid (stable)", args: good, wantErr: true},
@@ -113,10 +115,14 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 			}
 			if strings.HasPrefix(test.name, "unqualified") {
 				var op *ceph.OperationError
-				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Target != "rgw.west" || op.Version != strings.Fields(test.version)[2] || !strings.Contains(err.Error(), "(observed "+strings.Fields(test.version)[2]+")") || !strings.Contains(err.Error(), "qualified only") {
-					t.Fatalf("unqualified profile lost its unsupported category or release evidence: %v", err)
+				want, other := ceph.ErrNotImplemented, ceph.ErrUnsupported
+				if test.name == "unqualified Quincy" {
+					want, other = other, want
 				}
-			} else if errors.Is(err, ceph.ErrUnsupported) {
+				if !errors.Is(err, want) || errors.Is(err, other) || !errors.As(err, &op) || op.Kind != want || op.Target != "rgw.west" || op.Version != strings.Fields(test.version)[2] || op.Capability == "" {
+					t.Fatalf("unqualified profile lost its category or release evidence: %v", err)
+				}
+			} else if errors.Is(err, ceph.ErrUnsupported) || errors.Is(err, ceph.ErrNotImplemented) {
 				t.Fatalf("non-version error classified unsupported: %v", err)
 			}
 		})
@@ -140,7 +146,7 @@ func TestTimingProfilePartialGatewayRemainsOwnedAfterVerificationFailure(t *test
 		return gateway, nil
 	}
 	got, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", "zone", start)
-	if got != gateway || err == nil || !strings.Contains(err.Error(), "qualified only") || f.owned.Len() != 1 {
+	if got != gateway || err == nil || !errors.Is(err, ceph.ErrNotImplemented) || f.owned.Len() != 1 {
 		t.Fatalf("partial gateway lost: %v %v", got, err)
 	}
 	if err := f.Terminate(t.Context()); err != nil || ctr.terminations != 1 {

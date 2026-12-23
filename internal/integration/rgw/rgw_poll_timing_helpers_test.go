@@ -5,7 +5,10 @@ package rgw_test
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // pollTimingQualifiedReleases are the radosgw releases that the incremental
@@ -36,7 +39,13 @@ func pollTimingProfileOutcome(gatewayRelease string, err error) (refused bool, p
 	if err == nil {
 		return false, fmt.Errorf("Run accepted the startup timing profile on radosgw %s, which it is not qualified for", gatewayRelease)
 	}
-	if !strings.Contains(err.Error(), "qualified only") || !strings.Contains(err.Error(), "(observed "+gatewayRelease+")") {
+	var op *ceph.OperationError
+	want := ceph.ErrNotImplemented
+	major, _, _ := strings.Cut(gatewayRelease, ".")
+	if n, e := strconv.Atoi(major); e == nil && n < 18 {
+		want = ceph.ErrUnsupported
+	}
+	if !errors.As(err, &op) || op.Kind != want || op.Version != gatewayRelease || !strings.HasPrefix(op.Target, "rgw.") || op.Target == "rgw." {
 		return false, fmt.Errorf("startup timing profile on the unqualified radosgw %s failed otherwise than by its refusal: %w", gatewayRelease, err)
 	}
 	return true, nil

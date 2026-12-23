@@ -194,7 +194,7 @@ func TestOverrideTimingRefusesUnqualifiedOrUnownedTargetsBeforeWrites(t *testing
 			}
 			if reason == "version" {
 				var op *ceph.OperationError
-				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Target != "mds.fixture-1" || op.Version != "20.2.3" {
+				if !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &op) || op.Target != "mds.fixture-1" || op.Version != "20.2.3" {
 					t.Fatalf("qualification: %v", err)
 				}
 			}
