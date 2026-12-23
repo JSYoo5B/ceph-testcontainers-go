@@ -82,11 +82,7 @@ func (u *User) withBucket(ctx context.Context, name string, fn func(bucketReader
 	if !gwbase.RateLimitBucket.Valid(name) {
 		return servicehook.Invalid(errors.New("invalid RGW bucket name"))
 	}
-	user := u.base()
-	if !user.Owned() {
-		return servicehook.Invalid(errors.New("RGW user is not owned by a Ceph cluster"))
-	}
-	a, err := gwbase.Admit(ctx, user.Origin)
+	user, a, err := u.admitGateway(ctx)
 	if err != nil {
 		return err
 	}
