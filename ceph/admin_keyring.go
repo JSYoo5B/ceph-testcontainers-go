@@ -65,7 +65,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 		return invalidRequest("need a running monitor to verify client.admin")
 	}
 	if err := verifyAdminKey(ctx, mons[0].Container, entry); err != nil {
-		return safeAdminError(ctx, err, key)
+		return safeDispatchedAdminError(ctx, err, key)
 	}
 	if err := c.toolkit.lock(ctx); err != nil {
 		return err
@@ -108,7 +108,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 			return fmt.Errorf("missing container for %s", name)
 		}
 		if err := ledger.placeDaemonKeyring(ctx, ctr, "client.admin", key, "/etc/ceph/ceph.client.admin.keyring"); err != nil {
-			return fmt.Errorf("refresh %s: %w", name, safeAdminError(ctx, err, key, previous))
+			return fmt.Errorf("refresh %s: %w", name, safeDispatchedAdminError(ctx, err, key, previous))
 		}
 		return nil
 	}
@@ -167,7 +167,7 @@ func verifyAdminKey(ctx context.Context, mon testcontainers.Container, entry []b
 		}
 	}()
 	if err := mon.CopyToContainer(ctx, entry, path, 0o600); err != nil {
-		return fmt.Errorf("stage client.admin keyring: %w", classifyDocker(ctx, err))
+		return fmt.Errorf("stage client.admin keyring: %w", classifyDispatched(ctx, err))
 	}
 	code, _, err := mon.Exec(ctx, []string{"ceph", "--connect-timeout", "5", "--keyring", path, "status"})
 	if failure := adminExecError(ctx, "ceph", code, err); failure != nil {
@@ -182,7 +182,7 @@ func verifyAdminKey(ctx context.Context, mon testcontainers.Container, entry []b
 // Keep the exit status without retaining any command output.
 func adminExecError(ctx context.Context, program string, code int, err error) error {
 	if err != nil {
-		return classifyDocker(ctx, err)
+		return classifyDispatched(ctx, err)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -195,9 +195,17 @@ func adminExecError(ctx context.Context, program string, code int, err error) er
 
 // Drop the entire cause chain if an engine diagnostic echoes a credential.
 func safeAdminError(ctx context.Context, err error, keys ...string) error {
+	return hideAdminKeys(ctx, err, serviceAdminError, keys...)
+}
+
+func safeDispatchedAdminError(ctx context.Context, err error, keys ...string) error {
+	return hideAdminKeys(ctx, err, dispatchedAdminError, keys...)
+}
+
+func hideAdminKeys(ctx context.Context, err error, redact func(context.Context, error) error, keys ...string) error {
 	for _, key := range keys {
 		if key != "" && strings.Contains(err.Error(), key) {
-			return serviceAdminError(ctx, err)
+			return redact(ctx, err)
 		}
 	}
 	return err

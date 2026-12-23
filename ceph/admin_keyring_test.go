@@ -57,6 +57,8 @@ func TestVerifyAdminKeyFailures(t *testing.T) {
 		want             error
 	}{
 		{"stage", engine, nil, 0, ErrEnvironmentUnavailable},
+		{"stage reply lost", errdefs.ErrConflict, nil, 0, errdefs.ErrConflict},
+		{"probe reply lost", nil, errdefs.ErrNotFound, 0, errdefs.ErrNotFound},
 		{"timeout", nil, context.DeadlineExceeded, 0, context.DeadlineExceeded},
 		{"refused", nil, nil, 13, ErrNativeFailure},
 	} {
@@ -68,7 +70,7 @@ func TestVerifyAdminKeyFailures(t *testing.T) {
 			if !errors.Is(err, tc.want) || tc.copyErr != nil && !errors.Is(err, tc.copyErr) {
 				t.Fatalf("missing cause or category: %v", err)
 			}
-			if strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "could not authenticate") != (tc.exit != 0) {
+			if errors.Is(err, ErrInvalidRequest) || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "could not authenticate") != (tc.exit != 0) {
 				t.Fatal("unsafe or misleading verification error")
 			}
 			if len(files.removed) != 1 || files.removed[0] != files.copied[0] {
@@ -156,6 +158,9 @@ func TestAdminKeyringStateRefusalsKeepDiagnosticsHidden(t *testing.T) {
 		}
 	}
 	cause := fmt.Errorf("private: %w", errdefs.ErrConflict)
+	if err := safeDispatchedAdminError(t.Context(), cause, "private"); err == nil || classified(err) || errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("unsafe dispatch error: %v", err)
+	}
 	for _, err := range []error{serviceAdminError(t.Context(), cause), safeAdminError(t.Context(), cause, "private")} {
 		if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrEnvironmentUnavailable) || errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
 			t.Fatalf("unsafe refusal: %v", err)

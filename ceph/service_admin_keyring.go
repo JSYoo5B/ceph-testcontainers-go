@@ -81,6 +81,14 @@ const serviceAdminPath = "/etc/ceph/ceph.client.admin.keyring"
 
 // Never retain Docker diagnostics or native output from credential operations.
 func serviceAdminError(ctx context.Context, err error) error {
+	return redactAdminError(ctx, classifyDocker(ctx, err))
+}
+
+func dispatchedAdminError(ctx context.Context, err error) error {
+	return redactAdminError(ctx, classifyDispatched(ctx, err))
+}
+
+func redactAdminError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -89,11 +97,14 @@ func serviceAdminError(ctx context.Context, err error) error {
 			return cause
 		}
 	}
-	if errors.Is(err, ErrInvalidRequest) || errors.Is(classifyDocker(ctx, err), ErrInvalidRequest) {
+	if errors.Is(err, ErrInvalidRequest) {
 		return ErrInvalidRequest
 	}
-	if err != nil {
+	if errors.Is(err, ErrEnvironmentUnavailable) {
 		return ErrEnvironmentUnavailable
+	}
+	if err != nil {
+		return errors.New("admin command outcome unknown")
 	}
 	return nil
 }
@@ -127,7 +138,7 @@ func (g *adminGeneration) install(ctx context.Context, ctr testcontainers.Contai
 			result = errors.Join(result, fmt.Errorf("remove staged admin file %s: %w", path, err))
 		}
 	}()
-	if err := serviceAdminError(ctx, ctr.CopyToContainer(ctx, entry, path, 0600)); err != nil {
+	if err := dispatchedAdminError(ctx, ctr.CopyToContainer(ctx, entry, path, 0600)); err != nil {
 		return fmt.Errorf("stage admin file: %w", err)
 	}
 	if err := serviceAdminExec(ctx, ctr, "ceph", "--connect-timeout", "5", "--keyring", path, "status"); err != nil {
@@ -144,7 +155,7 @@ func serviceAdminExec(ctx context.Context, ctr testcontainers.Container, args ..
 		return err
 	}
 	code, _, err := ctr.Exec(ctx, args)
-	if err := serviceAdminError(ctx, err); err != nil {
+	if err := dispatchedAdminError(ctx, err); err != nil {
 		return err
 	}
 	return adminExecError(ctx, args[0], code, nil)
