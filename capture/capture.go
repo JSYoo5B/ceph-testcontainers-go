@@ -548,15 +548,24 @@ func (s *Session) startHelper(ctx context.Context, id string) error {
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
+	readyError := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if waitCtx.Err() != nil {
+			return fmt.Errorf("%w: tcpdump was not ready within %s", ErrFailed, readyTimeout)
+		}
+		return classifyDocker(waitCtx, err)
+	}
 	prefix := "tcpdump: listening on " + s.request.Interface + ","
 	for {
 		state, err := s.backend.state(waitCtx, helper)
 		if err != nil {
-			return classifyDocker(waitCtx, fmt.Errorf("inspect the capture helper: %w", err))
+			return readyError(fmt.Errorf("inspect the capture helper: %w", err))
 		}
 		_, stderr, err := s.backend.logs(waitCtx, helper, stderrLimit)
 		if err != nil {
-			return classifyDocker(waitCtx, fmt.Errorf("read the capture helper's output: %w", err))
+			return readyError(fmt.Errorf("read the capture helper's output: %w", err))
 		}
 		if !state.running {
 			return classifyCaptureExit(state.exitCode, stderr)
@@ -567,7 +576,7 @@ func (s *Session) startHelper(ctx context.Context, id string) error {
 			}
 			exists, err := s.backend.exists(waitCtx, helper, capturePath)
 			if err != nil {
-				return classifyDocker(waitCtx, fmt.Errorf("check the capture file: %w", err))
+				return readyError(fmt.Errorf("check the capture file: %w", err))
 			}
 			if exists {
 				break
@@ -575,10 +584,7 @@ func (s *Session) startHelper(ctx context.Context, id string) error {
 		}
 		select {
 		case <-waitCtx.Done():
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return fmt.Errorf("%w: tcpdump was not ready within %s", ErrFailed, readyTimeout)
+			return readyError(waitCtx.Err())
 		case <-time.After(pollInterval):
 		}
 	}

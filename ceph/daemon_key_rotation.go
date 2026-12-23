@@ -395,16 +395,19 @@ func (r daemonRotation) handOff(ctx context.Context, control testcontainers.Cont
 // result.
 func (r daemonRotation) commit(ctx context.Context, current, next string, removeErr error) error {
 	daemon := r.daemon
+	_, commitErr := r.call.mutate(ctx, "commit-pending")
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cleanupCancel()
-	_, commitErr := r.call.mutate(ctx, "commit-pending")
 	if commitErr != nil {
 		if settleErr := r.call.settle(cleanupCtx); settleErr != nil {
 			return errors.Join(fmt.Errorf("commit the new key of %s, which the daemon holds: %w; the commit may still apply, and the MONs accept the new key either way", daemon, commitErr), settleErr, removeErr)
 		}
 	}
 	after, readErr := authStore{r.l.conn}.keys(cleanupCtx, "get", daemon)
-	if readErr == nil && after.Key == next && after.PendingKey == "" {
+	if readErr != nil {
+		return errors.Join(fmt.Errorf("read back the commit of the new key of %s: %w; the outcome is unknown, inspect ceph auth get %s", daemon, readErr, daemon), commitErr, removeErr)
+	}
+	if after.Key == next && after.PendingKey == "" {
 		if fence := r.l.authRecords.fence(daemon); fence != nil && fence.handedKey == next {
 			fence.handedDone = true
 		}
@@ -413,10 +416,10 @@ func (r daemonRotation) commit(ctx context.Context, current, next string, remove
 	if commitErr == nil {
 		commitErr = errors.New("the MONs answered without applying it")
 	}
-	if readErr == nil && after.Key == current && after.PendingKey == next {
+	if after.Key == current && after.PendingKey == next {
 		return errors.Join(fmt.Errorf("commit the new key of %s, which the daemon holds: %w; the commit did not apply and no longer can, and the MONs accept both keys. Call RotateKey again or run ceph auth commit-pending %s", daemon, commitErr, daemon), removeErr)
 	}
-	return errors.Join(fmt.Errorf("commit the new key of %s: %w; the keys changed in an unexpected way, inspect ceph auth get %s", daemon, commitErr, daemon), readErr, removeErr)
+	return errors.Join(fmt.Errorf("commit the new key of %s: %w; the keys changed in an unexpected way, inspect ceph auth get %s", daemon, commitErr, daemon), removeErr)
 }
 
 // recordUnstopped records the supervised invocation of err in the fence when

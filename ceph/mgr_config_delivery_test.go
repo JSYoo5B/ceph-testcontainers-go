@@ -1,9 +1,12 @@
 package ceph
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -85,4 +88,21 @@ func TestMGRConfigDeliverySettlesProbeBeforeRetry(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestMGRDeliveryDeadlineRetainsProbeFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := adminSocketCluster()
+		c.Container = &adminLifetimeModel{id: "control", fail: true}
+		m := c.members.roster.manager("a")
+		m.owner, m.Container = c, &adminLifetimeModel{id: "manager"}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		err := (overrideHooks{}).WaitMGRConfigDelivery(ctx, c, "a", "marker", "1")
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "transport unavailable") {
+			t.Fatalf("wait error: %v", err)
+		}
+	})
 }

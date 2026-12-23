@@ -43,18 +43,22 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 	if manager.Container == nil || manager.terminated {
 		return nil
 	}
+	var lastProbe error
 	for {
 		state, err := manager.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect mgr.%s for configuration delivery: %w", name, err)
+			return fmt.Errorf("inspect mgr.%s for configuration delivery: %w", name, errors.Join(err, lastProbe))
 		}
 		if state != nil && !state.Paused {
 			if !state.Running && !state.Restarting {
 				return nil
 			}
-			matched, err := c.probeMGRConfigDelivery(ctx, manager, key, want)
+			matched, probeErr, err := c.probeMGRConfigDelivery(ctx, manager, key, want)
 			if err != nil {
 				return err
+			}
+			if probeErr != nil {
+				lastProbe = probeErr
 			}
 			if matched {
 				return nil
@@ -62,7 +66,7 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("wait for mgr.%s configuration delivery: %w", name, ctx.Err())
+			return fmt.Errorf("wait for mgr.%s configuration delivery: %w", name, errors.Join(ctx.Err(), lastProbe))
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
@@ -70,7 +74,7 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 
 // probeMGRConfigDelivery runs one registered admin-socket invocation with
 // c.mu held. A read failure permits retry only after confirmed cleanup.
-func (c *Container) probeMGRConfigDelivery(ctx context.Context, manager *ManagerContainer, key string, want float64) (bool, error) {
+func (c *Container) probeMGRConfigDelivery(ctx context.Context, manager *ManagerContainer, key string, want float64) (matched bool, retryErr, fatalErr error) {
 	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	runCtx, cancelCommand := context.WithCancelCause(probe)
@@ -78,14 +82,14 @@ func (c *Container) probeMGRConfigDelivery(ctx context.Context, manager *Manager
 	daemon := "mgr." + manager.DaemonName
 	inv, err := c.admitAdminSocketLocked(runCtx, manager, daemon, cancelCommand)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	data, err := c.runAdminSocketInvocation(runCtx, inv, daemon, "config", "diff")
 	var unstopped *NativeCommandUnstoppedError
 	if errors.As(err, &unstopped) {
-		return false, err
+		return false, nil, err
 	}
-	return err == nil && mgrConfigMONValue(data, key, want), nil
+	return err == nil && mgrConfigMONValue(data, key, want), err, nil
 }
 
 func mgrConfigMONValue(data []byte, key string, want float64) bool {
