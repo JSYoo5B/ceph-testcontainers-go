@@ -1,6 +1,7 @@
 package kernelowner
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -407,6 +408,51 @@ func TestPointRemovalDoesNotKeepLock(t *testing.T) {
 	}
 	if syscall.Kill(child, 0) != nil {
 		t.Fatal("the point-removal child is gone: the lock was not shown free while it runs")
+	}
+}
+
+// Hold a real flock until the first retry, then replace the path just
+// after the next open. The owner must hold the file visible to probes.
+func TestLeaseContendsWithProbeAndReopensReplacedPath(t *testing.T) {
+	e := newEngine(t)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
+	const exercise = `
+rid = "11111111-1111-1111-1111-111111111111"
+os.makedirs(LEASES)
+path = os.path.join(LEASES, rid)
+probe = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(probe, fcntl.LOCK_EX)
+real_open = os.open
+def replace_once(*args):
+    fd = real_open(*args)
+    os.unlink(path)
+    os.close(real_open(*args))
+    os.open = real_open
+    return fd
+def retry(_):
+    global probe
+    if probe is not None:
+        os.close(probe)
+        probe = None
+        os.open = replace_once
+time.sleep = retry
+def check():
+    assert probe is None and os.open is real_open and owner_live(rid)
+    prune_leases()
+    assert owner_live(rid)
+    sys.exit(0)
+signal.pause = check
+lease(rid)
+`
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-I", "-c", strings.Split(script, "if __name__ ==")[0]+exercise)
+	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("lease: %v %s", err, out)
 	}
 }
 

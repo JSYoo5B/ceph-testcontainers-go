@@ -503,6 +503,25 @@ func TestSitePartialStart(t *testing.T) {
 			harness.ZoneMemberByContainer(t, layout, receiver.GetContainerID())
 		}
 	}
+	// A peer OSD can exit without running its stop hooks. Detaching a
+	// receiver must not try to remove routes in the dead namespace.
+	extra, err := m.AddDaemon(ctx, "withdraw")
+	siteCheck(t, err)
+	osds, err := source.OSDs(ctx)
+	siteCheck(t, err)
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	siteCheck(t, err)
+	defer func() { _ = docker.Close() }()
+	_, err = docker.ContainerKill(ctx, osds[0].GetContainerID(), mobycl.ContainerKillOptions{Signal: "KILL"})
+	siteCheck(t, err)
+	siteCheck(t, extra.Stop(ctx, nil))
+	siteCheck(t, extra.Remove(ctx))
+	siteCheck(t, osds[0].Start(ctx))
+	layout, err := source.Zones(ctx)
+	siteCheck(t, err)
+	harness.ZoneMemberByContainer(t, layout, osds[0].GetContainerID())
+	harness.ZoneMemberByContainer(t, layout, receiver.GetContainerID())
+
 	if _, err := receiver.InterruptPeerLink(ctx); err != nil {
 		t.Fatal(err)
 	}

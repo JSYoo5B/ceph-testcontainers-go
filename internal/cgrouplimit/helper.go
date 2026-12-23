@@ -48,7 +48,7 @@ func HelperOptions(role string) []testcontainers.ContainerCustomizer {
 
 // Start separates image provisioning from a positively denied helper
 // configuration, so a registry refusal never proves an engine refusal.
-func Start(ctx context.Context, image, role, name string) (testcontainers.Container, error) {
+func Start(ctx context.Context, image, role, name string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
 		return nil, faulthook.ClassifyDocker(ctx, err)
@@ -68,7 +68,16 @@ func Start(ctx context.Context, image, role, name string) (testcontainers.Contai
 			return nil, fmt.Errorf("provide %s helper image: %w", name, faulthook.ClassifyDocker(ctx, err))
 		}
 	}
-	helper, err := testcontainers.Run(ctx, image, HelperOptions(role)...)
+	created, err := testcontainers.Run(ctx, image, append(HelperOptions(role), opts...)...)
+	return startResult(ctx, name, created, err)
+}
+
+func startResult(ctx context.Context, name string, created *testcontainers.DockerContainer, err error) (testcontainers.Container, error) {
+	// A typed nil would reserve the fault even though there is nothing to undo.
+	var helper testcontainers.Container
+	if created != nil {
+		helper = created
+	}
 	if ctx.Err() != nil && err != nil {
 		return helper, ctx.Err()
 	}

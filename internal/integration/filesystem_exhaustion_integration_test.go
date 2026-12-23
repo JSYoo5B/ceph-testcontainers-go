@@ -84,7 +84,21 @@ func testFilesystemExhaustion(t *testing.T, host bool) {
 	if _, err := osds[1].ExhaustFilesystem(ctx, ceph.FilesystemFill{MaxBytes: 64 << 10, Timeout: time.Second}); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("overlap: %v", err)
 	}
+	copyOfSmall := *small
+	if err := copyOfSmall.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next, err := osds[1].ExhaustFilesystem(ctx, ceph.FilesystemFill{MaxBytes: 4096, Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := small.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := next.Status(ctx); err != nil || status.Released {
+		t.Fatalf("old handle disturbed next fill: %+v %v", status, err)
+	}
+	if err := next.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
 	fill, err := osds[0].ExhaustFilesystem(ctx, ceph.FilesystemFill{MaxBytes: 512 << 20, Timeout: 30 * time.Second})

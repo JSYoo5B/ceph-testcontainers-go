@@ -90,6 +90,9 @@ func (serviceHooks) ManagerPeer(ctx context.Context, home, peer *Container, id s
 	}
 	defer b.mu.Unlock()
 	if !b.closed {
+		if err := b.retireNamespacesLocked(ctx); err != nil {
+			return err
+		}
 		if err := b.dropMember(ctx, id); err != nil {
 			return err
 		}

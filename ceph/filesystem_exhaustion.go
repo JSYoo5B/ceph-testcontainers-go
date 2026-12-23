@@ -63,10 +63,9 @@ type FilesystemExhaustionStatus struct {
 // writable layer holds the ownership record, even while the store is full.
 // Never modify its filler, keeper or volume outside this handle.
 type FilesystemExhaustion struct {
-	cluster  *Container
-	store    *capacityStore
-	token    string
-	released bool
+	cluster *Container
+	store   *capacityStore
+	token   string
 }
 
 // ExhaustFilesystem fills only this OSD's independently bounded filesystem.
@@ -196,7 +195,7 @@ func (s *capacityStore) check(ctx context.Context) (err error) {
 
 func (s *capacityStore) run(ctx context.Context, mode, token string, fill FilesystemFill) ([]byte, error) {
 	return command(ctx, s.storage.keeper, "python3", "/tc/capacity.py", mode, capacityPath, token,
-		strconv.FormatInt(fill.MaxBytes, 10), strconv.FormatFloat(fill.Timeout.Seconds(), 'f', 3, 64), strconv.FormatInt(s.storage.size, 10))
+		strconv.FormatInt(fill.MaxBytes, 10), strconv.FormatFloat(fill.Timeout.Seconds(), 'f', -1, 64), strconv.FormatInt(s.storage.size, 10))
 }
 
 // Status reads the keeper's allocation record. A running writer, lost result
@@ -227,7 +226,8 @@ func (f *FilesystemExhaustion) Status(ctx context.Context) (FilesystemExhaustion
 // Release fences late fill requests, waits for confirmed writer closure by a
 // nonblocking process lock, and unlinks only the recorded inode. Busy, foreign
 // or uncertain cleanup retains ownership for retry. It never restarts a daemon
-// or deletes its data. A successful Terminate also settles this handle.
+// or deletes its data. Copies share one reservation. A successful Terminate
+// also settles this handle.
 //
 //purpose:lifetime
 func (f *FilesystemExhaustion) Release(ctx context.Context) error {
@@ -238,7 +238,7 @@ func (f *FilesystemExhaustion) Release(ctx context.Context) error {
 		return err
 	}
 	defer f.cluster.mu.Unlock()
-	if f.released || f.store.storage.volumeRemoved {
+	if f.store.filler == nil || f.store.filler.token != f.token || f.store.storage.volumeRemoved {
 		return nil
 	}
 	if err := f.store.check(ctx); err != nil {
@@ -247,9 +247,6 @@ func (f *FilesystemExhaustion) Release(ctx context.Context) error {
 	if _, err := f.store.run(ctx, "release", f.token, FilesystemFill{Timeout: time.Second}); err != nil {
 		return err
 	}
-	f.released = true
-	if f.store.filler == f {
-		f.store.filler = nil
-	}
+	f.store.filler = nil
 	return nil
 }

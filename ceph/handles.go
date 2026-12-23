@@ -223,7 +223,7 @@ func (o *OSDContainer) SetIn(ctx context.Context, in bool) error {
 // mon_osd_down_out_interval; hold noout to keep it in.
 //
 // Detach admits the native identity and refuses an OSD that a network
-// profile, network interruption, container pause, or CPU, I/O or memory limit
+// profile, network interruption, container pause or crash fault, or CPU, I/O or memory limit
 // lease still holds, because the lease's undo needs the container Detach
 // removes; restore such leases first. A lease that has completed does not
 // count. Detach then fences the instance against new native commands, drains

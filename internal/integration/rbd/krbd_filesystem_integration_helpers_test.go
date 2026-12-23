@@ -807,6 +807,16 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 		config krbd.Config
 		kind   error
 	}{
+		"missing pool": {ctx, func() krbd.Config {
+			c := fsConfig(cluster, identity, "fresh", freshFilesystem())
+			c.Pool = "missing-pool"
+			return c
+		}(), ceph.ErrInvalidRequest},
+		"missing namespace": {ctx, func() krbd.Config {
+			c := fsConfig(cluster, identity, "fresh", freshFilesystem())
+			c.Namespace = "missing-namespace"
+			return c
+		}(), ceph.ErrInvalidRequest},
 		"existing image": {ctx, fsConfig(cluster, identity, "existing", freshFilesystem()), ceph.ErrInvalidRequest},
 		"formatter without mkfs": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Ext4{SizeMiB: 64, FormatImage: fsConsumerImage}),
 			ceph.ErrImageCapability},

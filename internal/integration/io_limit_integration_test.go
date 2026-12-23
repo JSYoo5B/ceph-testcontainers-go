@@ -249,6 +249,10 @@ func TestIOLimitLiveOSD(t *testing.T) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := fault.ApplyIOLimit(ctx, cluster, osd, fault.IOLimit{ReadIOPS: 128}); err != nil {
+		t.Fatal(err)
+	}
+	checkLimitHelperRemoval(t, ctx, cluster, client, osd, "io-limit-helper")
 }
 
 func TestIOLimitNativeOwnership(t *testing.T) {

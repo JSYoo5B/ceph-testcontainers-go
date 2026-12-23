@@ -299,6 +299,9 @@ func TestDetachRefusesBeforeStoppingTheOSD(t *testing.T) {
 			if err == nil || detached != nil {
 				t.Fatal("detach admitted", scenario)
 			}
+			if scenario == "container pause" && !strings.Contains(err.Error(), "container pause or crash fault") {
+				t.Fatalf("ambiguous fault: %v", err)
+			}
 			if (scenario == "without volume storage" || scenario == "network delay" || scenario == "container pause") && !errors.Is(err, ErrInvalidRequest) {
 				t.Fatalf("%s: expected an invalid request, got %v", scenario, err)
 			}

@@ -348,6 +348,13 @@ func (c *Container) info(ctx context.Context, op, pool, namespace, name, id stri
 		return nil, err
 	}
 	if result.ExitCode == enoent {
+		image := name
+		if id != "" {
+			image = "with id " + id
+		}
+		if !missingImageScope(result, pool, namespace) && !slices.Contains(strings.Split(string(result.Stderr), "\n"), "rbd: error opening image "+image+": (2) No such file or directory") {
+			return nil, rbdFailure(op, "info", result)
+		}
 		return nil, nil
 	}
 	if result.ExitCode != 0 {
@@ -971,6 +978,9 @@ func (c *Container) removeImage(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	if o.removed {
+		return nil
+	}
 	if !slices.ContainsFunc(trash, func(e trashEntry) bool { return e.ID == p.ID }) {
 		if err := c.trashOwned(ctx, op); err != nil || o.removed {
 			return err
@@ -1010,6 +1020,10 @@ func (c *Container) resolveCreate(ctx context.Context, op string) error {
 	if err != nil {
 		return err
 	}
+	if missingImageScope(listed, p.Pool, p.Namespace) {
+		o.uncertain, o.removed = false, true
+		return nil
+	}
 	if listed.ExitCode != 0 {
 		return rbdFailure(op, "ls", listed)
 	}
@@ -1018,6 +1032,22 @@ func (c *Container) resolveCreate(ctx context.Context, op string) error {
 	}
 	o.uncertain, o.removed = false, true
 	return nil
+}
+
+// Exit status 2 alone can also mean a missing keyring or monitor map.
+func missingImageScope(result supervised.Result, pool, namespace string) bool {
+	if result.ExitCode != enoent {
+		return false
+	}
+	for line := range strings.Lines(string(result.Stderr)) {
+		line = strings.TrimSpace(line)
+		if line == "rbd: error opening pool '"+pool+"': (2) No such file or directory" ||
+			line == "rbd: error opening default pool '"+pool+"'" ||
+			(namespace != "" && line == "rbd: namespace '"+namespace+"' does not exist.") {
+			return true
+		}
+	}
+	return false
 }
 
 type trashEntry struct {
@@ -1030,6 +1060,10 @@ func (c *Container) trash(ctx context.Context, op, pool, namespace string) ([]tr
 	listed, err := c.rbd(ctx, op, append([]string{"trash", "ls", "--format", "json"}, poolArgs(pool, namespace)...)...)
 	if err != nil {
 		return nil, err
+	}
+	if missingImageScope(listed, pool, namespace) {
+		c.owned.removed = true
+		return nil, nil
 	}
 	var entries []trashEntry
 	if listed.ExitCode != 0 {
@@ -1107,6 +1141,9 @@ func (c *Container) trashOwned(ctx context.Context, op string) error {
 	after, err := c.trash(ctx, op, p.Pool, p.Namespace)
 	if err != nil {
 		return err
+	}
+	if o.removed {
+		return nil
 	}
 	if !slices.ContainsFunc(after, func(e trashEntry) bool { return e.ID == p.ID }) {
 		return retained(op, "rbd trash mv %s moved an image other than the fixture's %s; trash entries of that name were not restored", spec, p.ID)

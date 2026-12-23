@@ -418,6 +418,29 @@ func TestTerminateKeepsUnknownTrashMove(t *testing.T) {
 	}
 }
 
+func TestTerminateMissingFilesystemScope(t *testing.T) {
+	for message, absent := range map[string]bool{
+		"rbd: error opening pool 'krbd': (2) No such file or directory":                                                            true,
+		"rbd: error opening default pool 'krbd'\nEnsure that the default pool has been created or specify an alternate pool name.": true,
+		"rbd: namespace 'ns' does not exist.":                                                                                      true,
+		"rbd: namespace 'other' does not exist.":                                                                                   false,
+		"unable to find a keyring: (2) No such file or directory":                                                                  false,
+		"monclient: get_monmap_and_config cannot identify monitors to contact":                                                     false,
+	} {
+		for _, uncertain := range []bool{true, false} {
+			c := &Container{Container: &failingHelper{}, released: true, owned: ownedImage{started: true, uncertain: uncertain, reserved: "ctg-fs-x"},
+				Prepared: PreparedImage{Pool: "krbd", Namespace: "ns", ID: "c1"},
+				runRBD: func(args []string) (supervised.Result, error) {
+					return supervised.Result{ExitCode: 2, Stderr: []byte(message)}, nil
+				}}
+			err := c.Terminate(t.Context())
+			if (err == nil) != absent || c.helperOff != absent || c.owned.removed != absent || (!absent && !errors.Is(err, ceph.ErrNativeFailure)) {
+				t.Fatalf("%q uncertain=%t: removed=%t helperOff=%t err=%v", message, uncertain, c.owned.removed, c.helperOff, err)
+			}
+		}
+	}
+}
+
 func TestFilesystemCarrier(t *testing.T) {
 	type wrapped struct{ Filesystem }
 	for _, value := range []Filesystem{(*Ext4)(nil), wrapped{Ext4{SizeMiB: 64, FormatImage: "formatter"}}} {
