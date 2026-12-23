@@ -1,0 +1,243 @@
+//go:build all || (integration && features)
+
+package rgw_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/notification"
+	tc "github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	"github.com/testcontainers/testcontainers-go/network"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+type eventBroker struct {
+	tc.Container
+	kind, endpoint, management, password string
+}
+
+func startBroker(t *testing.T, ctx context.Context, c *ceph.Container, host bool, kind string) eventBroker {
+	b := eventBroker{kind: kind}
+	var opts []tc.ContainerCustomizer
+	if !host {
+		opts = append(opts, network.WithNetworkName([]string{kind}, harness.StaticFacts(c).NetworkName))
+	}
+	image := "apache/kafka:4.4.0"
+	if kind == "kafka" {
+		addr := "kafka:9092"
+		if host {
+			local, binding := servicePort(t, "9092")
+			addr = local
+			opts = append(opts, tc.WithExposedPorts("9092/tcp"), binding)
+		}
+		b.endpoint = "kafka://" + addr
+		opts = append(opts, tc.WithEnv(map[string]string{
+			"KAFKA_NODE_ID": "1", "KAFKA_PROCESS_ROLES": "broker,controller",
+			"KAFKA_LISTENERS":                      "PLAINTEXT://:9092,CONTROLLER://:9093,LOCAL://:9094",
+			"KAFKA_ADVERTISED_LISTENERS":           "PLAINTEXT://" + addr + ",LOCAL://localhost:9094",
+			"KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,LOCAL:PLAINTEXT",
+			"KAFKA_CONTROLLER_LISTENER_NAMES":      "CONTROLLER", "KAFKA_CONTROLLER_QUORUM_VOTERS": "1@localhost:9093",
+			"KAFKA_INTER_BROKER_LISTENER_NAME": "LOCAL", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "1", "KAFKA_NUM_PARTITIONS": "1",
+		}), tc.WithWaitStrategy(wait.ForLog("Kafka Server started")))
+	} else {
+		image = "rabbitmq:4.4.2-management-alpine"
+		addr := "rabbit:5672"
+		if host {
+			local, binding := servicePort(t, "5672")
+			addr = local
+			opts = append(opts, tc.WithExposedPorts("5672/tcp"), binding)
+		}
+		local, binding := servicePort(t, "15672")
+		b.management = "http://" + local + "/api/"
+		b.password = rand.Text()
+		b.endpoint = "amqp://tester:" + b.password + "@" + addr + "/"
+		opts = append(opts, tc.WithExposedPorts("15672/tcp"), binding, tc.WithEnv(map[string]string{"RABBITMQ_DEFAULT_USER": "tester", "RABBITMQ_DEFAULT_PASS": b.password}), tc.WithWaitStrategy(wait.ForHTTP("/api/overview").WithPort("15672/tcp").WithBasicAuth("tester", b.password)))
+	}
+	var err error
+	b.Container, err = tc.Run(ctx, image, opts...)
+	tc.CleanupContainer(t, b.Container)
+	if err != nil {
+		t.Fatalf("start %s broker", kind)
+	}
+	return b
+}
+
+func (b eventBroker) rabbit(t *testing.T, ctx context.Context, method, path, body string) []byte {
+	req, err := http.NewRequestWithContext(ctx, method, b.management+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal("build management request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.SetBasicAuth("tester", b.password)
+	resp := harness.RGWBackendDo(t, http.DefaultClient, req)
+	if resp.Code < 200 || resp.Code >= 300 {
+		t.Fatalf("RabbitMQ %s: HTTP %d", path, resp.Code)
+	}
+	return resp.Body
+}
+
+func (b eventBroker) kafka(t *testing.T, ctx context.Context, tool, topic string, args ...string) []byte {
+	cmd := []string{"/opt/kafka/bin/kafka-" + tool + ".sh", "--bootstrap-server", "localhost:9094", "--topic", topic}
+	code, out, err := b.Exec(ctx, append(cmd, args...), tcexec.Multiplexed())
+	if err != nil || code != 0 {
+		t.Fatalf("Kafka %s exit %d", tool, code)
+	}
+	data, err := io.ReadAll(out)
+	if err != nil {
+		t.Fatal("read Kafka output")
+	}
+	return data
+}
+
+func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPClient, name string, persistent bool, want int) string {
+	form := url.Values{"Name": {name}, "Attributes.entry.1.key": {"push-endpoint"}, "Attributes.entry.1.value": {b.endpoint}, "Attributes.entry.2.key": {"persistent"}, "Attributes.entry.2.value": {"false"}}
+	if persistent {
+		form.Set("Attributes.entry.2.value", "true")
+		form.Set("Attributes.entry.3.key", "retry_sleep_duration")
+		form.Set("Attributes.entry.3.value", "1")
+	}
+	if b.kind == "rabbit" {
+		form.Set("Attributes.entry.4.key", "amqp-exchange")
+		form.Set("Attributes.entry.4.value", "amq.direct")
+	}
+	body := serviceAction(t, ctx, s, "s3", "CreateTopic", form, want)
+	if want == 400 {
+		if !bytes.Contains(body, []byte("secure transport")) {
+			t.Fatal("expected cleartext credentials refusal")
+		}
+		return ""
+	}
+	var result struct {
+		ARN string `xml:"CreateTopicResult>TopicArn"`
+	}
+	if xml.Unmarshal(body, &result) != nil || !strings.HasSuffix(result.ARN, ":"+name) {
+		t.Fatal("expected topic ARN")
+	}
+	return result.ARN
+}
+
+func (b eventBroker) messages(t *testing.T, ctx context.Context, name string) []string {
+	var messages []string
+	if b.kind == "kafka" {
+		data := b.kafka(t, ctx, "console-consumer", name, "--partition", "0", "--offset", "earliest", "--timeout-ms", "3000")
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "{") {
+				messages = append(messages, line)
+			}
+		}
+	} else {
+		data := b.rabbit(t, ctx, "POST", "queues/%2F/"+name+"/get", `{"count":100,"ackmode":"ack_requeue_false","encoding":"auto"}`)
+		var records []struct{ Payload string }
+		if json.Unmarshal(data, &records) != nil {
+			t.Fatal("decode RabbitMQ deliveries")
+		}
+		for _, record := range records {
+			messages = append(messages, record.Payload)
+		}
+	}
+	return messages
+}
+
+func (b eventBroker) requireEvents(t *testing.T, ctx context.Context, name string, want ...string) {
+	t.Helper()
+	seen := map[string]bool{}
+	deadline, stop := context.WithTimeout(ctx, 2*time.Minute)
+	defer stop()
+	for {
+		for _, message := range b.messages(t, deadline, name) {
+			var event struct {
+				Records []struct {
+					EventName string
+					S3        struct {
+						Bucket struct{ Name string }
+						Object struct{ Key string }
+					}
+				}
+			}
+			if json.Unmarshal([]byte(message), &event) != nil || len(event.Records) == 0 {
+				t.Fatal("decode notification")
+			}
+			for _, r := range event.Records {
+				key, err := url.QueryUnescape(r.S3.Object.Key)
+				if err != nil || r.S3.Bucket.Name != name || !strings.HasPrefix(key, "in/") {
+					t.Fatal("unexpected notification bucket or key")
+				}
+				seen[r.EventName+" "+key] = true
+			}
+		}
+		complete := true
+		for _, e := range want {
+			complete = complete && seen[e]
+		}
+		if complete {
+			return
+		}
+		select {
+		case <-deadline.Done():
+			t.Fatalf("%s: missing expected events, saw %v", name, seen)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func brokerQueue(t *testing.T, ctx context.Context, g *rgw.Gateway, name string, want uint64) {
+	_, err := harness.Observe(ctx, time.Minute, 10*time.Second, time.Second, func(probe context.Context) (uint64, bool, error) {
+		q, err := notification.Queue(probe, g, notification.Topic{Name: name}, notification.Sample{})
+		return q.Stats.Entries, err == nil && q.Stats.Entries == want, err
+	})
+	if err != nil {
+		t.Fatalf("%s: expected %d queue entries", name, want)
+	}
+}
+
+func testBrokerNotifications(t *testing.T, host bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	c := serviceCluster(t, host)
+	g, s := serviceGateway(t, ctx, c)
+	for _, kind := range []string{"kafka", "rabbit"} {
+		t.Run(kind, func(t *testing.T) {
+			b := startBroker(t, ctx, c, host, kind)
+			if kind == "rabbit" {
+				b.topic(t, ctx, s, "rabbit-direct", false, 400)
+				serviceSetting(t, ctx, c, "rgw_allow_notification_secrets_in_cleartext", "true")
+				restartNotificationGateway(t, ctx, g, &s)
+			}
+			for _, mode := range []string{"direct", "persistent"} {
+				name := kind + "-" + mode
+				if kind == "rabbit" {
+					b.rabbit(t, ctx, "PUT", "queues/%2F/"+name, `{"durable":true,"auto_delete":false,"arguments":{}}`)
+					b.rabbit(t, ctx, "POST", "bindings/%2F/e/amq.direct/q/"+name, `{"routing_key":"`+name+`","arguments":{}}`)
+				} else {
+					b.kafka(t, ctx, "topics", name, "--create", "--partitions", "1", "--replication-factor", "1")
+				}
+				arn := b.topic(t, ctx, s, name, mode == "persistent", 200)
+				bucket := "/" + name
+				s.Request(t, ctx, "PUT", bucket, nil, 200)
+				config := "<NotificationConfiguration>" + notificationRule(mode, arn, "in/") + "</NotificationConfiguration>"
+				harness.S3FeatureRequest(t, ctx, s, "PUT", bucket+"?notification", []byte(config), nil, 200)
+				s.Request(t, ctx, "PUT", bucket+"/in/a", []byte("data"), 200)
+				s.Request(t, ctx, "PUT", bucket+"/out/b", nil, 200)
+				s.Request(t, ctx, "DELETE", bucket+"/in/a", nil, 204)
+				b.requireEvents(t, ctx, name, "ObjectCreated:Put in/a", "ObjectRemoved:Delete in/a")
+				if mode == "persistent" {
+					brokerQueue(t, ctx, g, name, 0)
+				}
+			}
+		})
+	}
+}

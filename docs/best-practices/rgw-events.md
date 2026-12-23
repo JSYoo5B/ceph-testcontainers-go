@@ -239,3 +239,46 @@ eventually(t, 2*time.Minute, func() bool {
 - `Queue` only reads: it never changes or removes the topic, which stays the
   SUT's. Account-owned topics are not selected by a tenant; read them with
   `Gateway.Admin`.
+
+## Deliver notifications to a broker
+
+[Broker notification test](../../internal/integration/rgw/rgw_brokers_integration_helpers_test.go)
+runs a single Kafka broker and RabbitMQ on isolated test networks. For
+each broker create a direct topic (`persistent=false`) and a persistent
+one (`persistent=true`, `retry_sleep_duration=1`). Register one bucket
+rule per topic for creates and deletes under `in/`. Put `in/a`, put
+`out/b`, then delete `in/a`. Read the broker independently and match
+the bucket, key and event names. Use the delete as a later matching
+event before concluding that the filter excluded `out/b`. For a
+persistent topic also check that `notification.Queue` drains.
+
+### Kafka
+
+Start `apache/kafka:4.4.0` with one partition per topic. Set
+`KAFKA_ADVERTISED_LISTENERS` to advertise the address RGW can use,
+such as `PLAINTEXT://kafka:9092` on the bridge or the published
+loopback port for host RGW. Give the in-container console consumer
+a separate local listener. Create a Kafka topic with exactly the RGW
+topic name. Set `push-endpoint` to `kafka://` followed by the gateway's
+broker address. Read partition zero from the earliest offset.
+
+Even a nonexistent broker can yield HTTP 200 from `CreateTopic`. Check
+actual delivery. Allow time for the first direct publish. In the initial
+bridge experiment its PUT took about three seconds and later ones about
+20 ms.
+
+### RabbitMQ
+
+Start `rabbitmq:4.4.2-management-alpine` with a dedicated random password.
+RabbitMQ normally limits `guest` to local connections. Use an AMQP URL
+with the test user's credentials and keep it out of logs. Set
+`amqp-exchange` to an existing exchange such as `amq.direct`. Before
+publishing, bind a durable queue to that exchange with the RGW topic
+name as the routing key. Read the queue through the management API.
+
+By default RGW refuses credentials in a topic submitted over plain HTTP
+with HTTP 400. Use a gateway with `Config.TLS` for a secure request.
+The isolated test first checks the refusal, then sets
+`rgw_allow_notification_secrets_in_cleartext=true` with
+`override.SetConfig` and restarts the gateway before repeating the
+request. Keep that exception confined to the test.

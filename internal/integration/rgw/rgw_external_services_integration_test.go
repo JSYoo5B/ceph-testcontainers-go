@@ -15,3 +15,9 @@ func TestRGWWebIdentity(t *testing.T) {
 		t.Run(mode.Name, func(t *testing.T) { testWebIdentity(t, mode.Host) })
 	}
 }
+
+func TestRGWBrokerNotifications(t *testing.T) {
+	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+		t.Run(mode.Name, func(t *testing.T) { testBrokerNotifications(t, mode.Host) })
+	}
+}
