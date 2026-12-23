@@ -142,6 +142,7 @@ func (c *rgwLifecycleContainer) Terminate(context.Context, ...testcontainers.Ter
 
 type rgwLifecycleCLI struct {
 	testcontainers.Container
+	unavailable        bool
 	removed, committed bool
 	calls              [][]string
 	terminates         int
@@ -157,6 +158,9 @@ func (c *rgwLifecycleCLI) Exec(ctx context.Context, args []string, opts ...tcexe
 	data := ""
 	switch {
 	case strings.Contains(cmd, "period get"):
+		if c.unavailable {
+			return 1, bytes.NewReader(nil), nil
+		}
 		data = rgwTwoGroups
 		if c.committed {
 			data = rgwAfterRemoveB
@@ -242,5 +246,21 @@ func TestRGWRemovalRetriesReloadAndCleanupWithoutDeletingData(t *testing.T) {
 	}
 	if _, err := f.AddZone(t.Context(), "image", ZoneConfig{Name: "b"}); err == nil || !strings.Contains(err.Error(), "retain configuration") {
 		t.Fatalf("detached storage was adopted as fresh: %v", err)
+	}
+}
+
+func TestRemovalRequiresLeavingZonePeriod(t *testing.T) {
+	f, master, _, leaving, _ := rgwRemovalFixture()
+	unavailable := &rgwLifecycleCLI{unavailable: true}
+	f.realm.destinationClient = unavailable
+	if err := f.RemoveZone(t.Context(), "b"); err == nil || len(unavailable.calls) == 0 {
+		t.Fatalf("unreadable leaving period: %v", err)
+	}
+	if leaving.stops != 0 || master.removed || master.committed || len(f.topology.removed) != 0 {
+		t.Fatal("removal began without ruling out a newer promotion")
+	}
+	f.realm.destinationClient = master
+	if err := f.RemoveZone(t.Context(), "b"); err != nil {
+		t.Fatal(err)
 	}
 }

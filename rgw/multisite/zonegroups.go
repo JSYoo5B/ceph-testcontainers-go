@@ -114,6 +114,9 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 // propagates the new period, then removes that zone's owned gateway and CLI.
 // It preserves the original pair fields after removal; use Zones for current
 // membership.
+// Every attached zone, including the leaving zone, must be able to read
+// its committed period. If its storage cluster is unavailable, removal
+// stops before detachment because that zone may hold a newer promotion.
 // The realm, zone configuration, users, pools and stored objects remain in its
 // storage cluster; this is not a destructive zone/pool purge. Detached names and
 // clusters cannot be adopted through AddZone. The final zone of a group and any
