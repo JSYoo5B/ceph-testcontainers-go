@@ -400,7 +400,13 @@ before changing membership, registering an OSD or creating a pool.
 | Remove a MON | Add its successor in the same zone first. `MonitorContainer.Remove` refuses the tiebreaker and the last MON of a data zone before stopping either. |
 | Add an OSD | Give `AddOSD` a placement in a data zone. Missing, unknown and tiebreaker zones are refused. Keep the tiebreaker available during registration. |
 | Create a pool | Use the replicated policy above. `CreatePool` refuses creation while degraded or recovering. On Squid and Tentacle a pool created natively during degradation can stay at size 2 after recovery. |
-| Remove a pool | `Pool.Remove` checks the name and native ID recorded by `CreatePool` or `WithPools`. It keeps the shared rule and refuses other pools on it, including `.mgr`. |
+| Remove a pool | `Pool.Remove` checks the name and native ID of the fixture-created pool. It keeps the shared rule and refuses other pools on it, including `.mgr`. |
+
+If `CreatePool` returns a handle with an error before the native ID is
+known, use that handle or its copy for cleanup. A fresh lookup cannot
+claim a pending creation. Keep the name reserved until cleanup finishes.
+If deletion succeeds but its reply or the permission restoration fails,
+retry `Remove` on the same handle to finish cleanup.
 
 Adding d before removing a leaves four MONs. Losing site a at that point
 leaves only two votes. Remove a before testing the outage so that b and c

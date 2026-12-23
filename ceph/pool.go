@@ -101,7 +101,9 @@ type poolIdentity struct {
 // creation was attempted; inspect them or terminate the disposable cluster.
 // That Pool may not know the native ID of its pool yet: it then binds to the
 // pool of its name at its first successful operation, so use it only to clean
-// up. A Pool returned without an error is always bound to its native pool.
+// up. In stretch mode only that handle or a copy can bind a pending
+// creation. Do not reuse the name before cleanup. A Pool returned without
+// an error is always bound to its native pool.
 // It never deletes data after a partial command failure. Use WaitForClean before
 // application I/O. For RBD, create images in a replicated metadata pool and pass
 // the EC pool as data_pool in the native client (or --data-pool to the RBD CLI).
@@ -207,7 +209,9 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 			commands = append(commands, []string{"osd", "pool", "set", pool.Name, "allow_ec_overwrites", "true"})
 		}
 	} else if c.settings.zones.stretch() {
-		commands = append(commands, []string{"osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off"})
+		if err := c.createStretchPool(ctx, pool, pg); err != nil {
+			return pool, err
+		}
 	} else {
 		rule := replicatedCRUSHRuleCommand(config.placement(), pool.CRUSHRule)
 		commands = append(commands,
@@ -234,17 +238,6 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		if _, err := c.conn().ceph(ctx, args...); err != nil {
 			return pool, fmt.Errorf("create pool %q: %w", pool.Name, err)
 		}
-		// Bind immediately after creating the shared-rule pool. A later
-		// application or flag failure must still leave it removable.
-		if c.settings.zones.stretch() && !pool.ident.bound {
-			if err := c.bindCreatedPool(ctx, pool); err != nil {
-				return pool, err
-			}
-			if c.stretchPools == nil {
-				c.stretchPools = make(stretchPoolOwners)
-			}
-			c.stretchPools[pool.Name] = pool.ident.id
-		}
 	}
 	if pool.ident.bound {
 		return pool, nil
@@ -252,10 +245,39 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 	return pool, c.bindCreatedPool(ctx, pool)
 }
 
+// Share the creation handle's identity before dispatch. A lost reply or a
+// failed ID read can then be settled by the handle's first successful use.
+// The caller holds c.mu and has checked that the name is free.
+func (c *Container) createStretchPool(ctx context.Context, pool *Pool, pg string) error {
+	if c.stretchPools == nil {
+		c.stretchPools = make(stretchPoolOwners)
+	}
+	c.stretchPools[pool.Name] = pool.ident
+	_, err := c.conn().ceph(ctx, "osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off")
+	if err != nil {
+		var failure *NativeFailure
+		if errors.As(err, &failure) || errors.Is(err, ErrImageCapability) || errors.Is(err, ErrInvalidRequest) {
+			delete(c.stretchPools, pool.Name)
+		} else if ctx.Err() == nil {
+			// Never replay a create with an uncertain result. Pin its ID
+			// if visible, or retire the attempt on confirmed absence.
+			states, readErr := (poolCatalog{c.conn()}).states(ctx)
+			if readErr == nil {
+				index := slices.IndexFunc(states, func(state PoolState) bool { return state.Name == pool.Name })
+				if index < 0 {
+					delete(c.stretchPools, pool.Name)
+				} else {
+					pool.ident.bound, pool.ident.id = true, states[index].ID
+				}
+			}
+		}
+		return fmt.Errorf("create pool %q: %w", pool.Name, err)
+	}
+	return c.bindCreatedPool(ctx, pool)
+}
+
 func (c *Container) bindCreatedPool(ctx context.Context, pool *Pool) error {
-	// A successful result always identifies its native pool. If the ID cannot
-	// be read, the pool exists but no handle may claim it by name later, so
-	// the result is an error that still carries the handle for cleanup.
+	// If the read fails, return the unbound handle for cleanup.
 	state, err := poolCatalog{c.conn()}.state(ctx, pool.Name)
 	if err != nil {
 		return fmt.Errorf("pool %q was created but its native ID could not be read; the handle is not bound to the pool and binds to the pool of that name at its first successful operation: %w", pool.Name, err)

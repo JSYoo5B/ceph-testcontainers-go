@@ -104,15 +104,23 @@ func TestStretchPoolRemovalChecksNativeIdentity(t *testing.T) {
 	f.Pools[1].Rule = 0
 	c := removalCluster(f)
 	c.settings = stretchChangeOptions(t)
-	c.stretchPools = stretchPoolOwners{"data": int64(f.Pools[1].ID) + 1}
+	c.stretchPools = stretchPoolOwners{"data": {bound: true, id: int64(f.Pools[1].ID) + 1}}
 	for _, name := range []string{".mgr", "data"} {
-		expectStretchRefusal(t, poolHandle(t, t.Context(), c, name).Remove(t.Context()))
+		lookup, err := c.Pool(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectStretchRefusal(t, lookup.Remove(t.Context()))
 		if !f.HasPool(name) || f.AllowDelete != nil {
 			t.Fatalf("refusal changed %s", f)
 		}
 	}
-	c.stretchPools["data"] = int64(f.Pools[1].ID)
-	if err := poolHandle(t, t.Context(), c, "data").Remove(t.Context()); err != nil {
+	c.stretchPools["data"].id = int64(f.Pools[1].ID)
+	lookup, err := c.Pool(t.Context(), "data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lookup.Remove(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if f.HasPool("data") || !f.HasPool(".mgr") || !f.HasRule(stretchRuleName) || !f.HasRule("tc-data-replicated") || len(c.stretchPools) != 0 {
@@ -130,7 +138,7 @@ func TestStretchPoolBindsBeforeApplicationFailure(t *testing.T) {
 		c.fleet.osdHandles.get(id).placement.Host = daemonName(id)
 	}
 	p, err := c.CreatePool(t.Context(), PoolConfig{Name: "fixture", Application: "rados"})
-	if err == nil || p == nil || !p.ident.bound || p.ident.id != 9 || c.stretchPools[p.Name] != 9 || strings.Join(ctl.Calls[len(ctl.Calls)-1], " ") != ctl.Fail {
+	if err == nil || p == nil || !p.ident.bound || p.ident.id != 9 || !c.stretchPools.matches(p.Name, 9) || strings.Join(ctl.Calls[len(ctl.Calls)-1], " ") != ctl.Fail {
 		t.Fatalf("partial pool lost its identity: %v %v %v", p, err, ctl.Calls)
 	}
 }

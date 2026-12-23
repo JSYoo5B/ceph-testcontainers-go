@@ -169,6 +169,9 @@ func (p *Pool) matchLocked(name string, id int64) error {
 	switch {
 	case id < 0:
 	case !p.ident.bound:
+		if p.owner.settings.zones.stretch() && p.owner.stretchPools[name] != p.ident {
+			return invalid(fmt.Errorf("%w: stretch mode creation of pool %q is no longer pending", errStalePool, name))
+		}
 		p.ident.bound, p.ident.id = true, id
 	case p.ident.id != id:
 		return invalid(fmt.Errorf("%w: pool %q was replaced by another pool (native ID %d, this handle identifies %d)", errStalePool, name, id, p.ident.id))
@@ -752,7 +755,7 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 // mirroring that use it first. mon_allow_pool_delete is enabled in the
 // central database only while the pool is removed and then restored; a local
 // config file that sets it to false blocks removal. In stretch mode the
-// fixture checks the native ID recorded at creation and keeps the shared
+// fixture checks the native ID bound to the creation handle and keeps the shared
 // rule. Otherwise ownership is recognized by
 // the pool's tc-<name>-replicated or tc-<name>-ec CRUSH rule, so a pool that
 // SetPlacement moved to another rule is refused until it moves back;

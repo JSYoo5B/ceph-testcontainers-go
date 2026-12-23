@@ -19,7 +19,13 @@ var allowPoolDeleteSetting = ConfigSetting{Section: "mon", Name: "mon_allow_pool
 var errPoolMissing = errors.New("pool does not exist")
 
 // A name can be reused. A shared rule alone also matches service pools.
-type stretchPoolOwners map[string]int64
+// Only the creating handle and its copies can bind an outstanding attempt.
+type stretchPoolOwners map[string]*poolIdentity
+
+func (owners stretchPoolOwners) matches(name string, id int64) bool {
+	owner := owners[name]
+	return owner != nil && owner.bound && owner.id == id
+}
 
 // removePool is called with c.mu held. With skipForeign, a pool that the
 // fixture did not create is left alone instead of being reported.
@@ -50,6 +56,15 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 	if stretch {
 		// No per-pool resources belong to us, even if their names match.
 		if index < 0 {
+			// The delete may have committed before its reply or the
+			// permission restoration failed. Only settle the recorded ID.
+			if handle.ident.bound && c.stretchPools.matches(name, handle.ident.id) {
+				delete(c.stretchPools, name)
+				return nil
+			}
+			if !handle.ident.bound && c.stretchPools[name] == handle.ident {
+				delete(c.stretchPools, name)
+			}
 			return invalid(fmt.Errorf("pool %q: %w", name, errPoolMissing))
 		}
 	} else {
@@ -71,8 +86,7 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 		}
 		rule := rules[pool.CRUSHRule]
 		if stretch {
-			id, owned := c.stretchPools[name]
-			if !owned || id != pool.ID || rule != stretchRuleName {
+			if !c.stretchPools.matches(name, pool.ID) || rule != stretchRuleName {
 				if skipForeign {
 					return nil
 				}
