@@ -85,12 +85,12 @@ func (s *startupIdentity) removeLabeledContainers(ctx context.Context, retainedA
 	}
 	docker, err := newClient(ctx)
 	if err != nil {
-		return fmt.Errorf("list the cluster's containers: %w", err)
+		return fmt.Errorf("list the cluster's containers: %w", classifyDocker(ctx, err))
 	}
 	defer func() { _ = docker.Close() }()
 	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("label", clusterOwnerLabel+"="+s.owner)})
 	if err != nil {
-		return fmt.Errorf("list the cluster's containers: %w", err)
+		return fmt.Errorf("list the cluster's containers: %w", classifyDocker(ctx, err))
 	}
 	var errs []error
 	for _, ctr := range list.Items {

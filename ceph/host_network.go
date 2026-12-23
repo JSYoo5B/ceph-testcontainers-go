@@ -218,15 +218,17 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec, banner strin
 		if ctr != nil {
 			started = ctr
 		}
-		return cleanupFailedHostPortLease(lease, allocatorFailure(started, address, err))
+		return cleanupFailedHostPortLease(lease, allocatorFailure(started, address, classifyDispatched(ctx, err)))
 	}
 	logs, err := ctr.Logs(ctx)
 	if err != nil {
-		return cleanupFailedHostPortLease(lease, fmt.Errorf("read host port reservations: %w", err))
+		return cleanupFailedHostPortLease(lease, fmt.Errorf("read host port reservations: %w", classifyDocker(ctx, err)))
 	}
 	output, err := io.ReadAll(logs)
 	_ = logs.Close()
-	if err == nil {
+	if err != nil {
+		err = classifyDocker(ctx, err)
+	} else {
 		lease.Ports, err = parseHostPortLease(output, count)
 	}
 	if err == nil && exact != nil && !slices.Equal(lease.Ports, exact) {

@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
@@ -92,7 +93,7 @@ func removeGateway(ctx context.Context, c *ceph.Container, handle *Gateway) erro
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(c))
 	defer cancel()
 	if err := gateway.Terminate(ctx); err != nil && !servicehook.OnlyMissingHostResource(err) {
-		return fmt.Errorf("remove RGW gateway %s: %w", name, err)
+		return fmt.Errorf("remove RGW gateway %s: %w", name, servicehook.ClassifyExec(ctx, err))
 	}
 	servicehook.DeleteService(c, rgwServiceName(Config{Name: name}))
 	delete(gateways(c).byName, name)
@@ -467,7 +468,7 @@ func (c *Gateway) DaemonEndpoint(ctx context.Context) (string, error) {
 		if c.networkName != "" {
 			inspect, err := c.Inspect(ctx)
 			if err != nil {
-				return "", err
+				return "", faulthook.ClassifyDocker(ctx, err)
 			}
 			if inspect != nil && inspect.NetworkSettings != nil {
 				if endpoint := inspect.NetworkSettings.Networks[c.networkName]; endpoint != nil && endpoint.IPAddress.IsValid() {
@@ -481,7 +482,7 @@ func (c *Gateway) DaemonEndpoint(ctx context.Context) (string, error) {
 			var err error
 			address, err = c.ContainerIP(ctx)
 			if err != nil {
-				return "", err
+				return "", faulthook.ClassifyDocker(ctx, err)
 			}
 		}
 	}
@@ -509,5 +510,6 @@ func (c *Gateway) S3Endpoint(ctx context.Context) (string, error) {
 	if c.publicAddress != "" && c.publicAddress != "127.0.0.1" {
 		return "http://" + net.JoinHostPort(c.publicAddress, strconv.Itoa(port)), nil
 	}
-	return c.PortEndpoint(ctx, strconv.Itoa(port)+"/tcp", "http")
+	endpoint, err := c.PortEndpoint(ctx, strconv.Itoa(port)+"/tcp", "http")
+	return endpoint, faulthook.ClassifyDocker(ctx, err)
 }

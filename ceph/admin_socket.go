@@ -61,14 +61,14 @@ func (v *runVolume) client(ctx context.Context) (dockerVolumeClient, error) {
 func (v *runVolume) create(ctx context.Context) (err error) {
 	docker, err := v.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	labels := testcontainers.GenericLabels()
 	labels[runVolumeOwnerLabel] = v.owner
 	created, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{Name: v.name, Driver: "local", Labels: labels})
 	if err != nil {
-		return fmt.Errorf("create Ceph run volume: %w", err)
+		return fmt.Errorf("create Ceph run volume: %w", classifyDispatched(ctx, err))
 	}
 	return v.validate(created.Volume)
 }

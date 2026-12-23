@@ -8,6 +8,7 @@ import (
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -252,7 +253,7 @@ func (b *Container) unlinkBacking(ctx context.Context) error {
 func (b *Container) removeKeeper(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if b.Container != nil {
 		if err := b.Container.Terminate(ctx, opts...); err != nil && !faulthook.OnlyMissingHostResource(err) {
-			return err
+			return servicehook.ClassifyExec(ctx, err)
 		}
 		return nil
 	}
@@ -261,14 +262,14 @@ func (b *Container) removeKeeper(ctx context.Context, opts ...testcontainers.Ter
 	}
 	list, err := b.docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("label", ownerLabel+"="+b.name)})
 	if err != nil {
-		return err
+		return faulthook.ClassifyDocker(ctx, err)
 	}
 	for _, item := range list.Items {
 		if item.Labels[ownerLabel] != b.name {
 			return failure(ceph.ErrNativeFailure, "helper ownership differs")
 		}
 		if _, err := b.docker.ContainerRemove(ctx, item.ID, mobycl.ContainerRemoveOptions{Force: true}); err != nil && !faulthook.OnlyMissingHostResource(err) {
-			return err
+			return servicehook.ClassifyExec(ctx, err)
 		}
 	}
 	return nil

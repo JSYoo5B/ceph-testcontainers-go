@@ -799,7 +799,7 @@ func (p *rbdMirrorPair) createBootstrapToken(ctx context.Context) ([]byte, rbdBo
 // imports it as an rx-only peer. The caller removes the file.
 func (p *rbdMirrorPair) importBootstrapToken(ctx context.Context, token []byte, tokenPath string) error {
 	if err := p.destinationClient.CopyToContainer(ctx, token, tokenPath, 0o600); err != nil {
-		return fmt.Errorf("copy RBD mirror peer token: %w", err)
+		return fmt.Errorf("copy RBD mirror peer token: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if err := p.checkPolicyIdentities(ctx); err != nil {
 		return err

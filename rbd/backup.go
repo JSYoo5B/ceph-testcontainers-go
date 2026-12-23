@@ -146,7 +146,7 @@ func restoreRBDArchive(ctx context.Context, client testcontainers.Container, ima
 	path := "/tmp/tc-rbd-archive-" + uuid.NewString()
 	defer func() { result = errors.Join(result, removeRBDArchive(client, path)) }()
 	if err := client.CopyFileToContainer(ctx, file.Name(), path, 0o600); err != nil {
-		return fmt.Errorf("transfer RBD restore archive: %w", err)
+		return fmt.Errorf("transfer RBD restore archive: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	command := []string{"rbd", "import", path, image, "--export-format", "2", "--no-progress"}
 	if incremental {

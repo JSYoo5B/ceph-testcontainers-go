@@ -418,7 +418,8 @@ func (g *Gateway) S3SecureEndpoint(ctx context.Context) (string, error) {
 	if g.publicAddress != "" && g.publicAddress != "127.0.0.1" {
 		return "https://" + net.JoinHostPort(g.publicAddress, strconv.Itoa(g.tlsPort)), nil
 	}
-	return g.PortEndpoint(ctx, strconv.Itoa(g.tlsPort)+"/tcp", "https")
+	endpoint, err := g.PortEndpoint(ctx, strconv.Itoa(g.tlsPort)+"/tcp", "https")
+	return endpoint, faulthook.ClassifyDocker(ctx, err)
 }
 
 // The startup probe verifies private socket ownership and the exact configured

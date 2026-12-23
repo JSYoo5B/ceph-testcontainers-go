@@ -111,7 +111,7 @@ func counterProcess(ctx context.Context, ctr testcontainers.Container) (string, 
 	}
 	s, err := ctr.State(ctx)
 	if err != nil {
-		return "", err
+		return "", classifyDocker(ctx, err)
 	}
 	return runningStartTime(s)
 }

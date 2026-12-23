@@ -756,7 +756,7 @@ func (mirror *Container) attachManagers(ctx context.Context) error {
 	if mirror.managerNetworking == nil {
 		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 		if err != nil {
-			return fmt.Errorf("create Docker client for CephFS manager networking: %w", err)
+			return fmt.Errorf("create Docker client for CephFS manager networking: %w", faulthook.ClassifyDocker(ctx, err))
 		}
 		mirror.managerNetworking = &cephFSManagerNetworking{
 			docker: docker, network: destinationFacts.NetworkName, owned: make(map[string]bool),

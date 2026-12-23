@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -241,7 +242,7 @@ func (c *Core) ScopeGateway(ctx context.Context) (*Core, error) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			inspectErr = errors.Join(inspectErr, fmt.Errorf("inspect RGW gateway %s: %w", g.name, err))
+			inspectErr = errors.Join(inspectErr, fmt.Errorf("inspect RGW gateway %s: %w", g.name, faulthook.ClassifyDocker(ctx, err)))
 			continue
 		}
 		// Docker keeps Running true while a container is paused or restarting,

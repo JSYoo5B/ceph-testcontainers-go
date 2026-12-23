@@ -175,13 +175,13 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 func (c *Container) joinBridgeEndpoint(ctx context.Context, status QuorumStatus) (testcontainers.ContainerCustomizer, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	name := c.nets.public.Name
 	inspection, err := docker.NetworkInspect(ctx, name, mobycl.NetworkInspectOptions{})
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	ipam, err := c.nets.monitorPins.monitorJoinIPAM(inspection.Network, status)
 	if err != nil || ipam == nil {
@@ -322,7 +322,7 @@ func (g *monitorGenerations) Observe(ctx context.Context, id string) (monstore.E
 	}
 	docker, err := g.docker(ctx)
 	if err != nil {
-		return monstore.Endpoint{}, err
+		return monstore.Endpoint{}, classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	inspect, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
@@ -360,7 +360,7 @@ func (g *monitorGenerations) Hold(ctx context.Context, address monstore.Endpoint
 	}
 	docker, err := g.docker(ctx)
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	network, err := docker.NetworkInspect(ctx, address.Network, mobycl.NetworkInspectOptions{})
@@ -385,11 +385,11 @@ func (monitorAddressCheck) Release(context.Context) error { return nil }
 func (g *monitorGenerations) Remove(ctx context.Context, id string) error {
 	docker, err := g.docker(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	if _, err := docker.ContainerRemove(ctx, id, mobycl.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-		return err
+		return classifyDispatched(ctx, err)
 	}
 	return nil
 }
@@ -412,6 +412,7 @@ func (c *Container) startMonitorStore(ctx context.Context, name, image string, g
 			if err != nil {
 				return nil, false, err
 			}
+			store.ClassifyConfirmation = classifyDispatched
 			if err := store.Create(ctx); err != nil {
 				return nil, false, err
 			}

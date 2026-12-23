@@ -101,7 +101,7 @@ func (f osdFleet) finishOSDRelease(ctx context.Context, osd *OSDContainer) error
 	}
 	if osd.Container != nil {
 		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate osd.%d: %w", osd.ID, err)
+			return fmt.Errorf("terminate osd.%d: %w", osd.ID, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.checkOSDReleased(ctx, osd); err != nil {

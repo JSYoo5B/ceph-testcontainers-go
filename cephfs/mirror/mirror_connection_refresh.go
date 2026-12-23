@@ -13,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/google/uuid"
@@ -182,7 +183,7 @@ func writeCephFSOwnedPeerConfig(ctx context.Context, source *ceph.Container, key
 		}
 	}()
 	if err := control.CopyToContainer(ctx, data, file, 0o600); err != nil {
-		return cephFSObserveQuery("copy CephFS peer bootstrap temporary file", err)
+		return cephFSObserveQuery("copy CephFS peer bootstrap temporary file", servicehook.ClassifyExec(ctx, err))
 	}
 	if _, err := source.Ceph(ctx, "config-key", "set", key, "-i", file); err != nil {
 		return cephFSObserveQuery("write owned CephFS peer bootstrap configuration", err)
