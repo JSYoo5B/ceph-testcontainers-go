@@ -751,7 +751,9 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 // pool is destroyed, including RBD images and namespaces; stop clients and
 // mirroring that use it first. mon_allow_pool_delete is enabled in the
 // central database only while the pool is removed and then restored; a local
-// config file that sets it to false blocks removal. Ownership is recognized by
+// config file that sets it to false blocks removal. In stretch mode the
+// fixture checks the native ID recorded at creation and keeps the shared
+// rule. Otherwise ownership is recognized by
 // the pool's tc-<name>-replicated or tc-<name>-ec CRUSH rule, so a pool that
 // SetPlacement moved to another rule is refused until it moves back;
 // placement rules are not removed. A retry after an error finishes removing

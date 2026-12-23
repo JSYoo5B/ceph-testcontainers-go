@@ -71,6 +71,8 @@ type Container struct {
 	// members is the MON and MGR membership, owned by monitorTopology; see
 	// membershipState.
 	members membershipState
+	// stretchPools records ownership under mu because the rule is shared.
+	stretchPools stretchPoolOwners
 	// fleet is the OSD registry, storage and device claims, owned by
 	// osdFleet; see osdFleetState.
 	fleet osdFleetState

@@ -32,6 +32,7 @@ var residualFieldVerdicts = map[string]string{
 	"settings":                 "options",
 	"ledger":                   "owner",
 	"members":                  "owner",
+	"stretchPools":             "owner",
 	"fleet":                    "owner",
 	"extensions":               "owner",
 	"nets":                     "owner",

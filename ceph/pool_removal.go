@@ -18,6 +18,9 @@ var allowPoolDeleteSetting = ConfigSetting{Section: "mon", Name: "mon_allow_pool
 // errPoolMissing marks a name with neither a pool nor fixture leftovers.
 var errPoolMissing = errors.New("pool does not exist")
 
+// A name can be reused. A shared rule alone also matches service pools.
+type stretchPoolOwners map[string]int64
+
 // removePool is called with c.mu held. With skipForeign, a pool that the
 // fixture did not create is left alone instead of being reported.
 func (c *Container) removePool(ctx context.Context, name string, skipForeign bool, handle *Pool) error {
@@ -32,6 +35,7 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 	if err != nil {
 		return err
 	}
+	index := slices.IndexFunc(pools, func(pool PoolState) bool { return pool.Name == name })
 	replicated, erasure := "tc-"+name+"-replicated", "tc-"+name+"-ec"
 	if skipForeign {
 		if handle.CRUSHRule == erasure {
@@ -41,11 +45,19 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 		}
 	}
 	ruleNames := slices.Collect(maps.Values(rules))
-	profiles, err := poolCatalog{c.conn()}.erasureCodeProfiles(ctx)
-	if err != nil {
-		return err
+	var profiles []string
+	stretch := c.settings.zones.stretch()
+	if stretch {
+		// No per-pool resources belong to us, even if their names match.
+		if index < 0 {
+			return invalid(fmt.Errorf("pool %q: %w", name, errPoolMissing))
+		}
+	} else {
+		profiles, err = poolCatalog{c.conn()}.erasureCodeProfiles(ctx)
+		if err != nil {
+			return err
+		}
 	}
-	index := slices.IndexFunc(pools, func(pool PoolState) bool { return pool.Name == name })
 	if index < 0 && !slices.Contains(ruleNames, replicated) && !slices.Contains(ruleNames, erasure) && !slices.Contains(profiles, erasure) {
 		return invalid(fmt.Errorf("pool %q: %w", name, errPoolMissing))
 	}
@@ -58,7 +70,15 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 			return err
 		}
 		rule := rules[pool.CRUSHRule]
-		if rule == "" || (rule != replicated && rule != erasure) {
+		if stretch {
+			id, owned := c.stretchPools[name]
+			if !owned || id != pool.ID || rule != stretchRuleName {
+				if skipForeign {
+					return nil
+				}
+				return invalidRequest("stretch mode removal requires a fixture-created pool on the shared rule, got %q", name)
+			}
+		} else if rule == "" || (rule != replicated && rule != erasure) {
 			if skipForeign {
 				return nil
 			}
@@ -69,6 +89,10 @@ func (c *Container) removePool(ctx context.Context, name string, skipForeign boo
 		}
 		if err := c.deletePool(ctx, pool); err != nil {
 			return err
+		}
+		if stretch {
+			delete(c.stretchPools, name)
+			return nil
 		}
 	}
 	// Fixture rules and profiles are named after their pool. A retry after
