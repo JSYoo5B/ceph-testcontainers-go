@@ -1188,3 +1188,57 @@ func TestDirectoryPolicyWithoutList(t *testing.T) {
 		t.Fatalf("missing index: %v %v", got, err)
 	}
 }
+
+func TestUnsentDirectoryRemovalCanRecaptureOwner(t *testing.T) {
+	for _, mode := range []string{"immediate", "retry", "cohort", "remove"} {
+		t.Run(mode, func(t *testing.T) {
+			m, s, _, a, b := newDirectoryRemovalFixture()
+			reads := 0
+			const moved = `{"state":"mapped","instance_id":"4266"}`
+			s.hook = func(f *directoryRemovalControlFake, args []string) {
+				if len(args) == 6 && args[3] == "dirmap" {
+					reads++
+					if reads == 3 {
+						f.mappingOverride = `{"state":"mapping"}`
+						if mode == "immediate" {
+							f.mappingOverride = moved
+						}
+					}
+				}
+			}
+			begin := func() (*DirectoryRemoval, error) {
+				return m.beginDirectoryRemoval(t.Context(), "/owned", peerRemovalClusterReader)
+			}
+			r, err := begin()
+			s.hook = nil
+			if mode != "immediate" {
+				if r == nil || err == nil || IsObservationGuard(err) || m.ops.directoryRemoval != r {
+					t.Fatalf("retry lost receipt: %v %v", r, err)
+				}
+				old := r
+				s.mappingOverride = moved
+				daemons := m.roster.daemons
+				if mode == "cohort" {
+					m.roster.daemons = daemons[:1]
+				}
+				if mode == "remove" {
+					r, err = nil, m.RemoveDirectory(t.Context(), "/owned")
+				} else {
+					r, err = begin()
+				}
+				m.roster.daemons = daemons
+				if !old.superseded {
+					t.Fatal("stale receipt remains active")
+				}
+			}
+			if r != nil || !IsObservationGuard(err) || s.removals != 0 || m.ops.directoryRemoval != nil {
+				t.Fatalf("guard retained unsent receipt: %v %v", r, err)
+			}
+			a.stats, b.stats = "{}", directoryRemovalTracked
+			r, err = begin()
+			if err != nil || r == nil || r.ownerID != "4266" || s.removals != 1 {
+				t.Fatalf("new owner: %v %v", r, err)
+			}
+		})
+	}
+}

@@ -128,7 +128,7 @@ func (m *Container) ImageCounters(ctx context.Context, imageName string) (ImageC
 		return ImageCounters{}, err
 	}
 	if !before.ReplayReady {
-		return ImageCounters{}, rbdReceiverGuard("RBD image has no replay-ready owned receiver")
+		return ImageCounters{}, fmt.Errorf("RBD image has no replay-ready owned receiver: %w", ceph.ErrSampleChanged)
 	}
 	group := "rbd_mirror_" + string(before.Mode) + "_image"
 	snapshot, err := m.receiverCountersLocked(ctx, before.DaemonName, nil, group, &before)

@@ -241,8 +241,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // reverse link preserves the transmission already used by the first link.
 // img is the mirror daemon image and is required: it must meet the rbd-aux (or
 // all) role requirements, including rbd-mirror, the rbd and ceph CLIs and the
-// common utilities, and is refused when it is known to be another role of a
-// cluster (for example its essential image). Use the destination's RBDAux image
+// common utilities, and is refused when it is selected for another role and
+// neither cluster selects it for RBDAux (for example its essential image). Use the destination's RBDAux image
 // for the mirror daemons. Setup clients use their own cluster's Client image.
 // ceph.FactsOf returns the snapshot containing each cluster's ImageSet. Pass the Config
 // through exactly one WithConfig among opts. Enable each intended source

@@ -99,7 +99,9 @@ type DirectoryRemovalDaemonStatus struct {
 // lock was released, a checkpoint completed or destination metadata is
 // unchanged.
 //
-// If the original processes are lost, the removal stays pending. To unblock
+// A permanent guard before dispatch discards the receipt if no release is
+// pending. Retry BeginDirectoryRemoval to capture the new owner.
+// If the original processes are lost after dispatch, the removal stays pending. To unblock
 // the fixture, configure OriginalProcessClientFactory and verify each daemon's
 // ProcessObserverBindingStatus before starting removal. After an interruption,
 // remove every owned daemon with Daemon.Remove and call the receipt's
@@ -128,7 +130,7 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 		return nil, err
 	}
 	if r := mirror.ops.directoryRemoval; r != nil && r.directory == directory && r.generation == mirror.directories.generation(directory) && !r.superseded {
-		return r, r.resumeRetained(ctx)
+		return r.result(r.resumeRetained(ctx))
 	}
 	if err := mirror.ops.guardAnyPending(); err != nil {
 		return nil, err
@@ -153,7 +155,21 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	// Store the immutable identity and live witnesses BEFORE native mutation.
 	mirror.ops.supersedeDirectoryAddition(directory)
 	mirror.ops.directoryRemoval = r
-	return r, r.resume(ctx)
+	return r.result(r.resume(ctx))
+}
+
+// A permanent guard before dispatch leaves no native release to reconcile.
+// Discard only the current receipt under the mirror lock.
+func (r *DirectoryRemoval) result(err error) (*DirectoryRemoval, error) {
+	m := r.scope.mirror
+	if IsObservationGuard(err) && !r.requestAttempted && !r.requestAcknowledged &&
+		!r.completed && !r.processQuiescenceAcknowledged && m.ops.directoryRemoval == r &&
+		!m.directories.releasePending(r.directory) {
+		r.superseded = true
+		m.ops.directoryRemoval = nil
+		return nil, err
+	}
+	return r, err
 }
 
 // resumeRetained continues the directory removal already registered for this

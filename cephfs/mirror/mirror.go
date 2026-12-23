@@ -198,8 +198,8 @@ type cephFSPeerIdentity struct {
 // container. NoInitialDaemons retains setup without launching a daemon. img is
 // the mirror daemon image and is required: it must meet the cephfs (or all)
 // role requirements, including cephfs-mirror and the ceph CLI used to query its
-// local admin socket, and is refused when it is known to be another role of a
-// cluster. The source cluster's CephFS image is the usual choice: it is the
+// local admin socket, and is refused when it is selected for another role and
+// neither cluster selects it for CephFS. The source cluster's CephFS image is the usual choice: it is the
 // Images.CephFS field of the ClusterFacts that ceph.FactsOf returns for the
 // source's *ceph.Container, once its error is checked. The Config comes
 // from exactly one WithConfig among opts; the other customizers apply to the
@@ -1031,10 +1031,8 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 				return r.confirmAcknowledgedProcessPolicy(ctx)
 			}
 		} else {
-			if err := r.checkHandle(); err != nil {
-				return err
-			}
-			return r.resume(ctx)
+			_, err := r.result(r.resumeRetained(ctx))
+			return err
 		}
 	}
 	if err := mirror.ops.guardAnyPending(); err != nil {

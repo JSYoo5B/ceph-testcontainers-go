@@ -133,3 +133,11 @@ func TestImageCountersReadsLegacyCollections(t *testing.T) {
 		}
 	}
 }
+
+func TestImageCountersRetriesReplaySetup(t *testing.T) {
+	link, _, _, fake := newRBDImageStatusFixture(t, ModeJournal, "", "")
+	fake.running = false
+	if _, err := link.ImageCounters(t.Context(), "volume"); !errors.Is(err, ceph.ErrSampleChanged) || IsObservationGuard(err) {
+		t.Fatalf("replay setup: %v", err)
+	}
+}
