@@ -176,6 +176,9 @@ func (b eventBroker) requireEvents(t *testing.T, ctx context.Context, name strin
 				if err != nil || r.S3.Bucket.Name != name || !strings.HasPrefix(key, "in/") {
 					t.Fatal("unexpected notification bucket or key")
 				}
+				if name == b.kind+"-direct" && key == "in/outage" {
+					t.Fatal("direct outage event reached consumer")
+				}
 				seen[r.EventName+" "+key] = true
 			}
 		}
@@ -238,6 +241,30 @@ func testBrokerNotifications(t *testing.T, host bool) {
 					brokerQueue(t, ctx, g, name, 0)
 				}
 			}
+			b.outage(t, ctx, g, s)
 		})
 	}
+}
+
+func (b eventBroker) outage(t *testing.T, ctx context.Context, g *rgw.Gateway, s harness.S3HTTPClient) {
+	direct, persistent := b.kind+"-direct", b.kind+"-persistent"
+	if b.Stop(ctx, nil) != nil {
+		t.Fatal("stop broker")
+	}
+	payload := []byte("stored during outage")
+	for _, name := range []string{direct, persistent} {
+		path := "/" + name + "/in/outage"
+		s.Request(t, ctx, "PUT", path, payload, 200)
+		if !bytes.Equal(s.Request(t, ctx, "GET", path, nil, 200), payload) {
+			t.Fatal("wrong object contents during outage")
+		}
+	}
+	brokerQueue(t, ctx, g, persistent, 1)
+	if b.Start(ctx) != nil {
+		t.Fatal("restart broker")
+	}
+	b.requireEvents(t, ctx, persistent, "ObjectCreated:Put in/outage")
+	brokerQueue(t, ctx, g, persistent, 0)
+	s.Request(t, ctx, "PUT", "/"+direct+"/in/recovered", payload, 200)
+	b.requireEvents(t, ctx, direct, "ObjectCreated:Put in/recovered")
 }

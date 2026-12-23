@@ -282,3 +282,18 @@ The isolated test first checks the refusal, then sets
 `rgw_allow_notification_secrets_in_cleartext=true` with
 `override.SetConfig` and restarts the gateway before repeating the
 request. Keep that exception confined to the test.
+
+### Stop and recover the broker
+
+Stop the broker after checking normal delivery. Write one matching object
+per topic and read both back. Both PUTs succeed even though a direct
+topic silently loses its event. Look for one pending entry on the persistent
+topic. Allow generous request deadlines, especially for direct delivery.
+
+Start the same broker with its data intact. Read the persistent event
+and check that the pending count returns to zero. Accept duplicates
+because delivery is at least once. Publish another matching object on
+the direct topic without restarting RGW. Read through that new event
+and check that the outage event never appeared. Only the consumer's
+own record establishes end-to-end delivery. An empty RGW queue alone
+cannot establish it.
