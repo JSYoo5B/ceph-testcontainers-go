@@ -1535,7 +1535,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertIn("    needs: changes\n", jobs[name])
         # The weekly schedule runs only the vulnerability check.
         self.assertRegex(workflow, r"(?m)^  schedule:\n    - cron: '[^']+'$")
-        self.assertEqual(scalar(jobs["unit"], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
+        self.assertEqual(scalar(jobs["unit"].split("    steps:", 1)[0], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
         for name in ("race", "static", "tag-coverage"):
             self.assertIn("    if: ${{ github.event_name != 'schedule' && !cancelled() && "
                           "needs.changes.outputs.docs_only != 'true' }}\n", jobs[name])
@@ -1680,7 +1680,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 for upload in uploads:
                     with self.subTest(workflow=filename, job=name):
                         expected = ("${{ always() && needs.changes.outputs.docs_only != 'true' }}"
-                                    if (filename, name) == ("code.yml", "vulncheck") else "always()")
+                                    if filename == "code.yml" and name in ("unit", "vulncheck") else "always()")
                         if (filename, name) == ("structural-collect.yml", "collect"):
                             # Report-only evidence: nothing to upload when the
                             # change was not eligible and collection was skipped.
