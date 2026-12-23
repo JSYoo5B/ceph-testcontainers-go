@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -253,8 +255,8 @@ func TestTerminateRecoversUnknownRemoveWithoutRedispatch(t *testing.T) {
 func TestTerminateRetainsLazyLoopAndResumesWithoutAnotherDetach(t *testing.T) {
 	b, m := newLifetimeFixture(t)
 	m.detached = false
-	if err := b.Terminate(context.Background()); err == nil {
-		t.Fatal("lazy detach accepted as release")
+	if err := b.Terminate(context.Background()); err == nil || errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("lazy detach accepted as release or misclassified: %v", err)
 	}
 	if !b.mappingRemoved || !b.detachSent || b.loopReleased || m.detachCalls != 1 || m.fileRemoved || m.keeper.calls != 0 {
 		t.Fatalf("lazy chain was not retained: %+v", m)
@@ -318,8 +320,8 @@ func TestTerminateRetainsOpenOrInflightMapping(t *testing.T) {
 			case "write":
 				m.inflight = []int64{0, 1}
 			}
-			if err := b.Terminate(context.Background()); err == nil {
-				t.Fatal("busy mapping released")
+			if err := b.Terminate(context.Background()); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrNativeFailure) {
+				t.Fatalf("busy mapping released or misclassified: %v", err)
 			}
 			if m.removeCalls != 0 || m.detachCalls != 0 || m.unlinkCalls != 0 || m.keeper.calls != 0 {
 				t.Fatalf("busy chain changed: %+v", m)
@@ -342,8 +344,8 @@ func TestTerminateRetainsReplacedLoopBackingFile(t *testing.T) {
 func TestTerminateRetriesConfirmedDetachFailureWithFreshIdentityChecks(t *testing.T) {
 	b, m := newLifetimeFixture(t)
 	m.detachFailures = 1
-	if err := b.Terminate(context.Background()); err == nil {
-		t.Fatal("confirmed refusal was accepted")
+	if err := b.Terminate(context.Background()); !errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("confirmed refusal was accepted or misclassified: %v", err)
 	}
 	first := b.detachID
 	if first == "" || b.detachSent || b.loopReleased || m.detachCalls != 1 || m.fileRemoved || m.keeper.calls != 0 {

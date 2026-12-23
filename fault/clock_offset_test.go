@@ -233,7 +233,7 @@ func TestClockOffsetNotTakenReturnsTheLease(t *testing.T) {
 	d := newFakeClockDaemon()
 	d.pickUp = false
 	lease, err := applyClockOffsetInCluster(t.Context(), c, mon, -2*time.Second, d.engine())
-	if !errors.Is(err, ceph.ErrNativeFailure) || lease == nil {
+	if err == nil || errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) || lease == nil {
 		t.Fatalf("an offset the daemon never showed: lease=%v err=%v", lease, err)
 	}
 	if testhelper.TestFaults(c, faulthook.ClockOffset)["mon-a"] != lease {
@@ -320,7 +320,7 @@ func TestClockOffsetRestoreOfStoppedRemovedPausedAndRestarted(t *testing.T) {
 	t.Run("not restored", func(t *testing.T) {
 		lease, d := apply(t)
 		d.pickUp = false
-		if err := lease.Restore(t.Context()); !errors.Is(err, ceph.ErrNativeFailure) {
+		if err := lease.Restore(t.Context()); err == nil || errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 			t.Fatalf("a daemon still at the offset was taken as restored: %v", err)
 		}
 		d.pickUp = true

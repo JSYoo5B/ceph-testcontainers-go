@@ -224,8 +224,8 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	readAfterRecovery("acknowledged")
 	put("after-recovery")
 	read("after-recovery", "after-recovery-write")
-	if err := backend.Terminate(ctx); !errors.Is(err, ceph.ErrNativeFailure) {
-		t.Fatalf("live cluster must retain its backend with ErrNativeFailure: %v", err)
+	if err := backend.Terminate(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrNativeFailure) {
+		t.Fatalf("live cluster must retain its backend with ErrInvalidRequest: %v", err)
 	}
 	status = blockIOStatus(t, ctx, backend)
 	state, err := backend.State(ctx)

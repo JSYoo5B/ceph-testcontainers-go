@@ -228,7 +228,7 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 		return lease, err
 	}
 	if state != clockStepAdmitted {
-		return lease, nshelper.Category(fmt.Sprintf("%s did not take the clock offset %s: %s", daemon, text, reason), ceph.ErrNativeFailure)
+		return lease, fmt.Errorf("%s did not take the clock offset %s: %s", daemon, text, reason)
 	}
 	return lease, nil
 }
@@ -387,7 +387,7 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 	restore.Target, restore.Measured, restore.SampleKnown, restore.SampleLoMono, restore.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
 	verdict, reason := lease.judgeRestore(restore)
 	if verdict != clockRestoreVerified {
-		return nshelper.Category(fmt.Sprintf("%s was not restored to the reference clock: %s", lease.daemon, reason), ceph.ErrNativeFailure)
+		return fmt.Errorf("%s was not restored to the reference clock: %s", lease.daemon, reason)
 	}
 	lease.complete = true
 	return nil
