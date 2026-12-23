@@ -46,7 +46,6 @@ type hooks interface {
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
 	Command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error)
 	Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
-	PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
 	Extension(c *ceph.Container, kind string, create func() any) any
@@ -62,6 +61,7 @@ type hooks interface {
 	NormalizePool(config ceph.PoolConfig) (ceph.PoolConfig, error)
 	OnlyMissingHostResource(err error) bool
 	OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error
+	PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	PoolMissing(err error) bool
 	PoolPlacementDomains(c *ceph.Container, config ceph.PoolConfig) int
 	PoolPolicyReady(c *ceph.Container) error
@@ -158,11 +158,6 @@ func Counters(ctx context.Context, ctr testcontainers.Container, daemon, group s
 	return get().Counters(ctx, ctr, daemon, group, run)
 }
 
-// PerfCollection reads one exact named perf collection on the receiver.
-func PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
-	return get().PerfCollection(ctx, ctr, daemon, group, run)
-}
-
 // DeleteService forgets a service container. The caller holds the mutex.
 func DeleteService(c *ceph.Container, name string) { get().DeleteService(c, name) }
 
@@ -229,6 +224,11 @@ func OnlyMissingHostResource(err error) bool { return get().OnlyMissingHostResou
 // bound. The caller records the result in the resource's mutation fence.
 func OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error {
 	return get().OverrideCommand(ctx, c, args...)
+}
+
+// PerfCollection reads one exact named perf collection on the receiver.
+func PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
+	return get().PerfCollection(ctx, ctr, daemon, group, run)
 }
 
 // PoolMissing reports a RemovePool error for a name with nothing to remove.
