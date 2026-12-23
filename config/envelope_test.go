@@ -58,7 +58,7 @@ func TestYAMLSubset(t *testing.T) {
 		}
 	}
 	for style, end := range map[string]string{"|": "\n", "|-": "", "|+": "\n\n"} {
-		d, err := parse([]byte("Version: 1\r\nDefaultCRUSHRoot: '${ROOT} {{.Name}}'\r\nConfigFiles:\r\n  - Text: " + style + "\r\n      [osd]\r\n      key = value\r\n\r\n"))
+		d, _, err := parse([]byte("Version: 1\r\nDefaultCRUSHRoot: '${ROOT} {{.Name}}'\r\nConfigFiles:\r\n  - Text: " + style + "\r\n      [osd]\r\n      key = value\r\n\r\n"))
 		if err != nil || *d.DefaultCRUSHRoot != "${ROOT} {{.Name}}" || *d.ConfigFiles[0].Text != "[osd]\nkey = value"+end {
 			t.Errorf("%s: %+v %v", style, d, err)
 		}
@@ -67,7 +67,7 @@ func TestYAMLSubset(t *testing.T) {
 
 func TestEquivalentDocuments(t *testing.T) {
 	for _, name := range []string{"regions", "minimal", "volumes"} {
-		want, err := parse(example(t, name))
+		want, _, err := parse(example(t, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,14 +77,14 @@ func TestEquivalentDocuments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := parse(b)
+			got, _, err := parse(b)
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s.%s: %v, different settings", name, suffix, err)
 			}
 		}
 	}
 	clusters := map[string]*ceph.Container{"america": {}, "europe": {}}
-	want, err := DecodeMultisite(example(t, "realm"), clusters)
+	want, err := DecodeMultisite(example(t, "realm"), MultisiteBindings{Clusters: clusters})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +93,14 @@ func TestEquivalentDocuments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := DecodeMultisite(b, clusters)
+		got, err := DecodeMultisite(b, MultisiteBindings{Clusters: clusters})
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: different realm: %v", suffix, err)
 		}
 		if _, err := multisite.Run(t.Context(), "unused", want, got); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("duplicate realm: %v", err)
 		}
-		if _, err := DecodeMultisite(b, map[string]*ceph.Container{"america": clusters["america"], "europe": clusters["america"]}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, err := DecodeMultisite(b, MultisiteBindings{Clusters: map[string]*ceph.Container{"america": clusters["america"], "europe": clusters["america"]}}); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("shared cluster: %v", err)
 		}
 	}
@@ -157,5 +157,27 @@ func TestDiagnosticSourceLocations(t *testing.T) {
 		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.HasSuffix(err.Error(), fmt.Sprintf("near byte %d", end)) || strings.Contains(err.Error(), "private") {
 			t.Errorf("want source byte %d, got %v", end, err)
 		}
+	}
+}
+
+func TestSourceDiagnostics(t *testing.T) {
+	for input, want := range map[string]string{
+		"apiVersion: v1\nkind: Cluster\nspec:\n  Monitors: 0":            "$.spec.Monitors",
+		"Version: 1\nprivate: x":                                         "line 2",
+		"apiVersion: v1\nkind: Cluster\nspec: {}\nprivate: x":            "line 4",
+		"Version: 1\n\tprivate: x":                                       "line 2",
+		"Version: 1\na: private: x":                                      "line 2",
+		"Version: 1\na: @private":                                        "line 2",
+		"apiVersion: v1\nkind: Cluster\nspec:\n  Customizers: [private]": "$.spec.Customizers[0]",
+	} {
+		_, err := Decode([]byte(input))
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+	input := "{\"apiVersion\":\"v1\",\"kind\":\"Cluster\",\"spec\":{\"Monitors\":1,,\"private\":2}}"
+	_, err := Decode([]byte(input))
+	if err == nil || !strings.HasSuffix(err.Error(), fmt.Sprintf("near byte %d", strings.Index(input, ",,")+2)) {
+		t.Fatal(err)
 	}
 }

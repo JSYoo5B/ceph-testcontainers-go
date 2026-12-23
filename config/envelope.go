@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 )
 
 func kindOf(root any) string {
@@ -68,7 +69,7 @@ type body struct {
 
 // Preserve raw values until the version is known. Legacy keys (including
 // duplicates) must still reach the strict field walker in input order.
-func payload(data []byte, kind string) (body, error) {
+func payload(data []byte, kind string, fields reflect.Type) (body, error) {
 	var base int64
 	trimmed := bytes.TrimLeft(data, " \r\t\n")
 	if bytes.HasPrefix(trimmed, []byte("\ufeff")) {
@@ -77,9 +78,17 @@ func payload(data []byte, kind string) (body, error) {
 	if len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '[' {
 		var err error
 		base = -1
-		data, err = yamlJSON(data, kind)
+		data, err = yamlJSON(data, kind, fields)
 		if err != nil {
 			return body{}, err
+		}
+	}
+	// Interleaving Token and Decode can skew scanner offsets. Use a
+	// whole-document scan for the one-based position of a syntax error.
+	if base >= 0 && !json.Valid(data) {
+		var raw json.RawMessage
+		if syntax, ok := json.Unmarshal(data, &raw).(*json.SyntaxError); ok {
+			return body{}, fmt.Errorf("$: invalid JSON or trailing data near byte %d", syntax.Offset)
 		}
 	}
 	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(data)), base}

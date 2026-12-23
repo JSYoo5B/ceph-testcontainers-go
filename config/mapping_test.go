@@ -9,7 +9,7 @@ import (
 )
 
 func TestGroupedValues(t *testing.T) {
-	d, err := parse([]byte(`{
+	d, _, err := parse([]byte(`{
  "Version":1,"Monitors":3,"Managers":{"Count":2},"DefaultCRUSHRoot":"site",
  "OSDs":{"Layout":[{"Host":"h1","Rack":"r1","Zone":"east","DeviceClass":"ssd"},{"Host":"h2","Zone":"west"},{"Host":"h3","Zone":"east"}]},
  "Pools":[{"Name":"archive","PGNum":0,"NoHashPSPool":true,"ErasureCode":{"K":2,"M":1}}],
@@ -30,7 +30,7 @@ func TestGroupedValues(t *testing.T) {
 	if !reflect.DeepEqual(d.zones(), zones) {
 		t.Fatalf("zones = %+v", d.zones())
 	}
-	net, err := d.Network.config()
+	net, err := d.Network.config("$")
 	policy := ceph.MessengerPolicy{OSDs: []ceph.MessengerConnectionMode{ceph.MessengerSecure, ceph.MessengerCRC}}
 	if err != nil || !reflect.DeepEqual(net, ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressIPv4).WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(policy)) {
 		t.Fatalf("network = %+v, %v", net, err)

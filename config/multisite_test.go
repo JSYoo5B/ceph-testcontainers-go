@@ -11,14 +11,14 @@ import (
 func TestRealmDocuments(t *testing.T) {
 	a, b := new(ceph.Container), new(ceph.Container)
 	bindings := map[string]*ceph.Container{"america": a, "europe": b, "alias": a}
-	if _, err := DecodeMultisite(example(t, "realm"), bindings); err != nil {
+	if _, err := DecodeMultisite(example(t, "realm"), MultisiteBindings{Clusters: bindings}); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range []string{
 		`"Pair":{"Source":"america","Destination":"europe","SourceZone":"a","DestinationZone":"b"}`,
 		`"Zonegroup":"g","MetadataMaster":"b","Timing":{"IncrementalSync":true,"SyncLeasePeriod":"45s"},"Zones":[{"Name":"a","Cluster":"america"},{"Name":"b","Cluster":"europe"}]`,
 	} {
-		if _, err := DecodeMultisite([]byte(`{"Version":1,`+s+`}`), bindings); err != nil {
+		if _, err := DecodeMultisite([]byte(`{"Version":1,`+s+`}`), MultisiteBindings{Clusters: bindings}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -31,12 +31,12 @@ func TestRealmDocuments(t *testing.T) {
 		`"Zonegroups":[{"Name":"g","Zones":[{"Cluster":"america","Cluster":"europe"}]}]`,
 		`"Zones":[{"Name":"a","Cluster":"america"},{"Name":"b","Cluster":"europe"}],"Timing":{"SyncLeasePeriod":"bad"}`,
 	} {
-		if _, err := DecodeMultisite([]byte(`{"Version":1,`+s+`}`), bindings); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, err := DecodeMultisite([]byte(`{"Version":1,`+s+`}`), MultisiteBindings{Clusters: bindings}); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: expected classified refusal, got %v", s, err)
 		}
 	}
 	for _, input := range []string{`{"Version":2,"Future":true}`, `{"Future":[{}],"Version":2}`} {
-		if _, err := DecodeMultisite([]byte(input), bindings); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Version") {
+		if _, err := DecodeMultisite([]byte(input), MultisiteBindings{Clusters: bindings}); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Version") {
 			t.Errorf("%s: %v", input, err)
 		}
 	}

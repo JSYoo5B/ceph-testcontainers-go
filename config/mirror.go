@@ -43,20 +43,20 @@ type fsDocument struct {
 	OriginalProcessClientFactory                                                  *string
 }
 
-func refusal(field string, reason string) error {
-	return servicehook.Invalid(fmt.Errorf("$.%s: %s", field, reason))
+func refusal(root, field string, reason string) error {
+	return servicehook.Invalid(fmt.Errorf("%s.%s: %s", root, field, reason))
 }
 
-func (b MirrorBindings) pair(source, destination string, count int, none bool) (*ceph.Container, *ceph.Container, error) {
+func (b MirrorBindings) pair(root, source, destination string, count int, none bool) (*ceph.Container, *ceph.Container, error) {
 	if _, err := multicluster.NormalizeInitialMirrorDaemonCount(count, none); err != nil {
-		return nil, nil, refusal("DaemonCount", err.Error())
+		return nil, nil, refusal(root, "DaemonCount", err.Error())
 	}
 	src, dst := b.Clusters[source], b.Clusters[destination]
 	if source == "" || src == nil {
-		return nil, nil, refusal("Source", "expected bound cluster")
+		return nil, nil, refusal(root, "Source", "expected bound cluster")
 	}
 	if destination == "" || dst == nil || dst == src {
-		return nil, nil, refusal("Destination", "expected distinct bound cluster")
+		return nil, nil, refusal(root, "Destination", "expected distinct bound cluster")
 	}
 	return src, dst, nil
 }
@@ -67,15 +67,15 @@ func (b MirrorBindings) pair(source, destination string, count int, none bool) (
 //
 //purpose:construction
 func DecodeRBDMirror(data []byte, b MirrorBindings) (rbdmirror.Option, error) {
-	d, err := read[rbdDocument](data)
+	d, root, err := read[rbdDocument](data)
 	if err != nil {
 		return rbdmirror.Option{}, servicehook.Invalid(err)
 	}
-	src, dst, err := b.pair(d.Source, d.Destination, d.DaemonCount, d.NoInitialDaemons)
+	src, dst, err := b.pair(root, d.Source, d.Destination, d.DaemonCount, d.NoInitialDaemons)
 	if err != nil {
 		return rbdmirror.Option{}, err
 	}
-	if err := d.validate(); err != nil {
+	if err := d.validate(root); err != nil {
 		return rbdmirror.Option{}, err
 	}
 	return rbdmirror.WithConfig(rbdmirror.Config{
@@ -86,13 +86,13 @@ func DecodeRBDMirror(data []byte, b MirrorBindings) (rbdmirror.Option, error) {
 	}), nil
 }
 
-func (d rbdDocument) validate() error {
+func (d rbdDocument) validate(root string) error {
 	if !naming.ValidPoolReference(strings.TrimSpace(d.Pool), naming.PoolReferenceRule{CLIArgument: true}) {
-		return refusal("Pool", "expected a pool name")
+		return refusal(root, "Pool", "expected a pool name")
 	}
 	for _, ns := range []struct{ field, value string }{{"SourceNamespace", d.SourceNamespace}, {"DestinationNamespace", d.DestinationNamespace}} {
 		if len(ns.value) > 128 || ns.value != "" && !naming.PoolResource.MatchString(ns.value) {
-			return refusal(ns.field, "invalid namespace")
+			return refusal(root, ns.field, "invalid namespace")
 		}
 	}
 	src, dst := strings.TrimSpace(d.SourceSite), strings.TrimSpace(d.DestinationSite)
@@ -103,25 +103,25 @@ func (d rbdDocument) validate() error {
 		dst = "destination"
 	}
 	if strings.HasPrefix(src, "-") {
-		return refusal("SourceSite", "invalid site")
+		return refusal(root, "SourceSite", "invalid site")
 	}
 	if strings.HasPrefix(dst, "-") || src == dst {
-		return refusal("DestinationSite", "expected a distinct site")
+		return refusal(root, "DestinationSite", "expected a distinct site")
 	}
 	switch d.Scope {
 	case "", rbdmirror.ScopeImage:
 		if d.Mode != "" && d.Mode != rbdmirror.ModeSnapshot && d.Mode != rbdmirror.ModeJournal {
-			return refusal("Mode", "expected snapshot or journal")
+			return refusal(root, "Mode", "expected snapshot or journal")
 		}
 	case rbdmirror.ScopePool:
 		if d.Mode != "" && d.Mode != rbdmirror.ModeJournal {
-			return refusal("Mode", "pool scope requires journal")
+			return refusal(root, "Mode", "pool scope requires journal")
 		}
 	default:
-		return refusal("Scope", "expected image or pool")
+		return refusal(root, "Scope", "expected image or pool")
 	}
 	if d.Timing.JournalPolling && d.Mode != rbdmirror.ModeJournal && d.Scope != rbdmirror.ScopePool {
-		return refusal("Timing.JournalPolling", "requires journal mode")
+		return refusal(root, "Timing.JournalPolling", "requires journal mode")
 	}
 	return nil
 }
@@ -132,15 +132,15 @@ func (d rbdDocument) validate() error {
 //
 //purpose:construction
 func DecodeCephFSMirror(data []byte, b MirrorBindings) (fsmirror.Option, error) {
-	d, err := read[fsDocument](data)
+	d, root, err := read[fsDocument](data)
 	if err != nil {
 		return fsmirror.Option{}, servicehook.Invalid(err)
 	}
-	src, dst, err := b.pair(d.Source, d.Destination, d.DaemonCount, d.NoInitialDaemons)
+	src, dst, err := b.pair(root, d.Source, d.Destination, d.DaemonCount, d.NoInitialDaemons)
 	if err != nil {
 		return fsmirror.Option{}, err
 	}
-	if err := d.validate(); err != nil {
+	if err := d.validate(root); err != nil {
 		return fsmirror.Option{}, err
 	}
 	cfg := fsmirror.Config{
@@ -152,36 +152,36 @@ func DecodeCephFSMirror(data []byte, b MirrorBindings) (fsmirror.Option, error) 
 	if ref := d.OriginalProcessClientFactory; ref != nil {
 		cfg.OriginalProcessClientFactory = b.OriginalProcessClientFactories[*ref]
 		if *ref == "" || cfg.OriginalProcessClientFactory == nil {
-			return fsmirror.Option{}, refusal("OriginalProcessClientFactory", "expected bound factory")
+			return fsmirror.Option{}, refusal(root, "OriginalProcessClientFactory", "expected bound factory")
 		}
 	}
 	return fsmirror.WithConfig(cfg), nil
 }
 
-func (d fsDocument) validate() error {
+func (d fsDocument) validate(root string) error {
 	if !naming.PoolResource.MatchString(d.SourceFilesystem) {
-		return refusal("SourceFilesystem", "expected filesystem name")
+		return refusal(root, "SourceFilesystem", "expected filesystem name")
 	}
 	if !naming.PoolResource.MatchString(d.DestinationFilesystem) {
-		return refusal("DestinationFilesystem", "expected filesystem name")
+		return refusal(root, "DestinationFilesystem", "expected filesystem name")
 	}
 	if strings.ContainsAny(d.DestinationSite, "@/\x00\r\n\t ") {
-		return refusal("DestinationSite", "invalid site")
+		return refusal(root, "DestinationSite", "invalid site")
 	}
 	if len(d.Directories) == 0 {
-		return refusal("Directories", "expected at least one directory")
+		return refusal(root, "Directories", "expected at least one directory")
 	}
 	// Trailing slashes keep sibling names such as /a and /ab distinct.
 	prefixes := make([]string, 0, len(d.Directories))
 	for i, dir := range d.Directories {
 		field := fmt.Sprintf("Directories[%d]", i)
 		if !path.IsAbs(dir) || strings.ContainsRune(dir, 0) {
-			return refusal(field, "expected absolute directory")
+			return refusal(root, field, "expected absolute directory")
 		}
 		prefix := strings.TrimSuffix(path.Clean(dir), "/") + "/"
 		for _, prev := range prefixes {
 			if strings.HasPrefix(prev, prefix) || strings.HasPrefix(prefix, prev) {
-				return refusal(field, "overlapping directories")
+				return refusal(root, field, "overlapping directories")
 			}
 		}
 		prefixes = append(prefixes, prefix)

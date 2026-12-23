@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 
 	"go.yaml.in/yaml/v3"
@@ -12,10 +13,19 @@ import (
 
 // Inspect syntax nodes directly. Decoding into a map first would resolve
 // merges, expand aliases and lose the original spelling of numbers.
-func yamlJSON(data []byte, kind string) ([]byte, error) {
+func yamlJSON(data []byte, kind string, fields reflect.Type) ([]byte, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc, extra yaml.Node
-	if dec.Decode(&doc) != nil || dec.Decode(&extra) != io.EOF || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+	if err := dec.Decode(&doc); err != nil {
+		return nil, yamlSyntax(err)
+	}
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return nil, yamlSyntax(err)
+		}
+		return nil, fmt.Errorf("$: expected one YAML mapping at line %d", extra.Line)
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("$: expected one YAML mapping")
 	}
 	root := doc.Content[0]
@@ -39,14 +49,39 @@ func yamlJSON(data []byte, kind string) ([]byte, error) {
 			}
 		}
 	}
-	if _, err := h.selectRoot(kind); err != nil {
+	path, err := h.selectRoot(kind)
+	if err != nil {
 		return nil, err
+	}
+	for i := 0; i < len(root.Content); i += 2 {
+		key := root.Content[i]
+		if key.Value == "$schema" {
+			continue
+		}
+		if path == "$.spec" {
+			if key.Value == "apiVersion" || key.Value == "kind" || key.Value == "spec" {
+				continue
+			}
+		} else if f, ok := fields.FieldByName(key.Value); ok && f.IsExported() {
+			continue
+		}
+		return nil, fmt.Errorf("$: unknown field at line %d", key.Line)
 	}
 	v, err := yamlValue(root)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(v)
+}
+
+// YAML errors may contain input text and omit the prefix on line one.
+func yamlSyntax(err error) error {
+	line := 1
+	var n int
+	if _, scanErr := fmt.Sscanf(err.Error(), "yaml: line %d:", &n); scanErr == nil && n > 0 {
+		line = n
+	}
+	return fmt.Errorf("$: invalid YAML at line %d", line)
 }
 
 var decimal = regexp.MustCompile("^(0|[1-9][0-9]*)$")
