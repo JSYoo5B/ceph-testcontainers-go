@@ -79,6 +79,8 @@ func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *test
 	}{
 		{"qualified", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
 		{"qualified later patch", "ceph version 20.2.5 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"19.2.7", "ceph version 19.2.7 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"21.2.1", "ceph version 21.2.1 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
 		{"Quincy", "ceph version 17.2.8 (abcdef) quincy (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"unqualified", "ceph version 19.2.5 (abcdef) squid (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"unqualified earlier patch", "ceph version 20.2.3 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},

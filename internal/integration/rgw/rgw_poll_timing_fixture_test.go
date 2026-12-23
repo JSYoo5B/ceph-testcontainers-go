@@ -32,6 +32,8 @@ func TestPollTimingProfileOutcomeFollowsTheGatewayBinary(t *testing.T) {
 		"qualified gateway refused":                 {gateway: "20.2.4", err: refusal("20.2.4"), problem: true},
 		"qualified gateway, other error":            {gateway: "20.2.4", err: errors.New("run RGW zone source: boom"), problem: true},
 		"later qualified patch accepted":            {gateway: "20.2.5"},
+		"19.2.7":                                    {gateway: "19.2.7"},
+		"21.2.1":                                    {gateway: "21.2.1"},
 		"later qualified patch refused":             {gateway: "20.2.5", err: refusal("20.2.5"), problem: true},
 		"earlier unqualified patch refused":         {gateway: "20.2.3", err: refusal("20.2.3"), refused: true},
 		"unqualified gateway refused":               {gateway: "19.2.5", err: refusal("19.2.5"), refused: true},

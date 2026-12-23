@@ -19,7 +19,7 @@ import (
 // nothing. It does not speed up clocks, I/O, failure detection or lease expiry.
 type TimingProfile struct {
 	// DirectoryPins reduces MDS upkeep ticks from five seconds to one for
-	// directory-pin setup on Ceph 19.2.5, 19.2.7, 20.2.4 and 20.2.5. At least
+	// directory-pin setup on Ceph 19.2.5, 19.2.7, 20.2.4, 20.2.5 and 21.2.1. At least
 	// two healthy, owned active ranks are required. Other MDS upkeep also runs
 	// more often; do not use it to qualify session expiry, reconnect or
 	// failover behavior.
@@ -168,7 +168,7 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 // qualified for an MDS of release.
 func directoryPinTimingRelease(release string) bool {
 	switch release {
-	case "19.2.5", "19.2.7", "20.2.4", "20.2.5":
+	case "19.2.5", "19.2.7", "20.2.4", "20.2.5", "21.2.1":
 		return true
 	}
 	return false

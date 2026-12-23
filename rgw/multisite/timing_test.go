@@ -95,6 +95,8 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 	}{
 		{name: "qualified", version: "ceph version 20.2.4 (build) tentacle (stable)", args: good},
 		{name: "qualified later patch", version: "ceph version 20.2.5 (build) tentacle (stable)", args: good},
+		{name: "19.2.7", version: "ceph version 19.2.7 (build) tentacle (stable)", args: good},
+		{name: "21.2.1", version: "ceph version 21.2.1 (build) tentacle (stable)", args: good},
 		{name: "unqualified Quincy", version: "ceph version 17.2.8 (build)", args: good, wantErr: true},
 		{name: "unqualified Reef", version: "ceph version 18.2.8 (build)", args: good, wantErr: true},
 		{name: "unqualified earlier patch", version: "ceph version 20.2.3 (build) tentacle (stable)", args: good, wantErr: true},

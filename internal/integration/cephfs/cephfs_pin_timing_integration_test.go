@@ -57,7 +57,7 @@ func TestCephFSPinTimingQualification(t *testing.T) {
 					t.Fatalf("MDS version: %s %v", data, err)
 				}
 				switch observed.Version {
-				case "19.2.5", "19.2.7", "20.2.4", "20.2.5":
+				case "19.2.5", "19.2.7", "20.2.4", "20.2.5", "21.2.1":
 					continue
 				}
 				handles, err := fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})

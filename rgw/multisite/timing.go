@@ -20,7 +20,7 @@ import (
 // gateways. The zero value preserves native default polling.
 type TimingProfile struct {
 	// IncrementalSync selects one-second metadata and data incremental sync
-	// polling on Ceph 20.2.4 and 20.2.5. It preserves sync leases and
+	// polling on Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1. It preserves sync leases and
 	// notifications, and does not accelerate initial full synchronization or
 	// guarantee an elapsed bound. It is fixed for the lifetime of each owned
 	// gateway, including added zones: terminating the fixture ends the
@@ -223,7 +223,7 @@ func timingArguments(args []string, want map[string]string) bool {
 
 func incrementalTimingRelease(target, release string) error {
 	switch release {
-	case "20.2.4", "20.2.5":
+	case "19.2.7", "20.2.4", "20.2.5", "21.2.1":
 		return nil
 	}
 	refusal := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: target, Version: release, Capability: "incremental sync timing qualification", Err: fmt.Errorf("incremental RGW timing is not qualified for %s", release)}

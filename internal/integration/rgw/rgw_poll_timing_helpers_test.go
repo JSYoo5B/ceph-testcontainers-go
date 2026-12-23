@@ -13,7 +13,7 @@ import (
 
 // pollTimingQualifiedReleases are the radosgw releases that the incremental
 // startup timing profile is qualified for.
-var pollTimingQualifiedReleases = map[string]bool{"20.2.4": true, "20.2.5": true}
+var pollTimingQualifiedReleases = map[string]bool{"19.2.7": true, "20.2.4": true, "20.2.5": true, "21.2.1": true}
 
 // pollTimingProfileOutcome judges what Run answered for the incremental
 // startup timing profile. gatewayRelease is what the radosgw binary of the
