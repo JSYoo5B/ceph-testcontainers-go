@@ -129,6 +129,8 @@ func (t *MonitorOfflineTool) Run(ctx context.Context, command NativeCommand) (Na
 // writes the store. It is idempotent after success and retryable after failure,
 // including after cluster teardown. It preserves the MON store itself.
 //
+// Close the original handle. A copy cannot remove an attachment.
+//
 //purpose:lifetime
 func (t *MonitorOfflineTool) Close(ctx context.Context) error {
 	if t == nil || t.detached == nil || t.detached.cluster == nil {
@@ -144,19 +146,25 @@ func (t *MonitorOfflineTool) Close(ctx context.Context) error {
 
 // closeLocked keeps the reservation until the bounded removal is confirmed.
 func (t *MonitorOfflineTool) closeLocked(ctx context.Context) error {
+	return t.closeWith(ctx, t.tool.close)
+}
+
+// closeWith keeps the reservation until removal succeeds under the topology lock.
+func (t *MonitorOfflineTool) closeWith(ctx context.Context, remove func(context.Context) error) error {
 	if t.closed {
 		return nil
 	}
+	if t.detached.tool != t {
+		return invalidRequest("offline tool is stale")
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if err := t.tool.close(ctx); err != nil {
+	if err := remove(ctx); err != nil {
 		return err
 	}
 	t.closed = true
 	t.detached.store.ReleaseOffline()
-	if t.detached.tool == t {
-		t.detached.tool = nil
-	}
+	t.detached.tool = nil
 	return nil
 }
 

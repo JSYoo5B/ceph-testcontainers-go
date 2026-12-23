@@ -153,7 +153,8 @@ func (c *Container) scrubPG(ctx context.Context, pgid PGID, operation string) (s
 		}
 		state = current
 		// Repair reports its deep scrub stamp before clearing the state.
-		return stamp.After(before) && !strings.Contains(current, "repair") && !strings.Contains(current, "scrubbing"), nil
+		states := strings.Split(current, "+")
+		return stamp.After(before) && !slices.Contains(states, "repair") && !slices.Contains(states, "scrubbing"), nil
 	})
 	return state, err
 }

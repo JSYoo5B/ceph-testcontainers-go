@@ -217,3 +217,71 @@ func TestReopenPreservesRefreshedControlBeforeStoreCheck(t *testing.T) {
 		t.Fatalf("Reopen touched the current control file before checking the store: reads=%d writes=%d err=%v", control.reads, control.writes, err)
 	}
 }
+
+func TestDetachRetryUsesCurrentSurvivorsAndMajority(t *testing.T) {
+	c, control := newMonitorConfigFixture()
+	d := &DetachedMonitor{name: "b", survivors: "old"}
+	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil || !strings.Contains(d.survivors, ":3313") || strings.Contains(d.survivors, ":3312") {
+		t.Fatalf("current survivors %q: %v", d.survivors, err)
+	}
+	last := d.survivors
+	control.native = []byte(strings.Replace(string(control.native), `"a","b","c"`, `"a","b"`, 1))
+	if err := c.refreshDetachSurvivors(t.Context(), d, false); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("retry without majority: %v", err)
+	}
+	control.native = nil
+	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil || d.survivors != last {
+		t.Fatalf("gone without quorum: %q %v", d.survivors, err)
+	}
+	if err := c.offlineMonitorControl(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	writes := control.writes
+	if err := c.refreshDetachSurvivors(t.Context(), d, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.offlineMonitorControl(t.Context(), d); err != nil || control.writes != writes {
+		t.Fatalf("replayed obsolete addresses: writes=%d err=%v", control.writes, err)
+	}
+}
+
+func TestOfflineToolCloseOwnership(t *testing.T) {
+	c := &Container{}
+	mon := &DetachedMonitor{cluster: c, store: &monstore.Volume{}}
+	osd := &DetachedOSD{cluster: c}
+	m := &MonitorOfflineTool{detached: mon, tool: &offlineStoreTool{}}
+	o := &OSDOfflineTool{detached: osd, tool: &offlineStoreTool{}}
+	mon.tool, osd.offlineTool = m, o
+	mCopy, oCopy := *m, *o
+	for _, tc := range []struct {
+		name                  string
+		closeCopy, closeOwner func(context.Context) error
+		closeWith             func(context.Context, func(context.Context) error) error
+		owned, free           func() bool
+		reserve               func()
+	}{
+		{"MON", mCopy.Close, m.Close, m.closeWith, func() bool { return mon.tool == m }, func() bool { return mon.tool == nil }, func() { mon.tool = &MonitorOfflineTool{detached: mon} }},
+		{"OSD", oCopy.Close, o.Close, o.closeWith, func() bool { return osd.offlineTool == o }, func() bool { return osd.offlineTool == nil }, func() { osd.offlineTool = &OSDOfflineTool{detached: osd} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if err := tc.closeCopy(ctx); !errors.Is(err, ErrInvalidRequest) || !tc.owned() {
+				t.Fatalf("copy before removal: %v", err)
+			}
+			failure := errors.New("removal failed")
+			if err := tc.closeWith(ctx, func(context.Context) error { return failure }); !errors.Is(err, failure) || !tc.owned() {
+				t.Fatalf("failed removal: %v", err)
+			}
+			if err := tc.closeWith(ctx, func(context.Context) error { return nil }); err != nil || !tc.free() {
+				t.Fatalf("retry: %v", err)
+			}
+			tc.reserve()
+			if err := tc.closeOwner(ctx); err != nil || tc.free() {
+				t.Fatalf("repeat: %v", err)
+			}
+			if err := tc.closeCopy(ctx); !errors.Is(err, ErrInvalidRequest) || tc.free() {
+				t.Fatalf("stale copy: %v", err)
+			}
+		})
+	}
+}

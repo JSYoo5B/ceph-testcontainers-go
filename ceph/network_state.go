@@ -12,6 +12,8 @@ import (
 // own, so every lock-order rule of Container applies.
 //
 // Guards, per field group:
+//   - monitorPins is indexed under Container.mu (or during startup). Each
+//     generation publishes its first endpoint atomically from its ready hook.
 //   - public, cluster, publicSubnet and clusterSubnet are the recorded
 //     bridges. Run writes them while it builds the cluster, before the cluster
 //     is returned, and nothing writes them afterwards (the unit-test builder
@@ -27,6 +29,7 @@ import (
 //     runs, which is the only place the flags are touched, and removeBridges
 //     does not release it.
 type networkState struct {
+	monitorPins     monitorPins
 	public, cluster *testcontainers.DockerNetwork
 	publicSubnet    string
 	clusterSubnet   string

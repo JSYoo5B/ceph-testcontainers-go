@@ -42,6 +42,21 @@ func TestOSDRemovalDrainsExactIdentityAndCleansOwnedContainer(t *testing.T) {
 	}
 }
 
+func TestOSDRemovalWithoutCRUSHEntry(t *testing.T) {
+	for _, errno := range []string{"ENOENT", "EPERM"} {
+		cluster, control, _ := newOSDLifecycleFixture()
+		control.reweightErr = &NativeFailure{Program: "ceph", Errno: errno}
+		err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context())
+		if errno == "ENOENT" {
+			if err != nil || control.purges != 1 {
+				t.Fatalf("missing CRUSH entry: %v %v", control.actions, err)
+			}
+		} else if err == nil || len(control.actions) != 1 {
+			t.Fatalf("unexpected continuation: %v %v", control.actions, err)
+		}
+	}
+}
+
 func TestOSDRemovalRejectsMissingMalformedAndForeignIdentity(t *testing.T) {
 	for _, scenario := range []string{"missing", "foreign", "native UUID malformed", "captured UUID unavailable", "captured UUID nil", "unissued absence"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -367,15 +382,15 @@ func TestOSDAdditionRefusesPendingPurgeBeforeReusingNativeID(t *testing.T) {
 
 type osdLifecycleControl struct {
 	testcontainers.Container
-	native            map[int]OSDState
-	actions           []string
-	dumps, purges     int
-	raw               string
-	dumpErr, safeErr  error
-	purgeErr          error
-	applyPurgeOnError bool
-	afterAction       func(string)
-	afterDump         func()
+	native                        map[int]OSDState
+	actions                       []string
+	dumps, purges                 int
+	raw                           string
+	dumpErr, safeErr, reweightErr error
+	purgeErr                      error
+	applyPurgeOnError             bool
+	afterAction                   func(string)
+	afterDump                     func()
 }
 
 func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -414,6 +429,9 @@ func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ .
 		control.actions = append(control.actions, action)
 		switch action {
 		case "osd crush reweight osd.3 0":
+			if control.reweightErr != nil {
+				return 0, nil, control.reweightErr
+			}
 		case "osd out 3":
 			state := control.native[3]
 			state.In, state.Weight = false, 0

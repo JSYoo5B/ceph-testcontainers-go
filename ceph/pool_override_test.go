@@ -28,7 +28,40 @@ func TestPoolOverrideRestoresPartialReplication(t *testing.T) {
 	if err := h.Restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture size 3", ctr.Fail, "osd pool set fixture size 2"}) {
+	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture size 3", ctr.Fail, "osd pool set fixture size 2", "osd pool set fixture min_size 1"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestPoolOverrideRetriesAfterMONMinimumReset(t *testing.T) {
+	ctr := policyFixture("3", "2", "1")
+	cluster := poolFixtureCluster(ctr, 3)
+	cluster.settings.poolMinSize = 1
+	p := poolHandle(t, t.Context(), cluster, "fixture")
+	ctr.Fail = "osd pool set fixture min_size 2"
+	h, err := p.OverrideReplication(t.Context(), 2, 2)
+	if h == nil || err == nil {
+		t.Fatalf("partial apply: %v %v", h, err)
+	}
+	// The restore size request fails before committing. Keep the apply reset.
+	ctr.Output = policyFixture("2", "1", "1").Output
+	ctr.Fail = "osd pool set fixture size 3"
+	if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("size failure: %v", err)
+	}
+	ctr.Fail = "osd pool set fixture min_size 2"
+	// Size now commits but the minimum fails.
+	ctr.Output = policyFixture("2", "1", "1").Output
+	if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("partial restore: %v", err)
+	}
+	ctr.Output = policyFixture("3", "1", "1").Output
+	ctr.Fail = ""
+	if err := h.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const minimum = "osd pool set fixture min_size 2"
+	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture size 2", minimum, "osd pool set fixture size 3", "osd pool set fixture size 3", minimum, minimum}) {
 		t.Fatal(got)
 	}
 }
@@ -228,11 +261,70 @@ func TestPoolOverrideReplicationSkipsSizeWriteBackWithoutDomains(t *testing.T) {
 	if !errors.Is(refusal, ErrInvalidRequest) {
 		t.Fatal(refusal)
 	}
-	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture size 2"}) {
+	if got := policyMutations(ctr); !slices.Equal(got, []string{"osd pool set fixture size 2", "osd pool set fixture min_size 2"}) {
 		t.Fatalf("size written back without enough domains: %v", got)
 	}
 	ctr.Output[crush] = full
 	if next, err := p.OverrideReplication(t.Context(), 2, 1); err != nil || next == nil {
 		t.Fatalf("override after displacement: %v", err)
+	}
+}
+
+func TestPoolOverrideLostRestoreSizeReply(t *testing.T) {
+	for _, outside := range []bool{false, true} {
+		ctr := policyFixture("3", "2", "1")
+		cluster := poolFixtureCluster(ctr, 3)
+		cluster.settings.poolMinSize = 1
+		p := poolHandle(t, t.Context(), cluster, "fixture")
+		ctr.Fail = "osd pool set fixture min_size 2"
+		h, err := p.OverrideReplication(t.Context(), 2, 2)
+		if h == nil || err == nil {
+			t.Fatal("expected partial apply")
+		}
+		ctr.Output = policyFixture("2", "1", "1").Output
+		ctr.Fail = "osd pool set fixture size 3"
+		if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+		// The size change committed despite the error. Only the MON
+		// default should be accepted as a third minimum.
+		minimum := "1"
+		if outside {
+			minimum = "3"
+		}
+		ctr.Output = policyFixture("3", minimum, "1").Output
+		ctr.Fail = ""
+		err = h.Restore(t.Context())
+		got := policyMutations(ctr)
+		if outside {
+			if !errors.Is(err, ErrInvalidRequest) || len(got) != 3 {
+				t.Fatalf("outside edit: %v %v", err, got)
+			}
+		} else if err != nil || len(got) != 4 || got[3] != "osd pool set fixture min_size 2" {
+			t.Fatalf("lost size reply: %v %v", err, got)
+		}
+	}
+}
+
+func TestPoolOverridePreservesOutsideMinimumAcrossFailedWriteBack(t *testing.T) {
+	ctr := policyFixture("3", "1", "1")
+	cluster := poolFixtureCluster(ctr, 3)
+	cluster.settings.poolMinSize = 1
+	p := poolHandle(t, t.Context(), cluster, "fixture")
+	h, err := p.OverrideReplication(t.Context(), 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctr.Output = policyFixture("2", "2", "1").Output
+	ctr.Fail = "osd pool set fixture min_size 2"
+	if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	ctr.Output = policyFixture("3", "1", "1").Output
+	ctr.Fail = ""
+	err = h.Restore(t.Context())
+	got := policyMutations(ctr)
+	if !errors.Is(err, ErrInvalidRequest) || len(got) != 5 || got[4] != "osd pool set fixture min_size 2" {
+		t.Fatalf("lost outside minimum: %v %v", err, got)
 	}
 }

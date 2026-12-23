@@ -132,6 +132,10 @@ func TestOSDOfflineTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stale := *tool
+	if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("copied tool close: %v", err)
+	}
 	run := func(args ...string) ceph.NativeCommandResult {
 		t.Helper()
 		r, err := tool.Run(ctx, ceph.NativeCommand{Argv: args, Timeout: 2 * time.Minute, MaxStdout: 4 << 20, MaxStderr: 1 << 20})
@@ -193,6 +197,22 @@ func TestOSDOfflineTools(t *testing.T) {
 	}
 	run("ceph-bluestore-tool", "fsck", "--path", tool.StorePath())
 	if err := tool.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	nextTool, err := d.OpenOfflineTool(ctx, toolImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("stale close: %v", err)
+	}
+	if err := tool.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("new reservation lost: %v", err)
+	}
+	if err := nextTool.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := d.Reopen(ctx)

@@ -679,7 +679,7 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 	if err := admitted.checkReplicationDomains(replicas); err != nil {
 		return err
 	}
-	return admitted.writeReplication(replicas, minSize)
+	return admitted.writeReplication(replicas, minSize, nil)
 }
 
 // checkReplicationDomains counts eligible domains under the current rule.
@@ -714,21 +714,19 @@ func (admitted admittedPool) replicationDomains() (PoolPlacement, int, error) {
 }
 
 // writeReplication applies a policy checked under the same topology lock.
-func (admitted admittedPool) writeReplication(replicas, minSize int) error {
+func (admitted admittedPool) writeReplication(replicas, minSize int, pending map[replicationReset]bool) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
-	// Lower min_size before lowering size; raise size before raising min_size.
+	// Setting size resets min_size on the MON, even when the requested
+	// minimum is unchanged. Always write it last after a size change.
 	settings := []struct {
 		name             string
 		current, desired int
 	}{
 		{"size", pool.Size, replicas}, {"min_size", pool.MinSize, minSize},
 	}
-	if minSize < pool.MinSize {
-		settings[0], settings[1] = settings[1], settings[0]
-	}
 	wrote := false
 	for _, setting := range settings {
-		if setting.current == setting.desired {
+		if !wrote && setting.current == setting.desired {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
@@ -739,10 +737,20 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 		if setting.name == "size" && setting.desired == 1 {
 			args = append(args, "--yes-i-really-mean-it")
 		}
-		if _, err := c.conn().ceph(ctx, args...); err != nil {
+		_, err := c.conn().ceph(ctx, args...)
+		if pending != nil && setting.name == "size" {
+			// Until the write is confirmed, either the previous reset or
+			// the new one can be visible on the next Restore.
+			if err == nil {
+				clear(pending)
+			}
+			pending[replicationReset{replicas, min(replicas, max(1, c.settings.poolMinSize))}] = true
+		}
+		if err != nil {
 			return fmt.Errorf("set pool %q %s (earlier settings may have changed): %w", name, setting.name, err)
 		}
 	}
+	clear(pending)
 	return nil
 }
 

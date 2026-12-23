@@ -46,15 +46,19 @@ func TestPoolPolicyValidatesBeforeMutation(t *testing.T) {
 	}
 }
 
-func TestPoolReplicationPreservesValidIntermediateSizes(t *testing.T) {
+func TestPoolReplicationWritesMinimumAfterSizeReset(t *testing.T) {
 	for _, tc := range []struct {
 		oldSize, oldMin string
 		size, min       int
 		want            []string
 	}{
 		{"2", "1", 3, 2, []string{"osd pool set fixture size 3", "osd pool set fixture min_size 2"}},
-		{"3", "3", 2, 2, []string{"osd pool set fixture min_size 2", "osd pool set fixture size 2"}},
-		{"2", "2", 1, 1, []string{"osd pool set fixture min_size 1", "osd pool set fixture size 1 --yes-i-really-mean-it"}},
+		{"3", "3", 2, 2, []string{"osd pool set fixture size 2", "osd pool set fixture min_size 2"}},
+		{"3", "2", 2, 2, []string{"osd pool set fixture size 2", "osd pool set fixture min_size 2"}},
+		{"3", "2", 2, 1, []string{"osd pool set fixture size 2", "osd pool set fixture min_size 1"}},
+		{"3", "2", 3, 1, []string{"osd pool set fixture min_size 1"}},
+		{"3", "2", 3, 2, nil},
+		{"2", "2", 1, 1, []string{"osd pool set fixture size 1 --yes-i-really-mean-it", "osd pool set fixture min_size 1"}},
 	} {
 		ctr := policyFixture(tc.oldSize, tc.oldMin, "1")
 		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").SetReplication(t.Context(), tc.size, tc.min); err != nil {

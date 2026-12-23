@@ -91,6 +91,10 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		stale := *tool
+		if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("copied tool close: %v", err)
+		}
 		run := func(args ...string) ceph.NativeCommandResult {
 			t.Helper()
 			result, err := tool.Run(ctx, ceph.NativeCommand{Argv: args, Timeout: time.Minute, MaxStdout: 64 << 10, MaxStderr: 64 << 10})
@@ -139,6 +143,22 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 		if err := tool.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		nextTool, err := detached.OpenOfflineTool(ctx, toolImage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("stale close: %v", err)
+		}
+		if err := tool.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := detached.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("new reservation lost: %v", err)
+		}
+		if err := nextTool.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
 		reopened, err := detached.Reopen(ctx)
@@ -211,6 +231,9 @@ func testJoinWhileDetached(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		t.Fatal(err)
 	}
 	wait("b", "c", "d")
+	if again, err := mons[0].Detach(ctx); err != nil || again != detached {
+		t.Fatalf("repeat detach after join: %v", err)
+	}
 	next, err := detached.Reopen(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -219,4 +242,17 @@ func testJoinWhileDetached(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		t.Fatal("expected a new generation of mon.a")
 	}
 	wait("a", "b", "c", "d")
+	// A stopped member still owns its monmap address without a Detach.
+	if err := next.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d")
+	if _, err := cluster.AddMonitor(ctx, "e"); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d", "e")
+	if err := next.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wait("a", "b", "c", "d", "e")
 }

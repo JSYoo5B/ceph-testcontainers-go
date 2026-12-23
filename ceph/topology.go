@@ -82,7 +82,7 @@ func (dm daemonMaps) quorum(ctx context.Context) (QuorumStatus, error) {
 func (c *Container) waitForQuorum(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	return clusterutil.Poll(ctx, func() (bool, error) {
+	return c.pollCluster(ctx, func() (bool, error) {
 		status, err := daemonMaps{c.conn()}.quorum(ctx)
 		return status.hasMajority(), err
 	})
@@ -146,7 +146,7 @@ func (c *Container) addMonitor(ctx context.Context, name string, opts ...DaemonO
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	key, monmap, err := c.monitorJoinMaterial(ctx, name)
+	join, err := c.monitorJoinMaterial(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func (c *Container) addMonitor(ctx context.Context, name string, opts ...DaemonO
 	if daemon.clock {
 		c.recordClockArming(name)
 	}
-	join := monitorJoin{name: name, config: config, key: key, monmap: monmap}
+	join.config = config
 	if err := c.startJoiningMonitor(ctx, mon, join); err != nil {
 		return mon, withStartupContext(ctx, "", err, startupTarget{"mon." + name, mon.Container})
 	}
@@ -186,6 +186,7 @@ func monitorJoinConfig(bootstrap []byte) ([]byte, error) {
 // monitorJoin is what a joining MON starts from: the cluster configuration
 // without the initial-members line, the shared mon. key and the live monmap.
 type monitorJoin struct {
+	endpoint            testcontainers.ContainerCustomizer
 	name                string
 	config, key, monmap []byte
 	// clock asks for clock instrumentation of this container even when the
@@ -197,15 +198,20 @@ type monitorJoin struct {
 // monitorJoinMaterial refuses a name the live monmap already has, starts the
 // independent CLI control and reads the shared mon. key and the live monmap.
 // The caller holds c.mu.
-func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, monmap []byte, err error) {
+func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (monitorJoin, error) {
+	join := monitorJoin{name: name}
 	status, err := daemonMaps{c.conn()}.quorum(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("inspect monitor membership: %w", err)
+		return join, fmt.Errorf("inspect monitor membership: %w", err)
 	}
 	if status.hasMonitor(name) {
-		return nil, nil, invalidRequest("monitor %s is already registered", name)
+		return join, invalidRequest("monitor %s is already registered", name)
 	}
-	return c.monitorReplacementMaterial(ctx)
+	join.key, join.monmap, err = c.monitorReplacementMaterial(ctx)
+	if err == nil && !c.settings.hostNetwork {
+		join.endpoint, err = c.joinBridgeEndpoint(ctx, status)
+	}
+	return join, err
 }
 
 // startJoiningMonitor starts mon's container. On the host network it reserves
@@ -279,7 +285,10 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 		portEnv["CEPH_PUBLIC_ADDRESS"] = c.staticFacts().PublicAddress
 		opts = append(opts, testcontainers.WithNoStart(), testcontainers.WithEnv(portEnv))
 	} else {
-		opts = append(opts, keepMonitorAddress(c.staticFacts().NetworkName))
+		opts = append(opts, c.nets.keepMonitorAddress(c.staticFacts().NetworkName, join.name))
+		if join.endpoint != nil {
+			opts = append(opts, join.endpoint)
+		}
 	}
 	opts = append(opts, c.boundedStores.mount("mon."+join.name, "/var/lib/ceph/mon/ceph-"+join.name)...)
 	opts = append(opts, c.runDir.mounts()...)
