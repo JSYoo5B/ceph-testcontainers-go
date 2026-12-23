@@ -355,3 +355,15 @@ func TestOfflineImageRequirements(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineLookupNeedsPython(t *testing.T) {
+	ctr := &testContainer{id: "owned", run: reply("", 127, ""), exec: func(context.Context, []string) (supervised.Report, error) {
+		t.Fatal("ran lookup without Python")
+		return supervised.Report{}, nil
+	}}
+	p := &testProbes{starts: []testStart{{ctr: ctr}}}
+	report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "toolkit", Contract: ImageContractMonitorValidation}})
+	if err != nil || report.Images[0].Verdict() != StateUnavailable || ctr.terminated != 1 {
+		t.Fatalf("%+v %v", report, err)
+	}
+}

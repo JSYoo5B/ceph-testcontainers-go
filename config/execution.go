@@ -26,7 +26,7 @@ type Bindings struct {
 	Customizers map[string]testcontainers.ContainerCustomizer
 }
 
-func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.ContainerCustomizer, error) {
+func (d document) execution(root string, opts []ceph.Option, b Bindings) (testcontainers.ContainerCustomizer, error) {
 	var images ceph.ImageOptions
 	if v := d.Images.Set; v != nil {
 		images = images.WithImageSet(*v)
@@ -41,13 +41,13 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 	if v := d.StartupTimeout; v != nil {
 		timeout, err := time.ParseDuration(*v)
 		if err != nil || timeout <= 0 {
-			return nil, fmt.Errorf("$.StartupTimeout: expected positive duration")
+			return nil, fmt.Errorf("%s.StartupTimeout: expected positive duration", root)
 		}
 		opts = append(opts, ceph.WithStartupTimeout(timeout))
 	}
 	if v := d.Network.HostNetwork; v != nil {
 		if !*v {
-			return nil, fmt.Errorf("$.Network.HostNetwork: expected true")
+			return nil, fmt.Errorf("%s.Network.HostNetwork: expected true", root)
 		}
 		opts = append(opts, ceph.WithHostNetwork())
 	}
@@ -56,7 +56,7 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 	}
 	for i, f := range d.ConfigFiles {
 		if (f.Ref == nil) == (f.Text == nil) {
-			return nil, fmt.Errorf("$.ConfigFiles[%d]: choose Ref or Text", i)
+			return nil, fmt.Errorf("%s.ConfigFiles[%d]: choose Ref or Text", root, i)
 		}
 		if f.Text != nil {
 			opts = append(opts, servicehook.UserConfig(*f.Text))
@@ -64,7 +64,7 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 		}
 		path := b.ConfigFiles[*f.Ref]
 		if *f.Ref == "" || path == "" {
-			return nil, fmt.Errorf("$.ConfigFiles[%d].Ref: missing binding", i)
+			return nil, fmt.Errorf("%s.ConfigFiles[%d].Ref: missing binding", root, i)
 		}
 		opts = append(opts, ceph.WithConfigFile(path))
 	}
@@ -72,11 +72,11 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 	for i, name := range d.Customizers {
 		c := b.Customizers[name]
 		if name == "" || c == nil {
-			return nil, fmt.Errorf("$.Customizers[%d]: missing binding", i)
+			return nil, fmt.Errorf("%s.Customizers[%d]: missing binding", root, i)
 		}
 		v := reflect.ValueOf(c)
 		if (v.Kind() == reflect.Func || v.Kind() == reflect.Pointer) && v.IsNil() {
-			return nil, fmt.Errorf("$.Customizers[%d]: nil binding", i)
+			return nil, fmt.Errorf("%s.Customizers[%d]: nil binding", root, i)
 		}
 		// Fixture options need their owning Run to apply settings. Their
 		// Customize methods alone cannot configure the first MON.
@@ -85,7 +85,7 @@ func (d document) execution(opts []ceph.Option, b Bindings) (testcontainers.Cont
 			fsmirror.Option, *fsmirror.Option, rbdmirror.Option, *rbdmirror.Option,
 			kernelmount.Option, *kernelmount.Option, krbd.Option, *krbd.Option,
 			blockio.Option, *blockio.Option:
-			return nil, fmt.Errorf("$.Customizers[%d]: expected a container customizer", i)
+			return nil, fmt.Errorf("%s.Customizers[%d]: expected a container customizer", root, i)
 		}
 		raw = append(raw, c)
 	}

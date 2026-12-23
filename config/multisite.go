@@ -27,6 +27,9 @@ type realm struct {
 	}
 }
 
+// MultisiteBindings supplies caller-owned cluster handles by document name.
+type MultisiteBindings struct{ Clusters map[string]*ceph.Container }
+
 // DecodeMultisite binds one version 1 RGW realm document to independent
 // storage clusters for multisite.Run. Each Cluster reference selects a
 // caller-owned live handle. Run validates native prerequisites and retains
@@ -34,8 +37,8 @@ type realm struct {
 // match ceph.ErrInvalidRequest.
 //
 //purpose:construction
-func DecodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error) {
-	opt, err := decodeMultisite(data, clusters)
+func DecodeMultisite(data []byte, bindings MultisiteBindings) (multisite.Option, error) {
+	opt, err := decodeMultisite(data, bindings.Clusters)
 	if err != nil {
 		return multisite.Option{}, servicehook.Invalid(err)
 	}
@@ -43,7 +46,7 @@ func DecodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 }
 
 func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error) {
-	d, err := read[realm](data)
+	d, root, err := read[realm](data)
 	if err != nil {
 		return multisite.Option{}, err
 	}
@@ -51,7 +54,7 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 	if v := d.Timing.SyncLeasePeriod; v != nil {
 		duration, err := time.ParseDuration(*v)
 		if err != nil || duration < 0 {
-			return multisite.Option{}, fmt.Errorf("$.Timing.SyncLeasePeriod: expected nonnegative duration")
+			return multisite.Option{}, fmt.Errorf("%s.Timing.SyncLeasePeriod: expected nonnegative duration", root)
 		}
 		timing.SyncLeasePeriod = duration
 	}
@@ -66,13 +69,13 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 	}
 	if pair := d.Pair; pair != nil {
 		if d.Zones != nil || d.Zonegroups != nil || d.MetadataMaster != nil || d.MasterZonegroup != nil {
-			return multisite.Option{}, fmt.Errorf("$.Pair: cannot combine with topology selectors")
+			return multisite.Option{}, fmt.Errorf("%s.Pair: cannot combine with topology selectors", root)
 		}
-		src, err := bind(pair.Source, "$.Pair.Source")
+		src, err := bind(pair.Source, root+".Pair.Source")
 		if err != nil {
 			return multisite.Option{}, err
 		}
-		dst, err := bind(pair.Destination, "$.Pair.Destination")
+		dst, err := bind(pair.Destination, root+".Pair.Destination")
 		if err != nil {
 			return multisite.Option{}, err
 		}
@@ -99,7 +102,7 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 		if d.MetadataMaster != nil {
 			cfg.MetadataMaster = *d.MetadataMaster
 		}
-		cfg.Zones, err = zones(d.Zones, "$.Zones")
+		cfg.Zones, err = zones(d.Zones, root+".Zones")
 		if err != nil {
 			return multisite.Option{}, err
 		}
@@ -115,10 +118,10 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 			cfg.Zonegroups = append(cfg.Zonegroups, multisite.ZonegroupConfig{Name: g.Name, MasterZone: g.MasterZone, Zones: members})
 		}
 	default:
-		return multisite.Option{}, fmt.Errorf("$: choose Pair, Zones or Zonegroups with matching master selectors")
+		return multisite.Option{}, fmt.Errorf("%s: choose Pair, Zones or Zonegroups with matching master selectors", root)
 	}
 	if len(used) < 2 {
-		return multisite.Option{}, fmt.Errorf("$: need at least two storage clusters")
+		return multisite.Option{}, fmt.Errorf("%s: need at least two storage clusters", root)
 	}
 	return multisite.WithTopology(cfg), nil
 }

@@ -505,7 +505,7 @@ func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.Native
 	if pending == nil {
 		return nil
 	}
-	if !reflect.DeepEqual(periodPolicy(current), periodPolicy(pending)) {
+	if !reflect.DeepEqual(gwbase.PeriodPolicy(current), gwbase.PeriodPolicy(pending)) {
 		if err := periodChange(current, pending, scope.GroupID, target); err != nil {
 			return servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it"))
 		}
@@ -781,28 +781,13 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 	return State{Config: config, RealmID: p.scope.RealmID, ZonegroupID: p.scope.GroupID, ZoneID: p.scope.ZoneID, LocationConstraint: apiName + ":" + p.config.Name, DefaultPlacement: defaultName, Confirmed: p.confirmed}, nil
 }
 
-// Period changes are compared structurally after inserting only the new target
-// into the previous map. Staging/committed period identifiers naturally differ.
-func periodPolicy(period map[string]any) map[string]any {
-	data, _ := json.Marshal(period)
-	policy, _ := gwbase.DecodeObject(data)
-	// These fields describe a native fork/commit's lineage rather than policy.
-	for _, key := range []string{"id", "epoch", "realm_epoch", "predecessor_uuid"} {
-		delete(policy, key)
-	}
-	if periodMap, ok := policy["period_map"].(map[string]any); ok {
-		delete(periodMap, "id")
-	}
-	return policy
-}
-
 func periodChange(previous, next map[string]any, groupID string, target map[string]any) error {
 	for _, key := range []string{"realm_id", "master_zone", "master_zonegroup", "period_config"} {
 		if !reflect.DeepEqual(previous[key], next[key]) {
 			return errors.New("RGW staging period changes unrelated realm policy or metadata master")
 		}
 	}
-	expectedPolicy, actualPolicy := periodPolicy(previous), periodPolicy(next)
+	expectedPolicy, actualPolicy := gwbase.PeriodPolicy(previous), gwbase.PeriodPolicy(next)
 	expected, expectedOK := expectedPolicy["period_map"].(map[string]any)
 	_, actualOK := actualPolicy["period_map"].(map[string]any)
 	if !expectedOK || !actualOK || target == nil {

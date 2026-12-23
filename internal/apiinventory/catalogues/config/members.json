@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "config",
-  "count": 5,
+  "count": 6,
   "types": {
     "config.Bindings": [
       "Bindings.ConfigFiles field map[string]string",
@@ -12,6 +12,9 @@
     "config.MirrorBindings": [
       "MirrorBindings.Clusters field map[string]*ceph.Container",
       "MirrorBindings.OriginalProcessClientFactories field map[string]func(context.Context) (*mobycl.Client, error)"
+    ],
+    "config.MultisiteBindings": [
+      "MultisiteBindings.Clusters field map[string]*ceph.Container"
     ]
   }
 }

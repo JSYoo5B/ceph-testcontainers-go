@@ -101,7 +101,7 @@ func decodeFixture(kind string, b []byte) error {
 	case "Cluster":
 		_, err = Decode(b)
 	case "RGWMultisite":
-		_, err = DecodeMultisite(b, clusters)
+		_, err = DecodeMultisite(b, MultisiteBindings{Clusters: clusters})
 	case "RBDMirror":
 		_, err = DecodeRBDMirror(b, bindings)
 	case "CephFSMirror":
@@ -131,7 +131,8 @@ func TestSchemaExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			if strings.HasSuffix(path, ".yaml") {
-				converted, err := yamlJSON(b, kind)
+				wire := map[string]any{"Cluster": document{}, "RGWMultisite": realm{}, "RBDMirror": rbdDocument{}, "CephFSMirror": fsDocument{}}[kind]
+				converted, err := yamlJSON(b, kind, reflect.TypeOf(wire))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -36,21 +36,21 @@ func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer,
 	if len(inputs) == 1 {
 		b = inputs[0]
 	}
-	d, err := parse(data)
+	d, root, err := parse(data)
 	if err != nil {
 		return nil, err
 	}
-	n, err := d.Network.config()
+	n, err := d.Network.config(root)
 	if err != nil {
 		return nil, err
 	}
 	if d.OSDStorage.Volume != nil && !*d.OSDStorage.Volume {
-		return nil, fmt.Errorf("$.OSDStorage.Volume: expected true")
+		return nil, fmt.Errorf("%s.OSDStorage.Volume: expected true", root)
 	}
 	var mon ceph.MonitorStorage
 	if v := d.MonitorStorage.Volume; v != nil {
 		if !*v {
-			return nil, fmt.Errorf("$.MonitorStorage.Volume: expected true")
+			return nil, fmt.Errorf("%s.MonitorStorage.Volume: expected true", root)
 		}
 		mon = mon.WithVolume()
 	}
@@ -88,7 +88,7 @@ func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer,
 			if g.TLS != nil {
 				tls, ok := b.TLS[*g.TLS]
 				if !ok || *g.TLS == "" {
-					return nil, fmt.Errorf("$.RGW[%d].TLS: missing binding", i)
+					return nil, fmt.Errorf("%s.RGW[%d].TLS: missing binding", root, i)
 				}
 				cfg.TLS = &tls
 			}
@@ -96,7 +96,7 @@ func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer,
 		}
 		opts = append(opts, rgw.WithGateways(gateways...))
 	}
-	return d.execution(opts, b)
+	return d.execution(root, opts, b)
 }
 
 func (d document) cluster() ceph.ClusterConfig {
@@ -183,7 +183,7 @@ func (s storage) config() ceph.OSDStorage {
 	return c
 }
 
-func (n network) config() (ceph.NetworkConfig, error) {
+func (n network) config(root string) (ceph.NetworkConfig, error) {
 	var c ceph.NetworkConfig
 	if n.HostAddress != nil {
 		c = c.WithHostAddress(*n.HostAddress)
@@ -191,20 +191,20 @@ func (n network) config() (ceph.NetworkConfig, error) {
 	if n.AddressFamily != nil {
 		f, ok := map[string]ceph.AddressFamily{"ipv4": ceph.AddressIPv4, "ipv6": ceph.AddressIPv6, "mapped": ceph.AddressIPv4MappedIPv6, "dual": ceph.AddressDualStack}[*n.AddressFamily]
 		if !ok {
-			return c, fmt.Errorf("$.Network.AddressFamily: unknown family")
+			return c, fmt.Errorf("%s.Network.AddressFamily: unknown family", root)
 		}
 		c = c.WithAddressFamily(f)
 	}
 	if n.MessengerMode != nil {
 		m, ok := map[string]ceph.MessengerMode{"default": ceph.MessengerDefault, "v2Only": ceph.MessengerV2Only, "v2Secure": ceph.MessengerV2Secure}[*n.MessengerMode]
 		if !ok {
-			return c, fmt.Errorf("$.Network.MessengerMode: unknown mode")
+			return c, fmt.Errorf("%s.Network.MessengerMode: unknown mode", root)
 		}
 		c = c.WithMessengerMode(m)
 	}
 	if n.SeparateClusterNetwork != nil {
 		if !*n.SeparateClusterNetwork {
-			return c, fmt.Errorf("$.Network.SeparateClusterNetwork: expected true")
+			return c, fmt.Errorf("%s.Network.SeparateClusterNetwork: expected true", root)
 		}
 		c = c.WithSeparateClusterNetwork()
 	}

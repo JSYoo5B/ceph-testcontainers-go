@@ -234,7 +234,7 @@ func (f *Fixture) recordTopologyCommit(ctx context.Context) error {
 }
 
 func samePoliciesAfterTopology(before, after map[string]any) bool {
-	old, next := syncPeriodPolicy(before), syncPeriodPolicy(after)
+	old, next := gwbase.PeriodPolicy(before), gwbase.PeriodPolicy(after)
 	previous := syncPeriodGroups(old)
 	actual := syncPeriodGroups(next)
 	for _, group := range previous {

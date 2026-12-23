@@ -86,35 +86,35 @@ type auth struct {
 
 // Read tokens before binding so escaped duplicate keys, null and case
 // variants cannot disappear. Only schema names ever enter diagnostics.
-func parse(data []byte) (document, error) {
-	d, err := read[document](data)
+func parse(data []byte) (document, string, error) {
+	d, root, err := read[document](data)
 	if err != nil {
-		return d, err
+		return d, "", err
 	}
-	return d, d.validate()
+	return d, root, d.validate(root)
 }
 
-func read[T any](data []byte) (T, error) {
+func read[T any](data []byte) (T, string, error) {
 	var d T
 	if !utf8.Valid(data) {
-		return d, fmt.Errorf("$: invalid UTF-8")
+		return d, "", fmt.Errorf("$: invalid UTF-8")
 	}
-	b, err := payload(data, kindOf(d))
+	b, err := payload(data, kindOf(d), reflect.TypeFor[T]())
 	if err != nil {
-		return d, err
+		return d, "", err
 	}
 	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(b.data)), b.base}
 	dec.UseNumber()
 	if err := check(dec, reflect.TypeFor[T](), b.path); err != nil {
-		return d, err
+		return d, "", err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return d, fmt.Errorf("$: trailing data")
+		return d, "", fmt.Errorf("$: trailing data")
 	}
 	if json.Unmarshal(b.data, &d) != nil {
-		return d, fmt.Errorf("$: invalid document")
+		return d, "", fmt.Errorf("$: invalid document")
 	}
-	return d, nil
+	return d, b.path, nil
 }
 
 func check(dec sourceDecoder, t reflect.Type, path string) error {
@@ -190,29 +190,29 @@ func check(dec sourceDecoder, t reflect.Type, path string) error {
 	return nil
 }
 
-func (d document) validate() error {
+func (d document) validate(root string) error {
 	if d.Monitors != nil && *d.Monitors == 0 {
-		return fmt.Errorf("$.Monitors: expected positive count")
+		return fmt.Errorf("%s.Monitors: expected positive count", root)
 	}
 	if m := d.Managers; m != nil && !choice(m.Count, m.None, nil) {
-		return fmt.Errorf("$.Managers: choose positive Count or None true")
+		return fmt.Errorf("%s.Managers: choose positive Count or None true", root)
 	}
 	if o := d.OSDs; o != nil && !choice(o.Count, o.None, o.Layout) {
-		return fmt.Errorf("$.OSDs: choose positive Count, None true or nonempty Layout")
+		return fmt.Errorf("%s.OSDs: choose positive Count, None true or nonempty Layout", root)
 	}
 	if p := d.PoolDefaults; p != nil && (p.MinSize < 1 || p.MinSize > p.Replicas || p.Replicas > 10) {
-		return fmt.Errorf("$.PoolDefaults: require 1 <= MinSize <= Replicas <= 10")
+		return fmt.Errorf("%s.PoolDefaults: require 1 <= MinSize <= Replicas <= 10", root)
 	}
 	if d.CephFS != nil && len(d.CephFS) == 0 {
-		return fmt.Errorf("$.CephFS: expected nonempty list")
+		return fmt.Errorf("%s.CephFS: expected nonempty list", root)
 	}
 	if d.RGW != nil && len(d.RGW) == 0 {
-		return fmt.Errorf("$.RGW: expected nonempty list")
+		return fmt.Errorf("%s.RGW: expected nonempty list", root)
 	}
 	if p := d.Network.MessengerPolicy; p != nil {
 		for _, l := range [][]ceph.MessengerConnectionMode{p.Monitors, p.Managers, p.OSDs} {
 			if l != nil && len(l) == 0 {
-				return fmt.Errorf("$.Network.MessengerPolicy: empty mode list")
+				return fmt.Errorf("%s.Network.MessengerPolicy: empty mode list", root)
 			}
 		}
 	}
@@ -223,7 +223,7 @@ func (d document) validate() error {
 		}{{"MonTicketTTL", a.MonTicketTTL}, {"ServiceTicketTTL", a.ServiceTicketTTL}} {
 			if ttl.value != nil {
 				if v, err := time.ParseDuration(*ttl.value); err != nil || v < 0 {
-					return fmt.Errorf("$.Auth.%s: expected nonnegative duration", ttl.name)
+					return fmt.Errorf("%s.Auth.%s: expected nonnegative duration", root, ttl.name)
 				}
 			}
 		}

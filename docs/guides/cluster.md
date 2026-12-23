@@ -120,7 +120,7 @@ The module cache does not populate your working directory.
 | [minimal.json](../../config/examples/minimal.json) | One MON, one MGR, two OSDs and no requested service |
 | [quorum.json](../../config/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
 | [hosts.json](../../config/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
-| [regions.json](../../config/examples/regions.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper |
+| [regions.fixture.json](../../config/examples/regions.fixture.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper. Includes tc-cephfs with standby replay and two RGW gateways (default and edge). Supply CephFS and RGW role images alongside essential and client. |
 | [volumes.json](../../config/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
 
 Use a reachable Docker engine and a supported [aggregate image or role set](releases-and-images.md#choosing-an-image).
@@ -186,10 +186,10 @@ data, err := os.ReadFile("realm.fixture.yaml")
 if err != nil {
     t.Fatal(err)
 }
-opt, err := config.DecodeMultisite(data, map[string]*ceph.Container{
+opt, err := config.DecodeMultisite(data, config.MultisiteBindings{Clusters: map[string]*ceph.Container{
     "america": america,
     "europe": europe,
-})
+}})
 if err != nil {
     t.Fatal(err)
 }

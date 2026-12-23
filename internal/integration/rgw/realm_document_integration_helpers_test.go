@@ -22,7 +22,7 @@ func testRealmDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, gateway, clusters := rgwTopologyClusters(t, ctx, 2, false)
-	opt, err := config.DecodeMultisite(data, map[string]*ceph.Container{"america": clusters[0], "europe": clusters[1]})
+	opt, err := config.DecodeMultisite(data, config.MultisiteBindings{Clusters: map[string]*ceph.Container{"america": clusters[0], "europe": clusters[1]}})
 	if err != nil {
 		t.Fatal(err)
 	}

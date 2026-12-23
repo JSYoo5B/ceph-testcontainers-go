@@ -511,7 +511,7 @@
     {
       "current": "ceph/preflight.EstimateRBDResources",
       "kind": "function",
-      "signature": "func(p RBDPlan, b ResourceBudget) RBDResourceReport",
+      "signature": "func(p RBDPlan, b ResourceBudget) RBDSizingReport",
       "proposed": "ceph/preflight.EstimateRBDResources",
       "decision": "baseline"
     },
@@ -722,7 +722,7 @@
     {
       "current": "ceph/preflight.ObserveResources",
       "kind": "function",
-      "signature": "func(ctx context.Context, image string, plan FixturePlan, budget ResourceBudget) (SizingReport, error)",
+      "signature": "func(ctx context.Context, image, architecture string, budget ResourceBudget) (ResourceBudget, error)",
       "proposed": "ceph/preflight.ObserveResources",
       "decision": "baseline"
     },
@@ -739,9 +739,9 @@
       "decision": "baseline"
     },
     {
-      "current": "ceph/preflight.RBDResourceReport",
+      "current": "ceph/preflight.RBDSizingReport",
       "kind": "type",
-      "proposed": "ceph/preflight.RBDResourceReport",
+      "proposed": "ceph/preflight.RBDSizingReport",
       "decision": "baseline"
     },
     {

@@ -180,13 +180,14 @@ func decodePoolStates(data []byte) ([]PoolState, error) {
 	seenIDs := make(map[int64]bool)
 	seenNames := make(map[string]bool)
 	for _, pool := range native {
-		if pool.Name == nil || *pool.Name == "" || pool.ID == nil || *pool.ID < 0 || seenIDs[*pool.ID] || seenNames[*pool.Name] {
-			return nil, errors.New("incomplete native pool policy")
-		}
-		state, err := pool.state(*pool.ID)
+		state, err := pool.state(pool.ID)
 		if err != nil {
 			return nil, err
 		}
+		if seenIDs[state.ID] || seenNames[state.Name] {
+			return nil, errors.New("incomplete native pool policy")
+		}
+
 		seenIDs[state.ID], seenNames[state.Name] = true, true
 		states = append(states, state)
 	}

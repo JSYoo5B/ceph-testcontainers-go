@@ -225,8 +225,8 @@ func TestHelperVerdicts(t *testing.T) {
 			delay: StateUnavailable, eio: StateUnavailable, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnavailable, CheckKeyBlockIOImageTools: StateNotRun, CheckKeyBlockIOTargetDelay: StateNotRun}, kind: KindEnvironment, wantReleased: true},
 		{name: "registry refused pull", helper: testHelper{startErr: &pullError{errdefs.ErrNotFound.WithMessage("pull access denied")}},
 			delay: StateUnknown, eio: StateUnknown, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnknown}, wantErr: ceph.ErrImageCapability, wantReleased: true},
-		{name: "helper image not found", helper: testHelper{startErr: fmt.Errorf("create: %w", errdefs.ErrNotFound.WithMessage("secret-host.example.internal/helper"))},
-			delay: StateUnavailable, eio: StateUnavailable, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnavailable, CheckKeyBlockIOImageTools: StateNotRun}, kind: KindImage, wantReleased: true},
+		{name: "unclassified create not found", helper: testHelper{startErr: fmt.Errorf("create: %w", errdefs.ErrNotFound.WithMessage("secret-host.example.internal/helper"))},
+			delay: StateUnknown, eio: StateUnknown, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnknown, CheckKeyBlockIOImageTools: StateNotRun}, wantErr: ceph.ErrEnvironmentUnavailable, wantReleased: true},
 		{name: "helper start inconclusive", helper: testHelper{startErr: errors.New("start: exec failed on 10.9.8.7")}, delay: StateUnknown, eio: StateUnknown,
 			checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnknown, CheckKeyBlockIOImageTools: StateNotRun}, wantErr: ceph.ErrEnvironmentUnavailable, wantReleased: true},
 		{name: "probe inconclusive", helper: testHelper{probeErr: errors.New("exec: s3cr3t-token")}, delay: StateUnknown, eio: StateUnknown,
@@ -247,6 +247,15 @@ func TestHelperVerdicts(t *testing.T) {
 			}
 			if got := report.Verdict(CapabilityBlockIOEIO); got != tc.eio {
 				t.Errorf("EIO verdict %s, want %s\n%s", got, tc.eio, report)
+			}
+			if check, ok := report.Lookup(CheckKeyBlockIOHelperStart); ok && check.State == StateUnknown {
+				want := ""
+				if errors.Is(err, ceph.ErrImageCapability) {
+					want = blockPullGuidance
+				}
+				if check.Guidance != want {
+					t.Fatalf("start guidance %q, want %q", check.Guidance, want)
+				}
 			}
 			got := states(report)
 			for key, want := range tc.checks {

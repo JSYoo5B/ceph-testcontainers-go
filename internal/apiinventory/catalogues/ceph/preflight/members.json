@@ -94,11 +94,11 @@
       "RBDPlan.MirrorImage field string",
       "RBDPlan.Source field []testcontainers.ContainerCustomizer"
     ],
-    "ceph/preflight.RBDResourceReport": [
-      "RBDResourceReport.Disk field ResourceEstimate",
-      "RBDResourceReport.Peak field ResourceEstimate",
-      "RBDResourceReport.Resident field ResourceEstimate",
-      "RBDResourceReport.Unsupported field string"
+    "ceph/preflight.RBDSizingReport": [
+      "RBDSizingReport.Disk field ResourceEstimate",
+      "RBDSizingReport.Peak field ResourceEstimate",
+      "RBDSizingReport.Resident field ResourceEstimate",
+      "RBDSizingReport.Unsupported field string"
     ],
     "ceph/preflight.Report": [
       "Report.Capabilities field []Capability `json:\"capabilities\"`",
@@ -117,20 +117,20 @@
       "Request.Level field Level"
     ],
     "ceph/preflight.ResourceBudget": [
-      "ResourceBudget.DiskLimit field *int64",
-      "ResourceBudget.FreeDisk field *int64",
-      "ResourceBudget.FreeMemory field *int64",
-      "ResourceBudget.MemoryLimit field *int64",
-      "ResourceBudget.MissingImages field *int64",
-      "ResourceBudget.ReservedDisk field int64",
-      "ResourceBudget.ReservedMemory field int64"
+      "ResourceBudget.DiskLimitMiB field *int64",
+      "ResourceBudget.FreeDiskMiB field *int64",
+      "ResourceBudget.FreeMemoryMiB field *int64",
+      "ResourceBudget.MemoryLimitMiB field *int64",
+      "ResourceBudget.MissingImagesMiB field *int64",
+      "ResourceBudget.ReservedDiskMiB field int64",
+      "ResourceBudget.ReservedMemoryMiB field int64"
     ],
     "ceph/preflight.ResourceEstimate": [
-      "ResourceEstimate.Demand field int64",
-      "ResourceEstimate.Margin field *int64",
-      "ResourceEstimate.Parts field map[string]int64",
+      "ResourceEstimate.DemandMiB field int64",
+      "ResourceEstimate.MarginMiB field *int64",
+      "ResourceEstimate.PartsMiB field map[string]int64",
       "ResourceEstimate.Unknown field string",
-      "ResourceEstimate.Usable field *int64"
+      "ResourceEstimate.UsableMiB field *int64"
     ],
     "ceph/preflight.SizingReport": [
       "SizingReport.Budget field ResourceBudget",

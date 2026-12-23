@@ -42,7 +42,7 @@ Decode never follows it, accesses the network or uses it to select a decoder.
 | kind | Decoder | Caller inputs |
 | --- | --- | --- |
 | Cluster | Decode | Optional Bindings |
-| RGWMultisite | DecodeMultisite | Map of distinct live clusters |
+| RGWMultisite | DecodeMultisite | MultisiteBindings with a Clusters map of distinct live clusters |
 | RBDMirror | DecodeRBDMirror | MirrorBindings |
 | CephFSMirror | DecodeCephFSMirror | MirrorBindings |
 
@@ -67,8 +67,9 @@ For exact CRLF content use double-quoted escapes in either format.
 Reject unknown versions, unknown or case-changed fields, repeated decoded keys, null anywhere, extra roots and trailing non-whitespace.
 All decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
 The decoder selects the version before validating settings regardless of key order.
-Decoder errors omit input values. JSON byte offsets refer to the original document, including the envelope.
-YAML syntax checks can report source lines. Typed checks use field paths without offsets into converted JSON.
+Decoder errors omit input values. Settings paths start at `$.spec` for envelopes and `$` for legacy documents. JSON byte offsets refer to the original document, including the envelope.
+Unknown YAML root fields report the key's line. YAML syntax errors report the one-based line of the problem or the start of the enclosing construct when that is the only mark available.
+Errors without a source mark, such as undefined aliases, omit the line number. Typed checks use field paths without offsets into converted JSON.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
 Omit any optional field to leave its grouped setting available to other options.
@@ -91,14 +92,14 @@ Each row selects the corresponding Go setter or struct fields in [configuration 
 | PoolDefaults | WithPoolDefaults requires both Replicas and MinSize, 1 ≤ MinSize ≤ Replicas ≤ 10. Defaults min(2, positive OSD count) and 1. |
 | Pools | WithPools, an array of PoolConfig. Empty owns the list with no generic pools. Unique Name required. Name, Application, CRUSHRoot and DeviceClass use up to 128 CRUSH name characters. PGNum takes a positive uint32 that fits int, or 0 for 8, with autoscaling off. Replicas and MinSize 0 inherit. FailureDomain is osd (default), host, rack or zone. CRUSHRoot and DeviceClass filter eligible distinct domains before placement. NoHashPSPool true disables hashpspool. |
 | Pool ErasureCode | Optional object with K ≥ 2, M ≥ 1, sum ≤ 128. Require that many domains and zero Replicas. MinSize ranges from K to K+M and defaults to K+1. AllowOverwrites enables partial writes for data pools. |
-| OSDStorage | WithOSDStorage applies across OSDs. ObjectStore bluestore (default) or memstore. BlockSize ≥ 64 MiB (default 1 GiB sparse). InMemory bounds a shared tmpfs and FilesystemLimit bounds each OSD filesystem separately, both in positive bytes. Volume true requests persistent container storage. Use one backing choice and keep BlueStore settings off MemStore. StartupBenchmark native or skip sets the flag, omission leaves it untouched. |
+| OSDStorage | WithOSDStorage applies across OSDs. ObjectStore bluestore (default) or memstore. BlockSize sets each sparse BlueStore block size or MemStore capacity (≥ 64 MiB, default 1 GiB). InMemory bounds a shared tmpfs and FilesystemLimit bounds each OSD filesystem separately, both in positive bytes. Volume true requests persistent container storage. Choose at most one of InMemory, FilesystemLimit and Volume. All three conflict with MemStore. StartupBenchmark native or skip sets the flag, omission leaves it untouched. |
 | MonitorStorage | WithMonitorStorage selects Volume true (IPv4) or positive FilesystemLimit bytes, otherwise ordinary container storage. |
 | Network | WithNetworkConfig selects AddressFamily ipv4 (default), ipv6, mapped or dual, SeparateClusterNetwork true for a second bridge, MessengerMode default, v2Only or v2Secure. MessengerPolicy contains Monitors, Managers and OSDs ordered nonempty arrays of crc or secure. Omitted lists inherit. Secure-only fixes all modes. |
 | Zones | WithZoneConfig Names lists at least two unique zone strings (1–63 name characters), QuorumZone references one. Monitors and Managers are arrays of Name and Zone pairs for named daemons, including future additions. MDS and Gateways use the same pairs for initial instances only. Use the MDS ID (filesystem name followed by a dash and zero-based index, except a for the first tc-cephfs daemon) or gateway Name (default when omitted). Duplicate names within a list, unknown zones and missing initial instances fail before allocation. RGW.Zone still selects the realm zone. Empty lists select no overrides. Unlisted names use QuorumZone. Every initial OSD needs a declared Zone. Use IPv4 bridge and supply HelperImage in this object or through ZoneConfig.WithHelperImage. |
 | ClockMonitors | ClockConfig.WithMonitors, nonempty unique initial MON names starting at a, with ClockHelperImage or ClockConfig.WithHelperImage. Arms instrumentation only. |
 | Auth | WithAuth owns one AuthConfig. KeyType aes or aes256k subject to image support, omission retains image defaults. ServiceCipher and PreferredCipher default to KeyType. Omitted or empty AllowedCiphers selects their distinct union. Otherwise list each required type once. Cipher settings need KeyType. MonTicketTTL and ServiceTicketTTL are nonnegative Go duration strings such as "10.5s", zero leaves defaults. |
 | RBD | rbd.WithPools array of replicated pools, initialized in order. Empty suppresses the rbd.Run default pool rbd. |
-| CephFS | cephfs.WithFilesystems nonempty array. Name uses up to 110 pool name characters starting with a letter or underscore and defaults to tc-cephfs. MetadataPool and DataPool are pools named with -metadata and -data suffixes by default. AdditionalDataPools is a pool array (empty adds none). ActiveMDS 1–256 defaults to 1, StandbyMDS 0–2147483647 defaults to 0. StandbyReplay enables replay. NoInitialMDS true requires zero counts and no replay. |
+| CephFS | cephfs.WithFilesystems nonempty array. Name uses up to 110 pool name characters starting with a letter or underscore and defaults to tc-cephfs. MetadataPool and DataPool must be replicated pools named with -metadata and -data suffixes by default. AdditionalDataPools accepts replicated or erasure-coded pools (empty adds none). ActiveMDS 1–256 defaults to 1, StandbyMDS 0–2147483647 defaults to 0. StandbyReplay enables replay. NoInitialMDS true requires zero counts and no replay. |
 | RGW | rgw.WithGateways nonempty array. Name starts with a letter or digit followed by pool name characters and defaults to default and Region to us-east-1. Region rejects leading or trailing whitespace, an initial dash and control characters. SkipUserCreation true omits the generated test user. |
 
 Plain Run adds no services.
@@ -164,7 +165,7 @@ Run derives FSIDs, runtime IDs, addresses, ports and credentials.
 ## RGW multisite
 
 Use DecodeMultisite for a separate RGWMultisite document.
-It returns one option for multisite.Run and takes a map of cluster names to live handles.
+Pass MultisiteBindings with Clusters mapping names to live handles. The decoder returns one option for multisite.Run.
 Each reference must resolve to a different fresh storage cluster with the same network mode.
 Leave standalone RGW off these clusters.
 Pass the gateway image to multisite.Run.

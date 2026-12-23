@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -20,7 +21,7 @@ func example(t *testing.T, name string) []byte {
 
 func TestDocuments(t *testing.T) {
 	for _, name := range []string{"minimal", "hosts", "quorum", "volumes"} {
-		d, err := parse(example(t, name))
+		d, _, err := parse(example(t, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,16 +44,26 @@ func TestDocuments(t *testing.T) {
 			}
 		}
 	}
-	b := []byte(`{"Version":1,"Pools":[],"RBD":[],"OSDs":{"Layout":[{"Host":"a"}]},"CephFS":[{"DataPool":{"ErasureCode":{"K":2,"M":1,"AllowOverwrites":true}}}],"RGW":[{"SkipUserCreation":true}]}`)
-	a, err := parse(b)
+	b := []byte(`{"Version":1,"Pools":[],"RBD":[],"OSDs":{"Layout":[{"Host":"a"},{"Host":"b"},{"Host":"c"}]},"CephFS":[{"AdditionalDataPools":[{"Name":"archive","ErasureCode":{"K":2,"M":1,"AllowOverwrites":true}}]}],"RGW":[{"SkipUserCreation":true}]}`)
+	opt, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run resolves all service and pool options before checking cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ceph.Run(ctx, "unused", opt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("sample rejected during option resolution: %v", err)
+	}
+	a, _, err := parse(b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.OSDs.Layout[0].Host = "b"
-	a.CephFS[0].DataPool.ErasureCode.K = 9
-	d, err := parse(b)
+	a.CephFS[0].AdditionalDataPools[0].ErasureCode.K = 9
+	d, _, err := parse(b)
 	clear(b)
-	if err != nil || d.OSDs.Layout[0].Host != "a" || d.CephFS[0].DataPool.ErasureCode.K != 2 || !d.RGW[0].SkipUserCreation || d.Pools == nil || d.RBD == nil {
+	if err != nil || d.OSDs.Layout[0].Host != "a" || d.CephFS[0].AdditionalDataPools[0].ErasureCode.K != 2 || !d.RGW[0].SkipUserCreation || d.Pools == nil || d.RBD == nil {
 		t.Fatal(d, err)
 	}
 }

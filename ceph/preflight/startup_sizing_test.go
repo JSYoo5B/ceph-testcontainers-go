@@ -38,7 +38,7 @@ func sizingDocument(t *testing.T, doc string) testcontainers.ContainerCustomizer
 
 func TestStartupMeasuredPlans(t *testing.T) {
 	input := preflight.StartupPlan{Package: "rbd", Architecture: "amd64", ShortWorkload: true}
-	budget := preflight.ResourceBudget{FreeMemory: new(int64(5000)), MemoryLimit: new(int64(3000))}
+	budget := preflight.ResourceBudget{FreeMemoryMiB: new(int64(5000)), MemoryLimitMiB: new(int64(3000))}
 	storage := ceph.OSDStorage{}.WithBlockSize(768 << 20).WithStartupBenchmark(ceph.OSDBenchmarkSkip)
 	cluster := ceph.ClusterConfig{}.WithOSDCount(3)
 	for _, tc := range []struct {
@@ -69,7 +69,7 @@ func TestStartupMeasuredPlans(t *testing.T) {
 				images := sizingRelease(release)
 				a := preflight.EstimateStartup(plan, budget, "", append([]testcontainers.ContainerCustomizer{images}, tc.opts...)...)
 				b := preflight.EstimateStartup(plan, budget, "", images, sizingDocument(t, tc.doc))
-				if !reflect.DeepEqual(a, b) || a.Unsupported != "" || a.Plan.TotalPGs != tc.pg || a.Memory.Demand != memory || a.Disk.Demand != disk || a.Memory.Margin == nil || *a.Memory.Margin != 3000-memory {
+				if !reflect.DeepEqual(a, b) || a.Unsupported != "" || a.Plan.TotalPGs != tc.pg || a.Memory.DemandMiB != memory || a.Disk.DemandMiB != disk || a.Memory.MarginMiB == nil || *a.Memory.MarginMiB != 3000-memory {
 					t.Fatalf("%+v vs %+v", a, b)
 				}
 			}
@@ -121,8 +121,16 @@ func TestStartupComposition(t *testing.T) {
 	if _, err := rbd.Run(ctx, "", sizingImages(), conflict, rbd.WithPools()); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal(err)
 	}
+	for _, network := range []ceph.NetworkConfig{
+		ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure),
+		ceph.NetworkConfig{}.WithMessengerPolicy(ceph.MessengerPolicy{Managers: []ceph.MessengerConnectionMode{ceph.MessengerSecure}}),
+	} {
+		if r := estimate(ceph.WithNetworkConfig(network)); !strings.Contains(r.Unsupported, "Messenger") || r.Memory.DemandMiB != 0 {
+			t.Fatal(r)
+		}
+	}
 	for _, opts := range [][]testcontainers.ContainerCustomizer{{cb}, {bound}, {conflict, rbd.WithPools()}, {ceph.WithHostNetwork()}, {ceph.WithConfigFile("private")}, {ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "private", Replicas: 1}))}} {
-		if r := estimate(opts...); r.Unsupported == "" || strings.Contains(r.Unsupported, "private") || r.Memory.Demand != 0 {
+		if r := estimate(opts...); r.Unsupported == "" || strings.Contains(r.Unsupported, "private") || r.Memory.DemandMiB != 0 {
 			t.Fatal(r)
 		}
 	}

@@ -21,26 +21,30 @@ type RBDPlan struct {
 	Idle                bool
 }
 
-// RBDResourceReport compares sampled resident and startup allowances in
+// RBDSizingReport compares sampled resident and startup allowances in
 // MiB. Peak includes resident costs. Disk reserves full blocks throughout.
 // Unsupported explains why no estimate is available.
-type RBDResourceReport struct {
+type RBDSizingReport struct {
 	Unsupported          string
 	Resident, Peak, Disk ResourceEstimate
 }
 
 // EstimateRBDResources sizes a plain control, a regional cluster or a
 // regional replication pair on one Linux engine. It prepares options as
-// EstimateStartup does. Each supported shape has its own joint sample.
+// EstimateStartup does. Both accept the same plain rbd.Run options
+// with Tentacle split images and skipped calibration. Use this joint sample
+// for idle resident memory including the reaper and the peak including setup.
+// Use EstimateStartup for a short workload with separate daemon, toolkit,
+// cache, kernel and reaper allowances. Both reserve full local blocks.
 //
 //purpose:construction
-func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDResourceReport {
+func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDSizingReport {
 	if p.Architecture != "amd64" || !p.Idle {
-		return RBDResourceReport{Unsupported: "requires Linux amd64 and the idle RBD workload"}
+		return RBDSizingReport{Unsupported: "requires Linux amd64 and the idle RBD workload"}
 	}
 	src, reason := rbdSample(p.Source, 2)
 	if reason != "" {
-		return RBDResourceReport{Unsupported: "source: " + reason}
+		return RBDSizingReport{Unsupported: "source: " + reason}
 	}
 	// Per-engine reaper and whole-shape allowances rounded above the
 	// calibration observations in the preflight guide.
@@ -52,14 +56,14 @@ func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDResourceReport {
 	}
 	if p.Destination != nil || p.MirrorImage != "" {
 		if !src.Regional || p.MirrorImage != "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-rbd-aux" {
-			return RBDResourceReport{Unsupported: "requires two regional clusters and Tentacle split rbd-aux"}
+			return RBDSizingReport{Unsupported: "requires two regional clusters and Tentacle split rbd-aux"}
 		}
 		dst, reason := rbdSample(p.Destination, 3)
 		if reason != "" {
-			return RBDResourceReport{Unsupported: "destination: " + reason}
+			return RBDSizingReport{Unsupported: "destination: " + reason}
 		}
 		if !dst.Regional {
-			return RBDResourceReport{Unsupported: "unmeasured plain destination"}
+			return RBDSizingReport{Unsupported: "unmeasured plain destination"}
 		}
 		shape = "regional RBD pair with receiver"
 		resident, setup, disk = 432, 384, 6400
@@ -69,9 +73,9 @@ func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDResourceReport {
 		if peak {
 			parts["setup headroom"] = setup
 		}
-		return compareResources(parts, 1, 16, b.FreeMemory, b.MemoryLimit, b.ReservedMemory, new(int64))
+		return compareResources(parts, 1, 16, b.FreeMemoryMiB, b.MemoryLimitMiB, b.ReservedMemoryMiB, new(int64))
 	}
-	return RBDResourceReport{Resident: memory(false), Peak: memory(true), Disk: compareResources(map[string]int64{shape: disk}, 1, 0, b.FreeDisk, b.DiskLimit, b.ReservedDisk, b.MissingImages)}
+	return RBDSizingReport{Resident: memory(false), Peak: memory(true), Disk: compareResources(map[string]int64{shape: disk}, 1, 0, b.FreeDiskMiB, b.DiskLimitMiB, b.ReservedDiskMiB, b.MissingImagesMiB)}
 }
 
 func rbdSample(opts []testcontainers.ContainerCustomizer, osds int) (fixturesize.Snapshot, string) {
@@ -79,11 +83,29 @@ func rbdSample(opts []testcontainers.ContainerCustomizer, osds int) (fixturesize
 	if reason != "" {
 		return s, reason
 	}
-	if s.Release != "20.2.5" || !s.RBDPool || s.Monitors != 1 || s.Managers != 1 || s.OSDs != osds || s.PGs != 9 {
-		return s, "unmeasured release, daemon counts or RBD pool layout"
-	}
-	if s.Store != string(ceph.OSDBlueStore) || s.Benchmark != string(ceph.OSDBenchmarkSkip) || s.Block != 1<<30 || s.MonitorVolumes || s.OSDVolume || s.Shared != 0 || s.PerOSD != 0 || s.PerMonitor != 0 {
-		return s, "requires skipped calibration and local 1 GiB BlueStore blocks"
+	switch {
+	case s.Release != "20.2.5":
+		return s, "requires release 20.2.5"
+	case !s.RBDPool:
+		return s, "requires the default RBD pool"
+	case s.Monitors != 1:
+		return s, "requires one monitor"
+	case s.Managers != 1:
+		return s, "requires one manager"
+	case s.OSDs != osds:
+		return s, "unmeasured OSD count"
+	case s.PGs != 9:
+		return s, "requires nine PGs"
+	case s.Store != string(ceph.OSDBlueStore):
+		return s, "requires BlueStore"
+	case s.Benchmark != string(ceph.OSDBenchmarkSkip):
+		return s, "requires skipped calibration"
+	case s.Block != 1<<30:
+		return s, "requires 1 GiB blocks"
+	case s.MonitorVolumes || s.PerMonitor != 0:
+		return s, "requires local monitor storage"
+	case s.OSDVolume || s.Shared != 0 || s.PerOSD != 0:
+		return s, "requires local OSD storage"
 	}
 	return s, ""
 }

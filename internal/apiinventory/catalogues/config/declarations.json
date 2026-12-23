@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "config",
-  "count": 6,
+  "count": 7,
   "entries": [
     {
       "current": "config.Bindings",
@@ -27,7 +27,7 @@
     {
       "current": "config.DecodeMultisite",
       "kind": "function",
-      "signature": "func(data []byte, clusters map[string]*ceph.Container) (multisite.Option, error)",
+      "signature": "func(data []byte, bindings MultisiteBindings) (multisite.Option, error)",
       "proposed": "config.DecodeMultisite",
       "decision": "baseline"
     },
@@ -42,6 +42,12 @@
       "current": "config.MirrorBindings",
       "kind": "type",
       "proposed": "config.MirrorBindings",
+      "decision": "baseline"
+    },
+    {
+      "current": "config.MultisiteBindings",
+      "kind": "type",
+      "proposed": "config.MultisiteBindings",
       "decision": "baseline"
     }
   ]
