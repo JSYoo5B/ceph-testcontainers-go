@@ -464,3 +464,39 @@ func TestECPrimaryLogRefusal(t *testing.T) {
 		}
 	}
 }
+
+// Trimmed from a Quincy 17.2.8 non-primary shard after recovery.
+func TestECOfflineLogAtObservation(t *testing.T) {
+	log, err := parseECPGLog([]byte(`{"pg_log_t":{"head":"22'3","tail":"0'0","log":[
+{"op":"modify","object":"2:aec4779d:::eligible:head","version":"18'1","prior_version":"0'0","reqid":"client.4230.0:1"},
+{"op":"clone","object":"2:aec4779d:::eligible:2","version":"22'2","prior_version":"18'1","reqid":"unknown.0.0:0"},
+{"op":"modify","object":"2:aec4779d:::eligible:head","version":"22'3","prior_version":"18'1","reqid":"client.4282.0:1"}
+],"dups":[]},"pg_missing_t":{"missing":[],"may_include_deletes":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ecLogAt(log, "20'1"); err == nil {
+		t.Fatal("accepted an absent last_update")
+	}
+	for _, tc := range []struct {
+		update       string
+		writer, snap uint64
+		want         eversion
+	}{
+		{"18'1", 4230, 0, eversion{18, 1}},
+		{"22'3", 4282, 0, eversion{22, 3}},
+		{"22'3", 4282, 2, eversion{22, 2}},
+	} {
+		at, err := ecLogAt(log, tc.update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := ecTarget{Name: "eligible", Snap: tc.snap}
+		if got, err := ecRequiredVersion(at, target, tc.writer); err != nil || got != tc.want {
+			t.Errorf("%v at %s: %v %v, want %v", target, tc.update, got, err, tc.want)
+		}
+		if _, err := ecRequiredVersion(at, target, tc.writer+1); err == nil {
+			t.Errorf("accepted wrong writer at %s", tc.update)
+		}
+	}
+}
