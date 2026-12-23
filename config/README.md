@@ -68,7 +68,8 @@ Reject unknown versions, unknown or case-changed fields, repeated decoded keys, 
 All decoders return errors matching `ceph.ErrInvalidRequest` for refused documents and bindings.
 The decoder selects the version before validating settings regardless of key order.
 Decoder errors omit input values. Settings paths start at `$.spec` for envelopes and `$` for legacy documents. JSON byte offsets refer to the original document, including the envelope.
-YAML syntax errors and unknown root fields report source lines. Typed checks use field paths without offsets into converted JSON.
+Unknown YAML root fields report the key's line. YAML syntax errors report the one-based line of the problem or the start of the enclosing construct when that is the only mark available.
+Errors without a source mark, such as undefined aliases, omit the line number. Typed checks use field paths without offsets into converted JSON.
 Use plain nonnegative decimal integers within Go int range (signed int64 for bytes), JSON booleans and literal strings.
 Objects are unordered and arrays retain order.
 Omit any optional field to leave its grouped setting available to other options.

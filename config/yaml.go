@@ -7,6 +7,8 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -17,11 +19,11 @@ func yamlJSON(data []byte, kind string, fields reflect.Type) ([]byte, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc, extra yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, yamlSyntax(err)
+		return nil, yamlSyntax(data, err)
 	}
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err != nil {
-			return nil, yamlSyntax(err)
+			return nil, yamlSyntax(data, err)
 		}
 		return nil, fmt.Errorf("$: expected one YAML mapping at line %d", extra.Line)
 	}
@@ -74,14 +76,43 @@ func yamlJSON(data []byte, kind string, fields reflect.Type) ([]byte, error) {
 	return json.Marshal(v)
 }
 
-// YAML errors may contain input text and omit the prefix on line one.
-func yamlSyntax(err error) error {
-	line := 1
-	var n int
-	if _, scanErr := fmt.Sscanf(err.Error(), "yaml: line %d:", &n); scanErr == nil && n > 0 {
-		line = n
+// yaml/v3's parser.fail prints a one-based scanner mark but a zero-based
+// parser mark. It prefers the enclosing construct's mark when available.
+// Match only fixed parser problems from parserc.go. Never echo the problem:
+// an undefined alias, for example, includes the input name.
+func yamlSyntax(data []byte, err error) error {
+	text, marked := strings.CutPrefix(err.Error(), "yaml: line ")
+	number, problem, ok := strings.Cut(text, ": ")
+	line, parseErr := strconv.Atoi(number)
+	if !marked || !ok || parseErr != nil || line <= 0 {
+		return fmt.Errorf("$: invalid YAML")
 	}
-	return fmt.Errorf("$: invalid YAML at line %d", line)
+	switch problem {
+	case "did not find expected <stream-start>", "did not find expected <document start>",
+		"did not find expected node content", "did not find expected '-' indicator",
+		"did not find expected key", "did not find expected ',' or ']'", "did not find expected ',' or '}'",
+		"found undefined tag handle", "found duplicate %YAML directive", "found duplicate %TAG directive",
+		"found incompatible YAML document":
+		line++
+	case "found a tab character that violates indentation", "found a tab character where an indentation space is expected":
+		line = indentTabLine(data, line)
+	}
+	return fmt.Errorf("$: invalid YAML near line %d", line)
+}
+
+// A tab can be reported against the scalar that precedes it. Count YAML
+// line breaks from the source, including blank lines and CRLF pairs.
+var yamlBreak = regexp.MustCompile("\r\n|[\r\n\u0085\u2028\u2029]")
+
+func indentTabLine(data []byte, mark int) int {
+	line := 0
+	for row := range bytes.SplitSeq(yamlBreak.ReplaceAllLiteral(data, []byte("\n")), []byte("\n")) {
+		line++
+		if line >= mark && bytes.HasPrefix(bytes.TrimLeft(row, " "), []byte("\t")) {
+			return line
+		}
+	}
+	return mark
 }
 
 var decimal = regexp.MustCompile("^(0|[1-9][0-9]*)$")

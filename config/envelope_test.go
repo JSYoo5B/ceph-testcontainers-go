@@ -204,3 +204,34 @@ func TestServiceEnvelopePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestYAMLErrorLines(t *testing.T) {
+	const prefix = "apiVersion: v1\nkind: Cluster\nspec:\n"
+	for _, tc := range []struct{ name, input, want string }{
+		{"stray delimiter", prefix + "  Monitors: 1\n  Managers: ]", "line 5"},
+		{"bad indent", prefix + "  Monitors: 1\n Managers: 2", "line 5"},
+		{"tab indent", prefix + "  Monitors: 1\n\tManagers: 2", "line 5"},
+		{"block mapping", prefix + "  Monitors: 1\n  - private", "line 4"},
+		{"flow mapping", prefix + "  Managers: {Count: 1\n    None: true}", "line 4"},
+		{"alias", prefix + "  Monitors: 1\n  Managers: *private", "invalid YAML"},
+		{"scanner", prefix + "  Monitors: 1\n  Managers: @private", "line 5"},
+		{"colon", prefix + "  Monitors: 1\n  Managers: private: x", "line 5"},
+		{"tab after blank", prefix + "  Monitors: 1\n\n \tManagers: private", "line 6"},
+		{"block scalar tab", prefix + "  DefaultCRUSHRoot: |\n    private\n\tprivate", "line 6"},
+		{"CRLF", strings.ReplaceAll(prefix+"  Monitors: 1\n\n\tManagers: private", "\n", "\r\n"), "line 6"},
+		{"quoted scalar", prefix + "  Monitors: 1\n  Managers: \"private", "line 5"},
+		{"flow sequence", prefix + "  Pools: [a,\n    b }", "line 4"},
+		{"second document", "Version: 1\n---\nMonitors: ]", "line 3"},
+		{"second document alias", "Version: 1\n---\nMonitors: *private", "invalid YAML"},
+		{"first line without mark", "Monitors: @private", "invalid YAML"},
+		{"unknown tag", prefix + "  Monitors: 1\n  Managers: !private!x value", "line 5"},
+		{"unpositioned reader", prefix + "  Monitors: 1\n  Managers: \x01private", "invalid YAML"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Decode([]byte(tc.input))
+			if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.HasSuffix(err.Error(), tc.want) || strings.Contains(err.Error(), "private") {
+				t.Errorf("want %s, got %v", tc.want, err)
+			}
+		})
+	}
+}
