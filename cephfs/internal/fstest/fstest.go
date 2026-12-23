@@ -109,12 +109,8 @@ func NewFilesystem() *Filesystem {
 func AssertSnapshotReadLockQueued(t testing.TB, mutex *sync.RWMutex, operation func(context.Context) error) {
 	t.Helper()
 	mutex.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			mutex.Unlock()
-		}
-	}()
+	release := clustertest.GateRelease(t, mutex.Unlock, mutex.TryRLock, mutex.RUnlock)
+	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)
@@ -125,20 +121,14 @@ func AssertSnapshotReadLockQueued(t testing.TB, mutex *sync.RWMutex, operation f
 			t.Fatalf("queued snapshot lost caller deadline: %v", err)
 		}
 	case <-time.After(500 * time.Millisecond):
-		mutex.Unlock()
-		locked = false
+		release()
 		select {
 		case _ = <-done:
 		case <-time.After(time.Second):
 		}
 		t.Fatal("snapshot remained queued after caller deadline")
 	}
-	if mutex.TryRLock() {
-		mutex.RUnlock()
-		t.Fatal("snapshot unlocked the busy writer gate")
-	}
-	mutex.Unlock()
-	locked = false
+	release()
 }
 
 // AssertAdmissionGate checks that operation waits for one held admission gate
@@ -217,15 +207,19 @@ func AssertLateOwnerGate(t testing.TB, mutex *sync.Mutex, install func(func()), 
 		defer close(exited)
 		result <- operation(ctx)
 	}()
-	t.Cleanup(func() {
-		cancel()
+	releaseGate := clustertest.GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
+	release := func() {
 		publicationMu.Lock()
+		defer publicationMu.Unlock()
 		disabled = true
 		if held {
-			mutex.Unlock()
 			held = false
+			releaseGate()
 		}
-		publicationMu.Unlock()
+	}
+	t.Cleanup(func() {
+		cancel()
+		release()
 		select {
 		case <-exited:
 		case <-time.After(time.Second):
@@ -260,15 +254,7 @@ func AssertLateOwnerGate(t testing.TB, mutex *sync.Mutex, install func(func()), 
 	if !errors.Is(outcome, context.Canceled) {
 		t.Fatalf("late owner admission lost caller cancellation: %v", outcome)
 	}
-	if mutex.TryLock() {
-		mutex.Unlock()
-		t.Fatal("late admission stole or unlocked the busy owner gate")
-	}
-	publicationMu.Lock()
-	disabled = true
-	mutex.Unlock()
-	held = false
-	publicationMu.Unlock()
+	release()
 }
 
 // AssertWaitHeldGate holds a gate through lock and checks that wait returns
@@ -280,8 +266,11 @@ func AssertLateOwnerGate(t testing.TB, mutex *sync.Mutex, install func(func()), 
 func AssertWaitHeldGate(t testing.TB, lock, unlock func(), tryLock func() bool, wait func(context.Context) error, readUnlock ...func()) {
 	t.Helper()
 	lock()
-	var release sync.Once
-	releaseGate := func() { release.Do(unlock) }
+	releaseProbe := unlock
+	if len(readUnlock) != 0 {
+		releaseProbe = readUnlock[0]
+	}
+	releaseGate := clustertest.GateRelease(t, unlock, tryLock, releaseProbe)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
 	result, exited := make(chan error, 1), make(chan struct{})
 	join := func() {
@@ -303,14 +292,6 @@ func AssertWaitHeldGate(t testing.TB, lock, unlock func(), tryLock func() bool, 
 		releaseGate()
 		join()
 		t.Fatal("wait blocked beyond caller deadline while gate remained held")
-	}
-	if tryLock() {
-		if len(readUnlock) != 0 {
-			readUnlock[0]()
-		} else {
-			unlock()
-		}
-		t.Fatal("waiter released or stole original held gate")
 	}
 	releaseGate()
 	join()

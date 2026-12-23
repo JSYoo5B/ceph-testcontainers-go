@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -54,12 +56,8 @@ func (ctr *terminationFixtureContainer) Terminate(context.Context, ...testcontai
 func assertSnapshotReadLockQueued(t *testing.T, mutex *sync.RWMutex, operation func(context.Context) error) {
 	t.Helper()
 	mutex.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			mutex.Unlock()
-		}
-	}()
+	release := clustertest.GateRelease(t, mutex.Unlock, mutex.TryRLock, mutex.RUnlock)
+	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)
@@ -70,18 +68,12 @@ func assertSnapshotReadLockQueued(t *testing.T, mutex *sync.RWMutex, operation f
 			t.Fatalf("queued snapshot lost caller deadline: %v", err)
 		}
 	case <-time.After(500 * time.Millisecond):
-		mutex.Unlock()
-		locked = false
+		release()
 		select {
 		case _ = <-done:
 		case <-time.After(time.Second):
 		}
 		t.Fatal("snapshot remained queued after caller deadline")
 	}
-	if mutex.TryRLock() {
-		mutex.RUnlock()
-		t.Fatal("snapshot unlocked the busy writer gate")
-	}
-	mutex.Unlock()
-	locked = false
+	release()
 }

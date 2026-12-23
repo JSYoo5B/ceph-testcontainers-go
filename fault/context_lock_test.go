@@ -3,10 +3,12 @@ package fault
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
@@ -50,12 +52,8 @@ func TestSerializedNetworkNestedGateReturnsOriginalHandle(t *testing.T) {
 func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(context.Context) error) {
 	t.Helper()
 	mutex.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			mutex.Unlock()
-		}
-	}()
+	release := clustertest.GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
+	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	result := make(chan error, 1)
@@ -67,20 +65,14 @@ func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(con
 		}
 	case <-time.After(500 * time.Millisecond):
 		// Release before failing so a regression leaves no abandoned worker.
-		mutex.Unlock()
-		locked = false
+		release()
 		select {
 		case _ = <-result:
 		case <-time.After(time.Second):
 		}
 		t.Fatal("queued operation did not honor its short caller deadline")
 	}
-	if mutex.TryLock() {
-		mutex.Unlock()
-		t.Fatal("operation stole or unlocked the busy fixture gate")
-	}
-	mutex.Unlock()
-	locked = false
+	release()
 }
 
 // Deadline expiry while waiting for the cluster gate must not reach Docker

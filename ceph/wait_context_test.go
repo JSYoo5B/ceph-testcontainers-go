@@ -230,8 +230,11 @@ func TestWaitContextHeldControlAdmissionDoesNotQuery(t *testing.T) {
 func waitContextHeldGate(t *testing.T, lock, unlock func(), tryLock func() bool, wait func(context.Context) error, readUnlock ...func()) {
 	t.Helper()
 	lock()
-	var release sync.Once
-	releaseGate := func() { release.Do(unlock) }
+	releaseProbe := unlock
+	if len(readUnlock) != 0 {
+		releaseProbe = readUnlock[0]
+	}
+	releaseGate := clustertest.GateRelease(t, unlock, tryLock, releaseProbe)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
 	result, exited := make(chan error, 1), make(chan struct{})
 	join := func() {
@@ -253,14 +256,6 @@ func waitContextHeldGate(t *testing.T, lock, unlock func(), tryLock func() bool,
 		releaseGate()
 		join()
 		t.Fatal("wait blocked beyond caller deadline while gate remained held")
-	}
-	if tryLock() {
-		if len(readUnlock) != 0 {
-			readUnlock[0]()
-		} else {
-			unlock()
-		}
-		t.Fatal("waiter released or stole original held gate")
 	}
 	releaseGate()
 	join()
