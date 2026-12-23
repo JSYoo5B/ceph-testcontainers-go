@@ -28,7 +28,7 @@ func (o *options) claimReplacement(kind string) error {
 		o.replacementOwners = make(map[string]bool)
 	}
 	if document, exists := o.replacementOwners[kind]; exists && (document || o.readingTopology) {
-		return fmt.Errorf("topology: multiple owners for %s", kind)
+		return fmt.Errorf("cluster configuration: multiple owners for %s", kind)
 	}
 	o.replacementOwners[kind] = o.readingTopology
 	return nil

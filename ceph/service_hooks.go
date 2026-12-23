@@ -286,7 +286,7 @@ func (serviceHooks) Topology(opts []Option, raw []testcontainers.ContainerCustom
 		defer func() { o.readingTopology = false }()
 		for _, opt := range opts {
 			if err := opt(o); err != nil {
-				return fmt.Errorf("topology: %w", err)
+				return fmt.Errorf("cluster configuration: %w", err)
 			}
 		}
 		return nil
