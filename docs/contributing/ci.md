@@ -295,10 +295,10 @@ The local commands for these jobs are in
 
 | Job | Timeout | Runs |
 | --- | --- | --- |
-| Unit tests | 15 min | `make test` |
+| Unit tests | 15 min | `make test`; except on documentation-only changes, `tag_scenarios.py code` (Docker-free) and upload of `code-tag-helpers` |
 | Race detector | 15 min | `make race` |
 | Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` and `scripts/desktop` (`test_*.py`), actionlint (which ignores its unknown-key report for `cache-mode`; see [Cache access](#cache-access)) and the go-ceph harness test |
-| Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`, then `tag_scenarios.py code` (the Docker-free `code` batch); uploads `code-tag-coverage` |
+| Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`; uploads `code-tag-coverage` |
 | Vulnerability check (Go 1.26.x and 1.27.x) | 20 min | `make vulncheck`; uploads `vulncheck-go-<version>` |
 
 golangci-lint is the release that `code.yml` pins by version and archive
@@ -1961,7 +1961,8 @@ here.
 | `runtime-cleanup-<id>-<release>-baseline` | Only when the baseline itself failed |
 | `scenario-images-<id>-<release>` | `summary.json` with each role's tag and what the engine reported for it (image ID, any registry digests, platform), every pull attempt under `pulls`, and the `pull-<role>[-<attempt>].log` files |
 | `plan-<category>-<release>` | `tag-plan.json` (selected profiles) and `tag-dispatch.json` (the expanded matrix with network scope, repetitions, run, attempt, release and category) |
-| `code-tag-coverage` | `tag-plan.json` with compiled coverage and the `code` batch results |
+| `code-tag-coverage` | `tag-plan.json` with compiled coverage |
+| `code-tag-helpers` | Docker-free `code` batch results |
 
 Uploads are retained for 7 days, or 14 days when the job (or the uploading
 composite action) has already failed at upload time.

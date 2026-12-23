@@ -1554,7 +1554,12 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         coverage = shlex.split(run_command(engine_step(coverage_steps, "plan")))
         self.assertIn("--verify", coverage)
         self.assertNotIn("--category", coverage)
-        code_step = engine_step(coverage_steps, "code")
+        code_step = engine_step(steps(jobs["unit"]), "code")
+        self.assertIn("needs.changes.outputs.docs_only != 'true'", scalar(code_step, "if"))
+        self.assertEqual(scalar(code_step, "CGO_ENABLED"), "'0'")
+        self.assertNotIn("continue-on-error", code_step)
+        self.assertIn("name: code-tag-helpers", jobs["unit"])
+        self.assertIn("name: code-tag-coverage", jobs["tag-coverage"])
         self.assertNotIn("--batch", run_command(code_step))
         self.assertNotIn("--category", run_command(code_step))
 
