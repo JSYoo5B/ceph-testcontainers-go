@@ -47,10 +47,10 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	t.Run("paused_mgr_read", func(t *testing.T) {
 		harness.MustCeph(t, ctx, cluster, "tell", "mgr.a", "version")
 		pause, err := fault.Pause(ctx, cluster, clusteraccess.InitialManager(t, cluster))
+		if pause != nil {
+			defer resumeManagerOnExit(t, pause.Resume)
+		}
 		if err != nil {
-			if pause != nil {
-				_ = pause.Resume(ctx)
-			}
 			t.Fatal(err)
 		}
 		before := scanNative(t, ctx, control).Markers
@@ -881,4 +881,13 @@ func (f *nativeReceiptLoss) Exec(ctx context.Context, argv []string, opts ...tce
 		return 0, nil, fmt.Errorf("lost final exec receipt: %w", f.cause)
 	}
 	return code, reader, err
+}
+
+func resumeManagerOnExit(t *testing.T, undo func(context.Context) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := undo(ctx); err != nil {
+		t.Errorf("cleanup pause: %v", err)
+	}
 }

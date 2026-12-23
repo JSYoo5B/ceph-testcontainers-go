@@ -66,11 +66,15 @@ func testCephFSDirectoryRemovalSerialization(t *testing.T) {
 	}))
 	if mirror != nil {
 		t.Cleanup(func() {
-			cleanupCtx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer stop()
-			if err := mirror.Terminate(cleanupCtx); err != nil {
-				t.Errorf("terminate removal serialization fixture: %v", err)
-			}
+			harness.ReleaseAfterDiagnostics(t, 2*time.Minute, func(ctx context.Context) {
+				for _, daemon := range mirror.Daemons() {
+					harness.MultiClusterLogContainer(t, ctx, daemon.Container)
+				}
+			}, func(ctx context.Context) {
+				if err := mirror.Terminate(ctx); err != nil {
+					t.Errorf("terminate removal serialization fixture: %v", err)
+				}
+			})
 		})
 	}
 	if err != nil {

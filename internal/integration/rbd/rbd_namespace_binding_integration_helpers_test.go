@@ -118,13 +118,7 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 	var customizers atomic.Int32
 	owner, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, SourceNamespace: mappings[0][0], DestinationNamespace: mappings[0][1], NoInitialDaemons: true}), testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
 	if owner != nil {
-		t.Cleanup(func() {
-			cleanup, done := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer done()
-			if err := owner.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		cleanupRBDMirror(t, owner, 2*time.Minute)
 	}
 	if harness.RBDNamespaceMappingUnsupported(t, ctx, source) {
 		requireRBDNamespaceMappingRefused(t, err, source, mappings[0])

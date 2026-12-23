@@ -6,6 +6,7 @@ package integration_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
@@ -123,12 +124,12 @@ func TestParseFeatureSessions(t *testing.T) {
 		sessions[1].Type != "client" || sessions[1].GlobalID != 4402 {
 		t.Fatalf("%+v", sessions)
 	}
-	if missing := missingSessionFeatures(sessions[0].Features, "20.2.5"); len(missing) != 0 {
+	if missing := missingSessionFeatures(sessions[0].Features, true, true); len(missing) != 0 {
 		t.Fatalf("Tentacle OSD session lacks %v", missing)
 	}
 	// Bit 21 without the incarnation 2 marker (bit 57) is the retired
 	// MON_GV, not SERVER_LUMINOUS or RADOS_BACKOFF.
-	missing := missingSessionFeatures(sessions[0].Features&^(1<<57), "20.2.5")
+	missing := missingSessionFeatures(sessions[0].Features&^(1<<57), true, true)
 	for _, name := range []string{"SERVER_LUMINOUS", "RADOS_BACKOFF", "SERVER_SQUID"} {
 		if !slices.Contains(missing, name) {
 			t.Errorf("without bit 57, %s is still reported present: missing %v", name, missing)
@@ -150,10 +151,18 @@ func TestParseFeatureSessions(t *testing.T) {
 		{"18.2.8", 0x3f01cfbffffdffff, 31, "SERVER_REEF"},
 		{"20.2.5", sessions[0].Features, 49, "SERVER_SQUID"},
 	} {
-		if got := missingSessionFeatures(tc.mask, tc.version); len(got) != 0 {
+		reef, err := harness.ClassifyRelease(harness.ReleaseCapabilities[harness.CapabilityServerReef], tc.version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		squid, err := harness.ClassifyRelease(harness.ReleaseCapabilities[harness.CapabilityServerSquid], tc.version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := missingSessionFeatures(tc.mask, reef, squid); len(got) != 0 {
 			t.Errorf("%s mask %#x lacks %v", tc.version, tc.mask, got)
 		}
-		if got := missingSessionFeatures(tc.mask&^(1<<tc.bit), tc.version); !slices.Equal(got, []string{tc.required}) {
+		if got := missingSessionFeatures(tc.mask&^(1<<tc.bit), reef, squid); !slices.Equal(got, []string{tc.required}) {
 			t.Errorf("%s without bit %d: missing %v, want %s", tc.version, tc.bit, got, tc.required)
 		}
 	}
@@ -320,5 +329,13 @@ func TestCancelledTid(t *testing.T) {
 	}
 	if _, _, err := cancelledTid(cancelClientLogSample[:1]); err == nil {
 		t.Fatal("a log without a cancellation was accepted")
+	}
+}
+
+func TestBinaryProbeExitPreservesTraceback(t *testing.T) {
+	const diagnostic = "Traceback: probe failed before ready"
+	_, err := decodeBinaryProbe(7, []byte(diagnostic))
+	if err == nil || !strings.Contains(err.Error(), "exited 7") || !strings.Contains(err.Error(), diagnostic) {
+		t.Fatalf("missing probe diagnostics: %v", err)
 	}
 }

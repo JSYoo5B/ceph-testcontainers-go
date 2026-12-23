@@ -5,6 +5,7 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -146,8 +147,8 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 		t.Fatalf("the quiesce watch did not end on the expiry: %+v", expiry)
 	}
 	t.Logf("CEPHFS_QUIESCE_WATCH expiry observed after %d events: %s", len(expiry), quiesceWatchTrace(expiry))
-	if err := expires.Release(ctx); err == nil {
-		t.Fatal("expired checkpoint reported consistent release")
+	if err := expires.Release(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("expired checkpoint reported consistent release (want invalid request, got %v)", err)
 	}
 	// A readonly query never adopts a new version. Preserve an outside edit,
 	// then use an explicit raw command with its fresh version for cleanup.

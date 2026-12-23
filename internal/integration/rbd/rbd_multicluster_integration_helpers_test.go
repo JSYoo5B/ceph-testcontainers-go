@@ -87,3 +87,18 @@ func runMultiClusterRBDSnapshotMirror(t *testing.T, opts ...testcontainers.Conta
 	}
 	t.Log("RBD native snapshot mirroring: clean demote/promote, source MON/OSD outage, and independent destination read/write verified")
 }
+
+func cleanupRBDMirror(t *testing.T, mirror *rbdmirror.Container, timeout time.Duration) {
+	t.Helper()
+	t.Cleanup(func() {
+		harness.ReleaseAfterDiagnostics(t, timeout, func(ctx context.Context) {
+			for _, daemon := range mirror.Daemons() {
+				harness.MultiClusterLogContainer(t, ctx, daemon.Container)
+			}
+		}, func(ctx context.Context) {
+			if err := mirror.Terminate(ctx); err != nil {
+				t.Errorf("terminate RBD mirror: %v", err)
+			}
+		})
+	})
+}

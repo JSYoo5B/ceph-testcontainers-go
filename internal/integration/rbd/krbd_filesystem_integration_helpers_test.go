@@ -182,8 +182,11 @@ func rbdInfo(t *testing.T, ctx context.Context, admin testcontainers.Container, 
 	if id != "" {
 		script = "rbd info --format json --pool " + fsPool + " --image-id " + id
 	}
-	code, out := runScript(t, ctx, admin, script+" 2>/dev/null")
+	code, out := runScript(t, ctx, admin, script+" 2>&1")
 	if code != 0 {
+		if code != 2 || !strings.Contains(out, "(2) No such file or directory") {
+			t.Fatalf("%s exited %d: %s", script, code, out)
+		}
 		return nil, false
 	}
 	var info map[string]any
@@ -228,7 +231,7 @@ func requireNoReserved(t *testing.T, ctx context.Context, admin testcontainers.C
 // exportDigest is the sha256 of the whole image or snapshot through librbd.
 func exportDigest(t *testing.T, ctx context.Context, admin testcontainers.Container, spec string) string {
 	t.Helper()
-	return fsMust(t, ctx, admin, "rbd export "+fsPool+"/"+spec+" - 2>/dev/null | sha256sum | cut -d' ' -f1")
+	return harness.ExecOutput(t, ctx, admin, "bash", "-o", "pipefail", "-c", `rbd export --no-progress "$1" - | sha256sum | cut -d' ' -f1`, "bash", fsPool+"/"+spec)
 }
 
 // engineKernel is the engine kernel's own view, read from the host PID

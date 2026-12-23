@@ -92,16 +92,17 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	if err != nil || retained.State != "snapshot-retained" || retained.Path != "" {
 		t.Fatalf("native retained descriptor=%+v error=%v", retained, err)
 	}
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "getpath", filesystem, source.Name, "--group_name", groupName); err == nil {
-		t.Fatal("retained subvolume exposed a live incarnation path")
+	var nativeFailure *ceph.NativeFailure
+	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "getpath", filesystem, source.Name, "--group_name", groupName); !errors.As(err, &nativeFailure) {
+		t.Fatalf("retained subvolume exposed a live incarnation path (want native failure, got %v)", err)
 	}
 	// Native v2 does not allow custom metadata operations in retained state;
 	// snapshot list/info/getpath and clone-source operations remain available.
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "metadata", "ls", filesystem, source.Name, "--group_name", groupName); err == nil {
-		t.Fatal("retained native state unexpectedly allowed subvolume metadata")
+	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "metadata", "ls", filesystem, source.Name, "--group_name", groupName); !errors.As(err, &nativeFailure) {
+		t.Fatalf("retained native state unexpectedly allowed subvolume metadata (want native failure, got %v)", err)
 	}
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "metadata", "get", filesystem, source.Name, snapshot.Name, "checkpointlabel", "--group_name", groupName); err == nil {
-		t.Fatal("retained native state unexpectedly allowed snapshot metadata access")
+	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "metadata", "get", filesystem, source.Name, snapshot.Name, "checkpointlabel", "--group_name", groupName); !errors.As(err, &nativeFailure) {
+		t.Fatalf("retained native state unexpectedly allowed snapshot metadata access (want native failure, got %v)", err)
 	}
 	if err := source.Resize(ctx, 16<<20); err == nil {
 		t.Fatal("typed old handle resized a retained incarnation")

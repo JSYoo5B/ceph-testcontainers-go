@@ -22,6 +22,15 @@ import (
 type capabilityID string
 
 const (
+	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
+	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
+	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
+	CapabilitySmallOSDRestriction  capabilityID = "upstream small OSD restriction"
+	CapabilityMONProcessAge        capabilityID = "MON uptime requires process age"
+	CapabilityHeldReconnect        capabilityID = "default held reconnect probe"
+	CapabilityServerReef           capabilityID = "SERVER_REEF"
+	CapabilityServerSquid          capabilityID = "SERVER_SQUID"
+
 	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
@@ -111,6 +120,46 @@ type releaseCapability struct {
 // command-form choices (see docs/contributing/testing.md); this table owns
 // the test expectations.
 var ReleaseCapabilities = map[capabilityID]releaseCapability{
+	CapabilityBlueFSReservedLabels: {
+		ID:       CapabilityBlueFSReservedLabels,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
+	},
+	CapabilityLargeWAL: {
+		ID:       CapabilityLargeWAL,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+	},
+	CapabilityBlueFSHexExpansion: {
+		ID:       CapabilityBlueFSHexExpansion,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+	},
+	CapabilitySmallOSDRestriction: {
+		ID:       CapabilitySmallOSDRestriction,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+	},
+	CapabilityMONProcessAge: {
+		ID:       CapabilityMONProcessAge,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+	},
+	CapabilityHeldReconnect: {
+		ID:       CapabilityHeldReconnect,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+	},
+	CapabilityServerReef: {
+		ID:       CapabilityServerReef,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+	},
+	CapabilityServerSquid: {
+		ID:       CapabilityServerSquid,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+	},
 	CapabilityPGUpmapPrimary: {
 		ID:       CapabilityPGUpmapPrimary,
 		Releases: map[int]bool{19: true, 20: true, 21: true},

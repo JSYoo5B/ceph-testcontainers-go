@@ -41,13 +41,7 @@ func TestRBDJournalTimingProfile(t *testing.T) {
 	}
 	link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, Mode: rbdmirror.ModeJournal, Timing: rbdmirror.TimingProfile{JournalPolling: true}}))
 	if link != nil {
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer stop()
-			if err := link.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		cleanupRBDMirror(t, link, 2*time.Minute)
 	}
 	// The qualification judges the rbd-aux binary, not the cluster release.
 	if link == nil || len(link.Daemons()) == 0 {

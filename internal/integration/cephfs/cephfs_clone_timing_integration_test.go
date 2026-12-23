@@ -7,6 +7,7 @@ package cephfs_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -146,8 +147,8 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 					wait, stop := context.WithTimeout(ctx, 150*time.Millisecond)
 					target, waitErr := clone.Wait(wait)
 					stop()
-					if waitErr == nil || target != nil {
-						t.Fatal("pending clone ignored caller wait deadline")
+					if !errors.Is(waitErr, context.DeadlineExceeded) || target != nil {
+						t.Fatalf("pending clone ignored caller wait deadline (want deadline, got %v)", waitErr)
 					}
 					if duplicate, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: name, GroupName: group.Name}); err == nil || duplicate != nil {
 						t.Fatal("pending clone accepted duplicate target")

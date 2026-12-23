@@ -5,6 +5,7 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strconv"
@@ -138,11 +139,12 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	if err := volume.Resize(ctx, 64); err == nil {
-		t.Fatal("subvolume quota shrank below used bytes")
+	var nativeFailure *ceph.NativeFailure
+	if err := volume.Resize(ctx, 64); !errors.As(err, &nativeFailure) {
+		t.Fatalf("subvolume quota shrank below used bytes (want native failure, got %v)", err)
 	}
-	if err := group.Resize(ctx, 64); err == nil {
-		t.Fatal("group quota shrank below used bytes")
+	if err := group.Resize(ctx, 64); !errors.As(err, &nativeFailure) {
+		t.Fatalf("group quota shrank below used bytes (want native failure, got %v)", err)
 	}
 	if err := volume.Resize(ctx, 0); err != nil {
 		t.Fatal(err)

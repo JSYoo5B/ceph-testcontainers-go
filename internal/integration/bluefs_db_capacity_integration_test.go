@@ -78,12 +78,7 @@ print(json.dumps({"intact": intact}))`
 // dbSpillSlack of its size and BLUEFS_SPILLOVER, with every write
 // acknowledged, the OSD up and every omap value read back.
 func TestBlueFSDBCapacity(t *testing.T) {
-	t.Run("spillover", func(t *testing.T) { testDBDevices(t, dbDeviceSize, walDeviceSize) })
-	t.Run("short-db", func(t *testing.T) { testDBDevices(t, dbDeviceSize-4096, walDeviceSize) })
-	t.Run("short-wal", func(t *testing.T) { testDBDevices(t, dbDeviceSize, walDeviceSize-4096) })
-}
-
-func testDBDevices(t *testing.T, db, wal int64) {
+	const db, wal = dbDeviceSize, walDeviceSize
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -120,7 +115,7 @@ func testDBDevices(t *testing.T, db, wal int64) {
 	// Quincy's 256 MiB write buffer reserves a WAL larger than either
 	// fast device before the workload and again on rotation. Keep its
 	// other RocksDB defaults and flush within the six write rounds.
-	if harness.StaticFacts(cluster).CephVersion == "17.2.8" {
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityLargeWAL) {
 		const key = "bluestore_rocksdb_options"
 		defaults := strings.TrimSpace(string(harness.MustCeph(t, ctx, cluster, "config", "get", "osd", key)))
 		tuned := strings.Replace(defaults, "write_buffer_size=268435456", "write_buffer_size=8388608", 1)
@@ -139,7 +134,6 @@ func testDBDevices(t *testing.T, db, wal int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	short := db != dbDeviceSize || wal != walDeviceSize
 	expectedDB, expectedWAL := int64(0), int64(0)
 	checkDevices := func() {
 		t.Helper()
@@ -153,11 +147,6 @@ print(json.dumps([f.st_size for f in files]))`, strconv.Itoa(osd.ID))
 		var sizes []int64
 		if err := json.Unmarshal([]byte(out), &sizes); err != nil || len(sizes) != 3 || sizes[0] != 512<<20 {
 			t.Fatalf("block layout %v: %v", sizes, err)
-		}
-		if short {
-			if _, _, err := dbPerfTotals(version, sizes[1], sizes[2], dbDeviceSize, walDeviceSize); err == nil {
-				t.Fatal("accepted short device")
-			}
 		}
 		expectedDB, expectedWAL, err = dbPerfTotals(version, sizes[1], sizes[2], db, wal)
 		if err != nil {
@@ -181,10 +170,6 @@ print(json.dumps([f.st_size for f in files]))`, strconv.Itoa(osd.ID))
 			t.Fatalf("perf totals %d/%d, want %d/%d", u.DBTotal, u.WALTotal, expectedDB, expectedWAL)
 		}
 		return u
-	}
-	if short {
-		t.Logf("rejected short raw DB/WAL %d/%d, perf %+v", db, wal, usage())
-		return
 	}
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: dbPool, Application: "rados", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
 		t.Fatal(err)

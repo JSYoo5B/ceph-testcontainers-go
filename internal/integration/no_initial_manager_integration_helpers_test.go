@@ -93,11 +93,9 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 		restoreHealthCondition, restoreHealthMute = noInitialManagerHealthMutes(t, ctx, cluster, fsid)
 	}
 	t.Logf("NO_INITIAL_MGR_ZERO fsid=%s owned_managers=0 native_managers=0 osds=%d mon_cid=%s", fsid, wantOSDs, cluster.GetContainerID())
-	short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
-	err = harness.ObserveCluster(cluster).WaitForClean(short)
-	stop()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("cold constructor implied manager-backed clean statistics", err)
+	status, err := harness.ObserveCluster(cluster).Status(ctx)
+	if err != nil || status.MgrMap.Available {
+		t.Fatalf("unexpected initial cluster status: mgr=%+v pg=%+v err=%v", status.MgrMap, status.PGMap, err)
 	}
 	canceled, stop := context.WithCancel(ctx)
 	stop()
