@@ -9,32 +9,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 )
-
-// CephFSSnapshotPathRefused reports whether cluster runs a release without
-// the fixture's snapshot path command (CapabilityCephFSSnapshotPath, Squid 19.2.0 to
-// 19.2.3). On such a release
-// it proves that volume.CreateSnapshot is refused before any change, with no
-// descriptor and no snapshot of volume, and the caller returns: that refusal
-// is the whole contract of the case on such a cluster.
-func CephFSSnapshotPathRefused(t *testing.T, ctx context.Context, cluster *ceph.Container, volume *subvolume.Subvolume) bool {
-	t.Helper()
-	if CapabilitySupported(t, ctx, cluster, CapabilityCephFSSnapshotPath) {
-		return false
-	}
-	snapshot, err := volume.CreateSnapshot(ctx, "refused")
-	if refusal := RequireCapabilityRefused(t, err, cluster, CapabilityCephFSSnapshotPath, "fs subvolume snapshot getpath"); refusal.Target != "cluster" {
-		t.Fatalf("snapshot path refusal target = %q, want cluster", refusal.Target)
-	}
-	if snapshot != nil {
-		t.Fatalf("a refused snapshot create returned %+v", snapshot)
-	}
-	if names, err := volume.Snapshots(ctx); err != nil || len(names) != 0 {
-		t.Fatalf("snapshots of %s after a refused create: %v, %v", volume.Name, names, err)
-	}
-	return true
-}
 
 // CephFSMirrorDirectoryListRefused reports whether the source cluster runs a
 // release without the fixture's directory policy command

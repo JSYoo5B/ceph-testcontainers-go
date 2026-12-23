@@ -250,41 +250,60 @@ func TestCephFSSnapshotAndCloneDecodeRejectInvalidState(t *testing.T) {
 	}
 }
 
-// An active MGR whose volumes module cannot read snapshot paths (Squid
-// before 19.2.4) is refused before the snapshot is created, and a metadata
-// read is refused before any snapshot command.
-func TestCephFSSnapshotRefusesAManagerWithoutSnapshotPaths(t *testing.T) {
-	fs, ctr := subvolumeFixture()
-	volume, err := create(t.Context(), fs.Core, Config{Name: "volume", GroupName: "group", SizeBytes: 32768})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestCephFSSnapshotPathWithoutGetpath(t *testing.T) {
+	fs, ctr, volume, _ := snapshotFixture(t)
 	testhelper.TestSetCephVersion(fs.Core.Cluster(), "19.2.3")
-	ctr.Output[mgrcommand.DescriptionsCommand] = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
-	check := func(name string, err error) {
-		t.Helper()
-		var refusal *ceph.OperationError
-		if !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrNotImplemented) || errors.Is(err, ceph.ErrUnsupported) || refusal.Kind != ceph.ErrNotImplemented ||
-			refusal.Target != "cluster" || refusal.Version != "19.2.3" || refusal.Capability != "snapshot path lookup without fs subvolume snapshot getpath" ||
-			!strings.Contains(err.Error(), "Squid 19.2.4 and later") {
-			t.Fatalf("%s: %v", name, err)
-		}
-		for _, call := range ctr.Calls {
-			if slices.Contains(call, "snapshot") {
-				t.Fatalf("%s reached a snapshot command: %q", name, call)
-			}
+	defer mgrcommand.Hide(fs.Core.Cluster(), snapshotPathCommand...)()
+	const key = "fixture /volumes/group/volume checkpoint"
+	const id = "10000000-0000-4000-8000-000000000001"
+	lookup := func() (*SnapshotMetadata, error) {
+		return lookupSnapshot(t.Context(), fs.Core, "volume", "group", "checkpoint")
+	}
+	for _, reply := range []string{`["` + id + `"]`, `["misc","` + id + `"]`} {
+		ctr.Output[key] = reply
+		if m, err := lookup(); err != nil || m.Path != "/volumes/group/volume/.snap/checkpoint/"+id {
+			t.Fatalf("reply %s: %+v, %v", reply, m, err)
 		}
 	}
-	ctr.Calls = nil
-	snapshot, err := volume.CreateSnapshot(t.Context(), "checkpoint")
-	if snapshot != nil {
-		t.Fatal("a refused create returned a descriptor")
+	for _, reply := range []string{`[]`, `["other"]`, `["10000000000040008000000000000001"]`, `["` + id + `","10000000-0000-4000-8000-000000000002"]`} {
+		ctr.Output[key] = reply
+		m, err := lookup()
+		var op *ceph.OperationError
+		if m != nil || !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Version != "19.2.3" || op.Target != "cluster" {
+			t.Fatalf("reply %s: %+v, %v", reply, m, err)
+		}
 	}
-	check("CreateSnapshot", err)
+	ctr.Output[retainedNames] = `[{"name":"checkpoint"}]`
 	ctr.Calls = nil
-	info, err := lookupSnapshot(t.Context(), fs.Core, "volume", "group", "checkpoint")
-	if info != nil {
-		t.Fatal("a refused read returned metadata")
+	if err := volume.RemoveRetainingSnapshots(t.Context()); !errors.Is(err, ceph.ErrNotImplemented) || volume.identity.retention != nil {
+		t.Fatalf("ambiguous retention: %v", err)
 	}
-	check("SnapshotInfo", err)
+	for _, call := range ctr.Calls {
+		if slices.Contains(call, "rm") {
+			t.Fatalf("unexpected removal: %q", call)
+		}
+	}
+	ctr.Output[key] = "["
+	if m, err := lookup(); m != nil || err == nil || !strings.Contains(err.Error(), "decode snapshot directories") {
+		t.Fatalf("malformed: %+v %v", m, err)
+	}
+	ctr.Fail = key
+	if m, err := lookup(); m != nil || !errors.Is(err, ceph.ErrNativeFailure) {
+		t.Fatalf("missing: %+v %v", m, err)
+	}
+}
+
+func TestCreateSnapshotChecksThePathSourceBeforeCreating(t *testing.T) {
+	fs, ctr, volume, _ := snapshotFixture(t)
+	defer mgrcommand.Hide(fs.Core.Cluster(), snapshotPathCommand...)()
+	ctr.Calls = nil
+	ctr.Fail = "fixture /volumes/group/volume"
+	if snap, err := volume.CreateSnapshot(t.Context(), "next"); snap != nil || !errors.Is(err, ceph.ErrNativeFailure) {
+		t.Fatalf("preflight: %+v %v", snap, err)
+	}
+	for _, call := range ctr.Calls {
+		if slices.Contains(call, "create") {
+			t.Fatalf("unexpected create: %q", call)
+		}
+	}
 }

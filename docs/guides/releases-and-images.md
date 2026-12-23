@@ -86,16 +86,8 @@ only what has been run on it is known:
   been run on 19.2.6, so its other behaviour is untested.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
-  19.2.4. Without the first, `subvolume.Subvolume.CreateSnapshot` and
-  `subvolume.SnapshotInfo` cannot confirm a snapshot's frozen data path, and
-  without the second, `cephfsmirror.Container.RemoveDirectory`,
-  `RebalanceDirectories`, `BeginDirectoryAddition` and `BeginDirectoryRemoval`
-  cannot read the directory policy. Each of them returns `ceph.ErrNotImplemented`
-  before any change when the active MGR does not list its command. A Periodic
-  sample that draws one of these patches asserts that refusal in the tests
-  that need the commands, and returns there. The tests expect the refusal
-  from the release number, not from the fixture's own detection, so on any
-  other release a refusal fails them.
+  19.2.4. Without the first, the fixture looks up the frozen UUID
+  in the [snapshot directory](cephfs-subvolume.md) through libcephfs.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
@@ -132,10 +124,9 @@ patched and stripped images are classified by their capabilities.
   `ceph-authtool`. For RBD namespace mapping it checks `rbd` in both setup
   clients and each cluster's client toolkit. Missing native support returns
   `ceph.ErrUnsupported` before any change.
-- For CephFS snapshot paths and mirror directory policies the fixture
-  checks the active MGR's command list. If the required command is absent,
-  the fixture has no fallback and returns `ceph.ErrNotImplemented` before
-  any change.
+- The CephFS snapshot path reader selects its source from the active
+  MGR's command list. A client image without Python 3 cannot run the
+  fallback (`ceph.ErrImageCapability`).
 
 Inspect `Target`, `Version` and `Capability` on `*ceph.OperationError`.
 Assert the expected refusal instead of skipping on the version string. See

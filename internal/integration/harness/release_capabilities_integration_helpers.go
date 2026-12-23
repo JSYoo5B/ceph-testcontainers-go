@@ -35,7 +35,7 @@ const (
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
 	// CapabilityPGLog exposes individual operations in the live primary PG log.
-// EC tests read a detached shard on Quincy after proving online refusal.
+	// EC tests read a detached shard on Quincy after proving online refusal.
 	CapabilityPGLog capabilityID = "pg log"
 
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
@@ -78,10 +78,6 @@ const (
 	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
 	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
 	CapabilityCephFSMkdirNotDir capabilityID = "CephFS mkdir under mode 0640 file returns ENOTDIR"
-	// CapabilityCephFSSnapshotPath is the MGR command that reads a
-	// subvolume snapshot's frozen data path (observed on Reef 18.2.8 and from Squid 19.2.4).
-	// Without it subvolume.CreateSnapshot and SnapshotInfo are refused.
-	CapabilityCephFSSnapshotPath capabilityID = "snapshot path lookup without fs subvolume snapshot getpath"
 	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
 	// filesystem's native mirroring policy (observed on Reef 18.2.8 and from Squid 19.2.4).
 	// Without it the mirror fixture refuses the directory operations that
@@ -256,17 +252,6 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		Observed:   map[string]bool{"18.2.8": false},
-	},
-	CapabilityCephFSSnapshotPath: {
-		ID: CapabilityCephFSSnapshotPath,
-		// The fixture detects the MGR command; the expectation comes from
-		// the release, so a broken detection fails instead of passing as a
-		// refusal.
-		Releases:    map[int]bool{19: true, 20: true, 21: true},
-		Observed:    map[string]bool{"17.2.8": false, "18.2.8": true},
-		FirstPatch:  map[int]int{19: 4},
-		refusal:     "which the active MGR does not list",
-		refusalKind: ceph.ErrNotImplemented,
 	},
 	CapabilityCephFSMirrorDirectoryList: {
 		ID:          CapabilityCephFSMirrorDirectoryList,

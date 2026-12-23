@@ -196,8 +196,7 @@ decides what an exit means. Its errors are about running the command:
 `ErrNotImplemented` names a missing fixture path in `OperationError.Capability`.
 Examples include reading named RBD mirror per-image counters without
 `counter schema`, sampling pending RGW notifications without `topic dump`,
-and reading CephFS snapshot paths or mirror policies without their MGR
-commands. On upstream Quincy 17.2.8, formatting a BlueStore file below
+and resolving a frozen snapshot without a unique UUID directory. On upstream Quincy 17.2.8, formatting a BlueStore file below
 312487936 bytes would require different RocksDB settings. That path also
 returns `ErrNotImplemented`. The separate native mClock benchmark limit
 still returns `ErrUnsupported`.

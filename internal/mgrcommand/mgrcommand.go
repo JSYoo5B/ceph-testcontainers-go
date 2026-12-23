@@ -6,6 +6,7 @@ package mgrcommand
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -42,6 +43,7 @@ const extensionKind = "mgrcommand"
 type cache struct {
 	mu       sync.Mutex
 	commands clusterutil.Commands
+	hidden   map[string]int
 }
 
 // Listed reports whether the active MGR of cluster lists the command whose
@@ -61,7 +63,7 @@ func Listed(ctx context.Context, cluster *ceph.Container, words ...string) (bool
 		}
 		state.commands = commands
 	}
-	return state.commands.Listed(words...), nil
+	return state.hidden[strings.Join(words, " ")] == 0 && state.commands.Listed(words...), nil
 }
 
 func read(ctx context.Context, cluster *ceph.Container) (clusterutil.Commands, error) {
@@ -74,4 +76,19 @@ func read(ctx context.Context, cluster *ceph.Container) (clusterutil.Commands, e
 		return nil, fmt.Errorf("read the MGR commands: %w", err)
 	}
 	return clusterutil.ParseCommands(data)
+}
+
+// Hide makes Listed report one command as absent on cluster until restored.
+//
+//testdouble:test-mutator
+func Hide(cluster *ceph.Container, words ...string) func() {
+	state := servicehook.Extension(cluster, extensionKind, func() any { return &cache{} }).(*cache)
+	key := strings.Join(words, " ")
+	state.mu.Lock()
+	if state.hidden == nil {
+		state.hidden = make(map[string]int)
+	}
+	state.hidden[key]++
+	state.mu.Unlock()
+	return sync.OnceFunc(func() { state.mu.Lock(); defer state.mu.Unlock(); state.hidden[key]-- })
 }

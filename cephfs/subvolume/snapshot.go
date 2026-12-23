@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
@@ -140,9 +142,9 @@ func (subvolume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
 // A create or metadata-read failure can return an unconfirmed descriptor.
 // Use SnapshotInfo to inspect the native name. Remove and Clone require a
 // confirmed identity. Deleting by name could remove another client's snapshot.
-// The fixture reads the frozen data path with fs subvolume snapshot getpath.
-// It has no directory lookup fallback. If the active MGR lacks the command,
-// CreateSnapshot returns ceph.ErrNotImplemented before creation, with no descriptor.
+// Without the MGR snapshot getpath command, CreateSnapshot first checks
+// that the client can mount the filesystem and open the subvolume base.
+// This requires Python with libcephfs and a new client session.
 //
 //purpose:construction
 func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*Snapshot, error) {
@@ -161,7 +163,7 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 	if err := checkSnapshotSubvolume(ctx, fs, fsID, subvolume.identity); err != nil {
 		return nil, err
 	}
-	if err := requireSnapshotPath(ctx, fs.Cluster()); err != nil {
+	if err := prepareSnapshotPath(ctx, fs.Volumes(), subvolume.identity.Name, subvolume.identity.Group); err != nil {
 		return nil, err
 	}
 	names, err := snapshotNames(ctx, fs.Volumes(), subvolume.identity)
@@ -192,8 +194,8 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 
 // SnapshotInfo queries native metadata for any existing snapshot of a
 // subvolume in fs. Reading an external snapshot does not grant mutation
-// ownership. Like CreateSnapshot, it returns ceph.ErrNotImplemented when the
-// active MGR does not list fs subvolume snapshot getpath.
+// ownership. Without snapshot getpath it opens a Python libcephfs session
+// and requires one canonical UUID directory in the frozen snapshot.
 //
 //purpose:observation
 func SnapshotInfo(ctx context.Context, fs *cephfs.Filesystem, subvolumeName, groupName, snapshotName string) (*SnapshotMetadata, error) {
@@ -215,9 +217,7 @@ func lookupSnapshot(ctx context.Context, fs *fsbase.Core, subvolumeName, groupNa
 		return nil, err
 	}
 	defer done()
-	if err := requireSnapshotPath(ctx, fs.Cluster()); err != nil {
-		return nil, err
-	}
+
 	return snapshotInfo(ctx, fs.Volumes(), subvolumeName, groupName, snapshotName)
 }
 
@@ -226,20 +226,76 @@ func lookupSnapshot(ctx context.Context, fs *fsbase.Core, subvolumeName, groupNa
 // which includes the incarnation UUID found inside the snapshot.
 var snapshotPathCommand = []string{"fs", "subvolume", "snapshot", "getpath"}
 
-// requireSnapshotPath refuses with ceph.ErrNotImplemented, before any change,
-// when the active MGR does not list snapshotPathCommand. The cluster's
-// command list is read once and reused (see mgrcommand.Listed).
-func requireSnapshotPath(ctx context.Context, cluster *ceph.Container) error {
-	listed, err := mgrcommand.Listed(ctx, cluster, snapshotPathCommand...)
+var snapshotPathScript = fsbase.LibCephFSScript(`import json
+base = args[0]
+fs.stat(base.encode())
+for name in args[1:]:
+    found = []
+    d = fs.opendir((base + '/.snap/' + name).encode())
+    try:
+        entry = fs.readdir(d)
+        while entry:
+            if entry.d_name not in (b'.', b'..') and entry.is_dir():
+                found.append(entry.d_name.decode('utf-8', 'surrogateescape'))
+            entry = fs.readdir(d)
+    finally:
+        fs.closedir(d)
+    print(json.dumps(found))
+`)
+
+func snapshotDirectories(ctx context.Context, v fsbase.VolumeCommands, base string, names ...string) ([]byte, error) {
+	client, err := v.Cluster().ClientContainer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return servicehook.Command(ctx, client, append([]string{"python3", "-c", snapshotPathScript, v.Name(), base}, names...)...)
+}
+
+func prepareSnapshotPath(ctx context.Context, v fsbase.VolumeCommands, name, group string) error {
+	listed, err := mgrcommand.Listed(ctx, v.Cluster(), snapshotPathCommand...)
 	if err != nil || listed {
 		return err
 	}
-	gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Capability: "snapshot path lookup without " + strings.Join(snapshotPathCommand, " "),
-		Err: errors.New("the fixture reads snapshot paths with fs subvolume snapshot getpath (Reef 18.2.8, Squid 19.2.4 and later), which the active MGR does not list")}
-	if facts, err := ceph.FactsOf(cluster); err == nil {
-		gap.Version = facts.CephVersion
+	_, err = snapshotDirectories(ctx, v, path.Join("/volumes", nativeGroup(group), name))
+	return err
+}
+
+func readSnapshotPath(ctx context.Context, v fsbase.VolumeCommands, name, group, snap string) (string, error) {
+	listed, err := mgrcommand.Listed(ctx, v.Cluster(), snapshotPathCommand...)
+	if err != nil {
+		return "", err
 	}
-	return gap
+	if listed {
+		args := fsbase.AppendGroup([]string{"fs", "subvolume", "snapshot", "getpath", v.Name(), name, snap}, group)
+		data, err := v.Cluster().Ceph(ctx, args...)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+	base := path.Join("/volumes", nativeGroup(group), name)
+	data, err := snapshotDirectories(ctx, v, base, snap)
+	if err != nil {
+		return "", err
+	}
+	var entries []string
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return "", fmt.Errorf("decode snapshot directories: %w", err)
+	}
+	var matches []string
+	for _, entry := range entries {
+		if id, err := uuid.Parse(entry); err == nil && id.String() == entry {
+			matches = append(matches, entry)
+		}
+	}
+	if len(matches) != 1 {
+		gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Capability: "unique frozen snapshot directory", Err: fmt.Errorf("expected one UUID directory, found %d", len(matches))}
+		if facts, err := ceph.FactsOf(v.Cluster()); err == nil {
+			gap.Version = facts.CephVersion
+		}
+		return "", gap
+	}
+	return path.Join(base, ".snap", snap, matches[0]), nil
 }
 
 func decodeSnapshotInfo(data []byte) (*SnapshotMetadata, error) {
@@ -280,12 +336,10 @@ func snapshotInfo(ctx context.Context, v fsbase.VolumeCommands, subvolumeName, g
 	if err != nil {
 		return nil, err
 	}
-	args = fsbase.AppendGroup([]string{"fs", "subvolume", "snapshot", "getpath", v.Name(), subvolumeName, snapshotName}, groupName)
-	data, err = v.Cluster().Ceph(ctx, args...)
+	info.Path, err = readSnapshotPath(ctx, v, subvolumeName, groupName, snapshotName)
 	if err != nil {
 		return nil, err
 	}
-	info.Path = strings.TrimSpace(string(data))
 	if !path.IsAbs(info.Path) || path.Clean(info.Path) != info.Path || info.Path == "/" {
 		return nil, errors.New("decode snapshot path: expected an absolute frozen data path")
 	}
