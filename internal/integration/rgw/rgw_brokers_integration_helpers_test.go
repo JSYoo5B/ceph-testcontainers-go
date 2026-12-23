@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -72,36 +73,43 @@ func startBroker(t *testing.T, ctx context.Context, c *ceph.Container, host bool
 	b.Container, err = tc.Run(ctx, image, opts...)
 	tc.CleanupContainer(t, b.Container)
 	if err != nil {
-		t.Fatalf("start %s broker", kind)
+		t.Fatalf("start %s broker: %s", kind, serviceDiagnostic(err.Error(), b.password))
 	}
 	return b
 }
 
-func (b eventBroker) rabbit(t *testing.T, ctx context.Context, method, path, body string) []byte {
+func (b eventBroker) rabbit(ctx context.Context, method, path, body string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, b.management+path, strings.NewReader(body))
 	if err != nil {
-		t.Fatal("build management request")
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.SetBasicAuth("tester", b.password)
-	resp := harness.RGWBackendDo(t, http.DefaultClient, req)
-	if resp.Code < 200 || resp.Code >= 300 {
-		t.Fatalf("RabbitMQ %s: HTTP %d", path, resp.Code)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("RabbitMQ %s: %s", path, serviceDiagnostic(err.Error(), b.password))
 	}
-	return resp.Body
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("RabbitMQ %s: HTTP %d", path, resp.StatusCode)
+	}
+	return io.ReadAll(resp.Body)
 }
 
-func (b eventBroker) kafka(t *testing.T, ctx context.Context, tool, topic string, args ...string) []byte {
+func (b eventBroker) kafka(ctx context.Context, tool, topic string, args ...string) ([]byte, error) {
 	cmd := []string{"/opt/kafka/bin/kafka-" + tool + ".sh", "--bootstrap-server", "localhost:9094", "--topic", topic}
 	code, out, err := b.Exec(ctx, append(cmd, args...), tcexec.Multiplexed())
-	if err != nil || code != 0 {
-		t.Fatalf("Kafka %s exit %d", tool, code)
+	if err != nil {
+		return nil, fmt.Errorf("Kafka %s: %w", tool, err)
 	}
 	data, err := io.ReadAll(out)
 	if err != nil {
-		t.Fatal("read Kafka output")
+		return nil, fmt.Errorf("read Kafka %s output: %w", tool, err)
 	}
-	return data
+	if code != 0 {
+		return nil, fmt.Errorf("Kafka %s exit %d: %.2048s", tool, code, data)
+	}
+	return data, nil
 }
 
 func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPClient, name string, persistent bool, want int) string {
@@ -131,26 +139,32 @@ func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPCl
 	return result.ARN
 }
 
-func (b eventBroker) messages(t *testing.T, ctx context.Context, name string) []string {
+func (b eventBroker) messages(ctx context.Context, name string) ([]string, error) {
 	var messages []string
 	if b.kind == "kafka" {
-		data := b.kafka(t, ctx, "console-consumer", name, "--partition", "0", "--offset", "earliest", "--timeout-ms", "3000")
+		data, err := b.kafka(ctx, "console-consumer", name, "--partition", "0", "--offset", "earliest", "--timeout-ms", "3000")
+		if err != nil {
+			return nil, err
+		}
 		for line := range strings.SplitSeq(string(data), "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "{") {
 				messages = append(messages, line)
 			}
 		}
 	} else {
-		data := b.rabbit(t, ctx, "POST", "queues/%2F/"+name+"/get", `{"count":100,"ackmode":"ack_requeue_false","encoding":"auto"}`)
+		data, err := b.rabbit(ctx, "POST", "queues/%2F/"+name+"/get", `{"count":100,"ackmode":"ack_requeue_false","encoding":"auto"}`)
+		if err != nil {
+			return nil, err
+		}
 		var records []struct{ Payload string }
-		if json.Unmarshal(data, &records) != nil {
-			t.Fatal("decode RabbitMQ deliveries")
+		if err := json.Unmarshal(data, &records); err != nil {
+			return nil, fmt.Errorf("decode RabbitMQ deliveries: %w", err)
 		}
 		for _, record := range records {
 			messages = append(messages, record.Payload)
 		}
 	}
-	return messages
+	return messages, nil
 }
 
 func (b eventBroker) requireEvents(t *testing.T, ctx context.Context, name string, want ...string) {
@@ -158,8 +172,16 @@ func (b eventBroker) requireEvents(t *testing.T, ctx context.Context, name strin
 	seen := map[string]bool{}
 	deadline, stop := context.WithTimeout(ctx, 2*time.Minute)
 	defer stop()
+waitForEvents:
 	for {
-		for _, message := range b.messages(t, deadline, name) {
+		messages, err := b.messages(deadline, name)
+		if deadline.Err() != nil {
+			break
+		}
+		if err != nil {
+			t.Fatalf("%s: read events: %v, saw %v", name, err, seen)
+		}
+		for _, message := range messages {
 			var event struct {
 				Records []struct {
 					EventName string
@@ -192,19 +214,24 @@ func (b eventBroker) requireEvents(t *testing.T, ctx context.Context, name strin
 		}
 		select {
 		case <-deadline.Done():
-			t.Fatalf("%s: missing expected events, saw %v", name, seen)
+			break waitForEvents
 		case <-time.After(time.Second):
 		}
 	}
+	t.Fatalf("%s: missing expected events, saw %v, want %v: %v", name, seen, want, deadline.Err())
 }
 
 func brokerQueue(t *testing.T, ctx context.Context, g *rgw.Gateway, name string, want uint64) {
+	last := "unavailable"
 	_, err := harness.Observe(ctx, time.Minute, 10*time.Second, time.Second, func(probe context.Context) (uint64, bool, error) {
 		q, err := notification.Queue(probe, g, notification.Topic{Name: name}, notification.Sample{})
+		if err == nil {
+			last = fmt.Sprint(q.Stats.Entries)
+		}
 		return q.Stats.Entries, err == nil && q.Stats.Entries == want, err
 	})
 	if err != nil {
-		t.Fatalf("%s: expected %d queue entries", name, want)
+		t.Fatalf("%s: expected %d queue entries, last count %s: %v", name, want, last, err)
 	}
 }
 
@@ -224,10 +251,16 @@ func testBrokerNotifications(t *testing.T, host bool) {
 			for _, mode := range []string{"direct", "persistent"} {
 				name := kind + "-" + mode
 				if kind == "rabbit" {
-					b.rabbit(t, ctx, "PUT", "queues/%2F/"+name, `{"durable":true,"auto_delete":false,"arguments":{}}`)
-					b.rabbit(t, ctx, "POST", "bindings/%2F/e/amq.direct/q/"+name, `{"routing_key":"`+name+`","arguments":{}}`)
+					if _, err := b.rabbit(ctx, "PUT", "queues/%2F/"+name, `{"durable":true,"auto_delete":false,"arguments":{}}`); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := b.rabbit(ctx, "POST", "bindings/%2F/e/amq.direct/q/"+name, `{"routing_key":"`+name+`","arguments":{}}`); err != nil {
+						t.Fatal(err)
+					}
 				} else {
-					b.kafka(t, ctx, "topics", name, "--create", "--partitions", "1", "--replication-factor", "1")
+					if _, err := b.kafka(ctx, "topics", name, "--create", "--partitions", "1", "--replication-factor", "1"); err != nil {
+						t.Fatal(err)
+					}
 				}
 				arn := b.topic(t, ctx, s, name, mode == "persistent", 200)
 				bucket := "/" + name
@@ -249,8 +282,8 @@ func testBrokerNotifications(t *testing.T, host bool) {
 
 func (b eventBroker) outage(t *testing.T, ctx context.Context, g *rgw.Gateway, s harness.S3HTTPClient) {
 	direct, persistent := b.kind+"-direct", b.kind+"-persistent"
-	if b.Stop(ctx, nil) != nil {
-		t.Fatal("stop broker")
+	if err := b.Stop(ctx, nil); err != nil {
+		t.Fatalf("stop broker: %s", serviceDiagnostic(err.Error(), b.password))
 	}
 	payload := []byte("stored during outage")
 	for _, name := range []string{direct, persistent} {
@@ -261,8 +294,8 @@ func (b eventBroker) outage(t *testing.T, ctx context.Context, g *rgw.Gateway, s
 		}
 	}
 	brokerQueue(t, ctx, g, persistent, 1)
-	if b.Start(ctx) != nil {
-		t.Fatal("restart broker")
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("restart broker: %s", serviceDiagnostic(err.Error(), b.password))
 	}
 	b.requireEvents(t, ctx, persistent, "ObjectCreated:Put in/outage")
 	brokerQueue(t, ctx, g, persistent, 0)

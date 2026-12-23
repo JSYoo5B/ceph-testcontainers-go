@@ -61,17 +61,25 @@ func serviceCluster(t *testing.T, host bool) *ceph.Container {
 	return cluster
 }
 
+// Keep the diagnostic, excluding credentials in form data or Basic auth.
+func serviceDiagnostic(message, secret string) string {
+	if secret == "" {
+		return message
+	}
+	return strings.NewReplacer(secret, "[redacted]", url.QueryEscape(secret), "[redacted]", base64.StdEncoding.EncodeToString([]byte("tester:"+secret)), "[redacted]").Replace(message)
+}
+
 func serviceSetting(t *testing.T, ctx context.Context, c *ceph.Container, name, value string) {
 	change, err := override.SetConfig(ctx, c, ceph.ConfigSetting{Section: "client.admin", Name: name, Value: value})
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		if change.Restore(cleanup) != nil {
-			t.Errorf("restore %s", name)
+		if err := change.Restore(cleanup); err != nil {
+			t.Errorf("restore %s: %s", name, serviceDiagnostic(err.Error(), value))
 		}
 	})
 	if err != nil {
-		t.Fatalf("set %s", name)
+		t.Fatalf("set %s: %s", name, serviceDiagnostic(err.Error(), value))
 	}
 }
 
@@ -86,11 +94,11 @@ func serviceGateway(t *testing.T, ctx context.Context, c *ceph.Container) (*rgw.
 	}
 	user, err := g.CreateUser(ctx, rgw.UserConfig{ID: "tc-owner"})
 	if err != nil {
-		t.Fatal("create owner")
+		t.Fatalf("create owner: %v", err)
 	}
 	access, secret, err := user.CreationKey().Credentials()
 	if err != nil {
-		t.Fatal("read owner credentials")
+		t.Fatalf("read owner credentials: %v", err)
 	}
 	return g, harness.S3HTTPClient{Endpoint: endpoint, Region: g.Region, AccessKey: access, SecretKey: secret, HTTP: &http.Client{Timeout: 2 * time.Minute}}
 }
@@ -127,7 +135,7 @@ func startRealm(t *testing.T, ctx context.Context, c *ceph.Container, host bool)
 	r.Container, err = tc.Run(ctx, "quay.io/keycloak/keycloak:26.8.4", opts...)
 	tc.CleanupContainer(t, r.Container)
 	if err != nil {
-		t.Fatal("start test realm")
+		t.Fatalf("start test realm: %s", serviceDiagnostic(err.Error(), r.secret))
 	}
 	return r
 }
@@ -147,7 +155,7 @@ func (r testRealm) token(t *testing.T, ctx context.Context, id string) string {
 func formRequest(t *testing.T, ctx context.Context, endpoint string, form url.Values) *http.Request {
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		t.Fatal("create form request")
+		t.Fatalf("create form request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	return req
@@ -216,13 +224,26 @@ func (s webService) command(ctx context.Context, token, operation string, args .
 	return cmd
 }
 
+func (s webService) run(t *testing.T, ctx context.Context, token, operation string) webResult {
+	t.Helper()
+	cmd := s.command(ctx, token, operation)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("web identity %s probe: %v: %s", operation, err, serviceDiagnostic(stderr.String(), token))
+	}
+	var result webResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatalf("decode web identity %s result: %v", operation, err)
+	}
+	result.Code = serviceDiagnostic(result.Code, token)
+	return result
+}
+
 func (s webService) exchange(t *testing.T, ctx context.Context, token string, want int) webResult {
 	t.Helper()
-	data, err := s.command(ctx, token, "get").Output()
-	var result webResult
-	if err != nil || json.Unmarshal(data, &result) != nil {
-		t.Fatal("web identity probe failed")
-	}
+	result := s.run(t, ctx, token, "get")
 	if result.Status != want || (want == 0 && (result.Role != "assumed" || result.Outcome != "accepted" || result.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("data"))))) || (want != 0 && result.Role != "") {
 		t.Fatalf("web identity: status %d code %s role %s outcome %s, want status %d", result.Status, result.Code, result.Role, result.Outcome, want)
 	}
@@ -247,11 +268,11 @@ func testWebIdentity(t *testing.T, host bool) {
 	create := url.Values{"Url": {r.issuer}, "ClientIDList.member.1": {"service"}, "ThumbprintList.member.1": {thumb}}
 	serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 403)
 	if _, err := g.Admin(ctx, "caps", "add", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
-		t.Fatal("grant provider capability")
+		t.Fatalf("grant provider capability: %v", err)
 	}
 	defer func() {
 		if _, err := g.Admin(ctx, "caps", "rm", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
-			t.Error("remove capability")
+			t.Errorf("remove capability: %v", err)
 		}
 	}()
 	body := serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 200)
@@ -288,23 +309,25 @@ func testWebIdentity(t *testing.T, host bool) {
 		t.Cleanup(func() {
 			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 			defer stop()
-			if handle.Remove(cleanup) != nil {
-				t.Error("remove web role")
+			if err := handle.Remove(cleanup); err != nil {
+				t.Errorf("remove web role: %v", err)
 			}
 		})
 		arn, err := handle.ARN()
 		doc := rgwRoleDocument(t, ctx, g, name)
-		if err != nil || doc.ARN != arn || doc.Trust != trust {
+		if err != nil {
+			t.Fatalf("read role ARN: %v", err)
+		}
+		if doc.ARN != arn || doc.Trust != trust {
 			t.Fatal("role readback differs")
 		}
 		return webService{probe, arn}
 	}
 	service := role("web-app", "app_id", "service")
 	service.exchange(t, ctx, token, 0)
-	data, err := service.command(ctx, token, "put").Output()
-	var write webResult
-	if err != nil || json.Unmarshal(data, &write) != nil || write.Role != "assumed" || write.Outcome != "refused" || write.Status != 403 {
-		t.Fatal("expected denied write")
+	write := service.run(t, ctx, token, "put")
+	if write.Role != "assumed" || write.Outcome != "refused" || write.Status != 403 {
+		t.Fatalf("expected denied write, got status %d code %s outcome %s", write.Status, write.Code, write.Outcome)
 	}
 	role("web-sub", "sub", claims.Sub).exchange(t, ctx, token, 0)
 	role("web-deny", "sub", "different").exchange(t, ctx, token, 403)
@@ -364,28 +387,39 @@ func (s webService) outage(t *testing.T, ctx context.Context, r testRealm, token
 		t.Fatal(err)
 	}
 	output, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		t.Fatal("start held session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start held session: %v", err)
 	}
 	defer func() {
 		_ = input.Close()
-		if cmd.Wait() != nil {
-			t.Error("held session failed")
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("held session: %v: %s", err, serviceDiagnostic(stderr.String(), token))
 		}
 	}()
 	decoder := json.NewDecoder(output)
 	get := func(key, outcome string, status int) {
 		var result webResult
-		if _, err := fmt.Fprintln(input, key); err != nil || decoder.Decode(&result) != nil || result.Role != "assumed" || result.Outcome != outcome || result.Status != status {
-			t.Fatalf("held session GET %s: expected %s", key, outcome)
+		if _, err := fmt.Fprintln(input, key); err != nil {
+			t.Fatalf("request held GET: %v", err)
+		}
+		if err := decoder.Decode(&result); err != nil {
+			t.Fatalf("read held GET: %v", err)
+		}
+		if result.Role != "assumed" || result.Outcome != outcome || result.Status != status {
+			t.Fatalf("held session GET %s: expected %s, got status %d code %s outcome %s", key, outcome, result.Status, serviceDiagnostic(result.Code, token), result.Outcome)
 		}
 		if outcome == "accepted" && result.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("data"))) {
 			t.Fatal("held session read wrong object")
 		}
 	}
 	get("allowed", "accepted", 0)
-	if r.Stop(ctx, nil) != nil {
-		t.Fatal("stop provider")
+	if err := r.Stop(ctx, nil); err != nil {
+		t.Fatalf("stop provider: %s", serviceDiagnostic(err.Error(), r.secret))
 	}
 	get("allowed", "accepted", 0)
 	get("excluded", "refused", 403)
@@ -394,8 +428,8 @@ func (s webService) outage(t *testing.T, ctx context.Context, r testRealm, token
 		t.Fatalf("outage: HTTP 400 %s", result.Code)
 	}
 	t.Log("provider stopped: STS returned HTTP 400 InvalidArgument")
-	if r.Start(ctx) != nil {
-		t.Fatal("restart provider")
+	if err := r.Start(ctx); err != nil {
+		t.Fatalf("restart provider: %s", serviceDiagnostic(err.Error(), r.secret))
 	}
 	s.exchange(t, ctx, r.token(t, ctx, "service"), 0)
 }
@@ -407,12 +441,12 @@ func (r testRealm) rotate(t *testing.T, ctx context.Context) {
 		Token string `json:"access_token"`
 	}
 	if json.Unmarshal(response.Body, &admin) != nil || admin.Token == "" {
-		t.Fatal("authenticate realm administrator")
+		t.Fatalf("authenticate realm administrator: HTTP %d", response.Code)
 	}
 	call := func(method, path, body string, want int) []byte {
 		req, err := http.NewRequestWithContext(ctx, method, r.local+"/admin/realms/test"+path, strings.NewReader(body))
 		if err != nil {
-			t.Fatal("build realm request")
+			t.Fatalf("build realm request: %v", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+admin.Token)
 		req.Header.Set("Content-Type", "application/json")

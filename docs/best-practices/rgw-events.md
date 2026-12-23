@@ -263,17 +263,16 @@ topic name. Set `push-endpoint` to `kafka://` followed by the gateway's
 broker address. Read partition zero from the earliest offset.
 
 Even a nonexistent broker can yield HTTP 200 from `CreateTopic`. Check
-actual delivery. Allow time for the first direct publish. In the initial
-bridge experiment its PUT took about three seconds and later ones about
-20 ms.
+actual delivery. The first direct publish can take a few seconds,
+while later ones can take milliseconds.
 
 ### RabbitMQ
 
 Start `rabbitmq:4.4.2-management-alpine` with a dedicated random password.
 RabbitMQ normally limits `guest` to local connections. Use an AMQP URL
 with the test user's credentials and keep it out of logs. Omit the URL
-path for the default vhost. A trailing slash selected an empty vhost
-and caused a login failure in the bridge test. Set
+path for the default vhost. A trailing slash selects an empty vhost
+and causes login to fail. Set
 `amqp-exchange` to an existing exchange such as `amq.direct`. Before
 publishing, bind a durable queue to that exchange with the RGW topic
 name as the routing key. Read the queue through the management API.
