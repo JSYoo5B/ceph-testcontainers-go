@@ -31,6 +31,9 @@ func resolvePoolDefaults(settings options, config PoolConfig) PoolConfig {
 		config.CRUSHRoot = clusterCRUSHRoot(settings)
 	}
 	if config.ErasureCode == nil {
+		if settings.zones.stretch() && config.FailureDomain == "" {
+			config.FailureDomain = "host"
+		}
 		if config.Replicas == 0 && settings.poolReplicas > 0 {
 			config.Replicas = settings.poolReplicas
 		}
@@ -103,6 +106,9 @@ func prepareInitialComposition(settings *options) error {
 	}
 	names := make(map[string]bool)
 	validatePool := func(config PoolConfig) error {
+		if err := checkStretchPool(*settings, config); err != nil {
+			return err
+		}
 		if names[config.Name] {
 			return fmt.Errorf("initial pool %q is duplicated", config.Name)
 		}

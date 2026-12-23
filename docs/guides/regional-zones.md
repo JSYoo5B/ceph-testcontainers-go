@@ -329,6 +329,69 @@ left. A step that fails keeps what it could not release for a retried
 Terminate. A Run that fails while the boundary starts returns the partial
 cluster, whose Terminate releases what was created.
 
+## Stretch mode
+
+Use `WithStretchMode("c")` to make MON c the tiebreaker. The argument is a
+MON name. Its zone follows the same placement rules as any other MON.
+This example keeps the control CLI and both managers in the tiebreaker
+zone so that either data site can go away.
+
+```golang
+zones := ceph.ZoneConfig{}.WithZones("a", "b", "c").WithQuorumZone("c").
+    WithHelperImage(fault.NetemHelperImage).
+    WithMonitorZones(ceph.DaemonZone{Name: "a", Zone: "a"}, ceph.DaemonZone{Name: "b", Zone: "b"}).
+    WithStretchMode("c")
+layout := ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithInitialOSDs(
+    ceph.OSDConfig{Zone: "a", Host: "a-0"}, ceph.OSDConfig{Zone: "a", Host: "a-1"},
+    ceph.OSDConfig{Zone: "b", Host: "b-0"}, ceph.OSDConfig{Zone: "b", Host: "b-1"},
+)
+cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout))
+testcontainers.CleanupContainer(t, cluster)
+if err != nil {
+    t.Fatal(err)
+}
+```
+
+Each data zone needs a MON and at least two OSD hosts under the cluster
+root. The larger site's OSD count can exceed the smaller site's by at most
+10% because the initial OSDs have equal weight. The third zone holds only
+the tiebreaker among MONs and no OSDs. Start at least one MGR. Keep equal
+MON counts in the data sites so that losing either leaves a majority.
+If the quorum zone is a data site, losing it also cuts off the control CLI.
+Recovery needs manager statistics. The tested layout keeps both MGRs in c.
+
+`Run` waits for `.mgr` and clean PGs, installs the shared `tc-stretch` rule,
+sets connectivity elections and MON locations, then enables stretch mode.
+It checks the stretch flags and waits separately for clean PGs before
+returning. Without this option, ordinary zone placement and startup waits
+are unchanged.
+
+Create replicated pools while healthy. Omit the policy or use four replicas,
+`MinSize: 2` and `FailureDomain: "host"`. The rule chooses two hosts per
+zone. Conflicting defaults, a different root, a device class and EC pools
+are refused with `ErrInvalidRequest`. Use `Pool.Status` for the live minimum.
+
+| Stage | Degraded | Recovering | min_size |
+| --- | --- | --- | --- |
+| Healthy | false | false | 2 |
+| One data site lost | true | false | 1 |
+| Site returning | true | true | 1 |
+| Healthy again | false | false | 2 |
+
+Read `Observer.StretchModeStatus` for the flags, enabled state and
+tiebreaker. After `fault.IsolateZone` or `fault.CrashZone`, I/O can stall
+until Ceph detects the loss. Call `WaitForStretchDegraded` before writing
+from a client in the surviving zone. Restore the lease and poll the status
+for recovery. Call `WaitForStretchHealthy` and then `WaitForClean` before
+readback or another outage. The flags can clear while PGs are still
+peering. Both stretch waits use the earlier of the context deadline and
+the startup timeout and refuse disabled mode with `ErrInvalidRequest`.
+
+This scenario excludes changes to MONs or OSDs after startup, replacing
+the tiebreaker, disabling or re-enabling the mode, additional data sites,
+pool creation during degradation or recovery, and removal or placement
+changes of shared-rule pools. Terminate the cluster for cleanup.
+
 ## Limits of one Docker engine
 
 - The zones share one kernel, CPU pool, disk and each bridge's subnet. They
@@ -337,10 +400,10 @@ cluster, whose Terminate releases what was created.
 - The only controlled difference between the zones is the boundary. Without a
   profile, a cross-zone round trip is one router hop longer (about 0.04 ms on
   a Linux amd64 host) and otherwise the same as a same-zone one.
-- Membership of MONs, MGRs and service daemons is an assignment, not
-  something Ceph observes; only OSDs carry their zone in CRUSH.
+- OSDs carry their zone in CRUSH. Stretch mode also records MON locations
+  in the monmap. MGR and service locations are fixture assignments.
 - The topology needs IPv4 bridge networking. Host networking, IPv6 and
-  dual-stack planes are refused. There is no Ceph stretch-mode policy.
+  dual-stack planes are refused.
 - A container that joins the bridges outside the fixture (for example with
   `docker network connect`) bypasses the boundary. `ZoneLayout.Unzoned` lists
   it and `ApplyZoneProfile` refuses to shape while it is there.

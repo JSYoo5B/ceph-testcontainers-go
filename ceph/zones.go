@@ -131,10 +131,8 @@ func (c *Container) quorumMember(name string) testcontainers.CustomizeRequestOpt
 
 func (c *Container) controlPlacement(name string) testcontainers.CustomizeRequestOption {
 	z := c.settings.zones
-	for _, p := range z.monitors {
-		if name == "mon."+p.Name {
-			return c.zoneMember(p.Zone, name)
-		}
+	if mon, ok := strings.CutPrefix(name, "mon."); ok {
+		return c.zoneMember(z.monitorZone(mon), name)
 	}
 	for _, p := range z.managers {
 		if name == "mgr."+p.Name {

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph",
-  "count": 455,
+  "count": 459,
   "types": {
     "ceph.AuthConfig": [
       "AuthConfig.AllowedCiphers field []CephxCipher",
@@ -595,6 +595,12 @@
       "Status.PGMap.PGsByState field []struct {\n\tStateName string `json:\"state_name\"`\n\tCount     int    `json:\"count\"`\n} `json:\"pgs_by_state\"`",
       "Status.PGMap.PGsByState[].Count field int `json:\"count\"`",
       "Status.PGMap.PGsByState[].StateName field string `json:\"state_name\"`"
+    ],
+    "ceph.StretchModeStatus": [
+      "StretchModeStatus.Degraded field bool",
+      "StretchModeStatus.Enabled field bool",
+      "StretchModeStatus.Recovering field bool",
+      "StretchModeStatus.Tiebreaker field string"
     ],
     "ceph.WatchConfig": [
       "WatchConfig.Buffer field int",

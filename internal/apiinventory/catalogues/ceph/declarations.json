@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 420,
+  "count": 425,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -2336,6 +2336,14 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.Observer.StretchModeStatus",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (StretchModeStatus, error)",
+      "receiver": "*Observer",
+      "proposed": "ceph.Observer.StretchModeStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.Observer.WaitForClean",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -2357,6 +2365,22 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*Observer",
       "proposed": "ceph.Observer.WaitForQuorum",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Observer.WaitForStretchDegraded",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*Observer",
+      "proposed": "ceph.Observer.WaitForStretchDegraded",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.Observer.WaitForStretchHealthy",
+      "kind": "method",
+      "signature": "func(ctx context.Context) error",
+      "receiver": "*Observer",
+      "proposed": "ceph.Observer.WaitForStretchHealthy",
       "decision": "baseline"
     },
     {
@@ -2768,6 +2792,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph.StretchModeStatus",
+      "kind": "type",
+      "proposed": "ceph.StretchModeStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph.WatchBaseline",
       "kind": "const",
       "proposed": "ceph.WatchBaseline",
@@ -2952,6 +2982,14 @@
       "signature": "func(name string) ZoneConfig",
       "receiver": "ZoneConfig",
       "proposed": "ceph.ZoneConfig.WithQuorumZone",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ZoneConfig.WithStretchMode",
+      "kind": "method",
+      "signature": "func(tiebreaker string) ZoneConfig",
+      "receiver": "ZoneConfig",
+      "proposed": "ceph.ZoneConfig.WithStretchMode",
       "decision": "baseline"
     },
     {
