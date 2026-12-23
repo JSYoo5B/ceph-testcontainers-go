@@ -189,7 +189,7 @@ if err != nil {
 opt, err := config.DecodeMultisite(data, config.MultisiteBindings{Clusters: map[string]*ceph.Container{
     "america": america,
     "europe": europe,
-}}
+}})
 if err != nil {
     t.Fatal(err)
 }
