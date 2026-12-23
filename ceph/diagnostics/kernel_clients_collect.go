@@ -345,7 +345,6 @@ func (run *kernelRun) target(ctx context.Context, target KernelClientTarget, sel
 		})
 		if observation.Status != KernelObserved {
 			e.Observations = append(e.Observations, observation)
-			return e
 		}
 	}
 	live := target.RBDMapping != nil || target.CephFSMount != nil
