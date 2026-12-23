@@ -354,6 +354,9 @@ func (f mdsFleet) readMDSReplacementScope(ctx context.Context, old *cephFSMDSIde
 		OldName: old.name, Filesystem: f.core.Name(), ReservedName: r.name, WorkerExists: r.daemon != nil,
 		Native: f.nativePolicy(old.native), Pools: mdsMapPools(pools),
 	})
+	if mdsmap.IsRefusal(err) {
+		return nil, false, servicehook.Invalid(err)
+	}
 	if err != nil {
 		return nil, false, err
 	}
