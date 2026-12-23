@@ -995,17 +995,14 @@ matrix callers could exceed `RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS`, and
 exceed `PERIODIC_RUNNERS`. A bound only delays jobs: every entry still runs
 with `fail-fast: false`. Batches are not packed into shared jobs.
 
-The order of matrix entries is not a start order. GitHub creates a matrix's
-jobs in an order of its own, and while every runner of the account is busy,
-queued jobs start roughly in that creation order, so reordering the planner's
-entries does not move a long batch forward. A release caller is bound by its
-summed runner time: replaying measured durations onto a caller's slots
-longest-first shortens the makespan by under 1% and delays the mean
-completion by several minutes. A pull request run ends with its longest batch
-or, when its callers' bounds hold jobs back, with a caller's summed runner time
-over its bound; the batch layout sets its length, not the dispatch order. A
-long batch whose tests are independent opts them into
-`harness.ParallelWhenEnabled` rather than adding a job.
+GitHub does not guarantee start order. When all jobs enter the queue
+together, changing matrix order did not reliably move long batches forward.
+With eight slots, Short jobs historically started in roughly matrix order.
+When Short has more jobs than slots, the planner dispatches larger declared
+job timeouts first, preserving ties and the original profile inventory.
+Compare actual start times and elapsed time with earlier runs before
+attributing savings to this order. Replaying release callers longest-first
+saved under 1% of wall time and delayed mean completion by several minutes.
 
 To measure runner use, fill a cache from the GitHub API and report offline:
 

@@ -1289,6 +1289,16 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertNotRegex(workflow, r"(?:^|\s)-run(?:=|\s)")
             self.assertNotRegex(workflow, r"(?:^|\s)-short(?:=|\s)")
 
+    def test_only_slot_limited_short_dispatch_changes_order(self):
+        entries = engine.network_matrix([p for p in self.plan["include"] if p["category"] == "short"], "default")
+        expected = sorted(entries, key=lambda entry: -entry["job_timeout"])
+        self.assertNotEqual(entries, expected)
+        self.assertEqual(engine.dispatch_order(entries, "short", 8), expected)
+        self.assertEqual(engine.dispatch_order(entries, "short", 256), entries)
+        self.assertEqual(engine.dispatch_order(entries, "topology", 3), entries)
+        plan = self.jobs["tagged-runtime.yml"]["plan"]
+        self.assertEqual(scalar(plan, "SCENARIO_MAX_PARALLEL"), "${{ inputs.max_parallel }}")
+
     def test_reusable_plan_filters_category_and_keeps_source_owned_job_budgets(self):
         plan, runtime = self.jobs["tagged-runtime.yml"]["plan"], self.jobs["tagged-runtime.yml"]["runtime"]
         command = engine_command(steps(plan), "plan", "--changed-since")

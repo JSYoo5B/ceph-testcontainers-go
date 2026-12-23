@@ -675,6 +675,13 @@ def network_matrix(profiles, scope):
     return entries
 
 
+def dispatch_order(entries, category, slots):
+    """Use declared job budgets as a duration proxy for bounded Short."""
+    if category == "short" and 0 < slots < len(entries):
+        return sorted(entries, key=lambda entry: entry["job_timeout"], reverse=True)
+    return entries
+
+
 def dispatch_inventory(report, runtime, networks, repetitions, environment=None):
     """The expanded matrix that is sent to GitHub, as a versioned document.
 
@@ -2428,6 +2435,7 @@ def main(argv=None):
                 runtime = network_matrix([profile for profile in report["include"] if profile["category"] != "code"],
                                          args.networks)
                 runtime = target_matrix(repeat_matrix(runtime, args.repetitions), args.goarch)
+                runtime = dispatch_order(runtime, args.category, int(os.environ.get("SCENARIO_MAX_PARALLEL", "256")))
                 if args.dispatch_output is not None:
                     args.dispatch_output.parent.mkdir(parents=True, exist_ok=True)
                     args.dispatch_output.write_text(json.dumps(

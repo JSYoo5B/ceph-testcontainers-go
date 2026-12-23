@@ -164,6 +164,7 @@ jobs:
         id: plan
         env:
           SCENARIO_CATEGORY: ${{ inputs.category }}
+          SCENARIO_MAX_PARALLEL: ${{ inputs.max_parallel }}
           SCENARIO_OPTIONAL_BATCH: ${{ inputs.optional_batch }}
           SCENARIO_PROFILES: ${{ inputs.profiles }}
           SCENARIO_CHANGED_SINCE: ${{ inputs.changed_since }}
