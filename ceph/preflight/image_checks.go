@@ -291,6 +291,12 @@ func probeCacheImage(ctx context.Context, helper probeContainer, result *ImageRe
 // Keep lookup evidence independent of the native-command supervisor.
 func probeOfflineImage(ctx context.Context, helper probeContainer, result *ImageResult) error {
 	errs := []error{probeImageSupervisor(ctx, helper, result)}
+	// The lookup itself requires Python. Leave dependent checks unrun.
+	for _, check := range result.Checks {
+		if check.Key == CheckKeyImagePython && check.State == StateUnavailable {
+			return nil
+		}
+	}
 	for _, check := range result.Checks {
 		if check.Key == CheckKeyImagePython {
 			continue
