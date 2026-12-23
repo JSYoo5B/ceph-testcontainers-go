@@ -730,10 +730,12 @@ cannot establish into `error` and never leave a head as it was:
 - a summary comment is not written for a head whose status could not be
   set, so it never says more than the status.
 
-`error` is cleared by the next evaluation that succeeds: any pull request
-event, any requirement command, or
-`gh workflow run "Requested CI gate"`. A manual dispatch has no commit of
-its own, so a failed one withdraws nothing.
+The next successful evaluation clears `error`.
+Opening, pushing to or reopening a pull request against a maintained branch triggers an evaluation through Code checks.
+Editing the pull request or changing its labels does not.
+An accepted `require`, `retry` or `drop` command also triggers an evaluation.
+To request one directly, run `gh workflow run "Requested CI gate"`.
+A manual dispatch has no commit of its own, so a failed one withdraws nothing.
 
 One case is outside what these jobs can do. When the job cannot reach the
 API to list the pull requests or to set a status, or never starts, every
