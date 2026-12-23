@@ -271,7 +271,9 @@ bridge experiment its PUT took about three seconds and later ones about
 
 Start `rabbitmq:4.4.2-management-alpine` with a dedicated random password.
 RabbitMQ normally limits `guest` to local connections. Use an AMQP URL
-with the test user's credentials and keep it out of logs. Set
+with the test user's credentials and keep it out of logs. Omit the URL
+path for the default vhost. A trailing slash selected an empty vhost
+and caused a login failure in the bridge test. Set
 `amqp-exchange` to an existing exchange such as `amq.direct`. Before
 publishing, bind a durable queue to that exchange with the RGW topic
 name as the routing key. Read the queue through the management API.

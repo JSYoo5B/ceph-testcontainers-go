@@ -64,7 +64,8 @@ func startBroker(t *testing.T, ctx context.Context, c *ceph.Container, host bool
 		local, binding := servicePort(t, "15672")
 		b.management = "http://" + local + "/api/"
 		b.password = rand.Text()
-		b.endpoint = "amqp://tester:" + b.password + "@" + addr + "/"
+		// A trailing slash selects an empty vhost. Omit the path to use the default vhost.
+		b.endpoint = "amqp://tester:" + b.password + "@" + addr
 		opts = append(opts, tc.WithExposedPorts("15672/tcp"), binding, tc.WithEnv(map[string]string{"RABBITMQ_DEFAULT_USER": "tester", "RABBITMQ_DEFAULT_PASS": b.password}), tc.WithWaitStrategy(wait.ForHTTP("/api/overview").WithPort("15672/tcp").WithBasicAuth("tester", b.password)))
 	}
 	var err error
