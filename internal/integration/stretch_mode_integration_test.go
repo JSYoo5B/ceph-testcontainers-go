@@ -7,3 +7,5 @@ package integration_test
 import "testing"
 
 func TestStretchModeSiteOutage(t *testing.T) { testStretchModeSiteOutage(t) }
+
+func TestStretchModeTopologyChanges(t *testing.T) { testStretchModeTopologyChanges(t) }
