@@ -981,8 +981,8 @@ def coverage_digest(cells, references):
     """One digest of what a release matrix covers: every required cell
     (release, profile ID) with its multiplicity and every image reference.
     Two matrices with the same digest ran the same profiles on the same
-    releases with the same image references. A profile ID carries the hash
-    of its batch declaration, so a changed batch changes the digest."""
+    releases with the same image references. A profile ID hashes the category,
+    batch name and package only. Tests and budgets can change independently."""
     canonical = {"cells": sorted([release or "", profile, count] for (release, profile), count in cells.items()),
                  "images": references}
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

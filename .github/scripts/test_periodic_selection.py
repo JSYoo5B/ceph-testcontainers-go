@@ -278,6 +278,12 @@ class SelectionTests(unittest.TestCase):
         self.assertIn(('20.2.4', 'upstream'), historical)
         self.assertNotIn(('20.2.5', 'pruned'), historical)
 
+    def test_targeted_requires_an_explicit_patch(self):
+        workflow = (Path(__file__).parents[1] / 'workflows/periodic.yml').read_text()
+        self.assertIn('SAMPLE_RELEASE: ${{ inputs.patch }}\n', workflow)
+        with self.assertRaisesRegex(ValueError, 'catalogued patch'):
+            self.plan(release='', profiles='example')
+
     def test_targeted_same_sha_keeps_requested_patch_and_tests(self):
         first = self.roles_plan()
         e = next(e for e in first['entries'] if e['profile']['checker'] == 'none' and e['profile']['requires_ceph'])

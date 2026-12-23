@@ -1341,13 +1341,15 @@ def fetch(cache, repo, since, until, markers, today=None, api=gh_json_lines, com
     day, fetched, runs = since, Counter(), []
     while day <= until:
         path = cache / "runs" / (day.isoformat() + ".json")
-        if not path.exists() or day >= today:
+        listed = json.loads(path.read_text()) if path.exists() else None
+        if (listed is None or day >= today or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).date() <= day
+                or any(run.get("status") != "completed" for run in listed)):
             keys = ",".join(field + ": ." + field for field in RUN_FIELDS)
             listed = api("repos/{}/actions/runs?created={}&per_page=100".format(repo, day.isoformat()),
                          ".workflow_runs[] | {" + keys + "}")
             path.write_text(json.dumps(listed, sort_keys=True) + "\n")
             fetched["run lists"] += 1
-        runs += json.loads(path.read_text())
+        runs += listed
         day += timedelta(days=1)
     keys = ",".join(field + ": ." + field for field in JOB_FIELDS)
     step_keys = ",".join(field + ": ." + field for field in STEP_FIELDS)

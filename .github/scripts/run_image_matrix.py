@@ -188,7 +188,8 @@ def source_manifest(root):
     for directory, children, names in os.walk(root):
         base = Path(directory)
         if base == root:
-            children[:] = [name for name in children if name not in (".git", "artifacts")]
+            children[:] = [name for name in children if name not in (
+                ".git", "artifacts", "block-io-workflow-source", "kernel-client-workflow-source")]
         paths.update(base / name for name in names
                      if name.endswith((".go", ".py", ".sh", ".bash")) or name in ("go.mod", "go.sum"))
     paths.update(path for path in (root / "ceph/internal/scripts").rglob("*") if path.is_file())

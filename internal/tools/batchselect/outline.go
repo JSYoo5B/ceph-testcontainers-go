@@ -41,6 +41,7 @@ type decl struct {
 	isFunc, isType   bool
 	isInit, isEntry  bool
 	initializer      bool
+	repeats          token.Pos // explicit const spec supplying an omitted expression
 }
 
 // outline maps every line of a parsed file to its declarations or, outside
@@ -157,6 +158,7 @@ func newOutline(fset *token.FileSet, file *ast.File, src []byte) *outline {
 				continue
 			}
 			first := len(o.decls)
+			var explicit token.Pos
 			for _, spec := range d.Specs {
 				item := &decl{pos: spec.Pos(), end: spec.End()}
 				var doc, comment *ast.CommentGroup
@@ -167,6 +169,21 @@ func newOutline(fset *token.FileSet, file *ast.File, src []byte) *outline {
 					item.display = "type " + s.Name.Name
 					doc, comment = s.Doc, s.Comment
 				case *ast.ValueSpec:
+					if d.Tok == token.CONST {
+						implicit := len(s.Values) == 0
+						if implicit {
+							item.repeats = explicit
+						} else {
+							explicit = s.Pos()
+						}
+						// In either revision, editing an earlier spec can shift
+						// iota or change which expression a later spec repeats.
+						if implicit || mentionsIota(s) {
+							for _, earlier := range o.decls[first:] {
+								mark(earlier.startLine, earlier.endLine, len(o.decls))
+							}
+						}
+					}
 					names := []string{}
 					for _, name := range s.Names {
 						item.keys = append(item.keys, "value:"+name.Name)
@@ -198,4 +215,15 @@ func newOutline(fset *token.FileSet, file *ast.File, src []byte) *outline {
 		}
 	}
 	return o
+}
+
+func mentionsIota(spec *ast.ValueSpec) bool {
+	found := false
+	ast.Inspect(spec, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == "iota" {
+			found = true
+		}
+		return !found
+	})
+	return found
 }

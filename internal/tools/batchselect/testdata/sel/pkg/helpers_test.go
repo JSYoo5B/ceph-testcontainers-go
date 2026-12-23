@@ -4,6 +4,15 @@ package pkg_test
 
 import "strings"
 
+const baseKey = 1
+
+const (
+	unusedKey = 0
+	firstKey  = baseKey
+	repeatedKey
+	shiftedKey = iota
+)
+
 // runner is called through drive.
 type runner interface {
 	run() int
