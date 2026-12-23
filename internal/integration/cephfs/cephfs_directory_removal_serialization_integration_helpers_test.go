@@ -339,12 +339,10 @@ func (p *cephFSRemovalDispatchProbe) readKeys(ctx context.Context, client testco
 	if err != nil {
 		return code, nil, err
 	}
-	var out bytes.Buffer
-	if _, err := stdcopy.StdCopy(&out, io.Discard, bytes.NewReader(raw)); err != nil {
-		return code, nil, err
-	}
+	// The supervisor requests tcexec.Multiplexed, which already yields
+	// the JSON envelope without Docker stream headers.
 	var report struct{ Stdout []byte }
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+	if err := json.Unmarshal(raw, &report); err != nil {
 		return code, nil, err
 	}
 	states := make(map[string]string)
