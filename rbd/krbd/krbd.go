@@ -14,10 +14,13 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	probe "github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
@@ -212,13 +215,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	helperOpts := append(append(slices.Clone(opts), config.Client.WithIdentity()), kernelowner.HelperOptions(record)...)
 	helper, err := testcontainers.Run(ctx, img, helperOpts...)
 	if helper == nil {
-		return nil, invalidOrEnvironment(err)
+		return nil, kernelowner.StartError(ctx, operation, "kernel RBD helper", err)
 	}
 	// Until lease acquisition succeeds no map or mount can have been
 	// requested. Terminate only needs to remove the helper on early failure.
 	c := &Container{Container: helper, released: true, RecordID: record, config: config}
 	if err != nil {
-		return c, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
+		return c, kernelowner.StartError(ctx, operation, "kernel RBD helper", err)
 	}
 	leaseCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	err = kernelowner.Leased(leaseCtx, helper, record)
@@ -339,14 +342,6 @@ func validate(img string, config Config) (Config, error) {
 	return config, nil
 }
 
-func invalidOrEnvironment(err error) error {
-	var classified *ceph.OperationError
-	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
-		return err
-	}
-	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel RBD helper", Err: err}
-}
-
 // imageIdentity reads the ID of the image, and checks the snapshot, with the
 // mapping identity.
 func imageIdentity(ctx context.Context, helper testcontainers.Container, config Config) (string, error) {
@@ -360,7 +355,7 @@ func imageIdentity(ctx context.Context, helper testcontainers.Container, config 
 		return "", kernelowner.Classify(ctx, operation, err)
 	}
 	if info.ExitCode != 0 {
-		return "", &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Err: fmt.Errorf("rbd info %s exited %d: %s", spec, info.ExitCode, lastLine(info.Stderr))}
+		return "", rbdFailure(operation, "info "+spec, info)
 	}
 	var image struct {
 		ID string `json:"id"`
@@ -378,8 +373,11 @@ func imageIdentity(ctx context.Context, helper testcontainers.Container, config 
 	var list []struct {
 		Name string `json:"name"`
 	}
-	if snaps.ExitCode != 0 || json.Unmarshal(snaps.Stdout, &list) != nil {
-		return "", &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Err: fmt.Errorf("rbd snap ls %s failed: %s", spec, lastLine(snaps.Stderr))}
+	if snaps.ExitCode != 0 {
+		return "", rbdFailure(operation, "snap ls "+spec, snaps)
+	}
+	if err := json.Unmarshal(snaps.Stdout, &list); err != nil {
+		return "", fmt.Errorf("decode rbd snap ls %s: %w", spec, err)
 	}
 	if !slices.ContainsFunc(list, func(s struct {
 		Name string `json:"name"`
@@ -411,7 +409,12 @@ func mapFailure(reply kernelowner.Reply) error {
 		Error   string `json:"error"`
 		KeyType *int   `json:"key_type"`
 	}
-	_ = reply.Decode(&failed)
+	if err := reply.Decode(&failed); err != nil {
+		return fmt.Errorf("decode rbd map failure: %w", err)
+	}
+	if failed.Code == 0 {
+		return errors.New("rbd map failure has no exit status")
+	}
 	last := lastLine([]byte(failed.Error))
 	errno := 0
 	if m := mapErrno.FindStringSubmatch(last); m != nil {
@@ -432,7 +435,7 @@ func mapFailure(reply kernelowner.Reply) error {
 		// only in the kernel log.
 		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "kernel RBD client", Err: refused}
 	}
-	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel RBD client", Err: refused}
+	return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: operation, Target: "kernel RBD client", Err: fmt.Errorf("device map: %w; nothing was mapped", servicehook.NativeFailure("rbd", failed.Code, nil, []byte(last)))}
 }
 
 func lastLine(b []byte) string {
@@ -453,7 +456,9 @@ var ErrMappingLost = fmt.Errorf("confirmed kernel RBD mapping lost: %w", ceph.Er
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, error) {
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return nil, err
+	}
 	defer c.mu.Unlock()
 	if !c.confirmed || c.released || c.helperOff {
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: errors.New("the fixture holds no confirmed mapping")}
@@ -547,7 +552,9 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if c == nil {
 		return nil
 	}
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
 	if c.helperOff {
 		return c.terminal
@@ -621,4 +628,15 @@ func (c *Container) release(ctx context.Context) (kernelclient.Resource, error) 
 // holders converts the holders that owner.py reported.
 func holders(in []kernelowner.Holder) []kernelclient.Holder {
 	return kernelowner.Each(in, func(h kernelowner.Holder) kernelclient.Holder { return kernelclient.Holder(h) })
+}
+
+func init() { hookreg.KRBD = (*Container).recordedMapping }
+
+// recordedMapping copies both identities at the same point in a remount.
+func (c *Container) recordedMapping(ctx context.Context) (kernelclient.RBDMapping, kernelclient.RBDMount, error) {
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return kernelclient.RBDMapping{}, kernelclient.RBDMount{}, err
+	}
+	defer c.mu.Unlock()
+	return c.Device, c.Mount, nil
 }

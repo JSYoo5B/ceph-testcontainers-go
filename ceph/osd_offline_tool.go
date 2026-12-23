@@ -81,11 +81,11 @@ func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volum
 		return errors.New("offline store tool was not returned")
 	}
 	if err := ctr.Start(ctx); err != nil {
-		return fmt.Errorf("start offline store tool: %w", err)
+		return fmt.Errorf("start offline store tool: %w", classifyDispatched(ctx, err))
 	}
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect offline store tool: %w", err)
+		return fmt.Errorf("inspect offline store tool: %w", classifyDispatched(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
 		return errors.New("offline store tool has no running identity")
@@ -100,7 +100,7 @@ func (t *offlineStoreTool) check(ctx context.Context) error {
 	}
 	state, err := t.container.State(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	if state == nil || !state.Running || state.Paused || state.StartedAt != t.started {
 		return invalidRequest("offline store tool stopped, paused or changed; close it before retrying")

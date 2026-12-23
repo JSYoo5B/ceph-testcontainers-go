@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -119,7 +120,7 @@ func Run(ctx context.Context, helper testcontainers.Container, label string, lim
 	if err != nil {
 		return Reply{}, err
 	}
-	raw, err := result.HelperLine(label)
+	raw, err := result.HelperLine(label, servicehook.NativeFailure)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -199,4 +200,26 @@ func Classify(ctx context.Context, op string, err error) error {
 		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: op, Capability: "python3", Err: err}
 	}
 	return fmt.Errorf("%s: %w", op, err)
+}
+
+// StartError keeps a canceled helper launch distinct from a host limitation.
+func StartError(ctx context.Context, op, target string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			// Preserve the launch diagnostic without forwarding a helper's
+			// environment classification for a timeout.
+			if errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+				err = fmt.Errorf("%s: %w", err, cause)
+			}
+			return &ceph.OperationError{Op: op, Target: target, Err: err}
+		}
+	}
+	var classified *ceph.OperationError
+	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
+		return err
+	}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Target: target, Err: err}
 }

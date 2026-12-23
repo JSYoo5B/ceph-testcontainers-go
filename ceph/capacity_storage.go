@@ -70,7 +70,7 @@ func (s *capacityStores) prepare(ctx context.Context, target string, maxBytes in
 	}
 	state, err := helper.State(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
 		return errors.New("bounded store keeper has no running identity")

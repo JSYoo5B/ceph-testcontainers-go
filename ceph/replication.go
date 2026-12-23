@@ -35,7 +35,9 @@ func (serviceHooks) Replication(home, peer *Container, daemon bool) testcontaine
 		start := func(ctx context.Context, ctr testcontainers.Container) error {
 			if daemon {
 				r := residents(home)
-				r.Lock()
+				if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+					return err
+				}
 				r.daemons[ctr.GetContainerID()] = ctr
 				r.mirrors[ctr.GetContainerID()] = peer
 				r.Unlock()
@@ -51,7 +53,9 @@ func (serviceHooks) Replication(home, peer *Container, daemon bool) testcontaine
 			}
 			if daemon {
 				r := residents(home)
-				r.Lock()
+				if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+					return err
+				}
 				delete(r.daemons, ctr.GetContainerID())
 				delete(r.mirrors, ctr.GetContainerID())
 				r.Unlock()
@@ -70,7 +74,9 @@ func (serviceHooks) ManagerPeer(ctx context.Context, home, peer *Container, id s
 		return nil
 	}
 	r := residents(home)
-	r.Lock()
+	if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+		return err
+	}
 	defer r.Unlock()
 	if attach {
 		if r.peers[id] == nil {
@@ -79,7 +85,9 @@ func (serviceHooks) ManagerPeer(ctx context.Context, home, peer *Container, id s
 		r.peers[id][b] = true
 		return b.enrollID(ctx, id, true)
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return err
+	}
 	defer b.mu.Unlock()
 	if !b.closed {
 		if err := b.dropMember(ctx, id); err != nil {
@@ -105,7 +113,9 @@ func (faultHooks) MirrorPeer(home, peer *Container, id string) bool {
 func managerPeerHooks(home *Container) testcontainers.CustomizeRequestOption {
 	r := residents(home)
 	start := func(ctx context.Context, ctr testcontainers.Container) error {
-		r.Lock()
+		if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+			return err
+		}
 		defer r.Unlock()
 		id := ctr.GetContainerID()
 		for b := range r.peers[id] {
@@ -117,7 +127,9 @@ func managerPeerHooks(home *Container) testcontainers.CustomizeRequestOption {
 	}
 	withdraw := func(remove bool) testcontainers.ContainerHook {
 		return func(ctx context.Context, ctr testcontainers.Container) error {
-			r.Lock()
+			if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+				return err
+			}
 			defer r.Unlock()
 			id := ctr.GetContainerID()
 			for b := range r.peers[id] {

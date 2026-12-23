@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
@@ -607,7 +608,7 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 		return nil, err
 	}
 	if mirror.pair.source == nil || mirror.pair.destination == nil || !mirror.roster.configured() {
-		return nil, errors.New("CephFS mirror is not initialized")
+		return nil, servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.roster.admit(daemonName); err != nil {
 		return nil, err
@@ -736,7 +737,7 @@ func (mirror *Container) AttachManagers(ctx context.Context) error {
 // cannot close while a topology reconciliation is using it.
 func (mirror *Container) attachManagers(ctx context.Context) error {
 	if mirror.pair.source == nil || mirror.pair.destination == nil {
-		return errors.New("CephFS mirror is not initialized")
+		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	sourceFacts, err := ceph.FactsOf(mirror.pair.source)
 	if err != nil {
@@ -874,7 +875,7 @@ type cephFSManagerNetworking struct {
 func (networking *cephFSManagerNetworking) attached(ctx context.Context, id string) (bool, error) {
 	inspection, err := networking.docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return false, err
+		return false, faulthook.ClassifyDocker(ctx, err)
 	}
 	if inspection.Container.NetworkSettings == nil {
 		return false, errors.New("source CephFS manager has no Docker network settings")
@@ -899,7 +900,7 @@ func (networking *cephFSManagerNetworking) attach(ctx context.Context, ids []str
 		// the endpoint. Retain this previously absent attachment for cleanup.
 		networking.owned[id] = true
 		if _, err := networking.docker.NetworkConnect(ctx, networking.network, mobycl.NetworkConnectOptions{Container: id}); err != nil {
-			return fmt.Errorf("connect source CephFS manager %s to destination network: %w", id, err)
+			return fmt.Errorf("connect source CephFS manager %s to destination network: %w", id, servicehook.ClassifyExec(ctx, err))
 		}
 	}
 	return nil
@@ -933,7 +934,7 @@ func (networking *cephFSManagerNetworking) cleanup(ctx context.Context) error {
 		}
 		if attached {
 			if _, err := networking.docker.NetworkDisconnect(ctx, networking.network, mobycl.NetworkDisconnectOptions{Container: id}); multicluster.IgnoreMissing(err) != nil {
-				errs = append(errs, fmt.Errorf("disconnect source CephFS manager %s: %w", id, err))
+				errs = append(errs, fmt.Errorf("disconnect source CephFS manager %s: %w", id, servicehook.ClassifyExec(ctx, err)))
 				continue
 			}
 		}
@@ -1118,7 +1119,7 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		return err
 	}
 	if mirror.peer.id == "" {
-		return errors.New("CephFS mirror is not initialized")
+		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
 		return err
@@ -1391,7 +1392,7 @@ func (mirror *Container) PeerIDs(ctx context.Context) ([]string, error) {
 
 func (mirror *Container) peerRecords(ctx context.Context) (map[string]cephFSPeerIdentity, error) {
 	if mirror.pair.source == nil {
-		return nil, errors.New("CephFS mirror is not initialized")
+		return nil, servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	return readPeerList(ctx, mirror.pair, "list CephFS mirror peers")
 }
@@ -1476,7 +1477,7 @@ func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
 	}
 	if len(peers) != 0 {
 		if mirror.peer.pendingImport == nil {
-			return "", errors.New("remove the existing CephFS mirror peer before bootstrapping")
+			return "", servicehook.Invalid(errors.New("remove the existing CephFS mirror peer before bootstrapping"))
 		}
 		return mirror.reconcilePendingPeer(peers)
 	}

@@ -25,7 +25,7 @@ import (
 //purpose:condition,handoff
 func (c *Container) RefreshClientMonitorConfig(ctx context.Context, client testcontainers.Container) error {
 	if c == nil || client == nil || client.GetContainerID() == "" {
-		return errors.New("ceph cluster and explicit client container are required")
+		return invalid(errors.New("ceph cluster and explicit client container are required"))
 	}
 	ctx, cancel := c.monitorClientRefreshContext(ctx)
 	defer cancel()

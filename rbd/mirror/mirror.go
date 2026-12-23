@@ -212,7 +212,7 @@ type PoolReplayerStatus struct {
 //purpose:observation
 func (d *Daemon) Status(ctx context.Context) (*DaemonStatus, error) {
 	if d == nil || d.Container == nil {
-		return nil, errors.New("RBD mirror daemon is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror daemon is unavailable"))
 	}
 	status, err := rbdSetupRead.daemonStatus(ctx, d.Container, "read status")
 	if err != nil {
@@ -404,7 +404,7 @@ func (m *Container) Daemons() []*Daemon {
 //purpose:construction,condition
 func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcontainers.ContainerCustomizer) (*Daemon, error) {
 	if m == nil {
-		return nil, errors.New("RBD mirror fixture is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable"))
 	}
 	if err := validateRBDMirrorDaemonName(name); err != nil {
 		return nil, err
@@ -746,7 +746,7 @@ func matchingRBDMirrorPeer(peers json.RawMessage, site, fsid, mirrorUUID string)
 //purpose:native
 func (m *Container) SourceRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if m == nil {
-		return nil, errors.New("RBD mirror source setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable"))
 	}
 	return m.pair.sourceRBD(ctx, args...)
 }
@@ -759,21 +759,21 @@ func (m *Container) SourceRBD(ctx context.Context, args ...string) ([]byte, erro
 //purpose:native
 func (m *Container) DestinationRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if m == nil {
-		return nil, errors.New("RBD mirror destination setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror destination setup client is unavailable"))
 	}
 	return m.pair.destinationRBD(ctx, args...)
 }
 
 func (p *rbdMirrorPair) sourceRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if p.sourceClient == nil {
-		return nil, errors.New("RBD mirror source setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable"))
 	}
 	return multicluster.Exec(ctx, p.sourceClient, append([]string{"rbd"}, args...)...)
 }
 
 func (p *rbdMirrorPair) destinationRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if p.destinationClient == nil {
-		return nil, errors.New("RBD mirror destination setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror destination setup client is unavailable"))
 	}
 	return multicluster.Exec(ctx, p.destinationClient, append([]string{"rbd"}, args...)...)
 }

@@ -499,7 +499,7 @@ func (f *Fixture) validateSyncGroup(g *SyncGroup, allowRemoved bool) error {
 		return servicehook.Invalid(errors.New("RGW sync group must be active and confirmed as created by this fixture"))
 	}
 	if g.realmID != f.RealmID || g.groupID != f.topology.groupIDs[g.scope.Zonegroup] {
-		return errors.New("RGW sync group realm/zonegroup identity changed")
+		return servicehook.Invalid(errors.New("RGW sync group realm/zonegroup identity changed"))
 	}
 	return nil
 }
@@ -541,7 +541,7 @@ func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
 	}
 	actual := syncNativeGroup(before, g.ID())
 	if !reflect.DeepEqual(actual, g.state.group) {
-		return errors.New("RGW owned sync group was externally changed")
+		return servicehook.Invalid(errors.New("RGW owned sync group was externally changed"))
 	}
 	args, check, err := change(ctx, master, actual)
 	if err != nil {
@@ -625,7 +625,7 @@ func (f *Fixture) syncPolicyMaster(ctx context.Context) (*rgwZoneState, map[stri
 	}
 	states := f.zoneStates()
 	if len(states) == 0 || states[0].client == nil {
-		return nil, nil, errors.New("RGW fixture has no initialized owned zones")
+		return nil, nil, servicehook.Invalid(errors.New("RGW fixture has no initialized owned zones"))
 	}
 	data, err := f.syncPolicyAdmin(ctx, states[0], states[0].Zonegroup, "period", "get")
 	if err != nil {
@@ -637,7 +637,7 @@ func (f *Fixture) syncPolicyMaster(ctx context.Context) (*rgwZoneState, map[stri
 	}
 	master := rgwPeriodMaster(period, states)
 	if master == nil {
-		return nil, nil, errors.New("RGW metadata master is not attached and owned")
+		return nil, nil, servicehook.Invalid(errors.New("RGW metadata master is not attached and owned"))
 	}
 	// The first attached zone can still expose an older imported version.
 	// Read the selected master's own committed pointer before claiming it is
@@ -786,7 +786,7 @@ func (g *SyncGroup) policyDocument(ctx context.Context, master *rgwZoneState) (m
 		return nil, nil, err
 	}
 	if group["id"] != g.groupID || group["realm_id"] != g.realmID {
-		return nil, nil, errors.New("RGW sync policy native zonegroup identity changed")
+		return nil, nil, servicehook.Invalid(errors.New("RGW sync policy native zonegroup identity changed"))
 	}
 	if g.scope.Bucket == "" {
 		policy, err := syncPolicyFromDocument(group)
@@ -797,7 +797,7 @@ func (g *SyncGroup) policyDocument(ctx context.Context, master *rgwZoneState) (m
 		return nil, nil, err
 	}
 	if id != g.bucketID {
-		return nil, nil, errors.New("RGW bucket name was recreated; refusing sync policy operation")
+		return nil, nil, servicehook.Invalid(errors.New("RGW bucket name was recreated; refusing sync policy operation"))
 	}
 	key := syncScopedBucketName(g.scope) + ":" + g.bucketID
 	data, err = f.syncPolicyAdmin(ctx, master, g.scope.Zonegroup, "metadata", "get", "bucket.instance:"+key)

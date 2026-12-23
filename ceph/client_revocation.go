@@ -67,7 +67,7 @@ func (r ClientRevocationHandle) GoString() string { return r.String() }
 //purpose:condition,lifetime
 func (r *ClientRevocationHandle) Restore(ctx context.Context) error {
 	if r == nil || r.owner == nil || r.state == nil {
-		return errors.New("client revocation is unavailable")
+		return invalid(errors.New("client revocation is unavailable"))
 	}
 	c, state := r.owner, r.state
 	if err := c.lockTopology(ctx); err != nil {

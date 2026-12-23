@@ -8,6 +8,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -44,7 +45,7 @@ type rbdMonitorConfigTarget struct {
 // strict original/native/target FSID and stopped-container archive checks.
 func (m *Container) refreshRBDMirrorMonitorConfig(ctx context.Context, refresh func(context.Context, *ceph.Container, testcontainers.Container) error) error {
 	if m == nil {
-		return errors.New("RBD mirror fixture is unavailable")
+		return servicehook.Invalid(errors.New("RBD mirror fixture is unavailable"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -53,7 +54,7 @@ func (m *Container) refreshRBDMirrorMonitorConfig(ctx context.Context, refresh f
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.config.Source == nil || m.pair.config.Destination == nil || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
-		return errors.New("RBD mirror bootstrap pool and policy identities are not confirmed")
+		return servicehook.Invalid(errors.New("RBD mirror bootstrap pool and policy identities are not confirmed"))
 	}
 	targets := []rbdMonitorConfigTarget{
 		{"source setup client", m.pair.config.Source, m.pair.sourceClient},
@@ -61,7 +62,7 @@ func (m *Container) refreshRBDMirrorMonitorConfig(ctx context.Context, refresh f
 	}
 	for _, daemon := range m.roster.daemons {
 		if daemon == nil || daemon.Container == nil {
-			return errors.New("owned RBD mirror daemon container is unavailable")
+			return servicehook.Invalid(errors.New("owned RBD mirror daemon container is unavailable"))
 		}
 		targets = append(targets, rbdMonitorConfigTarget{"daemon " + daemon.DaemonName, m.pair.config.Destination, daemon.Container})
 	}

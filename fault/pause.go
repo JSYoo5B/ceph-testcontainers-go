@@ -9,6 +9,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -100,6 +101,8 @@ func pauseContainerInCluster(ctx context.Context, c *ceph.Container, ctr testcon
 		docker, err := connect(ctx)
 		if err == nil {
 			pause, err = pauseContainer(ctx, docker, id)
+		} else {
+			err = faulthook.ClassifyDocker(ctx, err)
 		}
 		held := faulthook.Held{}
 		if pause != nil {
@@ -114,7 +117,7 @@ func pauseContainerInCluster(ctx context.Context, c *ceph.Container, ctr testcon
 func pauseContainer(ctx context.Context, docker containerPauseClient, id string) (*PauseLease, error) {
 	inspection, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("inspect container before pause: %w", err), docker.Close())
+		return nil, errors.Join(fmt.Errorf("inspect container before pause: %w", faulthook.ClassifyDocker(ctx, err)), docker.Close())
 	}
 	state := inspection.Container.State
 	if state == nil || !state.Running || state.Paused || state.Restarting {
@@ -123,7 +126,7 @@ func pauseContainer(ctx context.Context, docker containerPauseClient, id string)
 	pause := &PauseLease{ContainerID: id, id: id, docker: docker}
 	// Return ownership even after an uncertain transport outcome.
 	if _, err := docker.ContainerPause(ctx, id, mobycl.ContainerPauseOptions{}); err != nil {
-		return pause, fmt.Errorf("pause container: %w", err)
+		return pause, fmt.Errorf("pause container: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	return pause, nil
 }
@@ -154,15 +157,15 @@ func (pause *PauseLease) Resume(ctx context.Context) error {
 	}
 	inspection, err := pause.docker.ContainerInspect(ctx, pause.id, mobycl.ContainerInspectOptions{})
 	if err != nil && !faulthook.OnlyMissingHostResource(err) {
-		return fmt.Errorf("inspect paused container: %w", err)
+		return fmt.Errorf("inspect paused container: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if err == nil && inspection.Container.State != nil && inspection.Container.State.Paused {
 		if _, err := pause.docker.ContainerUnpause(ctx, pause.id, mobycl.ContainerUnpauseOptions{}); err != nil && !faulthook.OnlyMissingHostResource(err) {
-			return fmt.Errorf("resume paused container: %w", err)
+			return fmt.Errorf("resume paused container: %w", servicehook.ClassifyExec(ctx, err))
 		}
 	}
 	if err := pause.docker.Close(); err != nil {
-		return fmt.Errorf("close pause Docker client: %w", err)
+		return fmt.Errorf("close pause Docker client: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	pause.complete = true
 	return nil

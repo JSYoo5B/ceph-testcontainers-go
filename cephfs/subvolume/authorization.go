@@ -127,13 +127,13 @@ func authorizationTarget(ctx context.Context, fs *fsbase.Core, fsID int64, volum
 		return nil, ceph.PoolState{}, err
 	}
 	if volume.identity.Removed || info.State != "complete" {
-		return nil, ceph.PoolState{}, errors.New("subvolume must be active and complete")
+		return nil, ceph.PoolState{}, servicehook.Invalid(errors.New("subvolume must be active and complete"))
 	}
 	if err := volume.identity.CheckIdentity(fsID, info.Path, info.CreatedAt); err != nil {
 		return nil, ceph.PoolState{}, err
 	}
 	if info.PoolNamespace == "" {
-		return nil, ceph.PoolState{}, errors.New("subvolume authorization requires a native isolated pool namespace")
+		return nil, ceph.PoolState{}, servicehook.Invalid(errors.New("subvolume authorization requires a native isolated pool namespace"))
 	}
 	state, err := fs.ReadNativePools(ctx)
 	if err != nil {
@@ -141,7 +141,7 @@ func authorizationTarget(ctx context.Context, fs *fsbase.Core, fsID int64, volum
 	}
 	pool, err := state.PoolByName(info.DataPool)
 	if err != nil || !slices.Contains(state.DataPools, pool.ID) {
-		return nil, ceph.PoolState{}, errors.New("subvolume layout pool is not registered with this filesystem")
+		return nil, ceph.PoolState{}, servicehook.Invalid(errors.New("subvolume layout pool is not registered with this filesystem"))
 	}
 	return info, pool, nil
 }
@@ -257,7 +257,7 @@ func (identity *authorizationRecord) nativeClauses() (string, string) {
 func authorizationClientCaps(ctx context.Context, v fsbase.VolumeCommands, identity *authorizationRecord) (map[string]string, error) {
 	c, client := v.Cluster(), identity.client
 	if servicehook.Closed(c) || client == nil || !servicehook.ClientConfirmed(client, c) {
-		return nil, errors.New("subvolume principal must be a confirmed identity created by this cluster")
+		return nil, servicehook.Invalid(errors.New("subvolume principal must be a confirmed identity created by this cluster"))
 	}
 	// A key replacement or capability change that may still apply would
 	// race the subvolume grants.
@@ -295,12 +295,12 @@ func authorizationClientCaps(ctx context.Context, v fsbase.VolumeCommands, ident
 			continue
 		}
 		if servicehook.ClientRemoved(client) || result != nil || entry.Key == "" || entry.Caps == nil || entry.Key != clusterutil.KeyringKey(servicehook.ClientKeyring(client), client.Name()) {
-			return nil, errors.New("subvolume principal was duplicated or its key was replaced")
+			return nil, servicehook.Invalid(errors.New("subvolume principal was duplicated or its key was replaced"))
 		}
 		result = maps.Clone(entry.Caps)
 	}
 	if result == nil && !servicehook.ClientRemoved(client) && !(identity.deauthAttempted && len(identity.remainingCaps) == 0) {
-		return nil, errors.New("subvolume principal disappeared outside this fixture")
+		return nil, servicehook.Invalid(errors.New("subvolume principal disappeared outside this fixture"))
 	}
 	return result, nil
 }
@@ -310,7 +310,7 @@ func checkAuthorizationVolume(ctx context.Context, fs *fsbase.Core, fsID int64, 
 		return err
 	}
 	if identity.volume.Removed {
-		return errors.New("authorized subvolume was removed")
+		return servicehook.Invalid(errors.New("authorized subvolume was removed"))
 	}
 	info, err := fs.Volumes().SubvolumeInfo(ctx, identity.volume.Name, identity.volume.Group)
 	if err != nil {
@@ -320,7 +320,7 @@ func checkAuthorizationVolume(ctx context.Context, fs *fsbase.Core, fsID int64, 
 		return err
 	}
 	if info.State != "complete" || info.DataPool != identity.dataPool || info.PoolNamespace != identity.namespace {
-		return errors.New("authorized subvolume state or native pool/namespace layout changed")
+		return servicehook.Invalid(errors.New("authorized subvolume state or native pool/namespace layout changed"))
 	}
 	state, err := fs.ReadNativePools(ctx)
 	if err != nil {
@@ -328,7 +328,7 @@ func checkAuthorizationVolume(ctx context.Context, fs *fsbase.Core, fsID int64, 
 	}
 	pool, err := state.PoolByID(identity.poolID)
 	if err != nil || pool.Name != identity.dataPool || !slices.Contains(state.DataPools, identity.poolID) {
-		return errors.New("authorized subvolume pool was replaced or detached")
+		return servicehook.Invalid(errors.New("authorized subvolume pool was replaced or detached"))
 	}
 	return nil
 }
@@ -403,7 +403,7 @@ func (identity *authorizationRecord) withoutOwnedClauses(caps map[string]string,
 			}
 		}
 		if matches > 1 || (require && matches != 1) {
-			return nil, errors.New("owned native capability clause was replaced or duplicated")
+			return nil, servicehook.Invalid(errors.New("owned native capability clause was replaced or duplicated"))
 		}
 		matched[entry.service] = matches
 		otherAccess := "r"
@@ -482,7 +482,7 @@ func (grant *Authorization) Deauthorize(ctx context.Context) error {
 		return nil
 	}
 	if identity.authorized && !identity.deauthAttempted && !present {
-		return errors.New("owned grant disappeared outside this fixture")
+		return servicehook.Invalid(errors.New("owned grant disappeared outside this fixture"))
 	}
 	remaining, err := identity.withoutOwnedClauses(current, !servicehook.ClientRemoved(identity.client) && (identity.authorized || present))
 	if err != nil {
@@ -532,7 +532,7 @@ func (grant *Authorization) EvictClients(ctx context.Context) error {
 	defer done()
 	identity := grant.identity
 	if !identity.deauthorized {
-		return errors.New("deauthorize the owned subvolume grant before evicting sessions")
+		return servicehook.Invalid(errors.New("deauthorize the owned subvolume grant before evicting sessions"))
 	}
 	if err := checkAuthorizationVolume(ctx, fs, fsID, identity); err != nil {
 		return err

@@ -112,7 +112,7 @@ func TestOwnerWithdrawalRequiresStartedEvidence(t *testing.T) {
 						if err != nil || *sent != tc.started || *stopped {
 							t.Fatalf("explicit receipt: sent=%t stopped=%t err=%v", *sent, *stopped, err)
 						}
-					} else if !errors.Is(err, ceph.ErrNativeFailure) || !*sent || !*stopped {
+					} else if err == nil || errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "lacks explicit started evidence") || !*sent || !*stopped {
 						t.Fatalf("incomplete receipt altered pending dispatch: sent=%t stopped=%t err=%v", *sent, *stopped, err)
 					}
 				})

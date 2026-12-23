@@ -15,6 +15,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
 var errMetadataTransportUnavailable = fmt.Errorf("RGW metadata transport needs supervised curl: %w", ceph.ErrImageCapability)
@@ -61,7 +62,7 @@ func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneStat
 		return false, errMetadataTransportUnavailable
 	}
 	if result.ExitCode != 0 {
-		return false, fmt.Errorf("RGW metadata master comparison exited %d", result.ExitCode)
+		return false, fmt.Errorf("RGW metadata master comparison: %w", servicehook.NativeFailure("curl", result.ExitCode, nil, nil))
 	}
 	return compareMetadataLog(result.Stdout, local)
 }

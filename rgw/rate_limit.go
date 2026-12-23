@@ -194,7 +194,7 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 		overrides := rateLimitOverridesOf(g.Cluster())
 		key := target.key()
 		if overrides.byTarget[key] != nil {
-			return errors.New("restore the existing rate-limit override of this scope first")
+			return servicehook.Invalid(errors.New("restore the existing rate-limit override of this scope first"))
 		}
 		prior, err := readRateLimitPolicy(ctx, g, user, target)
 		if err != nil {
@@ -244,7 +244,7 @@ func (change *RateLimitOverrideHandle) Restore(ctx context.Context) error {
 		return nil
 	}
 	if change.state == nil {
-		return errors.New("RGW rate-limit override is unavailable")
+		return servicehook.Invalid(errors.New("RGW rate-limit override is unavailable"))
 	}
 	if change.state.refused != nil {
 		return nil
@@ -275,7 +275,7 @@ func (change *RateLimitOverrideHandle) Restore(ctx context.Context) error {
 		}
 		overrides := rateLimitOverridesOf(g.Cluster())
 		if overrides.byTarget[state.key] != state {
-			return errors.New("RGW rate-limit override is not tracked by this cluster")
+			return servicehook.Invalid(errors.New("RGW rate-limit override is not tracked by this cluster"))
 		}
 		user, err := resolveRateLimitUser(ctx, g, user, state.target.bucket)
 		if err != nil {
@@ -427,7 +427,7 @@ func resolveRateLimitUser(ctx context.Context, g *gwbase.Core, user *gwbase.User
 		return nil, err
 	}
 	if scope.Realm != configured.Realm || (configured.Zonegroup != "" && scope.Group != configured.Zonegroup) {
-		return nil, errors.New("RGW gateway registered outside its configured realm or zonegroup")
+		return nil, servicehook.Invalid(errors.New("RGW gateway registered outside its configured realm or zonegroup"))
 	}
 	scoped, state := *user, *user.State
 	state.NativeScope = &scope
@@ -472,7 +472,7 @@ func checkRateLimitTarget(ctx context.Context, g *gwbase.Core, user *gwbase.User
 			return err
 		}
 		if pool != target.userPool {
-			return errors.New("RGW user metadata pool changed; refusing rate-limit restoration")
+			return servicehook.Invalid(errors.New("RGW user metadata pool changed; refusing rate-limit restoration"))
 		}
 		return nil
 	}

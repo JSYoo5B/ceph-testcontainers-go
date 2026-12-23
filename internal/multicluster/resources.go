@@ -9,6 +9,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/network"
@@ -168,7 +169,7 @@ func ValidatePair(ctx context.Context, image string, source, destination *ceph.C
 func inspectControlRunning(ctx context.Context, name string, control testcontainers.Container) error {
 	inspection, err := control.Inspect(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect %s Ceph control container: %w", name, err)
+		return fmt.Errorf("inspect %s Ceph control container: %w", name, faulthook.ClassifyDocker(ctx, err))
 	}
 	if inspection == nil || inspection.State == nil || !inspection.State.Running {
 		return invalid(fmt.Errorf("multicluster requires a running %s Ceph control container", name))

@@ -61,7 +61,7 @@ type SyncStatus struct {
 //purpose:observation
 func (f *Fixture) SyncStatus(ctx context.Context, zoneName string) (SyncStatus, error) {
 	if f == nil {
-		return SyncStatus{}, errors.New("RGW multisite fixture is required")
+		return SyncStatus{}, servicehook.Invalid(errors.New("RGW multisite fixture is required"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -97,7 +97,7 @@ func (f *Fixture) SyncStatus(ctx context.Context, zoneName string) (SyncStatus, 
 //purpose:observation
 func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZones ...string) (SyncStatus, error) {
 	if f == nil {
-		return SyncStatus{}, errors.New("RGW multisite fixture is required")
+		return SyncStatus{}, servicehook.Invalid(errors.New("RGW multisite fixture is required"))
 	}
 	sourceZones = slices.Clone(sourceZones)
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
@@ -128,6 +128,9 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, 30*time.Second)
 		if err := clusterutil.LockMutex(attemptCtx, &f.topologyMu); err != nil {
 			attemptCancel()
+			if ctx.Err() == nil {
+				continue
+			}
 			return expired(err)
 		}
 		if err := f.checkSyncWaitPins(pins); err != nil {
@@ -193,12 +196,12 @@ func (f *Fixture) syncStatusZones(name string, sources []string) (*rgwZoneState,
 		}
 	}
 	if target == nil {
-		return nil, errors.New("RGW sync status requires an attached owned zone")
+		return nil, servicehook.Invalid(errors.New("RGW sync status requires an attached owned zone"))
 	}
 	seen := map[string]bool{}
 	for _, source := range sources {
 		if source == name || seen[source] || !slices.ContainsFunc(states, func(z *rgwZoneState) bool { return z.Name == source && z.Zonegroup == target.Zonegroup }) {
-			return nil, errors.New("RGW readiness data sources must be unique other owned zones in the same zonegroup")
+			return nil, servicehook.Invalid(errors.New("RGW readiness data sources must be unique other owned zones in the same zonegroup"))
 		}
 		seen[source] = true
 	}
@@ -328,7 +331,7 @@ func (f *Fixture) syncObservationMaster(ctx context.Context) (*rgwZoneState, map
 	}
 	master := rgwPeriodMaster(latest.topology, states)
 	if master == nil {
-		return nil, nil, errors.New("RGW metadata master is not attached and owned")
+		return nil, nil, servicehook.Invalid(errors.New("RGW metadata master is not attached and owned"))
 	}
 	data, err := f.syncPolicyAdmin(ctx, master, master.Zonegroup, "period", "get")
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
@@ -82,7 +83,7 @@ func (fs *Filesystem) OverrideTiming(ctx context.Context, profile TimingProfile)
 		return nil, err
 	}
 	if status.FilesystemID != core.Native().ID || status.MaxMDS < 2 || len(status.Active) != status.MaxMDS {
-		return nil, errors.New("directory-pin timing requires at least two healthy owned active ranks")
+		return nil, servicehook.Invalid(errors.New("directory-pin timing requires at least two healthy owned active ranks"))
 	}
 	owned := make(map[string]bool, len(daemons))
 	for _, daemon := range daemons {
@@ -91,7 +92,7 @@ func (fs *Filesystem) OverrideTiming(ctx context.Context, profile TimingProfile)
 	targets := make([]string, 0, len(status.Active))
 	for rank, active := range status.Active {
 		if active.Rank != rank || !active.Owned || !owned[active.Name] || active.State != "up:active" || active.GID == 0 {
-			return nil, errors.New("directory-pin timing requires healthy original owned MDSs for every active rank")
+			return nil, servicehook.Invalid(errors.New("directory-pin timing requires healthy original owned MDSs for every active rank"))
 		}
 		target := "mds." + active.Name
 		if err := checkTimingDaemon(ctx, core.Cluster(), target); err != nil {
@@ -130,7 +131,7 @@ func (f mdsFleet) timingSnapshot() ([]*MDS, error) {
 	daemons := f.mds.roster.snapshot()
 	for _, daemon := range daemons {
 		if daemon == nil || daemon.identity == nil {
-			return nil, errors.New("CephFS timing requires confirmed original MDS ownership")
+			return nil, servicehook.Invalid(errors.New("CephFS timing requires confirmed original MDS ownership"))
 		}
 		if err := f.checkOwnedMDS(daemon, daemon.identity); err != nil {
 			return nil, err
@@ -158,7 +159,7 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 		return err
 	}
 	if value != 5 {
-		return fmt.Errorf("directory-pin timing requires %s's effective mds_tick_interval to be five seconds", target)
+		return servicehook.Invalid(fmt.Errorf("directory-pin timing requires %s's effective mds_tick_interval to be five seconds", target))
 	}
 	return nil
 }

@@ -160,7 +160,10 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 	// The lease fences the ID admitted here, never the handle's current one.
 	id := target.GetContainerID()
 	lease := &MemoryLimitLease{engine: engine, id: id, cgroup: cgroupHelper{name: "memory", limit: "a memory limit", cancel: engine.cancel,
-		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) { return engine.inspect(ctx, id) }}}
+		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) {
+			info, err := engine.inspect(ctx, id)
+			return info, faulthook.ClassifyDocker(ctx, err)
+		}}}
 	before, err := lease.cgroup.admit(ctx)
 	if err != nil {
 		return nil, err

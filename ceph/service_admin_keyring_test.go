@@ -3,11 +3,13 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -16,6 +18,8 @@ import (
 type adminFiles struct {
 	testcontainers.Container
 	live, stage, path, fail string
+	lost                    string
+	loss                    error
 	cancel                  context.CancelFunc
 }
 
@@ -31,6 +35,9 @@ func (a *adminFiles) CopyToContainer(_ context.Context, data []byte, path string
 		panic("unsafe staging")
 	}
 	a.path, a.stage = path, string(data)
+	if a.lost == "copy" {
+		return a.loss
+	}
 	if a.fail == "copy" {
 		return errors.New("private copy error")
 	}
@@ -49,6 +56,9 @@ func (a *adminFiles) Exec(ctx context.Context, args []string, _ ...tcexec.Proces
 	}
 	switch args[0] {
 	case "sh":
+		if a.lost == "sh" {
+			return 1, nil, a.loss
+		}
 		return 0, strings.NewReader(a.live), nil
 	case "ceph":
 		if args[4] != a.path {
@@ -69,6 +79,9 @@ func (a *adminFiles) Exec(ctx context.Context, args []string, _ ...tcexec.Proces
 		a.stage = ""
 	default:
 		panic("unexpected command")
+	}
+	if a.lost == args[0] {
+		return 1, nil, a.loss
 	}
 	return 0, nil, nil
 }
@@ -122,5 +135,23 @@ func TestRefreshServiceAdminKeyring(t *testing.T) {
 				t.Fatal("retry did not install verified generation")
 			}
 		})
+	}
+}
+
+func TestServiceAdminLostReply(t *testing.T) {
+	for _, cause := range []error{errdefs.ErrNotFound, errdefs.ErrConflict} {
+		for _, step := range []string{"sh", "copy", "ceph", "mv", "rm"} {
+			files := &adminFiles{live: "old", lost: step, loss: fmt.Errorf("private: %w", cause)}
+			g := adminGeneration{}
+			g.begin([]byte("old"), []byte("new"))
+			err := g.install(t.Context(), files, []byte("new"))
+			refused := step == "sh"
+			installed := step == "mv" || step == "rm"
+			if err == nil || classified(err) != refused || errors.Is(err, ErrInvalidRequest) != refused ||
+				errors.Is(err, cause) || strings.Contains(err.Error(), "private") ||
+				(files.live == "new") != installed || files.stage != "" {
+				t.Fatalf("%s: live=%s, error=%v", step, files.live, err)
+			}
+		}
 	}
 }

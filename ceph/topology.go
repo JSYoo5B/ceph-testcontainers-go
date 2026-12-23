@@ -359,7 +359,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	// succeeded but Docker cleanup failed. Neither case changes quorum.
 	if mon.Container != nil {
 		if err := mon.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate removed monitor %s container: %w", name, err)
+			return fmt.Errorf("terminate removed monitor %s container: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	if t.removedMonitors == nil {
@@ -410,7 +410,7 @@ func (t monitorTopology) refreshMonitorConfig(ctx context.Context) error {
 //purpose:condition,handoff
 func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
 	if c == nil {
-		return errors.New("ceph cluster is unavailable")
+		return invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopologyStep(ctx); err != nil {
 		return err

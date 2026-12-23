@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -51,7 +50,7 @@ type GatewayLink struct {
 }
 
 type linkState struct {
-	mu        sync.RWMutex
+	mu        lifetimeLock
 	dashboard *state
 	gateway   *rgw.Gateway
 	user      *rgw.User
@@ -102,9 +101,11 @@ func (d *Dashboard) AddGateway(ctx context.Context, gateway *rgw.Gateway) (*Gate
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the dashboard and the gateway are required")}
 	}
 	s := d.state
-	s.mu.Lock()
+	if err := s.mu.write(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
-	if err := s.ready(); err != nil {
+	if err := s.ready(ctx); err != nil {
 		return nil, err
 	}
 	if s.link != nil {
@@ -142,7 +143,7 @@ func (d *Dashboard) AddGateway(ctx context.Context, gateway *rgw.Gateway) (*Gate
 			return link, fmt.Errorf("%s: %w", op, err)
 		}
 	}
-	if err := retry(ctx, 2*time.Second, func() (bool, error) { return s.stopUnlessReady(link.check(ctx)) }); err != nil {
+	if err := retry(ctx, 2*time.Second, func() (bool, error) { return s.stopUnlessReady(ctx, link.check(ctx)) }); err != nil {
 		return link, fmt.Errorf("%s: %w", op, err)
 	}
 	return link, nil
@@ -225,14 +226,18 @@ func (l *GatewayLink) User() *rgw.User {
 //purpose:observation
 func (l *GatewayLink) Check(ctx context.Context) error {
 	if l == nil || l.linkState == nil {
-		return errors.New("dashboard gateway link is unavailable")
+		return servicehook.Invalid(errors.New("dashboard gateway link is unavailable"))
 	}
-	l.dashboard.mu.RLock()
-	defer l.dashboard.mu.RUnlock()
-	if err := l.dashboard.ready(); err != nil {
+	if err := l.dashboard.mu.read(ctx); err != nil {
 		return err
 	}
-	l.mu.RLock()
+	defer l.dashboard.mu.RUnlock()
+	if err := l.dashboard.ready(ctx); err != nil {
+		return err
+	}
+	if err := l.mu.read(ctx); err != nil {
+		return err
+	}
 	defer l.mu.RUnlock()
 	if l.removed {
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "dashboard gateway link", Err: errors.New("the link was removed")}
@@ -389,10 +394,12 @@ func backendError(result probeResult) error {
 //purpose:condition,lifetime
 func (l *GatewayLink) Remove(ctx context.Context) error {
 	if l == nil || l.linkState == nil {
-		return errors.New("dashboard gateway link is unavailable")
+		return servicehook.Invalid(errors.New("dashboard gateway link is unavailable"))
 	}
 	s := l.dashboard
-	s.mu.Lock()
+	if err := s.mu.write(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if s.link == nil || s.link.linkState != l.linkState {
 		return nil
@@ -410,7 +417,9 @@ func (l *GatewayLink) Remove(ctx context.Context) error {
 }
 
 func (l *GatewayLink) remove(ctx context.Context) error {
-	l.mu.Lock()
+	if err := l.mu.write(ctx); err != nil {
+		return err
+	}
 	defer l.mu.Unlock()
 	if l.removed {
 		return nil

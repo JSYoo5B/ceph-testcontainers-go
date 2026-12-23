@@ -18,7 +18,7 @@ func (c *Container) reserveTrackedHostPorts(ctx context.Context, count int) (*ho
 // owner is obtained before the callback so termination cannot miss publication.
 func (c *Container) reserveTrackedHostPortsWith(ctx context.Context, count int, reserve func(context.Context, string, string, int, time.Duration) (*hostPortLease, error)) (*hostPortLease, error) {
 	if c == nil {
-		return nil, errors.New("ceph cluster is unavailable")
+		return nil, invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopology(ctx); err != nil {
 		return nil, err

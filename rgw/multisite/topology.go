@@ -312,7 +312,7 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 	}
 	f.topologyMu.Unlock()
 	if client == nil {
-		return nil, fmt.Errorf("RGW zone %s has no running owned CLI client", name)
+		return nil, servicehook.Invalid(fmt.Errorf("RGW zone %s has no running owned CLI client", name))
 	}
 	return f.realm.admin(ctx, client, name, args...)
 }
@@ -462,7 +462,7 @@ func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config Zo
 			return zoneAddition{}, err
 		}
 		if zone.ID == "" || zone.client == nil || zone.Gateway == nil {
-			return zoneAddition{}, errors.New("finish initializing existing RGW zones before adding another")
+			return zoneAddition{}, servicehook.Invalid(errors.New("finish initializing existing RGW zones before adding another"))
 		}
 	}
 	facts, err := ceph.FactsOf(config.Cluster)
@@ -490,7 +490,7 @@ func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneStat
 	}
 	master := rgwPeriodMaster(period, states)
 	if master == nil {
-		return nil, errors.New("current RGW metadata master is not an owned zone")
+		return nil, servicehook.Invalid(errors.New("current RGW metadata master is not an owned zone"))
 	}
 	if err := f.checkZonePeriod(period, master, states); err != nil {
 		return nil, err
@@ -813,7 +813,7 @@ func (f *Fixture) waitZonePeriods(ctx context.Context, master *rgwZoneState, sta
 		}
 		select {
 		case <-ctx.Done():
-			return last
+			return errors.Join(ctx.Err(), last)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -896,7 +896,7 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 			last = err
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, last)
+				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, errors.Join(ctx.Err(), last))
 			case <-time.After(time.Second):
 			}
 		}

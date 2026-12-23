@@ -100,14 +100,14 @@ func pinMonitorEndpoint(ctx context.Context, id, network string, recorded *docke
 			// detached even when Disconnect returns an error.
 			*reconnectPending = true
 			if _, err := docker.NetworkDisconnect(ctx, network, mobycl.NetworkDisconnectOptions{Container: id}); err != nil {
-				return err
+				return classifyDispatched(ctx, err)
 			}
 		}
 		_, err := docker.NetworkConnect(ctx, network, mobycl.NetworkConnectOptions{Container: id, EndpointConfig: recorded.Copy()})
 		if err == nil {
 			*reconnectPending = false
 		}
-		return err
+		return classifyDispatched(ctx, err)
 	})
 	if err != nil {
 		return fmt.Errorf("keep MON address %s: %w", recorded.IPAMConfig.IPv4Address, err)
@@ -128,7 +128,7 @@ func monitorEndpoint(ctx context.Context, id, network string, use func(networkLi
 	}
 	inspection, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return nil, errors.Join(err, docker.Close())
+		return nil, errors.Join(classifyDocker(ctx, err), docker.Close())
 	}
 	var endpoint *dockernetwork.EndpointSettings
 	if inspection.Container.NetworkSettings != nil {

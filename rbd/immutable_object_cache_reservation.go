@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // immutableCacheOutcome says who owns the partial state of a startup step.
@@ -128,7 +128,7 @@ func (r *immutableCacheReservation) claimPath(ctx context.Context) (immutableCac
 	if held || report.ExitCode == 3 {
 		return cacheStepRefused, immutableCacheConflict()
 	}
-	return cacheStepRefused, fmt.Errorf("claim immutable object cache path: exit %d", report.ExitCode)
+	return cacheStepRefused, fmt.Errorf("claim immutable object cache path: %w", servicehook.NativeFailure("sh", report.ExitCode, nil, nil))
 }
 
 // reserve reserves one directory and confirms the reservation by reading its
@@ -145,7 +145,7 @@ func (r *immutableCacheReservation) reserve(ctx context.Context, directory, pare
 		if report.ExitCode == 4 || report.ExitCode == 5 || report.ExitCode == 6 {
 			return cacheStepRollback, cacheRenameProbeError(directory, report)
 		}
-		return cacheStepRollback, fmt.Errorf("%s: exit %d", immutableCacheReserveLabel, report.ExitCode)
+		return cacheStepRollback, fmt.Errorf("%s: %w", immutableCacheReserveLabel, servicehook.NativeFailure("sh", report.ExitCode, nil, nil))
 	}
 	r.reserved = append(r.reserved, directory)
 	if err != nil {

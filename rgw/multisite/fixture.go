@@ -692,7 +692,7 @@ func rgwSetupImage(override, clusterRGWImage string) (string, error) {
 		image = clusterRGWImage
 	}
 	if strings.TrimSpace(image) == "" {
-		return "", fmt.Errorf("RGW setup image must not be empty")
+		return "", servicehook.Invalid(fmt.Errorf("RGW setup image must not be empty"))
 	}
 	return image, nil
 }
@@ -808,7 +808,7 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 		return fmt.Errorf("inspect RGW storage gateways: %w", err)
 	}
 	if len(gateways) != 0 {
-		return fmt.Errorf("RGW topology requires fresh storage clusters without existing gateways")
+		return servicehook.Invalid(fmt.Errorf("RGW topology requires fresh storage clusters without existing gateways"))
 	}
 	data, err := cluster.Ceph(ctx, "osd", "pool", "ls", "--format", "json")
 	if err != nil {
@@ -819,7 +819,7 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 		return fmt.Errorf("invalid RGW storage pool list: %w", err)
 	}
 	if slices.Contains(pools, ".rgw.root") {
-		return fmt.Errorf("RGW topology requires fresh storage clusters without existing RGW configuration")
+		return servicehook.Invalid(fmt.Errorf("RGW topology requires fresh storage clusters without existing RGW configuration"))
 	}
 	return nil
 }
@@ -884,7 +884,7 @@ func (f *Fixture) PullPeriod(ctx context.Context, zone, fromZone string) error {
 			return nil, "", "", servicehook.Invalid(fmt.Errorf("RGW zones %s and %s must both be attached owned zones", zone, fromZone))
 		}
 		if into.client == nil {
-			return nil, "", "", fmt.Errorf("RGW zone %s has no running owned CLI client", zone)
+			return nil, "", "", servicehook.Invalid(fmt.Errorf("RGW zone %s has no running owned CLI client", zone))
 		}
 		return into.client, into.Name, from.PeerEndpoint, nil
 	})

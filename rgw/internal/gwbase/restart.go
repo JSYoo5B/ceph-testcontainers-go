@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -109,7 +110,7 @@ func (t RestartTarget) Resume(ctx context.Context) (Resumed, error) {
 	}
 	state, err := t.Container.State(ctx)
 	if err != nil {
-		return result, fmt.Errorf("inspect RGW for its pending restart: %w", err)
+		return result, fmt.Errorf("inspect RGW for its pending restart: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if state == nil || state.Paused || state.Restarting {
 		return result, errors.New("RGW run state cannot confirm the pending restart")
@@ -117,7 +118,7 @@ func (t RestartTarget) Resume(ctx context.Context) (Resumed, error) {
 	if record.observedStart != "" {
 		if !state.Running {
 			delete(t.records(), id)
-			return result, errors.New("RGW was stopped outside its restart; leaving it stopped")
+			return result, servicehook.Invalid(errors.New("RGW was stopped outside its restart; leaving it stopped"))
 		}
 		result.Running = true
 		if state.StartedAt != record.observedStart {
@@ -137,7 +138,7 @@ func (t RestartTarget) Resume(ctx context.Context) (Resumed, error) {
 		return result, nil
 	case !original || record.startConfirmed:
 		delete(t.records(), id)
-		return result, errors.New("RGW was stopped outside its restart; leaving it stopped")
+		return result, servicehook.Invalid(errors.New("RGW was stopped outside its restart; leaving it stopped"))
 	}
 	if record.BeforeStart != nil {
 		if err := record.BeforeStart(ctx); err != nil {
@@ -165,13 +166,13 @@ func (t RestartTarget) Restart(ctx context.Context, r Restart) error {
 	id := t.Container.GetContainerID()
 	state, err := t.Container.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect RGW before its restart: %w", err)
+		return fmt.Errorf("inspect RGW before its restart: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.Paused || state.Restarting {
 		return servicehook.Invalid(errors.New("RGW restart requires a running gateway"))
 	}
 	if earlier := t.records()[id]; earlier != nil && earlier.observedStart == "" {
-		return errors.New("an earlier RGW restart is unsettled")
+		return servicehook.Invalid(errors.New("an earlier RGW restart is unsettled"))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -185,7 +186,7 @@ func (t RestartTarget) Restart(ctx context.Context, r Restart) error {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartStopBound)
 		defer cancel()
 		grace := restartGrace
-		stopErr = t.Container.Stop(stopCtx, &grace)
+		stopErr = servicehook.ClassifyExec(stopCtx, t.Container.Stop(stopCtx, &grace))
 	}()
 	// A Stop that returns soon after the caller ends its ctx still settles
 	// the restart in this call; one that does not is left to the next Resume.
@@ -242,7 +243,7 @@ func (t RestartTarget) start(ctx context.Context, record *restartRecord, id stri
 	defer cancel()
 	state, err := t.Container.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect stopped RGW before Start: %w", err)
+		return fmt.Errorf("inspect stopped RGW before Start: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if state == nil || state.Running || state.Paused || state.Restarting {
 		return errors.New("cannot confirm the RGW gateway is stopped before Start")
@@ -252,12 +253,12 @@ func (t RestartTarget) start(ctx context.Context, record *restartRecord, id stri
 		return errors.New("another RGW generation was stopped before Start; leaving it stopped")
 	}
 	if err := t.Container.Start(ctx); err != nil {
-		return fmt.Errorf("start RGW after its stop: %w", err)
+		return fmt.Errorf("start RGW after its stop: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	record.startConfirmed = true
 	state, err = t.Container.State(ctx)
 	if err != nil {
-		return fmt.Errorf("confirm the restarted RGW generation: %w", err)
+		return fmt.Errorf("confirm the restarted RGW generation: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if state == nil || !state.Running || state.Paused || state.Restarting || state.StartedAt == record.originalStart {
 		return errors.New("confirm the restarted RGW generation: no new running generation after Start")

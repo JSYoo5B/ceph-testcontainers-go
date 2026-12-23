@@ -315,7 +315,7 @@ func inspectStoppedMDS(ctx context.Context, i *cephFSMDSIdentity, requireMissing
 		return false, clusterutil.OperationError(ctx, "inspect original stopped MDS", err)
 	}
 	if !containerExited(info, i.cid) || requireMissing {
-		return false, errors.New("original MDS must be positively stopped or confirmed removed")
+		return false, servicehook.Invalid(errors.New("original MDS must be positively stopped or confirmed removed"))
 	}
 	return false, ctx.Err()
 }
@@ -367,7 +367,7 @@ func (f mdsFleet) verifyStoppedMDSSurvivors(ctx context.Context, target *cephFSM
 		}
 		i := daemon.identity
 		if f.checkOwnedMDS(daemon, i) != nil || completedMDSReplacementAuthority(i) != nil || i.removed || i.fsid != target.fsid || !registered[i.name] || seenNames[i.name] || seenCIDs[i.cid] {
-			return nil, errors.New("stopped MDS has an unconfirmed or foreign survivor")
+			return nil, servicehook.Invalid(errors.New("stopped MDS has an unconfirmed or foreign survivor"))
 		}
 		info, err := i.container.Inspect(ctx)
 		if err != nil {

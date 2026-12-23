@@ -61,13 +61,13 @@ func (r ownedStorageRelease) run(ctx context.Context) (err error) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect owned %s: %w", r.volumeName, err)
+		return fmt.Errorf("inspect owned %s: %w", r.volumeName, classifyDocker(ctx, err))
 	}
 	if err := r.validate(inspected.Volume); err != nil {
 		return err
 	}
 	if _, err := docker.VolumeRemove(ctx, r.name, mobycl.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove owned %s: %w", r.volumeName, err)
+		return fmt.Errorf("remove owned %s: %w", r.volumeName, classifyDispatched(ctx, err))
 	}
 	*r.removed = true
 	return nil
