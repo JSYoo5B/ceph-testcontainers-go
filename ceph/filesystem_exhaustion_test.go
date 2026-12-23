@@ -74,6 +74,7 @@ type capacityExecFake struct {
 	cancel        context.CancelFunc
 	refuseRelease bool
 	filling       bool
+	seconds       string
 }
 
 func (f *capacityExecFake) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -84,6 +85,7 @@ func (f *capacityExecFake) Exec(_ context.Context, args []string, _ ...tcexec.Pr
 	case "probe":
 		return clustertest.Reply(args, 0, []byte(`{"device":42}`))
 	case "fill":
+		f.seconds = args[6]
 		f.filling = true
 		if f.cancel != nil {
 			f.cancel()
@@ -122,15 +124,28 @@ func TestFilesystemUncertainFillAndReleaseKeepOwnership(t *testing.T) {
 			if cancelled && !errors.Is(err, context.Canceled) {
 				t.Fatalf("cancellation lost: %v", err)
 			}
-			if err := lease.Release(t.Context()); err == nil || record.filler != lease || lease.released {
+			copied := *lease
+			if err := copied.Release(t.Context()); err == nil || record.filler != lease {
 				t.Fatalf("busy cleanup dropped ownership: %v", err)
 			}
 			fake.refuseRelease = false
-			if err := lease.Release(t.Context()); err != nil || record.filler != nil || fake.filling {
+			if err := copied.Release(t.Context()); err != nil || record.filler != nil || fake.filling {
 				t.Fatalf("retry did not release: %v", err)
 			}
 			if err := lease.Release(t.Context()); err != nil {
 				t.Fatal("idempotent release:", err)
+			}
+			for d, want := range map[time.Duration]string{400: "0.0004", 600: "0.0006", 1400: "0.0014"} {
+				next, err := osd.ExhaustFilesystem(t.Context(), FilesystemFill{MaxBytes: 4096, Timeout: d * time.Microsecond})
+				if next == nil || err == nil || fake.seconds != want {
+					t.Fatalf("next fill: %v, timeout %q, want %q", err, fake.seconds, want)
+				}
+				if err := copied.Release(t.Context()); err != nil || record.filler != next || !fake.filling {
+					t.Fatalf("old copy interfered with next fill: %v", err)
+				}
+				if err := next.Release(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}
