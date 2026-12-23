@@ -37,9 +37,11 @@ features wait during qualification. No candidate-only branch is registered.
 1. Review the intended develop tip and main tip as full SHAs. Open the promotion
    PR with `gh pr create --base main --head develop --title '<version> candidate'
    --body-file <prepared-description>`. Compose the body from the template.
-   Later title and body edits start no matrix job and keep the candidate gate's
-   result; a change of the PR's base qualifies the new target. Use the
-   maintainer's authenticated CLI or a normally authorized App token, not a
+   Editing the title or body starts no CI run and preserves the candidate gate's result.
+   Changing the base also starts no run.
+   Close and reopen the PR or push a commit to qualify the new target.
+   Verify the Code checks and Release matrix results for the new base and test merge before merging.
+   Use the maintainer's authenticated CLI or a normally authorized App token, not a
    workflow's `GITHUB_TOKEN`. GitHub's [event/token rules](https://docs.github.com/en/actions/concepts/security/github_token)
    can suppress push runs or require approval for PR events from that token.
 2. Record the PR's head, base and test-merge SHAs. Its `opened` event runs the
