@@ -36,6 +36,7 @@ type fakeVerifyContainer struct {
 	inspectErr error
 	driver     string
 	maxSize    string
+	logMode    string
 	tty        bool
 	// lines are the log lines, each with its engine timestamp.
 	lines []fakeLogLine
@@ -93,7 +94,7 @@ func (d *fakeVerifyDocker) ContainerInspect(ctx context.Context, id string, _ mo
 	if driver == "" {
 		driver = "json-file"
 	}
-	options := map[string]string{}
+	options := map[string]string{"mode": ctr.logMode}
 	if ctr.maxSize != "" {
 		options["max-size"] = ctr.maxSize
 	}
@@ -616,6 +617,7 @@ func TestVerificationGapsAreIncomplete(t *testing.T) {
 			logs: "osd.1: restarted since the activation", crash: "osd.1: restarted since the activation"},
 		{name: "inaccessible container", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].inspectErr = errors.New("permission denied") },
 			logs: "mon.a: permission denied", crash: "mon.a: permission denied"},
+		{name: "non-blocking log delivery", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].logMode = "non-blocking" }, logs: "mon.a: non-blocking log delivery can drop lines"},
 		{name: "rotating log driver", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].maxSize = "10m" },
 			logs: "mon.a: the json-file driver rotates at max-size 10m"},
 		{name: "unsupported log driver", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].driver = "local" },

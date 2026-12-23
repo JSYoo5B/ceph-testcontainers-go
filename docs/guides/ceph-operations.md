@@ -662,8 +662,8 @@ of the two:
 
 An observation that cannot be completed is a gap, never clean: a container
 that was not created, removed, restarted or inaccessible at activation or
-since; a log driver other than `json-file`, or `json-file` with `max-size`
-rotation; a log stream that fails, is cut inside a frame, has a line without
+since; `mode=non-blocking` with any driver, a driver other than `json-file`,
+or `json-file` with `max-size` rotation; a log stream that fails, is cut inside a frame, has a line without
 a valid timestamp or exceeds `MaxLogBytes`; a crash directory that is
 missing, unreadable, cut off or holds rejected metadata; a new crash without
 its done marker; a container added after the activation; more than 128
@@ -703,7 +703,7 @@ Limits:
 - Clean is evidence for the reported sources and window, not proof that no
   daemon failed. Native evidence currently includes one Ceph 20.2.4 / Linux
   amd64 cohort with unchanged generations and a non-rotating `json-file`
-  driver: early and late warnings stay in the verification window after the
+  driver. The coverage rule also excludes `mode=non-blocking`. In that run, early and late warnings stay in the verification window after the
   early event has left the 24-line diagnostic tail, the selected generation
   and its configuration are unchanged, no log gap, omitted finding or
   truncated finding is reported, and cleanup passes. The same run checks that

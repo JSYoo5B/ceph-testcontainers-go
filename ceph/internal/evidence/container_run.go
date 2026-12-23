@@ -33,8 +33,9 @@ type ContainerRun struct {
 	RestartCount int
 	TTY          bool
 	// LogDriver is the container's log driver, and LogRotation the
-	// json-file max-size, "" when the driver keeps every line.
+	// json-file max-size, "" when rotation is disabled.
 	LogDriver, LogRotation string
+	NonBlocking            bool
 }
 
 // InspectRun inspects container id. A removed container returns
@@ -61,6 +62,7 @@ func InspectRun(ctx context.Context, docker RunInspector, id string) (ContainerR
 	}
 	if ctr.HostConfig != nil {
 		run.LogDriver = ctr.HostConfig.LogConfig.Type
+		run.NonBlocking = ctr.HostConfig.LogConfig.Config["mode"] == "non-blocking"
 		if size := ctr.HostConfig.LogConfig.Config["max-size"]; size != "" && size != "-1" {
 			run.LogRotation = size
 		}
@@ -76,11 +78,13 @@ func InspectRun(ctx context.Context, docker RunInspector, id string) (ContainerR
 
 // LogLoss says why the run's log driver can drop lines, so that a read of
 // its log cannot show that a line was not logged, or returns "" for
-// json-file without rotation, the one driver that keeps every line.
+// blocking json-file without rotation.
 func (r ContainerRun) LogLoss() string {
 	switch {
+	case r.NonBlocking:
+		return "non-blocking log delivery can drop lines when the buffer fills"
 	case r.LogDriver != "json-file":
-		return fmt.Sprintf("log driver %q is not covered; only json-file without rotation is", r.LogDriver)
+		return fmt.Sprintf("log driver %q is not covered; only blocking json-file without rotation is", r.LogDriver)
 	case r.LogRotation != "":
 		return fmt.Sprintf("the json-file driver rotates at max-size %s and can drop lines", r.LogRotation)
 	}
