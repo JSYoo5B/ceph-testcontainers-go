@@ -12,7 +12,7 @@ on:
       - 'internal/integration/goceph/**'
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     paths-ignore:
       - 'docs/**'
       - '*.md'
@@ -24,12 +24,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   scenarios:
-    if: github.event.action != 'edited' || github.event.changes.base
     name: Scenarios
     uses: ./.github/workflows/tagged-runtime.yml
     with:
