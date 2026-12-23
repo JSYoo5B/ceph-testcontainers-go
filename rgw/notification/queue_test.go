@@ -472,3 +472,32 @@ func TestQueueStartsItsAdminBudgetAfterTheLock(t *testing.T) {
 		}
 	})
 }
+
+const legacyTopic = `{"user":"tc-notify","name":"tc-persistent","dest":{"push_endpoint":"PRIVATE","persistent":true,"push_endpoint_topic":"tc-persistent"},"arn":"arn:aws:sns:default::tc-persistent"}`
+
+func quincyTopic() string {
+	return `{"topic":` + strings.Replace(legacyTopic, `"persistent":true`, `"persistent":"true"`, 1) + `,"subs":[]}`
+}
+
+func TestDecodeLegacyTopic(t *testing.T) {
+	selected := Topic{Name: "tc-persistent"}
+	for _, doc := range []string{legacyTopic, quincyTopic()} {
+		meta, err := decodeTopic([]byte(doc), selected, true)
+		if err != nil || meta.Owner != "tc-notify" || meta.Queue != selected.Name || meta.TimeToLive != "" {
+			t.Fatalf("legacy topic: %+v %v", meta, err)
+		}
+		assertNoPrivate(t, meta)
+	}
+	for _, doc := range []string{quincyTopic(), strings.Replace(legacyTopic, "true", `"true"`, 1)} {
+		if _, err := decodeTopic([]byte(doc), selected, false); !errors.Is(err, errMalformedTopic) {
+			t.Fatalf("modern decoder accepted legacy encoding: %v", err)
+		}
+	}
+	for _, doc := range []string{strings.Replace(quincyTopic(), "subs", "unknown", 1), strings.Replace(quincyTopic(), "true", "TRUE", 1), strings.Replace(legacyTopic, `"push_endpoint_topic":"tc-persistent"`, `"push_endpoint_topic":"PRIVATE"`, 1)} {
+		_, err := decodeTopic([]byte(doc), selected, true)
+		if !errors.Is(err, errMalformedTopic) {
+			t.Fatalf("unexpected legacy topic result: %v", err)
+		}
+		assertNoPrivate(t, err)
+	}
+}

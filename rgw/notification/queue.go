@@ -208,7 +208,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
-	before, err := decodeTopic(data, topic)
+	before, err := decodeTopic(data, topic, servicehook.CephBefore(cluster, 19))
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
@@ -242,7 +242,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	if data, err = read("get", "topic", "get"); err != nil {
 		return QueueSnapshot{}, err
 	}
-	after, err := decodeTopic(data, topic)
+	after, err := decodeTopic(data, topic, servicehook.CephBefore(cluster, 19))
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
@@ -266,14 +266,15 @@ func queueReaderGap(cluster *ceph.Container) error {
 var errMalformedTopic = errors.New("decode RGW topic metadata; native output is redacted")
 
 // decodeTopic decodes radosgw-admin topic get, either the topic object or an
-// object whose only member topic holds it, and checks it against the
+// object wrapping it (with subs on Quincy), and checks it against the
 // selection. A topic without a persistent queue is ErrNotPersistent.
-func decodeTopic(data []byte, selected Topic) (Metadata, error) {
+func decodeTopic(data []byte, selected Topic, legacy bool) (Metadata, error) {
 	var root map[string]any
 	if strictjson.Decode(data, &root, strictjson.Options{UseNumber: true}) != nil || root == nil {
 		return Metadata{}, errMalformedTopic
 	}
-	if inner, ok := root["topic"].(map[string]any); ok && len(root) == 1 {
+	_, hasSubs := root["subs"]
+	if inner, ok := root["topic"].(map[string]any); ok && (len(root) == 1 || (legacy && len(root) == 2 && hasSubs)) {
 		root = inner
 	}
 	name, nameOK := root["name"].(string)
@@ -283,6 +284,22 @@ func decodeTopic(data []byte, selected Topic) (Metadata, error) {
 		return Metadata{}, errMalformedTopic
 	}
 	persistent, ok := dest["persistent"].(bool)
+	if legacy {
+		// Quincy encodes booleans as strings and wraps the topic with subs.
+		if value, text := dest["persistent"].(string); text {
+			persistent, ok = value == "true", value == "true" || value == "false"
+		}
+		if _, present := root["owner"]; !present {
+			if user, found := root["user"]; found {
+				root["owner"] = user
+			}
+		}
+		if _, present := dest["persistent_queue"]; !present {
+			if queue, found := dest["push_endpoint_topic"]; found {
+				dest["persistent_queue"] = queue
+			}
+		}
+	}
 	if !ok {
 		return Metadata{}, errMalformedTopic
 	}
@@ -318,6 +335,9 @@ func decodeTopic(data []byte, selected Topic) (Metadata, error) {
 	}
 	if !persistent {
 		return Metadata{}, servicehook.Invalid(ErrNotPersistent)
+	}
+	if legacy && meta.Queue != selected.Name {
+		return Metadata{}, errMalformedTopic
 	}
 	return meta, nil
 }
