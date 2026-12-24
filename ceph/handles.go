@@ -128,6 +128,7 @@ func (m *ManagerContainer) cluster(op string) (*Container, error) {
 // native commands and drains its tracked commands before native mutations. A
 // failed drain retains ownership and its fence for retry; other targets remain
 // admitted. This is permanent removal, not retained-store detach or reopen.
+// WithFilesystemLimit leaves the store and its keeper until cluster termination.
 // Every removal phase verifies the captured registration UUID. External OSD
 // replacement must not race removal: Ceph has no UUID compare-and-swap purge.
 // An uncertain purge response remains tracked; a retry reconciles fresh native

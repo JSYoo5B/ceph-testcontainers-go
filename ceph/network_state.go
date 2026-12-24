@@ -22,9 +22,9 @@ import (
 //     TestClusterFactsRecordedSourcesAreNotRewrittenOutsideStartup enforces it.
 //   - publicRemoved and clusterRemoved are written only by removeBridges and
 //     read only by it, so they are guarded by Container.mu. terminate takes
-//     mu with lockTopology and holds it until it returns, with one exception:
-//     faultRegistry.undo releases it around each network-shaping restore, while it
-//     runs before any bridge is removed. mu is therefore not held
+//     mu with lockTopology. Before bridge removal, faultRegistry.undo
+//     releases it around each network-shaping or storage restore.
+//     The mutex is therefore not held
 //     continuously through teardown. It is held again when removeBridges
 //     runs, which is the only place the flags are touched, and removeBridges
 //     does not release it.

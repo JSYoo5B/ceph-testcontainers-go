@@ -121,8 +121,8 @@ func get() hooks {
 
 // Reserve reserves key for a fault of kind. The caller holds the mutex and
 // has refused a closed cluster with its own error. A refusal of
-// NetworkInterruption, ContainerPause, CPULimit or ClockOffset may return the
-// previous handle, which still needs its undo.
+// NetworkInterruption, ContainerPause, CPULimit, MemoryLimit, IOLimit or
+// ClockOffset may return the previous handle, which still needs its undo.
 func Reserve(ctx context.Context, c *ceph.Container, kind Kind, key string) (Token, any, error) {
 	token, previous, err := get().Reserve(ctx, c, string(kind), key)
 	if err != nil {

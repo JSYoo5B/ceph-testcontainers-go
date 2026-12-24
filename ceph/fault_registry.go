@@ -160,7 +160,7 @@ type faultEntry struct {
 
 // faultRegistry holds the faults of one cluster. It is guarded by Container.mu: it has no mutex and takes none. The
 // one lock operation it performs is the release of the caller's lock around
-// a network-shaping undo, through the sync.Locker that undo receives. It
+// a network-shaping or storage undo, through the sync.Locker that undo receives. It
 // calls into no Container method and reads no Container field; the callers,
 // which hold the lock, read the closed flag themselves. The guards in fault_registry_state_test.go enforce this.
 type faultRegistry struct {

@@ -8,18 +8,21 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 )
 
-// Release acknowledges a purge performed by the SUT and deletes this owned
-// OSD's container and store. It never drains, marks out, reweights or purges
+// Release acknowledges a purge performed by the SUT and removes this owned
+// OSD's container. It deletes the store except for WithFilesystemLimit.
+// It never drains, marks out, reweights or purges
 // an OSD. A fresh, valid OSDMap must contain no registration for its numeric
 // ID; a down/out OSD or a replacement registration is refused.
 //
-// Container-local BlueStore, MemStore, WithInMemory and WithVolume storage
-// are supported. Device-backed OSDs are refused before mutation because their
-// backing devices belong to a separate lease. Remove performs the purge itself;
+// Container-local BlueStore, MemStore, WithInMemory, WithVolume and
+// WithFilesystemLimit are supported. WithFilesystemLimit leaves the store
+// and its keeper until cluster termination. Device-backed OSDs are refused
+// before mutation because their devices belong to a separate lease.
+// Remove performs the purge itself.
 // Detach instead preserves the store and registration for Reopen.
 //
 // Once admitted, Release fences native commands and retains cleanup ownership
-// until container termination and store deletion are confirmed. Retry an error
+// until container termination and any required store deletion are confirmed. Retry an error
 // with a fresh context, or terminate the cluster. AddOSD cannot reuse storage
 // while cleanup is pending. A completed Release is an idempotent no-op, even
 // after the numeric ID is reused; other stale or detached handles are refused.

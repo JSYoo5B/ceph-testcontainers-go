@@ -22,7 +22,8 @@ import (
 // Config creates a new native account. Empty ID generates a unique
 // RGW-prefixed 17-digit ID; Name defaults to a unique fixture name. Tenant is
 // optional and isolates bucket names. Account IDs and email are globally unique.
-// MaxBuckets nil preserves the native default. No user migration is performed.
+// A nil MaxBuckets preserves the native default. Zero allows unlimited buckets
+// and -1 forbids bucket creation. No user migration is performed.
 type Config struct {
 	ID, Name, Tenant, Email string
 	MaxBuckets              *int

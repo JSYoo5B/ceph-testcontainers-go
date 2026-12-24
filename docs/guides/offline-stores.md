@@ -313,7 +313,7 @@ This deliberately interrupts the whole cluster. Keep the cluster's
    Close all tools before starting any member. Protect the workspace as
    sensitive until explicit release or cluster teardown.
 5. Call `group.Reopen(ctx)`. The original MON images must include Python 3,
-   sleep, ceph-kvstore-tool and ceph-monstore-tool for isolated inspection.
+   sh, cat, sleep, ceph-kvstore-tool and ceph-monstore-tool for isolated inspection.
    Reopen checks the captured map, key and RocksDB metadata before starting
    the retained stores at their pinned addresses. It waits for full quorum.
    On partial detach or startup failure, terminate the cluster. Check
