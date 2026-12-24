@@ -146,7 +146,7 @@ def ceph_dependency(reference):
     repository of the supported releases' official images, or any image of
     ceph-testcontainers-images except an extension helper."""
     repository, tag = repository_and_tag(reference)
-    upstream = {repository_and_tag(image)[0] for image in matrix.RELEASES.values()}
+    upstream = {repository_and_tag(image)[0] for image in matrix.ROLE_IMAGES.values()}
     return repository in upstream or (repository == matrix.REGISTRY and not tag.startswith(EXTENSION_TAG))
 
 
@@ -202,7 +202,7 @@ def plan_images(uses, release, roles_prepared, discovery=False, sample_images=()
                 raise ValueError("foreign diagnostic Ceph image: " + reference)
             add(reference, use)
         elif use["kind"] == "prefix":
-            official = diagnostic["aggregate"] if diagnostic else matrix.RELEASES[release]
+            official = diagnostic["aggregate"] if diagnostic else matrix.ROLE_IMAGES[release]
             if reference + release != official:
                 raise ValueError("a test completes the image prefix %r at run time (%s), which this preparation "
                                  "cannot name" % (reference, use.get("position")))
@@ -235,7 +235,7 @@ def prepare(arguments, environ=os.environ, runner=run, sleep=None):
             from periodic_selection import patch_inventory
             if arguments.release not in patch_inventory():
                 raise ValueError("unknown discovery patch")
-        elif arguments.release not in matrix.RELEASES:
+        elif arguments.release not in matrix.ROLE_IMAGES:
             raise ValueError("unsupported release " + arguments.release)
         roles_prepared = environ.get("SCENARIO_IMAGE_LAYOUT") == "roles"
         profile, tests, build_platform = compiled_profile(arguments.compile, arguments.tests)

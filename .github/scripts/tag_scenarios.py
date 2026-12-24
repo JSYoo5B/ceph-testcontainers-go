@@ -841,7 +841,7 @@ def release_max_parallel(releases=None, share=None, minutes=None):
     part between its callers in proportion to minutes, the runner time of
     one caller per category. Whole runners go by largest remainder, ties in
     category order, and every caller keeps at least one."""
-    releases = len(images.SUPPORTED_RELEASES) if releases is None else releases
+    releases = len(images.qualifying_versions()) if releases is None else releases
     share = RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS if share is None else share
     minutes = RELEASE_CALLER_RUNNER_MINUTES if minutes is None else minutes
     categories = [category for category in RUNTIME_CATEGORIES if category != "environment"]
@@ -867,32 +867,29 @@ def release_max_parallel(releases=None, share=None, minutes=None):
     return caps
 
 
-def release_matrix(scope, check_prefix, current=None, allocation="release"):
-    """The release callers of a release-matrix workflow, one per supported
-    release and release-bound category.
-
-    The supported releases are run_image_matrix.SUPPORTED_RELEASES, so a new
-    release is one row there. Scope all covers both the release candidate and periodic matrices.
-    Scope others omits the current release. Scope rehearsal is one caller,
-    REHEARSAL_CATEGORY on the current release, with every release runner.
-    The environment category needs no Ceph release and stays a separate job.
-    Allocation release bounds each caller by release_max_parallel, and
-    allocation periodic by PERIODIC_MAX_PARALLEL.
-    """
+def selected_releases(scope, allocation, current=None):
+    """Select independently of the generated callers so a lost line fails coverage."""
     if scope not in RELEASE_SCOPES:
         raise ValueError("unknown release scope")
     if allocation not in ALLOCATIONS:
         raise ValueError("unknown runner allocation")
     current = images.RELEASE if current is None else current
-    if current not in images.RELEASES:
+    if current not in images.qualifying_versions():
         raise ValueError("current release " + current + " is not a supported release")
+    rows = images.release_rows(qualification=allocation == "release")
+    return {release: codename for release, codename, _ in rows
+            if scope == "all" or (scope == "others" and release != current)
+            or (scope == "rehearsal" and release == current)}
+
+
+def release_matrix(scope, check_prefix, current=None, allocation="release"):
+    """One caller per selected line and category, plus a separate environment job."""
+    selected = selected_releases(scope, allocation, current)
     caps = release_max_parallel() if allocation == "release" else None
     if scope == "rehearsal" and caps:
         caps = dict.fromkeys(caps, RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS - ENVIRONMENT_MAX_PARALLEL)
     entries = []
-    for release, codename, _ in images.SUPPORTED_RELEASES:
-        if scope == "others" and release == current or scope == "rehearsal" and release != current:
-            continue
+    for release, codename in selected.items():
         for category in RUNTIME_CATEGORIES:
             if category != "environment" and (scope != "rehearsal" or category == REHEARSAL_CATEGORY):
                 entries.append({"release": release, "codename": codename, "category": category,
@@ -952,18 +949,19 @@ def pull_request_budget(limits=None):
 def releases_report(plan, scope, check_prefix, allocation="release"):
     """The release matrix of scope with proof that it keeps every required
     cell and stays within its allocation's runners: with the environment
-    job, scope all must run each required profile on every supported release
+    job, scope all must run each required profile on every selected release
     exactly once."""
     entries = release_matrix(scope, check_prefix, allocation=allocation)
-    listed = {entry["release"] for entry in entries}
-    releases = [release for release, _, _ in images.SUPPORTED_RELEASES if release in listed]
+    releases = list(selected_releases(scope, allocation))
     callers = [(entry["release"], entry["category"]) for entry in entries]
     environment = [(None, "environment")] if scope != "others" else []
     if scope == "rehearsal":
         # A rehearsal claims no release coverage: it covers what it runs.
-        expected = runtime_cells(plan, callers + environment)
+        expected = runtime_cells(plan, [(images.RELEASE, REHEARSAL_CATEGORY)] + environment)
     else:
         expected = required_cells(plan, releases)
+    # A duplicated source profile cannot justify duplicate execution.
+    expected = Counter({cell: 1 for cell in expected})
     if scope == "others":
         expected = expected - runtime_cells(plan, [(None, "environment")])
     difference = coverage_difference(expected, runtime_cells(plan, callers + environment))
@@ -979,7 +977,7 @@ def releases_report(plan, scope, check_prefix, allocation="release"):
 def release_images(releases):
     """The image references that the matrix of releases pulls: each
     release's official image and its published role images."""
-    return {release: {"official": images.RELEASES[release],
+    return {release: {"official": images.ROLE_IMAGES[release],
                       "roles": images.image_references("official", "roles", release)}
             for release in releases}
 
@@ -1003,7 +1001,7 @@ def runtime_cells(plan, callers):
     """
     cells = Counter()
     for release, category in callers:
-        if category != "environment" and release not in images.RELEASES:
+        if category != "environment" and release not in images.ROLE_IMAGES:
             raise ValueError("caller release " + str(release) + " is not a supported release")
         for profile in select_required_plan(plan, category)["include"]:
             cells[(None if category == "environment" else release, profile["id"])] += 1

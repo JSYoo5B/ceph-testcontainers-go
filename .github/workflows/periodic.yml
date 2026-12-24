@@ -292,8 +292,8 @@ jobs:
           check-latest: true
           cache: false
       # Fails unless the callers run every required profile on every
-      # supported release exactly once.
-      - name: Expand supported releases and prove required coverage
+      # Periodic representative exactly once.
+      - name: Expand Periodic representatives and prove required coverage
         id: releases
         run: python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic' --github-output "$GITHUB_OUTPUT"
   runtime:
