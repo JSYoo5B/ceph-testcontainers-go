@@ -146,6 +146,9 @@ messenger option `ms_blackhole_client` on that daemon. The MDS keeps talking to
 the MON, no failover happens, and new client sessions cannot open. See
 [Fault injection](../guides/fault-injection.md) for the other messenger options.
 
+In the mount setup, start the filesystem with `cephfs.WithFilesystems(cephfs.Config{ActiveMDS: 1, StandbyMDS: 1})`.
+The standby gives the MON a replacement if the active daemon fails.
+
 ```go
 const mountProbe = `import cephfs, sys
 fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
@@ -176,7 +179,7 @@ if out := mustExec(t, client, "python3", "-c", mountProbe, fs.FilesystemName); o
 	t.Fatalf("mount against a silent MDS: %s", out)
 }
 after, err := fs.MDSStatus(ctx)
-if err != nil || after.Active[0].Name != active.Name || after.Active[0].GID != active.GID {
+if err != nil || len(after.Active) != 1 || after.Active[0].Name != active.Name || after.Active[0].GID != active.GID {
 	t.Fatalf("the MDS was replaced: %+v %v", after, err)
 }
 if err := hold.Restore(ctx); err != nil {

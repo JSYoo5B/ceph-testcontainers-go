@@ -220,6 +220,10 @@ if err != nil {
 	t.Fatal(err)
 }
 
+user, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "bucket-owner"})
+if err != nil {
+	t.Fatal(err)
+}
 // Create "limited" and "sibling" through S3 as user on this gateway.
 before, err := user.BucketStats(ctx, "limited")
 if err != nil {
