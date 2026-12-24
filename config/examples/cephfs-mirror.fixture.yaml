@@ -1,7 +1,5 @@
-# yaml-language-server: $schema=../schemas/v1/CephFSMirror.json
-apiVersion: v1
-kind: CephFSMirror
-spec:
+cephtestcontainers: v1
+CephFSMirror:
   Source: "east"
   Destination: "west"
   SourceFilesystem: "tc-cephfs"

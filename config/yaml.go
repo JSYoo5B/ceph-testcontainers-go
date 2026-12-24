@@ -34,8 +34,7 @@ func yamlJSON(data []byte, kind string, fields reflect.Type) ([]byte, error) {
 	h := header{}
 	for i := 0; i < len(root.Content); i += 2 {
 		name := root.Content[i].Value
-		switch name {
-		case "Version", "apiVersion", "kind", "spec":
+		if headerKey(name) {
 			if h[name] != nil {
 				return nil, fmt.Errorf("$.%s: duplicate field", name)
 			}
@@ -57,11 +56,11 @@ func yamlJSON(data []byte, kind string, fields reflect.Type) ([]byte, error) {
 	}
 	for i := 0; i < len(root.Content); i += 2 {
 		key := root.Content[i]
-		if key.Value == "$schema" {
+		if path == "$" && key.Value == "$schema" {
 			continue
 		}
-		if path == "$.spec" {
-			if key.Value == "apiVersion" || key.Value == "kind" || key.Value == "spec" {
+		if path != "$" {
+			if key.Value == "cephtestcontainers" || key.Value == kind {
 				continue
 			}
 		} else if f, ok := fields.FieldByName(key.Value); ok && f.IsExported() {

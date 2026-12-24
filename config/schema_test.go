@@ -34,8 +34,7 @@ func jsonValue(t *testing.T, b []byte) any {
 	return v
 }
 
-// The independent contract includes Version at each legacy root. The
-// envelope moves that discriminator out of spec without moving any settings.
+// The two mirror settings types also serve legacy files, where Version is required.
 func compareSchema(s *jsonschema.Schema, typ reflect.Type, path string, root bool) error {
 	if s == nil {
 		return fmt.Errorf("%s: missing schema", path)
@@ -74,20 +73,30 @@ func compareSchema(s *jsonschema.Schema, typ reflect.Type, path string, root boo
 }
 
 func TestSchemaContract(t *testing.T) {
+	c := jsonschema.NewCompiler()
+	common := jsonValue(t, readFile(t, "schemas/fixture.json")).(map[string]any)
+	defs := common["definitions"].(map[string]any)
+	for kind, wire := range map[string]any{"Cluster": clusterSettings{}, "RGWMultisite": multisiteSettings{}, "RBDMirror": rbdDocument{}, "CephFSMirror": fsDocument{}} {
+		path := "schemas/v1/" + kind + ".json"
+		direct := jsonValue(t, readFile(t, path)).(map[string]any)
+		if !reflect.DeepEqual(defs[kind], direct["properties"].(map[string]any)[kind]) {
+			t.Errorf("%s: common and direct schemas differ", kind)
+		}
+		if err := compareSchema(c.MustCompile(path).Properties[kind], reflect.TypeOf(wire), kind, true); err != nil {
+			t.Error(err)
+		}
+	}
 	for kind, wire := range map[string]any{"Cluster": v1Cluster{}, "RGWMultisite": v1Realm{}, "RBDMirror": v1RBDMirror{}, "CephFSMirror": v1CephFSMirror{}} {
-		c := jsonschema.NewCompiler()
-		s := c.MustCompile("schemas/v1/" + kind + ".json")
 		legacy := c.MustCompile("schemas/v1/legacy-" + kind + ".json")
-		spec := s.Properties["spec"]
-		if err := compareSchema(spec, reflect.TypeOf(wire), kind, true); err != nil {
-			t.Fatal(err)
+		if len(legacy.Properties) != reflect.TypeOf(wire).NumField()+1 {
+			t.Errorf("%s: legacy field count", kind)
 		}
-		if len(legacy.Properties) != len(spec.Properties)+2 {
-			t.Fatal(kind, "legacy fields")
-		}
-		for name, field := range spec.Properties {
-			if ref := legacy.Properties[name]; ref == nil || ref.Ref != field {
-				t.Errorf("%s.%s: legacy reference drift", kind, name)
+		for i := 0; i < reflect.TypeOf(wire).NumField(); i++ {
+			f := reflect.TypeOf(wire).Field(i)
+			if f.Name != "Version" {
+				if err := compareSchema(legacy.Properties[f.Name], f.Type, kind+"."+f.Name, false); err != nil {
+					t.Error(err)
+				}
 			}
 		}
 	}
@@ -157,22 +166,74 @@ func TestSchemaRefusals(t *testing.T) {
 	c := jsonschema.NewCompiler()
 	common := c.MustCompile("schemas/fixture.json")
 	for kind, invalid := range map[string][]string{
-		"Cluster":      {`"OSDs":{}`, `"OSDs":{"Count":0}`, `"OSDs":{"Count":1,"Layout":[{}]}`, `"OSDs":{"None":false}`, `"OSDs":{"Layout":[]}`, `"Zones":{"Names":[null]}`, `"Network":{"AddressFamily":"auto"}`, `"CephFS":[{"DataPool":{"Unknown":1}}]`, `"PoolDefaults":{"Replicas":2}`, `"ConfigFiles":[{"Text":"","Ref":"a"}]`},
-		"RGWMultisite": {`"Pair":{"Source":"east"}`, `"Zones":[]`, `"Zonegroups":[{}]`, `"Pair":{"Source":"east","Destination":"west"},"Zones":[]`, `"Zones":[{"Cluster":"east"},{"Cluster":"west"}],"MasterZonegroup":"us"`},
+		"Cluster": {
+			`"OSDs":{}`,
+			`"OSDs":{"Count":0}`,
+			`"OSDs":{"Count":1,"Layout":[{}]}`,
+			`"OSDs":{"None":false}`,
+			`"OSDs":{"Layout":[]}`,
+			`"Zones":{"Names":[null]}`,
+			`"Network":{"AddressFamily":"auto"}`,
+			`"CephFS":[{"DataPool":{"Unknown":1}}]`,
+			`"PoolDefaults":{"Replicas":2}`,
+			`"ConfigFiles":[{"Text":"","Ref":"a"}]`,
+		},
+		"RGWMultisite": {
+			`"Pair":{"Source":"east"}`,
+			`"Zones":[]`,
+			`"Zonegroups":[{}]`,
+			`"Pair":{"Source":"east","Destination":"west"},"Zones":[]`,
+			`"Zones":[{"Cluster":"east"},{"Cluster":"west"}],"MasterZonegroup":"us"`,
+		},
 		"RBDMirror":    {`"Source":"east","Destination":"west","Pool":"p","Scope":"pool","Mode":"snapshot"`},
 		"CephFSMirror": {`"Source":"east","Destination":"west","SourceFilesystem":"a","DestinationFilesystem":"b","Directories":[]`},
 	} {
 		for _, fields := range invalid {
-			for _, legacy := range []bool{true, false} {
-				b := []byte(`{"apiVersion":"v1","kind":"` + kind + `","spec":{` + fields + `}}`)
-				schema := common
-				if legacy {
-					b = []byte(`{"Version":1,` + fields + `}`)
-					schema = c.MustCompile("schemas/v1/legacy-" + kind + ".json")
-				}
-				if schema.Validate(jsonValue(t, b)) == nil || !errors.Is(decodeFixture(kind, b), ceph.ErrInvalidRequest) {
-					t.Errorf("expected both refusals for %s", b)
-				}
+			b := []byte(`{"Version":1,` + fields + `}`)
+			schema := c.MustCompile("schemas/v1/legacy-" + kind + ".json")
+			if schema.Validate(jsonValue(t, b)) == nil || !errors.Is(decodeFixture(kind, b), ceph.ErrInvalidRequest) {
+				t.Errorf("expected both refusals for %s", b)
+			}
+		}
+	}
+	for kind, invalid := range map[string][]string{
+		"Cluster": {
+			`"OSDCount":0`,
+			`"OSDCount":1,"InitialOSDs":[{}]`,
+			`"OSDCount":1,"NoInitialOSDs":true`,
+			`"InitialOSDs":[{}],"NoInitialOSDs":true`,
+			`"NoInitialOSDs":false`,
+			`"InitialOSDs":[]`,
+			`"ManagerCount":1,"NoInitialManagers":true`,
+			`"MonitorCount":0`,
+			`"ZoneConfig":{"Zones":[null]}`,
+			`"NetworkConfig":{"AddressFamily":"auto"}`,
+			`"CephFS":{"Filesystems":[{"DataPool":{"Unknown":1}}]}`,
+			`"PoolDefaults":{"Replicas":2}`,
+			`"ConfigFile":[{"Text":"","Ref":"a"}]`,
+			`"RGW":{}`,
+			`"CephFS":{}`,
+			`"RBD":{}`,
+			`"OSDs":{"Count":3}`,
+			`"Managers":{"Count":2}`,
+		},
+		"RGWMultisite": {
+			`"Config":{"Source":"east"}`,
+			`"TopologyConfig":{"Zones":[]}`,
+			`"TopologyConfig":{"Zonegroups":[{}]}`,
+			`"Config":{"Source":"east","Destination":"west"},"TopologyConfig":{"Zones":[{"Cluster":"east"},{"Cluster":"west"}]}`,
+			`"TopologyConfig":{"Zones":[{"Cluster":"east"},{"Cluster":"west"}],"MasterZonegroup":"us"}`,
+		},
+		"RBDMirror": {
+			`"Source":"east","Destination":"west","Pool":"p","Scope":"pool","Mode":"snapshot"`,
+			`"Source":"east","Destination":"west","Pool":"p","Timing":{"JournalPolling":true}`,
+		},
+		"CephFSMirror": {`"Source":"east","Destination":"west","SourceFilesystem":"a","DestinationFilesystem":"b","Directories":[]`},
+	} {
+		for _, fields := range invalid {
+			b := []byte(`{"cephtestcontainers":"v1","` + kind + `":{` + fields + `}}`)
+			if common.Validate(jsonValue(t, b)) == nil || !errors.Is(decodeFixture(kind, b), ceph.ErrInvalidRequest) {
+				t.Errorf("expected both refusals for %s", b)
 			}
 		}
 	}
@@ -191,9 +252,9 @@ func snapshot(t *testing.T, tag string, earlier bool) *jsonschema.Schema {
 	for _, path := range append(paths, "schemas/fixture.json") {
 		v := jsonValue(t, readFile(t, path))
 		verifyRelative(t, v)
-		if earlier && path == "schemas/v1/Cluster.json" {
-			props := v.(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)
-			delete(props, "ClockHelperImage")
+		if earlier && path == "schemas/fixture.json" {
+			props := v.(map[string]any)["definitions"].(map[string]any)["Cluster"].(map[string]any)["properties"].(map[string]any)
+			delete(props, "ClockConfig")
 		}
 		if err := c.AddResource(base+strings.TrimPrefix(path, "schemas/"), v); err != nil {
 			t.Fatal(err)
@@ -237,20 +298,15 @@ func TestPinnedSchemaEvolution(t *testing.T) {
 		if s.Validate(jsonValue(t, old)) != nil {
 			t.Fatal("lost earlier document")
 		}
-		added := []byte(`{"apiVersion":"v1","kind":"Cluster","spec":{"ClockHelperImage":"helper:v1"}}`)
+		added := []byte(`{"cephtestcontainers":"v1","Cluster":{"ClockConfig":{"HelperImage":"helper:v1"}}}`)
 		if (s.Validate(jsonValue(t, added)) == nil) == early {
 			t.Fatal("snapshot constraint drift")
 		}
-		var cluster *jsonschema.Schema
-		for _, branch := range s.OneOf {
-			if branch.Ref.Title == "Cluster" {
-				cluster = branch.Ref.Properties["spec"]
-			}
-		}
+		cluster := s.Properties["Cluster"].Ref
 		if cluster == nil {
 			t.Fatal("missing Cluster branch")
 		}
-		if (cluster.Properties["ClockHelperImage"] == nil) != early || (compareSchema(cluster, reflect.TypeFor[v1Cluster](), "Cluster", true) != nil) != early {
+		if (cluster.Properties["ClockConfig"] == nil) != early || (compareSchema(cluster, reflect.TypeFor[clusterSettings](), "Cluster", true) != nil) != early {
 			t.Fatal("undetected option drift")
 		}
 	}
@@ -262,7 +318,7 @@ func TestStaleCountConstraint(t *testing.T) {
 	b := readFile(t, "schemas/v1/Cluster.json")
 	v := jsonValue(t, b).(map[string]any)
 	count := v
-	for _, name := range []string{"spec", "OSDs", "Count"} {
+	for _, name := range []string{"Cluster", "OSDCount"} {
 		count = count["properties"].(map[string]any)[name].(map[string]any)
 	}
 	delete(count, "minimum")
@@ -270,7 +326,7 @@ func TestStaleCountConstraint(t *testing.T) {
 	if err := c.AddResource("stale.json", v); err != nil {
 		t.Fatal(err)
 	}
-	bad := []byte(`{"apiVersion":"v1","kind":"Cluster","spec":{"OSDs":{"Count":0}}}`)
+	bad := []byte(`{"cephtestcontainers":"v1","Cluster":{"OSDCount":0}}`)
 	if c.MustCompile("stale.json").Validate(jsonValue(t, bad)) != nil || !errors.Is(decodeFixture("Cluster", bad), ceph.ErrInvalidRequest) {
 		t.Fatal("expected a schema/decoder disagreement")
 	}
@@ -279,13 +335,11 @@ func TestStaleCountConstraint(t *testing.T) {
 func TestSchemaEnvelope(t *testing.T) {
 	common := jsonschema.NewCompiler().MustCompile("schemas/fixture.json")
 	for _, input := range []string{
-		`{"kind":"Cluster","spec":{}}`, `{"apiVersion":"v1","spec":{}}`,
-		`{"apiVersion":"v1","kind":"Cluster"}`,
-		`{"apiVersion":"v2","kind":"Cluster","spec":{}}`,
-		`{"apiVersion":"v1","kind":"Other","spec":{}}`,
-		`{"apiVersion":"v1","kind":"Cluster","spec":{},"Version":1}`,
-		`{"apiVersion":"v1","kind":"Cluster","spec":{"Version":1}}`,
-		`{"apiVersion":"v1","kind":"Cluster","spec":{},"$schema":42}`,
+		`{"Cluster":{}}`, `{"cephtestcontainers":"v1"}`, `{"cephtestcontainers":"v2","Cluster":{}}`,
+		`{"cephtestcontainers":"v1","Other":{}}`, `{"cephtestcontainers":"v1","Cluster":{},"Version":1}`,
+		`{"cephtestcontainers":"v1","Cluster":{"Version":1}}`, `{"cephtestcontainers":"v1","Cluster":{},"$schema":"x"}`,
+		`{"cephtestcontainers":"v1","Cluster":{},"RBDMirror":{"Source":"east","Destination":"west","Pool":"data"}}`,
+		`{"apiVersion":"v1","kind":"Cluster","spec":{}}`,
 	} {
 		if common.Validate(jsonValue(t, []byte(input))) == nil || !errors.Is(decodeFixture("Cluster", []byte(input)), ceph.ErrInvalidRequest) {
 			t.Errorf("accepted invalid envelope %s", input)

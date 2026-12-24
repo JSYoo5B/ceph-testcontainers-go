@@ -14,19 +14,21 @@ import (
 
 func TestEnvelopeRefusals(t *testing.T) {
 	for input, path := range map[string]string{
-		`{"spec":{"private":null},"kind":"Cluster","apiVersion":"v2"}`:               "$.apiVersion",
-		"spec: {private: null}\nkind: Cluster\napiVersion: v2":                       "$.apiVersion",
-		`{"apiVersion":"v1","spec":{}}`:                                              "$.kind",
-		`{"apiVersion":"v1","kind":"Cluster"}`:                                       "$.spec",
-		`{"apiVersion":"v1","kind":"Cluster","spec":{"Version":1}}`:                  "$.spec",
-		`{"apiVersion":"v1","kind":"Cluster","spec":{},"Version":1}`:                 "$.Version",
-		`{"apiVersion":"v1","kind":"Cluster","spec":{},"private":true}`:              "unknown",
-		`{"apiVersion":"v1","kind":"Cluster","spec":{},"sp\u0065c":{}}`:              "duplicate",
-		`{"apiVersion":"v1","kind":"Cluster","spec":{"OSDs":{"Count":1,"Count":2}}}`: "$.spec.OSDs.Count",
-		`{"Version":1,"$schema":null}`:                                               "$.$schema",
-		`{"Version":1,"$schema":"private","$schema":"private"}`:                      "duplicate",
-		`{"$schema":"Cluster","apiVersion":"v1","kind":"RGWMultisite","spec":{}}`:    "$.kind",
-		"apiVersion: v1\nkind: RBDMirror\nspec: {}":                                  "$.kind",
+		`{"Cluster":{"private":null},"cephtestcontainers":"v2"}`:            "$.cephtestcontainers",
+		"Cluster: {private: null}\ncephtestcontainers: v2":                  "$.cephtestcontainers",
+		`{"cephtestcontainers":"v1"}`:                                       "$.Cluster",
+		`{"cephtestcontainers":"v1","Cluster":{"Version":1}}`:               "$.Cluster",
+		`{"cephtestcontainers":"v1","Cluster":{},"Version":1}`:              "$.Version",
+		`{"cephtestcontainers":"v1","Cluster":{},"private":true}`:           "unknown",
+		`{"cephtestcontainers":"v1","Cluster":{},"Clust\u0065r":{}}`:        "duplicate",
+		`{"cephtestcontainers":"v1","Cluster":{"OSDCount":1,"OSDCount":2}}`: "$.Cluster.OSDCount",
+		`{"Version":1,"$schema":null}`:                                      "$.$schema",
+		`{"Version":1,"$schema":"private","$schema":"private"}`:             "duplicate",
+		`{"cephtestcontainers":"v1","RGWMultisite":{}}`:                     "$.Cluster",
+		"cephtestcontainers: v1\nRBDMirror: {}":                             "$.Cluster",
+		"cephtestcontainers: v1\nCluster: {}\nRBDMirror: {}":                "only",
+		"cephtestcontainers: v1\nCluster: {OSDs: {Count: 1}}":               "unknown",
+		"cephtestcontainers: v1\nCluster: {monitorCount: 3}":                "unknown",
 	} {
 		_, err := Decode([]byte(input))
 		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "private") {
@@ -108,14 +110,14 @@ func TestEquivalentDocuments(t *testing.T) {
 
 func TestEquivalentRefusals(t *testing.T) {
 	for _, spec := range []string{
-		`{"OSDs":{"Count":1,"None":true}}`,
-		`{"ConfigFiles":[{"Ref":"private"}]}`,
-		`{"RGW":[{"TLS":"private"}]}`,
+		`{"OSDCount":1,"NoInitialOSDs":true}`,
+		`{"ConfigFile":[{"Ref":"private"}]}`,
+		`{"RGW":{"Gateways":[{"TLS":"private"}]}}`,
 		`{"Customizers":["private"]}`,
 		`{"StartupTimeout":"private"}`,
 	} {
-		_, a := Decode([]byte(`{"apiVersion":"v1","kind":"Cluster","spec":` + spec + `}`))
-		_, b := Decode([]byte("apiVersion: v1\nkind: Cluster\nspec: " + spec))
+		_, a := Decode([]byte(`{"cephtestcontainers":"v1","Cluster":` + spec + `}`))
+		_, b := Decode([]byte("cephtestcontainers: v1\nCluster: " + spec))
 		if !errors.Is(a, ceph.ErrInvalidRequest) || !errors.Is(b, ceph.ErrInvalidRequest) || a.Error() != b.Error() || strings.Contains(a.Error(), "private") {
 			t.Errorf("inconsistent or unsafe errors %v / %v", a, b)
 		}
@@ -125,7 +127,7 @@ func TestEquivalentRefusals(t *testing.T) {
 func TestRejectLeadingBOM(t *testing.T) {
 	for _, input := range []string{
 		`{"Version":1,}`, `{Version: 1}`, `{'Version': 1}`, `{"Version":1} # comment`,
-		`{"Version":1}`, "Version: 1", `{"apiVersion":"v1","kind":"Cluster","spec":{},}`,
+		`{"Version":1}`, "Version: 1", `{"cephtestcontainers":"v1","Cluster":{},}`,
 	} {
 		if _, err := Decode([]byte("\ufeff" + input)); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("accepted BOM before %q: %v", input, err)
@@ -135,7 +137,7 @@ func TestRejectLeadingBOM(t *testing.T) {
 
 func TestDiagnosticSourceLocations(t *testing.T) {
 	for _, input := range []string{
-		"apiVersion: v1\nkind: Cluster\nspec:\n  Monitors: 1\n  private: 2",
+		"cephtestcontainers: v1\nCluster:\n  MonitorCount: 1\n  private: 2",
 		"Version: 1\nOSDs: {Layout: [{private: 2}]}",
 	} {
 		_, err := Decode([]byte(input))
@@ -145,9 +147,9 @@ func TestDiagnosticSourceLocations(t *testing.T) {
 	}
 	for _, input := range []string{
 		` {"Version":1,"private":0}`,
-		` {"apiVersion":"v1","kind":"Cluster","spec":  {"OSDs":{"Layout":[{"private":0}]}}}`,
-		`{"spec":{"private":0},"kind":"Cluster","apiVersion":"v1"}`,
-		`{"kind":"Cluster","apiVersion":"v1","spec":{"Monitors":null}}`,
+		` {"cephtestcontainers":"v1","Cluster":  {"InitialOSDs":[{"private":0}]}}`,
+		`{"Cluster":{"private":0},"cephtestcontainers":"v1"}`,
+		`{"cephtestcontainers":"v1","Cluster":{"MonitorCount":null}}`,
 	} {
 		_, err := Decode([]byte(input))
 		end := strings.Index(input, `"private"`) + len(`"private"`)
@@ -162,20 +164,20 @@ func TestDiagnosticSourceLocations(t *testing.T) {
 
 func TestSourceDiagnostics(t *testing.T) {
 	for input, want := range map[string]string{
-		"apiVersion: v1\nkind: Cluster\nspec:\n  Monitors: 0":            "$.spec.Monitors",
-		"Version: 1\nprivate: x":                                         "line 2",
-		"apiVersion: v1\nkind: Cluster\nspec: {}\nprivate: x":            "line 4",
-		"Version: 1\n\tprivate: x":                                       "line 2",
-		"Version: 1\na: private: x":                                      "line 2",
-		"Version: 1\na: @private":                                        "line 2",
-		"apiVersion: v1\nkind: Cluster\nspec:\n  Customizers: [private]": "$.spec.Customizers[0]",
+		"cephtestcontainers: v1\nCluster:\n  MonitorCount: 0":        "$.Cluster.MonitorCount",
+		"Version: 1\nprivate: x":                                     "line 2",
+		"cephtestcontainers: v1\nCluster: {}\nprivate: x":            "line 3",
+		"Version: 1\n\tprivate: x":                                   "line 2",
+		"Version: 1\na: private: x":                                  "line 2",
+		"Version: 1\na: @private":                                    "line 2",
+		"cephtestcontainers: v1\nCluster:\n  Customizers: [private]": "$.Cluster.Customizers[0]",
 	} {
 		_, err := Decode([]byte(input))
 		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "private") {
 			t.Errorf("%s: %v", want, err)
 		}
 	}
-	input := "{\"apiVersion\":\"v1\",\"kind\":\"Cluster\",\"spec\":{\"Monitors\":1,,\"private\":2}}"
+	input := "{\"cephtestcontainers\":\"v1\",\"Cluster\":{\"MonitorCount\":1,,\"private\":2}}"
 	_, err := Decode([]byte(input))
 	if err == nil || !strings.HasSuffix(err.Error(), fmt.Sprintf("near byte %d", strings.Index(input, ",,")+2)) {
 		t.Fatal(err)
@@ -187,9 +189,9 @@ func TestServiceEnvelopePaths(t *testing.T) {
 	for kind, tc := range map[string]struct{ spec, path string }{
 		"RBDMirror":    {"Source: a, Destination: b, Pool: data, Mode: private", "Mode"},
 		"CephFSMirror": {"Source: a, Destination: private", "Destination"},
-		"RGWMultisite": {"Pair: {Source: a, Destination: private}", "Pair.Destination"},
+		"RGWMultisite": {"Config: {Source: a, Destination: private}", "Config.Destination"},
 	} {
-		data := []byte("apiVersion: v1\nkind: " + kind + "\nspec: {" + tc.spec + "}")
+		data := []byte("cephtestcontainers: v1\n" + kind + ": {" + tc.spec + "}")
 		var err error
 		switch kind {
 		case "RBDMirror":
@@ -199,14 +201,14 @@ func TestServiceEnvelopePaths(t *testing.T) {
 		case "RGWMultisite":
 			_, err = DecodeMultisite(data, MultisiteBindings{Clusters: bindings.Clusters})
 		}
-		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.spec."+tc.path) || strings.Contains(err.Error(), "private") {
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$."+kind+"."+tc.path) || strings.Contains(err.Error(), "private") {
 			t.Errorf("%s: %v", kind, err)
 		}
 	}
 }
 
 func TestYAMLErrorLines(t *testing.T) {
-	const prefix = "apiVersion: v1\nkind: Cluster\nspec:\n"
+	const prefix = "cephtestcontainers: v1\n# cluster settings\nCluster:\n"
 	for _, tc := range []struct{ name, input, want string }{
 		{"stray delimiter", prefix + "  Monitors: 1\n  Managers: ]", "line 5"},
 		{"bad indent", prefix + "  Monitors: 1\n Managers: 2", "line 5"},
@@ -233,5 +235,42 @@ func TestYAMLErrorLines(t *testing.T) {
 				t.Errorf("want %s, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestOptionShapePreservesSettings(t *testing.T) {
+	for _, tc := range []struct{ legacy, current string }{
+		{`"Managers":{"None":true},"OSDs":{"None":true}`, `"NoInitialManagers":true,"NoInitialOSDs":true`},
+		{`"OSDs":{"Count":3},"RBD":[]`, `"OSDCount":3,"RBD":{"Pools":[]}`},
+		{`"Images":{"Set":{"Essential":"mon"},"CephFS":"fs","RGW":"gw"}`, `"ImageOptions":{"ImageSet":{"Essential":"mon"},"CephFSImage":"fs","RGWImage":"gw"}`},
+		{`"ClockHelperImage":"clock","ClockMonitors":["a"]`, `"ClockConfig":{"HelperImage":"clock","Monitors":["a"]}`},
+		{`"Network":{"HostNetwork":true,"HostAddress":"127.0.0.1"}`, `"HostNetwork":true,"NetworkConfig":{"HostAddress":"127.0.0.1"}`},
+		{`"Auth":{"KeyType":"aes","MonTicketTTL":"10s"}`, `"AuthConfig":{"KeyType":"aes","MonTicketTTL":"10s"}`},
+		{`"OSDStorage":{"Volume":true},"MonitorStorage":{"Volume":true}`, `"OSDStorage":{"Volume":true},"MonitorStorage":{"Volume":true}`},
+		{`"ManagerPorts":[8080],"Customizers":["labels"]`, `"ManagerPorts":[8080],"Customizers":["labels"]`},
+	} {
+		want, _, err := parse([]byte(`{"Version":1,` + tc.legacy + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.Version = 0
+		got, _, err := parse([]byte(`{"cephtestcontainers":"v1","Cluster":{` + tc.current + `}}`))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: different settings: %v", tc.current, err)
+		}
+	}
+}
+
+func TestMultisiteConfigSettings(t *testing.T) {
+	bindings := MultisiteBindings{Clusters: map[string]*ceph.Container{"east": {}, "west": {}}}
+	const pair = `"Source":"east","Destination":"west","SourceZone":"a","DestinationZone":"b"`
+	const shared = `"Realm":"r","Zonegroup":"g","SetupImage":"gateway","Timing":{"SyncLeasePeriod":"45s"}`
+	want, err := DecodeMultisite([]byte(`{"Version":1,"Pair":{`+pair+`},`+shared+`}`), bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeMultisite([]byte(`{"cephtestcontainers":"v1","RGWMultisite":{"Config":{`+pair+`,`+shared+`}}}`), bindings)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("different multisite config: %v", err)
 	}
 }

@@ -1,30 +1,29 @@
-# yaml-language-server: $schema=../schemas/v1/Cluster.json
-apiVersion: v1
-kind: Cluster
-spec:
+cephtestcontainers: v1
+Cluster:
   StartupTimeout: "6m"
-  Monitors: 3
-  Managers: {"Count": 2}
+  MonitorCount: 3
+  ManagerCount: 2
   # Three zones share a single cluster and quorum.
-  Zones:
-    Names: ["east", "west", "central"]
+  ZoneConfig:
+    Zones: ["east", "west", "central"]
     QuorumZone: "central"
     HelperImage: "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1"
-    Monitors: [{"Name": "a", "Zone": "east"}, {"Name": "b", "Zone": "west"}, {"Name": "c", "Zone": "central"}]
-    Managers: [{"Name": "a", "Zone": "east"}, {"Name": "b", "Zone": "west"}]
-    MDS: [{"Name": "a", "Zone": "east"}, {"Name": "tc-cephfs-1", "Zone": "west"}]
-    Gateways: [{"Name": "edge", "Zone": "west"}]
-  CephFS: [{"StandbyMDS": 1, "StandbyReplay": true}]
-  RGW: [{}, {"Name": "edge"}]
-  Network: {"AddressFamily": "ipv4", "SeparateClusterNetwork": true}
-  OSDs:
-    Layout:
-      - {"Host": "east-1", "Zone": "east"}
-      - {"Host": "west-1", "Zone": "west"}
-      - {"Host": "central-1", "Zone": "central"}
+    MonitorZones: [{"Name": "a", "Zone": "east"}, {"Name": "b", "Zone": "west"}, {"Name": "c", "Zone": "central"}]
+    ManagerZones: [{"Name": "a", "Zone": "east"}, {"Name": "b", "Zone": "west"}]
+    MDSZones: [{"Name": "a", "Zone": "east"}, {"Name": "tc-cephfs-1", "Zone": "west"}]
+    GatewayZones: [{"Name": "edge", "Zone": "west"}]
+  CephFS:
+    Filesystems: [{"StandbyMDS": 1, "StandbyReplay": true}]
+  RGW:
+    Gateways: [{}, {"Name": "edge"}]
+  NetworkConfig: {"AddressFamily": "ipv4", "SeparateClusterNetwork": true}
+  InitialOSDs:
+    - {"Host": "east-1", "Zone": "east"}
+    - {"Host": "west-1", "Zone": "west"}
+    - {"Host": "central-1", "Zone": "central"}
   PoolDefaults: {"Replicas": 3, "MinSize": 2}
   Pools: [{"Name": "regional", "Application": "rados", "FailureDomain": "zone"}]
-  ConfigFiles:
+  ConfigFile:
     - Text: |
         [osd]
         osd_max_pg_per_osd_hard_ratio = 7

@@ -1,26 +1,17 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RBDMirror",
+  "description": "Settings for RBDMirror.",
   "type": "object",
   "properties": {
-    "$schema": {
-      "type": "string",
-      "description": "Optional editor hint. Decode never resolves it."
-    },
-    "apiVersion": {
+    "cephtestcontainers": {
       "type": "string",
       "enum": [
         "v1"
       ],
-      "description": "Document API major version."
+      "description": "Fixture file format version. Use v1 regardless of the Ceph release."
     },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "RBDMirror"
-      ],
-      "description": "Select the RBDMirror decoder."
-    },
-    "spec": {
+    "RBDMirror": {
       "description": "RBDMirror settings. Omitted settings retain fixture defaults or caller options.",
       "type": "object",
       "properties": {
@@ -103,76 +94,33 @@
       ],
       "allOf": [
         {
-          "if": {
-            "required": [
-              "NoInitialDaemons"
-            ],
-            "properties": {
-              "NoInitialDaemons": {
-                "const": true
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "DaemonCount": {
-                "const": 0
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "Scope"
-            ],
-            "properties": {
-              "Scope": {
-                "const": "pool"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "Mode": {
-                "enum": [
-                  "",
-                  "journal"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "Timing"
-            ],
-            "properties": {
-              "Timing": {
+          "not": {
+            "allOf": [
+              {
                 "required": [
-                  "JournalPolling"
+                  "NoInitialDaemons"
                 ],
                 "properties": {
-                  "JournalPolling": {
+                  "NoInitialDaemons": {
                     "const": true
                   }
                 }
-              }
-            }
-          },
-          "then": {
-            "anyOf": [
+              },
               {
-                "required": [
-                  "Mode"
-                ],
-                "properties": {
-                  "Mode": {
-                    "const": "journal"
+                "not": {
+                  "properties": {
+                    "DaemonCount": {
+                      "const": 0
+                    }
                   }
                 }
-              },
+              }
+            ]
+          }
+        },
+        {
+          "not": {
+            "allOf": [
               {
                 "required": [
                   "Scope"
@@ -181,6 +129,67 @@
                   "Scope": {
                     "const": "pool"
                   }
+                }
+              },
+              {
+                "not": {
+                  "properties": {
+                    "Mode": {
+                      "enum": [
+                        "",
+                        "journal"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "not": {
+            "allOf": [
+              {
+                "required": [
+                  "Timing"
+                ],
+                "properties": {
+                  "Timing": {
+                    "required": [
+                      "JournalPolling"
+                    ],
+                    "properties": {
+                      "JournalPolling": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "Mode"
+                      ],
+                      "properties": {
+                        "Mode": {
+                          "const": "journal"
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "Scope"
+                      ],
+                      "properties": {
+                        "Scope": {
+                          "const": "pool"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             ]
@@ -201,9 +210,7 @@
   },
   "additionalProperties": false,
   "required": [
-    "apiVersion",
-    "kind",
-    "spec"
-  ],
-  "title": "RBDMirror"
+    "cephtestcontainers",
+    "RBDMirror"
+  ]
 }

@@ -25,27 +25,35 @@ func kindOf(root any) string {
 
 type header map[string]json.RawMessage
 
+func headerKey(name string) bool {
+	switch name {
+	case "Version", "cephtestcontainers", "Cluster", "RGWMultisite", "RBDMirror", "CephFSMirror", "$schema":
+		return true
+	}
+	return false
+}
+
 func (h header) selectRoot(kind string) (string, error) {
-	if h["apiVersion"] == nil && h["kind"] == nil && h["spec"] == nil {
+	if h["Version"] != nil {
 		if string(h["Version"]) != "1" {
 			return "", fmt.Errorf("$.Version: require version 1")
 		}
+		if h["cephtestcontainers"] != nil {
+			return "", fmt.Errorf("$.Version: mixed envelopes")
+		}
 		return "$", nil
 	}
-	var version, name string
-	if json.Unmarshal(h["apiVersion"], &version) != nil || version != "v1" {
-		return "", fmt.Errorf("$.apiVersion: require v1")
+	var version string
+	if json.Unmarshal(h["cephtestcontainers"], &version) != nil || version != "v1" {
+		return "", fmt.Errorf("$.cephtestcontainers: require v1")
 	}
-	if json.Unmarshal(h["kind"], &name) != nil || name != kind {
-		return "", fmt.Errorf("$.kind: require %s", kind)
+	if h[kind] == nil {
+		return "", fmt.Errorf("$.%s: required", kind)
 	}
-	if h["spec"] == nil {
-		return "", fmt.Errorf("$.spec: required")
+	if len(h) != 2 {
+		return "", fmt.Errorf("$: expected only cephtestcontainers and %s", kind)
 	}
-	if h["Version"] != nil {
-		return "", fmt.Errorf("$.Version: mixed envelopes")
-	}
-	return "$.spec", nil
+	return "$." + kind, nil
 }
 
 // A negative base denotes synthesized JSON with no source byte offsets.
@@ -92,7 +100,7 @@ func payload(data []byte, kind string, fields reflect.Type) (body, error) {
 		}
 	}
 	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(data)), base}
-	specBase := base
+	settingsBase := base
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
 		return body{}, fmt.Errorf("$: expected object")
 	}
@@ -108,17 +116,16 @@ func payload(data []byte, kind string, fields reflect.Type) (body, error) {
 			return body{}, fmt.Errorf("$: invalid value%s", dec.location())
 		}
 		name, _ := key.(string)
-		switch name {
-		case "Version", "apiVersion", "kind", "spec", "$schema":
+		if headerKey(name) {
 			if h[name] != nil {
 				return body{}, fmt.Errorf("$.%s: duplicate field", name)
 			}
 			h[name] = value
-			if name == "spec" && base >= 0 {
+			if name == kind && base >= 0 {
 				// RawMessage begins at the first value byte, after any whitespace.
-				specBase = dec.InputOffset() - int64(len(value))
+				settingsBase = dec.InputOffset() - int64(len(value))
 			}
-		default:
+		} else {
 			extra = true
 		}
 	}
@@ -135,11 +142,11 @@ func payload(data []byte, kind string, fields reflect.Type) (body, error) {
 	if hint := h["$schema"]; hint != nil && hint[0] != '"' {
 		return body{}, fmt.Errorf("$.$schema: expected string")
 	}
-	if path == "$.spec" {
+	if path != "$" {
 		if extra {
 			return body{}, fmt.Errorf("$: unknown field")
 		}
-		return body{h["spec"], path, specBase}, nil
+		return body{h[kind], path, settingsBase}, nil
 	}
 	return body{data, path, base}, nil
 }

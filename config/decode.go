@@ -50,11 +50,12 @@ type document struct {
 	Auth          *auth
 	RBD           []ceph.PoolConfig
 	CephFS        []cephfs.Config
-	RGW           []struct {
-		Name, Realm, Zonegroup, Zone, Region string
-		TLS                                  *string
-		SkipUserCreation                     bool
-	}
+	RGW           []gateway
+}
+type gateway struct {
+	Name, Realm, Zonegroup, Zone, Region string
+	TLS                                  *string
+	SkipUserCreation                     bool
 }
 type managers struct {
 	Count *int
@@ -103,18 +104,40 @@ func read[T any](data []byte) (T, string, error) {
 	if err != nil {
 		return d, "", err
 	}
+	// Bind the exact wire type before normalizing either format. This keeps
+	// duplicate detection and source offsets independent of the Go options.
+	if b.path != "$" {
+		switch dst := any(&d).(type) {
+		case *document:
+			var settings clusterSettings
+			if err = b.decode(&settings); err == nil {
+				err = settings.apply(dst)
+			}
+			return d, b.path, err
+		case *realm:
+			var settings multisiteSettings
+			if err = b.decode(&settings); err == nil {
+				b.path, err = settings.apply(dst)
+			}
+			return d, b.path, err
+		}
+	}
+	return d, b.path, b.decode(&d)
+}
+
+func (b body) decode(target any) error {
 	dec := sourceDecoder{json.NewDecoder(bytes.NewReader(b.data)), b.base}
 	dec.UseNumber()
-	if err := check(dec, reflect.TypeFor[T](), b.path); err != nil {
-		return d, "", err
+	if err := check(dec, reflect.TypeOf(target).Elem(), b.path); err != nil {
+		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return d, "", fmt.Errorf("$: trailing data")
+		return fmt.Errorf("$: trailing data")
 	}
-	if json.Unmarshal(b.data, &d) != nil {
-		return d, "", fmt.Errorf("$: invalid document")
+	if json.Unmarshal(b.data, target) != nil {
+		return fmt.Errorf("$: invalid document")
 	}
-	return d, b.path, nil
+	return nil
 }
 
 func check(dec sourceDecoder, t reflect.Type, path string) error {
@@ -145,7 +168,7 @@ func check(dec sourceDecoder, t reflect.Type, path string) error {
 				continue
 			}
 			f, ok := t.FieldByName(name)
-			if !ok || !f.IsExported() || (path == "$.spec" && name == "Version") {
+			if !ok || !f.IsExported() || (path != "$" && name == "Version") {
 				return fmt.Errorf("%s: unknown field%s", path, dec.location())
 			}
 			if seen[name] {
@@ -192,13 +215,19 @@ func check(dec sourceDecoder, t reflect.Type, path string) error {
 
 func (d document) validate(root string) error {
 	if d.Monitors != nil && *d.Monitors == 0 {
-		return fmt.Errorf("%s.Monitors: expected positive count", root)
+		return fmt.Errorf("%s: expected positive count", setting(root, "Monitors", "MonitorCount"))
 	}
 	if m := d.Managers; m != nil && !choice(m.Count, m.None, nil) {
-		return fmt.Errorf("%s.Managers: choose positive Count or None true", root)
+		if root != "$" {
+			return fmt.Errorf("%s: choose a positive ManagerCount or NoInitialManagers true", root)
+		}
+		return fmt.Errorf("$.Managers: choose positive Count or None true")
 	}
 	if o := d.OSDs; o != nil && !choice(o.Count, o.None, o.Layout) {
-		return fmt.Errorf("%s.OSDs: choose positive Count, None true or nonempty Layout", root)
+		if root != "$" {
+			return fmt.Errorf("%s: choose a positive OSDCount, NoInitialOSDs true or nonempty InitialOSDs", root)
+		}
+		return fmt.Errorf("$.OSDs: choose positive Count, None true or nonempty Layout")
 	}
 	if p := d.PoolDefaults; p != nil && (p.MinSize < 1 || p.MinSize > p.Replicas || p.Replicas > 10) {
 		return fmt.Errorf("%s.PoolDefaults: require 1 <= MinSize <= Replicas <= 10", root)
@@ -212,7 +241,7 @@ func (d document) validate(root string) error {
 	if p := d.Network.MessengerPolicy; p != nil {
 		for _, l := range [][]ceph.MessengerConnectionMode{p.Monitors, p.Managers, p.OSDs} {
 			if l != nil && len(l) == 0 {
-				return fmt.Errorf("%s.Network.MessengerPolicy: empty mode list", root)
+				return fmt.Errorf("%s.MessengerPolicy: empty mode list", setting(root, "Network", "NetworkConfig"))
 			}
 		}
 	}
@@ -223,7 +252,7 @@ func (d document) validate(root string) error {
 		}{{"MonTicketTTL", a.MonTicketTTL}, {"ServiceTicketTTL", a.ServiceTicketTTL}} {
 			if ttl.value != nil {
 				if v, err := time.ParseDuration(*ttl.value); err != nil || v < 0 {
-					return fmt.Errorf("%s.Auth.%s: expected nonnegative duration", root, ttl.name)
+					return fmt.Errorf("%s.%s: expected nonnegative duration", setting(root, "Auth", "AuthConfig"), ttl.name)
 				}
 			}
 		}

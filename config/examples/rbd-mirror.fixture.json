@@ -1,8 +1,6 @@
 {
-  "$schema": "../schemas/v1/RBDMirror.json",
-  "apiVersion": "v1",
-  "kind": "RBDMirror",
-  "spec": {
+  "cephtestcontainers": "v1",
+  "RBDMirror": {
     "Source": "east",
     "Destination": "west",
     "Pool": "tc-rbd-mirror",
