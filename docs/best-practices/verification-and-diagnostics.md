@@ -16,6 +16,7 @@ that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `observer`, `final`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
+For the verification example, set `clientImage` to the client role image or reuse the aggregate image.
 Use a package-level constant when a helper also starts containers.
 
 ## Fail the test on unexpected daemon events and keep an archive
@@ -65,7 +66,7 @@ func TestWithVerification(t *testing.T) {
 
 	// Caller-owned containers the archive should still see are removed
 	// through the finalization, after the archive is written.
-	client, err := testcontainers.Run(ctx, cephImage,
+	client, err := testcontainers.Run(ctx, clientImage,
 		cluster.WithClient(), ceph.WithIdleEntrypoint())
 	final.Cleanup("client", func(ctx context.Context) error {
 		if client == nil {
@@ -460,8 +461,7 @@ Goal: see a fault's health check appear while the SUT runs, without a sleep.
 `Observer.WatchHealth` polls the health checks and sends an event for each
 appearance, clearing, severity, count or mute change. Its first read is the
 baseline, buffered before `WatchHealth` returns, so receive it before
-triggering the change. This fragment uses `cluster` and `observer` from the
-scenarios above.
+triggering the change. Use a separate cluster and observer for this fault so the stopped daemon stays outside the verification window above.
 
 ```go
 watchCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
