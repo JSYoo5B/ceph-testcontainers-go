@@ -3,12 +3,15 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -308,6 +312,12 @@ func testClockOffsetMonitors(t *testing.T) {
 	sample()
 
 	waitClockSkew(t, ctx, cluster, nil)
+	var trace clockStepTrace
+	defer func() {
+		if t.Failed() {
+			trace.report(t, mons)
+		}
+	}()
 	// Ceph measures skew against the leader: a skewed follower is reported
 	// itself, a skewed leader as both followers skewed the other way.
 	steps := []struct {
@@ -317,8 +327,10 @@ func testClockOffsetMonitors(t *testing.T) {
 	for _, step := range steps {
 		for _, offset := range []time.Duration{2 * time.Second, -2 * time.Second} {
 			name := "mon." + step.target + " " + offset.String()
+			trace = startClockStep(name)
 			lease, err := fault.ApplyClockOffset(ctx, cluster, mons[step.target], fault.ClockOffset{Offset: offset})
 			if err != nil {
+				trace.report(t, mons) // Capture the failure before Restore waits for the clock cache.
 				if lease != nil {
 					_ = lease.Restore(context.WithoutCancel(ctx))
 				}
@@ -350,6 +362,7 @@ func testClockOffsetMonitors(t *testing.T) {
 	}
 
 	// A held lease is restored by Terminate before the containers go.
+	trace = startClockStep("mon." + follower + " 3s held")
 	held, err := fault.ApplyClockOffset(ctx, cluster, mons[follower], fault.ClockOffset{Offset: 3 * time.Second})
 	if err != nil {
 		t.Fatalf("held lease: %v", err)
@@ -365,6 +378,122 @@ func testClockOffsetMonitors(t *testing.T) {
 	if status, err := held.Status(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("Terminate did not restore the held lease: %+v, %v", status, err)
 	}
+}
+
+type clockStepTrace struct {
+	name    string
+	start   time.Time
+	io, cpu int64
+}
+
+func startClockStep(name string) clockStepTrace {
+	return clockStepTrace{name: name, start: time.Now(), io: clockPressure("io"), cpu: clockPressure("cpu")}
+}
+
+// Linux PSI "some" counts microseconds with at least one stalled task.
+// These counters cover the test runner, which may differ from the Docker host.
+func clockPressure(resource string) int64 {
+	data, err := os.ReadFile("/proc/pressure/" + resource)
+	if err != nil {
+		return -1
+	}
+	return clockPressureTotal(string(data))
+}
+
+func clockPressureTotal(data string) int64 {
+	for line := range strings.Lines(data) {
+		if !strings.HasPrefix(line, "some ") {
+			continue
+		}
+		for _, field := range strings.Fields(line) {
+			if raw, ok := strings.CutPrefix(field, "total="); ok {
+				if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+					return n
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func clockPressureDelta(before, after int64) string {
+	if before < 0 || after < before {
+		return "unavailable"
+	}
+	return strconv.FormatInt(after-before, 10)
+}
+
+// Report once before the harness tears down the MONs. Use Docker timestamps
+// because the daemon's own wall clock changes during this very step.
+func (s *clockStepTrace) report(t *testing.T, mons map[string]*ceph.MonitorContainer) {
+	if s.start.IsZero() {
+		return
+	}
+	start, end := s.start, time.Now()
+	s.start = time.Time{}
+	t.Logf("%s: start=%s elapsed=%s runner PSI some deltas (us) io=%s cpu=%s",
+		s.name, start.UTC().Format(time.RFC3339Nano), end.Sub(start),
+		clockPressureDelta(s.io, clockPressure("io")), clockPressureDelta(s.cpu, clockPressure("cpu")))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Log("MON step logs unavailable")
+		return
+	}
+	defer func() { _ = docker.Close() }()
+	for name, mon := range mons {
+		stream, err := docker.ContainerLogs(ctx, mon.GetContainerID(), mobycl.ContainerLogsOptions{
+			ShowStdout: true, ShowStderr: true, Timestamps: true, Since: start.Format(time.RFC3339Nano),
+		})
+		if err != nil {
+			t.Logf("mon.%s: step log unavailable", name)
+			continue
+		}
+		var buf bytes.Buffer
+		limited := &io.LimitedReader{R: stream, N: 4 << 20}
+		_, err = stdcopy.StdCopy(&buf, &buf, limited)
+		_ = stream.Close()
+		if err != nil || limited.N == 0 {
+			t.Logf("mon.%s: step log incomplete", name)
+		}
+		t.Logf("mon.%s: step events (UTC) %v", name, clockStepEvents(buf.String(), start, end))
+	}
+}
+
+// Keep the timeline without copying arbitrary daemon log content into CI.
+func clockStepEvents(data string, start, end time.Time) []string {
+	var events []string
+	for line := range strings.Lines(data) {
+		stamp, msg, ok := strings.Cut(line, " ")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if !ok || err != nil || at.Before(start) || at.After(end) ||
+			strings.HasPrefix(msg, "cluster ") || strings.HasPrefix(msg, "audit ") {
+			continue
+		}
+		var event string
+		switch {
+		case strings.Contains(msg, "_set_new_cache_sizes"):
+			event = "tick"
+		case strings.Contains(msg, "lease_timeout --"):
+			event = "lease_timeout"
+			if strings.Contains(msg, "paxos updating ") {
+				event += " updating"
+			} else if strings.Contains(msg, "paxos active ") {
+				event += " active"
+			}
+		case strings.Contains(msg, "calling monitor election"):
+			event = "election"
+		case strings.Contains(msg, "is new leader"):
+			event = "leader"
+		case strings.Contains(msg, "due to mon delay"):
+			event = "mon_delay"
+		default:
+			continue
+		}
+		events = append(events, at.UTC().Format("15:04:05.000000")+" "+event)
+	}
+	return events
 }
 
 // testClockOffsetUnarmed checks that a cluster without ClockConfig starts its
