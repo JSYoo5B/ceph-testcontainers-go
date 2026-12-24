@@ -50,6 +50,7 @@ func (f *Fixture) Zonegroups() []Zonegroup {
 // ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateways. Setup clients use each new cluster's rgw
 // image unless the fixture was configured with SetupImage.
+// Each zone addition has its own six-minute limit after admission.
 //
 //purpose:construction,condition
 func (f *Fixture) AddZonegroup(ctx context.Context, image string, config ZonegroupConfig, opts ...testcontainers.ContainerCustomizer) (*Zonegroup, error) {
@@ -124,6 +125,7 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 // Partial period propagation/container cleanup can be retried with the same
 // name. Terminate also removes any remaining owned containers. Remaining gateway
 // application endpoints may change on bridge-mode reload.
+// After admission, removal has a six-minute limit.
 //
 //purpose:condition,lifetime
 func (f *Fixture) RemoveZone(ctx context.Context, name string) error {

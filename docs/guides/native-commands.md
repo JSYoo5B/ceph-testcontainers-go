@@ -605,7 +605,7 @@ the CLI in the control container.
 | MON | `/var/run/ceph/ceph-mon.<name>.asok` | `cluster.Monitors(ctx)[i]`, `DaemonName` |
 | MGR | `/var/run/ceph/ceph-mgr.<name>.asok` | `cluster.Managers(ctx)[i]`, `DaemonName` |
 | OSD | `/var/run/ceph/ceph-osd.<id>.asok` | `cluster.OSDs(ctx)[i]`, `ID` |
-| MDS | `/var/run/ceph/ceph-mds.<id>.asok` | `fs.MDSs()[i]`, `ID` |
+| MDS | `/var/run/ceph/ceph-mds.<id>.asok` | `fs.MDSs()[i]`, `DaemonName` |
 | `rbd-mirror` | `/tmp/rbd-mirror.asok` | `rbdMirror.Daemons()[i]` |
 | `cephfs-mirror` | `/var/run/ceph/cephfs-mirror.asok` | `cephfsMirror.Daemons()[i]` |
 
@@ -736,7 +736,7 @@ out, err = cluster.Ceph(ctx, "tell", "mds."+fs.FilesystemName+":0", "dump_ops_in
 _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID from MDSStatus
 ```
 
-- Each MDS has its admin socket at `/var/run/ceph/ceph-mds.<ID>.asok`. It runs
+- Each MDS has its admin socket at `/var/run/ceph/ceph-mds.<DaemonName>.asok`. It runs
   with `--mds-cache-memory-limit 134217728` (128 MiB) on its command line, so
   central configuration cannot change that option.
 - CephFS mirror policy and assignment are `fs snapshot mirror ls`, `dirmap`,

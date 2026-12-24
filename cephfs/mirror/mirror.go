@@ -591,9 +591,10 @@ func (mirror *Container) Daemons() []*Daemon {
 // daemonName is 1 to 63 ASCII letters, digits, dots, underscores or hyphens,
 // in any position, and unique within the fixture.
 // Native peer discovery and assignment are asynchronous. Redistributing existing
-// directories depends on the native MGR; Ceph 20.2.4 raises a DirectoryState
-// error during live expansion. Use RebalanceDirectories to explicitly reconcile
-// this fixture's directory assignments after adding a process.
+// directories depends on the native MGR. On affected releases the MGR raises
+// a DirectoryState error during live expansion (see CephFS mirror daemons
+// joining in docs/guides/known-release-issues.md). Use RebalanceDirectories
+// to reconcile assignments after adding a process.
 // Ceph's Tentacle documentation describes native assignment and failover but
 // also notes that deploying multiple CephFS mirror daemons is untested upstream.
 //
@@ -1073,7 +1074,7 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // the same paths again. Files, snapshots, peer and auth entities are preserved.
 // Replication of these paths pauses during reconciliation; this is a fixture
 // operation, distinct from native daemon failure recovery. It can be used after
-// AddDaemon; Ceph 20.2.4's native MGR fails to reshuffle already-assigned paths
+// AddDaemon because affected MGRs fail to reshuffle already-assigned paths
 // when another live daemon joins. Paths are removed one at a time while the
 // native policy is idle, because removals sent back to back can deadlock the
 // MGR's mirroring module.
@@ -1189,7 +1190,7 @@ func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory s
 }
 
 // directoryListCommand lists the directories of a filesystem's native
-// mirroring policy. The mirroring module has it from Squid 19.2.4; no other
+// mirroring policy. Reef 18.2.8 and Squid from 19.2.4 have it. No other
 // command of the module reports the whole policy, including a removed
 // directory that it still tracks until a daemon acknowledges the release.
 var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
@@ -1415,6 +1416,7 @@ func (mirror *Container) RemovePeer(ctx context.Context, id string) error {
 // this mirror attempted to bootstrap, using the server-assigned peer UUID.
 // Current source MGR candidates receive peer-network access before import,
 // including replacements added after the mirror was constructed.
+// The operation has a two-minute limit, subject to an earlier caller deadline.
 //
 //purpose:condition
 func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {

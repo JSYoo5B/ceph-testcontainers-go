@@ -86,6 +86,13 @@ destination bytes: compare them separately. The lifecycle that every Watch
 shares (baseline, gaps, overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
 
+## Update the mirror after topology changes
+
+After `AddManager` on the source, call `AttachManagers(ctx)` before failover so the new candidate can reach the peer network.
+After changing source MON addresses, use `RefreshMonitorConfig(ctx)` to update the owned daemons' local configuration.
+After changing destination MON addresses, use `RefreshPeerMonitorConfig(ctx)` to update the peer's `mon_host`.
+Neither call restarts daemons. Stop and cold-start them to reload peer bootstrap data.
+
 ## Concepts and limits
 
 - The mirror owns only its daemon containers and the network attachments it
@@ -97,8 +104,8 @@ shares (baseline, gaps, overflow and `Stop`) is in
   do not fan out. Active-active writes and automatic site failover are not
   provided. Both clusters must use the same network mode;
   `Daemon.InterruptPeerLink` needs bridge networking.
-- Ceph's MGR assigns directories to daemons. On Ceph 20.2.4 it does not move
-  assigned directories when a daemon joins: call `RebalanceDirectories`. It
+- On [affected releases](known-release-issues.md#cephfs-mirror-daemons-joining), the MGR leaves existing assignments in place when a daemon joins.
+  Call `RebalanceDirectories` after `AddDaemon`. It
   re-registers the owned paths, ending their existing directory watches. If an
   explicit removal lost its reply, rebalance skips that path, redistributes
   the other owned paths when the native policy is idle, and forgets the

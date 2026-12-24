@@ -18,7 +18,7 @@ readiness, not a client's protocol implementation.
 
 | Profile input | Values | Fixture options | Proven by |
 | --- | --- | --- | --- |
-| Image | Tentacle 20.2.4, Tentacle 20.2.3 | `ceph.Run(ctx, image, ...)` | every test below; `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
+| Image | Tentacle 20.2.5, Tentacle 20.2.3 | `ceph.Run(ctx, image, ...)` | 20.2.5 by default, required for the held-session comparison. `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
 | Messenger v1 | never bound or advertised | `NetworkConfig.WithMessengerMode(MessengerV2Only)`, or `MessengerV2Secure` | every profile |
 | Monitors | three | `ClusterConfig.WithMonitorCount(3)` | every profile |
 | Managers | two | `ClusterConfig.WithManagerCount(2)` | every profile but the next |

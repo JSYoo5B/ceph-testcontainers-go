@@ -247,8 +247,9 @@ if len(layoutNow.Unzoned) != 0 {
 }
 ```
 
-- MONs and MGRs default to the quorum zone. Use `WithMonitorZones` and
-  `WithManagerZones` to spread them by name. A shared CLI follows mon.a.
+- MONs and MGRs default to the quorum zone. Use `WithMonitorZones` and `WithManagerZones` to spread them by name.
+  Use `WithMDSZones` and `WithGatewayZones` for MDS and RGW placement.
+  A shared CLI follows mon.a.
   A separate CLI and unqualified services stay in the default zone. Every OSD names its zone, initial or added; Run
   refuses `WithOSDCount`, host networking and address families other than
   IPv4 with zones.
@@ -598,10 +599,8 @@ if err != nil {
 t.Log("mon_host =", addresses)
 ```
 
-For RBD and CephFS mirror links between clusters, call the link's
-`RefreshMonitorConfig(ctx)` (packages `rbd/mirror` and `cephfs/mirror`). For an
-RBD link, call `RebootstrapPeer` afterwards so that the destination peer gets the
-new source `mon_host`. See [RBD Mirror](rbd-mirror.md) and [CephFS Mirror](cephfs-mirror.md).
+For [RBD Mirror](rbd-mirror.md), call `RefreshMonitorConfig(ctx)` and then `RebootstrapPeer` to update the destination peer's source `mon_host`.
+For [CephFS Mirror](../guides/cephfs-mirror.md#update-the-mirror-after-topology-changes), call `RefreshMonitorConfig(ctx)` for source MONs and `RefreshPeerMonitorConfig(ctx)` for destination MONs.
 
 ## Run from role images and check the release
 

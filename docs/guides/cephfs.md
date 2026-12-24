@@ -238,7 +238,7 @@ the process itself. Keep a fault returned with an error: the command may have
 reached the daemon.
 
 ```golang
-// active is the *cephfs.MDS from fs.MDSs() whose ID MDSStatus reports on rank 0.
+// active is the *cephfs.MDS from fs.MDSs() whose DaemonName MDSStatus reports on rank 0.
 fault, err := active.ForceReadOnly(ctx)
 if err != nil {
 	t.Fatal(err)

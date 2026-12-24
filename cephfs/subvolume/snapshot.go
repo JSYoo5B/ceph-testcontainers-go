@@ -222,7 +222,7 @@ func lookupSnapshot(ctx context.Context, fs *fsbase.Core, subvolumeName, groupNa
 }
 
 // snapshotPathCommand reads a snapshot's frozen data path. The volumes module
-// has it from Squid 19.2.4; no other command of the module reports the path,
+// has it on Reef 18.2.8 and Squid from 19.2.4. No other command reports the path,
 // which includes the incarnation UUID found inside the snapshot.
 var snapshotPathCommand = []string{"fs", "subvolume", "snapshot", "getpath"}
 

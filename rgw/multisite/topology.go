@@ -342,6 +342,7 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 // ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateway. Its setup client uses the new cluster's rgw
 // image unless the fixture was configured with SetupImage.
+// After admission, adding the zone has a six-minute limit.
 //
 //purpose:construction,condition
 func (f *Fixture) AddZone(ctx context.Context, image string, config ZoneConfig, opts ...testcontainers.ContainerCustomizer) (*Zone, error) {

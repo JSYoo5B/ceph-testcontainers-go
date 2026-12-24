@@ -69,21 +69,19 @@ cluster, err := ceph.Run(ctx, image)
 | Umbrella 21.2.x | Periodic CI on 21.2.1, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.1-<role>` tags; official amd64 requires x86-64-v3 |
 | Squid 19.2.x | Supported on 19.2.7, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.7-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.7` |
 
+Quincy 17.2.8 and Reef 18.2.8 appear in individual observations outside the supported releases.
+
 Support is established on the patch each row names: the repository's
 continuous integration runs its test suites on 20.2.5, 21.2.1 and 19.2.7 (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
 
-- Squid 19.2.6: RGW multisite starts only in a test binary built with the
-  `ceph_bug_79803` tag, because the master gateway refuses a secondary zone's
-  `realm pull` otherwise; see
-  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926),
-  which holds the guidance. When a Periodic sample draws 19.2.6, it builds
-  that cell with the tag and runs `TestMultiClusterRGWMultisite` there next
-  to its sampled tests. The CephFS entries of the known issues that name 19.2.6
-  were run on it and behaved as on 19.2.5. Nothing else of the fixture has
-  been run on 19.2.6, so its other behaviour is untested.
+- On official Squid 19.2.6 images, use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+  The CLI needs `ceph_bug_79803` to pull the realm and the secondary gateway needs `ceph_bug_74579` to forward bucket creation.
+  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926) describes the bridge and host multisite runs and the host topology test.
+  Periodic selects both tags for 19.2.6 cells, including the multisite sample.
+  The CephFS cases recorded there for 19.2.6 behaved as on 19.2.5.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
   19.2.4. Without the first, the fixture looks up the frozen UUID
@@ -153,9 +151,8 @@ are separate compatibility questions. The
 bug-specific path by an explicit bug-ID build tag, never by inferring a fix
 from a release or image-tag suffix, because custom images can contain
 backports without changing the reported release. The
-[registered tags](bug-compatibility.md#registered-tags) list is empty, so no
-build selects such a path; the runtime adaptations described below follow
-the release.
+[registered tags](bug-compatibility.md#registered-tags) are `ceph_bug_74579` and `ceph_bug_79803`.
+Runtime adaptations below follow the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
 This covers persistent RGW pending samples before Ceph 18 and generic
@@ -458,8 +455,7 @@ is the separate [`capture`](capture.md) package.
 
 `DaemonOptions.WithImage` starts one new MON or MGR, and `OSDOptions.WithImage` one new
 OSD, from an image other than the cluster's essential image. They are options of
-`AddMonitor`, `AddManager` and `AddOSD`; see
-Per-daemon images for the full contract.
+`AddMonitor`, `AddManager` and `AddOSD` respectively.
 
 ```golang
 osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage("registry.example/ceph:other"))
@@ -591,8 +587,9 @@ replaces the control and toolkit containers. Reacquire their handles.
 The same cluster now uses the new key for MON, MGR and OSD admin files,
 connection snapshots and future launches. Existing service containers such
 as RGW and MDS retain the old admin file. Commands that use it, including
-`Gateway.Admin`, can fail after rotation. Refresh these services and
-caller-owned copies separately. New services need images that understand
+`Gateway.Admin`, can fail after rotation.
+Quiesce service operations, call `RefreshServiceAdminKeyring` for each running RGW and MDS and restart RGW to reload the key.
+Refresh caller-owned copies separately. New services need images that understand
 aes256k. Startup facts and image defaults stay on Squid 19.2.5 in this example, so explicitly
 select Tentacle with `WithImage` for new OSDs and MON replacements.
 Other credentials, service tickets and cipher policy are outside this step.

@@ -826,18 +826,14 @@ of its own `radosgw-admin` commands differently instead.
 - Not affected: Squid 19.2.5, whose RGW accepts the unsigned header; Squid
   19.2.7, the Squid release CI runs, whose `radosgw-admin` signs it; Tentacle
   20.2.4, which starts a secondary zone although its RGW has the same check.
-- Guidance: for an image of the affected release, build the test binary with
-  the [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) tag, for
-  example `go test -tags=all,ceph_bug_79803`. `multisite.Run` then starts a
-  secondary zone there, and the gateways verify every request, the SUT's
-  included, as the release does. Without the tag `multisite.Run` fails on
-  19.2.6 with the error above. Leave the tag out for every other release.
-- Evidence: `TestMultiClusterRGWMultisite` and `TestHostNetworkRGWMultisite`
-  (`internal/integration/rgw`), in builds with and without the tag; a
-  Periodic sample runs the first on 19.2.5, 19.2.6 and 19.2.7, and builds
-  the 19.2.6 cell with the tag (see
-  [Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing));
-  no case manual.
+- Guidance: for official 19.2.6 images use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+  [ceph_bug_79803](bug-compatibility.md#ceph_bug_79803) changes CLI signing for realm bootstrap.
+  With that tag alone a bucket PUT through the secondary can still return 403.
+  [ceph_bug_74579](bug-compatibility.md#ceph_bug_74579) changes outbound signing on secondary gateways.
+  Incoming request verification stays enabled. Select only the workarounds needed by a custom build.
+- Evidence: `TestMultiClusterRGWMultisite` (bridge) and `TestHostNetworkRGWMultisite` (host) exercised bootstrap with and without the CLI workaround.
+  `TestHostNetworkRGWZonegroupsAndRemovalTopology` exercised forwarding on 19.2.6 with both tags.
+  [Periodic](../contributing/ci.md#selection-evidence-and-failure-routing) selects both for 19.2.6 and samples the bridge test alongside 19.2.5 and 19.2.7.
 
 ### Data sync after a source that did not answer for longer than the sync lease period
 
