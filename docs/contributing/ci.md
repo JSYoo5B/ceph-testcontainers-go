@@ -1043,7 +1043,7 @@ No mode starts native work while a Release matrix run is queued or in progress
 | --- | --- | --- |
 | `sample` | A hybrid draw of release-matrix profiles on three release and image source cells | Every scheduled firing; manual default |
 | `targeted` | Explicit source ref, catalogued patch, image source, profile IDs and optional parent tests/network | Manual failure comparison |
-| `full` | Every required profile/network on every supported release, plus environment checks | Manual only |
+| `full` | Every required profile/network on each Periodic representative, plus environment checks | Manual only |
 | `representative` | Source-owned representative batches with explicit repetitions | Manual only; default one repetition |
 | `storage` | Existing runner-storage qualification | Manual only |
 
@@ -1287,11 +1287,15 @@ classifier. Every execution uses its selected source; an old SHA is not held
 while waiting for coverage. A sample is never proof that current main passed
 every release, source or profile.
 
-Historical patches are catalogued for discovery, not support: Squid
+Discovery and targeted runs cover stable Reef 18.2.0–18.2.8, Squid
 19.2.0–19.2.8, Tentacle 20.2.0–20.2.6 and Umbrella 21.2.0–21.2.2. A draw does not
-add them to `SUPPORTED_RELEASES` or change support policy. Add a newly
-published patch to the inventory to make it eligible; use `targeted` for an
-immediate check. Each cell keeps one release for every role/client.
+change support policy. Reef 18.2.3 was retagged as 18.2.4 before release,
+so the series has eight stable patches. All eight have upstream images.
+The pruned aggregates for 18.2.0, 18.2.1 and 18.2.5–18.2.8 are eligible.
+The inventory marks 18.2.2 and 18.2.4 unavailable pending publication
+evidence for their pruned aggregates. A targeted request for one records that outcome without substituting
+an upstream image. Quincy and older lines are outside both pools.
+Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
 CPU/platform preflight is an environment result, not a Ceph failure.
@@ -1301,7 +1305,8 @@ makes fail on a historical patch stays a failure of that patch's cell.
 Periodic neither excludes it nor turns it into a characterization by its
 release: a known refusal needs the preselected characterization described
 above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
-variant fail at the `eu` bucket create with `503` on Squid 19.2.0 to 19.2.2
+variant fail at the `eu` bucket create through a non-master zonegroup on
+Reef 18.2.8. Squid 19.2.0 to 19.2.2 share the forwarding defect
 ([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)).
 Compare such a failure with the entry before opening an issue: a different
 step, response or release is a new difference.
@@ -1368,9 +1373,15 @@ a current receipt that fails validation stops the report.
 
 ### Supported releases
 
-`SUPPORTED_RELEASES` in `.github/scripts/run_image_matrix.py` lists each
-supported release with its codename and official image tag (Tentacle
-20.2.6, Umbrella 21.2.2 and Squid 19.2.8). The manual-full periodic and candidate `Releases` jobs generate the callers:
+`LINES` in `.github/scripts/run_image_matrix.py` gives each line one
+representative with published role images. The first qualifying row is the
+ordinary default. Candidate and manual Release matrix runs use only rows
+with `qualifies=True` (`SUPPORTED_RELEASES`), currently Tentacle 20.2.6,
+Umbrella 21.2.2 and Squid 19.2.8. Periodic full uses every row, including
+Reef 18.2.8. The separate representative campaign and storage dispatch
+still take a supported release. Targeted runs take an exact inventory patch.
+
+Compare the two full plans offline with these commands.
 
 ```sh
 python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic'
@@ -1383,16 +1394,22 @@ job. The command fails unless every required profile runs on every
 release of the scope exactly once, and `test_scenario_shards.py` checks the
 same offline.
 
-Once ceph-testcontainers-images publishes the `<variant>-<release>-<role>`
-tags, add or update the release row and its official image tag. CI refuses
-releases outside the table. Copy the choices to the `release` options in
-`periodic.yml` and `arm64.yml`, which cannot read the table. For a new major
+For a patch update or new line, check the images repository's
+`image/releases.json` published roles or successful promotion indexes,
+including the official `mgr-modules` role. Build inputs alone do not prove
+publication. Update the representative or add a row in `LINES`. Keep prior
+patches in `.github/ceph-discovery-images.json`, recording each source by
+tag or as `artifact_unavailable`. Keep the `release` choices in `periodic.yml`
+and `arm64.yml` aligned with the qualifying rows. After confirmed EOL,
+set the line's `qualifies` flag to false and update those choices. Keep
+the row and inventory for Periodic full and historical sampling. An
+estimated date never changes the selection. For a new major
 release, also update every release-limited row of the test expectation table
 (see [Release differences](testing.md#release-differences)).
 
 Review a patch update in three groups.
 
-- **Defaults.** If the default changes, update `RELEASE`, both dispatch
+- **Defaults.** If the default changes, update the row order, both dispatch
   defaults and every `inputs.release` fallback, the `tagged-runtime.yml` and
   scenario-images defaults, and the harness aggregate (`defaultImage`).
   Review the go-ceph probe's client and runner images and general examples in
@@ -1530,7 +1547,7 @@ The push reuses the promotion run only when all of this holds:
 | The newest pull request run of `release-matrix.yml` for that head whose latest attempt passed and ran the target's `Release candidate validated` job is of that head branch and repository, and every other job of that attempt succeeded. | Actions API |
 | That attempt's candidate receipt exists, is not expired, and names the same run, attempt, PR, target and head. | Artifact |
 | The receipt's tested commit, read from the repository, has the tree and parents that the receipt records, and they equal the pushed merge's tree and parents. | Repository API |
-| The receipt's coverage digest equals the digest that `Releases` computed for the pushed tree. | This run |
+| The receipt's coverage digest, cell and caller counts and image references match the pushed tree's `Releases` report. | This run |
 | The evidence file is the one that the receipt records, and it has exactly one unaltered history row for every runtime job that the latest attempt stands for: a job carried over from an earlier attempt by the row of the job that executed it. Each row is of this run and the tested commit, has complete records and a passed cleanup check, names the images it ran if it needed Ceph, and either passed or failed only its native phase and passed its one retry, by the retry's own report and the job's retry step. | Artifact and Actions API |
 
 A live receipt therefore never qualifies a run by itself. Without the

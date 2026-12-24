@@ -75,7 +75,12 @@ require separate measurements for each patch. None of 19.2.8, 20.2.6 or
 RGW incremental sync timing. Use the releases listed in those guides for
 these options.
 
-Quincy 17.2.8 and Reef 18.2.8 appear in individual observations outside the supported releases.
+Periodic full also plans Reef 18.2.8 for compatibility checks. Targeted runs
+and discovery cover the eight stable Reef patches from 18.2.0 to 18.2.8
+(18.2.3 was retagged as 18.2.4). Reef stays outside release qualification.
+The [non-master zonegroup bucket creation failure](known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)
+on 18.2.8 remains a known issue. Quincy 17.2.8 appears only in historical
+observations and separate experiments.
 
 Support is established on the patch each row names: the repository's
 continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see
