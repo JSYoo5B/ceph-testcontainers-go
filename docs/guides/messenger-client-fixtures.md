@@ -18,6 +18,18 @@ readiness, not a client's protocol implementation.
 
 Run `TestTentacleHeldSessionRecovery` locally with the 20.2.5 essential,
 client, cephfs and rgw images. See the [local command](../../internal/integration/messenger_tentacle_recovery_test.go).
+The regression stops all MONs for 15 s, uses 48 s MON and service tickets
+and keeps one librados handle idle for 98 s before and after the outage.
+The longer lifetime leaves time to reconnect. The held client limits
+`mon_client_hunt_interval_max_multiple` to 3.375 so that a pending hunt
+timer delays the next check by at most 10.125 s at the 3 s base interval.
+
+For the timing diagnostic, prefix the same command with
+`CEPH_TEST_TENTACLE_RECOVERY=short-tickets`. It keeps the 15 s outage,
+12 s tickets, 26 s idle intervals and native hunt defaults. A refusal on
+reconnect or a delayed refresh can strand the held session even when
+fresh commands work. Both modes fail on a lost or replaced session.
+
 The supported releases accepted by `/ci run messenger_tentacle_recovery`
 exclude 20.2.5. On those releases the fixture skips and the runner reports
 `incomplete-skipped-fixture` before testing recovery.
