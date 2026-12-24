@@ -15,7 +15,7 @@ then passes that reference to `Run` or supplies role images through
 supplies every role and every tool the module runs, and the examples use it:
 
 ```text
-quay.io/ceph/ceph:v20.2.5
+quay.io/ceph/ceph:v20.2.6
 ```
 
 This repository's own tests use a different source to save pull time and
@@ -57,7 +57,7 @@ it starts each container, so any image that meets the
 [requirements](#role-images) can be selected.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 ```
 
@@ -65,14 +65,20 @@ cluster, err := ceph.Run(ctx, image)
 
 | Release | Status | Tested image |
 | --- | --- | --- |
-| Tentacle 20.2.x | Repository test default; every feature on 20.2.5. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.5-all` aggregate and the `official-20.2.5-<role>` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.1, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.1-<role>` tags; official amd64 requires x86-64-v3 |
-| Squid 19.2.x | Supported on 19.2.7, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.7-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.7` |
+| Tentacle 20.2.x | Repository test default on 20.2.6. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.6-all` aggregate and the `official-20.2.6-<role>` role tags |
+| Umbrella 21.2.x | Periodic CI on 21.2.2, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.2-<role>` tags; official amd64 requires x86-64-v3 |
+| Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.8-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
+
+The [sizing models](ceph-preflight.md) and [daemon timing profiles](daemon-timing.md)
+require separate measurements for each patch. None of 19.2.8, 20.2.6 or
+21.2.2 qualifies for sizing, CephFS directory pins, RBD journal polling or
+RGW incremental sync timing. Use the releases listed in those guides for
+these options.
 
 Quincy 17.2.8 and Reef 18.2.8 appear in individual observations outside the supported releases.
 
 Support is established on the patch each row names: the repository's
-continuous integration runs its test suites on 20.2.5, 21.2.1 and 19.2.7 (see
+continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
@@ -107,14 +113,14 @@ listed by service in [Known release issues](known-release-issues.md).
 To run against Squid, pass a Squid image to `Run`:
 
 ```golang
-cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.7")
+cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.8")
 ```
 
 ## Detecting the release at run time
 
 Right after the first MON starts, `Run` executes `ceph --version` in the
 first MON's essential image. The snapshot returned by `ceph.FactsOf(cluster)`
-includes that release in `CephVersion` (for example, `"20.2.5"`). The fixture
+includes that release in `CephVersion` (for example, `"20.2.6"`). The fixture
 uses it to choose commands that differ between releases.
 
 Where tools reveal a feature, the fixture checks them directly so that
@@ -231,7 +237,7 @@ if err != nil { t.Fatal(err) }
 Use matching Ceph releases. The published role images are the
 `<variant>-<release>-<role>` tags of
 `ghcr.io/jsyoo5b/ceph-testcontainers-images`, for example
-`official-20.2.5-essential`; this repository keeps no digest list of them.
+`official-20.2.6-essential`; this repository keeps no digest list of them.
 The deprecated `ceph.DefaultImage` names the official-derived aggregate
 `official-20.2.4-all`.
 
@@ -463,7 +469,7 @@ if err != nil {
 	t.Fatal(err)
 }
 // osd.Image() is "registry.example/ceph:other"; the cluster's default essential image is unchanged.
-release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.5"
+release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.6"
 ```
 
 Read this scope before relying on it:

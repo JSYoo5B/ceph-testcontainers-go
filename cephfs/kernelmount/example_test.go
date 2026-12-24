@@ -25,7 +25,7 @@ import (
 func ExampleRun() {
 	// A consumer bind holds the mount. Register all non-nil handles,
 	// including partial starts, so the SUT is removed first.
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var mounts mountCleanup
@@ -117,7 +117,7 @@ func release(c testcontainers.Container) bool {
 // without aes256k support can decode, and returns its filesystem and client
 // image.
 func tenantCluster(ctx context.Context) (*cephfs.Container, *cephfs.Filesystem, string) {
-	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	if err != nil {
 		if cluster != nil {
 			release(cluster)

@@ -169,18 +169,19 @@ func regionalQuorum(t *testing.T, ctx context.Context, client testcontainers.Con
 	want := slices.DeleteFunc([]string{"a", "b", "c"}, func(z string) bool { return z == missing })
 	for {
 		code, out, err := regionalExec(ctx, client, "ceph", "--connect-timeout", "6", "status", "-f", "json")
+		// The status summary can list standby names as strings. Only mgr
+		// dump supplies the manager records used for this assertion.
 		var status struct {
-			Quorum  []string `json:"quorum_names"`
-			Manager struct {
-				Active    string `json:"active_name"`
-				Available bool
-				Standbys  []struct{ Name string }
-			} `json:"mgrmap"`
+			Quorum []string `json:"quorum_names"`
+		}
+		var m struct {
+			Active    string `json:"active_name"`
+			Available bool
+			Standbys  []struct{ Name string }
 		}
 		mgrCode, mgrOut, mgrErr := regionalExec(ctx, client, "ceph", "--connect-timeout", "6", "mgr", "dump", "-f", "json")
-		if err == nil && code == 0 && json.Unmarshal([]byte(out), &status) == nil && mgrErr == nil && mgrCode == 0 && json.Unmarshal([]byte(mgrOut), &status.Manager) == nil {
+		if err == nil && code == 0 && json.Unmarshal([]byte(out), &status) == nil && mgrErr == nil && mgrCode == 0 && json.Unmarshal([]byte(mgrOut), &m) == nil {
 			slices.Sort(status.Quorum)
-			m := status.Manager
 			if slices.Equal(status.Quorum, want) && m.Available && m.Active != "" && m.Active != old && m.Active != missing && (missing != "" || len(m.Standbys) == 1 && m.Standbys[0].Name != m.Active) {
 				t.Logf("quorum %v active %s standbys %v", status.Quorum, m.Active, m.Standbys)
 				return m.Active
@@ -188,7 +189,7 @@ func regionalQuorum(t *testing.T, ctx context.Context, client testcontainers.Con
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("want quorum %v: %+v %v %s", want, status, err, out+mgrOut)
+			t.Fatalf("want quorum %v: status (%d, %v) %s, mgr dump (%d, %v) %s", want, code, err, out, mgrCode, mgrErr, mgrOut)
 		case <-time.After(2 * time.Second):
 		}
 	}

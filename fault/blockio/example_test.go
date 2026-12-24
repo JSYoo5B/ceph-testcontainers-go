@@ -9,7 +9,7 @@ import (
 )
 
 func ExampleRun() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	// HelperImage is the published helper; any image that meets its contract works.
 	backend, err := blockio.Run(ctx, blockio.HelperImage, blockio.WithConfig(blockio.Config{Size: 1 << 30}))

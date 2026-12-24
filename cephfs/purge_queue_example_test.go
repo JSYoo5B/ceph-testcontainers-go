@@ -11,7 +11,7 @@ import (
 // advance Executed without ever appearing in an Executing sample.
 func ExampleFilesystem_MDSPurgeQueue() {
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.5")
+	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.6")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

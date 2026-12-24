@@ -224,6 +224,10 @@ func CephFSDirectoryKeys(ctx context.Context, source *ceph.Container, filesystem
 		if strings.HasPrefix(line, "instance_") {
 			continue
 		}
+		// A peer's sync statistics do not register a directory.
+		if suffix, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "sync_stat/"); ok && suffix != "" {
+			continue
+		}
 		if !strings.HasPrefix(line, "dir_map_/") {
 			return nil, errors.New("unexpected mirror index key")
 		}

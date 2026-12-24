@@ -135,7 +135,7 @@ For example, this file supplies every role from one image and requests a named T
 ```json
 {
   "Version": 1,
-  "Images": {"Set": {"All":"quay.io/ceph/ceph:v20.2.5"}},
+  "Images": {"Set": {"All":"quay.io/ceph/ceph:v20.2.6"}},
   "Network": {"HostNetwork":true, "HostAddress":"127.0.0.1"},
   "ConfigFiles": [{"Ref":"site"}],
   "RGW": [{"Name":"objects","TLS":"listener"}],

@@ -7,7 +7,7 @@ import (
 )
 
 func ExampleOSDStorage_WithStartupBenchmark() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).
 		WithStartupBenchmark(ceph.OSDBenchmarkSkip)

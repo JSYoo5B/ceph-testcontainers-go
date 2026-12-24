@@ -14,7 +14,7 @@ import (
 // then advances the test while the SUT keeps its mount. This example is
 // compiled, not run.
 func ExampleFilesystem_WatchMDSs() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image, cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1}))
 	if cluster != nil {

@@ -69,11 +69,11 @@ import (
 
 // Role images of one release. Pick the release your SUT supports.
 const (
-	essentialRef  = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential"
-	clientRef     = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client"
-	rgwRef        = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rgw"
-	mgrModulesRef = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-mgr-modules"
-	officialRef   = "quay.io/ceph/ceph:v20.2.4"
+	essentialRef  = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-essential"
+	clientRef     = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-client"
+	rgwRef        = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-rgw"
+	mgrModulesRef = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-mgr-modules"
+	officialRef   = "quay.io/ceph/ceph:v20.2.6"
 )
 
 func startCluster(t *testing.T, ctx context.Context, mgrImage string, config ceph.ClusterConfig, opts ...testcontainers.ContainerCustomizer) *ceph.Container {

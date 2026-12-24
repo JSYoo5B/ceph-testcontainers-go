@@ -30,7 +30,7 @@ fits.
 4. **Run the SUT.** The registered cleanup does the rest.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 finalization, ferr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})
 if err != nil { // a partially started cluster is still finalized

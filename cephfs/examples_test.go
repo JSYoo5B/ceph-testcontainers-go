@@ -56,7 +56,7 @@ func ExampleFilesystem_WaitReady_select() {
 // observation error before interpreting zero, even on a fresh filesystem.
 func ExampleFilesystem_PendingSubvolumeDeletions() {
 	ctx := context.Background()
-	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.5")
+	cluster, err := cephfs.Run(ctx, "quay.io/ceph/ceph:v20.2.6")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

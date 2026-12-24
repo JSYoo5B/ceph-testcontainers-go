@@ -8,7 +8,7 @@ policy picks, what it does when the cross-zone path is slow or gone. It is
 opt-in; a cluster without `WithZoneConfig` has no zones and no boundary.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 layout := ceph.ClusterConfig{}.WithInitialOSDs(
 	ceph.OSDConfig{Zone: "a", Host: "a-0"}, ceph.OSDConfig{Zone: "a", Host: "a-1"},
@@ -152,7 +152,7 @@ layout := ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).
     WithInitialOSDs(ceph.OSDConfig{Zone: "a", Host: "host-a"},
         ceph.OSDConfig{Zone: "b", Host: "host-b"}, ceph.OSDConfig{Zone: "c", Host: "host-c"}).
     WithPoolDefaults(3, 2)
-cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithZoneConfig(zones),
+cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithZoneConfig(zones),
     ceph.WithClusterConfig(layout), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

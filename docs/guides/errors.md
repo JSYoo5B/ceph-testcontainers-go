@@ -66,7 +66,7 @@ The narrower errors of the module belong to a category:
 Both forms match:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithHostNetwork())
 testcontainers.CleanupContainer(t, cluster)
 switch {

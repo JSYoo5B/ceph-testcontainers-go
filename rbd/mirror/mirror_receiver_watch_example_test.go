@@ -16,7 +16,7 @@ import (
 // the test; it proves election only, not that any image replays. This example
 // is compiled, not run.
 func ExampleContainer_WatchReceivers() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	source, err := rbd.Run(ctx, image)
 	if source != nil {

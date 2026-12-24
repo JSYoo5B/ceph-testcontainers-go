@@ -83,7 +83,7 @@ func ExampleObserve_kernelClients() {
 		Capabilities: []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS},
 		Filesystem:   krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"},
 		Level:        preflight.LevelHelper,
-		Images:       preflight.Images{Ceph: "quay.io/ceph/ceph:v20.2.5"},
+		Images:       preflight.Images{Ceph: "quay.io/ceph/ceph:v20.2.6"},
 	})
 	if err != nil {
 		fmt.Println("preflight incomplete:", err)

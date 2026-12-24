@@ -75,7 +75,7 @@ Each runtime workflow also has a `Plan` job.
 
 ### Pull request scope
 
-A feature pull request to `develop` runs, on Tentacle 20.2.5 role images and in each batch's
+A feature pull request to `develop` runs, on Tentacle 20.2.6 role images and in each batch's
 default [network mode](#network-modes):
 - Code checks, for every change;
 - Docker checks and every `short` batch. With the `ci:selected-batches`
@@ -502,14 +502,14 @@ A collaborator can run chosen runtime batches on a pull request by commenting:
 ```
 
 For example, `/ci run rbd_mirror_bandwidth network_faults on squid` runs two
-batches on Squid 19.2.7 role images. The run is added beside the usual checks.
+batches on Squid 19.2.8 role images. The run is added beside the usual checks.
 
 - **Names.** A batch (`network_faults`), category and batch
   (`short/network_faults`), profile name
   (`short/network_faults/internal-integration`) or profile ID, separated by
   blanks or commas. Any runtime category and the optional batches are
   allowed; `code` batches are refused. Duplicates run once.
-- **Releases.** After `on`: a release (`20.2.5`), a codename (`tentacle`,
+- **Releases.** After `on`: a release (`20.2.6`), a codename (`tentacle`,
   `squid`) or `all`. Without `on`, the current release. Each batch runs in its
   default network mode.
 - **Validation.** Names are checked against the head commit's planner
@@ -1288,7 +1288,7 @@ while waiting for coverage. A sample is never proof that current main passed
 every release, source or profile.
 
 Historical patches are catalogued for discovery, not support: Squid
-19.2.0–19.2.7, Tentacle 20.2.0–20.2.5 and Umbrella 21.2.0–21.2.1. A draw does not
+19.2.0–19.2.8, Tentacle 20.2.0–20.2.6 and Umbrella 21.2.0–21.2.2. A draw does not
 add them to `SUPPORTED_RELEASES` or change support policy. Add a newly
 published patch to the inventory to make it eligible; use `targeted` for an
 immediate check. Each cell keeps one release for every role/client.
@@ -1315,7 +1315,7 @@ malformed schedule removal with empty and populated schedules for both
 one removal path. It asserts the refusal with a schedule present and preserves
 native exit codes and unchanged-state controls in the durable receipt:
 characterizing an old success on invalid input is not claiming that behavior is
-correct. A cell on 19.2.5/19.2.6/19.2.7 also runs the RGW multisite bootstrap
+correct. A cell on 19.2.5/19.2.6/19.2.7/19.2.8 also runs the RGW multisite bootstrap
 contract (`TestMultiClusterRGWMultisite`).
 
 A patch whose official images carry a registered Ceph bug compiles every
@@ -1370,7 +1370,7 @@ a current receipt that fails validation stops the report.
 
 `SUPPORTED_RELEASES` in `.github/scripts/run_image_matrix.py` lists each
 supported release with its codename and official image tag (Tentacle
-20.2.5, Umbrella 21.2.1 and Squid 19.2.7). The manual-full periodic and candidate `Releases` jobs generate the callers:
+20.2.6, Umbrella 21.2.2 and Squid 19.2.8). The manual-full periodic and candidate `Releases` jobs generate the callers:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic'
@@ -1416,7 +1416,7 @@ here. The next job that pulls the tag uses it.
 
 - `image_references` in `.github/scripts/run_image_matrix.py` names the
   images: `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-  with `all` for the aggregate. The internal test aggregate uses `official-20.2.5-all`.
+  with `all` for the aggregate. The internal test aggregate uses `official-20.2.6-all`.
 - Each runtime job pulls the tags of the roles that its batch declares
   (`image_roles`) and runs the tests by those tags. A role that no selected
   batch uses, such as the optional `mgr-modules` when its tag is
@@ -1710,7 +1710,7 @@ not count as a matrix execution for the gate, and has its own concurrency
 group.
 
 ```sh
-gh workflow run "Periodic" -f mode=representative -f repetitions=5 -f release=19.2.7
+gh workflow run "Periodic" -f mode=representative -f repetitions=5 -f release=19.2.8
 gh workflow run "Periodic" -f mode=representative -f ref=<commit>
 ```
 
@@ -1734,7 +1734,7 @@ that runner.
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --architecture-cohort --goarch arm64 --output plan.json
-gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.1]
+gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.2]
 ```
 
 The workflow calls the template with `category: architecture` and
@@ -1954,7 +1954,7 @@ here.
    ```
 
 `<id>` is the matrix entry's profile ID, `<release>` the Ceph release such as
-`20.2.5`, and a repeated campaign entry adds `-r<n>`.
+`20.2.6`, and a repeated campaign entry adds `-r<n>`.
 
 | Artifact | Contents |
 | --- | --- |

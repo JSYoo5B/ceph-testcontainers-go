@@ -24,7 +24,7 @@ func ExampleDecode() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5", opt)
+	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.6", opt)
 	if cluster != nil {
 		defer func() {
 			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)

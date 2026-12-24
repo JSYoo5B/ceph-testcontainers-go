@@ -47,7 +47,7 @@ quotas) stays in [`rgw`](rgw.md), accounts in
    `*Fixture` returned with an error must still be terminated.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 ms, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 	SourceZone: "east", DestinationZone: "west",
@@ -241,7 +241,7 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   `DestinationOwner` with `ceph.ErrUnsupported` before creating the pipe.
   Those gateways change the replica owner but retain the source ACL grants.
   Omitting `DestinationOwner` preserves the source ACL and owner.
-- Releases: Tentacle 20.2.5 is the default. On Squid use 19.2.7; 19.2.6
+- Releases: Tentacle 20.2.6 is the default. On Squid use 19.2.8; 19.2.6
   starts a secondary zone only in a test binary built with the
   `ceph_bug_79803` tag (see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).

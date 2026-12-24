@@ -38,7 +38,7 @@ package starts no container. See
    After `Clone.Cancel`, check the terminal status before removing a partial clone.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

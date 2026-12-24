@@ -70,6 +70,10 @@ func decodeDirectoryKeys(data []byte) (map[string]bool, error) {
 		if strings.HasPrefix(key, "instance_") && len(key) > len("instance_") {
 			continue
 		}
+		// Umbrella stores per-peer sync statistics alongside directory policy.
+		if suffix, ok := strings.CutPrefix(key, "sync_stat/"); ok && suffix != "" {
+			continue
+		}
 		directory, ok := strings.CutPrefix(key, "dir_map_")
 		if !ok {
 			return nil, cephFSObserveGuard("unexpected CephFS mirror index key")

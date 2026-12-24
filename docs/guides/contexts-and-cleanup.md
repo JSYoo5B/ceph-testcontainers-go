@@ -396,7 +396,7 @@ call it before checking the error: a non-nil cluster returned with an error
 still needs to be terminated.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 source, err := ceph.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, source)
 if err != nil {
@@ -430,7 +430,7 @@ if err != nil {
 it up with `t.Cleanup`:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 site, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 }))
@@ -816,7 +816,7 @@ var shared *ceph.Container
 
 func TestMain(m *testing.M) {
 
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if err != nil {

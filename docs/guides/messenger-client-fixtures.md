@@ -16,9 +16,15 @@ readiness, not a client's protocol implementation.
 
 ## Profiles
 
+Run `TestTentacleHeldSessionRecovery` locally with the 20.2.5 essential,
+client, cephfs and rgw images. See the [local command](../../internal/integration/messenger_tentacle_recovery_test.go).
+The supported releases accepted by `/ci run messenger_tentacle_recovery`
+exclude 20.2.5. On those releases the fixture skips and the runner reports
+`incomplete-skipped-fixture` before testing recovery.
+
 | Profile input | Values | Fixture options | Proven by |
 | --- | --- | --- | --- |
-| Image | Tentacle 20.2.5, Tentacle 20.2.3 | `ceph.Run(ctx, image, ...)` | 20.2.5 by default, required for the held-session comparison. `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
+| Image | Tentacle 20.2.6, 20.2.5 and 20.2.3 | `ceph.Run(ctx, image, ...)` | 20.2.6 by default. The held-session comparison requires 20.2.5. `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
 | Messenger v1 | never bound or advertised | `NetworkConfig.WithMessengerMode(MessengerV2Only)`, or `MessengerV2Secure` | every profile |
 | Monitors | three | `ClusterConfig.WithMonitorCount(3)` | every profile |
 | Managers | two | `ClusterConfig.WithManagerCount(2)` | every profile but the next |

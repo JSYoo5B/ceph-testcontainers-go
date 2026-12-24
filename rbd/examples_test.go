@@ -12,7 +12,7 @@ import (
 // WithPools replaces the default pool selection. Wait for PG peering
 // before issuing I/O against the selected pool.
 func ExampleRun() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	// Without WithPools, Run creates and initializes the replicated pool rbd.
 	cluster, err := rbd.Run(ctx, image,
@@ -39,7 +39,7 @@ func ExampleRun() {
 // The rbd application label alone does not initialize pool metadata.
 // Initialize the pool before creating a namespace.
 func ExampleInitPool() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "images", Application: "rbd"})),

@@ -105,7 +105,7 @@ The shared triggers and the tag runner are described in [Running an experiment c
 
 ```sh
 python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
-  --release 20.2.5 --roles essential,client,cephfs --prepare-only \
+  --release 20.2.6 --roles essential,client,cephfs --prepare-only \
   --output-dir artifacts/role-preparation
 # export CEPH_TEST_ESSENTIAL_IMAGE, CEPH_TEST_CLIENT_IMAGE and
 # CEPH_TEST_CEPHFS_IMAGE from artifacts/role-preparation/summary.json
@@ -113,7 +113,7 @@ CGO_ENABLED=0 go test -tags all,cephfs_fscrypt -count=1 -v -timeout=30m \
   -run '^TestCephFSFscrypt$' ./internal/integration/experiments/cephfs_fscrypt
 ```
 
-On 20.2.5 the kernel client is outside the established cohorts.
+On 20.2.6 the kernel client is outside the established cohorts.
 Expect `FSCRYPT_UNESTABLISHED` for the cohort-specific observations described below.
 
 Or run the batch as CI does:

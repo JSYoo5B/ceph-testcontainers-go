@@ -10,7 +10,7 @@ import (
 // Select an acting primary before injecting a fault. The object need
 // not exist yet. Use a separate client to test the effects of the fault.
 func ExamplePool_ObjectPlacement() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	if cluster != nil {
@@ -33,7 +33,7 @@ func ExamplePool_ObjectPlacement() {
 }
 
 func ExampleObserver_CRUSHHierarchy() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	if cluster != nil {

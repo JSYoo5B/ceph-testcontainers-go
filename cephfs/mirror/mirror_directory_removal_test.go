@@ -1141,12 +1141,17 @@ func TestCephFSDirectoryPolicyOperationsWithoutDirectoryList(t *testing.T) {
 }
 
 func TestDecodeDirectoryKeys(t *testing.T) {
-	for _, invalid := range []string{"foreign", "dir_map_/a\nb", "dir_map_/a/../b", "dir_map_/a\ndir_map_/a", "dir_map_"} {
+	for _, invalid := range []string{"foreign", "sync_stat/", "sync_stats/fs/peer/a", "dir_map_/a\nb", "dir_map_/a/../b", "dir_map_/a\ndir_map_/a", "dir_map_"} {
 		if _, err := decodeDirectoryKeys([]byte(invalid)); !errors.Is(err, errCephFSObservationGuard) {
 			t.Errorf("accepted %q: %v", invalid, err)
 		}
 	}
-	for raw, count := range map[string]int{"": 0, "instance_42\ndir_map_/a\n": 1} {
+	for raw, count := range map[string]int{
+		"":                            0,
+		"instance_42\ndir_map_/a\n":   1,
+		"sync_stat/fs/peer/removed\n": 0,
+		"dir_map_/a\nsync_stat/fs/peer/a\nsync_stat/fs/peer/b\n": 1,
+	} {
 		got, err := decodeDirectoryKeys([]byte(raw))
 		if err != nil || len(got) != count || count == 1 && !got["/a"] {
 			t.Fatalf("%q: %v, %v", raw, got, err)
