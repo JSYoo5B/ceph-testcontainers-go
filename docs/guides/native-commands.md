@@ -568,20 +568,28 @@ these distributions.
 
 ## Daemon admin sockets
 
-For MON, MGR and OSD daemons, use the `AdminSocket` method of
-`MonitorContainer`, `ManagerContainer` and `OSDContainer` (see
-AdminSocket). It reaches the socket of any
-owned daemon whatever its image, without the Messenger or Cephx:
+Use `AdminSocket` on an owned `MonitorContainer`, `ManagerContainer`,
+`OSDContainer` or `cephfs.MDS` to reach its local socket without the
+Messenger or Cephx:
 
 ```golang
 status, err := osd.AdminSocket(ctx, "status") // osd is the *ceph.OSDContainer of osd.0
 ```
 
-The handle keeps topology admission until the admin command returns.
+MON, MGR and OSD commands run in the control container over a shared run
+directory. An MDS command runs in the MDS container, whose image must
+include `ceph` and `python3`. The `cephfs` role image includes both.
+A paused MON, MGR or OSD can leave the CLI waiting until its deadline.
+A paused or stopped MDS is refused before dispatch. If it pauses or stops
+during a command, cleanup may need the container to resume or be removed.
+
+The cluster registers each command before releasing the topology lock.
 A command whose termination cannot be confirmed remains registered against
 the daemon instance. Its error contains `*ceph.NativeCommandUnstoppedError`;
-call `Stop` with a fresh context to retry cleanup. Removal, MON replacement
-and cluster termination also settle registered commands before proceeding.
+call `Stop` with a fresh context to retry cleanup. MON replacement, daemon
+removal (including MDS removal) and cluster termination also settle
+registered commands. Removal fences the instance against new commands,
+including `RunNativeCommand`, even if a later removal step fails.
 
 `ceph tell` from the control container works for MON, MGR, OSD and MDS
 daemons, but travels over the Messenger like any client request:
@@ -597,8 +605,8 @@ that is the daemon's image. The project's role images include the CLI:
 essential for MON, MGR and OSD, cephfs for MDS and `cephfs-mirror`, rbd-aux
 for `rbd-mirror`, and rgw for gateways (see
 [Role images](releases-and-images.md#role-images)). A custom daemon image may
-lack it. `AdminSocket` does not depend on the daemon's image, because it runs
-the CLI in the control container.
+lack it. Only the MON, MGR and OSD `AdminSocket` methods are independent of
+the daemon image.
 
 | Daemon | Socket inside its container | Handle |
 | --- | --- | --- |
@@ -736,7 +744,7 @@ out, err = cluster.Ceph(ctx, "tell", "mds."+fs.FilesystemName+":0", "dump_ops_in
 _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID from MDSStatus
 ```
 
-- Each MDS has its admin socket at `/var/run/ceph/ceph-mds.<DaemonName>.asok`. It runs
+- Use `mds.AdminSocket(ctx, "session", "ls")` for local sessions. The MDS runs
   with `--mds-cache-memory-limit 134217728` (128 MiB) on its command line, so
   central configuration cannot change that option.
 - CephFS mirror policy and assignment are `fs snapshot mirror ls`, `dirmap`,
