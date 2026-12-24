@@ -322,7 +322,7 @@ func TestVerificationOrdinaryRunIsClean(t *testing.T) {
 	if _, ok := fx.docker.logOptions["cli"]; ok {
 		t.Fatal("the control container was read as a source")
 	}
-	if len(report.Notes) == 0 || report.Images.Essential == "" || report.Cluster != "cluster-id" {
+	if !strings.Contains(strings.Join(report.Notes, " "), "mode=non-blocking") || report.Images.Essential == "" || report.Cluster != "cluster-id" {
 		t.Fatalf("report %+v", report)
 	}
 }
