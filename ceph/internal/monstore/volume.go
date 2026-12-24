@@ -106,6 +106,9 @@ type volumeDocker interface {
 // volume per MON and no helper container (docs/internals/mon-volume-storage.md,
 // "Ownership model").
 type Volume struct {
+	// ClassifyConfirmation marks Docker failures after a removal was dispatched.
+	ClassifyConfirmation func(context.Context, error) error
+
 	mon, name, owner, createdAt string
 	Phase                       Phase
 	// createRequested is set before the create call. A planned record with it
@@ -121,6 +124,13 @@ type Volume struct {
 	Endpoint  *Endpoint
 	hold      EndpointHold
 	newClient func(context.Context) (volumeDocker, error)
+}
+
+func (s *Volume) confirmError(ctx context.Context, err error) error {
+	if s.ClassifyConfirmation != nil {
+		return s.ClassifyConfirmation(ctx, err)
+	}
+	return err
 }
 
 func newVolume(mon string) *Volume {
@@ -266,21 +276,21 @@ func (s *Volume) confirmGone(ctx context.Context, afterScan bool) (err error) {
 	}
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return s.confirmError(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, s.confirmError(ctx, docker.Close())) }()
 	if !s.Attachment.pending {
 		_, err := docker.ContainerInspect(ctx, s.Attachment.ID, mobycl.ContainerInspectOptions{})
 		if err == nil {
 			return fmt.Errorf("MON %s store container %.12s still exists", s.mon, s.Attachment.ID)
 		}
 		if !errdefs.IsNotFound(err) {
-			return fmt.Errorf("inspect MON %s store container: %w", s.mon, err)
+			return fmt.Errorf("inspect MON %s store container: %w", s.mon, s.confirmError(ctx, err))
 		}
 	}
 	users, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("volume", s.name)})
 	if err != nil {
-		return fmt.Errorf("list the users of MON %s store volume: %w", s.mon, err)
+		return fmt.Errorf("list the users of MON %s store volume: %w", s.mon, s.confirmError(ctx, err))
 	}
 	if len(users.Items) != 0 {
 		return fmt.Errorf("MON %s store volume is used by %d container(s)", s.mon, len(users.Items))

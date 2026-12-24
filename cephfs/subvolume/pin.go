@@ -341,8 +341,11 @@ func checkPinTarget(ctx context.Context, fs *fsbase.Core, fsID int64, target pin
 		return "", servicehook.Invalid(errors.New("directory pin target must remain a confirmed owned resource"))
 	}
 	state, err := fs.ReadNativePools(ctx)
-	if err != nil || state.ID != fsID {
-		return "", errors.Join(err, errors.New("filesystem identity changed during directory pin operation"))
+	if err != nil {
+		return "", err
+	}
+	if state.ID != fsID {
+		return "", fsbase.IdentityRefusal("filesystem identity changed during directory pin operation")
 	}
 	identity := target.identity
 	if target.group {

@@ -39,7 +39,7 @@ func (v *Namespace) WaitReplayReady(ctx context.Context, imageName string) (Imag
 		return ImageStatus{}, scopedRBDImageError(ctx, err)
 	}
 	if v == nil || v.owner == nil || v.scope.binding == nil {
-		return ImageStatus{}, rbdImageGuardError("RBD namespace binding is unavailable")
+		return ImageStatus{}, rbdImageRefusal("RBD namespace binding is unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -84,7 +84,7 @@ func (v *Namespace) imageStatus(ctx context.Context, imageName string, previous 
 		return result, previous, scopedRBDImageError(ctx, err)
 	}
 	if v == nil || v.owner == nil || v.scope.binding == nil {
-		return result, previous, rbdImageGuardError("RBD namespace binding is unavailable")
+		return result, previous, rbdImageRefusal("RBD namespace binding is unavailable")
 	}
 	observation := rbdobservation.Begin(ctx, "namespace-image")
 	var cancel context.CancelFunc = func() {}

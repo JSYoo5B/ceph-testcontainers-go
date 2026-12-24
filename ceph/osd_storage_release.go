@@ -43,7 +43,7 @@ type ownedStorageRelease struct {
 func (r ownedStorageRelease) run(ctx context.Context) (err error) {
 	if *r.helper != nil {
 		if err := (*r.helper).Terminate(ctx, testcontainers.StopTimeout(time.Second)); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate %s: %w", r.helperName, err)
+			return fmt.Errorf("terminate %s: %w", r.helperName, classifyDispatched(ctx, err))
 		}
 		*r.helper = nil
 	}
@@ -52,7 +52,7 @@ func (r ownedStorageRelease) run(ctx context.Context) (err error) {
 	}
 	docker, err := r.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { err = errors.Join(err, docker.Close()) }()
 	inspected, err := docker.VolumeInspect(ctx, r.name, mobycl.VolumeInspectOptions{})

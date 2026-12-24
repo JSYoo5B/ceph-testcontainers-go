@@ -131,7 +131,7 @@ func (w *ReceiverWatch) Stop() error {
 //purpose:observation
 func (m *Container) WatchReceivers(ctx context.Context, cfg ceph.WatchConfig, expectedDaemons ...string) (*ReceiverWatch, error) {
 	if m == nil {
-		return nil, rbdReceiverGuard("RBD receiver fixture is unavailable")
+		return nil, rbdReceiverRefusal("RBD receiver fixture is unavailable")
 	}
 	settings, err := servicehook.WatchSettings(receiverWatchOperation, cfg, receiverWatchDefaultInterval)
 	if err != nil {
@@ -153,7 +153,7 @@ func (m *Container) WatchReceivers(ctx context.Context, cfg ceph.WatchConfig, ex
 //purpose:observation
 func (v *Namespace) WatchReceivers(ctx context.Context, cfg ceph.WatchConfig, expectedDaemons ...string) (*ReceiverWatch, error) {
 	if v == nil || v.owner == nil || v.scope.binding == nil {
-		return nil, rbdReceiverGuard("RBD namespace binding is unavailable")
+		return nil, rbdReceiverRefusal("RBD namespace binding is unavailable")
 	}
 	settings, err := servicehook.WatchSettings(receiverWatchOperation, cfg, receiverWatchDefaultInterval)
 	if err != nil {

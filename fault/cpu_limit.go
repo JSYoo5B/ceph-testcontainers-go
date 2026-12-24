@@ -323,7 +323,7 @@ func (lease *CPULimitLease) Restore(ctx context.Context) error {
 	// kernel. Any other state is foreign.
 	partial := lease.restoring && (now.matches(plan.restored, plan.appliedMax) || now.matches(plan.baseline, plan.appliedMax))
 	if !partial && !now.matches(plan.applied, plan.appliedMax) && !now.matches(plan.applied, plan.restoredMax) {
-		return fmt.Errorf("the container's CPU settings changed outside the lease and are not overwritten: engine %s, kernel %s", now.settings, now.kernel)
+		return servicehook.Invalid(fmt.Errorf("the container's CPU settings changed outside the lease and are not overwritten: engine %s, kernel %s", now.settings, now.kernel))
 	}
 	lease.restoring = true
 	result, updateErr := docker.ContainerUpdate(ctx, lease.id, mobycl.ContainerUpdateOptions{Resources: plan.restore.resources()})

@@ -26,11 +26,11 @@ import (
 // invalid function left. The map is the one record of the counts: a change
 // that adds or removes a classified refusal updates its package's value.
 var invalidCallSites = map[string]int{
-	"rbd": 34, "cephfs": 66, "rgw": 75,
-	"cephfs/subvolume": 78, "cephfs/quiesce": 10, "cephfs/internal/fsbase": 10,
-	"cephfs/session": 9, "cephfs/snapschedule": 14,
-	"rgw/account": 10, "rgw/placement": 32, "rgw/notification": 6, "rgw/internal/gwbase": 29,
-	"rbd/mirror": 46, "cephfs/mirror": 22,
+	"rbd": 34, "cephfs": 70, "rgw": 75,
+	"cephfs/subvolume": 79, "cephfs/quiesce": 10, "cephfs/internal/fsbase": 13,
+	"cephfs/session": 10, "cephfs/snapschedule": 14,
+	"rgw/account": 10, "rgw/placement": 32, "rgw/notification": 6, "rgw/internal/gwbase": 30,
+	"rbd/mirror": 48, "cephfs/mirror": 23,
 }
 
 // countInvalidCalls counts, in the non-test files of dir, the calls of a bare

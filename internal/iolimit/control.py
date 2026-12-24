@@ -78,7 +78,7 @@ def operate(request):
             else:
                 allowed = all(current[k] == baseline[k] for k in change)
             if not allowed:
-                raise ValueError("io.max changed outside the lease")
+                return dict(refused="io.max changed outside the lease")
             guard()
             command = device + " " + " ".join(k + "=" + change[k] for k in KEYS if k in change)
             out = os.open("io.max", os.O_WRONLY, dir_fd=fd)

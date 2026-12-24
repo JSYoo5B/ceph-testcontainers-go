@@ -93,7 +93,7 @@ func (mirror *Container) beginPeerRemoval(ctx context.Context, id string, readCl
 		return nil, err
 	}
 	if !naming.ValidUUID(id, naming.CanonicalUUID) || id != mirror.peer.id {
-		return nil, cephFSObserveGuard("CephFS mirror does not own this original peer")
+		return nil, cephFSRefusal("CephFS mirror does not own this original peer")
 	}
 	if len(mirror.roster.daemons) == 0 {
 		return nil, cephFSObserveGuard("strict CephFS peer removal requires a live owned daemon cohort")

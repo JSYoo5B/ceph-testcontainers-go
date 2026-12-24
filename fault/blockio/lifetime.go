@@ -8,6 +8,7 @@ import (
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -79,7 +80,7 @@ func (b *Container) settleCreation(ctx context.Context) error {
 	}
 	if state.BuildNotLaunched {
 		if b.ready || state.Error == "" || state.File != "" || state.Loop != "" {
-			return failure(ceph.ErrNativeFailure, "invalid failed build receipt; keeper retained")
+			return failure(nil, "invalid failed build receipt; keeper retained")
 		}
 		b.backingReleased = true
 	}
@@ -110,7 +111,7 @@ func (b *Container) recoverFailedCreation(ctx context.Context) error {
 		return nil
 	}
 	if !b.adoptLinear(view) {
-		return failure(ceph.ErrNativeFailure, "partial creation has an unrecognized mapping; keeper retained")
+		return failure(nil, "partial creation has an unrecognized mapping; keeper retained")
 	}
 	return nil
 }
@@ -146,7 +147,11 @@ func (b *Container) releaseMapping(ctx context.Context) error {
 		return err
 	}
 	if verdict, detail := control.JudgeRelease(b.record, view); verdict != control.Releasable {
-		return failure(ceph.ErrNativeFailure, "mapping retained: %s", detail)
+		var kind error
+		if view.Open > 0 || len(view.InFlight) == 2 && (view.InFlight[0] > 0 || view.InFlight[1] > 0) {
+			kind = ceph.ErrInvalidRequest
+		}
+		return failure(kind, "mapping retained: %s", detail)
 	}
 	b.removeSent = true
 	if err := b.step(ctx, "remove", ""); err != nil {
@@ -166,7 +171,11 @@ func (b *Container) excludeConsumers(ctx context.Context) error {
 	}
 	outcome, detail := faulthook.JudgeDeviceChain(ctx, b.cluster, b.device, b.name, func(ctx context.Context) (faulthook.ChainEvidence, error) { return b.chainEvidence(ctx) })
 	if outcome != faulthook.ChainClear {
-		return failure(ceph.ErrNativeFailure, "device chain retained (%s): %s", outcome, detail)
+		var kind error
+		if outcome == "retain-claim" || outcome == "retain-busy" {
+			kind = ceph.ErrInvalidRequest
+		}
+		return failure(kind, "device chain retained (%s): %s", outcome, detail)
 	}
 	b.excluded = true
 	return nil
@@ -180,7 +189,7 @@ func (b *Container) confirmMappingRemoved(ctx context.Context, refused string) e
 		return err
 	}
 	if view.Exists {
-		return failure(ceph.ErrNativeFailure, "%s", refused)
+		return failure(nil, "%s", refused)
 	}
 	b.mappingRemoved = true
 	return nil
@@ -199,7 +208,11 @@ func (b *Container) releaseLoop(ctx context.Context) error {
 			return err
 		}
 		if ok, why := control.JudgeLoopRelease(b.loop, loop, nil); !ok {
-			return failure(ceph.ErrNativeFailure, "loop retained: %s", why)
+			var kind error
+			if loop.Error == "" && len(loop.Holders) > 0 {
+				kind = ceph.ErrInvalidRequest
+			}
+			return failure(kind, "loop retained: %s", why)
 		}
 		b.detachID = randomID()
 		b.detachSent = true
@@ -223,7 +236,7 @@ func (b *Container) releaseLoop(ctx context.Context) error {
 		return failure(ceph.ErrNativeFailure, "loop detach: %s", detach.Error)
 	}
 	if !detach.Detached {
-		return failure(ceph.ErrNativeFailure, "loop detach is still lazy; backing and keeper retained")
+		return failure(nil, "loop detach is still lazy; backing and keeper retained")
 	}
 	b.loopReleased = true
 	return nil
@@ -240,7 +253,7 @@ func (b *Container) unlinkBacking(ctx context.Context) error {
 		return err
 	}
 	if !removed.FileRemoved {
-		return failure(ceph.ErrNativeFailure, "backing file removal was not confirmed")
+		return failure(nil, "backing file removal was not confirmed")
 	}
 	b.backingReleased = true
 	return nil
@@ -252,7 +265,7 @@ func (b *Container) unlinkBacking(ctx context.Context) error {
 func (b *Container) removeKeeper(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	if b.Container != nil {
 		if err := b.Container.Terminate(ctx, opts...); err != nil && !faulthook.OnlyMissingHostResource(err) {
-			return err
+			return servicehook.ClassifyExec(ctx, err)
 		}
 		return nil
 	}
@@ -261,14 +274,14 @@ func (b *Container) removeKeeper(ctx context.Context, opts ...testcontainers.Ter
 	}
 	list, err := b.docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("label", ownerLabel+"="+b.name)})
 	if err != nil {
-		return err
+		return faulthook.ClassifyDocker(ctx, err)
 	}
 	for _, item := range list.Items {
 		if item.Labels[ownerLabel] != b.name {
-			return failure(ceph.ErrNativeFailure, "helper ownership differs")
+			return failure(nil, "helper ownership differs")
 		}
 		if _, err := b.docker.ContainerRemove(ctx, item.ID, mobycl.ContainerRemoveOptions{Force: true}); err != nil && !faulthook.OnlyMissingHostResource(err) {
-			return err
+			return servicehook.ClassifyExec(ctx, err)
 		}
 	}
 	return nil

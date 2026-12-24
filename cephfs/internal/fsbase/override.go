@@ -139,7 +139,7 @@ func DecodeMDSMap(data []byte, fsID int64, what string, mdsmap any) error {
 		return errors.New("decode CephFS " + what)
 	}
 	if *native.ID != fsID {
-		return fmt.Errorf("CephFS filesystem ID is %d, want %d", *native.ID, fsID)
+		return servicehook.Invalid(fmt.Errorf("CephFS filesystem ID is %d, want %d", *native.ID, fsID))
 	}
 	if err := json.Unmarshal(native.MDSMap, mdsmap); err != nil {
 		return errors.New("decode CephFS " + what)

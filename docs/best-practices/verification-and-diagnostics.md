@@ -106,8 +106,9 @@ How the verification decides:
 - The outcome is `VerificationUnexpected`, `VerificationIncomplete` or
   `VerificationClean`. Unexpected and incomplete fail the test. An observation
   that could not be completed is a gap, never clean: a restarted or removed
-  container, a log driver other than a non-rotating `json-file`, a log stream
-  over `MaxLogBytes`, a crash without its done marker, and more.
+  container, `mode=non-blocking` with any driver, a driver other than
+  non-rotating `json-file`, a log stream over `MaxLogBytes`, a crash without
+  its done marker, and more.
 - Clean is evidence for the reported sources and window only, not proof that
   no daemon failed. Bootstrap before the activation and the cleanups after the
   check are outside the window, and only the daemons' output is observed.

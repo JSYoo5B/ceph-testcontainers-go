@@ -95,8 +95,7 @@ const probeTimeout = 30 * time.Second
 
 type dockerProber struct{}
 
-// Start provides the image first, so that a failure of the pull is a
-// *pullError and any other failure is the container's create or start.
+// Start separates image provisioning from container creation and startup.
 func (dockerProber) Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error) {
 	if err := provide(ctx, image); err != nil {
 		return nil, err
@@ -172,7 +171,7 @@ func (d dockerBridge) Remove(ctx context.Context) error { return d.bridge.Remove
 func provide(ctx context.Context, image string) error {
 	provider, err := testcontainers.NewDockerProvider()
 	if err != nil {
-		return &pullError{err}
+		return &imageEngineError{err}
 	}
 	defer func() { _ = provider.Close() }()
 	return pullImage(ctx, providerImages{provider}, image)
@@ -285,6 +284,9 @@ func startFailed(ctx context.Context, err error, report *Report, key CheckKey, i
 	case errors.As(err, &pull):
 		report.set(key, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", imageGuidance)
 		return failure(ceph.ErrImageCapability, "provide the helper image of %s: the engine could not provide it", key)
+	case errors.As(err, new(*imageEngineError)):
+		report.set(key, StateUnknown, "", SourceHelperStart, "the engine could not access the helper image", "check access to the engine and its image store")
+		return failure(ceph.ErrEnvironmentUnavailable, "access the helper image of %s", key)
 	case missingInit(err):
 		report.set(key, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine could not find its container init binary", initGuidance)
 		return nil

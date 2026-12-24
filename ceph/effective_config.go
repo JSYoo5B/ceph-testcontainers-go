@@ -75,7 +75,7 @@ func (c *Container) runningDaemonProcess(ctx context.Context, h interface {
 		return daemonProcess{}, ctx.Err()
 	}
 	if err != nil {
-		return daemonProcess{}, errors.New("running daemon state unavailable")
+		return daemonProcess{}, quiet(errors.New("running daemon state unavailable"), classifyDocker(ctx, err))
 	}
 	startedAt, err := runningStartTime(state)
 	if err != nil {

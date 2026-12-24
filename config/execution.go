@@ -89,5 +89,5 @@ func (d document) execution(root string, opts []ceph.Option, b Bindings) (testco
 		}
 		raw = append(raw, c)
 	}
-	return servicehook.Topology(opts, raw)
+	return servicehook.Topology(root, opts, raw)
 }

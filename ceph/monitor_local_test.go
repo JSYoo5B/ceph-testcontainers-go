@@ -48,6 +48,14 @@ func TestMonitorLocalStatus(t *testing.T) {
 	if got, err := m.LocalStatus(t.Context()); !errors.Is(err, ErrSampleChanged) || got.QuorumNames != nil {
 		t.Fatalf("restart during read: %+v, %v", got, err)
 	}
+	control.during = func() { world.started = "" }
+	if _, err := m.LocalStatus(t.Context()); !errors.Is(err, ErrSampleChanged) || errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("stop during read: %v", err)
+	}
+	if _, err := m.LocalStatus(t.Context()); !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrSampleChanged) {
+		t.Fatalf("stopped before read: %v", err)
+	}
+	world.started = "third"
 	control.during = nil
 	control.fail = true
 	if got, err := m.LocalStatus(t.Context()); err == nil || got.QuorumNames != nil {

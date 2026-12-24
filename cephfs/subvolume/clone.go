@@ -49,20 +49,20 @@ func readCloneIncarnation(ctx context.Context, v fsbase.VolumeCommands, identity
 		return nil, fmt.Errorf("decode native clone incarnation: %w", err)
 	}
 	if metadata.Version != 2 || metadata.Type != "clone" || metadata.Inode == 0 || metadata.BirthTime == "" || path.Dir(metadata.Path) != base {
-		return nil, cloneIdentityRefusal("unsupported or incomplete native clone incarnation")
+		return nil, cloneIdentityError{errors.New("unsupported or incomplete native clone incarnation")}
 	}
 	if _, err := uuid.Parse(path.Base(metadata.Path)); err != nil {
-		return nil, cloneIdentityRefusal("native clone incarnation path is not a UUID")
+		return nil, cloneIdentityError{errors.New("native clone incarnation path is not a UUID")}
 	}
 	if metadata.State != "pending" && metadata.State != "in-progress" && metadata.State != "complete" && metadata.State != "failed" && metadata.State != "canceled" {
-		return nil, cloneIdentityRefusal("unsupported native clone incarnation state")
+		return nil, cloneIdentityError{errors.New("unsupported native clone incarnation state")}
 	}
 	source := identity.source.subvolume
 	if len(metadata.Source) != 0 && (metadata.Source["volume"] != v.Name() || metadata.Source["group"] != source.Group || metadata.Source["subvolume"] != source.Name || metadata.Source["snapshot"] != identity.source.name) {
 		return nil, cloneIdentityRefusal("native clone metadata source does not match this request")
 	}
 	if metadata.State != "complete" && len(metadata.Source) == 0 {
-		return nil, cloneIdentityRefusal("incomplete clone has no native source metadata")
+		return nil, cloneIdentityError{errors.New("incomplete clone has no native source metadata")}
 	}
 	return &metadata.cloneIncarnation, nil
 }
@@ -77,7 +77,7 @@ type cloneIdentityError struct{ error }
 func (e cloneIdentityError) Unwrap() error { return e.error }
 
 func cloneIdentityRefusal(message string) error {
-	return cloneIdentityError{errors.New(message)}
+	return cloneIdentityError{servicehook.Invalid(errors.New(message))}
 }
 
 // cloneIdentityChanged reports a refusal that a later read cannot undo: a
@@ -270,7 +270,7 @@ func (clone *Clone) RemovePartial(ctx context.Context) error {
 			_, err := fs.Cluster().Ceph(ctx, append(args, "--force")...)
 			return err
 		},
-		vanished:    errors.New("partial clone disappeared outside this fixture"),
+		vanished:    cloneIdentityRefusal("partial clone disappeared outside this fixture"),
 		unconfirmed: errors.New("partial clone removal was not confirmed"),
 	}.reconcile()
 }

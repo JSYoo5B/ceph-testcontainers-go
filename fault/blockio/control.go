@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
@@ -20,11 +21,11 @@ var errPending = failure(nil, "owned kernel operation has not settled; backend r
 func (b *Container) command(ctx context.Context, args ...string) ([]byte, error) {
 	if b.nativeCommand != nil {
 		raw, err := b.nativeCommand(ctx, args...)
-		return raw, commandError(err)
+		return raw, commandError(ctx, err)
 	}
 	result, err := supervised.Command(ctx, b.Container, "block I/O keeper", 5*time.Second, 64<<10, 8<<10, args...)
 	if err != nil {
-		return nil, commandError(err)
+		return nil, commandError(ctx, err)
 	}
 	if result.ExitCode != 0 {
 		return nil, fmt.Errorf("block I/O keeper: %w", faulthook.NativeFailure(args[0], result.ExitCode, nil, result.Stderr))
@@ -32,9 +33,15 @@ func (b *Container) command(ctx context.Context, args ...string) ([]byte, error)
 	return result.Stdout, nil
 }
 
-func commandError(err error) error {
+func commandError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
 	if supervised.MissingPython(err) {
 		return failure(ceph.ErrImageCapability, "keeper cannot execute the Python supervisor: %w", err)
+	}
+	if errors.As(err, new(*supervised.BackendError)) {
+		return servicehook.ClassifyExec(ctx, err)
 	}
 	return err
 }

@@ -28,6 +28,9 @@ func (c checker) observeResources(ctx context.Context, image, architecture strin
 	if strings.TrimSpace(image) == "" {
 		return b, failure(ceph.ErrInvalidRequest, "sizing requires an essential image")
 	}
+	if architecture != "amd64" && architecture != "arm64" {
+		return b, failure(ceph.ErrInvalidRequest, "sizing requires architecture amd64 or arm64")
+	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	info, err := c.check(ctx, Request{})
@@ -40,11 +43,7 @@ func (c checker) observeResources(ctx context.Context, image, architecture strin
 	resources := resources{report: &Report{}}
 	helper, err := resources.container(ctx, c.prober(), "sizing", image, ceph.WithIdleEntrypoint())
 	if err != nil {
-		kind := ceph.ErrEnvironmentUnavailable
-		if errors.As(err, new(*pullError)) {
-			kind = ceph.ErrImageCapability
-		}
-		err = cause(ctx, err, kind, "start sizing helper")
+		err = imageStartError(ctx, err, "start sizing helper")
 	} else {
 		result, probeErr := helper.Run(ctx, "sizing", "python3", "-I", "-c", sizingProbe)
 		switch {

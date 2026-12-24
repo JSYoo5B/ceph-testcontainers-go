@@ -141,10 +141,10 @@ func (s *osdMemoryStorage) checkKeeper(ctx context.Context) error {
 		return fmt.Errorf("inspect OSD memory keeper: %w", classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running {
-		return errors.New("OSD memory keeper is not running; stored data may be lost")
+		return invalid(errors.New("OSD memory keeper is not running; stored data may be lost"))
 	}
 	if state.StartedAt != s.keeperStarted {
-		return errors.New("OSD memory keeper restarted; stored data may be lost")
+		return invalid(errors.New("OSD memory keeper restarted; stored data may be lost"))
 	}
 	return ctx.Err()
 }

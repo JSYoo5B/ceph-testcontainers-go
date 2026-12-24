@@ -170,8 +170,8 @@ func TestCephFSSubvolumeReplacedResourcesRefuseMutation(t *testing.T) {
 			ctr.Output["fs dump --format json"] = strings.ReplaceAll(ctr.Output["fs dump --format json"], `"id":41`, `"id":42`)
 		}
 		ctr.Calls = nil
-		if err := subvolume.Remove(t.Context()); err == nil {
-			t.Fatalf("changed %s accepted for removal", changed)
+		if err := subvolume.Remove(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("changed %s: %v", changed, err)
 		}
 		for _, call := range ctr.Calls {
 			if slices.Contains(call, "rm") {

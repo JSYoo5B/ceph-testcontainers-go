@@ -218,15 +218,17 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec, banner strin
 		if ctr != nil {
 			started = ctr
 		}
-		return cleanupFailedHostPortLease(lease, allocatorFailure(started, address, err))
+		return cleanupFailedHostPortLease(lease, allocatorFailure(ctx, started, address, err))
 	}
 	logs, err := ctr.Logs(ctx)
 	if err != nil {
-		return cleanupFailedHostPortLease(lease, fmt.Errorf("read host port reservations: %w", err))
+		return cleanupFailedHostPortLease(lease, fmt.Errorf("read host port reservations: %w", classifyDocker(ctx, err)))
 	}
 	output, err := io.ReadAll(logs)
 	_ = logs.Close()
-	if err == nil {
+	if err != nil {
+		err = classifyDocker(ctx, err)
+	} else {
 		lease.Ports, err = parseHostPortLease(output, count)
 	}
 	if err == nil && exact != nil && !slices.Equal(lease.Ports, exact) {
@@ -240,7 +242,12 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec, banner strin
 
 // The allocator exits before readiness when the address is not assigned on the
 // Docker host. Report that as an environment mismatch, not a generic exit.
-func allocatorFailure(ctr testcontainers.Container, address string, cause error) error {
+func allocatorFailure(runCtx context.Context, ctr testcontainers.Container, address string, cause error) error {
+	// Run includes customizers and the log wait. A plain exit from the
+	// allocator says nothing about engine availability.
+	if runCtx.Err() != nil || mobycl.IsErrConnectionFailed(cause) || errdefs.Resolve(cause) != errdefs.ErrUnknown || errors.As(cause, new(*net.OpError)) {
+		cause = classifyDispatched(runCtx, cause)
+	}
 	err := fmt.Errorf("reserve host ports on %s: %w", address, cause)
 	if ctr == nil {
 		return err

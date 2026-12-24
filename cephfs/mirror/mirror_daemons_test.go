@@ -48,8 +48,8 @@ func TestCephFSMirrorDaemonCountDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("multiple daemon count: config=%+v error=%v", normalized, err)
 	}
 	config.DaemonCount = -1
-	if _, err := normalizeCephFSMirrorConfig(config); err == nil {
-		t.Fatal("negative count was accepted")
+	if _, err := normalizeCephFSMirrorConfig(config); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("negative count: %v", err)
 	}
 	for _, name := range []string{"", "a/b", "with space", "a\x00b", strings.Repeat("a", 64)} {
 		if err := validateCephFSMirrorDaemonName(name); err == nil {

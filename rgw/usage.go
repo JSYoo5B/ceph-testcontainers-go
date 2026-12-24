@@ -48,7 +48,7 @@ type UserUsage struct {
 //
 // Poll until the expected values appear. For an explicit synchronisation step
 // run gateway.Admin(ctx, "user", "stats", "--uid", user.ID(), "--sync-stats")
-// as separate setup. Redacted identity reads preserve ceph.ErrNativeFailure,
+// as separate setup. Redacted identity reads preserve ceph.ErrInvalidRequest, ceph.ErrNativeFailure,
 // ceph.ErrImageCapability and *ceph.NativeCommandUnstoppedError for Stop.
 //
 //purpose:observation
@@ -128,7 +128,7 @@ func rgwReadError(ctx context.Context, err error, message string) error {
 	} else if errors.Is(err, ceph.ErrNativeFailure) {
 		causes = append(causes, ceph.ErrNativeFailure)
 	}
-	for _, kind := range []error{ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, kind := range []error{ceph.ErrInvalidRequest, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, kind) || ctx.Err() == kind {
 			causes = append(causes, kind)
 		}

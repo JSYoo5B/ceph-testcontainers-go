@@ -214,7 +214,8 @@ func (c *Core) ReadNativePools(ctx context.Context) (*NativePools, error) {
 // cannot undo it.
 type identityError string
 
-func (e identityError) Error() string { return string(e) }
+func (e identityError) Is(target error) bool { return target == ceph.ErrInvalidRequest }
+func (e identityError) Error() string        { return string(e) }
 
 // IdentityRefusal returns an IdentityChanged error with message, for an
 // admission that refuses a filesystem no later admission can accept.
@@ -267,10 +268,10 @@ func (c *Core) CheckSubvolumeDataPool(ctx context.Context, name string) error {
 	}
 	pool, err := state.PoolByName(name)
 	if err != nil {
-		return err
+		return servicehook.Invalid(err)
 	}
 	if !slices.Contains(state.DataPools, pool.ID) {
-		return errors.New("selected pool is not currently registered to this filesystem")
+		return servicehook.Invalid(errors.New("selected pool is not currently registered to this filesystem"))
 	}
 	if identity := c.native.Attachments[name]; identity != nil && identity.ID == pool.ID {
 		identity.Used = true

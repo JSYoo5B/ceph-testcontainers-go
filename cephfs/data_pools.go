@@ -128,7 +128,7 @@ func (fs *Filesystem) AddDataPool(ctx context.Context, name string) (*DataPool, 
 	}
 	pool, err := state.PoolByName(name)
 	if err != nil {
-		return nil, err
+		return nil, servicehook.Invalid(err)
 	}
 	previous := fs.base().Native().Attachments[name]
 	if previous != nil && !previous.Removed {

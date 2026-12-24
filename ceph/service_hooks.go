@@ -277,13 +277,13 @@ func (serviceHooks) StartupTimeout(c *Container) time.Duration { return c.settin
 
 // Topology preserves the origin of otherwise replaceable options during
 // resolution. Only the internal document reader supplies these options.
-func (serviceHooks) Topology(opts []Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
+func (serviceHooks) Topology(root string, opts []Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
 	// Only top-level settings reach resolveOptions. Nesting these carriers
 	// would run their Customize methods without applying their settings.
 	for i, c := range raw {
 		switch c.(type) {
 		case Option, topologyOption:
-			return nil, fmt.Errorf("$.Customizers[%d]: expected a container customizer", i)
+			return nil, fmt.Errorf("%s.Customizers[%d]: expected a container customizer", root, i)
 		}
 	}
 	return topologyOption{raw: raw, settings: func(o *options) error {

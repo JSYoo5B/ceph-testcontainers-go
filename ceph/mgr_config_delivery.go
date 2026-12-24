@@ -47,7 +47,7 @@ func (overrideHooks) WaitMGRConfigDelivery(ctx context.Context, c *Container, na
 	for {
 		state, err := manager.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect mgr.%s for configuration delivery: %w", name, errors.Join(ctx.Err(), err, lastProbe))
+			return fmt.Errorf("inspect mgr.%s for configuration delivery: %w", name, errors.Join(ctx.Err(), classifyDocker(ctx, err), lastProbe))
 		}
 		if state != nil && !state.Paused {
 			if !state.Running && !state.Restarting {

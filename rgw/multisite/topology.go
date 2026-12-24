@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
@@ -606,7 +607,7 @@ func (t *rgwZoneTopology) reloadZoneGateway(ctx context.Context, zone *rgwZoneSt
 	}
 	status, err := target.Container.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect zone %s before period reload: %w", zone.Name, err)
+		return fmt.Errorf("inspect zone %s before period reload: %w", zone.Name, faulthook.ClassifyDocker(ctx, err))
 	}
 	if status == nil || status.Paused || status.Restarting {
 		return fmt.Errorf("inspect zone %s before period reload: unusable gateway state", zone.Name)
@@ -884,7 +885,7 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 		}
 		status, err := zone.Gateway.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect zone %s before metadata bootstrap: %w", zone.Name, err)
+			return fmt.Errorf("inspect zone %s before metadata bootstrap: %w", zone.Name, faulthook.ClassifyDocker(ctx, err))
 		}
 		if status == nil {
 			return fmt.Errorf("inspect zone %s before metadata bootstrap: no gateway state", zone.Name)

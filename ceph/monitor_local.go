@@ -58,6 +58,9 @@ func (m *MonitorContainer) LocalStatus(ctx context.Context) (MonitorLocalStatus,
 		return MonitorLocalStatus{}, err
 	}
 	after, err := c.runningDaemonIdentity(ctx, m)
+	if errors.Is(err, errDaemonNotRunning) {
+		return MonitorLocalStatus{}, fmt.Errorf("monitor stopped during mon_status: %w", ErrSampleChanged)
+	}
 	if err != nil {
 		return MonitorLocalStatus{}, err
 	}

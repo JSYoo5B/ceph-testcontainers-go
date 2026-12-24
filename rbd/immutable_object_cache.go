@@ -366,7 +366,7 @@ func (l *ImmutableObjectCacheLease) stop(ctx context.Context) error {
 		return err
 	}
 	if !stopped {
-		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "stop the immutable object cache",
+		return &ceph.OperationError{Op: "stop the immutable object cache",
 			Err: errors.New("could not confirm daemon startup has settled and the owned process has stopped")}
 	}
 	return nil

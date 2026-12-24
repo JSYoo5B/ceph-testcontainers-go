@@ -183,12 +183,12 @@ func (s *capacityStore) check(ctx context.Context) (err error) {
 	}
 	docker, err := s.storage.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	v, err := docker.VolumeInspect(ctx, s.storage.name, mobycl.VolumeInspectOptions{})
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	return s.storage.validateVolume(v.Volume)
 }

@@ -94,7 +94,10 @@ func Command(script string, request any) ([]string, error) {
 }
 
 // Failure distinguishes an observed refusal from a failed observation.
-func Failure(unavailable, message string) error {
+func Failure(unavailable, refused, message string) error {
+	if refused != "" {
+		return servicehook.Invalid(errors.New(refused))
+	}
 	if unavailable != "" {
 		return nshelper.Category(unavailable, ceph.ErrEnvironmentUnavailable)
 	}

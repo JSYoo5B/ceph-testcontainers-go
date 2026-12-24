@@ -90,7 +90,7 @@ func (mirror *Container) directoryStatus(ctx context.Context, directory string, 
 		return result, cephFSObserveGuard("CephFS mirror filesystem and peer identities are not confirmed")
 	}
 	if !mirror.directories.owns(directory) {
-		return result, cephFSObserveGuard("CephFS mirror does not own this current directory policy")
+		return result, cephFSRefusal("CephFS mirror does not own this current directory policy")
 	}
 	result = DirectoryStatus{
 		SourceFilesystem: mirror.pair.sourceFilesystem, DestinationFilesystem: mirror.pair.destinationFilesystem,

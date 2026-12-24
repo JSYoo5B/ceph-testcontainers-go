@@ -79,7 +79,7 @@ func TestStartupIdentityRemovalListsByItsOwnLabel(t *testing.T) {
 	}
 	boom := errors.New("synthetic client failure")
 	s.ownedContainerDocker = func(context.Context) (ownedContainerClient, error) { return nil, boom }
-	if err := s.removeLabeledContainers(t.Context(), nil); !errors.Is(err, boom) {
+	if err := s.removeLabeledContainers(t.Context(), nil); !errors.Is(err, boom) || !errors.Is(err, ErrEnvironmentUnavailable) {
 		t.Fatalf("a client failure was not reported: %v", err)
 	}
 }
@@ -94,7 +94,7 @@ var startupIdentityMethods = map[string][]string{
 	"supportsKeyType":         nil,
 	"firstMonitorImage":       nil,
 	"ownedLabel":              {"testcontainers.WithLabels"},
-	"removeLabeledContainers": {"newClient(ctx)", "testcontainers.NewDockerClientWithOpts", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf", "(func() literal)", "docker.Close", "docker.ContainerList", "make(mobycl.Filters).Add", "make", "docker.ContainerRemove", "onlyMissingHostResource", "append", "errors.Join"},
+	"removeLabeledContainers": {"newClient(ctx)", "testcontainers.NewDockerClientWithOpts", "classifyDocker", "classifyDocker", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf", "(func() literal)", "docker.Close", "docker.ContainerList", "make(mobycl.Filters).Add", "make", "docker.ContainerRemove", "onlyMissingHostResource", "append", "errors.Join"},
 }
 
 // startupIdentityWriters lists the only methods that assign a field, and the

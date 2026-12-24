@@ -19,6 +19,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestHostContainerCustomizerRejectsUnusablePublicAddresses(t *testing.T) {
@@ -436,17 +437,39 @@ func TestForwardedSocketHint(t *testing.T) {
 	}
 }
 
+func TestAllocatorReadinessExit(t *testing.T) {
+	ctr := &hostNetworkFixtureContainer{state: &container.State{Status: container.StateExited, ExitCode: 1}, logs: "Address already in use"}
+	exit := wait.ForLog(hostPortLeasePrefix).WithPollInterval(time.Millisecond).WaitUntilReady(t.Context(), ctr)
+	if exit == nil || !strings.Contains(exit.Error(), "exited with code 1") {
+		t.Fatalf("allocator exit: %v", exit)
+	}
+	err := allocatorFailure(t.Context(), ctr, "127.0.0.1", exit)
+	if !errors.Is(err, exit) || classified(err) {
+		t.Fatalf("allocator exit classified: %v", err)
+	}
+}
+
+func TestAllocatorEngineFailure(t *testing.T) {
+	for _, cause := range []error{errdefs.ErrUnavailable, errdefs.ErrPermissionDenied, errdefs.ErrConflict, context.DeadlineExceeded} {
+		err := allocatorFailure(t.Context(), nil, "127.0.0.1", fmt.Errorf("run: %w", cause))
+		engine := cause == errdefs.ErrUnavailable || cause == errdefs.ErrPermissionDenied
+		if !errors.Is(err, cause) || errors.Is(err, ErrEnvironmentUnavailable) != engine || errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%v: %v", cause, err)
+		}
+	}
+}
+
 func TestAllocatorFailureReportsUnassignedAddress(t *testing.T) {
 	cause := errors.New("container exited with code 1")
 	unassigned := &hostNetworkFixtureContainer{logs: "OSError: [Errno 99] Cannot assign requested address\n"}
-	if err := allocatorFailure(unassigned, "192.0.2.10", cause); !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) || !strings.Contains(err.Error(), "192.0.2.10") {
+	if err := allocatorFailure(t.Context(), unassigned, "192.0.2.10", cause); !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) || !strings.Contains(err.Error(), "192.0.2.10") {
 		t.Fatalf("unassigned host address was not reported as unavailable: %v", err)
 	}
 	for name, ctr := range map[string]testcontainers.Container{
 		"other failure": &hostNetworkFixtureContainer{logs: "ModuleNotFoundError: No module named 'ipaddress'\n"},
 		"no container":  nil,
 	} {
-		if err := allocatorFailure(ctr, "127.0.0.1", cause); errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) {
+		if err := allocatorFailure(t.Context(), ctr, "127.0.0.1", cause); errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) {
 			t.Fatalf("%s was misclassified: %v", name, err)
 		}
 	}

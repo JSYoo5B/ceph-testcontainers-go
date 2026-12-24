@@ -135,6 +135,10 @@ func TestNestedDocument(t *testing.T) {
 		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[0]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("binding %T: %v", opt, err)
 		}
+		got, err = config.Decode([]byte(clusterInputs(`"Customizers":["raw","sensitive"]`)["json"]), b)
+		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.spec.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
+			t.Errorf("envelope binding %T: %v", opt, err)
+		}
 		got, err = config.Decode([]byte(`{"Version":1,"Customizers":["raw","sensitive"]}`), b)
 		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("binding %T: %v", opt, err)

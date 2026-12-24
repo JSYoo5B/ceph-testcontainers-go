@@ -87,7 +87,7 @@ func crushRuleByName(rules []crushRule, name string) (crushRule, bool) {
 // the simple take/choose/emit rule that this fixture generates is understood;
 // a custom algorithm is refused rather than miscounted.
 func (r crushRule) placement() (PoolPlacement, error) {
-	unsupported := fmt.Errorf("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", r.id)
+	unsupported := invalidRequest("native CRUSH rule %d is not a supported simple osd/host/rack/zone rule", r.id)
 	if len(r.steps) != 3 || r.steps[0].op != "take" || r.steps[2].op != "emit" {
 		return PoolPlacement{}, unsupported
 	}

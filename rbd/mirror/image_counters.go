@@ -19,7 +19,7 @@ import (
 //purpose:observation
 func (d *Daemon) Counters(ctx context.Context, group string) (ceph.CounterSnapshot, error) {
 	if d == nil || d.owner == nil {
-		return ceph.CounterSnapshot{}, rbdReceiverGuard("RBD receiver is unavailable")
+		return ceph.CounterSnapshot{}, rbdReceiverRefusal("RBD receiver is unavailable")
 	}
 	m := d.owner
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
@@ -112,7 +112,7 @@ func (m *Container) ImageCounters(ctx context.Context, imageName string) (ImageC
 		return ImageCounters{}, err
 	}
 	if m == nil {
-		return ImageCounters{}, rbdReceiverGuard("RBD mirror fixture is unavailable")
+		return ImageCounters{}, rbdReceiverRefusal("RBD mirror fixture is unavailable")
 	}
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
 		return ImageCounters{}, err
@@ -121,7 +121,7 @@ func (m *Container) ImageCounters(ctx context.Context, imageName string) (ImageC
 	ctx, cancel := rbdGateContext(ctx)
 	defer cancel()
 	if m.closed || !m.receiver.setupConfirmed || m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
-		return ImageCounters{}, rbdReceiverGuard("RBD mirror fixture is not confirmed")
+		return ImageCounters{}, rbdReceiverRefusal("RBD mirror fixture is not confirmed")
 	}
 	before, err := m.observeRBDMirrorImageLocked(ctx, imageName, nil, nil, nil)
 	if err != nil {

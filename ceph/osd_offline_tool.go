@@ -161,7 +161,7 @@ func (t *offlineStoreTool) run(ctx context.Context, command NativeCommand) (Nati
 func (t *offlineStoreTool) close(ctx context.Context) error {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	id := t.name
@@ -175,20 +175,20 @@ func (t *offlineStoreTool) close(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect owned offline tool before removal: %w", err)
+		return fmt.Errorf("inspect owned offline tool before removal: %w", classifyDocker(ctx, err))
 	}
 	ctr := inspection.Container
 	if ctr.Config == nil || ctr.Config.Labels[offlineToolOwnerLabel] != t.owner {
 		return errors.New("offline tool container ownership changed; refusing removal")
 	}
 	if _, err := docker.ContainerRemove(ctx, ctr.ID, mobycl.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); !onlyMissingHostResource(err) {
-		return fmt.Errorf("remove owned offline tool: %w", err)
+		return fmt.Errorf("remove owned offline tool: %w", classifyDispatched(ctx, err))
 	}
 	if _, err := docker.ContainerInspect(ctx, ctr.ID, mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
 		if err == nil {
-			err = errors.New("offline tool container still exists")
+			return errors.New("offline tool container still exists")
 		}
-		return err
+		return classifyDispatched(ctx, err)
 	}
 	t.ready = false
 	t.forgetInvocation()

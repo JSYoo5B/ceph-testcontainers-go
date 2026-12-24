@@ -23,7 +23,8 @@ const (
 	// LogComplete: the read covered the whole window and the result holds
 	// every line of it that it keeps.
 	LogComplete LogStatus = "complete"
-	// LogTruncated: the result lost text of the window. The window holds
+	// LogTruncated: non-blocking delivery could have dropped lines, or
+	// the result lost text of the window. The window holds
 	// more than LogConfig.MaxBytes, and the result covers its first
 	// MaxBytes; or a line of it was longer than 64 KiB, and its rest was
 	// not read; or a line had no valid Docker timestamp, so whether it
@@ -107,7 +108,8 @@ type ProcessLog struct {
 // the container's run changed during the read, LogStartNotFound without a
 // start, LogTruncated when text of the window was lost (past
 // LogConfig.MaxBytes, a line cut at 64 KiB, or a line without a valid
-// timestamp), and otherwise LogComplete.
+// timestamp) or non-blocking delivery could have dropped lines even after
+// a visible start, and otherwise LogComplete.
 // The lines are redacted as Redact does. A private key block that spans
 // lines is followed on its own stream, stdout or stderr, and masked whole;
 // an end whose beginning the read did not see masks every earlier line of
@@ -250,7 +252,7 @@ func readProcessLog(ctx context.Context, docker diagnosticsDocker, member eviden
 		result.Status = LogChanged
 	case !w.started:
 		result.Status = LogStartNotFound
-	case w.truncated():
+	case before.NonBlocking || after.NonBlocking || w.truncated():
 		result.Status = LogTruncated
 	default:
 		result.Status = LogComplete

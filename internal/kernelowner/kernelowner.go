@@ -198,6 +198,8 @@ func Classify(ctx context.Context, op string, err error) error {
 		return fmt.Errorf("%s: %w", op, errors.Join(ctx.Err(), err))
 	case supervised.MissingPython(err):
 		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: op, Capability: "python3", Err: err}
+	case errors.As(err, new(*supervised.BackendError)):
+		err = servicehook.ClassifyExec(ctx, err)
 	}
 	return fmt.Errorf("%s: %w", op, err)
 }

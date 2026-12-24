@@ -42,10 +42,10 @@ func (ops *mirrorOperations) guardAnyPending() error {
 // removal has neither completed nor been acknowledged.
 func (ops *mirrorOperations) guardPendingRemoval() error {
 	if ops.peerRemoval != nil && !ops.peerRemoval.terminal() {
-		return cephFSObserveGuard("explicit CephFS peer drain is incomplete")
+		return cephFSRefusal("explicit CephFS peer drain is incomplete")
 	}
 	if ops.directoryRemoval != nil && !ops.directoryRemoval.terminal() {
-		return cephFSObserveGuard("explicit CephFS directory release is incomplete")
+		return cephFSRefusal("explicit CephFS directory release is incomplete")
 	}
 	return nil
 }
@@ -54,7 +54,7 @@ func (ops *mirrorOperations) guardPendingRemoval() error {
 // registered its path.
 func (ops *mirrorOperations) guardPendingAddition() error {
 	if r := ops.directoryAddition; r != nil && !r.registered {
-		return cephFSObserveGuard("explicit CephFS directory addition is incomplete")
+		return cephFSRefusal("explicit CephFS directory addition is incomplete")
 	}
 	return nil
 }

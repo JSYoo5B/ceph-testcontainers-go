@@ -73,11 +73,11 @@ func (scope *rbdReceiverScope) guard(m *Container) error {
 //purpose:construction
 func (m *Container) BindNamespace(ctx context.Context, sourceNamespace, destinationNamespace string) (*Namespace, error) {
 	if m == nil {
-		return nil, rbdReceiverGuard("RBD namespace binding owner is unavailable")
+		return nil, rbdReceiverRefusal("RBD namespace binding owner is unavailable")
 	}
 	for _, name := range []string{sourceNamespace, destinationNamespace} {
 		if name != "" && resourcename.Check("namespace", name) != nil {
-			return nil, rbdReceiverGuard("RBD namespace binding names are invalid")
+			return nil, rbdReceiverRefusal("RBD namespace binding names are invalid")
 		}
 	}
 	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
@@ -115,7 +115,7 @@ func (m *Container) BindNamespace(ctx context.Context, sourceNamespace, destinat
 //purpose:observation
 func (v *Namespace) ReceiverStatus(ctx context.Context, expectedDaemons ...string) (ReceiverStatus, error) {
 	if v == nil || v.owner == nil || v.scope.binding == nil {
-		return ReceiverStatus{}, rbdReceiverGuard("RBD namespace binding is unavailable")
+		return ReceiverStatus{}, rbdReceiverRefusal("RBD namespace binding is unavailable")
 	}
 	status, _, err := v.owner.receiverStatusForScope(ctx, &v.scope, expectedDaemons, nil)
 	return status, err
@@ -130,7 +130,7 @@ func (v *Namespace) ReceiverStatus(ctx context.Context, expectedDaemons ...strin
 //purpose:observation
 func (v *Namespace) WaitReceiverReady(ctx context.Context, expectedDaemons ...string) (ReceiverStatus, error) {
 	if v == nil || v.owner == nil || v.scope.binding == nil {
-		return ReceiverStatus{}, rbdReceiverGuard("RBD namespace binding is unavailable")
+		return ReceiverStatus{}, rbdReceiverRefusal("RBD namespace binding is unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()

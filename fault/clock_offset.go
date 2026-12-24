@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -227,7 +228,7 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 		return lease, err
 	}
 	if state != clockStepAdmitted {
-		return lease, nshelper.Category(fmt.Sprintf("%s did not take the clock offset %s: %s", daemon, text, reason), ceph.ErrNativeFailure)
+		return lease, fmt.Errorf("%s did not take the clock offset %s: %s", daemon, text, reason)
 	}
 	return lease, nil
 }
@@ -386,7 +387,7 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 	restore.Target, restore.Measured, restore.SampleKnown, restore.SampleLoMono, restore.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
 	verdict, reason := lease.judgeRestore(restore)
 	if verdict != clockRestoreVerified {
-		return nshelper.Category(fmt.Sprintf("%s was not restored to the reference clock: %s", lease.daemon, reason), ceph.ErrNativeFailure)
+		return fmt.Errorf("%s was not restored to the reference clock: %s", lease.daemon, reason)
 	}
 	lease.complete = true
 	return nil
@@ -811,7 +812,7 @@ const clockScriptLimit = 1 << 20
 func runClockScript(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
 	code, reader, err := ctr.Exec(ctx, append([]string{"python3", "-I", "-c", clockScript}, args...))
 	if err != nil {
-		return nil, fmt.Errorf("run the clock helper script: %w", err)
+		return nil, fmt.Errorf("run the clock helper script: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	var stdout, stderr bytes.Buffer
 	if _, err := stdcopy.StdCopy(&stdout, &stderr, io.LimitReader(reader, clockScriptLimit)); err != nil {

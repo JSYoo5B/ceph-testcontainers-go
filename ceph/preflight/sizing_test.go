@@ -145,3 +145,13 @@ func TestSamplingCauses(t *testing.T) {
 		}
 	}
 }
+
+func TestSizingArchitecture(t *testing.T) {
+	c := probeChecker(linuxEngine(), &testProbes{}, nil)
+	for _, arch := range []string{"", "x86_64", "arm64"} {
+		_, err := c.observeResources(t.Context(), "essential", arch, ResourceBudget{})
+		if errors.Is(err, ceph.ErrInvalidRequest) != (arch != "arm64") || errors.Is(err, ceph.ErrEnvironmentUnavailable) != (arch == "arm64") {
+			t.Errorf("architecture %q: %v", arch, err)
+		}
+	}
+}

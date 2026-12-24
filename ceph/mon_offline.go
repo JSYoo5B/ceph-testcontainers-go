@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
@@ -85,7 +84,7 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 		if !gone {
 			_, err := d.source.State(ctx)
 			if err != nil && !errdefs.IsNotFound(err) {
-				return d, fmt.Errorf("inspect retained MON %s: %w", d.name, err)
+				return d, fmt.Errorf("inspect retained MON %s: %w", d.name, classifyDispatched(ctx, err))
 			}
 			gone = errdefs.IsNotFound(err)
 		}
@@ -195,7 +194,7 @@ func (c *Container) offlineMonitorControl(ctx context.Context, d *DetachedMonito
 	if d.survivors == "" {
 		return nil
 	}
-	if err := cephconf.CopyMonitorHost(ctx, c.conn().cliContainer(), d.survivors, ""); err != nil {
+	if err := copyMonitorHost(ctx, c.conn().cliContainer(), d.survivors, ""); err != nil {
 		return fmt.Errorf("select surviving MON bootstrap addresses: %w", err)
 	}
 	// Only an unfinished copy needs a fallback. A later membership

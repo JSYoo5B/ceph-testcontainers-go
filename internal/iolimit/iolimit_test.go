@@ -44,6 +44,9 @@ func quotePython(s string) string {
 }
 
 func TestParseSeparatesRefusalFromUnknown(t *testing.T) {
+	if _, err := Parse([]byte(`{"refused":"changed outside the lease"}`)); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+		t.Fatalf("outside edit: %v", err)
+	}
 	for _, tc := range []struct {
 		raw         string
 		unavailable bool
@@ -55,7 +58,7 @@ func TestParseSeparatesRefusalFromUnknown(t *testing.T) {
 		{`not json`, false},
 	} {
 		_, err := Parse([]byte(tc.raw))
-		if err == nil || errors.Is(err, ceph.ErrEnvironmentUnavailable) != tc.unavailable {
+		if err == nil || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) != tc.unavailable {
 			t.Fatalf("%s: %v", tc.raw, err)
 		}
 	}

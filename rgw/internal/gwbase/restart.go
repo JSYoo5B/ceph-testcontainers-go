@@ -226,7 +226,7 @@ func (t RestartTarget) Complete(ctx context.Context, owner any) error {
 	}
 	state, err := t.Container.State(ctx)
 	if err != nil {
-		return fmt.Errorf("confirm the restarted RGW generation: %w", err)
+		return fmt.Errorf("confirm the restarted RGW generation: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	delete(t.records(), id)
 	if state == nil || !state.Running || state.Paused || state.Restarting || state.StartedAt != record.observedStart {

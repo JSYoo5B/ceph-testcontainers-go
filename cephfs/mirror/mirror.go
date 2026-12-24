@@ -756,7 +756,7 @@ func (mirror *Container) attachManagers(ctx context.Context) error {
 	if mirror.managerNetworking == nil {
 		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 		if err != nil {
-			return fmt.Errorf("create Docker client for CephFS manager networking: %w", err)
+			return fmt.Errorf("create Docker client for CephFS manager networking: %w", faulthook.ClassifyDocker(ctx, err))
 		}
 		mirror.managerNetworking = &cephFSManagerNetworking{
 			docker: docker, network: destinationFacts.NetworkName, owned: make(map[string]bool),
@@ -1556,7 +1556,7 @@ func normalizeMirrorDirectory(directory string) (string, error) {
 func normalizeCephFSMirrorConfig(config Config) (Config, error) {
 	count, err := multicluster.NormalizeInitialMirrorDaemonCount(config.DaemonCount, config.NoInitialDaemons)
 	if err != nil {
-		return config, fmt.Errorf("CephFS %w", err)
+		return config, servicehook.Invalid(fmt.Errorf("CephFS %w", err))
 	}
 	config.DaemonCount = count
 	for _, name := range []string{config.SourceFilesystem, config.DestinationFilesystem} {

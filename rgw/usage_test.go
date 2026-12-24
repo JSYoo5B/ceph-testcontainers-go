@@ -260,7 +260,7 @@ func TestRGWUserUsageFinalIdentityGuardDiscardsCounters(t *testing.T) {
 			_, f, user := newRGWUsageFixture("test-user", rgwUsageFixture)
 			f.responses[2].data = edit.raw
 			usage, err := user.Usage(t.Context())
-			if err == nil || usage != (UserUsage{}) || len(f.calls) != 3 || strings.Contains(err.Error(), "PRIVATE") || strings.Contains(err.Error(), "foreign-secret") {
+			if !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrNativeFailure) || usage != (UserUsage{}) || len(f.calls) != 3 || strings.Contains(err.Error(), "PRIVATE") || strings.Contains(err.Error(), "foreign-secret") {
 				t.Fatalf("newer identity published prior counters: %#v %v", usage, err)
 			}
 		})
