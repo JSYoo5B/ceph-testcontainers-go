@@ -90,7 +90,7 @@ class PreparationTests(unittest.TestCase):
             use["role_fallback"] = role_fallback
         self.engine.analysis.append(use)
 
-    def run_preparation(self, tests="", release="20.2.5", layout="roles", discovery=False, diagnostic=False):
+    def run_preparation(self, tests="", release="20.2.6", layout="roles", discovery=False, diagnostic=False):
         arguments = argparse.Namespace(compile=self.compile, tests=tests, release=release, directory=self.output,
                                        discovery=discovery)
         sleeps = []
@@ -228,9 +228,9 @@ class PreparationTests(unittest.TestCase):
 
     def test_run_time_prefix_is_the_official_image_of_the_release_by_tag(self):
         self.use("prefix", "quay.io/ceph/ceph:v")
-        code, summary = self.run_preparation(release="19.2.7")
+        code, summary = self.run_preparation(release="19.2.8")
         self.assertEqual(code, 0, summary)
-        tagged, _, digest = matrix.RELEASES["19.2.7"].partition("@")
+        tagged, _, digest = matrix.RELEASES["19.2.8"].partition("@")
         self.assertEqual(self.references(summary), [tagged])
         self.assertIn(digest, summary["images"][0]["note"])
         self.engine.analysis = []
@@ -267,8 +267,8 @@ class PreparationTests(unittest.TestCase):
         # A fallback that is no published role tag, such as a digest of one
         # build or an image of another registry, is prepared as named.
         for index, reference in enumerate((matrix.REGISTRY + "@sha256:" + "b" * 64,
-                                           matrix.REGISTRY + ":official-20.2.5-unknown",
-                                           "ghcr.io/other/images:official-20.2.5-all")):
+                                           matrix.REGISTRY + ":official-20.2.6-unknown",
+                                           "ghcr.io/other/images:official-20.2.6-all")):
             with self.subTest(reference=reference):
                 self.engine.analysis = []
                 self.use("image", reference, role_fallback=True)
@@ -320,7 +320,7 @@ class PreparationTests(unittest.TestCase):
         # The recorded rgw_fixtures and cephfs_mirror_path_fault analyses on
         # supported and historical aggregate cells: Vault and the netem
         # extension hold no Ceph, and the harness fallback stays replaced.
-        for release in ("19.2.7", "20.2.5", "20.2.3", "19.2.4", "19.2.5", "20.2.4"):
+        for release in ("19.2.8", "20.2.6", "20.2.3", "19.2.4", "19.2.5", "20.2.4"):
             with self.subTest(release=release):
                 self.engine.analysis = []
                 self.use("image", matrix.DEFAULT_IMAGE, position=FALLBACK, role_fallback=True)
@@ -346,7 +346,7 @@ class PreparationTests(unittest.TestCase):
                     self.use("image", VAULT)
                     self.use("image", reference, position="pkg/upgrade.go:9", role_fallback=fallback)
                     self.output = self.root / ("refused-" + name.replace(" ", "-") + "-" + str(fallback))
-                    code, summary = self.run_preparation(release="19.2.7", discovery=True)
+                    code, summary = self.run_preparation(release="19.2.8", discovery=True)
                     self.assertEqual(code, 1)
                     self.assertEqual(summary["classification"], "contract_inapplicable")
                     self.assertIn(reference + " (pkg/upgrade.go:9)", summary["error"])

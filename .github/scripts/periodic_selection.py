@@ -487,7 +487,7 @@ def directed_entries(catalog, version):
     if version in ('19.2.2', '19.2.3'):
         profile = next(p for p in required if p['batch'] == 'discovery_schedule')
         return [selected_entry(catalog, profile, ['TestDiscoveryTrashScheduleBoundary'])]
-    if version in ('19.2.5', '19.2.6', '19.2.7'):
+    if version in ('19.2.5', '19.2.6', '19.2.7', '19.2.8'):
         name = 'TestMultiClusterRGWMultisite'
         profile = next(p for p in required if name in tags.selected_tests(catalog, p['package'], p['tags']))
         return [selected_entry(catalog, profile, [name])]

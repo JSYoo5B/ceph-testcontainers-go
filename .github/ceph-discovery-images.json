@@ -230,6 +230,50 @@
         }
       },
       "release_notes": "https://docs.ceph.com/en/latest/releases/tentacle/#v20-2-5-tentacle"
+    },
+    "20.2.6": {
+      "codename": "tentacle",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v20.2.6"
+        }
+      }
+    },
+    "19.2.8": {
+      "codename": "squid",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.8-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v19.2.8"
+        }
+      }
+    },
+    "21.2.2": {
+      "codename": "umbrella",
+      "cpu_baseline": {
+        "amd64": "x86-64-v3"
+      },
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.2-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v21.2.2"
+        }
+      }
     }
   }
 }

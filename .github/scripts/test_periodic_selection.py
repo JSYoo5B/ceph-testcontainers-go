@@ -84,17 +84,17 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn('CEPH_TEST_MGR_MODULES_IMAGE', env)
         # A plan with an entry that declares the optional role gets it.
         mgr = next(p for p in tags.discover(self.catalog)['include'] if p['batch'] == 'mgr_image')
-        plan = self.plan('targeted', release='20.2.5', profiles=mgr['id'], tests='TestManagerMetrics')
+        plan = self.plan('targeted', release='20.2.6', profiles=mgr['id'], tests='TestManagerMetrics')
         self.assertEqual(list(plan['images']['references']), mgr['image_roles'].split(','))
         env, prepared = environment(plan)
         self.assertEqual(env['SCENARIO_IMAGE_ROLES'], mgr['image_roles'])
-        self.assertEqual(env['CEPH_TEST_MGR_MODULES_IMAGE'], executor.images.role_tag('official', '20.2.5', 'mgr-modules'))
+        self.assertEqual(env['CEPH_TEST_MGR_MODULES_IMAGE'], executor.images.role_tag('official', '20.2.6', 'mgr-modules'))
         self.assertEqual(env['CEPH_TEST_ESSENTIAL_IMAGE'], prepared['essential']['reference'])
         sample.validate_plan(plan, self.catalog)
         # The references follow the entries: a plan edited to reference
         # another role set is refused.
         widened = json.loads(json.dumps(plan))
-        widened['images']['references']['rgw'] = executor.images.role_tag('official', '20.2.5', 'rgw')
+        widened['images']['references']['rgw'] = executor.images.role_tag('official', '20.2.6', 'rgw')
         widened['plan_sha256'] = sample.digest({k: v for k, v in widened.items() if k != 'plan_sha256'})
         with self.assertRaisesRegex(ValueError, 'planned images differ'):
             sample.validate_plan(widened, self.catalog)
@@ -165,7 +165,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(item['tests'], sorted(full))
 
     def test_chunk_budget_tracks_the_actual_mix_and_directed_work(self):
-        cells = [('20.2.5', 'pruned'), ('19.2.6', 'pruned'), ('19.2.5', 'upstream')]
+        cells = [('20.2.6', 'pruned'), ('19.2.6', 'pruned'), ('19.2.5', 'upstream')]
         items = sample.candidates(self.catalog)
         patch = sample.patch_entries(self.catalog, '19.2.6')[0]
         patch_key = sample.selection_key(patch)
@@ -217,7 +217,7 @@ class SelectionTests(unittest.TestCase):
                 for k in items}
         rows[long].update(baseline=0, native_seconds=1200)
         rows[patch]['native_seconds'] = 300
-        plain = [('20.2.5', 'pruned'), ('20.2.5', 'upstream'), ('21.2.0', 'pruned')]
+        plain = [('20.2.6', 'pruned'), ('20.2.6', 'upstream'), ('21.2.0', 'pruned')]
         directed = [plain[0], ('19.2.6', 'pruned'), ('19.2.5', 'upstream')]
         with mock.patch.object(sample, 'read_counters', return_value=('read', {'counters': rows})), \
                 mock.patch.object(sample, 'draw_cells', side_effect=[plain, directed]):
@@ -257,7 +257,7 @@ class SelectionTests(unittest.TestCase):
     def test_historical_cells_do_not_expand_ordinary_supported_releases(self):
         supported = tuple(sample.images.RELEASES)
         inventory = sample.patch_inventory()
-        self.assertEqual(len(inventory), 16)
+        self.assertEqual(len(inventory), 19)
         self.assertNotIn('19.2.2', supported)
         # An earlier patch of a supported line stays a discovery cell of both
         # sources once a later patch replaces it as the supported row.
@@ -272,11 +272,16 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual({release for release, _ in supported_cells}, set(supported))
         for source in ('pruned', 'upstream'):
             self.assertIn(('21.2.0', source), historical)
-            self.assertIn(('21.2.1', source), supported_cells)
-        self.assertEqual(inventory['21.2.1']['cpu_baseline'], {'amd64': 'x86-64-v3'})
+            for release in ('19.2.7', '20.2.5', '21.2.1'):
+                self.assertIn((release, source), historical)
+            for release in ('19.2.8', '20.2.6', '21.2.2'):
+                self.assertIn((release, source), supported_cells)
+                self.assertEqual(inventory[release]['sources'][source]['eligibility'], 'available')
+        self.assertEqual(sample.patch_entries(self.catalog, '19.2.8')[0]['tests'], ['TestMultiClusterRGWMultisite'])
+        self.assertEqual(inventory['21.2.2']['cpu_baseline'], {'amd64': 'x86-64-v3'})
         self.assertIn(('20.2.4', 'pruned'), historical)
         self.assertIn(('20.2.4', 'upstream'), historical)
-        self.assertNotIn(('20.2.5', 'pruned'), historical)
+        self.assertNotIn(('20.2.6', 'pruned'), historical)
 
     def test_targeted_requires_an_explicit_patch(self):
         workflow = (Path(__file__).parents[1] / 'workflows/periodic.yml').read_text()
@@ -315,7 +320,7 @@ class SelectionTests(unittest.TestCase):
         environment.assert_not_called()
         # The same profile on a published release keeps its role images, and
         # a profile without an optional role stays eligible on the aggregate.
-        published = self.plan('targeted', release='20.2.5', profiles=mgr['id'], tests='TestManagerMetrics')
+        published = self.plan('targeted', release='20.2.6', profiles=mgr['id'], tests='TestManagerMetrics')
         self.assertEqual(published['images']['eligibility'], 'available')
         self.assertIn('mgr-modules', published['images']['references'])
         other = next(e for e in self.roles_plan()['entries'] if e['profile']['checker'] == 'none'
@@ -610,7 +615,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(first['maximum_runner_minutes'], 5 + 15 + 120 * sample.CHUNKS + 15)
 
     def test_a_targeted_run_is_one_chunk(self):
-        firing = self.firing('targeted', release='20.2.5', profiles=self.roles_plan()['entries'][0]['profile']['id'])
+        firing = self.firing('targeted', release='20.2.6', profiles=self.roles_plan()['entries'][0]['profile']['id'])
         sample.validate_chunked(firing, self.catalog)
         self.assertEqual(len(firing['chunks']), 1)
 
@@ -812,7 +817,7 @@ class ExecutionControls(unittest.TestCase):
     def test_an_affected_patch_compiles_and_records_its_bug_compatibility_selection(self):
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
-        for release, selected in (('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', [])):
+        for release, selected in (('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', []), ('19.2.8', [])):
             with self.subTest(release=release):
                 bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release,
                                             profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
@@ -849,7 +854,7 @@ class ExecutionControls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 executor.characterization(path)
 
-    def frozen(self, batch, release='19.2.7', source='upstream', network=None):
+    def frozen(self, batch, release='19.2.8', source='upstream', network=None):
         item = next(e for e in sample.candidates(self.catalog).values()
                     if e['profile']['batch'] == batch and
                     (e['network'] == network if network is not None else e['network'] != 'bridge'))
@@ -910,7 +915,7 @@ class ExecutionControls(unittest.TestCase):
             rule, = plan['contracts'].values()
             self.assertEqual({e['parent'] for e in rule['excluded']}, {excluded})
             self.assertEqual(rule['excluded'][0]['required'], 'quay.io/ceph/ceph:v20.2.3')
-            self.assertEqual(rule['excluded'][0]['selected'], ['quay.io/ceph/ceph:v19.2.7'])
+            self.assertEqual(rule['excluded'][0]['selected'], ['quay.io/ceph/ceph:v19.2.8'])
             self.assertEqual(set(rule['tests']), set(plan['entries'][0]['tests']) - {excluded})
             self.assertTrue(rule['tests'])
             if batch == 'messenger_client_cohorts':
@@ -930,12 +935,12 @@ class ExecutionControls(unittest.TestCase):
 
     def test_an_aggregate_cell_excludes_a_parent_that_needs_the_essential_role_image(self):
         parent = 'TestDashboardEssentialMGRRefused'
-        roles = self.frozen('mgr_dashboard', '20.2.5', 'pruned', 'bridge')
+        roles = self.frozen('mgr_dashboard', '20.2.6', 'pruned', 'bridge')
         self.assertEqual(roles['images']['layout'], 'roles')
         rule, = roles['contracts'].values()
         self.assertNotIn('role_image_required', {e['reason'] for e in rule['excluded']})
         self.assertIn(parent, rule['tests'])
-        for release, source in (('19.2.3', 'pruned'), ('20.2.5', 'upstream'), ('20.2.0', 'upstream')):
+        for release, source in (('19.2.3', 'pruned'), ('20.2.6', 'upstream'), ('20.2.0', 'upstream')):
             with self.subTest(release=release, source=source):
                 plan = self.frozen('mgr_dashboard', release, source, 'bridge')
                 self.assertEqual(plan['images']['layout'], 'aggregate')
@@ -1436,20 +1441,20 @@ class ImageSourceTests(unittest.TestCase):
                     if e['profile']['requires_ceph'] and not sample.optional_roles(e))
         runs = []
         for source in sample.SOURCES:
-            bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.5',
+            bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.6',
                                         profiles=item['profile']['id'], source=source)
             sample.validate_bundle(bundle, self.catalog)
             runs.append(bundle['runs'][0])
         self.assertEqual([r['images']['layout'] for r in runs], ['roles', 'aggregate'])
-        self.assertEqual(runs[1]['images']['reference'], 'quay.io/ceph/ceph:v20.2.5')
+        self.assertEqual(runs[1]['images']['reference'], 'quay.io/ceph/ceph:v20.2.6')
         self.assertNotEqual(runs[0]['cell'], runs[1]['cell'])
-        self.assertEqual([sample.cell_name(r) for r in runs], ['20.2.5-pruned', '20.2.5-upstream'])
+        self.assertEqual([sample.cell_name(r) for r in runs], ['20.2.6-pruned', '20.2.6-upstream'])
         # One bundle may hold both sources of a release: distinct cells.
         both = dict(self.bundles[0], runs=runs, mode='targeted')
         both['plan_sha256'] = sample.digest({k: v for k, v in both.items() if k != 'plan_sha256'})
         sample.validate_bundle(both, self.catalog)
         with self.assertRaises(ValueError):
-            sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.5',
+            sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release='20.2.6',
                                profiles=item['profile']['id'], source='mirror')
 
     def test_an_aggregate_cell_leaves_out_only_optional_role_entries(self):
@@ -1459,7 +1464,7 @@ class ImageSourceTests(unittest.TestCase):
         counters = {mgr: 0, **{k: 0 for k in plain}}
         with mock.patch.object(sample, 'pack_groups', return_value=[list(counters)]), \
                 mock.patch.object(sample, 'group_order', return_value=[(mgr, 0)]), \
-                mock.patch.object(sample, 'draw_cells', return_value=[('20.2.5', 'pruned'), ('20.2.5', 'upstream'), ('19.2.2', 'pruned')]):
+                mock.patch.object(sample, 'draw_cells', return_value=[('20.2.6', 'pruned'), ('20.2.6', 'upstream'), ('19.2.2', 'pruned')]):
             bundle = sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='mgr')
         sample.validate_bundle(bundle, self.catalog)
         roles, upstream, historical = bundle['runs']
