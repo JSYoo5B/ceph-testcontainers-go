@@ -257,7 +257,7 @@ class SelectionTests(unittest.TestCase):
     def test_historical_cells_do_not_expand_ordinary_supported_releases(self):
         supported = tuple(sample.images.RELEASES)
         inventory = sample.patch_inventory()
-        self.assertEqual(len(inventory), 19)
+        self.assertEqual(len(inventory), 27)
         self.assertNotIn('19.2.2', supported)
         # An earlier patch of a supported line stays a discovery cell of both
         # sources once a later patch replaces it as the supported row.
@@ -282,6 +282,39 @@ class SelectionTests(unittest.TestCase):
         self.assertIn(('20.2.4', 'pruned'), historical)
         self.assertIn(('20.2.4', 'upstream'), historical)
         self.assertNotIn(('20.2.6', 'pruned'), historical)
+
+    def test_stable_reef_sources_in_targeted_and_sample_plans(self):
+        supported, historical = sample.cell_pools()
+        self.assertEqual((len(supported), len(historical)), (6, 48))
+        profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
+        for patch in (0, 1, 2, 4, 5, 6, 7, 8):
+            release = '18.2.' + str(patch)
+            for source in sample.SOURCES:
+                self.assertIn((release, source), historical)
+                plan = self.plan(release=release, source=source, profiles=profile['id'])
+                sample.validate_plan(plan, self.catalog)
+                self.assertEqual(plan['images']['eligibility'], 'available')
+                self.assertEqual(plan['bug_compatibility'], [])
+                self.assertEqual(sample.patch_entries(self.catalog, release), [])
+        for release in ('18.2.3', '18.2.9', '17.2.8', '16.2.15', '15.2.17'):
+            with self.assertRaisesRegex(ValueError, 'catalogued patch'):
+                self.plan(release=release, profiles=profile['id'])
+        drawn = {cell for seed in range(100) for cell in sample.draw_cells(random.Random(seed))}
+        self.assertTrue(drawn <= set(supported + historical))
+        self.assertIn(('18.2.1', 'pruned'), drawn)
+        self.assertIn(('18.2.0', 'upstream'), drawn)
+
+    def test_missing_pruned_publication_preserves_only_the_upstream_draw(self):
+        inventory = sample.patch_inventory()
+        inventory['18.2.2']['sources']['pruned'] = {'eligibility': 'artifact_unavailable'}
+        with mock.patch.object(sample, 'patch_inventory', return_value=inventory):
+            _, historical = sample.cell_pools()
+            self.assertNotIn(('18.2.2', 'pruned'), historical)
+            self.assertIn(('18.2.2', 'upstream'), historical)
+            profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
+            plan = self.plan(release='18.2.2', source='pruned', profiles=profile['id'])
+            self.assertEqual(plan['images']['eligibility'], 'artifact_unavailable')
+            self.assertNotIn('reference', plan['images'])
 
     def test_targeted_requires_an_explicit_patch(self):
         workflow = (Path(__file__).parents[1] / 'workflows/periodic.yml').read_text()
@@ -471,6 +504,7 @@ class SelectionTests(unittest.TestCase):
         pruned = lambda rows, release='19.2.2': rows[release]['sources']['pruned']
         upstream = lambda rows, release='19.2.2': rows[release]['sources']['upstream']
         for name, change in {
+                'older line': lambda rows: rows.update({'17.2.8': rows['18.2.8']}),
                 'digest reference': lambda rows: pruned(rows).update(reference=sample.images.REGISTRY + '@' + digest),
                 'tag with digest': lambda rows: pruned(rows).update(reference=pruned(rows)['reference'] + '@' + digest),
                 'upstream digest': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph@' + digest),

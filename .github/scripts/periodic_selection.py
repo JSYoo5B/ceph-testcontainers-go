@@ -111,9 +111,12 @@ def patch_inventory():
     data = json.loads((ROOT / '.github/ceph-discovery-images.json').read_text())
     if data.get('schema') != 2 or data.get('scope') != 'patch_discovery_not_support':
         raise ValueError('invalid discovery image inventory')
+    lines = {line.representative.rsplit('.', 1)[0]: line.codename for line in images.LINES}
     for release, row in data['releases'].items():
         if not re.fullmatch(r'\d+\.\d+\.\d+', release):
             raise ValueError('invalid discovery release')
+        if not row.get('codename') or lines.get(release.rsplit('.', 1)[0]) != row['codename']:
+            raise ValueError('release outside discovery policy')
         if not isinstance(row.get('cpu_baseline'), dict) or set(row.get('sources') or ()) != set(SOURCES):
             raise ValueError('a discovery row needs a CPU baseline and both image sources')
         for source, chosen in row['sources'].items():
@@ -134,7 +137,7 @@ def bug_compatibility(release):
 def aggregate_plan(release, source):
     """Whether a plan runs one aggregate for every role: the upstream source
     and a release without published role images."""
-    return source == 'upstream' or release not in images.RELEASES
+    return source == 'upstream' or release not in images.qualifying_versions()
 
 def optional_roles(item):
     return sorted(set(images.parse_roles(item['profile']['image_roles'] or 'essential')) & set(images.OPTIONAL_ROLE_ENV))
@@ -460,12 +463,13 @@ def cell_pools():
     either aggregate it has, or its unavailable row when it has none, which
     then stays a visible outcome."""
     inventory = patch_inventory()
-    supported = [(release, 'pruned') for release in images.RELEASES]
-    supported += [(release, 'upstream') for release in images.RELEASES if release in inventory
+    current = images.qualifying_versions()
+    supported = [(release, 'pruned') for release in current]
+    supported += [(release, 'upstream') for release in current if release in inventory
                   and inventory[release]['sources']['upstream']['eligibility'] == 'available']
     historical = []
     for release, row in inventory.items():
-        if release in images.RELEASES:
+        if release in current:
             continue
         available = [s for s in SOURCES if row['sources'][s]['eligibility'] == 'available']
         historical += [(release, source) for source in available or ['pruned']]

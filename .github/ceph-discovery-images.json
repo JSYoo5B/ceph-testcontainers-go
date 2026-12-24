@@ -2,6 +2,118 @@
   "schema": 2,
   "scope": "patch_discovery_not_support",
   "releases": {
+    "18.2.0": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.0-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.0"
+        }
+      }
+    },
+    "18.2.1": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.1-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.1"
+        }
+      }
+    },
+    "18.2.2": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.2-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.2"
+        }
+      }
+    },
+    "18.2.4": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.4-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.4"
+        }
+      }
+    },
+    "18.2.5": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.5-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.5"
+        }
+      }
+    },
+    "18.2.6": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.6-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.6"
+        }
+      }
+    },
+    "18.2.7": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.7-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.7"
+        }
+      }
+    },
+    "18.2.8": {
+      "codename": "reef",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.8-all"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v18.2.8"
+        }
+      }
+    },
     "19.2.0": {
       "codename": "squid",
       "cpu_baseline": {},

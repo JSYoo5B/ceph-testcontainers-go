@@ -287,7 +287,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         return jobs
 
     def assert_release_caller(self, jobs, scope, prefix):
-        """A release-matrix workflow expands SUPPORTED_RELEASES in its
+        """A release-matrix workflow expands its selected lines in its
         releases job and calls tagged-runtime once per entry of that matrix."""
         releases, runtime = jobs["releases"], jobs["runtime"]
         command = shlex.split(run_command(engine_step(steps(releases), "releases")))
@@ -313,7 +313,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(runtime, "networks"), "all")
         self.assertNotIn("changed_since", runtime)
         # The generated callers keep each historical job's check name.
-        entries = engine.release_matrix(scope, prefix)
+        entries = engine.release_matrix(scope, prefix, allocation=self.ALLOCATION[prefix])
         expected = {value[2]: (value[0], value[1]) for value in self.matrix_jobs(prefix).values()
                     if scope == "all" or value[1] != runner.RELEASE}
         names = {entry["check_name"]: (entry["category"], entry["release"]) for entry in entries}
@@ -328,14 +328,14 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         bound = [category for category in engine.RUNTIME_CATEGORIES if category != "environment"]
         before = engine.runtime_cells(self.plan, [(release, category) for release in self.HISTORICAL_RELEASES
                                                   for category in bound] + [(None, "environment")])
-        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Periodic")]
+        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Release matrix")]
         after = engine.runtime_cells(self.plan, callers + [(None, "environment")])
         self.assertEqual(engine.coverage_difference(before, after)["missing"], [])
         self.assertEqual(after, engine.required_cells(self.plan, runner.RELEASES))
         self.assertEqual(max(after.values()), 1)
         for scope in engine.RELEASE_SCOPES:
             with self.subTest(scope=scope):
-                report = engine.releases_report(self.plan, scope, "Periodic")
+                report = engine.releases_report(self.plan, scope, "Release matrix")
                 self.assertTrue(report["passed"], report)
                 self.assertEqual((report["missing"], report["extra"]), ([], []))
         others = {entry["release"] for entry in engine.release_matrix("others", "Release matrix")}
@@ -353,11 +353,57 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(runner.RELEASE, "20.2.6")
         categories = set(engine.RUNTIME_CATEGORIES) - {"environment"}
         for scope in ("all", "others"):
-            entries = [entry for entry in engine.release_matrix(scope, "Periodic")
+            entries = [entry for entry in engine.release_matrix(scope, "Release matrix")
                        if entry["release"] == "21.2.2"]
             self.assertEqual({entry["category"] for entry in entries}, categories)
             self.assertEqual(len(entries), len(categories))
             self.assertTrue(all(entry["codename"] == "umbrella" for entry in entries))
+
+    def test_full_plans_follow_qualification_without_losing_compatibility(self):
+        active = ["20.2.6", "21.2.2", "19.2.8"]
+        representatives = active + ["18.2.8"]
+
+        def check(allocation, releases, limits):
+            report = engine.releases_report(self.plan, "all", allocation, allocation)
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["releases"], releases)
+            self.assertEqual(set(report["images"]), set(releases))
+            self.assertEqual(report["coverage"]["callers"], 4 * len(releases) + 1)
+            expected = engine.required_cells(self.plan, releases)
+            self.assertEqual(report["cells"], len(expected))
+            self.assertEqual(max(expected.values()), 1)
+            for version in releases:
+                callers = [e for e in report["include"] if e["release"] == version]
+                self.assertEqual([e["max_parallel"] for e in callers], limits)
+            return report["coverage"]["digest"]
+
+        today = check("release", active, [3, 3, 2, 2])
+        periodic = check("periodic", representatives, [1] * 4)
+        future = tuple(line._replace(qualifies=False) if line.codename == "squid" else line
+                       for line in runner.LINES)
+        with mock.patch.object(runner, "LINES", future):
+            self.assertNotEqual(check("release", active[:2], [4, 5, 3, 3]), today)
+            self.assertEqual(check("periodic", representatives, [1] * 4), periodic)
+            supported, historical = periodic_selection.cell_pools()
+            for source in periodic_selection.SOURCES:
+                self.assertNotIn(("19.2.8", source), supported)
+                self.assertIn(("19.2.8", source), historical)
+
+    def test_missing_line_duplicate_caller_and_extra_line_fail_full_coverage(self):
+        for allocation in engine.ALLOCATIONS:
+            entries = engine.release_matrix("all", allocation, allocation=allocation)
+            for changed, difference in ((entries[:-4], "missing"), (entries + entries[:1], "extra")):
+                with mock.patch.object(engine, "release_matrix", return_value=changed):
+                    report = engine.releases_report(self.plan, "all", allocation, allocation)
+                    self.assertFalse(report["passed"])
+                    self.assertTrue(report[difference])
+        with mock.patch.object(engine, "release_matrix", return_value=entries):
+            report = engine.releases_report(self.plan, "all", "Release matrix")
+            self.assertFalse(report["passed"])
+            self.assertEqual({release for release, _ in report["extra"]}, {"18.2.8"})
+        for version in ("17.2.8", "16.2.15", "15.2.17"):
+            with self.assertRaises(ValueError):
+                engine.runtime_cells(self.plan, [(version, "short")])
 
     def test_a_rehearsal_runs_one_category_of_the_current_release(self):
         """A promotion rehearsal tries the candidate record and the reuse
@@ -393,7 +439,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_coverage_difference_names_missing_duplicate_and_unknown_release_cells(self):
         required = engine.required_cells(self.plan, runner.RELEASES)
-        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Periodic")]
+        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Release matrix")]
         environment = [(None, "environment")]
         short = [profile["id"] for profile in engine.select_required_plan(self.plan, "short")["include"]]
         dropped = engine.coverage_difference(required, engine.runtime_cells(
@@ -1787,9 +1833,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         for release, references in report["images"].items():
             self.assertEqual(references["official"], runner.RELEASES[release])
             self.assertEqual(references["roles"], runner.image_references("official", "roles", release))
-        # The allocation bounds jobs and is no part of what was covered.
-        self.assertEqual(engine.releases_report(self.plan, "all", "Periodic", "periodic")["coverage"],
-                         report["coverage"])
+        # A broader Periodic result cannot stand in for qualification.
+        periodic = engine.releases_report(self.plan, "all", "Periodic", "periodic")
+        self.assertNotEqual(periodic["coverage"]["digest"], report["coverage"]["digest"])
         releases = [release for release, _, _ in runner.SUPPORTED_RELEASES]
         cells, references = engine.required_cells(self.plan, releases), engine.release_images(releases)
         digest = engine.coverage_digest(cells, references)
@@ -1945,7 +1991,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(unbounded["modes"]["full"], len(entries) + engine.ENVIRONMENT_MAX_PARALLEL)
         self.assertFalse(unbounded["passed"])
         # The release allocation is not Periodic's.
-        self.assertFalse(engine.periodic_runner_budget(engine.release_matrix("all", "Periodic"))["passed"])
+        self.assertFalse(engine.periodic_runner_budget(engine.release_matrix("all", "Release matrix"))["passed"])
         with mock.patch.object(engine, "PERIODIC_MAX_PARALLEL", engine.PERIODIC_MAX_PARALLEL + 1):
             crowded = engine.releases_report(self.plan, "all", "Periodic", "periodic")
         self.assertFalse(crowded["passed"])
