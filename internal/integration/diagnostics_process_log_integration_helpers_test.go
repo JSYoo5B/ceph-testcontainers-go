@@ -304,7 +304,7 @@ func testManagerReclaimRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := strings.HasPrefix(version, "17.") || strings.HasPrefix(version, "18.")
+	legacy := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityManagerDenialWithMethods)
 	if legacy {
 		harness.CephCommand(t, ctx, cluster, "config", "set", "mgr", "debug_monc", "10")
 	}
@@ -391,8 +391,17 @@ func testManagerReclaimRefusal(t *testing.T) {
 				return !line.Time.Before(frozen) && strings.Contains(line.Text, " monclient(hunting): handle_auth_bad_method old_auth_method 2 result (13) Permission denied allowed_methods [2]")
 			})
 		})
-	} else if !strings.HasPrefix(version, "19.") && !slices.ContainsFunc(refused.Refusals, func(l diagnostics.LogLine) bool { return !l.Time.Before(frozen) }) {
-		t.Fatalf("mgr.a %s logged no MonClient refusal after the freeze", version)
+	} else {
+		// The collector reads the MGR before the MONs. Its first matching
+		// MON snapshot can therefore predate the MGR line on the client side.
+		missing := fmt.Sprintf("mgr.a %s logged no MonClient refusal after the freeze", version)
+		readManager := func(string) *diagnostics.ManagerRefusals { return read("MGR reclaim") }
+		awaitRefusals(t, missing, readManager, processLog, func(result *diagnostics.ManagerRefusals) bool {
+			if result.Start != frozenProcess.Start || !result.ContainerStartedAt.Equal(frozenProcess.ContainerStartedAt) {
+				t.Fatal("mgr.a process changed before its MonClient denial was observed")
+			}
+			return result.Status == diagnostics.LogComplete && slices.ContainsFunc(result.Refusals, func(l diagnostics.LogLine) bool { return !l.Time.Before(frozen) })
+		})
 	}
 	t.Logf("native reclaim refusal: mgr.a %s GID %d, process from %s; MON refusals %s", version, status.ActiveGID, refused.Start.Time.Format(time.RFC3339Nano), strings.Join(ids, ", "))
 

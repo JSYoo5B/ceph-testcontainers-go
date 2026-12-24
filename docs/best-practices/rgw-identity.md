@@ -338,6 +338,7 @@ token's `kid` to its JWKS entry and check that the certificate thumbprint
 changed. The new token gets 403 while RGW trusts only the previous
 certificate. On Tentacle and Umbrella use
 `UpdateOpenIDConnectProviderThumbprint`. Squid returns HTTP 405
-`MethodNotAllowed`, so delete and recreate the registration with the
+`MethodNotAllowed`, as do direct update requests on Reef 18.2.8 and
+Quincy 17.2.8. On Squid, delete and recreate the registration with the
 same issuer and client ID and the new thumbprint. Retry the same token
 and read the allowed object to confirm recovery.

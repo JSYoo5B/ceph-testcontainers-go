@@ -66,7 +66,29 @@ func serviceDiagnostic(message, secret string) string {
 	if secret == "" {
 		return message
 	}
-	return strings.NewReplacer(secret, "[redacted]", url.QueryEscape(secret), "[redacted]", base64.StdEncoding.EncodeToString([]byte("tester:"+secret)), "[redacted]").Replace(message)
+	return strings.NewReplacer(
+		secret, "[redacted]",
+		url.QueryEscape(secret), "[redacted]",
+		base64.StdEncoding.EncodeToString([]byte("tester:"+secret)), "[redacted]",
+		base64.StdEncoding.EncodeToString([]byte("admin:"+secret)), "[redacted]",
+	).Replace(message)
+}
+
+func cleanupService(t *testing.T, ctr *tc.DockerContainer, secret string) {
+	t.Helper()
+	if ctr == nil {
+		return
+	}
+	tc.CleanupContainer(t, ctr)
+	// Registered last so logs are read before removal, even after startup failure.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		harness.LogContainerTail(t, ctx, ctr, func(message string) string { return serviceDiagnostic(message, secret) })
+	})
 }
 
 func serviceSetting(t *testing.T, ctx context.Context, c *ceph.Container, name, value string) {
@@ -131,9 +153,9 @@ func startRealm(t *testing.T, ctx context.Context, c *ceph.Container, host bool)
 	}
 	realm := `{"realm":"test","enabled":true,"clients":[` + strings.Join(clients, ",") + `]}`
 	opts = append(opts, tc.WithEnv(map[string]string{"KC_HOSTNAME": base, "KC_BOOTSTRAP_ADMIN_USERNAME": "admin", "KC_BOOTSTRAP_ADMIN_PASSWORD": r.secret}), tc.WithFiles(tc.ContainerFile{Reader: strings.NewReader(realm), ContainerFilePath: "/opt/keycloak/data/import/test-realm.json", FileMode: 0o644}), tc.WithCmd("start-dev", "--import-realm"), tc.WithWaitStrategy(wait.ForHTTP("/realms/test/.well-known/openid-configuration").WithPort("8080/tcp").WithStartupTimeout(2*time.Minute)))
-	var err error
-	r.Container, err = tc.Run(ctx, "quay.io/keycloak/keycloak:26.8.4", opts...)
-	tc.CleanupContainer(t, r.Container)
+	ctr, err := tc.Run(ctx, "quay.io/keycloak/keycloak:26.8.4", opts...)
+	r.Container = ctr
+	cleanupService(t, ctr, r.secret)
 	if err != nil {
 		t.Fatalf("start test realm: %s", serviceDiagnostic(err.Error(), r.secret))
 	}
@@ -366,10 +388,10 @@ func testWebIdentity(t *testing.T, host bool) {
 	}
 	service.exchange(t, ctx, fresh, 403)
 	update := url.Values{"OpenIDConnectProviderArn": {registration.ARN}, "ThumbprintList.member.1": {next}}
-	if strings.HasPrefix(harness.StaticFacts(cluster).CephVersion, "19.") {
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWUpdateThumbprint) {
 		body := serviceAction(t, ctx, s, "iam", "UpdateOpenIDConnectProviderThumbprint", update, 405)
 		if !bytes.Contains(body, []byte("MethodNotAllowed")) {
-			t.Fatal("expected MethodNotAllowed on Squid")
+			t.Fatal("expected MethodNotAllowed for thumbprint update")
 		}
 		serviceAction(t, ctx, s, "iam", "DeleteOpenIDConnectProvider", provider, 200)
 		create.Set("ThumbprintList.member.1", next)

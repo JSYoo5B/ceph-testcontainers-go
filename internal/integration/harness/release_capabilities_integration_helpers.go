@@ -22,6 +22,11 @@ import (
 type capabilityID string
 
 const (
+	// CapabilityRGWUpdateThumbprint permits rotation without recreating the provider.
+	CapabilityRGWUpdateThumbprint capabilityID = "RGW UpdateOpenIDConnectProviderThumbprint"
+	// CapabilityManagerDenialWithMethods selects the debug_monc format with an allowed_methods suffix.
+	CapabilityManagerDenialWithMethods capabilityID = "MonClient denial lists allowed methods"
+
 	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
 	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
 	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
@@ -185,6 +190,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityRGWPolicyDeleteNoContent,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+	},
+	CapabilityRGWUpdateThumbprint: {
+		ID:       CapabilityRGWUpdateThumbprint,
+		Releases: map[int]bool{19: false, 20: true, 21: true},
+		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+	},
+	CapabilityManagerDenialWithMethods: {
+		ID:       CapabilityManagerDenialWithMethods,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
 	},
 	CapabilityRGWAccounts: {
 		ID:       CapabilityRGWAccounts,
