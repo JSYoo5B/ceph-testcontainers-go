@@ -131,17 +131,17 @@ for line in iter(lambda:sys.stdin.buffer.readline(8192),b''):
     except FileNotFoundError:
         continue
     now=time.time()
-    if 0<=now-start<40:
+    if now>=start:
         print(datetime.datetime.fromtimestamp(now,datetime.timezone.utc).isoformat(),'refusal')
         count+=1
 `
 
-const recoveryWindow = 40 * time.Second
-
-// reportRecoveryEvents runs before teardown. Read the restart window directly
-// from the engine because the failure dump's tail may already have advanced.
+// reportRecoveryEvents reads from restart up to the failure in either mode.
+// Capture the cutoff before the status checks. Never wait for an idle interval
+// that may not have started when the probe failed.
 func reportRecoveryEvents(t *testing.T, cluster *ceph.Container, client testcontainers.Container) {
 	t.Helper()
+	end := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
 	observer := harness.ObserveCluster(cluster)
@@ -159,7 +159,7 @@ func reportRecoveryEvents(t *testing.T, cluster *ceph.Container, client testcont
 	}
 	defer func() { _ = docker.Close() }()
 	starts := map[string]time.Time{}
-	var first, last time.Time
+	var first time.Time
 	monitors := clusteraccess.Monitors(t, cluster)
 	for _, mon := range monitors {
 		state, err := mon.State(ctx)
@@ -174,33 +174,23 @@ func reportRecoveryEvents(t *testing.T, cluster *ceph.Container, client testcont
 		if first.IsZero() || start.Before(first) {
 			first = start
 		}
-		if start.After(last) {
-			last = start
-		}
 	}
 	if first.IsZero() {
 		t.Log("recovery events: no restart timestamps")
 		return
-	}
-	end := last.Add(recoveryWindow)
-	select {
-	case <-ctx.Done():
-		t.Log("recovery events: deadline")
-		return
-	case <-time.After(time.Until(end)):
 	}
 	if code, out, err := harness.SessionExec(ctx, client, "cat", "/tmp/recovery.events"); err == nil && code == 0 {
 		logRecoveryEvents(t, "client", []byte(out), first, end)
 	} else {
 		t.Log("client recovery events unavailable")
 	}
-	read := func(name, id string, from, to time.Time) {
+	read := func(name, id string, from time.Time) {
 		if from.IsZero() {
 			t.Logf("%s restart time unavailable", name)
 			return
 		}
 		stream, err := docker.ContainerLogs(ctx, id, mobycl.ContainerLogsOptions{
-			ShowStdout: true, ShowStderr: true, Timestamps: true, Since: from.Format(time.RFC3339Nano), Until: to.Format(time.RFC3339Nano),
+			ShowStdout: true, ShowStderr: true, Timestamps: true, Since: from.Format(time.RFC3339Nano), Until: end.Format(time.RFC3339Nano),
 		})
 		if err != nil {
 			t.Logf("%s recovery events unavailable", name)
@@ -213,14 +203,14 @@ func reportRecoveryEvents(t *testing.T, cluster *ceph.Container, client testcont
 		if err != nil || limited.N == 0 {
 			t.Logf("%s recovery events incomplete", name)
 		}
-		logRecoveryEvents(t, name, buf.Bytes(), from, to)
+		logRecoveryEvents(t, name, buf.Bytes(), from, end)
 	}
 	for _, mon := range monitors {
 		start := starts[mon.DaemonName]
-		read("mon."+mon.DaemonName, mon.GetContainerID(), start, start.Add(recoveryWindow))
+		read("mon."+mon.DaemonName, mon.GetContainerID(), start)
 	}
 	for _, mgr := range clusteraccess.Managers(t, cluster) {
-		read("mgr."+mgr.DaemonName, mgr.GetContainerID(), first, end)
+		read("mgr."+mgr.DaemonName, mgr.GetContainerID(), first)
 	}
 }
 
