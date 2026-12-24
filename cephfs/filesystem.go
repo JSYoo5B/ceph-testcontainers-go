@@ -831,6 +831,14 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 	if daemon == nil || !candidate.Owned || candidate.GID == 0 || (candidate.State != "up:standby" && candidate.State != "up:standby-replay") {
 		return servicehook.Invalid(errors.New("refuse to retire an unowned or non-standby MDS"))
 	}
+	if err := servicehook.LockTopology(ctx, c); err != nil {
+		return err
+	}
+	err = servicehook.FenceNative(ctx, c, daemon.GetContainerID())
+	servicehook.Unlock(c)
+	if err != nil {
+		return fmt.Errorf("fence surplus mds.%s: %w", daemon.ID, err)
+	}
 	grace := 5 * time.Second
 	if err := daemon.Stop(ctx, &grace); err != nil {
 		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
