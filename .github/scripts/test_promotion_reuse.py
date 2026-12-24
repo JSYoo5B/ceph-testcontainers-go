@@ -271,6 +271,16 @@ class QualifyTests(unittest.TestCase):
         for name in dependants:
             self.assertRegex(jobs[name][1], r"always\(\)|!cancelled\(\)", name)
 
+    def test_push_refuses_a_different_selection_even_with_a_copied_digest(self):
+        facts = Facts()
+        report = deepcopy(facts.receipts[40])
+        for field, value in (("images", {}), ("coverage", dict(report["coverage"], cells=1))):
+            changed = dict(report, **{field: value})
+            receipt, reasons, evidence = reuse.decide(facts.api, facts.download, REPO, "main", MERGE,
+                                                      DIGEST, report=changed)
+            self.assertIn("the candidate receipt disagrees with the push coverage or image selection", reasons)
+            self.assertIsNone(evidence)
+
     def test_identical_tree_and_parents_reuse_the_promotion_run(self):
         receipt, reasons = Facts().decide()
         self.assertEqual(reasons, [])

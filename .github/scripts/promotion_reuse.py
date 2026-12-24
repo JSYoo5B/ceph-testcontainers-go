@@ -514,7 +514,7 @@ def earlier_attempts(api, run_id, attempt):
     return [attempt_jobs(api, run_id, earlier) for earlier in range(1, attempt)]
 
 
-def decide(api, download, repository, branch, sha, coverage=None):
+def decide(api, download, repository, branch, sha, coverage=None, report=None):
     """Gather the facts of a push and qualify it. api(path, pages=...) reads
     this repository's REST API and download(artifact) returns an artifact's
     files as {name: bytes}. Returns (reuse receipt, reasons, evidence
@@ -546,6 +546,9 @@ def decide(api, download, repository, branch, sha, coverage=None):
                     tested = api("git/commits/" + recorded)
         reasons = qualify(repository, branch, sha, merged, pull, run, jobs, receipt, tested, coverage, evidence,
                           earlier)
+        if not reasons and report is not None and any(
+                receipt.get(key) != report[key] for key in ("coverage", "images")):
+            reasons.append("the candidate receipt disagrees with the push coverage or image selection")
         result = reuse_receipt(repository, branch, sha, merged, pull, run, receipt, reasons, evidence)
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError,
             zipfile.BadZipFile) as error:
@@ -658,7 +661,7 @@ def main(argv=None):
         receipt = reuse_receipt(repository, branch, sha, {}, {}, {}, None, reasons)
     else:
         receipt, reasons, evidence = decide(git_flow.api, download_files, repository, branch, sha,
-                                            report["coverage"]["digest"])
+                                            report["coverage"]["digest"], report=report)
     (args.output / RECEIPT_FILE[REUSE]).write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     if evidence is not None:
         # The publication keeps its own copy of what qualified it.
