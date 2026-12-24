@@ -93,8 +93,7 @@ func (c checker) observeImage(ctx context.Context, request ImageRequest, result 
 	helper, err := r.container(ctx, c.prober(), "image."+string(request.Contract), request.Image, imageOptions(request.Contract)...)
 	var errs []error
 	if err != nil {
-		var pull *pullError
-		if !interrupted(ctx, err) && !errors.As(err, &pull) && imageexec.MissingExecutable(err) {
+		if !interrupted(ctx, err) && !providingImage(err) && imageexec.MissingExecutable(err) {
 			imageAll(result, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
 		} else {
 			imageAll(result, StateUnknown, "", "the engine could not provide or start the image probe")

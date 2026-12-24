@@ -120,6 +120,7 @@ func TestImageStartRequiresConclusiveEntrypointEvidence(t *testing.T) {
 	}{
 		{"missing entrypoint", missing, StateUnavailable},
 		{"registry text", &pullError{err: missing}, StateUnknown},
+		{"inspection text", &imageEngineError{err: missing}, StateUnknown},
 		{"registry denied", errors.New("registry denied the pull"), StateUnknown},
 		{"engine denied", errors.New("authorization denied a privileged container"), StateUnknown},
 		{"unrelated missing path", errors.New("mount source: no such file or directory"), StateUnknown},
@@ -378,6 +379,7 @@ func TestImageStartCategories(t *testing.T) {
 		for _, tc := range []struct{ failure, want, other error }{
 			{&pullError{errors.New("registry denied")}, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable},
 			{errors.New("start failed"), ceph.ErrEnvironmentUnavailable, ceph.ErrImageCapability},
+			{&imageEngineError{errors.New("inspect failed")}, ceph.ErrEnvironmentUnavailable, ceph.ErrImageCapability},
 		} {
 			p := &testProbes{starts: []testStart{{err: tc.failure}, {err: tc.failure}}}
 			_, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "probe", Contract: contract}})

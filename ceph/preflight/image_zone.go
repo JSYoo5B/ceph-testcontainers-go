@@ -26,8 +26,7 @@ func (c checker) observeZoneImage(ctx context.Context, request ImageRequest, res
 			ceph.WithIdleEntrypoint(), testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error { req.NetworkMode = "none"; return nil }), confinement)
 		partial := ImageResult{Checks: []Check{{Key: CheckKeyImageZoneTools}}}
 		if err != nil {
-			var pull *pullError
-			if !interrupted(ctx, err) && !errors.As(err, &pull) && imageexec.MissingExecutable(err) {
+			if !interrupted(ctx, err) && !providingImage(err) && imageexec.MissingExecutable(err) {
 				imageAll(&partial, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
 			} else {
 				imageAll(&partial, StateUnknown, "", "the engine could not provide or start the image probe")

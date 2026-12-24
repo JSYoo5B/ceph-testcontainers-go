@@ -61,7 +61,7 @@ func observeDashboardImage(ctx context.Context, request ImageRequest, result *Im
 	for _, image := range []string{request.BootstrapImage, request.Image} {
 		if err := provide(ctx, image); err != nil {
 			imageSet(result, CheckKeyImageDashboard, StateUnknown, "", "the engine could not provide the Dashboard probe images", guidance)
-			return []error{cause(ctx, err, ceph.ErrImageCapability, "provide the Dashboard probe images")}
+			return []error{imageStartError(ctx, err, "provide the Dashboard probe images")}
 		}
 	}
 	run := &dashboardImageRun{image: request.Image}

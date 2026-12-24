@@ -914,6 +914,21 @@ func (i *testImages) PullImage(context.Context, string) error {
 	return nil
 }
 
+func TestInspectionDenialPrecedesHelperConfiguration(t *testing.T) {
+	denied := errdefs.ErrPermissionDenied.WithMessage("inspect denied")
+	err := pullImage(t.Context(), &testImages{inspectErr: denied}, "helper")
+	if !errors.Is(err, denied) {
+		t.Fatalf("inspection cause: %v", err)
+	}
+	key := CheckKeyNetworkHelperStart
+	report := &Report{Checks: []Check{{Key: key}}}
+	got := startFailed(t.Context(), err, report, key, refused, netAdminGuidance, netemImageGuidance)
+	check, _ := report.Lookup(key)
+	if !errors.Is(got, ceph.ErrEnvironmentUnavailable) || errors.Is(got, ceph.ErrImageCapability) || check.State != StateUnknown || check.Guidance == netAdminGuidance {
+		t.Fatalf("inspection: %+v, %v", check, got)
+	}
+}
+
 func TestPullImage(t *testing.T) {
 	offline := errors.New("engine unavailable")
 	if err := pullImage(t.Context(), &testImages{inspectErr: offline}, "helper"); !errors.Is(err, offline) || errors.As(err, new(*pullError)) {
