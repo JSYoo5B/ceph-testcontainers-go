@@ -157,6 +157,7 @@ var mdsRosterSetupHeld = map[string]bool{
 // by ceph.Container with its mutex held (the topology caller), through an
 // interface the AST guard cannot follow.
 var mdsRosterOwnerHeld = map[string]bool{
+	"adminSocketContainer":          true,
 	"timingSnapshot":                true,
 	"completedMDSReplacementCohort": true, "checkMDSReplacementOwner": true,
 	"checkMDSReplacementPartial": true, "checkOwnedMDS": true, "embeddedOwned": true, "registryHolds": true,
@@ -485,10 +486,9 @@ func TestMDSRosterReadersHoldTheirLock(t *testing.T) {
 					}
 				case *ast.SelectorExpr:
 					ref := node.Sel.Name
-					// Only this exact reference inside Admit's Check callback
-					// inherits both locks. OverrideTiming's outer body does not.
+					// Only the admission callbacks inherit their caller's locks.
 					admissionHeld := timingAdmissionCheckReference(fn, node)
-					if mdsRosterOwnerHeld[ref] && ref != "ConfigTargets" && !mdsRosterOwnerHeld[name] && !admissionHeld && (clusterAt == token.NoPos || clusterAt > node.Pos()) {
+					if mdsRosterOwnerHeld[ref] && ref != "ConfigTargets" && !mdsRosterOwnerHeld[name] && !socketTargetReference(fn, node) && !admissionHeld && (clusterAt == token.NoPos || clusterAt > node.Pos()) {
 						problems = append(problems, file+": "+name+" references the owner-held "+ref+" before it holds the cluster mutex")
 					}
 					if mdsRosterSetupHeld[ref] && !mdsRosterSetupHeld[name] && !admissionHeld && (setupAt == token.NoPos || setupAt > node.Pos()) {
@@ -510,6 +510,34 @@ func TestMDSRosterReadersHoldTheirLock(t *testing.T) {
 			t.Fatalf("%s is a setupMu-only reader but not pinned as setup held", name)
 		}
 	}
+}
+
+// socketTargetReference recognizes only the direct return from the locked target callback.
+func socketTargetReference(fn *ast.FuncDecl, ref *ast.SelectorExpr) bool {
+	if fn.Name.Name != "AdminSocket" || rosterReceiverName(fn) != "MDS" || ref.Sel.Name != "adminSocketContainer" {
+		return false
+	}
+	for _, stmt := range fn.Body.List {
+		ret, ok := stmt.(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			continue
+		}
+		call, ok := ret.Results[0].(*ast.CallExpr)
+		if !ok || types.ExprString(call.Fun) != "servicehook.AdminSocket" || len(call.Args) != 5 {
+			continue
+		}
+		target, ok := call.Args[3].(*ast.FuncLit)
+		if !ok || len(target.Body.List) != 1 {
+			continue
+		}
+		result, ok := target.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(result.Results) != 1 {
+			continue
+		}
+		resolve, ok := result.Results[0].(*ast.CallExpr)
+		return ok && resolve.Fun == ref
+	}
+	return false
 }
 
 // timingAdmissionCheckReference recognizes only timingSnapshot invoked inside

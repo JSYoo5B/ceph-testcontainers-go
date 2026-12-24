@@ -31,6 +31,7 @@ type unitHooks interface {
 		publicAddress, networkName string, osds int, placement ceph.OSDConfig, memStore bool,
 		mode ceph.MessengerMode, images *ceph.ImageSet) *ceph.Container
 	UnitState(c *ceph.Container) (mu *sync.Mutex, control, config *sync.RWMutex, portLeases int)
+	UnitNativeCount(c *ceph.Container) int
 	UnitSetClosed(c *ceph.Container, closed bool)
 	UnitSetControlPlane(c *ceph.Container, control testcontainers.Container)
 	UnitSwapFeatureClient(ctx context.Context, c *ceph.Container, current, next testcontainers.Container) (bool, error)
@@ -111,6 +112,11 @@ func TestState(c *ceph.Container) TestStateView {
 	mu, control, config, leases := get().UnitState(c)
 	return TestStateView{Mutex: mu, ControlMutex: control, ConfigMutex: config, PortLeases: leases}
 }
+
+// TestNativeCount reports commands still registered for cleanup.
+//
+//testdouble:unit-seam-client
+func TestNativeCount(c *ceph.Container) int { return get().UnitNativeCount(c) }
 
 // TestReplaceOSDs swaps the owned OSD descriptors of a cluster value for osds.
 // It takes no lock: use it on a cluster no other goroutine uses, or while

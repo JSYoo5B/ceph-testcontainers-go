@@ -65,7 +65,7 @@ func (f mdsFleet) removeAll(ctx context.Context) error {
 	c, name := f.core.Cluster(), f.core.Name()
 	for _, daemon := range f.mds.roster.snapshot() {
 		if daemon.Container != nil {
-			if err := daemon.Terminate(ctx); err != nil && !servicehook.OnlyMissingHostResource(err) {
+			if err := f.terminateMDSContainer(ctx, daemon.Container); err != nil {
 				return fmt.Errorf("terminate mds.%s of removed cephfs %q: %w", daemon.ID, name, err)
 			}
 		}
@@ -84,6 +84,17 @@ func (f mdsFleet) removeAll(ctx context.Context) error {
 		delete(f.mds.credentials, id)
 	}
 	return nil
+}
+
+// terminateMDSContainer cancels commands before destroying their executor.
+// A stopped container may only allow confirmation once it is gone. Owner held.
+func (f mdsFleet) terminateMDSContainer(ctx context.Context, ctr testcontainers.Container) error {
+	c, id := f.core.Cluster(), ctr.GetContainerID()
+	early := servicehook.FenceNative(ctx, c, id)
+	if err := ctr.Terminate(ctx); err != nil && !servicehook.OnlyMissingHostResource(err) {
+		return errors.Join(err, early)
+	}
+	return servicehook.FenceNative(ctx, c, id)
 }
 
 // unpublishMDS is the inverse of publishStartedMDS: it deletes the service

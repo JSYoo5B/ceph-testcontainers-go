@@ -884,10 +884,9 @@ the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 fails `rados cp`.
 The integration test in `osd_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
 
-An MDS has no `AdminSocket` method: run `ceph --admin-daemon
-/var/run/ceph/ceph-mds.<name>.asok` in the MDS container through
-`Container.RunNativeCommand`, and pin its incarnation with the `id` (GID) of
-its admin socket `status`, which changes when it respawns.
+Use `mds.AdminSocket(ctx, "status")` on the owned MDS. Pin its incarnation
+with the returned `id` (GID), which changes when the daemon respawns.
+Check it again before restoring an option so a new process keeps its own settings.
 
 ### Warnings
 

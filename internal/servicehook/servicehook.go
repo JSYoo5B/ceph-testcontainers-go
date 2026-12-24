@@ -31,6 +31,7 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
+	AdminSocket(ctx context.Context, c *ceph.Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error)
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
@@ -49,6 +50,7 @@ type hooks interface {
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
 	Extension(c *ceph.Container, kind string, create func() any) any
+	FenceNative(ctx context.Context, c *ceph.Container, containerID string) error
 	HostPortAttempts() int
 	Invalid(error) error
 	IsPortConflict(ctx context.Context, ctr testcontainers.Container) bool
@@ -90,6 +92,11 @@ func get() hooks {
 		panic("servicehook: package ceph did not register its hooks")
 	}
 	return h
+}
+
+// AdminSocket runs in the daemon container selected by target under the cluster lock.
+func AdminSocket(ctx context.Context, c *ceph.Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error) {
+	return get().AdminSocket(ctx, c, daemon, target, args...)
 }
 
 // AuthCommand runs a Cephx command with the admin identity and reports a
@@ -171,6 +178,11 @@ func DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container {
 // callers may or may not hold the cluster mutex.
 func Extension(c *ceph.Container, kind string, create func() any) any {
 	return get().Extension(c, kind, create)
+}
+
+// FenceNative drains one instance with the cluster lock held.
+func FenceNative(ctx context.Context, c *ceph.Container, containerID string) error {
+	return get().FenceNative(ctx, c, containerID)
 }
 
 // HostPortAttempts bounds retries after a host port conflict.

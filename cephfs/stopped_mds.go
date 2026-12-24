@@ -89,9 +89,15 @@ func (f mdsFleet) removeStoppedMDS(parent context.Context, daemon *MDS) error {
 	if err != nil {
 		return err
 	}
-	if !i.removed && !missing {
+	if missing && !i.removed {
+		// A previous attempt may have removed the container but failed to
+		// confirm its outstanding commands. Retry without another Terminate.
+		if err := servicehook.FenceNative(ctx, c, i.cid); err != nil {
+			return err
+		}
+	} else if !i.removed {
 		i.scope, i.removalAttempted = scope, true
-		if err := i.container.Terminate(ctx); err != nil && !servicehook.OnlyMissingHostResource(err) {
+		if err := f.terminateMDSContainer(ctx, i.container); err != nil {
 			return clusterutil.OperationError(ctx, "terminate original stopped MDS", err)
 		}
 	}
