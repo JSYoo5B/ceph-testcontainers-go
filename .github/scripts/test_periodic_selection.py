@@ -285,16 +285,15 @@ class SelectionTests(unittest.TestCase):
 
     def test_stable_reef_sources_in_targeted_and_sample_plans(self):
         supported, historical = sample.cell_pools()
-        self.assertEqual((len(supported), len(historical)), (6, 46))
+        self.assertEqual((len(supported), len(historical)), (6, 48))
         profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
         for patch in (0, 1, 2, 4, 5, 6, 7, 8):
             release = '18.2.' + str(patch)
             for source in sample.SOURCES:
-                eligible = source == 'upstream' or patch in (0, 1, 5, 6, 7, 8)
-                self.assertEqual((release, source) in historical, eligible)
+                self.assertIn((release, source), historical)
                 plan = self.plan(release=release, source=source, profiles=profile['id'])
                 sample.validate_plan(plan, self.catalog)
-                self.assertEqual(plan['images']['eligibility'], 'available' if eligible else 'artifact_unavailable')
+                self.assertEqual(plan['images']['eligibility'], 'available')
                 self.assertEqual(plan['bug_compatibility'], [])
                 self.assertEqual(sample.patch_entries(self.catalog, release), [])
         for release in ('18.2.3', '18.2.9', '17.2.8', '16.2.15', '15.2.17'):
@@ -304,6 +303,18 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(drawn <= set(supported + historical))
         self.assertIn(('18.2.1', 'pruned'), drawn)
         self.assertIn(('18.2.0', 'upstream'), drawn)
+
+    def test_missing_pruned_publication_preserves_only_the_upstream_draw(self):
+        inventory = sample.patch_inventory()
+        inventory['18.2.2']['sources']['pruned'] = {'eligibility': 'artifact_unavailable'}
+        with mock.patch.object(sample, 'patch_inventory', return_value=inventory):
+            _, historical = sample.cell_pools()
+            self.assertNotIn(('18.2.2', 'pruned'), historical)
+            self.assertIn(('18.2.2', 'upstream'), historical)
+            profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
+            plan = self.plan(release='18.2.2', source='pruned', profiles=profile['id'])
+            self.assertEqual(plan['images']['eligibility'], 'artifact_unavailable')
+            self.assertNotIn('reference', plan['images'])
 
     def test_targeted_requires_an_explicit_patch(self):
         workflow = (Path(__file__).parents[1] / 'workflows/periodic.yml').read_text()

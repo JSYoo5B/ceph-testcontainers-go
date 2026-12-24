@@ -1290,11 +1290,9 @@ every release, source or profile.
 Discovery and targeted runs cover stable Reef 18.2.0–18.2.8, Squid
 19.2.0–19.2.8, Tentacle 20.2.0–20.2.6 and Umbrella 21.2.0–21.2.2. A draw does not
 change support policy. Reef 18.2.3 was retagged as 18.2.4 before release,
-so the series has eight stable patches. All eight have upstream images.
-The pruned aggregates for 18.2.0, 18.2.1 and 18.2.5–18.2.8 are eligible.
-The inventory marks 18.2.2 and 18.2.4 unavailable pending publication
-evidence for their pruned aggregates. A targeted request for one records that outcome without substituting
-an upstream image. Quincy and older lines are outside both pools.
+so the series has eight stable patches. All eight are eligible from both
+the upstream image and the published pruned aggregate.
+Quincy and older lines are outside both pools.
 Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
