@@ -32,7 +32,7 @@ exclude 20.2.5. On those releases the fixture skips and the runner reports
 | OSD | none | `ClusterConfig.WithNoInitialOSDs` | `TestMessengerClientProfileSecure` |
 | | one MemStore OSD | `ClusterConfig.WithOSDCount(1).WithPoolDefaults(1, 1)`, `OSDStorage.WithObjectStore(OSDMemStore)` | `TestMessengerClientProfileCRC` |
 | CRUSH and pool | legacy tunables, a straw root, a rule that chooses OSDs; a pool with one PG and size 1; no pool with `hashpspool`, `.mgr` included | compile the map with `crushtool` and install it with `osd setcrushmap`; `osd_pool_default_flag_hashpspool = false` in a `WithConfigFile` `[global]` section; `CreatePool(ceph.PoolConfig{PGNum: 1, Replicas: 1, MinSize: 1, NoHashPSPool: true})` | `TestMessengerClientProfileCRC`, `TestOSDMemStoreLegacyPlacement`, `TestRADOSMutationContracts` |
-| Key type / service cipher | `aes256k`/`aes256k` | `WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES256K})` | `TestMessengerClientProfileSecure` |
+| Key type / service cipher | `aes256k`/`aes256k` | `WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES256K})` | `TestMessengerClientProfileSecure` |
 | | `aes`/`aes` | `AuthConfig{KeyType: ceph.CipherAES}` | `TestMessengerClientProfileModeRejection/managers` |
 | | `aes`/`aes256k` | `AuthConfig{KeyType: ceph.CipherAES, ServiceCipher: ceph.CipherAES256K}` | `TestMessengerClientProfileCRC/bridge` |
 | | `aes256k`/`aes` | `AuthConfig{KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES}` | `TestAuthCiphersAndTicketLifetimes` |
@@ -1030,7 +1030,7 @@ described in
   it with `ceph mon dump`.
 - **MonMap ciphers.** With `KeyType` set, the fixture writes all three MonMap
   ciphers; `auth_allowed_ciphers` defaults to the distinct types of `KeyType`,
-  `ServiceCipher` and `PreferredCipher`. Without `WithAuth` the release
+  `ServiceCipher` and `PreferredCipher`. Without `WithAuthConfig` the release
   defaults apply.
 - **Connections between daemons.** `ms_cluster_mode` and
   `ms_mon_cluster_mode` keep Ceph's defaults (both modes) except under
@@ -1038,10 +1038,10 @@ described in
   `override.SetConfig` can change them.
 - **Ticket lifetimes.** `AuthConfig.MonTicketTTL` and `ServiceTicketTTL` write
   them into `ceph.conf` at bootstrap, which takes precedence over a central
-  `override.SetConfig` entry; set them with `WithAuth`.
+  `override.SetConfig` entry; set them with `WithAuthConfig`.
 - **Short MON tickets.** Under ten seconds, a MON client that renews late is
   refused with `EACCES` and does not authenticate again (see
-  WithAuth); this is Ceph's MON client
+  WithAuthConfig); this is Ceph's MON client
   behaviour. A MGR busy loading modules can lose its session this way and
   abort, which is why the 1.5 s profile is optional. With 1.5 s MON tickets on
   Tentacle with AES256K keys, native librados sessions and MGR commands stop

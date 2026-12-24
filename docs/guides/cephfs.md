@@ -91,7 +91,7 @@ if err != nil {
   The fixture's own libcephfs probes appear briefly in `session.List`.
 - Encrypted (fscrypt) directories: the SUT sets the policy and holds the key;
   the fixture adds no encryption API. CephX key support depends on the client kernel.
-  For kernels without `aes256k` support, select `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})` when the image defaults to `aes256k`.
+  For kernels without `aes256k` support, select `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})` when the image defaults to `aes256k`.
   `ceph-fuse` supports fscrypt only from
   21.2.0, where the MDS also requires MDS caps `allow *`. See the
   fscrypt experiment case (`internal/integration/experiments/cephfs_fscrypt/README.md`).

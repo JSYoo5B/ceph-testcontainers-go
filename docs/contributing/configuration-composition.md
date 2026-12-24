@@ -293,8 +293,9 @@ IPv4 addresses, because a replacement MON binds the address the monmap pins.
 Docker and container execution policy (`WithHostNetwork`, `WithManagerPorts`,
 `WithIdleEntrypoint`, `WithStartupTimeout`) stays a testcontainers-style `WithX`. `WithConfigFile`
 follows the `WithConfigFile` convention of testcontainers-go modules, and
-`WithAuth` already carries one `AuthConfig` value. Each value group has exactly
-one carrier, so no setting has two spellings.
+`WithAuthConfig` already carries one `AuthConfig` value. Each value group has one preferred carrier.
+The deprecated WithAuth and multisite.WithTopology forward to WithAuthConfig
+and multisite.WithTopologyConfig respectively.
 
 ## Cross-cluster fixture `Run`
 
@@ -311,7 +312,7 @@ point as every module, `Run(ctx, img string, opts ...testcontainers.ContainerCus
 - `rgw/multisite` is a released exception to the one-carrier rule, kept
   under the [compatibility policy](releasing.md#stable-versions-and-public-apis):
   `WithConfig` carries a two-zone `Config` with generated realm and zone
-  names, and `WithTopology` carries a `TopologyConfig` of any shape with named
+  names, and `WithTopologyConfig` carries a `TopologyConfig` of any shape with named
   zones. Both translate their carrier into one internal input of one realm
   builder, each with its own defaults and zone mapping. It is not a pattern
   for new fixtures, which have one carrier.

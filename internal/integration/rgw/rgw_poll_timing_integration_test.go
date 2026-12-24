@@ -421,7 +421,7 @@ func TestRGWTopologyStartupTimingEffectiveValues(t *testing.T) {
 	// Run then returns.
 	gatewayRelease := pollTimingGatewayImageRelease(t, ctx, images.gateway)
 	clusters := pollTimingClusters(t, ctx, images, 3, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
-	link, err := multisite.Run(ctx, images.gateway, multisite.WithTopology(multisite.TopologyConfig{
+	link, err := multisite.Run(ctx, images.gateway, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zones:          []multisite.ZoneConfig{{Name: "source", Cluster: clusters[0]}, {Name: "destination", Cluster: clusters[1]}},
 		MetadataMaster: "source", Timing: multisite.TimingProfile{IncrementalSync: true},
 	}))

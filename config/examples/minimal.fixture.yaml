@@ -1,4 +1,2 @@
-# yaml-language-server: $schema=../schemas/v1/Cluster.json
-apiVersion: v1
-kind: Cluster
-spec: {}
+cephtestcontainers: v1
+Cluster: {}

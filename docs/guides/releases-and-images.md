@@ -181,7 +181,7 @@ lists every known difference and what you can observe.
 
 | Area | Tentacle 20.2.x | Squid 19.2.x | Effect on your test |
 | --- | --- | --- | --- |
-| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | From 19.2.6, `aes256k` is the default and `aes` remains available. Earlier patches have only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
+| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | From 19.2.6, `aes256k` is the default and `aes` remains available. Earlier patches have only `aes`. | `WithAuthConfig` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
 | CephFS filesystem creation | `fs new` sets `max_mds` and `standby_count_wanted` inline. | Squid does not accept the inline settings, so the fixture runs `fs set` right after `fs new`. | None. Both forms complete before any MDS starts. |
 | RBD mirroring of named namespaces only | The default namespace is put in `init-only` mode. | Squid has no `init-only` mode, so the default namespace is put in `image` mode. | On Squid nothing in the default namespace replicates unless you enable an image explicitly. |
 | RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid lacks remote namespace mapping in `rbd-mirror`, `cls_rbd` and `librbd`, and its `rbd` has no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
@@ -664,5 +664,5 @@ None of these runs makes another pairing, another role or a downgrade supported.
 - [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
 - [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and how to write tests that hold on every release.
 - [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.
-- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopology`, `Config.SetupImage`.
+- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopologyConfig`, `Config.SetupImage`.
 - [Testing this repository](../contributing/testing.md): running the module's own suites against another image or release.

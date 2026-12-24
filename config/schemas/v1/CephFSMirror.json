@@ -1,26 +1,17 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CephFSMirror",
+  "description": "Settings for CephFSMirror.",
   "type": "object",
   "properties": {
-    "$schema": {
-      "type": "string",
-      "description": "Optional editor hint. Decode never resolves it."
-    },
-    "apiVersion": {
+    "cephtestcontainers": {
       "type": "string",
       "enum": [
         "v1"
       ],
-      "description": "Document API major version."
+      "description": "Fixture file format version. Use v1 regardless of the Ceph release."
     },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "CephFSMirror"
-      ],
-      "description": "Select the CephFSMirror decoder."
-    },
-    "spec": {
+    "CephFSMirror": {
       "description": "CephFSMirror settings. Omitted settings retain fixture defaults or caller options.",
       "type": "object",
       "properties": {
@@ -84,22 +75,28 @@
       ],
       "allOf": [
         {
-          "if": {
-            "required": [
-              "NoInitialDaemons"
-            ],
-            "properties": {
-              "NoInitialDaemons": {
-                "const": true
+          "not": {
+            "allOf": [
+              {
+                "required": [
+                  "NoInitialDaemons"
+                ],
+                "properties": {
+                  "NoInitialDaemons": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "not": {
+                  "properties": {
+                    "DaemonCount": {
+                      "const": 0
+                    }
+                  }
+                }
               }
-            }
-          },
-          "then": {
-            "properties": {
-              "DaemonCount": {
-                "const": 0
-              }
-            }
+            ]
           }
         }
       ],
@@ -120,9 +117,7 @@
   },
   "additionalProperties": false,
   "required": [
-    "apiVersion",
-    "kind",
-    "spec"
-  ],
-  "title": "CephFSMirror"
+    "cephtestcontainers",
+    "CephFSMirror"
+  ]
 }

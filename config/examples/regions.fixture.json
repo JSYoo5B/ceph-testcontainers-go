@@ -1,22 +1,18 @@
 {
-  "$schema": "../schemas/v1/Cluster.json",
-  "apiVersion": "v1",
-  "kind": "Cluster",
-  "spec": {
+  "cephtestcontainers": "v1",
+  "Cluster": {
     "StartupTimeout": "6m",
-    "Monitors": 3,
-    "Managers": {
-      "Count": 2
-    },
-    "Zones": {
-      "Names": [
+    "MonitorCount": 3,
+    "ManagerCount": 2,
+    "ZoneConfig": {
+      "Zones": [
         "east",
         "west",
         "central"
       ],
       "QuorumZone": "central",
       "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1",
-      "Monitors": [
+      "MonitorZones": [
         {
           "Name": "a",
           "Zone": "east"
@@ -30,7 +26,7 @@
           "Zone": "central"
         }
       ],
-      "Managers": [
+      "ManagerZones": [
         {
           "Name": "a",
           "Zone": "east"
@@ -40,7 +36,7 @@
           "Zone": "west"
         }
       ],
-      "MDS": [
+      "MDSZones": [
         {
           "Name": "a",
           "Zone": "east"
@@ -50,33 +46,31 @@
           "Zone": "west"
         }
       ],
-      "Gateways": [
+      "GatewayZones": [
         {
           "Name": "edge",
           "Zone": "west"
         }
       ]
     },
-    "Network": {
+    "NetworkConfig": {
       "AddressFamily": "ipv4",
       "SeparateClusterNetwork": true
     },
-    "OSDs": {
-      "Layout": [
-        {
-          "Host": "east-1",
-          "Zone": "east"
-        },
-        {
-          "Host": "west-1",
-          "Zone": "west"
-        },
-        {
-          "Host": "central-1",
-          "Zone": "central"
-        }
-      ]
-    },
+    "InitialOSDs": [
+      {
+        "Host": "east-1",
+        "Zone": "east"
+      },
+      {
+        "Host": "west-1",
+        "Zone": "west"
+      },
+      {
+        "Host": "central-1",
+        "Zone": "central"
+      }
+    ],
     "PoolDefaults": {
       "Replicas": 3,
       "MinSize": 2
@@ -88,22 +82,26 @@
         "FailureDomain": "zone"
       }
     ],
-    "ConfigFiles": [
+    "ConfigFile": [
       {
         "Text": "[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"
       }
     ],
-    "CephFS": [
-      {
-        "StandbyMDS": 1,
-        "StandbyReplay": true
-      }
-    ],
-    "RGW": [
-      {},
-      {
-        "Name": "edge"
-      }
-    ]
+    "CephFS": {
+      "Filesystems": [
+        {
+          "StandbyMDS": 1,
+          "StandbyReplay": true
+        }
+      ]
+    },
+    "RGW": {
+      "Gateways": [
+        {},
+        {
+          "Name": "edge"
+        }
+      ]
+    }
   }
 }

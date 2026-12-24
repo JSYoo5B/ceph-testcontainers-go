@@ -208,7 +208,7 @@ The old key behaves as follows on the official images:
 
 - A fresh connection with the old key fails at once with `EACCES`.
 - A client that authenticated before keeps its session until it renews its
-  tickets, within `auth_mon_ticket_ttl` (WithAuth
+  tickets, within `auth_mon_ticket_ttl` (WithAuthConfig
   `MonTicketTTL`). The MONs then reject the renewal (`_finish_auth -13` in its
   `debug_monc` log).
 - What follows the rejection differs. On Tentacle 20.2.4 the client loses its
@@ -279,7 +279,7 @@ The client behaves as follows on the official images:
 
 - A fresh connection fails at once with `EACCES`.
 - A client that authenticated before keeps its sessions until it renews its
-  tickets, within `auth_mon_ticket_ttl` (WithAuth
+  tickets, within `auth_mon_ticket_ttl` (WithAuthConfig
   `MonTicketTTL`). The MONs then reject the renewal, and the client keeps the
   MGR and OSD sessions it already holds.
 - On Tentacle 20.2.4 the client also loses its MON session, and librados does

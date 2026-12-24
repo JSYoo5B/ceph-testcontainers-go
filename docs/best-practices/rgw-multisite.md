@@ -450,7 +450,7 @@ configuration. The same `Timing` field exists in `TopologyConfig`, and
 ## More zones and zonegroups
 
 **Goal:** the SUT works against more than two zones, or against several
-zonegroups. **Fixture:** `multisite.WithTopology`. The initial metadata master
+zonegroups. **Fixture:** `multisite.WithTopologyConfig`. The initial metadata master
 becomes `Source` and the first remaining zone `Destination`; `Zones()` and
 `Zonegroups()` list every site.
 
@@ -460,7 +460,7 @@ a joining zone builds its period from the last commit.
 
 ```go
 // One zonegroup, three zones, "a" is the metadata master.
-topology, err := multisite.Run(ctx, cephImage, multisite.WithTopology(multisite.TopologyConfig{
+topology, err := multisite.Run(ctx, cephImage, multisite.WithTopologyConfig(multisite.TopologyConfig{
 	Realm: "application", MetadataMaster: "a",
 	Zones: []multisite.ZoneConfig{
 		{Name: "a", Cluster: clusterA},
@@ -497,7 +497,7 @@ config := multisite.TopologyConfig{
 		}},
 	},
 }
-_ = config // start it with multisite.Run(ctx, img, multisite.WithTopology(config))
+_ = config // start it with multisite.Run(ctx, img, multisite.WithTopologyConfig(config))
 
 // Grow and shrink a running topology.
 zone, err := topology.AddZone(ctx, cephImage, multisite.ZoneConfig{Name: "d", Cluster: clusterD})

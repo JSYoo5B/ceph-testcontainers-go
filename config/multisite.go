@@ -11,13 +11,15 @@ import (
 
 type site struct{ Name, Zonegroup, Cluster string }
 
+type realmTiming struct {
+	IncrementalSync bool
+	SyncLeasePeriod *string
+}
+
 type realm struct {
-	Version                      int
-	Realm, SetupImage, Zonegroup string
-	Timing                       struct {
-		IncrementalSync bool
-		SyncLeasePeriod *string
-	}
+	Version                         int
+	Realm, SetupImage, Zonegroup    string
+	Timing                          realmTiming
 	Pair                            *struct{ Source, Destination, SourceZone, DestinationZone string }
 	Zones                           []site
 	MetadataMaster, MasterZonegroup *string
@@ -71,11 +73,11 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 		if d.Zones != nil || d.Zonegroups != nil || d.MetadataMaster != nil || d.MasterZonegroup != nil {
 			return multisite.Option{}, fmt.Errorf("%s.Pair: cannot combine with topology selectors", root)
 		}
-		src, err := bind(pair.Source, root+".Pair.Source")
+		src, err := bind(pair.Source, setting(root, "Pair.Source", "Source"))
 		if err != nil {
 			return multisite.Option{}, err
 		}
-		dst, err := bind(pair.Destination, root+".Pair.Destination")
+		dst, err := bind(pair.Destination, setting(root, "Pair.Destination", "Destination"))
 		if err != nil {
 			return multisite.Option{}, err
 		}
@@ -118,10 +120,10 @@ func decodeMultisite(data []byte, clusters map[string]*ceph.Container) (multisit
 			cfg.Zonegroups = append(cfg.Zonegroups, multisite.ZonegroupConfig{Name: g.Name, MasterZone: g.MasterZone, Zones: members})
 		}
 	default:
-		return multisite.Option{}, fmt.Errorf("%s: choose Pair, Zones or Zonegroups with matching master selectors", root)
+		return multisite.Option{}, fmt.Errorf("%s: choose one layout with matching master selectors", root)
 	}
 	if len(used) < 2 {
 		return multisite.Option{}, fmt.Errorf("%s: need at least two storage clusters", root)
 	}
-	return multisite.WithTopology(cfg), nil
+	return multisite.WithTopologyConfig(cfg), nil
 }

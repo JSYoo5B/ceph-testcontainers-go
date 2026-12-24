@@ -12,7 +12,7 @@ delays, even without a timing profile.
 | --- | --- | --- |
 | Repeated directory-pin handoffs | `fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})` | Current owned active MDSs; restore the returned configuration handles |
 | Incremental RGW multisite sync | `multisite.Config{Timing: multisite.TimingProfile{IncrementalSync: true}}` through `WithConfig` | Gateways started by this fixture, including its added zones |
-| A zone that does not answer for longer than half the gateways' 30-second sync lease period | `multisite.TopologyConfig{Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute}}` through `WithTopology`, or the same field of `multisite.Config` | Gateways started by this fixture, including its added zones |
+| A zone that does not answer for longer than half the gateways' 30-second sync lease period | `multisite.TopologyConfig{Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute}}` through `WithTopologyConfig`, or the same field of `multisite.Config` | Gateways started by this fixture, including its added zones |
 | RBD journal replay polling | `rbdmirror.Config{Timing: rbdmirror.TimingProfile{JournalPolling: true}}` through `WithConfig` | Journal receiver daemons started by this mirror |
 
 The startup profiles apply native arguments only to their owned daemons. They
@@ -48,7 +48,7 @@ window. There is no default clone wait to remove and no filesystem-scoped
 acceleration profile for this global setting.
 
 Authentication ticket lifetimes and renewal windows are also part of the
-assertion. `ceph.WithAuth(ceph.AuthConfig{...})` already groups startup MON and
+assertion. `ceph.WithAuthConfig(ceph.AuthConfig{...})` already groups startup MON and
 service TTLs. This fixture writes them into local configuration, which takes
 precedence over a central override. Already issued tickets retain their encoded
 validity; a server setting cannot retroactively shorten their expiry. Preserve

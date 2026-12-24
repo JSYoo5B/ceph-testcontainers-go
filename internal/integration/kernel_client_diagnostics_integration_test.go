@@ -62,7 +62,7 @@ func testKernelClientDiagnostics(t *testing.T, opts ...testcontainers.ContainerC
 	defer cancel()
 	image, base := harness.IntegrationImages(t)
 	cluster, admin := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, slices.Concat(base, []testcontainers.ContainerCustomizer{
-		ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)),
+		ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)),
 		cephfs.WithFilesystems(cephfs.Config{Name: kernelDiagFS})}, opts)...)
 	fs := cephfs.Filesystems(cluster)[0]
 	if err := fs.WaitReady(ctx); err != nil {

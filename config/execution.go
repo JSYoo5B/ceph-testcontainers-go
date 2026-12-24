@@ -47,7 +47,7 @@ func (d document) execution(root string, opts []ceph.Option, b Bindings) (testco
 	}
 	if v := d.Network.HostNetwork; v != nil {
 		if !*v {
-			return nil, fmt.Errorf("%s.Network.HostNetwork: expected true", root)
+			return nil, fmt.Errorf("%s: expected true", setting(root, "Network.HostNetwork", "HostNetwork"))
 		}
 		opts = append(opts, ceph.WithHostNetwork())
 	}
@@ -56,7 +56,7 @@ func (d document) execution(root string, opts []ceph.Option, b Bindings) (testco
 	}
 	for i, f := range d.ConfigFiles {
 		if (f.Ref == nil) == (f.Text == nil) {
-			return nil, fmt.Errorf("%s.ConfigFiles[%d]: choose Ref or Text", root, i)
+			return nil, fmt.Errorf("%s[%d]: choose Ref or Text", setting(root, "ConfigFiles", "ConfigFile"), i)
 		}
 		if f.Text != nil {
 			opts = append(opts, servicehook.UserConfig(*f.Text))
@@ -64,7 +64,7 @@ func (d document) execution(root string, opts []ceph.Option, b Bindings) (testco
 		}
 		path := b.ConfigFiles[*f.Ref]
 		if *f.Ref == "" || path == "" {
-			return nil, fmt.Errorf("%s.ConfigFiles[%d].Ref: missing binding", root, i)
+			return nil, fmt.Errorf("%s[%d].Ref: missing binding", setting(root, "ConfigFiles", "ConfigFile"), i)
 		}
 		opts = append(opts, ceph.WithConfigFile(path))
 	}

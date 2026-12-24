@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/multisite",
-  "count": 78,
+  "count": 79,
   "entries": [
     {
       "current": "rgw/multisite.BucketPolicyWatch",
@@ -535,6 +535,13 @@
       "kind": "function",
       "signature": "func(config TopologyConfig) Option",
       "proposed": "rgw/multisite.WithTopology",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/multisite.WithTopologyConfig",
+      "kind": "function",
+      "signature": "func(config TopologyConfig) Option",
+      "proposed": "rgw/multisite.WithTopologyConfig",
       "decision": "baseline"
     },
     {

@@ -14,7 +14,7 @@ its one option function (`WithClusterConfig`, `WithOSDStorage`,
 `WithNetworkConfig`, `WithImageOptions`, `WithZoneConfig`, `WithClockConfig`,
 `WithMonitorStorage`). Docker and
 container execution policy (`WithHostNetwork`, `WithStartupTimeout`) and the
-testcontainers-style `WithConfigFile` stay option functions, as do `WithAuth`
+testcontainers-style `WithConfigFile` stay option functions, as do `WithAuthConfig`
 and the service options of the `rbd`, `cephfs` and `rgw` packages.
 
 A grouped value records which fields were set, so an explicit setting differs
@@ -39,7 +39,7 @@ calibration, see [OSD startup calibration](osd-startup-benchmark.md).
 | --- | --- |
 | `fsid`, `mon_host`, `mon_initial_members`, `mon_addr` | Generated MON topology. Select the count with `ClusterConfig.WithMonitorCount`. |
 | `public_network`, `cluster_network`, `public_addr`, `cluster_addr`, `public_bind_addr`, `cluster_bind_addr` | Select host mode with `WithHostNetwork`. Configure the address, cluster network or family with `NetworkConfig.WithHostAddress`, `NetworkConfig.WithSeparateClusterNetwork` or `NetworkConfig.WithAddressFamily`. |
-| `auth_*`, `keyring`, `key`, `keyfile` | Use `WithAuth` for fixture authentication. |
+| `auth_*`, `keyring`, `key`, `keyfile` | Use `WithAuthConfig` for fixture authentication. |
 | Messenger cluster, service and client mode keys (including MON variants), `ms_bind_*` | Use the network or client Messenger policy, Messenger mode or address family. Dual-stack permits [per-daemon address order](#dual-stack-clusters) with `ms_bind_prefer_ipv4`. |
 | `osd_pool_default_size`, `osd_pool_default_min_size`, `osd_pool_default_crush_rule` | Use `ClusterConfig.WithPoolDefaults` or `ClusterConfig.WithDefaultCRUSHRoot`. |
 | `bluestore_block_size`, `memstore_device_bytes`, `osd_objectstore`, `bluestore_block_path`, `bluestore_block_create` | Use `OSDStorage.WithBlockSize` for size. The fixture owns the storage layout. |
@@ -336,7 +336,7 @@ a helper applies or restores it.
 - Most release-specific behaviour is in the [rbd](rbd.md),
   [cephfs](cephfs.md) and [rgw](rgw.md) packages,
   but two `ceph` operations differ too.
-  `WithAuth` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.
+  `WithAuthConfig` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.
   It checks the image's `ceph-authtool --key-type` and `monmaptool` cipher
   options. Earlier patches support only `aes` and return `ErrUnsupported`
   for `aes256k`. A revoked client

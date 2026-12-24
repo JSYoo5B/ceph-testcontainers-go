@@ -287,7 +287,7 @@ func testManagerReclaimRefusal(t *testing.T) {
 	const ttl = 10 * time.Second
 	image, opts := harness.IntegrationImages(t)
 	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithMonitorCount(2)),
-		ceph.WithAuth(ceph.AuthConfig{MonTicketTTL: ttl}))...)
+		ceph.WithAuthConfig(ceph.AuthConfig{MonTicketTTL: ttl}))...)
 	testcontainers.CleanupContainer(t, cluster)
 	if err != nil {
 		t.Fatal(err)
