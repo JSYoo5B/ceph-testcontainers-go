@@ -46,9 +46,9 @@ type MDSReadOnlyFault struct {
 	state *mdsReadOnlyState
 }
 
-// mdsReadOnlyState is the identity one fault captured before the command:
-// the filesystem's native identity and the target process. It does not
-// change after ForceReadOnly records it.
+// mdsReadOnlyState retains the filesystem and target process identities
+// captured before the command. ForceReadOnly sets confirmed later when
+// it observes the read-only state.
 type mdsReadOnlyState struct {
 	confirmed                       bool
 	fsID, metadataPool, defaultPool int64

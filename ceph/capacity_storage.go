@@ -14,7 +14,8 @@ import (
 const capacityPath = "/tc/osd-memory"
 
 // Container.mu protects these stores, including the filler reservations. Old
-// records remain owned until termination when a daemon name is registered again.
+// records remain owned until termination even after OSD Remove or Release.
+// Reusing a daemon name does not release its old store or keeper.
 type capacityStores struct {
 	current map[string]*capacityStore
 	all     []*capacityStore

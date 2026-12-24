@@ -107,8 +107,9 @@ the removal's error and the volumes interface's answers.
    subvolume that is not v2 does not establish the condition.
 3. Trigger: the thresholds are lowered to 0.0001, 0.0002 and 0.0003. The
    case waits for `OSD_FULL`, then until every pool carries the `full` flag
-   and every OSD reports that osdmap as its newest map (`ceph tell osd.N
-   status`), so that no OSD that has not seen the full map can accept the
+   and every OSD reports at least that epoch in `newest_map` through
+   `ceph --admin-daemon "$s" status` on each OSD admin socket,
+   so that no OSD that has not seen the full map can accept the
    metadata write. Without this wait a removal on 20.2.0 once succeeded
    right after `OSD_FULL` appeared. It then runs
    `fs subvolume rm --retain-snapshots` and captures its complete error output.

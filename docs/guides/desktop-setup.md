@@ -180,11 +180,10 @@ inside the VM, and files reach containers through the Docker API. Docker
 Desktop's file sharing settings therefore do not affect a fixture; they matter
 only for bind mounts your own test adds. Prefer a named volume or a copy
 through the Testcontainers API over a bind mount of a host folder: a shared
-folder crosses the host/VM boundary on every file operation. The module binds
-only `/dev`, in two helpers: the
-[block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device)
-and the block I/O probe of [`ceph/preflight`](ceph-preflight.md).
-That `/dev` is the VM's, not the host's.
+folder crosses the host/VM boundary on every file operation.
+The [block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device) and the block I/O probe of [preflight](ceph-preflight.md) bind the VM's `/dev`.
+[Kernel clients](ceph-kernelclient.md) also use engine-side paths for records and mounts under `/run/ctg-kernel-clients`.
+These paths belong to the Linux VM.
 
 **Client location.** A native Ceph client connects to every daemon at the
 address the cluster maps advertise. A client in a container next to the

@@ -292,7 +292,7 @@ func validateZones(settings options) error {
 			return fmt.Errorf("ZoneConfig.WithStretchMode requires ZoneConfig.WithZones")
 		}
 		if z.set != 0 {
-			return fmt.Errorf("ZoneConfig.WithQuorumZone and WithHelperImage require ZoneConfig.WithZones")
+			return fmt.Errorf("zone %s requires ZoneConfig.WithZones", zoneFieldName(z.set))
 		}
 		for i, osd := range settings.initialOSDs {
 			if osd.Zone != "" {

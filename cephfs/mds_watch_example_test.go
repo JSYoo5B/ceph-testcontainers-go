@@ -32,7 +32,7 @@ func ExampleFilesystem_WatchMDSs() {
 	baseline := <-watch.Events()
 	active := baseline.Payload.Active[0]
 	for _, daemon := range fs.MDSs() {
-		if daemon.ID == active.Name {
+		if daemon.DaemonName == active.Name {
 			kill := time.Duration(0)
 			if err := daemon.Stop(ctx, &kill); err != nil {
 				panic(err)

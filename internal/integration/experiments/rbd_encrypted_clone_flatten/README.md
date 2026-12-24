@@ -15,7 +15,7 @@ A SUT that clones encrypted RBD images through its own librbd relies on:
 - A clone formatted with its own secret opens only with `encryption_load2`
   and every formatted ancestor's secret; the child secret alone is refused
   with `EPERM`.
-- Flatten works only while the whole chain is loaded. Afterwards the parent
+- The test flattens with the whole chain loaded. Afterwards the parent
   secret is refused, the child secret opens the exact bytes, the parent keeps
   its own bytes, and the clone survives the parent's removal.
 - The fixture's `rbd.ExportBackup`/`RestoreBackup` of the flattened clone
@@ -57,7 +57,7 @@ in [Running an experiment case](../../../../docs/contributing/testing.md#running
 - Pull request: only when a file of this directory changes, or with the
   `ci:full` label (a required `topology` batch).
 - Comment: `/ci run rbd_encrypted_clone_flatten [on squid|umbrella]`.
-- Periodic: `rotate` can draw it on the supported releases; `targeted` runs
+- Periodic: `sample` can draw it on the supported releases. `targeted` runs
   it on demand.
 
 ## Running it
@@ -87,15 +87,16 @@ checked at the end, so nothing outside the client namespace changed.
 
 ## Reading the result
 
-- **Pass:** every contract above held.
+- **Pass:** the loaded-chain flatten and restore checks passed. No phase attempts a raw flatten.
 - **Unsupported child format:** on the Quincy 17.2.8 client only,
   `OperationNotSupported` with errno 95 from the child's LUKS2 format
   records `inherited_clone=true` and `flatten_executed=false`. The inherited
   clone must first read the parent bytes and preserve the patched bytes.
   The parent bytes and namespace sentinels are verified before the test
   reports a skip. Flatten, backup and restore did not run.
-- **Observed difference:** an assertion in a phase fails; the phase's stderr
-  tail names the step (for example `child-secret-only-before-flatten`).
+- **Observed difference:** an assertion in a phase fails. The stderr tail names
+  a step such as `child-secret-only-before-flatten` only when a secret
+  unexpectedly opens the image.
 - **Not reproduced:** not applicable; there is no known bad build.
 - **Unavailable prerequisite:** the client image lacks the Python bindings,
   or the pool or principal cannot be created.
@@ -104,6 +105,8 @@ checked at the end, so nothing outside the client namespace changed.
 
 ## Cleanup and limits
 
-Each phase removes its images; the harness terminates the cluster. LUKS1
+The first phase retains `encrypted-child` for backup. After verifying the restore,
+the second removes both `encrypted-restored` and `encrypted-child`.
+The harness terminates the cluster. LUKS1
 clones, journaling, more than two formatted generations and arm64 were not
 run.

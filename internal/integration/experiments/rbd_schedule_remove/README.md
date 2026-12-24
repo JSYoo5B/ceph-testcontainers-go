@@ -53,9 +53,9 @@ on every build. It is not an `Experiments` case. The shared triggers are in
   `topology` batch), or with the `ci:full` label. The test uses no fixture API
   beyond starting the cluster, so no other change selects it.
 - Comment: `/ci run discovery_schedule` or `/ci run discovery_schedule on squid`.
-- Periodic: `rotate` can draw it on the supported releases; `discovery` adds
-  it whenever it draws 19.2.2 or 19.2.3, and `periodic_execute.py` copies every JSON case line into the durable
-  receipt as `characterization`. `targeted` runs it on any catalogued patch.
+- Periodic: `sample` adds the boundary test whenever it draws 19.2.2 or 19.2.3.
+  `periodic_execute.py` copies every JSON case line into the durable receipt as `characterization`.
+  `targeted` selects the batch on a catalogued patch.
 
 ## Running it
 

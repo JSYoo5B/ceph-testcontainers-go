@@ -58,11 +58,12 @@ category for a container that disappeared or stopped; neither says that the
 command did not run.
 
 The narrower errors of the module belong to a category:
-`ceph.ErrHostNetworkUnavailable`, `fault.ErrNetemPermissionDenied`,
-`fault.ErrNetemKernelUnsupported` and `capture.ErrPermissionDenied` to
-`ErrEnvironmentUnavailable`, `fault.ErrNetemImageUnsupported` and
-`capture.ErrImageUnsupported` to `ErrImageCapability`, and
-`capture.ErrFailed` to `ErrNativeFailure`. Both forms match:
+- `ceph.ErrInvalidRequest` includes `krbd.ErrMappingLost` and refusals matching `kernelclient.ErrUnresolved`.
+- `ceph.ErrEnvironmentUnavailable` includes `ceph.ErrHostNetworkUnavailable`, `fault.ErrNetemPermissionDenied`, `fault.ErrNetemKernelUnsupported`, `capture.ErrPermissionDenied` and engine lock failures matching `kernelclient.ErrBusy`.
+- `ceph.ErrImageCapability` includes `fault.ErrNetemImageUnsupported` and `capture.ErrImageUnsupported`.
+- `ceph.ErrNativeFailure` includes `capture.ErrFailed`.
+
+Both forms match:
 
 ```golang
 const image = "quay.io/ceph/ceph:v20.2.5"

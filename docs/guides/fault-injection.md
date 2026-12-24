@@ -827,8 +827,10 @@ without them. Read the object with another client as well; see
 ### An MDS that ignores clients
 
 `ms_blackhole_client` on the active MDS makes it ignore clients while it keeps
-sending beacons, so no failover happens. New mounts fail with ETIMEDOUT after
-`client_mount_timeout`. Use `"mds." + status.Active[0].Name` from
+sending beacons, so no failover happens. New libcephfs mounts fail with ETIMEDOUT.
+After `client_mount_timeout`, session close can wait another 30 seconds for the silent MDS.
+A five-second timeout took 36 seconds in CI.
+Use `"mds." + status.Active[0].Name` from
 `fs.MDSStatus` as the `Section`. Pausing the MDS container produces a failover
 instead.
 
@@ -1251,7 +1253,7 @@ if err != nil {
   once `Timeout` passes, and the other client sees only data the frozen client
   had flushed.
 - Eviction also blocklists the address. Ceph created that entry, so `Restore`
-  does not remove it; it expires after `mds_blocklist_interval` (1 hour).
+  does not remove it. It expires after `mon_osd_blocklist_default_expire` (one hour by default).
 - After `Resume`, the old session fails with ESHUTDOWN (errno 108). A new mount
   gets a new nonce and works.
 - `session.List` lists the client once per rank and includes the fixture's own

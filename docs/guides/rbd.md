@@ -89,8 +89,8 @@ Compare the managed lock cookie with the intended watcher and independently veri
   `rbd` commands, and rbd-aux the immutable object cache and mirroring; see
   [Releases and images](releases-and-images.md).
 - No kernel RBD, `rbd-nbd` or `/dev/mapper`: containers run unprivileged with no
-  host block devices. A kernel RBD mapping, and a mounted ext4 filesystem
-  on one, is the opt-in [`rbd/krbd`](rbd-krbd.md). Native clients on the test host need host network mode
+  host block devices. Use [`rbd/krbd`](rbd-krbd.md) for a kernel RBD mapping,
+  optionally with a mounted ext4, XFS or Btrfs filesystem. Native clients on the test host need host network mode
   on a Linux Docker host; see [Host network](host-network.md).
 - The immutable object cache tests atomic no-replace renames in private
   reservations on both the cache and socket filesystems before launching its

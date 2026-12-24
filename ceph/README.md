@@ -111,7 +111,7 @@ starting those services. Quiesce commands and clients during rotation.
 After [upgrading the daemons](../docs/guides/releases-and-images.md),
 finish `cluster.AdoptAdminKeyring(ctx, entry, images)` and reacquire the
 control and toolkit handles. Existing services still have the old file.
-Call `cluster.RefreshServiceAdminKeyring(ctx, "mds."+mds.ID)` for each selected
+Call `cluster.RefreshServiceAdminKeyring(ctx, "mds."+mds.DaemonName)` for each selected
 MDS and `cluster.RefreshServiceAdminKeyring(ctx, "rgw."+gateway.DaemonName)`
 for each selected gateway. Check each error before proceeding.
 

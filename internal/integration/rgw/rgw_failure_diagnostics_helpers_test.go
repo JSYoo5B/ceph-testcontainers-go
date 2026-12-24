@@ -255,7 +255,7 @@ func rgwCrashExcerpt(data []byte, truncated bool, startedAt, finishedAt string) 
 		}
 	}
 	if dataSync {
-		parts = append(parts, "classification: native RGW data-sync crash, a documented limitation of RGW multisite (rgw/multisite README); the fixture does not restart the gateway or replay requests")
+		parts = append(parts, "classification: native RGW data-sync crash, see Concepts and limits in the RGW multisite guide. The fixture does not restart the gateway or replay requests")
 	} else {
 		parts = append(parts, "classification: native RGW crash of unclassified cause")
 	}

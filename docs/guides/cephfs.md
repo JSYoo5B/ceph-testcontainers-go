@@ -90,9 +90,9 @@ if err != nil {
   A kernel mount is the opt-in [`cephfs/kernelmount`](cephfs-kernelmount.md).
   The fixture's own libcephfs probes appear briefly in `session.List`.
 - Encrypted (fscrypt) directories: the SUT sets the policy and holds the key;
-  the fixture adds no encryption API. The kernel client decodes only AES CephX
-  keys, so a cluster for it needs `ceph.WithAuth(ceph.AuthConfig{KeyType:
-  ceph.CipherAES})` on 20.2.4 and later. `ceph-fuse` supports fscrypt only from
+  the fixture adds no encryption API. CephX key support depends on the client kernel.
+  For kernels without `aes256k` support, select `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})` when the image defaults to `aes256k`.
+  `ceph-fuse` supports fscrypt only from
   21.2.0, where the MDS also requires MDS caps `allow *`. See the
   fscrypt experiment case (`internal/integration/experiments/cephfs_fscrypt/README.md`).
 - MDS: names, keys, entrypoint and networking are fixed; each MDS has a
@@ -105,7 +105,8 @@ if err != nil {
   unless failed with `ceph mds fail`; an unresponsive client is evicted after
   `session_timeout` (60 s) when another client wants its capabilities, otherwise
   after `session_autoclose` (300 s), and its address stays blocklisted for an
-  hour; a mount against a silent MDS fails after `client_mount_timeout` (300 s).
+  hour. Against a silent MDS, libcephfs starts closing the session after `client_mount_timeout` (300 s by default).
+  Allow up to 30 s more for session close, plus execution overhead.
   Shorten what a test waits for with `session.OverrideTimeouts` and client
   options.
 
@@ -238,7 +239,7 @@ the process itself. Keep a fault returned with an error: the command may have
 reached the daemon.
 
 ```golang
-// active is the *cephfs.MDS from fs.MDSs() whose ID MDSStatus reports on rank 0.
+// active is the *cephfs.MDS from fs.MDSs() whose DaemonName MDSStatus reports on rank 0.
 fault, err := active.ForceReadOnly(ctx)
 if err != nil {
 	t.Fatal(err)

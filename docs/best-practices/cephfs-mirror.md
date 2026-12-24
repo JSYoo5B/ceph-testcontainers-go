@@ -244,7 +244,7 @@ Notes:
   daemon out of the membership; removing every daemon is a complete
   replication outage, and `AddDaemon` resumes with the same peer and
   directories.
-- On Ceph 20.2.4 the MGR does not move directories that are already assigned
+- On [affected releases](../guides/known-release-issues.md#cephfs-mirror-daemons-joining), the MGR leaves existing assignments in place
   when a daemon joins. Call `RebalanceDirectories` after `AddDaemon`; every
   member must be running, so remove stopped members first. It registers the
   owned paths again, which ends their directory watches.

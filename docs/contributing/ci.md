@@ -1395,7 +1395,7 @@ Review a patch update in three groups.
 - **Defaults.** If the default changes, update `RELEASE`, both dispatch
   defaults and every `inputs.release` fallback, the `tagged-runtime.yml` and
   scenario-images defaults, and the harness aggregate (`defaultImage`).
-  Review the go-ceph probe's `SOURCE_IMAGE` and general examples in
+  Review the go-ceph probe's client and runner images and general examples in
   [Best practices](../best-practices/README.md) separately.
 - **Independent checks.** [Run `make pre-push`](testing.md#local-checks-without-docker).
   Its `test_scenario_shards.py` suite compares workflow choices and defaults
@@ -2102,8 +2102,7 @@ A storage dispatch of `Periodic` shares the matrix's concurrency group (see
 | Native assertions and completion | `native/native.log`, `native/report.json` | An assertion failed, a Ceph wait or the batch timeout expired, or a test skipped. A `panic: test timed out` block lists the tests still running. A health wait that sees only `MON_DISK_LOW` points at runner storage: read `runner-storage/`. `native-registry-transport` points at a registry that a test's own pull could not reach: testcontainers-go does not retry the daemon's HTTP 500 for it, and no Ceph assertion of that test ran. |
 | Docker resource cleanup | `runtime-cleanup-<id>-<release>/after.json` | A test left a container, network or volume behind, for example by not registering cleanup when `Run` returned an error. |
 
-Failed integration tests print the last 16 KB (8 KB in the multicluster and
-host-network helpers) of every daemon's log into
+Failed integration tests print the last 16 KB of every daemon’s log into
 `native.log` before the cluster is removed; search for `container ... logs:`.
 
 ### Dispatch join

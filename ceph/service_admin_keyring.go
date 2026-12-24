@@ -37,7 +37,7 @@ func (g *adminGeneration) begin(old, next []byte) {
 }
 
 // RefreshServiceAdminKeyring installs the last successfully adopted client.admin
-// file in one running owned service. Pass "mds."+mds.ID or "rgw."+gateway.DaemonName
+// file in one running owned service. Pass "mds."+mds.DaemonName or "rgw."+gateway.DaemonName
 // (including "rgw.default"). Quiesce service operations and file changes first.
 // Removed or edited handles, stopped containers, custom admin files and images
 // unable to authenticate with the new key are refused. No service is restarted.

@@ -612,7 +612,7 @@ func (c *Container) startServiceLocked(ctx context.Context, name, image string, 
 //
 // It first undoes the faults the cluster tracks, in this order: network
 // shaping (delays, loss and rate limits), owned block I/O faults, network
-// interruptions, container pauses, clock offsets and CPU limits. It then
+// interruptions, container pauses, clock offsets and CPU, memory and I/O limits. It then
 // releases host port reservations, stops services (RGW, MDS) before OSDs,
 // removes every owned daemon and helper container, the OSD storage volumes and
 // the shared admin-socket run volume, and finally the owned networks. Every
@@ -648,8 +648,8 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	// caller-owned clients and owned daemons before any network is removed;
 	// then pauses, because a frozen process cannot handle the stop signal
 	// until it is thawed; then clock offsets, whose restoration measures the
-	// thawed daemon; then CPU limits, whose restoration reads the thawed
-	// target's cgroup. A failed undo remains retryable through its handle.
+	// thawed daemon. CPU, memory and I/O limits are restored last.
+	// A failed undo remains retryable through its handle.
 	errs, blockedNetworks := c.faults.undo(ctx, &c.mu)
 	// Stop native commands while their containers still run. Those that
 	// stay unconfirmed are retried after the teardown, which ends the ones in

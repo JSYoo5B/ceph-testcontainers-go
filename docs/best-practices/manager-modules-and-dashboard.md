@@ -490,8 +490,9 @@ if facts.CephVersion == "17.2.8" || facts.CephVersion == "18.2.8" || strings.Has
 t.Logf("expected envelope recipients: %v", recipients)
 ```
 
-Condition: make an independent health change with an override handle, then
-take the receiver away.
+Have the receiver expose a test helper `received(section, code string) bool` that checks messages recorded since this test began.
+Match the code in the named section of the parsed body so that a detail line cannot satisfy the check.
+Bound `ctx` with a deadline for the polls.
 
 ```go
 noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
@@ -499,15 +500,24 @@ restoreOnCleanup(t, "noout", noout.Restore)
 if err != nil {
 	t.Fatal(err)
 }
-// Verify that the receiver got a message whose New list has OSDMAP_FLAGS,
-// then restore the flag and expect the Cleared message.
+poll(ctx, t, "new flag mail", func() bool {
+	return received("New", "OSDMAP_FLAGS")
+})
 if err := noout.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
 
-// Receiver down: the module retries nothing, and its health check is the
-// only native signal.
+poll(ctx, t, "cleared flag mail", func() bool {
+	return received("Cleared", "OSDMAP_FLAGS")
+})
+
+// Trigger another delivery while the receiver is down.
 if err := sink.Stop(ctx, nil); err != nil {
+	t.Fatal(err)
+}
+outage, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
+restoreOnCleanup(t, "outage noout", outage.Restore)
+if err != nil {
 	t.Fatal(err)
 }
 poll(ctx, t, "ALERTS_SMTP_ERROR", func() bool {

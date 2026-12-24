@@ -134,7 +134,7 @@ func skippedBatch(trace *shardTrace, source, stored string) bool {
 }
 
 // shardLines returns the last n lines of a data sync shard in a gateway
-// log, without the lines of its entries.
+// log, including matching entry lines. Each line is clipped around the shard ID.
 func shardLines(log string, shard, n int) []string {
 	var lines []string
 	for line := range strings.SplitSeq(log, "\n") {

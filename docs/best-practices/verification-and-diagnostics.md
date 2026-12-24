@@ -16,6 +16,7 @@ that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `observer`, `final`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
+For the verification example, set `clientImage` to the client role image or reuse the aggregate image.
 Use a package-level constant when a helper also starts containers.
 
 ## Fail the test on unexpected daemon events and keep an archive
@@ -51,12 +52,13 @@ func TestWithVerification(t *testing.T) {
 	// The window starts here. Expected events are listed; anything else
 	// fails the test after it ran.
 	if _, err := final.Verify(ctx, finalize.VerificationConfig{
-		// The MON, not the stopped OSD, reports health checks.
+		// Require evidence that the MON reported the flag.
 		Logs: []finalize.LogExpectation{{
-			Name:    "planned OSD stop",
-			Daemon:  "mon.a",
-			Event:   finalize.LogClusterWarning,
-			Pattern: `\(OSD_DOWN\)`,
+			Name:     "planned noout",
+			Daemon:   "mon.a",
+			Event:    finalize.LogClusterWarning,
+			Pattern:  `\(OSDMAP_FLAGS\)`,
+			Required: true, MinCount: 1,
 		}},
 	}); err != nil {
 		t.Fatal(err)
@@ -64,7 +66,7 @@ func TestWithVerification(t *testing.T) {
 
 	// Caller-owned containers the archive should still see are removed
 	// through the finalization, after the archive is written.
-	client, err := testcontainers.Run(ctx, cephImage,
+	client, err := testcontainers.Run(ctx, clientImage,
 		cluster.WithClient(), ceph.WithIdleEntrypoint())
 	final.Cleanup("client", func(ctx context.Context) error {
 		if client == nil {
@@ -83,9 +85,23 @@ func TestWithVerification(t *testing.T) {
 	}
 	final.Check("cluster clean", observer.WaitForClean)
 
+	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// ... run the SUT ...
+	if err := noout.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := observer.WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 ```
+
+Keep the daemons running and clear the flag before verification ends.
+Stopping an OSD can raise both OSD_DOWN and OSD_HOST_DOWN and prevent the clean check from passing.
+Restarting it leaves a gap in the log window even after health recovers.
 
 How the verification decides:
 
@@ -445,11 +461,12 @@ Goal: see a fault's health check appear while the SUT runs, without a sleep.
 `Observer.WatchHealth` polls the health checks and sends an event for each
 appearance, clearing, severity, count or mute change. Its first read is the
 baseline, buffered before `WatchHealth` returns, so receive it before
-triggering the change. This fragment uses `cluster` and `observer` from the
-scenarios above.
+triggering the change. Use a separate cluster and observer for this fault so the stopped daemon stays outside the verification window above.
 
 ```go
-watch, err := observer.WatchHealth(ctx, ceph.WatchConfig{Interval: 2 * time.Second})
+watchCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+defer cancel()
+watch, err := observer.WatchHealth(watchCtx, ceph.WatchConfig{Interval: 2 * time.Second})
 if err != nil {
 	t.Fatal(err)
 }
@@ -465,13 +482,18 @@ grace := 10 * time.Second
 if err := osds[0].Stop(ctx, &grace); err != nil {
 	t.Fatal(err)
 }
+seen := false
 for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
 		continue // a failed read, never a healthy observation
 	}
 	if check, ok := event.Payload.Checks["OSD_DOWN"]; ok && !check.Muted {
+		seen = true
 		break
 	}
+}
+if !seen {
+	t.Fatalf("watch ended before OSD_DOWN: %v", watch.Stop())
 }
 ```
 

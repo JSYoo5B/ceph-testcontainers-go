@@ -452,7 +452,7 @@
                   "type": "string"
                 },
                 "CephFS": {
-                  "description": "Filesystems to start. cephfs.Run supplies one when omitted.",
+                  "description": "CephFS role image reference. No default role image.",
                   "type": "string"
                 },
                 "Client": {
@@ -472,7 +472,7 @@
                   "type": "string"
                 },
                 "RGW": {
-                  "description": "Gateways to start. rgw.Run supplies one when omitted.",
+                  "description": "RGW role image reference. No default role image.",
                   "type": "string"
                 }
               },

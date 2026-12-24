@@ -52,7 +52,7 @@ caller context controls that wait.
 - `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
   `Delete`, and revocation handle `Restore`.
 - `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
-  `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
+  `WaitForStretchDegraded`, `WaitForStretchHealthy`, `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
 - `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
   `SetQuota`, `SetReplication`, the corresponding pool policy overrides,
   `OverridePGPrimary` and the handles' `Restore` operations. The read-only
@@ -60,7 +60,7 @@ caller context controls that wait.
 - Observer reads through the topology gate with the cluster budget are
   `Pools`, `Configuration`, `BlocklistEntries`, `MGRModules`, `OSDFlags`,
   `OSDStates`, `ManagerServices`, `PGInconsistencies`, `ObjectWatchers`
-  and `CRUSHHierarchy`.
+  `StretchModeStatus` and `CRUSHHierarchy`.
 - CephFS setup and removal, `Filesystem.WaitReady`, `Filesystem.ScaleMDS`
   (including first daemon admission), `MDS.AddReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
   admitted through the shared setup gate (including subvolume, snapshot
@@ -94,7 +94,9 @@ shorten:
 | RBD mirror daemon readiness | 1 minute |
 | CephFS mirror daemon readiness | 2 minutes |
 | Both mirror `Daemon.Counters` calls | 30 seconds for the read after waiting for the fixture gate under the caller context |
-| `rbdmirror.Container.WaitReplayReady`, `WaitReceiverReady` | 4 minutes |
+| `rbdmirror.Container` and `rbdmirror.Namespace` waits `WaitReplayReady` and `WaitReceiverReady` | 4 minutes |
+| `multisite.Run`, `AddZone`, `RemoveZone` and each zone added by `AddZonegroup` | 6 minutes after admission, separately for each zone addition |
+| `cephfsmirror.Container.RebootstrapPeer`, `RefreshMonitorConfig` and `RefreshPeerMonitorConfig` | 2 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
 | `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |
 | `cephfsmirror.DirectoryRemoval.WaitReleased`, `cephfsmirror.PeerRemoval.WaitDrained` | 2 minutes |

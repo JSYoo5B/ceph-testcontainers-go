@@ -365,14 +365,13 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 Pass the same `krbd.Config.Filesystem` value to `Request.Filesystem` with
 `CapabilityKernelRBD`. A nil interface selects a raw mapping. For a fresh
 volume, use e.g. `krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"}`.
-For a clone, set only `Source` on `krbd.Ext4`. A typed nil, unsupported
-configuration or conflicting preparation inputs fail before helper startup.
+For a clone, set only `Source` on the chosen type (`krbd.Ext4`, `krbd.XFS` or `krbd.Btrfs`).
+A typed nil, unsupported configuration or conflicting preparation inputs fail before helper startup.
 
-At helper level both modes check for ext4 in `/proc/filesystems` in addition
-to the raw mapping checks. Only a fresh volume starts a second helper from
-`FormatImage`, without devices or network access, to look up `mkfs.ext4`.
-A missing tool affects only this preparation. A failed registration read
-leaves the check unknown even when its output includes ext4.
+Both modes check kernel registration for the selected filesystem in addition to the raw mapping checks.
+Btrfs clones also need temporary FSIDs. An incomplete probe leaves registration unknown.
+Only a fresh volume starts a second helper from `FormatImage`, without devices or network access.
+It checks for `mkfs.ext4`, `mkfs.xfs` with GNU `dd`, or `mkfs.btrfs` as appropriate.
 
 [krbd.Run](rbd-krbd.md) repeats admission. Preflight never creates an
 image or checks the actual size, on-disk features, source identity or
@@ -577,7 +576,8 @@ each feature prove those effects.
 
 `Report.Process` is the platform of the Go test process and
 `Report.Engine` that of the engine, which differ for Docker Desktop and for
-a remote engine. The engine facts are an allowlist: server version, OS type,
+a remote engine. A requested subpath check records the effective Docker client API version in `client_api`.
+The engine facts are an allowlist: server version, OS type,
 architecture, kernel version, operating system, cgroup version, CFS bandwidth
 control, the storage driver's name, whether it is Docker Desktop, a WSL 2
 backend when the engine reports one, rootless and user namespace security

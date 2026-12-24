@@ -105,7 +105,7 @@ The shared triggers and the tag runner are described in [Running an experiment c
 
 ```sh
 python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
-  --release 20.2.4 --roles essential,client,cephfs --prepare-only \
+  --release 20.2.5 --roles essential,client,cephfs --prepare-only \
   --output-dir artifacts/role-preparation
 # export CEPH_TEST_ESSENTIAL_IMAGE, CEPH_TEST_CLIENT_IMAGE and
 # CEPH_TEST_CEPHFS_IMAGE from artifacts/role-preparation/summary.json
@@ -113,7 +113,10 @@ CGO_ENABLED=0 go test -tags all,cephfs_fscrypt -count=1 -v -timeout=30m \
   -run '^TestCephFSFscrypt$' ./internal/integration/experiments/cephfs_fscrypt
 ```
 
-or exactly as CI runs the batch:
+On 20.2.5 the kernel client is outside the established cohorts.
+Expect `FSCRYPT_UNESTABLISHED` for the cohort-specific observations described below.
+
+Or run the batch as CI does:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py optional --batch cephfs_fscrypt \
@@ -165,7 +168,7 @@ its own CephX identity and its own mount:
   the key returns the files-busy flag and the key becomes "incompletely
   removed": the open descriptor still reads the plaintext, opening the other
   file gives `ENOKEY`. After the close a second removal leaves the key
-  absent, and the plaintext path gives `ENOENT`. Removing a key is therefore
+  absent, and the plaintext path gives `ENOENT` or `ENOKEY`. Removing a key is therefore
   not a revocation of handles that are already open.
 - **Remount.** A fresh mount of `a` is locked until the same key is added
   again, which yields the same key identifier.
@@ -194,11 +197,11 @@ its own CephX identity and its own mount:
   release that `ceph-fuse --version` reports in the client container, not
   the reference or digest of the image that supplied the binary: a rebuilt,
   retagged or locally loaded image of the same client is held to the same
-  answers. Any other client (another release, kernel or machine) runs every
-  probe, the test logs `FSCRYPT_UNESTABLISHED` with the client, kernel and
-  machine it observed, and its policy-query result, locked metadata, policy
-  for a never-added key and snapshot name are recorded in the receipt
-  (`established=false`) without being required.
+  answers. A refused policy query fails every kernel client.
+  Outside the established cohorts, a FUSE client without fscrypt can report `FSCRYPT_CLIENT_REFUSED`.
+  For other working clients the test logs `FSCRYPT_UNESTABLISHED` with the client, kernel and machine.
+  It records locked metadata, the policy for a never-added key and the snapshot name
+  in the receipt (`established=false`) without requiring the reference answers.
 - **Unavailable prerequisite:** the subtest fails with `CephFS fscrypt over
   the <path> client refused: <requirement>`: `kernel ceph filesystem`,
   `ceph-fuse binary`, `/dev/fuse device`, `CAP_SYS_ADMIN`,

@@ -5,7 +5,7 @@ package rbd_test
 import "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 
 // rbdClientFeatureScript holds the native client recipes whose fixture needs
-// the rbd README lists.
+// docs/guides/rbd.md lists.
 var rbdClientFeatureScript = harness.RBDClientFeaturePrelude + `if phase == "layering-flatten":
     with session() as (_, io):
         parent_id = create(io, "parent")

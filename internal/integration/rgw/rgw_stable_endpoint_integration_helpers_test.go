@@ -18,7 +18,7 @@ import (
 )
 
 // stableEndpoint is the test-owned TCP forwarder of the stable-endpoint
-// recipe in rgw/README.md. It listens on one fixed loopback address and
+// recipe in docs/guides/rgw.md. It listens on one fixed loopback address and
 // connects each new client connection to the backend that the test selected
 // when the connection was accepted. It forwards bytes only: TLS runs end to
 // end between the client and the native gateway listener, so the client
