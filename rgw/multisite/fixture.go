@@ -74,7 +74,7 @@ func (s realmSpec) zones() []ZoneConfig {
 }
 
 // Fixture owns one gateway and CLI client per zone: two from Run, and one more
-// for each WithTopology zone, AddZone or AddZonegroup. Bridge mode adds a
+// for each WithTopologyConfig zone, AddZone or AddZonegroup. Bridge mode adds a
 // private HTTP network; host mode uses allocated gateway ports on the Docker
 // host. Source and Destination expose matching ordinary S3 test credentials.
 // Pair fields keep describing the original pair after removal. Use Zones
@@ -174,7 +174,7 @@ type rgwZoneTopology struct {
 }
 
 // Option carries the realm configuration of a fixture to Run: a two-zone
-// Config (WithConfig) or any TopologyConfig (WithTopology). Both build the
+// Config (WithConfig) or any TopologyConfig (WithTopologyConfig). Both build the
 // realm the same way; they differ in their defaults and in how they name the
 // zones. It is not a container customization: its Customize does nothing, so
 // it never reaches a gateway.
@@ -191,7 +191,7 @@ func (o Option) spec() (realmSpec, error) {
 	case o.config != nil:
 		return pairSpec(*o.config, generatedSuffix())
 	}
-	return realmSpec{}, servicehook.Invalid(errors.New("RGW multisite Option must come from WithConfig or WithTopology"))
+	return realmSpec{}, servicehook.Invalid(errors.New("RGW multisite Option must come from WithConfig or WithTopologyConfig"))
 }
 
 // generatedSuffix makes the generated names of one fixture unique.
@@ -206,12 +206,19 @@ func (Option) Customize(*testcontainers.GenericContainerRequest) error { return 
 //purpose:construction
 func WithConfig(config Config) Option { return Option{config: &config} }
 
-// WithTopology carries a realm of at least two named zones, in one or several
+// WithTopology passes the same settings to Run as WithTopologyConfig.
+//
+// Deprecated: As of v1.4.0, use WithTopologyConfig.
+//
+//purpose:construction
+func WithTopology(config TopologyConfig) Option { return WithTopologyConfig(config) }
+
+// WithTopologyConfig carries a realm of at least two named zones, in one or several
 // zonegroups, to Run. It fits any topology, including a pair whose zones the
 // test names. The zone lists are copied.
 //
 //purpose:construction
-func WithTopology(config TopologyConfig) Option {
+func WithTopologyConfig(config TopologyConfig) Option {
 	config.Zones = slices.Clone(config.Zones)
 	config.Zonegroups = slices.Clone(config.Zonegroups)
 	for i := range config.Zonegroups {
@@ -221,7 +228,7 @@ func WithTopology(config TopologyConfig) Option {
 }
 
 // Run configures native RGW multisite on existing clusters. Exactly one
-// WithConfig or WithTopology among opts selects the realm; the other
+// WithConfig or WithTopologyConfig among opts selects the realm; the other
 // customizers apply to every gateway, last. Do not replace required
 // networking or commands. A non-nil result returned with an error must still
 // be terminated. The clusters must not already serve standalone RGW traffic.
@@ -230,7 +237,7 @@ func WithTopology(config TopologyConfig) Option {
 // img is the gateway image and is required; setup clients use each cluster's
 // RGW image unless SetupImage explicitly overrides it.
 //
-// With WithTopology the initial master becomes Source and the first remaining
+// With WithTopologyConfig the initial master becomes Source and the first remaining
 // zone becomes Destination; Zones returns all sites.
 //
 // Use fresh clusters from ceph.Run, without gateways or RGW configuration.
@@ -240,7 +247,7 @@ func WithTopology(config TopologyConfig) Option {
 // them on a secondary, call WaitSyncReady(ctx, secondaryZone) to wait for
 // user metadata to replicate there.
 //
-// The two-zone setup, and each further WithTopology zone, is bounded by
+// The two-zone setup, and each further WithTopologyConfig zone, is bounded by
 // six minutes in addition to ctx. On Ceph 19.2.6 the master gateway refuses
 // the realm pull of a secondary zone unless the test binary is built with the
 // ceph_bug_79803 tag.
@@ -252,7 +259,7 @@ func WithTopology(config TopologyConfig) Option {
 //
 //purpose:construction
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Fixture, error) {
-	carrier, opts, err := multicluster.SplitConfig[Option]("RGW multisite", "WithConfig or WithTopology", opts)
+	carrier, opts, err := multicluster.SplitConfig[Option]("RGW multisite", "WithConfig or WithTopologyConfig", opts)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +270,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	return buildRealm(ctx, img, spec, opts...)
 }
 
-// buildRealm is the one realm builder behind WithConfig and WithTopology: it
+// buildRealm is the one realm builder behind WithConfig and WithTopologyConfig: it
 // configures the pair of spec, then joins its further zones. A non-nil result
 // on error owns partial resources and needs cleanup.
 func buildRealm(ctx context.Context, image string, spec realmSpec, opts ...testcontainers.ContainerCustomizer) (*Fixture, error) {
@@ -857,7 +864,7 @@ func (f *Fixture) PullDestinationPeriod(ctx context.Context) error {
 // zone fromZone into the owned zone zone, through zone's CLI client and
 // fromZone's peer endpoint, using private system-user credentials, as
 // PullSourcePeriod and PullDestinationPeriod do for the two zones of Run. It
-// reaches every zone of a topology, including those that WithTopology,
+// reaches every zone of a topology, including those that WithTopologyConfig,
 // AddZone and AddZonegroup added. Native realm pull updates the realm's
 // current-period pointer and reflects its zonegroups. Fencing a former
 // metadata master, promotion and gateway restart remain caller decisions.

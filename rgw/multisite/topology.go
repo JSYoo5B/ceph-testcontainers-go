@@ -80,7 +80,7 @@ type rgwZoneState struct {
 	client  testcontainers.Container
 }
 
-// topologySpec translates a WithTopology realm: the zones in order with the
+// topologySpec translates a WithTopologyConfig realm: the zones in order with the
 // metadata master first, each assigned its zonegroup, and the realm name,
 // generated when the configuration leaves it empty. Every name is validated
 // before any command.

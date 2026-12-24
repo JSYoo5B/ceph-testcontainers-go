@@ -59,7 +59,14 @@ type AuthConfig struct {
 	ServiceTicketTTL time.Duration
 }
 
-// WithAuth selects the Cephx key type, the MonMap ciphers and the ticket
+// WithAuth passes the same settings to Run as WithAuthConfig.
+//
+// Deprecated: As of v1.4.0, use WithAuthConfig.
+//
+//purpose:construction
+func WithAuth(config AuthConfig) Option { return WithAuthConfig(config) }
+
+// WithAuthConfig selects the Cephx key type, the MonMap ciphers and the ticket
 // lifetimes of a new cluster. The settings are part of the bootstrap: the key
 // type and ciphers apply from the first MON, and the lifetimes are written to
 // every daemon's and WithClient container's ceph.conf, so override.SetConfig
@@ -77,7 +84,7 @@ type AuthConfig struct {
 // does not reach it; it validates the configuration when it is applied.
 //
 //purpose:construction
-func WithAuth(config AuthConfig) Option {
+func WithAuthConfig(config AuthConfig) Option {
 	config.AllowedCiphers = slices.Clone(config.AllowedCiphers)
 	return func(o *options) error {
 		normalized, err := normalizeAuthConfig(config)

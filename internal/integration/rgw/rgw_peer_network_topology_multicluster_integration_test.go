@@ -34,7 +34,7 @@ func TestMultiClusterRGWPeerNetworkTopology(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 2, false)
-	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zonegroup: "us", MetadataMaster: "a",
 		Zones: []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}, {Name: "b", Cluster: clusters[1]}},
 	}))
@@ -195,7 +195,7 @@ func TestMultiClusterRGWZoneLinkPathCut(t *testing.T) {
 	defer cancel()
 	netem := harness.NetemImage(t)
 	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 2, false)
-	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zonegroup: "us", MetadataMaster: "a",
 		Zones:  []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}, {Name: "b", Cluster: clusters[1]}},
 		Timing: multisite.TimingProfile{SyncLeasePeriod: zoneLinkLeasePeriod},

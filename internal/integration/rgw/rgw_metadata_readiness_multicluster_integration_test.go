@@ -23,7 +23,7 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	_, image, clusters := rgwTopologyClusters(t, ctx, 3, false)
-	fixture, err := multisite.Run(ctx, image, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, image, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zonegroup: "us", MetadataMaster: "a",
 		Zones: []multisite.ZoneConfig{
 			{Name: "a", Cluster: clusters[0]},

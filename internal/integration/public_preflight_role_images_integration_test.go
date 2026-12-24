@@ -67,7 +67,7 @@ func TestPreflightRoleImages(t *testing.T) {
 			image := buildMGRTestImage(t, ctx, docker, tc.base, tc.mutation+"\n", map[string]string{})
 			assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: image, Contract: tc.contract}, tc.key, preflight.StateUnavailable)
 			if tc.contract == preflight.ImageContractBootstrap {
-				cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+				cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 				if cluster != nil {
 					cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 					defer done()

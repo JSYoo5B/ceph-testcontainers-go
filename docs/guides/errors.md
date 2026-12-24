@@ -39,7 +39,7 @@ with `errors.Is`.
 
 `ErrInvalidRequest` names the reason for a refusal, not when it happened. A
 refusal by argument validation or by a documented preflight comes before any
-change: `WithAuth` key-type validation and `rbdmirror.Run` namespace mapping
+change: `WithAuthConfig` key-type validation and `rbdmirror.Run` namespace mapping
 checks refuse unsupported features before changes, and extension capability
 checks run before the fault is applied. A refusal found in a later step can
 follow changes of earlier steps: `dashboard.Start` installs the certificate
@@ -209,7 +209,7 @@ returns `ErrUnsupported` up to 426 MiB with fixture tuning.
 Preflight can establish this from the following evidence:
 
 - **The target's own tools**, when they reveal the feature. The control
-  image's `ceph-authtool` decides whether `WithAuth` and `CreateClient` can
+  image's `ceph-authtool` decides whether `WithAuthConfig` and `CreateClient` can
   generate `aes256k` keys, whatever its release number says: a patched older
   image with `--key-type` works, and a stripped newer one without it is
   refused. For RBD namespace mapping, `rbd` must list `--remote-namespace`

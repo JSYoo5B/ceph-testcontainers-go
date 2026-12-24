@@ -56,7 +56,7 @@ func profileAuth(t *testing.T, ctx context.Context, image string, base []testcon
 		return want
 	}
 	started := time.Now()
-	refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuth(want))...)
+	refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuthConfig(want))...)
 	testcontainers.CleanupContainer(t, refused)
 	if !errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), "ceph-authtool --key-type") || time.Since(started) > 2*time.Minute {
 		t.Fatalf("an image without --key-type: Run with %+v returned %v after %s", want, err, time.Since(started))
@@ -692,7 +692,7 @@ func runMessengerClientSecureProfile(t *testing.T, probe string) {
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	if version := harness.StaticFacts(cluster).CephVersion; probe != "" && version != "20.2.5" {
 		t.Skipf("held-session comparison requires Tentacle 20.2.5, got %s", version)
 	}
@@ -726,7 +726,7 @@ func testMessengerClientModeRejection(t *testing.T, monitors, managers []ceph.Me
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(ceph.MessengerPolicy{Monitors: monitors, Managers: managers})))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: keyType, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
@@ -822,7 +822,7 @@ func testMessengerClientTicketProfile(t *testing.T, monTTL, serviceTTL time.Dura
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)), ceph.WithConfigFile(profileConfigFile(t, file)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: monTTL, ServiceTicketTTL: serviceTTL})
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileTickets(t, ctx, cluster, monTTL.Seconds(), serviceTTL.Seconds())
@@ -850,7 +850,7 @@ func testMessengerClientDelayedManagers(t *testing.T) {
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialManagers().WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, -1)
 	status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
 	if err != nil || status.Available || status.ActiveGID != 0 || len(status.Standbys) != 0 || len(clusteraccess.Managers(t, cluster)) != 0 {
@@ -885,7 +885,7 @@ func testMessengerClientCRCProfile(t *testing.T, auth ceph.AuthConfig, extra ...
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(ceph.MessengerPolicy{Monitors: modeCRC, Managers: modeCRC, OSDs: modeCRC})))
 	base = append(base, extra...)
 	auth = profileAuth(t, ctx, image, base, auth)
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
@@ -934,7 +934,7 @@ func testMessengerClientAddressProfile(t *testing.T, family ceph.AddressFamily) 
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure).WithAddressFamily(family)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileAddressFamily(t, ctx, cluster, family)
@@ -954,7 +954,7 @@ func testMessengerClientWithoutKeyTypes(t *testing.T, image string) {
 		t.Fatalf("negative control lost its property: ceph-authtool of %s has --key-type", image)
 	}
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)

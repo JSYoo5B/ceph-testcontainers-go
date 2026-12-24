@@ -679,7 +679,7 @@ Handle-specific details:
 - `override.SetConfig` records the value as Ceph normalized it, which can differ
   from the string you passed. A daemon can still use a higher-priority local file setting.
   Compare the MON entry in `Observer.Configuration` with the daemon’s
-  effective value from `ceph config show <daemon> <key>`. Ticket lifetimes written by `WithAuth` also take precedence over
+  effective value from `ceph config show <daemon> <key>`. Ticket lifetimes written by `WithAuthConfig` also take precedence over
   later central overrides. `MessengerV2Only` reserves `ms_bind_msgr1` and
   `ms_bind_msgr2`; `MessengerV2Secure` reserves those and its six mode
   settings. Refusals of these Messenger settings match `ErrInvalidRequest`.

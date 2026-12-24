@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 425,
+  "count": 426,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -2838,6 +2838,13 @@
       "kind": "function",
       "signature": "func(config AuthConfig) Option",
       "proposed": "ceph.WithAuth",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.WithAuthConfig",
+      "kind": "function",
+      "signature": "func(config AuthConfig) Option",
+      "proposed": "ceph.WithAuthConfig",
       "decision": "baseline"
     },
     {

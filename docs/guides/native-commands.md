@@ -869,7 +869,7 @@ _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "-
   Tentacle but also prints one ENOENT log line.
 
 In multisite fixtures, `ZoneAdmin(ctx, name, ...)` addresses any owned zone by
-name, including those of a `multisite.WithTopology` fixture. It passes the
+name, including those of a `multisite.WithTopologyConfig` fixture. It passes the
 zone's scope but does not add `--format json`. Like `Gateway.Admin`, it
 refuses flags that change the scope or connection, redacts a failure's
 output and runs `radosgw-admin` supervised, in the zone's setup client: a

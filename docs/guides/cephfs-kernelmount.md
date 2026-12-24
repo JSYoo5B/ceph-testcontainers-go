@@ -19,7 +19,7 @@ never mounts through the kernel. See
    key type. Support for `aes256k` depends on the kernel build, not only on
    its version: of two Ubuntu 6.8 builds, 6.8.0-155 mounts with an `aes256k`
    key and 6.8.0-117 refuses it. A cluster for a kernel without it uses
-   `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
+   `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
 3. **Mount** with `kernelmount.Run(ctx, clientImage,
    kernelmount.WithConfig(kernelmount.Config{Filesystem: fs, Client:
    grant.Client, Root: volume.Path}))`.
