@@ -46,7 +46,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    mid-test.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
@@ -75,9 +75,9 @@ if err != nil {
   clone identity checks and scheduled snapshot listings run libcephfs in the
   client container; MDSs use
   `ceph.ImageOptions.WithCephFSImage` or the `Run` image; mirror daemons take
-  their own image. The example's Tentacle 20.2.5 image contains every role.
-  Keep every role on the same release. Squid 19.2.7 is supported with no
-  visible CephFS difference. On Squid 19.2.0 to 19.2.3 the
+  their own image. The example's Tentacle 20.2.6 image contains every role.
+  Keep every role on the same release. CI runs Squid 19.2.8.
+  On Squid 19.2.0 to 19.2.3 the
   [snapshot path reader](cephfs-subvolume.md) needs a libcephfs session.
   See
   [Releases and images](releases-and-images.md).

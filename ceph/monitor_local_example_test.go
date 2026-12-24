@@ -11,7 +11,7 @@ import (
 // the others still serve clients.
 func ExampleMonitorContainer_LocalStatus() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)))
+	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)))
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

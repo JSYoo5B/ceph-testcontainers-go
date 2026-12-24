@@ -21,7 +21,7 @@ import (
 // needs no Ceph tool, configuration or credential. The engine kernel must
 // register the RBD driver. This example is compiled, not run.
 func ExampleRun() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var mapping *krbd.Container
@@ -84,7 +84,7 @@ func ExampleRun() {
 // driver and ext4. This example is compiled, not run.
 func ExampleRun_filesystem() {
 	// A live consumer prevents Remount. Remove it before remounting.
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var volume, snapshot *krbd.Container
@@ -216,7 +216,7 @@ func ExampleRun_clone() {
 	}
 
 	// Finish seeding and unmap before taking the shared base snapshot.
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := rbd.Run(ctx, image, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var retained bool
@@ -346,7 +346,7 @@ func ExampleBtrfs() {
 func exampleFilesystem(filesystem krbd.Filesystem) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.5", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var volume *krbd.Container
 	var sut testcontainers.Container
 	defer func() {

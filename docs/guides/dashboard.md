@@ -41,7 +41,7 @@ no Dashboard client and wraps no Dashboard operation. See
    cluster.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

@@ -12,7 +12,7 @@ import (
 // only after the watch has a known starting state. One event then advances
 // the test while the SUT keeps running. This example is compiled, not run.
 func ExampleObserver_WatchOSDs() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if cluster != nil {

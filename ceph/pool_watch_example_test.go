@@ -14,7 +14,7 @@ import (
 // advances the test while the SUT keeps writing; the SUT's own reads check
 // the data. This example is compiled, not run.
 func ExamplePool_WatchPGs() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	if cluster != nil {

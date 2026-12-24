@@ -29,7 +29,7 @@ returns `ceph.ErrUnsupported` before running any native command.
    and data. Use `Account.Remove` and `User.Remove` only to test those steps.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

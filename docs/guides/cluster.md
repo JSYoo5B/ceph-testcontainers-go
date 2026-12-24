@@ -27,7 +27,7 @@ For [remote Docker Engine or Podman](remote-docker-and-podman.md), check client 
 
 ```golang
 func TestClientSetup(t *testing.T) {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := t.Context()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados"})),

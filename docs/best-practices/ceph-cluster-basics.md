@@ -608,7 +608,7 @@ The official image supplies every role. An `ImageSet` selects a smaller image fo
 role a feature needs never falls back to another image.
 
 ```go
-const repo = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-"
+const repo = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-"
 images := ceph.ImageSet{
 	Essential: repo + "essential", // MON, MGR, OSD and the control CLI
 	Client:    repo + "client",    // rados, rbd and the Python bindings

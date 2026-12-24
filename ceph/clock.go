@@ -34,7 +34,7 @@ const (
 // value arms nothing and starts every daemon unchanged.
 //
 //	clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-//	const image = "quay.io/ceph/ceph:v20.2.5"
+//	const image = "quay.io/ceph/ceph:v20.2.6"
 //	c, err := ceph.Run(ctx, image,
 //		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
 //

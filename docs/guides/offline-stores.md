@@ -30,10 +30,10 @@ or call `detached.Reopen` to bring the OSD back without a tool.
 
 The official image includes `ceph-bluestore-tool`, `ceph-objectstore-tool`
 and `ceph-kvstore-tool`, as well as the supervisor requirements. Select a tag
-compatible with the retained store; for a Ceph 20.2.5 cluster, for example:
+compatible with the retained store; for a Ceph 20.2.6 cluster, for example:
 
 ```go
-toolImage := "quay.io/ceph/ceph:v20.2.5"
+toolImage := "quay.io/ceph/ceph:v20.2.6"
 detached, err := osd.Detach(ctx)
 if err != nil {
     return err
@@ -235,7 +235,7 @@ Assert the cluster FSID, MON identity, quorum and recovered native state in
 the test.
 
 ```go
-toolImage := "quay.io/ceph/ceph:v20.2.5"
+toolImage := "quay.io/ceph/ceph:v20.2.6"
 detached, err := monitor.Detach(ctx)
 if err != nil {
     return err
@@ -258,7 +258,7 @@ if !result.Complete() || result.ExitCode != 0 {
 reopened, err := detached.Reopen(ctx)
 ```
 
-The example uses the official image for a Ceph 20.2.5 store. The smaller
+The example uses the official image for a Ceph 20.2.6 store. The smaller
 `essential` and `all` role images of
 [ceph-testcontainers-images](releases-and-images.md#choosing-an-image) of the
 same release also provide the OSD and MON tools, and a custom toolkit remains
