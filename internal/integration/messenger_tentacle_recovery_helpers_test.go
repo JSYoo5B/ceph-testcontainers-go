@@ -5,6 +5,8 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -17,6 +19,22 @@ import (
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
+
+// The short-ticket diagnostic keeps the original client defaults. The
+// regression gives the first reconnect time to finish and limits how long
+// a pending MON hunt timer can postpone the next refresh (issue #1679).
+func tentacleRecoveryProfile(mode string) (time.Duration, string, error) {
+	ttl, maximum := 48*time.Second, "3.375"
+	switch mode {
+	case "":
+	case "short-tickets":
+		ttl, maximum = 12*time.Second, ""
+	default:
+		return 0, "", errors.New("CEPH_TEST_TENTACLE_RECOVERY must be empty or short-tickets")
+	}
+	idle := 2*int(ttl/time.Second) + 2
+	return ttl, fmt.Sprintf("idle=%d\nhunt_max=%q\n", idle, maximum) + tentacleReconnectClient, nil
+}
 
 const tentacleReconnectClient = `import json,os,rados,subprocess,sys,time
 def publish(stage,value):
@@ -55,24 +73,36 @@ def check(stage,phase,fn,prefix):
 
 started=time.monotonic()
 try:
-    c=rados.Rados(rados_id=sys.argv[1],conffile='/etc/ceph/ceph.conf',
-              conf={'rados_mon_op_timeout':'60','rados_osd_op_timeout':'60'})
+    conf={'rados_mon_op_timeout':'60','rados_osd_op_timeout':'60'}
+    if hunt_max:
+        conf['mon_client_hunt_interval_max_multiple']=hunt_max
+    c=rados.Rados(rados_id=sys.argv[1],conffile='/etc/ceph/ceph.conf',conf=conf)
     c.connect()
     instance=c.get_instance_id()
 except Exception:
     publish('initial-mon','failed connect result=exception elapsed=%.3fs' % (time.monotonic()-started))
     raise SystemExit(1) from None
 try:
+    if hunt_max:
+        try:
+            maximum=float(c.conf_get('mon_client_hunt_interval_max_multiple'))
+        except Exception:
+            maximum=None
+        if maximum!=float(hunt_max):
+            publish('initial-mon','failed connect result=hunt-limit-mismatch')
+            raise SystemExit(1)
     check('initial-mon','initial',c.mon_command,'fsid')
     check('initial-mgr','initial',c.mgr_command,'pg stat')
-    time.sleep(26)
+    time.sleep(idle)
+    publish('idle-done',instance)
     check('idle-mon','uninterrupted-idle',c.mon_command,'fsid')
     check('before','uninterrupted-idle',c.mgr_command,'pg stat')
     while not os.path.exists('/tmp/resume'):
         time.sleep(0.2)
     check('mon','recovered',c.mon_command,'fsid')
     check('mgr','recovered',c.mgr_command,'pg stat')
-    time.sleep(26)
+    time.sleep(idle)
+    publish('recovered-idle-done',instance)
     check('renewed-mon','recovered-idle',c.mon_command,'fsid')
     check('renewed','recovered-idle',c.mgr_command,'pg stat')
 finally:

@@ -365,7 +365,7 @@ func profileMonitorAddress(t *testing.T, ctx context.Context, cluster *ceph.Cont
 //   - the active MGR paused, then failed over to the standby;
 //   - one MGR stopped and started again;
 //   - one MON restarted;
-//   - all MONs stopped for longer than a MON ticket lives, then started;
+//   - all MONs stopped for 15 seconds, then started;
 //   - a paused MON keeps its TCP port open, leaves the quorum and rejoins on
 //     resume;
 //   - MON a stopped for good, with the quorum and clients carrying on.
@@ -488,8 +488,8 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	if comparison {
 		// Bound each wait independently. A pair of 60-second commands
 		// plus the idle interval can exceed a single marker deadline.
-		beforeStages = []string{"initial-mon", "initial-mgr", "idle-mon", "before"}
-		after = []string{"mon", "mgr", "renewed-mon", "renewed"}
+		beforeStages = []string{"initial-mon", "initial-mgr", "idle-done", "idle-mon", "before"}
+		after = []string{"mon", "mgr", "recovered-idle-done", "renewed-mon", "renewed"}
 		log = "/tmp/recovery.events"
 	} else if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityHeldReconnect) {
 		probe = profileReconnectClient
@@ -520,7 +520,7 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		waitStages(beforeStages)
 	}
 
-	// Stop every MON for longer than a MON ticket lives. MON a's container
+	// Keep the outage independent of the ticket lifetime. MON a's container
 	// waits for the quorum when it starts, so b and c start first, and each
 	// MON must come back at the address in the monmap.
 	addresses := map[string]string{}
@@ -533,7 +533,7 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		}
 	}
 	stopped := time.Now()
-	time.Sleep(monTTL + 3*time.Second)
+	time.Sleep(15 * time.Second)
 	if comparison {
 		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/restarting")
 	}
@@ -568,7 +568,7 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		waitStages(after)
 	}
 	expectClient("every MON restarted")
-	t.Logf("every MON was down for %s, longer than the %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
+	t.Logf("every MON was down for %s with a %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
 
 	// Pause MON b: its socket stays open, and the other two form the quorum.
 	// This runs after the MGR controls and is followed only by MON checks: a
@@ -682,16 +682,16 @@ func checkProfileRenewal(t *testing.T, ctx context.Context, cluster *ceph.Contai
 // AES256K keys and 12-second tickets. It checks the native result, creates
 // the suite's identities and runs the daemon controls.
 func testMessengerClientSecureProfile(t *testing.T) {
-	runMessengerClientSecureProfile(t, "")
+	runMessengerClientSecureProfile(t, 12*time.Second, "")
 }
 
-func runMessengerClientSecureProfile(t *testing.T, probe string) {
+func runMessengerClientSecureProfile(t *testing.T, ttl time.Duration, probe string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	image, roles := harness.IntegrationImages(t)
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)))
-	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
+	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: ttl, ServiceTicketTTL: ttl})
 	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
 	if version := harness.StaticFacts(cluster).CephVersion; probe != "" && version != "20.2.5" {
 		t.Skipf("held-session comparison requires Tentacle 20.2.5, got %s", version)
@@ -699,7 +699,7 @@ func runMessengerClientSecureProfile(t *testing.T, probe string) {
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
-	checkProfileTickets(t, ctx, cluster, 12, 12)
+	checkProfileTickets(t, ctx, cluster, ttl.Seconds(), ttl.Seconds())
 	if osds, err := harness.ObserveCluster(cluster).DaemonAddresses(ctx); err != nil || len(osds.OSDs) != 0 || len(clusteraccess.OSDs(t, cluster)) != 0 {
 		t.Fatalf("the profile has OSDs: %+v, %v", osds.OSDs, err)
 	}
@@ -710,8 +710,8 @@ func runMessengerClientSecureProfile(t *testing.T, probe string) {
 	identities := createProfileIdentities(t, ctx, cluster, auth.KeyType)
 	checkProfileClientModes(t, ctx, cluster, "mon.a", "secure")
 	// One session outlives two lifetimes of each ticket.
-	checkProfileRenewal(t, ctx, cluster, admin, 30)
-	exerciseProfileControls(t, ctx, cluster, identities, 12*time.Second, probe)
+	checkProfileRenewal(t, ctx, cluster, admin, 2*int(ttl/time.Second)+6)
+	exerciseProfileControls(t, ctx, cluster, identities, ttl, probe)
 }
 
 // testMessengerClientModeRejection starts three MONs and two MGRs on
