@@ -21,7 +21,7 @@ import (
 )
 
 // The smallest S3 fixture that rgw.Run builds: one MON, one MGR, one OSD and
-// one gateway, with every pool at size 1. It is the recipe in rgw/README.md.
+// one gateway, with every pool at size 1. See docs/guides/rgw.md.
 func TestRGWMinimalS3Recipe(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
