@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs",
-  "count": 46,
+  "count": 47,
   "entries": [
     {
       "current": "cephfs.Config",
@@ -179,6 +179,14 @@
       "signature": "func(ctx context.Context) (*MDS, error)",
       "receiver": "*MDS",
       "proposed": "cephfs.MDS.AddReplacement",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDS.AdminSocket",
+      "kind": "method",
+      "signature": "func(ctx context.Context, args ...string) ([]byte, error)",
+      "receiver": "*MDS",
+      "proposed": "cephfs.MDS.AdminSocket",
       "decision": "baseline"
     },
     {
