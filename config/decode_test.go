@@ -74,7 +74,7 @@ func TestRejected(t *testing.T) {
 		`{"Future":{"Version":1},"Version":2}`: "$.Version",
 		`{"Version":1,"V\u0065rsion":2}`:       "duplicate",
 		`{"Version":2,"Version":1}`:            "duplicate",
-		`{}`:                                   "Version", `{"Version":2}`: "Version", `{"Version":1}{}`: "trailing", `{"Version":1}x`: "trailing",
+		`{}`:                                   "$.cephtestcontainers", `{"Version":2}`: "Version", `{"Version":1}{}`: "trailing", `{"Version":1}x`: "trailing",
 		`{"Version":1,"version":1}`: "unknown", `{"Version":1,"OSDs":{"Layout":[{},{"Host":"private","H\u006fst":"x"}]}}`: "Layout[1].Host",
 		`{"Version":1,"OSDs":{"Layout":[{},{"private":true}]}}`:        "Layout[1]",
 		`{"Version":1,"Auth":{"MonTicketTTL":"private"}}`:              "MonTicketTTL",

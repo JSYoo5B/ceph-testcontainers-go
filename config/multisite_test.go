@@ -14,7 +14,7 @@ func TestRealmDocuments(t *testing.T) {
 	if _, err := DecodeMultisite(example(t, "realm"), MultisiteBindings{Clusters: bindings}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeMultisite([]byte(`{"apiVersion":"v1","kind":"RGWMultisite","spec":{"Zonegroups":[{"Zones":[{"Cluster":"america"},{"Cluster":"alias"}]}]}}`), MultisiteBindings{Clusters: bindings}); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.spec.Zonegroups[0].Zones[1].Cluster") {
+	if _, err := DecodeMultisite([]byte(`{"cephtestcontainers":"v1","RGWMultisite":{"TopologyConfig":{"Zonegroups":[{"Zones":[{"Cluster":"america"},{"Cluster":"alias"}]}]}}}`), MultisiteBindings{Clusters: bindings}); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.RGWMultisite.TopologyConfig.Zonegroups[0].Zones[1].Cluster") {
 		t.Fatalf("duplicate cluster: %v", err)
 	}
 	for _, s := range []string{

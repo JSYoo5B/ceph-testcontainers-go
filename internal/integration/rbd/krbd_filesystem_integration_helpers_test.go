@@ -43,7 +43,7 @@ const (
 // may create, clone, map and remove images in it.
 func fsCluster(t *testing.T, ctx context.Context, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *ceph.ClientConfig) {
 	t.Helper()
-	cluster, admin := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})}, opts...)...)
+	cluster, admin := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})}, opts...)...)
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: fsPool, Application: "rbd", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
 		t.Fatal(err)
 	}

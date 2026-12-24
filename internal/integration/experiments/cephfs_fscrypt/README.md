@@ -29,7 +29,7 @@ option or `client_fscrypt_dummy_encryption` is used.
 
 - **Kernel client.** The kernel's ceph module implements the fscrypt ioctls.
   It decodes only AES (type 1) CephX keys and tickets, so the case starts the
-  cluster with `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})`:
+  cluster with `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})`:
   20.2.4 and later default to `aes256k`, and the kernel then refuses the
   mount (`libceph: Failed to parse secret: -524`, `mount(2)` returns errno
   524). It needs no `p` MDS flag: it sets the policy under its exclusive auth

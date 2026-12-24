@@ -40,7 +40,7 @@ func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer,
 	if err != nil {
 		return nil, err
 	}
-	n, err := d.Network.config(root)
+	n, err := d.Network.config(setting(root, "Network", "NetworkConfig"))
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer,
 		if a.ServiceTicketTTL != nil {
 			cfg.ServiceTicketTTL, _ = time.ParseDuration(*a.ServiceTicketTTL)
 		}
-		opts = append(opts, ceph.WithAuth(cfg))
+		opts = append(opts, ceph.WithAuthConfig(cfg))
 	}
 	if d.RBD != nil {
 		opts = append(opts, rbd.WithPools(d.RBD...))
@@ -88,7 +88,7 @@ func decode(data []byte, inputs []Bindings) (testcontainers.ContainerCustomizer,
 			if g.TLS != nil {
 				tls, ok := b.TLS[*g.TLS]
 				if !ok || *g.TLS == "" {
-					return nil, fmt.Errorf("%s.RGW[%d].TLS: missing binding", root, i)
+					return nil, fmt.Errorf("%s[%d].TLS: missing binding", setting(root, "RGW", "RGW.Gateways"), i)
 				}
 				cfg.TLS = &tls
 			}
@@ -191,20 +191,20 @@ func (n network) config(root string) (ceph.NetworkConfig, error) {
 	if n.AddressFamily != nil {
 		f, ok := map[string]ceph.AddressFamily{"ipv4": ceph.AddressIPv4, "ipv6": ceph.AddressIPv6, "mapped": ceph.AddressIPv4MappedIPv6, "dual": ceph.AddressDualStack}[*n.AddressFamily]
 		if !ok {
-			return c, fmt.Errorf("%s.Network.AddressFamily: unknown family", root)
+			return c, fmt.Errorf("%s.AddressFamily: unknown family", root)
 		}
 		c = c.WithAddressFamily(f)
 	}
 	if n.MessengerMode != nil {
 		m, ok := map[string]ceph.MessengerMode{"default": ceph.MessengerDefault, "v2Only": ceph.MessengerV2Only, "v2Secure": ceph.MessengerV2Secure}[*n.MessengerMode]
 		if !ok {
-			return c, fmt.Errorf("%s.Network.MessengerMode: unknown mode", root)
+			return c, fmt.Errorf("%s.MessengerMode: unknown mode", root)
 		}
 		c = c.WithMessengerMode(m)
 	}
 	if n.SeparateClusterNetwork != nil {
 		if !*n.SeparateClusterNetwork {
-			return c, fmt.Errorf("%s.Network.SeparateClusterNetwork: expected true", root)
+			return c, fmt.Errorf("%s.SeparateClusterNetwork: expected true", root)
 		}
 		c = c.WithSeparateClusterNetwork()
 	}

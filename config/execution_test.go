@@ -50,7 +50,7 @@ func TestExecutionOptions(t *testing.T) {
 }
 
 func TestNamedInputs(t *testing.T) {
-	for format, input := range clusterInputs(`"ConfigFiles":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]`) {
+	for format, input := range clusterInputs(`"ConfigFiles":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]`, `"ConfigFile":[{"Ref":"base"},{"Text":"[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"}],"Customizers":["second","first"]`) {
 		t.Run(format, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "ceph.conf")
 			var calls string
@@ -80,7 +80,7 @@ func TestNamedInputs(t *testing.T) {
 }
 
 func TestGatewayBinding(t *testing.T) {
-	for format, input := range clusterInputs(`"RGW":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]`) {
+	for format, input := range clusterInputs(`"RGW":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]`, `"RGW":{"Gateways":[{"Realm":"r","Zonegroup":"g","Zone":"z","TLS":"listener","SkipUserCreation":true}]}`) {
 		t.Run(format, func(t *testing.T) {
 			server := httptest.NewTLSServer(nil)
 			defer server.Close()
@@ -136,7 +136,7 @@ func TestNestedDocument(t *testing.T) {
 			t.Errorf("binding %T: %v", opt, err)
 		}
 		got, err = config.Decode([]byte(clusterInputs(`"Customizers":["raw","sensitive"]`)["json"]), b)
-		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.spec.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
+		if got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "$.Cluster.Customizers[1]") || strings.Contains(err.Error(), "sensitive") {
 			t.Errorf("envelope binding %T: %v", opt, err)
 		}
 		got, err = config.Decode([]byte(`{"Version":1,"Customizers":["raw","sensitive"]}`), b)
@@ -146,16 +146,20 @@ func TestNestedDocument(t *testing.T) {
 	}
 }
 
-func clusterInputs(fields string) map[string]string {
+func clusterInputs(fields string, current ...string) map[string]string {
+	settings := fields
+	if len(current) > 0 {
+		settings = current[0]
+	}
 	return map[string]string{
 		"legacy": `{"Version":1,` + fields + `}`,
-		"json":   `{"apiVersion":"v1","kind":"Cluster","spec":{` + fields + `}}`,
-		"yaml":   "apiVersion: v1\nkind: Cluster\nspec: {" + fields + "}",
+		"json":   `{"cephtestcontainers":"v1","Cluster":{` + settings + `}}`,
+		"yaml":   "cephtestcontainers: v1\nCluster: {" + settings + "}",
 	}
 }
 
 func TestFormatOwnership(t *testing.T) {
-	for format, input := range clusterInputs(`"OSDs":{"Count":2}`) {
+	for format, input := range clusterInputs(`"OSDs":{"Count":2}`, `"OSDCount":2`) {
 		t.Run(format, func(t *testing.T) {
 			doc, err := config.Decode([]byte(input))
 			if err != nil {

@@ -87,7 +87,7 @@ func TestMultiClusterTopologySnapshotsHonorBusyOwners(t *testing.T) {
 							}
 							return result, err
 						default:
-							result, err := multisite.Run(callCtx, harness.StaticFacts(source).Images.RGW, multisite.WithTopology(multisite.TopologyConfig{Zones: []multisite.ZoneConfig{{Name: "a", Cluster: source}, {Name: "b", Cluster: destination}}}))
+							result, err := multisite.Run(callCtx, harness.StaticFacts(source).Images.RGW, multisite.WithTopologyConfig(multisite.TopologyConfig{Zones: []multisite.ZoneConfig{{Name: "a", Cluster: source}, {Name: "b", Cluster: destination}}}))
 							if result == nil {
 								return nil, err
 							}

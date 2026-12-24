@@ -52,7 +52,7 @@ func TestOwnership(t *testing.T) {
 		{`"OSDStorage":{"StartupBenchmark":"native"}`, ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkNative))},
 		{`"MonitorStorage":{"Volume":true}`, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume())},
 		{`"Network":{"AddressFamily":"ipv4"}`, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressIPv4))},
-		{`"Auth":{}`, ceph.WithAuth(ceph.AuthConfig{})},
+		{`"Auth":{}`, ceph.WithAuthConfig(ceph.AuthConfig{})},
 		{`"RBD":[]`, rbd.WithPools()},
 		{`"CephFS":[{}]`, cephfs.WithFilesystems()},
 		{`"RGW":[{}]`, rgw.WithGateways()},
@@ -65,7 +65,7 @@ func TestOwnership(t *testing.T) {
 			request(t, ceph.ErrInvalidRequest, doc, doc)
 		})
 	}
-	request(t, context.Canceled, ceph.WithAuth(ceph.AuthConfig{}), ceph.WithAuth(ceph.AuthConfig{}), rbd.WithPools(), rbd.WithPools())
+	request(t, context.Canceled, ceph.WithAuthConfig(ceph.AuthConfig{}), ceph.WithAuthConfig(ceph.AuthConfig{}), rbd.WithPools(), rbd.WithPools())
 }
 
 func TestCombinedSettings(t *testing.T) {

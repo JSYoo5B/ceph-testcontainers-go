@@ -151,7 +151,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	base := append(slices.Clone(imageOpts), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuth(ceph.AuthConfig{
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuthConfig(ceph.AuthConfig{
 		KeyType: ceph.CipherAES, MonTicketTTL: 10500 * time.Millisecond, ServiceTicketTTL: 120 * time.Second,
 	}))...)
 	keyTypes := keyTypeOption(t, ctx, cluster)
@@ -198,7 +198,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 		_, absentErr := cluster.Ceph(ctx, "auth", "get", "client.aes256k-reader")
 		requireAuthAbsent(t, absentErr)
 		started := time.Now()
-		refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES256K}))...)
+		refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES256K}))...)
 		testcontainers.CleanupContainer(t, refused)
 		if !errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), "ceph-authtool --key-type") || time.Since(started) > 2*time.Minute {
 			t.Fatalf("bootstrap with AES256K keys without --key-type: %v after %s", err, time.Since(started))
@@ -232,7 +232,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 	}
 
 	// A service cipher other than the key type allows both types.
-	mixed, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuth(ceph.AuthConfig{
+	mixed, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuthConfig(ceph.AuthConfig{
 		KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES,
 	}))...)
 	service, allowed, preferred = readMonMapCiphers(t, ctx, mixed)

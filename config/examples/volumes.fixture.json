@@ -1,6 +1,12 @@
 {
-  "$schema": "../schemas/v1/Cluster.json",
-  "apiVersion": "v1",
-  "kind": "Cluster",
-  "spec": {"RBD": [{"Name": "volumes"}]}
+  "cephtestcontainers": "v1",
+  "Cluster": {
+    "RBD": {
+      "Pools": [
+        {
+          "Name": "volumes"
+        }
+      ]
+    }
+  }
 }

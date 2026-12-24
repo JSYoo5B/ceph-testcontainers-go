@@ -36,7 +36,7 @@ func runDaemonKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)),
-		ceph.WithAuth(ceph.AuthConfig{ServiceTicketTTL: 10 * time.Second}), ceph.WithConfigFile(tick))
+		ceph.WithAuthConfig(ceph.AuthConfig{ServiceTicketTTL: 10 * time.Second}), ceph.WithConfigFile(tick))
 	osd, mgr := clusteraccess.OSDs(t, cluster)[0], clusteraccess.InitialManager(t, cluster)
 
 	// A pending key left by an interrupted rotation is the one a later call

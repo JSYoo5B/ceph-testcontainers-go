@@ -16,7 +16,7 @@ quotas) stays in [`rgw`](rgw.md), accounts in
    configuration, all in the same network mode.
 2. **Build the realm** with `multisite.Run(ctx, img,
    multisite.WithConfig(cfg))` for two zones (`Source` is the metadata master;
-   both accept writes) or `multisite.WithTopology(topology)` for more zones and
+   both accept writes) or `multisite.WithTopologyConfig(topology)` for more zones and
    zonegroups. `img` is the gateway image. `AddZone`, `AddZonegroup` and
    `RemoveZone` change the topology later.
 3. **Wait for the test user's metadata on each secondary** before handing
@@ -181,7 +181,7 @@ than twice that time, counted until the gateway's connections work again
 (TCP retransmits after a cut can take as long again as the cut):
 
 ```golang
-multisite.WithTopology(multisite.TopologyConfig{
+multisite.WithTopologyConfig(multisite.TopologyConfig{
     Zones:  zones,
     Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute},
 })
