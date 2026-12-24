@@ -24,6 +24,18 @@ func init() {
 	clusterutil.Quiet = quiet
 }
 
+// AdminSocket runs in the daemon container selected by target under the cluster lock.
+func (serviceHooks) AdminSocket(ctx context.Context, c *Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error) {
+	out, err := c.adminSocketWith(ctx, daemon, adminSocketTarget{local: target}, args...)
+	var unstopped *NativeCommandUnstoppedError
+	if err != nil && !errors.As(err, &unstopped) {
+		if launch := nativeLaunchError("admin socket", daemon+" container", err); launch != nil {
+			return out, launch
+		}
+	}
+	return out, err
+}
+
 // AuthCommand runs a Cephx command with the admin identity and reports a
 // failure by operation without the native output.
 func (serviceHooks) AuthCommand(ctx context.Context, c *Container, operation string, args ...string) ([]byte, error) {
@@ -109,6 +121,11 @@ func (serviceHooks) DiagnosticHandle(ctr testcontainers.Container) testcontainer
 // callers may or may not hold the cluster mutex.
 func (serviceHooks) Extension(c *Container, kind string, create func() any) any {
 	return c.extensions.getOrCreate(kind, create)
+}
+
+// FenceNative drains one instance with the cluster lock held.
+func (serviceHooks) FenceNative(ctx context.Context, c *Container, containerID string) error {
+	return c.native.fence(ctx, containerID)
 }
 
 // HostPortAttempts bounds retries after a host port conflict.

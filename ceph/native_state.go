@@ -42,7 +42,7 @@ type nativeState struct {
 	mu          sync.Mutex
 	invocations map[*nativeInvocation]bool
 	closed      bool
-	// fenced permanently refuses commands for a daemon instance once its
+	// fenced permanently refuses commands for a MON, MGR, OSD or MDS once its
 	// removal or replacement starts; a failed step retains its fence until
 	// cleanup is retried.
 	fenced map[string]bool
