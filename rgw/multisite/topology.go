@@ -340,6 +340,9 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 // initialization fails rather than adopting an external zone.
 // Apply zonegroup sync policy changes and created placements first. Unapplied
 // changes cause ceph.ErrInvalidRequest before any zone or zonegroup is created.
+// The metadata master's staging period follows the addition. One that already
+// held another edit is left as it is, and SyncGroup.Apply and Placement.Apply
+// keep refusing it.
 // image selects the new gateway. Its setup client uses the new cluster's rgw
 // image unless the fixture was configured with SetupImage.
 // After admission, adding the zone has a six-minute limit.
@@ -371,6 +374,10 @@ func (f *Fixture) addZone(ctx context.Context, image string, config ZoneConfig, 
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	master, err := f.additionMaster(ctx, config.Name)
+	if err != nil {
+		return nil, err
+	}
+	staging, err := f.ownedStaging(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -409,6 +416,9 @@ func (f *Fixture) addZone(ctx context.Context, image string, config ZoneConfig, 
 		return &state.Zone, err
 	}
 	if err := f.recordTopologyCommit(ctx); err != nil {
+		return &state.Zone, err
+	}
+	if err := f.refreshOwnedStaging(ctx, staging); err != nil {
 		return &state.Zone, err
 	}
 	if err := f.realm.waitZoneMetadataBootstrap(ctx, master, states); err != nil {
